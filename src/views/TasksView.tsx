@@ -646,9 +646,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
     buildPatch: (task: EditorialTask) => Partial<EditorialTask> | null,
   ) => {
     if (!canAssign || bulkBusy || selectedBulkIds.size === 0) return;
-    const targets = tasks
-      .map((t) => ({ ...t, status: normalizeTaskStatus(t.status) as TaskStatus }))
-      .filter((t) => selectedBulkIds.has(t.id) && canManage(t) && !pending(t));
+    const targets = filteredTasks.filter(
+      (t) =>
+        !(t as EditorialTask & { deletedAt?: string | null }).deletedAt &&
+        selectedBulkIds.has(t.id) &&
+        canManage(t) &&
+        !pending(t),
+    );
     if (targets.length === 0) return;
     setBulkBusy(true);
     let updated = 0;
@@ -703,8 +707,6 @@ export const TasksView: React.FC<TasksViewProps> = ({
     );
   };
 
-  const assigneeLoadMap = buildAssigneeLoadMap(tasks, apiService.getCards(), apiService.getRoster(), now);
-  const timelineBuckets = activeTab === 'TIMELINE' ? bucketTasksForTimeline(filteredTasks, now, settings.defaultTimezone) : [];
   const unifiedEnabledModules = {
     tasks: dataStore.moduleAvailability(currentUser.id, 'tasks') !== false && RbacService.canUseModule(currentUser, 'tasks'),
     assignments:
@@ -722,6 +724,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
       RbacService.canUseModule(currentUser, 'personalTasks') &&
       RbacService.canOpenScreen(currentUser, 'personal-tasks'),
   };
+  const assigneeLoadMap = buildAssigneeLoadMap(
+    tasks,
+    unifiedEnabledModules.assignments ? apiService.getCards() : [],
+    apiService.getRoster(),
+    now,
+  );
+  const timelineBuckets = activeTab === 'TIMELINE' ? bucketTasksForTimeline(filteredTasks, now, settings.defaultTimezone) : [];
   const safeCardActor = (forStep = true) => {
     try {
       return apiService.cardActor(undefined, forStep);

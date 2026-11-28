@@ -262,16 +262,21 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
       currentUser={currentUser}
       onSaved={(saved, text) => {
         if (promotionDraft?.sourceTaskId) {
-          const source = apiService.getTasks().find((t) => t.id === promotionDraft.sourceTaskId);
-          if (source) {
-            apiService.saveTask({
-              ...source,
-              relatedEntityType: 'CARD',
-              relatedEntityId: saved.id,
-              relatedEntityTitle: saved.title,
-            });
+          try {
+            const source = apiService.getTasks().find((t) => t.id === promotionDraft.sourceTaskId);
+            if (source) {
+              apiService.saveTask({
+                ...source,
+                relatedEntityType: 'CARD',
+                relatedEntityId: saved.id,
+                relatedEntityTitle: saved.title,
+              });
+            }
+          } catch {
+            // Card creation succeeded; task back-link is best-effort if the user lacks task-edit permission.
+          } finally {
+            setPromotionDraft(null);
           }
-          setPromotionDraft(null);
         }
         refresh();
         notify({ type: 'success', message: text, action: editing ? undefined : { label: 'فتح التكليف', run: () => onFocus(saved.id) } });
