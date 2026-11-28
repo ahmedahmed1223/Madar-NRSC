@@ -290,5 +290,77 @@ it('enforces allowSelfClaim and allowAssigneeCreateOwn while keeping work.assign
   expect(forOther.ok).toBe(false);
 });
 
+it('blocks claiming soft-deleted or closed pool tasks and blocks non-managers from restoring soft-deleted tasks', async () => {
+  const { user: newsStaff, agent: newsAgent } = await regularStaff('usr-del-news', 'del-news@example.test', 'newsroom');
+  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+
+  const settings = server.db.getRow('settings', 'singleton')!;
+  expect((await send(manager, 'settings', settings.id, {
+    ...settings.d,
+    taskWorkflow: { allowSelfClaim: true },
+  }, settings.v)).ok).toBe(true);
+
+  // 1. Soft-deleted unassigned pool task cannot be claimed or restored by regular staff
+  const pool = await send(manager, 'tasks', 'pool-deleted', {
+    id: 'pool-deleted',
+    title: 'مهمة محذوفة',
+    status: 'TODO',
+    priority: 'NORMAL',
+    departmentId: 'newsroom',
+  });
+  expect(pool.ok).toBe(true);
+  const softDeletedPool = (await manager.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({
+    ops: [{ c: 'tasks', id: 'pool-deleted', baseV: pool.row.v, op: 'delete' }],
+  })).body.results[0];
+  expect(softDeletedPool.ok, softDeletedPool.message).toBe(true);
+  expect((await send(newsAgent, 'tasks', 'pool-deleted', {
+    ...softDeletedPool.row.d,
+    deletedAt: null,
+    assigneeId: newsStaff.id,
+  }, softDeletedPool.row.v)).ok).toBe(false);
+  const restorePool = (await newsAgent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({
+    ops: [{ c: 'tasks', id: 'pool-deleted', baseV: softDeletedPool.row.v, op: 'restore' }],
+  })).body.results[0];
+  expect(restorePool.ok).toBe(false);
+
+  // 2. CANCELLED unassigned pool task cannot be claimed by regular staff
+  const cancelledPool = await send(manager, 'tasks', 'pool-cancelled', {
+    id: 'pool-cancelled',
+    title: 'مهمة ملغاة',
+    status: 'CANCELLED',
+    priority: 'NORMAL',
+    departmentId: 'newsroom',
+  });
+  expect(cancelledPool.ok).toBe(true);
+  expect((await send(newsAgent, 'tasks', 'pool-cancelled', {
+    ...cancelledPool.row.d,
+    assigneeId: newsStaff.id,
+  }, cancelledPool.row.v)).ok).toBe(false);
+
+  // 3. Soft-deleted assigned task cannot be restored by its non-manager assignee
+  const assigned = await send(manager, 'tasks', 'assigned-deleted', {
+    id: 'assigned-deleted',
+    title: 'مهمة مسندة محذوفة',
+    status: 'TODO',
+    priority: 'NORMAL',
+    assigneeId: newsStaff.id,
+  });
+  expect(assigned.ok).toBe(true);
+  const softDeletedAssigned = (await manager.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({
+    ops: [{ c: 'tasks', id: 'assigned-deleted', baseV: assigned.row.v, op: 'delete' }],
+  })).body.results[0];
+  expect(softDeletedAssigned.ok, softDeletedAssigned.message).toBe(true);
+  expect((await send(newsAgent, 'tasks', 'assigned-deleted', {
+    ...softDeletedAssigned.row.d,
+    deletedAt: null,
+    status: 'IN_PROGRESS',
+  }, softDeletedAssigned.row.v)).ok).toBe(false);
+  const restoreAssigned = (await newsAgent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({
+    ops: [{ c: 'tasks', id: 'assigned-deleted', baseV: softDeletedAssigned.row.v, op: 'restore' }],
+  })).body.results[0];
+  expect(restoreAssigned.ok).toBe(false);
+});
+
+
 
 

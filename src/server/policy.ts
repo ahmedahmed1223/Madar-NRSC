@@ -40,7 +40,7 @@ import { mediaFolderChangeError, mediaPlacementError } from './mediaFolders';
 import { canEditNewsContent, contentDenial, embargoDenial, isUnderEmbargo, reviewBookkeepingDenial, transitionDenial } from '../shared/newsWorkflow';
 import { handledChangeError, manualWireError } from '../shared/wires';
 import { PERSONAL_NOTE_BODY_LIMIT, PERSONAL_NOTE_TITLE_LIMIT } from '../shared/personalWorkspace';
-import { normalizeTaskStatus, taskTransitionError } from '../shared/taskWorkflow';
+import { isTaskClosed, normalizeTaskStatus, taskTransitionError } from '../shared/taskWorkflow';
 import { customFieldsValueError, taskChecklistError, taskCustomFieldsOf } from '../shared/taskCustomization';
 import { assignedWorkOnly, cardAssignedTo, taskAssignedTo, taskAssigneeId } from '../shared/assignedWork';
 import { assignmentScope } from '../shared/assignmentScope';
@@ -507,9 +507,10 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
     return null;
   }
 
-  // Self-claim pool: when allowSelfClaim is enabled, a regular tasks.view user (not assigned-only) may claim an unassigned task matching their department/station.
+  // Self-claim pool: when allowSelfClaim is enabled, a regular tasks.view user (not assigned-only) may claim an open, active unassigned task matching their department/station.
   if (kind === 'update' && rules?.allowSelfClaim && auth.can('tasks.view') && !isAssignedOnly &&
-      before && !taskAssigneeId(before) && taskAssigneeId(after) === auth.user.id && !isSoftDelete(before, after)) {
+      before && !before.deletedAt && !after?.deletedAt && !isTaskClosed(before.status) &&
+      !taskAssigneeId(before) && taskAssigneeId(after) === auth.user.id && !isSoftDelete(before, after)) {
     const actorDeptId = findDepartmentId(auth.user, departments) || departmentIdOf(auth.user);
     if (before.departmentId && before.departmentId !== actorDeptId) {
       return 'لا يمكنك استلام مهمة مخصصة لقسم آخر';
@@ -523,8 +524,10 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
     return null;
   }
 
-  // Assignees may progress their own tasks (status, blockedReason, checklist ticking, deliveryNote, deliverables, customFieldValues).
-  if ((auth.can('tasks.view') || team) && kind === 'update' && taskAssignedTo(before, auth.user.id) && taskAssignedTo(after, auth.user.id) && !isSoftDelete(before, after)) {
+  // Assignees may progress their own active tasks (status, blockedReason, checklist ticking, deliveryNote, deliverables, customFieldValues).
+  if ((auth.can('tasks.view') || team) && kind === 'update' &&
+      !before?.deletedAt && !after?.deletedAt &&
+      taskAssignedTo(before, auth.user.id) && taskAssignedTo(after, auth.user.id) && !isSoftDelete(before, after)) {
     if (taskAssigneeId(before) !== taskAssigneeId(after) ||
         TASK_PROTECTED_FIELDS.some((key) => changed(before, after, key)) ||
         checklistStructureChanged(before, after)) {
