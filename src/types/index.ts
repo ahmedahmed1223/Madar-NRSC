@@ -492,6 +492,8 @@ export interface Guest {
   arrivalStatus?: 'CONFIRMED' | 'PENDING' | 'ARRIVED';
 }
 
+export type { WorkContextSnapshot } from '../shared/workContext';
+
 export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'IN_REVIEW' | 'BLOCKED' | 'DONE' | 'COMPLETED' | 'CANCELLED';
 export type TaskPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'URGENT' | 'NORMAL';
 
@@ -513,9 +515,10 @@ export interface EditorialTask {
   startDate?: string;
   dueDate?: string;
   reminderOptions?: import('../shared/workReminders').WorkReminderOptions;
-  relatedEntityType?: 'NEWS' | 'EPISODE' | 'PROGRAM' | 'GENERAL' | 'BULLETIN' | 'BULLETIN_STORY' | 'MESSAGE';
+  relatedEntityType?: 'NEWS' | 'EPISODE' | 'PROGRAM' | 'GENERAL' | 'BULLETIN' | 'BULLETIN_STORY' | 'MESSAGE' | 'CARD' | 'REQUEST' | 'DIARY' | 'BOOKING';
   relatedEntityId?: string;
   relatedEntityTitle?: string;
+  contextSnapshot?: import('../shared/workContext').WorkContextSnapshot;
   notes?: string;
   createdAt?: string;
   /** Stamped by the server when the task is finished. */

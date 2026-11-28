@@ -226,6 +226,8 @@ export interface ProductionCard {
   mediaIds?: string[];
   /** The newsroom record this card produces. */
   target?: CardTarget;
+  /** Server-stamped safe context summary for colleagues without access to the target module. */
+  contextSnapshot?: import('./workContext').WorkContextSnapshot;
   /** Workflow template the assignment was created from (for reports by template). */
   templateId?: string;
   templateName?: string;

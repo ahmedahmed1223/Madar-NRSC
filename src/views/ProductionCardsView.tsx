@@ -19,6 +19,8 @@ import { AssignmentReports } from '../components/cards/AssignmentReports';
 import { templateFromCard, type WorkflowTemplate } from '../shared/workflowTemplates';
 import { promptDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
+import { navigateTo } from '../services/uiEvents';
+import { canOpenWorkTarget, cardTargetPath } from '../services/workTargetAccess';
 import { CARD_STATE_STYLE, STEP_STATUS_STYLE, stationDay, timeOnly, when } from '../components/cards/cardUi';
 import { matchesQuery } from '../shared/search';
 import {
@@ -194,8 +196,11 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   const page = useIncremental(filtered, 40, `${stateFilter}|${kind}|${station}|${period}|${query}|${unassignedOnly}`);
 
   const openTarget = (card: ProductionCard) => {
+    const path = cardTargetPath(card);
+    if (!path || !canOpenWorkTarget(currentUser, path)) return;
     if (card.target?.kind === 'news') onOpenNews(card.target.id);
-    if (card.target?.kind === 'episode') onOpenEpisode(card.target.id);
+    else if (card.target?.kind === 'episode') onOpenEpisode(card.target.id);
+    else if (card.target?.kind === 'bulletin') navigateTo.emit(path);
   };
 
   const cardRow = (card: ProductionCard, extra?: React.ReactNode) => {
@@ -294,7 +299,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
               setEditing(card);
               setFormOpen(true);
             }}
-            onOpenTarget={assignedOnly ? undefined : openTarget}
+            onOpenTarget={openTarget}
             onSaveAsTemplate={canManage ? saveAsTemplate : undefined}
           />
         ) : (

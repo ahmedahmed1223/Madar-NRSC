@@ -11,10 +11,10 @@ import { RbacService } from '../services/rbacService';
 import React, { useEffect, useRef, useState } from 'react';
 import { newId } from '../shared/ids';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
-import { Plus, Clock, User as UserIcon, Search, Trash2, Edit2, Link2, ChevronDown, CheckSquare, X } from 'lucide-react';
+import { Plus, Clock, User as UserIcon, Search, Trash2, Edit2, Link2, Lock, ChevronDown, CheckSquare, X } from 'lucide-react';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
-import { TASK_BOARD_COLUMNS, TASK_PERIOD_OPTIONS, TASK_STATUS_OPTIONS, RELATED_ENTITY_LABELS, canChangeTaskStatus, isMyTask, relatedTaskPath, taskListPageWithStatuses, taskPeriodMatcher, taskStatusChoices, type TaskPeriod, type TaskView } from '../services/taskBoard';
+import { TASK_BOARD_COLUMNS, TASK_PERIOD_OPTIONS, TASK_STATUS_OPTIONS, RELATED_ENTITY_LABELS, canChangeTaskStatus, canOpenWorkTarget, isMyTask, relatedTaskPath, taskListPageWithStatuses, taskPeriodMatcher, taskStatusChoices, type TaskPeriod, type TaskView } from '../services/taskBoard';
 import { EditorialTask, TaskStatus, NewsPriority, User } from '../types';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { assignmentScope } from '../shared/assignmentScope';
@@ -335,15 +335,25 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const bulletinOfStory = (storyId: string) => apiService.getBulletinStories().find((s) => s.id === storyId)?.bulletinId;
   const relatedChip = (task: EditorialTask) => {
     if (!task.relatedEntityId || !task.relatedEntityType || task.relatedEntityType === 'GENERAL') return null;
-    const kind = RELATED_ENTITY_LABELS[task.relatedEntityType] || 'سجل';
-    const text = `${kind}: ${task.relatedEntityTitle || 'بلا عنوان'}`;
+    const snap = task.contextSnapshot;
+    const kind = RELATED_ENTITY_LABELS[snap?.kind || task.relatedEntityType] || 'سجل';
+    const title = snap?.title || task.relatedEntityTitle || 'بلا عنوان';
+    const text = `${kind}: ${title}`;
     const path = relatedTaskPath(task, bulletinOfStory);
-    if (assignedOnly || !path || !onOpenLink) {
+    const targetTime = snap?.targetAt && Number.isFinite(Date.parse(snap.targetAt))
+      ? new Date(snap.targetAt).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })
+      : snap?.targetAt;
+    if (!path || !onOpenLink || !canOpenWorkTarget(currentUser, path)) {
       return (
-        <span className="inline-flex items-center gap-1 max-w-full px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-2xs font-semibold">
-          <Link2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">{text}</span>
-        </span>
+        <div data-testid="work-context-badge" className="max-w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-2xs text-slate-700 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-1 font-semibold">
+            <Lock className="w-3 h-3 shrink-0 text-slate-500" aria-hidden="true" />
+            <span className="truncate">{text}</span>
+            {snap?.subtitle && <span className="text-slate-500">· {snap.subtitle}</span>}
+            {targetTime && <span className="text-slate-500 tabular-nums">· {targetTime}</span>}
+          </div>
+          {snap?.excerpt && <p className="text-slate-600 line-clamp-2 font-normal">{snap.excerpt}</p>}
+        </div>
       );
     }
     return (

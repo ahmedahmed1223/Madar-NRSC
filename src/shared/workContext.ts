@@ -1,6 +1,15 @@
 import { ENTITY_ID_PATTERN } from './collections';
 import { isFilterObject, sanitizeNewsFilterDefinition, type SavedNewsFilterDefinition } from './savedNewsFilters';
 
+export interface WorkContextSnapshot {
+  kind: string;
+  id: string;
+  title: string;
+  subtitle?: string;
+  targetAt?: string;
+  excerpt?: string;
+}
+
 export interface WorkContext {
   schemaVersion: 1;
   definition: SavedNewsFilterDefinition;

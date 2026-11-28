@@ -83,6 +83,8 @@ export function isMyTask(task: Pick<EditorialTask, 'assigneeId' | 'assignedToId'
   return (task.assigneeId || task.assignedToId) === userId;
 }
 
+export { canOpenWorkTarget } from './workTargetAccess';
+
 export const RELATED_ENTITY_LABELS: Record<string, string> = {
   NEWS: 'خبر',
   EPISODE: 'حلقة',
@@ -90,6 +92,10 @@ export const RELATED_ENTITY_LABELS: Record<string, string> = {
   BULLETIN: 'نشرة',
   BULLETIN_STORY: 'قصة في نشرة',
   MESSAGE: 'رسالة',
+  CARD: 'تكليف',
+  REQUEST: 'طلب قسم',
+  DIARY: 'موعد تغطية',
+  BOOKING: 'حجز مورد',
 };
 
 /**
@@ -117,6 +123,16 @@ export function relatedTaskPath(
       return `/news/${encodeURIComponent(id)}`;
     case 'EPISODE':
       return `/episodes/${encodeURIComponent(id)}`;
+    case 'PROGRAM':
+      return `/programs/${encodeURIComponent(id)}`;
+    case 'CARD':
+      return `/cards/${encodeURIComponent(id)}`;
+    case 'REQUEST':
+      return `/requests/${encodeURIComponent(id)}`;
+    case 'DIARY':
+      return `/diary/${encodeURIComponent(id)}`;
+    case 'BOOKING':
+      return `/bookings/${encodeURIComponent(id)}`;
     default:
       return null;
   }

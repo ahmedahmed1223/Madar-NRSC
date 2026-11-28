@@ -23,7 +23,7 @@ import { messageWorkMediaIds, type PrivateMessageMedia } from '../shared/message
 import type { AuthContext } from './auth';
 import { videosError } from '../shared/newsVideos';
 import { settingsError } from '../shared/settings';
-import { allowsModule, moduleForRecord, moduleSubject, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
+import { allowsModule, moduleForCollection, moduleForRecord, moduleSubject, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
 import { inferredStationPolicyChangeError, moduleAllowed, moduleAllowsRecord } from './moduleAccess';
 import { canGovernCard, cardChangeError, cardContextOf, GOVERN_DENIED, isStepOpen } from '../shared/productionCards';
 import { evaluatePermission } from '../shared/rbac';
@@ -409,10 +409,21 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
       const error = scope.errorFor((list?.('users') || []).find(u => u.id === assigneeId));
       if (error) return error;
     }
-    const targets: Record<string, CollectionName> = { NEWS: 'news', EPISODE: 'episodes', PROGRAM: 'programs', BULLETIN: 'bulletins', BULLETIN_STORY: 'bulletinStories' };
+    const targets: Record<string, CollectionName> = {
+      NEWS: 'news',
+      EPISODE: 'episodes',
+      PROGRAM: 'programs',
+      BULLETIN: 'bulletins',
+      BULLETIN_STORY: 'bulletinStories',
+      CARD: 'productionCards',
+      REQUEST: 'requests',
+      DIARY: 'diary',
+      BOOKING: 'bookings',
+    };
     const target = Object.hasOwn(targets, after.relatedEntityType) ? targets[after.relatedEntityType] : undefined;
     if (target && (before?.relatedEntityType !== after.relatedEntityType || before?.relatedEntityId !== after.relatedEntityId)) {
-      if ((target === 'episodes' || target === 'programs') && !moduleAllowed(auth, 'programmes')) return MODULE_UNAVAILABLE;
+      const targetModule = moduleForCollection(target);
+      if (targetModule && !moduleAllowed(auth, targetModule)) return MODULE_UNAVAILABLE;
       if (!(list?.(target) || []).some((r: any) => r.id === after.relatedEntityId && !r.deletedAt)) return 'موضع التكليف غير متاح';
     }
   }

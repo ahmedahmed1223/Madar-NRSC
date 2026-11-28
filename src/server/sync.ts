@@ -78,6 +78,8 @@ import {
   stampCue,
   stamp,
   stampMessage,
+  stampTaskContextSnapshot,
+  stampCardContextSnapshot,
   propagateReferenceRename,
 } from './syncStampers';
 import {
@@ -825,9 +827,16 @@ export class SyncService {
             after.messageOrigin = messageActionOrigin(message);
           }
         }
+        if (collection === 'tasks' || collection === 'productionCards') {
+          if (before?.contextSnapshot !== undefined) after.contextSnapshot = before.contextSnapshot;
+          else delete after.contextSnapshot;
+        }
         const denied = POLICIES[collection]({ auth, collection, kind, before, after, list: this.listData });
         if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
 
+        if (collection === 'tasks' && !after.deletedAt) {
+          after = stampTaskContextSnapshot(this.db, before, after, auth);
+        }
         if (collection === 'news' && (before?.digitalPackage !== undefined || after.digitalPackage !== undefined)) {
           const prepared = prepareDigitalPackage(before, after, { id: auth.user.id, canApprove: auth.can('news.approve'), now: new Date().toISOString() });
           if (prepared.error) return { ok: false, code: 'FORBIDDEN', message: prepared.error, current } as SyncOpResult;
@@ -854,7 +863,7 @@ export class SyncService {
           };
           const attached = new Set(before?.mediaIds || []);
           if ((after.mediaIds || []).some((mid: string) => !attached.has(mid) && !mediaTitle(mid))) throw new SyncReject('INVALID', 'الملف المرفق غير موجود في مكتبة الوسائط');
-          after = stampCard(before, after, auth.user, users, stepTypesOf(this.db.getRow('settings', SINGLETON_ID)?.d), auth.can('cards.manage'), { mediaTitle });
+          after = stampCardContextSnapshot(this.db, before, stampCard(before, after, auth.user, users, stepTypesOf(this.db.getRow('settings', SINGLETON_ID)?.d), auth.can('cards.manage'), { mediaTitle }));
         }
         if (collection === 'users') {
           // 2FA status is owned by the server (enrolment endpoints), never by the client.

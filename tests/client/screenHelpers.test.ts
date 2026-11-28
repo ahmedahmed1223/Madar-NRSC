@@ -53,6 +53,11 @@ describe('task board helpers', () => {
     expect(relatedTaskPath({ relatedEntityType: 'BULLETIN', relatedEntityId: 'b1' })).toBe('/bulletins/b1');
     expect(relatedTaskPath({ relatedEntityType: 'NEWS', relatedEntityId: 'n1' })).toBe('/news/n1');
     expect(relatedTaskPath({ relatedEntityType: 'EPISODE', relatedEntityId: 'e1' })).toBe('/episodes/e1');
+    expect(relatedTaskPath({ relatedEntityType: 'PROGRAM', relatedEntityId: 'p1' })).toBe('/programs/p1');
+    expect(relatedTaskPath({ relatedEntityType: 'CARD', relatedEntityId: 'c1' })).toBe('/cards/c1');
+    expect(relatedTaskPath({ relatedEntityType: 'REQUEST', relatedEntityId: 'r1' })).toBe('/requests/r1');
+    expect(relatedTaskPath({ relatedEntityType: 'DIARY', relatedEntityId: 'd1' })).toBe('/diary/d1');
+    expect(relatedTaskPath({ relatedEntityType: 'BOOKING', relatedEntityId: 'bk1' })).toBe('/bookings/bk1');
     expect(relatedTaskPath({ relatedEntityType: 'BULLETIN_STORY', relatedEntityId: 's1' }, (id) => (id === 's1' ? 'b9' : undefined))).toBe('/bulletins/b9');
     expect(relatedTaskPath({ relatedEntityType: 'BULLETIN_STORY', relatedEntityId: 'gone' }, () => undefined)).toBeNull();
     expect(relatedTaskPath({ relatedEntityType: 'GENERAL', relatedEntityId: 'x' })).toBeNull();

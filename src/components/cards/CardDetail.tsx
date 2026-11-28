@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ExternalLink, FileText, Gavel, LayoutTemplate, Link2, Paperclip, Pencil, Play, Send, Sparkles, Undo2, UserPlus, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ExternalLink, FileText, Gavel, LayoutTemplate, Link2, Lock, Paperclip, Pencil, Play, Send, Sparkles, Undo2, UserPlus, Users, X } from 'lucide-react';
 import { apiService } from '../../services/api';
+import { RELATED_ENTITY_LABELS } from '../../services/taskBoard';
+import { canOpenWorkTarget, cardTargetPath } from '../../services/workTargetAccess';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { CardBriefReview } from './CardBriefReview';
 import { CardConsolidationControl } from './CardConsolidationControl';
@@ -368,13 +370,36 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           {card.dueAt && <span className="text-slate-600">التسليم: {when(card.dueAt)}</span>}
           {card.airAt && <span className="text-slate-600">البث: {when(card.airAt)}</span>}
           <span className="text-slate-600">صاحب القرار: {card.ownerName || '—'}</span>
-          {card.target && onOpenTarget && card.target.kind !== 'bulletin' && (
-            <button type="button" onClick={() => onOpenTarget(card)} className="inline-flex items-center gap-1 text-blue-700 hover:underline">
-              <Link2 className="w-3 h-3" />
-              {card.target.title}
-            </button>
-          )}
+          {card.target && (() => {
+            const path = cardTargetPath(card);
+            const snap = card.contextSnapshot;
+            const kindLabel = RELATED_ENTITY_LABELS[snap?.kind || card.target.kind.toUpperCase()] || 'سجل';
+            const displayTitle = snap?.title || card.target.title;
+            const targetOpenable = !!path && !!onOpenTarget && canOpenWorkTarget(apiService.getCurrentUser(), path);
+            if (targetOpenable) {
+              return (
+                <button type="button" onClick={() => onOpenTarget(card)} className="inline-flex items-center gap-1 text-blue-700 hover:underline">
+                  <Link2 className="w-3 h-3" />
+                  {displayTitle}
+                </button>
+              );
+            }
+            return (
+              <span data-testid="work-context-badge" className="inline-flex flex-wrap items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-700 font-semibold">
+                <Lock className="w-3 h-3 text-slate-500 shrink-0" aria-hidden="true" />
+                <span>{kindLabel}: {displayTitle}</span>
+                {snap?.subtitle && <span className="text-slate-500 font-normal">· {snap.subtitle}</span>}
+                {snap?.targetAt && <span className="text-slate-500 font-normal">· {when(snap.targetAt)}</span>}
+              </span>
+            );
+          })()}
         </div>
+        {card.target && card.contextSnapshot?.excerpt && !canOpenWorkTarget(apiService.getCurrentUser(), cardTargetPath(card)) && (
+          <div data-testid="work-context-excerpt" className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+            <p className="font-bold text-slate-800 mb-0.5">ملخص السياق المرتبط</p>
+            <p className="text-slate-600">{card.contextSnapshot.excerpt}</p>
+          </div>
+        )}
 
         {progress.total > 0 && (
           <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-label="تقدم التكليف" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
