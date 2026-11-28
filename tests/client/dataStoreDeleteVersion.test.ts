@@ -145,4 +145,64 @@ describe('DataStore delete baseV preservation', () => {
 
     store.stop();
   });
+
+  it('also preserves baseV when deleting personalNotes so private note deletion succeeds without CONFLICT', async () => {
+    const PERSONAL_NOTES_KEY = COLLECTIONS.personalNotes.storageKey;
+    let rev = 1;
+    const rows = new Map<string, EntityRow>();
+    const receivedOps: SyncOp[] = [];
+    const transport: Transport = async <T>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> => {
+      if (url === '/api/v1/data') {
+        return { rev, dbId: 'db-notes', collections: { personalNotes: [...rows.values()] } } as T;
+      }
+      if (url.startsWith('/api/v1/data/changes')) {
+        return { rev, dbId: 'db-notes', reset: false, changes: [] } as T;
+      }
+      if (url === '/api/v1/data/sync') {
+        const ops = ((init?.json as { ops?: SyncOp[] })?.ops || []) as SyncOp[];
+        const results = ops.map((op) => {
+          receivedOps.push(op);
+          const current = rows.get(op.id);
+          if (op.op === 'delete') {
+            if (!current) return { ok: true as const };
+            if (op.baseV !== current.v) {
+              return { ok: false as const, code: 'CONFLICT' as const, message: 'تغيّر السجل', current };
+            }
+            rows.delete(op.id);
+            rev += 1;
+            return { ok: true as const, row: { ...current, v: current.v + 1, deleted: true } };
+          }
+          const nextV = current ? current.v + 1 : 1;
+          const saved: EntityRow = { c: op.c, id: op.id, v: nextV, p: op.p ?? 0, d: op.d };
+          rows.set(op.id, saved);
+          rev += 1;
+          return { ok: true as const, row: saved };
+        });
+        return { rev, dbId: 'db-notes', results } as T;
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+
+    const store = new DataStore(transport, false);
+    const conflicts: string[] = [];
+    store.subscribe((ev) => {
+      if (ev.type === 'sync-error' && ev.code === 'CONFLICT') conflicts.push(ev.message);
+    });
+    await store.start('usr-6');
+
+    store.set(PERSONAL_NOTES_KEY, [{ id: 'pn-1', title: 'ملاحظة خاصة', body: 'نص أولي', ownerId: 'usr-6' }]);
+    await store.settle();
+    store.set(PERSONAL_NOTES_KEY, [{ id: 'pn-1', title: 'ملاحظة خاصة', body: 'نص محدّث', ownerId: 'usr-6' }]);
+    await store.settle();
+    expect(rows.get('pn-1')?.v).toBe(2);
+
+    store.set(PERSONAL_NOTES_KEY, []);
+    await store.settle();
+
+    const deleteOp = receivedOps.find((op) => op.c === 'personalNotes' && op.op === 'delete' && op.id === 'pn-1');
+    expect(deleteOp?.baseV).toBe(2);
+    expect(conflicts).toEqual([]);
+    expect(rows.has('pn-1')).toBe(false);
+    store.stop();
+  });
 });
