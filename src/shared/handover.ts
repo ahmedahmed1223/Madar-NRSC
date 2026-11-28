@@ -168,7 +168,7 @@ export function buildHandover(cards: ProductionCard[], options: HandoverOptions)
 
     const isBlocked = status === 'BLOCKED';
     const isUrgent = task.priority === 'URGENT' || task.priority === 'CRITICAL';
-    const isOverdue = taskOverdueMs(task, now) > 0;
+    const isOverdue = taskOverdueMs({ dueDate: task.dueDate, status }, now) > 0;
     if (!isBlocked && !(isUrgent && isOverdue)) continue;
 
     const holder =

@@ -38,10 +38,12 @@ function isValidDefinition(value: unknown): value is SavedTaskFilterDefinition {
   );
 }
 
-export function loadSavedTaskFilters(userId: string, storage: Pick<Storage, 'getItem'> = localStorage): SavedTaskFilterView[] {
+export function loadSavedTaskFilters(userId: string, storage?: Pick<Storage, 'getItem'>): SavedTaskFilterView[] {
   if (!userId) return [];
   try {
-    const raw = storage.getItem(savedTaskFiltersKey(userId));
+    const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+    if (!target) return [];
+    const raw = target.getItem(savedTaskFiltersKey(userId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -63,11 +65,13 @@ export function loadSavedTaskFilters(userId: string, storage: Pick<Storage, 'get
 export function persistSavedTaskFilters(
   userId: string,
   views: SavedTaskFilterView[],
-  storage: Pick<Storage, 'setItem'> = localStorage,
+  storage?: Pick<Storage, 'setItem'>,
 ): boolean {
   if (!userId) return false;
   try {
-    storage.setItem(savedTaskFiltersKey(userId), JSON.stringify(views.slice(0, MAX_SAVED_TASK_FILTERS)));
+    const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+    if (!target) return false;
+    target.setItem(savedTaskFiltersKey(userId), JSON.stringify(views.slice(0, MAX_SAVED_TASK_FILTERS)));
     return true;
   } catch {
     return false;

@@ -246,7 +246,7 @@ export interface AssigneeLoadInfo {
 
 /** Computes each colleague's current on-duty status and open work count (open tasks + open card steps). */
 export function buildAssigneeLoadMap(
-  tasks: Pick<EditorialTask, 'assigneeId' | 'assignedToId' | 'status' | 'deletedAt'>[],
+  tasks: (Pick<EditorialTask, 'assigneeId' | 'assignedToId' | 'status'> & { deletedAt?: string | null })[],
   cards: Pick<ProductionCard, 'status' | 'deletedAt' | 'steps'>[],
   roster: RosterEntry[],
   now: number,

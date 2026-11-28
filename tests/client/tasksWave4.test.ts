@@ -110,7 +110,7 @@ describe('Unified Work Inbox (buildUnifiedWorkItems)', () => {
     { id: 'r1', title: 'طلب جرافيك عاجل', type: 'graphics', status: 'PENDING', priority: 'URGENT', assigneeId: 'u1', dueAt: '2026-11-18T11:00:00Z' },
   ];
   const samplePersonal = [
-    { id: 'p1', ownerId: 'u1', title: 'مراجعة قائمة الملاحظات', completed: false, createdAt: '2026-11-18T08:00:00Z', updatedAt: '2026-11-18T08:00:00Z' },
+    { id: 'p1', ownerId: 'u1', title: 'مراجعة قائمة الملاحظات', notes: '', dueAt: null, reminderAt: null, reminderSentFor: null, completed: false, createdAt: '2026-11-18T08:00:00Z', updatedAt: '2026-11-18T08:00:00Z' },
   ];
 
   it('strictly omits disabled modules', () => {
