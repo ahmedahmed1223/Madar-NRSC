@@ -39,8 +39,19 @@ export function deliverablesError(value: unknown): string | null {
     if (d.kind !== 'file' && d.kind !== 'link') return 'نوع مرفق التسليم غير معروف';
     if (typeof d.name !== 'string' || !d.name.trim() || d.name.length > 240) return 'اسم مرفق التسليم مطلوب وبحد أقصى 240 حرفاً';
     if (typeof d.url !== 'string' || !d.url.trim() || d.url.length > 2000) return 'رابط مرفق التسليم غير صالح';
-    if (d.kind === 'link' && !/^https?:\/\/\S+$/i.test(d.url)) return 'رابط التسليم يجب أن يبدأ بـ http أو https';
-    if (d.kind === 'file' && !(d.url.startsWith('/api/v1/work/files/') || /^https?:\/\/\S+$/i.test(d.url))) return 'مسار ملف التسليم غير صالح';
+    if (d.kind === 'link') {
+      if (!/^https?:\/\/\S+$/i.test(d.url)) return 'رابط التسليم يجب أن يبدأ بـ http أو https';
+      if (d.uploadId !== undefined) return 'الرابط الخارجي لا يحمل معرّف ملف مرفوع';
+      if (d.url.includes('/api/v1/work/files/')) return 'الرابط الخارجي لا يمكن أن يشير إلى ملفات التسليم الداخلية';
+    }
+    if (d.kind === 'file') {
+      if (!(d.url.startsWith('/api/v1/work/files/') || /^https?:\/\/\S+$/i.test(d.url))) return 'مسار ملف التسليم غير صالح';
+      if (d.url.startsWith('/api/v1/work/files/')) {
+        const urlId = d.url.slice('/api/v1/work/files/'.length).split(/[?#]/, 1)[0];
+        if (!urlId || !ENTITY_ID_PATTERN.test(urlId)) return 'مسار ملف التسليم غير صالح';
+        if (typeof d.uploadId === 'string' && d.uploadId && urlId !== d.uploadId) return 'معرّف ملف التسليم لا يطابق مساره';
+      }
+    }
     if (d.uploadId !== undefined && (typeof d.uploadId !== 'string' || !ENTITY_ID_PATTERN.test(d.uploadId))) return 'معرّف ملف الرفع غير صالح';
     if (d.note !== undefined && d.note !== null && (typeof d.note !== 'string' || d.note.length > 500)) return 'ملاحظة مرفق التسليم بحد أقصى 500 حرف';
   }

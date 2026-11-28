@@ -767,5 +767,325 @@ describe('standalone low-privilege work mode — Work-First DashboardView & role
   });
 });
 
+describe('Wave 1 security regression tests', () => {
+  it('blocks work_uploads IDOR via Vector A (kind=link id spoofing / mismatched file url) and Vector B (soft-delete smuggling)', async () => {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const victim = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const attacker = await loginAgent(server.app, 'editor@akhbar.tv');
+    const victimId = (await victim.get('/api/v1/auth/me')).body.user.id as string;
+    const attackerId = (await attacker.get('/api/v1/auth/me')).body.user.id as string;
+
+    // Give attacker tasks.create_assign + cards.manage so they can soft-delete tasks & cards
+    const attRow = server.db.getRow('users', attackerId)!;
+    server.db.writeRow('users', attackerId, {
+      ...attRow.d,
+      customPermissions: ['tasks.view', 'tasks.create_assign', 'cards.view', 'cards.work', 'cards.manage'],
+    }, attRow.p, null);
+
+    // Victim uploads a confidential deliverable without attaching it to any task
+    const uploadRes = await victim.post('/api/v1/work/upload')
+      .set('X-NRCS-Client', 'web')
+      .set('Content-Type', 'text/plain')
+      .set('X-File-Name', encodeURIComponent('confidential.txt'))
+      .send(Buffer.from('TOP-SECRET-DELIVERABLE'))
+      .expect(201);
+    const victimUpload = uploadRes.body.deliverable;
+    const victimUploadId = victimUpload.id as string;
+
+    await attacker.get(victimUpload.url).expect(404);
+
+    // Vector A1: kind='link' carrying id: victimUploadId must NOT grant access to victim's upload
+    const linkSpoofTask = await syncOp(attacker, 'tasks', 'tsk-idor-link-id', {
+      id: 'tsk-idor-link-id',
+      title: 'محاولة رابط خارجي بنفس المعرّف',
+      status: 'TODO',
+      priority: 'NORMAL',
+      assigneeId: attackerId,
+      deliverables: [{
+        id: victimUploadId,
+        kind: 'link',
+        name: 'رابط خارجي',
+        url: 'https://example.com/public-note',
+      }],
+    });
+    expect(linkSpoofTask.ok).toBe(true);
+    await attacker.get(victimUpload.url).expect(404);
+
+    // Vector A2: kind='link' with uploadId or /api/v1/work/files/ URL is rejected
+    const linkWithUploadId = await syncOp(attacker, 'tasks', 'tsk-idor-link-uid', {
+      id: 'tsk-idor-link-uid',
+      title: 'محاولة رابط مع uploadId',
+      status: 'TODO',
+      priority: 'NORMAL',
+      assigneeId: attackerId,
+      deliverables: [{
+        id: 'dlv-link-1',
+        kind: 'link',
+        name: 'رابط مشبوه',
+        url: 'https://example.com/public-note',
+        uploadId: victimUploadId,
+      }],
+    });
+    expect(linkWithUploadId.ok).toBe(false);
+
+    const linkWithInternalUrl = await syncOp(attacker, 'tasks', 'tsk-idor-link-internal', {
+      id: 'tsk-idor-link-internal',
+      title: 'محاولة رابط بمسار داخلي',
+      status: 'TODO',
+      priority: 'NORMAL',
+      assigneeId: attackerId,
+      deliverables: [{
+        id: 'dlv-link-2',
+        kind: 'link',
+        name: 'رابط داخلي مزيف',
+        url: `https://evil.example/api/v1/work/files/${victimUploadId}`,
+      }],
+    });
+    expect(linkWithInternalUrl.ok).toBe(false);
+
+    // Vector A3: kind='file' with disagreeing uploadId and /api/v1/work/files/<id> URL is rejected
+    const ownUploadRes = await attacker.post('/api/v1/work/upload')
+      .set('X-NRCS-Client', 'web')
+      .set('Content-Type', 'text/plain')
+      .set('X-File-Name', encodeURIComponent('own.txt'))
+      .send(Buffer.from('OWN-FILE'))
+      .expect(201);
+    const ownUploadId = ownUploadRes.body.deliverable.id as string;
+
+    const mismatchedFile = await syncOp(attacker, 'tasks', 'tsk-idor-mismatch', {
+      id: 'tsk-idor-mismatch',
+      title: 'محاولة تعارض uploadId و url',
+      status: 'TODO',
+      priority: 'NORMAL',
+      assigneeId: attackerId,
+      deliverables: [{
+        id: 'dlv-mismatch',
+        kind: 'file',
+        name: 'ملف متعارض',
+        uploadId: ownUploadId,
+        url: `/api/v1/work/files/${victimUploadId}`,
+      }],
+    });
+    expect(mismatchedFile.ok).toBe(false);
+
+    // Vector B: Soft-delete smuggling on tasks AND productionCards must be rejected
+    const cleanTask = await syncOp(attacker, 'tasks', 'tsk-idor-softdel', {
+      id: 'tsk-idor-softdel',
+      title: 'مهمة عادية',
+      status: 'TODO',
+      priority: 'NORMAL',
+      assigneeId: attackerId,
+    });
+    expect(cleanTask.ok).toBe(true);
+
+    const smuggleTask = await syncOp(attacker, 'tasks', 'tsk-idor-softdel', {
+      ...cleanTask.row.d,
+      deletedAt: new Date().toISOString(),
+      deliverables: [victimUpload],
+    }, cleanTask.row.v);
+    expect(smuggleTask.ok).toBe(false);
+    await attacker.get(victimUpload.url).expect(404);
+
+    const cleanCard = await syncOp(attacker, 'productionCards', 'crd-idor-softdel', {
+      id: 'crd-idor-softdel',
+      title: 'تكليف عادي',
+      kind: 'OPERATIONS',
+      priority: 'NORMAL',
+      status: 'OPEN',
+      ownerId: attackerId,
+      steps: [{ id: 'st-1', type: 'prep', status: 'TODO', complexity: 1, assigneeId: attackerId }],
+    });
+    expect(cleanCard.ok).toBe(true);
+
+    const smuggleCard = await syncOp(attacker, 'productionCards', 'crd-idor-softdel', {
+      ...cleanCard.row.d,
+      deletedAt: new Date().toISOString(),
+      deliverables: [victimUpload],
+    }, cleanCard.row.v);
+    expect(smuggleCard.ok).toBe(false);
+    await attacker.get(victimUpload.url).expect(404);
+
+    // Confirm victim and admin (once victim attaches legitimately) still work normally
+    expect(victimId).toBeTruthy();
+    await victim.get(victimUpload.url).expect(200);
+    await admin.get(victimUpload.url).expect(404);
+  });
+
+  it('prevents contextSnapshot info disclosure when user lacks news.view and preserves snapshot on unchanged links', async () => {
+    server.db.writeRow('roles', 'role-no-news-mgr', {
+      id: 'role-no-news-mgr',
+      roleCode: 'NO_NEWS_MGR',
+      nameAr: 'منسق بدون أخبار',
+      nameEn: 'Coordinator Without News',
+      description: 'يدير المهام والتكليفات بدون صلاحية عرض الأخبار',
+      isSystem: false,
+      permissions: ['tasks.view', 'tasks.create_assign', 'cards.view', 'cards.work', 'cards.manage'],
+      allowedScreens: ['messages', 'cards', 'tasks'],
+    }, 0, null);
+
+    const u2 = server.db.getRow('users', 'usr-2')!;
+    server.db.writeRow('users', 'usr-2', {
+      ...u2.d,
+      role: 'SUPPORT_SERVICES',
+      customRoleId: 'role-no-news-mgr',
+      customPermissions: [],
+      workflowRoles: { news: 'MANAGER', operations: 'MANAGER' },
+    }, u2.p, null);
+
+    // Seed a confidential news item
+    server.db.writeRow('news', 'news-secret-1', {
+      id: 'news-secret-1',
+      title: 'تقرير استقصائي سري للغاية',
+      shortTitle: 'سري',
+      slug: 'secret-investigation',
+      content: '<p>محتوى سري يجب ألا يتسرب عبر contextSnapshot</p>',
+      summary: 'ملخص سري للغاية',
+      mainImageUrl: '',
+      sourceId: 'src-1',
+      categoryId: 'cat-1',
+      categoryName: 'تحقيقات',
+      locationName: 'خاص',
+      authorId: 'usr-1',
+      priority: 'HIGH',
+      status: 'DRAFT',
+      keywords: [],
+      isBreaking: false,
+      workflowLogs: [],
+      viewsCount: 0,
+      createdAt: '2026-11-28T08:00:00.000Z',
+      updatedAt: '2026-11-28T08:00:00.000Z',
+    }, 0, null);
+
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const noNewsMgr = await loginAgent(server.app, 'editor@akhbar.tv');
+
+    // Linking a task to a confidential news ID without news.view is rejected with the same non-oracle error
+    const taskProbeSecret = await syncOp(noNewsMgr, 'tasks', 'tsk-probe-secret', {
+      id: 'tsk-probe-secret',
+      title: 'استعلام سري',
+      status: 'TODO',
+      priority: 'NORMAL',
+      assigneeId: 'usr-2',
+      relatedEntityType: 'NEWS',
+      relatedEntityId: 'news-secret-1',
+    });
+    const taskProbeMissing = await syncOp(noNewsMgr, 'tasks', 'tsk-probe-missing', {
+      id: 'tsk-probe-missing',
+      title: 'استعلام غير موجود',
+      status: 'TODO',
+      priority: 'NORMAL',
+      assigneeId: 'usr-2',
+      relatedEntityType: 'NEWS',
+      relatedEntityId: 'news-does-not-exist',
+    });
+    expect(taskProbeSecret.ok).toBe(false);
+    expect(taskProbeMissing.ok).toBe(false);
+    expect(taskProbeSecret.message).toBe('موضع التكليف غير متاح');
+    expect(taskProbeSecret.message).toBe(taskProbeMissing.message);
+
+    // Linking a productionCard to a confidential news ID without news.view is also rejected with the same error
+    const cardProbeSecret = await syncOp(noNewsMgr, 'productionCards', 'crd-probe-secret', {
+      id: 'crd-probe-secret',
+      title: 'بطاقة استعلام سري',
+      kind: 'NEWS',
+      priority: 'NORMAL',
+      status: 'OPEN',
+      ownerId: 'usr-2',
+      target: { kind: 'news', id: 'news-secret-1', title: 'probe' },
+      steps: [{ id: 's1', type: 'prep', status: 'TODO', complexity: 1, assigneeId: 'usr-2' }],
+    });
+    const cardProbeMissing = await syncOp(noNewsMgr, 'productionCards', 'crd-probe-missing', {
+      id: 'crd-probe-missing',
+      title: 'بطاقة استعلام غير موجود',
+      kind: 'NEWS',
+      priority: 'NORMAL',
+      status: 'OPEN',
+      ownerId: 'usr-2',
+      target: { kind: 'news', id: 'news-does-not-exist', title: 'probe' },
+      steps: [{ id: 's1', type: 'prep', status: 'TODO', complexity: 1, assigneeId: 'usr-2' }],
+    });
+    expect(cardProbeSecret.ok).toBe(false);
+    expect(cardProbeMissing.ok).toBe(false);
+    expect(cardProbeSecret.message).toBe('موضع التكليف غير متاح');
+    expect(cardProbeSecret.message).toBe(cardProbeMissing.message);
+
+    // When admin (with news.view) creates a card linked to news-secret-1, noNewsMgr updating a step preserves before.contextSnapshot
+    const legitCard = await syncOp(admin, 'productionCards', 'crd-legit-news', {
+      id: 'crd-legit-news',
+      title: 'بطاقة رسمية مرتبطة بخبر',
+      kind: 'NEWS',
+      priority: 'NORMAL',
+      status: 'OPEN',
+      ownerId: 'usr-1',
+      target: { kind: 'news', id: 'news-secret-1', title: 'تقرير استقصائي سري للغاية' },
+      steps: [{ id: 's1', type: 'prep', status: 'TODO', complexity: 1, assigneeId: 'usr-2' }],
+    });
+    expect(legitCard.ok).toBe(true);
+    expect(legitCard.row.d.contextSnapshot).toMatchObject({
+      kind: 'NEWS',
+      id: 'news-secret-1',
+      title: 'تقرير استقصائي سري للغاية',
+    });
+
+    const stepUpdate = await syncOp(noNewsMgr, 'productionCards', 'crd-legit-news', {
+      ...legitCard.row.d,
+      steps: legitCard.row.d.steps.map((s: any) => ({ ...s, status: 'IN_PROGRESS' })),
+    }, legitCard.row.v);
+    expect(stepUpdate.ok).toBe(true);
+    expect(stepUpdate.row.d.contextSnapshot).toEqual(legitCard.row.d.contextSnapshot);
+  });
+
+  it('enforces canOpenWorkTarget card presence for non-assigned_only users and locks deptOnly dropdown in WorkloadView', async () => {
+    const { canOpenWorkTarget } = await import('../../src/services/workTargetAccess');
+    const { apiService } = await import('../../src/services/api');
+    const { dataStore } = await import('../../src/services/dataStore');
+    const { COLLECTIONS } = await import('../../src/shared/collections');
+
+    const roles = [{
+      id: 'role-ops-coord-ui',
+      roleCode: 'OPS_COORD_UI',
+      nameAr: 'منسق عمليات',
+      nameEn: 'Ops Coord',
+      description: '',
+      isSystem: false,
+      permissions: ['cards.view', 'cards.manage', 'workload.view_department'],
+      screens: ['cards', 'workload'],
+    }];
+    const settings = { id: 'singleton', moduleAccess: {} };
+    const syncedCards = [{ id: 'crd-visible', title: 'بطاقة مرئية', kind: 'OPERATIONS', priority: 'NORMAL', status: 'OPEN', steps: [] }];
+
+    const fromFixture = (key: string, fallback: unknown) => {
+      if (key === COLLECTIONS.roles.storageKey) return roles;
+      if (key === COLLECTIONS.settings.storageKey) return settings;
+      if (key === COLLECTIONS.productionCards.storageKey) return syncedCards;
+      return fallback;
+    };
+    vi.spyOn(dataStore, 'get').mockImplementation(fromFixture as any);
+    vi.spyOn(dataStore, 'getSnapshot').mockImplementation(fromFixture as any);
+    vi.spyOn(apiService, 'getCard').mockImplementation((id: string) => syncedCards.find(c => c.id === id) as any);
+    vi.spyOn(apiService, 'getConversations').mockReturnValue([]);
+
+    const coordNoDept: any = { id: 'u-coord-nodept', fullName: 'منسق بلا قسم', role: 'SUPPORT_SERVICES', customRoleId: 'role-ops-coord-ui', departmentId: 'production', isActive: true };
+    const otherUser: any = { id: 'u-other-dept', fullName: 'زميل قسم آخر', role: 'EDITOR', departmentId: 'montage', isActive: true };
+
+    // Non-assigned_only user cannot open a card ID absent from apiService.getCard (e.g. out-of-track card)
+    expect(canOpenWorkTarget(coordNoDept, '/cards/crd-visible')).toBe(true);
+    expect(canOpenWorkTarget(coordNoDept, '/cards/crd-other-track')).toBe(false);
+
+    // WorkloadView with deptOnly hides users from other departments and omits «كل الأقسام»
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { WorkloadView } = await import('../../src/views/WorkloadView');
+    const html = renderToStaticMarkup(React.createElement(WorkloadView, {
+      currentUser: coordNoDept,
+      users: [coordNoDept, otherUser],
+      onOpen: () => undefined,
+    }));
+    expect(html).not.toContain('كل الأقسام');
+    expect(html).not.toContain('زميل قسم آخر');
+  });
+});
+
+
 
 

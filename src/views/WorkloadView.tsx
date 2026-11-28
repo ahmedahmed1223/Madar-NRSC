@@ -180,7 +180,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             (u) =>
               u.isActive !== false &&
               !u.deletedAt &&
-              (!deptOnly || !userDeptId || departmentIdOf(u) === userDeptId) &&
+              (!deptOnly || (!!userDeptId && departmentIdOf(u) === userDeptId) || u.id === currentUser.id) &&
               (seesEverything || (u.stationId && scope.has(u.stationId)) || u.id === currentUser.id)
           )
         : users.filter((u) => u.id === currentUser.id),
@@ -210,7 +210,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const scopedItems = useMemo(() => (seesEverything ? items : items.filter((i) => i.stationId && scope.has(i.stationId))), [items, scope, seesEverything]);
 
   // Filters: station, department and role pick the people; their work follows them.
-  const teamFiltered = department !== 'ALL' || role !== 'ALL';
+  const teamFiltered = deptOnly || department !== 'ALL' || role !== 'ALL';
   const matchesTeam = (u: User) => (department === 'ALL' || departmentIdOf(u) === department) && (role === 'ALL' || roleIdOf(u) === role);
   const teamUsers = visibleUsers.filter(matchesTeam);
   const inStation = stationFilterMatcher(station, groups, stations);
@@ -467,8 +467,15 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           <div role="group" aria-label="تصفية عبء العمل وتصديره" className={FILTER_BAR}>
             {periodFilter}
             {stationSelect(station, setStation, seesEverything ? 'كل المحطات' : 'محطاتي', true)}
-            <select aria-label="القسم" value={department} onChange={(e) => setDepartment(e.target.value)} className={SELECT}>
-              <option value="ALL">كل الأقسام</option>
+            <select
+              aria-label="القسم"
+              value={deptOnly ? (userDeptId || '') : department}
+              onChange={(e) => { if (!deptOnly) setDepartment(e.target.value); }}
+              disabled={deptOnly}
+              className={SELECT}
+            >
+              {!deptOnly && <option value="ALL">كل الأقسام</option>}
+              {deptOnly && !departmentsInUse.length && <option value="">لا يوجد قسم محدد</option>}
               {departmentsInUse.map((d) => (
                 <option key={d.id} value={d.id}>{d.name}</option>
               ))}

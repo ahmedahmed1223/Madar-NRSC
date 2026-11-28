@@ -1002,7 +1002,6 @@ export class NewsroomDatabase {
       if (parsed?.deletedAt || !Array.isArray(parsed?.deliverables)) return [];
       const references = parsed.deliverables.some((item: any) => item && (
         item.uploadId === uploadId ||
-        item.id === uploadId ||
         (typeof item.url === 'string' && item.url.split(/[?#]/, 1)[0] === expectedUrl)
       ));
       return references ? [{ c: collection, d: parsed }] : [];

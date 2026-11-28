@@ -154,12 +154,14 @@ export function receiveWorkUpload(
 }
 
 function extractWorkUploadId(item: Partial<TaskDeliverable>): string | undefined {
-  if (typeof item.uploadId === 'string' && item.uploadId) return item.uploadId;
-  if (typeof item.url === 'string' && item.url.startsWith(WORK_FILE_URL_PREFIX)) {
-    const id = item.url.slice(WORK_FILE_URL_PREFIX.length).split(/[?#]/, 1)[0];
-    return id || undefined;
+  const fromField = typeof item.uploadId === 'string' && item.uploadId ? item.uploadId : undefined;
+  const fromUrl = typeof item.url === 'string' && item.url.startsWith(WORK_FILE_URL_PREFIX)
+    ? item.url.slice(WORK_FILE_URL_PREFIX.length).split(/[?#]/, 1)[0] || undefined
+    : undefined;
+  if (fromField && fromUrl && fromField !== fromUrl) {
+    throw new SyncReject('INVALID', 'معرّف ملف التسليم لا يطابق مساره');
   }
-  return undefined;
+  return fromField || fromUrl;
 }
 
 /**
@@ -177,12 +179,28 @@ export function stampWorkDeliverables(db: NewsroomDatabase, before: any, after: 
 
   const prevByUpload = new Map<string, TaskDeliverable>();
   for (const prev of (before?.deliverables as TaskDeliverable[] | undefined) || []) {
-    const uid = prev && extractWorkUploadId(prev);
+    if (!prev || prev.kind !== 'file') continue;
+    const uid = extractWorkUploadId(prev);
     if (uid) prevByUpload.set(uid, prev);
   }
 
   const now = new Date().toISOString();
   const stamped = (after.deliverables as TaskDeliverable[]).map((item): TaskDeliverable => {
+    if (item.kind === 'link') {
+      if (item.uploadId !== undefined || (typeof item.url === 'string' && item.url.includes(WORK_FILE_URL_PREFIX))) {
+        throw new SyncReject('INVALID', 'الرابط الخارجي لا يمكن أن يشير إلى ملف تسليم داخلي');
+      }
+      return {
+        id: item.id,
+        kind: 'link',
+        name: item.name.trim(),
+        url: item.url.trim(),
+        ...(item.note?.trim() ? { note: item.note.trim() } : {}),
+        addedById: item.addedById || auth.user.id,
+        addedByName: item.addedByName || auth.user.fullName,
+        addedAt: item.addedAt || now,
+      };
+    }
     const uid = extractWorkUploadId(item);
     if (!uid) {
       return {

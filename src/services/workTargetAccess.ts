@@ -33,9 +33,10 @@ export function canOpenWorkTarget(user: User | undefined | null, path: string | 
   if (!RbacService.canOpenScreen(user, view)) return false;
 
   const can = (permission: string) => RbacService.hasPermission(user, permission);
+  if (view === 'cards' && id && !apiService.getCard(id)) return false;
   if (assignedWorkOnly(can)) {
     if (view === 'tasks') return true;
-    if (view === 'cards') return !id || !!apiService.getCard(id);
+    if (view === 'cards') return true;
     return false;
   }
 

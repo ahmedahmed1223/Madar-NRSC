@@ -846,8 +846,9 @@ export class SyncService {
         const denied = POLICIES[collection]({ auth, collection, kind, before, after, list: this.listData });
         if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
 
-        if (collection === 'tasks' && !after.deletedAt) {
-          after = stampWorkDeliverables(this.db, before, stampTaskContextSnapshot(this.db, before, after, auth), auth);
+        if (collection === 'tasks') {
+          if (!after.deletedAt) after = stampTaskContextSnapshot(this.db, before, after, auth);
+          after = stampWorkDeliverables(this.db, before, after, auth);
         }
         if (collection === 'news' && (before?.digitalPackage !== undefined || after.digitalPackage !== undefined)) {
           const prepared = prepareDigitalPackage(before, after, { id: auth.user.id, canApprove: auth.can('news.approve'), now: new Date().toISOString() });
@@ -864,18 +865,21 @@ export class SyncService {
           const now = new Date().toISOString();
           after = stampWorkflowPublication(before, { ...after, name: String(after.name).trim(), builtIn: before?.builtIn === true || undefined, createdById: before?.createdById ?? auth.user.id, createdByName: before?.createdByName ?? auth.user.fullName, createdAt: before?.createdAt ?? now, updatedAt: now }, auth.user, now);
         }
-        if (collection === 'productionCards' && !after.deletedAt) {
-          // Stamped after the policy so the rules compare exactly what the browser sent.
-          const users = new Map<string, any>(this.listData('users').map((u: any) => [u.id, u]));
-          // Library items attached to a card must exist; their titles go into the trail.
-          const mediaTitle = (mediaId: string) => {
-            const item = this.db.getRow('media', mediaId)?.d;
-            if (item?.privateMessageMedia) return item.ownerId === auth.user.id && !item.deletedAt ? 'مرفق رسالة خاص' : undefined;
-            return item && !item.deletedAt ? String(item.title || item.originalName || item.fileName || 'ملف') : undefined;
-          };
-          const attached = new Set(before?.mediaIds || []);
-          if ((after.mediaIds || []).some((mid: string) => !attached.has(mid) && !mediaTitle(mid))) throw new SyncReject('INVALID', 'الملف المرفق غير موجود في مكتبة الوسائط');
-          after = stampWorkDeliverables(this.db, before, stampCardContextSnapshot(this.db, before, stampCard(before, after, auth.user, users, stepTypesOf(this.db.getRow('settings', SINGLETON_ID)?.d), auth.can('cards.manage'), { mediaTitle })), auth);
+        if (collection === 'productionCards') {
+          if (!after.deletedAt) {
+            // Stamped after the policy so the rules compare exactly what the browser sent.
+            const users = new Map<string, any>(this.listData('users').map((u: any) => [u.id, u]));
+            // Library items attached to a card must exist; their titles go into the trail.
+            const mediaTitle = (mediaId: string) => {
+              const item = this.db.getRow('media', mediaId)?.d;
+              if (item?.privateMessageMedia) return item.ownerId === auth.user.id && !item.deletedAt ? 'مرفق رسالة خاص' : undefined;
+              return item && !item.deletedAt ? String(item.title || item.originalName || item.fileName || 'ملف') : undefined;
+            };
+            const attached = new Set(before?.mediaIds || []);
+            if ((after.mediaIds || []).some((mid: string) => !attached.has(mid) && !mediaTitle(mid))) throw new SyncReject('INVALID', 'الملف المرفق غير موجود في مكتبة الوسائط');
+            after = stampCardContextSnapshot(this.db, before, stampCard(before, after, auth.user, users, stepTypesOf(this.db.getRow('settings', SINGLETON_ID)?.d), auth.can('cards.manage'), { mediaTitle }), auth);
+          }
+          after = stampWorkDeliverables(this.db, before, after, auth);
         }
         if (collection === 'users') {
           // 2FA status is owned by the server (enrolment endpoints), never by the client.

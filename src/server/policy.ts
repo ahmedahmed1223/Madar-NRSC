@@ -33,7 +33,7 @@ import { cardWorkflowAccess, cardWorkflowTrack, workflowAccess } from '../shared
 import { mayManageTemplate, publishedWorkflow, templateScope } from '../shared/workflowPublication';
 import { templateChangeError } from '../shared/workflowTemplates';
 import { screensError } from '../shared/screens';
-import { canReadMessage, chatReadsError, conversationChangeError, sendError } from '../shared/chat';
+import { canReadMessage, chatReadsError, conversationChangeError, sendError, splitMessageFocus } from '../shared/chat';
 import { stationsOf, stationGroupsOf, stationScope } from '../shared/stations';
 import { mediaFolderInScope } from '../shared/mediaFolders';
 import { mediaFolderChangeError, mediaPlacementError } from './mediaFolders';
@@ -436,10 +436,21 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
       BOOKING: 'bookings',
     };
     const target = Object.hasOwn(targets, after.relatedEntityType) ? targets[after.relatedEntityType] : undefined;
-    if (target && (before?.relatedEntityType !== after.relatedEntityType || before?.relatedEntityId !== after.relatedEntityId)) {
+    const linkChanged = before?.relatedEntityType !== after.relatedEntityType || before?.relatedEntityId !== after.relatedEntityId;
+    if (target && linkChanged) {
       const targetModule = moduleForCollection(target);
       if (targetModule && !moduleAllowed(auth, targetModule)) return MODULE_UNAVAILABLE;
-      if (!(list?.(target) || []).some((r: any) => r.id === after.relatedEntityId && !r.deletedAt)) return 'موضع التكليف غير متاح';
+      const lookup = list ? (c: CollectionName, id: string) => (c === 'settings' ? list('settings')[0] : list(c).find((r: any) => r.id === id)) : undefined;
+      const targetRow = (list?.(target) || []).find((r: any) => r.id === after.relatedEntityId && !r.deletedAt);
+      if (!targetRow || !canRead(auth, target, targetRow, lookup)) return 'موضع التكليف غير متاح';
+    }
+    if (after.relatedEntityType === 'MESSAGE' && linkChanged) {
+      const targetModule = moduleForCollection('messages');
+      if (targetModule && !moduleAllowed(auth, targetModule)) return MODULE_UNAVAILABLE;
+      const msgId = splitMessageFocus(String(after.relatedEntityId || '')).messageId || String(after.relatedEntityId || '');
+      const lookup = list ? (c: CollectionName, id: string) => (c === 'settings' ? list('settings')[0] : list(c).find((r: any) => r.id === id)) : undefined;
+      const targetRow = (list?.('messages') || []).find((r: any) => r.id === msgId && !r.deletedAt);
+      if (!targetRow || !canRead(auth, 'messages', targetRow, lookup)) return 'موضع التكليف غير متاح';
     }
   }
   if (canManage) return null;
@@ -948,6 +959,19 @@ export const POLICIES: Record<CollectionName, Policy> = {
       // A branch deletes or restores only the cards it governs (its own and those of the branches it follows).
       if (before && !canGovernCard(before, actor, ctx.stations)) return GOVERN_DENIED;
       if (kind === 'delete') return null;
+    }
+    const cardTargetCollections: Record<string, CollectionName> = { news: 'news', episode: 'episodes', bulletin: 'bulletins' };
+    const afterTarget = after?.target;
+    const beforeTarget = before?.target;
+    if (afterTarget?.kind && typeof afterTarget.id === 'string' && afterTarget.id &&
+      (beforeTarget?.kind !== afterTarget.kind || beforeTarget?.id !== afterTarget.id)) {
+      const targetCollection = Object.hasOwn(cardTargetCollections, afterTarget.kind) ? cardTargetCollections[afterTarget.kind] : undefined;
+      if (!targetCollection) return 'موضع التكليف غير متاح';
+      const targetModule = moduleForCollection(targetCollection);
+      if (targetModule && !moduleAllowed(auth, targetModule)) return MODULE_UNAVAILABLE;
+      const lookup = list ? (c: CollectionName, id: string) => (c === 'settings' ? list('settings')[0] : list(c).find((r: any) => r.id === id)) : undefined;
+      const targetRow = (list?.(targetCollection) || []).find((r: any) => r.id === afterTarget.id && !r.deletedAt);
+      if (!targetRow || !canRead(auth, targetCollection, targetRow, lookup)) return 'موضع التكليف غير متاح';
     }
     const error = cardChangeError(before, after, actor, ctx);
     if (error) return error;

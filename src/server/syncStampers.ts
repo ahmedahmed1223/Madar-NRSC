@@ -19,6 +19,7 @@ import { canReadMessage, parseChannel, splitMessageFocus, type ChatMessage, type
 import { presenterReading } from '../shared/presenterTiming';
 import { cardKindName } from '../shared/productionCards';
 import type { WorkContextSnapshot } from '../shared/workContext';
+import { canRead } from './policy';
 
 const EXCERPT_LIMIT = 280;
 
@@ -45,12 +46,18 @@ function combineDateAndTime(date: unknown, time: unknown): string | undefined {
   return date;
 }
 
-function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: string, auth?: AuthContext, fallbackTitle?: string): WorkContextSnapshot | undefined {
+function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: string, auth: AuthContext, fallbackTitle?: string): WorkContextSnapshot | undefined {
   if (!targetId) return undefined;
+  const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
+  const readableRow = (collection: CollectionName, id: string) => {
+    const row = db.getRow(collection, id)?.d;
+    if (!row || row.deletedAt || !canRead(auth, collection, row, lookup)) return undefined;
+    return row;
+  };
   switch (kind) {
     case 'NEWS': {
-      const row = db.getRow('news', targetId)?.d;
-      if (!row || row.deletedAt) return undefined;
+      const row = readableRow('news', targetId);
+      if (!row) return undefined;
       return {
         kind: 'NEWS',
         id: targetId,
@@ -61,8 +68,8 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
       };
     }
     case 'EPISODE': {
-      const row = db.getRow('episodes', targetId)?.d;
-      if (!row || row.deletedAt) return undefined;
+      const row = readableRow('episodes', targetId);
+      if (!row) return undefined;
       return {
         kind: 'EPISODE',
         id: targetId,
@@ -73,8 +80,8 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
       };
     }
     case 'PROGRAM': {
-      const row = db.getRow('programs', targetId)?.d;
-      if (!row || row.deletedAt) return undefined;
+      const row = readableRow('programs', targetId);
+      if (!row) return undefined;
       return {
         kind: 'PROGRAM',
         id: targetId,
@@ -84,8 +91,8 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
       };
     }
     case 'BULLETIN': {
-      const row = db.getRow('bulletins', targetId)?.d;
-      if (!row || row.deletedAt) return undefined;
+      const row = readableRow('bulletins', targetId);
+      if (!row) return undefined;
       return {
         kind: 'BULLETIN',
         id: targetId,
@@ -96,8 +103,8 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
       };
     }
     case 'BULLETIN_STORY': {
-      const row = db.getRow('bulletinStories', targetId)?.d;
-      if (!row || row.deletedAt) return undefined;
+      const row = readableRow('bulletinStories', targetId);
+      if (!row) return undefined;
       const bul = row.bulletinId ? db.getRow('bulletins', String(row.bulletinId))?.d : undefined;
       return {
         kind: 'BULLETIN_STORY',
@@ -109,8 +116,8 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
       };
     }
     case 'DIARY': {
-      const row = db.getRow('diary', targetId)?.d;
-      if (!row || row.deletedAt) return undefined;
+      const row = readableRow('diary', targetId);
+      if (!row) return undefined;
       return {
         kind: 'DIARY',
         id: targetId,
@@ -121,8 +128,8 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
       };
     }
     case 'BOOKING': {
-      const row = db.getRow('bookings', targetId)?.d;
-      if (!row || row.deletedAt) return undefined;
+      const row = readableRow('bookings', targetId);
+      if (!row) return undefined;
       const resource = row.resourceId ? db.getRow('resources', String(row.resourceId))?.d : undefined;
       return {
         kind: 'BOOKING',
@@ -134,8 +141,8 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
       };
     }
     case 'REQUEST': {
-      const row = db.getRow('requests', targetId)?.d;
-      if (!row || row.deletedAt) return undefined;
+      const row = readableRow('requests', targetId);
+      if (!row) return undefined;
       return {
         kind: 'REQUEST',
         id: targetId,
@@ -146,8 +153,8 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
       };
     }
     case 'CARD': {
-      const row = db.getRow('productionCards', targetId)?.d;
-      if (!row || row.deletedAt) return undefined;
+      const row = readableRow('productionCards', targetId);
+      if (!row) return undefined;
       return {
         kind: 'CARD',
         id: targetId,
@@ -160,9 +167,8 @@ function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: stri
     case 'MESSAGE': {
       const parsed = splitMessageFocus(targetId);
       const msgId = parsed.messageId || targetId;
-      const row = db.getRow('messages', msgId)?.d;
-      if (!row || row.deletedAt) return undefined;
-      if (auth ? !canReadMessage(row, auth.user.id) : !!row.to) return undefined;
+      const row = readableRow('messages', msgId);
+      if (!row || !canReadMessage(row, auth.user.id)) return undefined;
       return {
         kind: 'MESSAGE',
         id: targetId,
@@ -188,14 +194,14 @@ export function stampTaskContextSnapshot(db: NewsroomDatabase, before: any, afte
   return snapshot ? { ...rest, relatedEntityTitle: fresh?.title || rest.relatedEntityTitle, contextSnapshot: snapshot } : rest;
 }
 
-export function stampCardContextSnapshot(db: NewsroomDatabase, before: any, after: any) {
+export function stampCardContextSnapshot(db: NewsroomDatabase, before: any, after: any, auth: AuthContext) {
   const { contextSnapshot: _clientForged, ...rest } = after;
   const target = after.target;
   if (!target?.kind || typeof target.id !== 'string' || !target.id) return rest;
   const kindMap: Record<string, string> = { news: 'NEWS', episode: 'EPISODE', bulletin: 'BULLETIN' };
   const mappedKind = kindMap[target.kind];
   if (!mappedKind) return rest;
-  const fresh = buildContextSnapshot(db, mappedKind, target.id);
+  const fresh = buildContextSnapshot(db, mappedKind, target.id, auth);
   const unchangedLink = before?.target?.kind === target.kind && before?.target?.id === target.id;
   const snapshot = fresh ?? (unchangedLink ? before?.contextSnapshot : undefined);
   return snapshot ? { ...rest, contextSnapshot: snapshot } : rest;
