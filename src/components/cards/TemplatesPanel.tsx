@@ -7,6 +7,7 @@ import { notify } from '../../services/notify';
 import { cardKindName, stepTypeName, stepTypesOf, type ProductionCard } from '../../shared/productionCards';
 import { duplicateTemplate, RULE_KINDS, type WorkflowTemplate } from '../../shared/workflowTemplates';
 import { assignmentTemplate, mayManageTemplate, publishedWorkflow, templateScope } from '../../shared/workflowPublication';
+import { WORKFLOW_TRACK_LABEL } from '../../shared/workflowTracks';
 import { AR, countLabel } from '../../shared/arabicPlural';
 
 interface TemplatesPanelProps {
@@ -65,7 +66,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({ templates, cards
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-slate-900">{t.name}</h3>
               <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold">{cardKindName(t.kind)}</span>
-              <span className="text-slate-700">{scope === 'shared' ? 'مشترك' : scope === 'news' ? 'مسار الأخبار' : 'مسار البرامج'} · {published ? `الإصدار المنشور ${published.version}` : 'مسودة غير منشورة'}</span>
+              <span className="text-slate-700">{scope === 'shared' ? 'مشترك' : `مسار ${WORKFLOW_TRACK_LABEL[scope]}`} · {published ? `الإصدار المنشور ${published.version}` : 'مسودة غير منشورة'}</span>
               {t.priority === 'URGENT' && <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">عاجل</span>}
               {t.builtIn && <span className="px-2 py-0.5 rounded-md border border-slate-200 text-slate-600">جاهز</span>}
             </div>

@@ -43,6 +43,7 @@ export const REQUEST_TYPES = [
   { id: 'REPORT', name: 'إعداد تقرير', departmentId: 'reports' },
   { id: 'SUPPORT_NEWS', name: 'مساندة إعداد الأخبار', departmentId: 'newsroom' },
   { id: 'SUPPORT_PROGRAMMES', name: 'مساندة إعداد البرامج', departmentId: 'production' },
+  { id: 'SUPPORT_OPERATIONS', name: 'مساندة العمليات والتكليفات', departmentId: 'production' },
 ] as const satisfies readonly { id: string; name: string; departmentId: DepartmentId }[];
 
 export type RequestType = (typeof REQUEST_TYPES)[number]['id'];

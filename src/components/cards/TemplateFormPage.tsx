@@ -3,7 +3,7 @@ import { dataStore } from '../../services/dataStore';
 import { mayManageTemplate, publishedWorkflow, templateScope, type PublishedWorkflow, type TemplateScope } from '../../shared/workflowPublication';
 import { stepExecutionRulesError } from '../../shared/cardExecution';
 import { WorkflowDiagram } from './WorkflowDiagram';
-import { WORKFLOW_TRACKS } from '../../shared/workflowTracks';
+import { representativeTrackKind, WORKFLOW_TRACK_LABEL, WORKFLOW_TRACKS } from '../../shared/workflowTracks';
 import { StepExecutionFields } from './StepExecutionFields';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
@@ -68,7 +68,12 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
   const [track, setTrack] = useState<TemplateScope>('news');
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState<PublishedWorkflow[]>();
-  const scopeLabels = { news: 'الأخبار', programmes: 'البرامج', shared: 'مشترك' } as const;
+  const scopeLabels: Record<TemplateScope, string> = {
+    news: WORKFLOW_TRACK_LABEL.news,
+    programmes: WORKFLOW_TRACK_LABEL.programmes,
+    operations: WORKFLOW_TRACK_LABEL.operations,
+    shared: 'مشترك',
+  };
   const actor = apiService.getCurrentUser();
   const legacyManage = RbacService.hasPermission(actor, 'cards.manage');
   const allowedTracks = (Object.keys(scopeLabels) as TemplateScope[]).filter(scope => mayManageTemplate(actor, { track: scope } as WorkflowTemplate, legacyManage));
@@ -78,8 +83,9 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
     if (!isOpen) return;
     setName(template?.name || '');
     setHistory(undefined);
-    setTrack(template ? templateScope(template) : allowedTracks[0] ?? 'news');
-    setKind(template?.kind || 'REPORT');
+    const defaultTrack = template ? templateScope(template) : allowedTracks[0] ?? 'news';
+    setTrack(defaultTrack);
+    setKind(template?.kind || (defaultTrack === 'operations' ? 'OPERATIONS' : defaultTrack === 'programmes' ? 'PROGRAM' : 'REPORT'));
     setDescription(template?.description || '');
     setUrgent(template?.priority === 'URGENT');
     setSteps(template?.steps?.length ? template.steps : [newStep(stepTypes[0]?.id || 'edit')]);
@@ -99,7 +105,7 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
     });
 
   const graphChoices = steps.map(step => ({ id: step.id, label: step.title || stepTypeName(stepTypes, step.type) }));
-  const executionTracks = WORKFLOW_TRACKS.filter(scope => apiService.cardActor({ kind: scope === 'news' ? 'NEWS' : 'PROGRAM' }, false).canManage);
+  const executionTracks = WORKFLOW_TRACKS.filter(scope => apiService.cardActor({ kind: representativeTrackKind(scope) }, false).canManage);
   const withDependencies = steps.map((step, index) => ({
     ...step,
     dependencies: step.dependencies ?? steps.slice(0, index).map(previous => ({ stepId: previous.id, threshold: 'DONE' as const })),

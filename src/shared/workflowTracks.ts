@@ -1,6 +1,6 @@
 import type { CardKind } from './productionCards';
 
-export const WORKFLOW_TRACKS = ['news', 'programmes'] as const;
+export const WORKFLOW_TRACKS = ['news', 'programmes', 'operations'] as const;
 export type WorkflowTrack = (typeof WORKFLOW_TRACKS)[number];
 export type WorkflowRole = 'MANAGER' | 'PREPARER';
 export type WorkflowRoles = Partial<Record<WorkflowTrack, WorkflowRole>>;
@@ -21,21 +21,34 @@ interface WorkflowAccount {
   workflowDelegations?: WorkflowDelegations;
 }
 
-export const WORKFLOW_TRACK_LABEL: Record<WorkflowTrack, string> = { news: 'الأخبار', programmes: 'البرامج' };
+export const WORKFLOW_TRACK_LABEL: Record<WorkflowTrack, string> = {
+  news: 'الأخبار',
+  programmes: 'البرامج',
+  operations: 'الأعمال التشغيلية والعامة',
+};
 export const WORKFLOW_ROLE_LABEL: Record<WorkflowTrack, Record<WorkflowRole, string>> = {
   news: { MANAGER: 'مدير إعداد الأخبار', PREPARER: 'معدّ أخبار' },
   programmes: { MANAGER: 'مدير إعداد البرامج', PREPARER: 'معدّ برامج' },
+  operations: { MANAGER: 'مدير العمليات والتكليفات', PREPARER: 'منسق تكليفات' },
 };
 export const WORKFLOW_DELEGATION_LABEL: Record<WorkflowDelegationPermission, string> = {
   manageAssignments: 'إدارة التكليفات الجارية',
   skipOptionalSteps: 'تجاوز الخطوات الاختيارية',
 };
 
+export function representativeTrackKind(track: WorkflowTrack): CardKind {
+  if (track === 'programmes') return 'PROGRAM';
+  if (track === 'operations') return 'OPERATIONS';
+  return 'NEWS';
+}
+
 export function workflowTrackOf(kind: CardKind, target?: string | { kind: string } | null): WorkflowTrack {
   const targetKind = typeof target === 'string' ? target : target?.kind;
   if (targetKind === 'episode') return 'programmes';
   if (targetKind === 'news' || targetKind === 'bulletin') return 'news';
-  return kind === 'PROGRAM' ? 'programmes' : 'news';
+  if (kind === 'PROGRAM') return 'programmes';
+  if (kind === 'OPERATIONS' || kind === 'OTHER') return 'operations';
+  return 'news';
 }
 
 const active = (account: WorkflowAccount) => account.isActive !== false && !account.deletedAt;

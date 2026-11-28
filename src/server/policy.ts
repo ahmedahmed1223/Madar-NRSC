@@ -954,8 +954,13 @@ export const POLICIES: Record<CollectionName, Policy> = {
     const settings = list?.('settings')[0];
     const departments = departmentsOf(settings);
     const eligibleApprovers = (list?.('users') || []).filter(user => user.isActive && !user.deletedAt &&
-      (track === 'programmes' ? evaluatePermission(user, 'episodes.edit', auth.roles, departments)
-        : evaluatePermission(user, 'bulletins.approve', auth.roles, departments) || evaluatePermission(user, 'news.approve', auth.roles, departments)));
+      (track === 'operations'
+        ? evaluatePermission(user, 'cards.manage', auth.roles, departments) ||
+          evaluatePermission(user, 'tasks.create_assign', auth.roles, departments) ||
+          user.workflowRoles?.operations === 'MANAGER'
+        : track === 'programmes'
+          ? evaluatePermission(user, 'episodes.edit', auth.roles, departments)
+          : evaluatePermission(user, 'bulletins.approve', auth.roles, departments) || evaluatePermission(user, 'news.approve', auth.roles, departments)));
     for (const step of after.steps) {
       if (step.type !== 'approve') continue;
       const rule = step.rule;

@@ -1,4 +1,4 @@
-import { WORKFLOW_TRACKS } from '../../shared/workflowTracks';
+import { representativeTrackKind, WORKFLOW_TRACKS } from '../../shared/workflowTracks';
 import { StepExecutionFields } from './StepExecutionFields';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
@@ -68,7 +68,8 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
       return;
     }
     const nextTitle = card?.title || draft?.title || '';
-    const nextKind = card?.kind || 'NEWS';
+    const defaultKind = (['NEWS', 'OPERATIONS', 'PROGRAM'] as const).find(k => apiService.cardActor({ kind: k }, false).canManage) || 'NEWS';
+    const nextKind = card?.kind || defaultKind;
     const nextTarget = card?.target;
     const nextBrief = card?.brief || draft?.brief || '';
     const nextUrgent = card?.priority === 'URGENT';
@@ -346,7 +347,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
                     <label htmlFor={`step-due-${step.id}`} className={LABEL}>التسليم</label>
                     <input id={`step-due-${step.id}`} type="datetime-local" value={localInput(step.dueAt)} onChange={(e) => patchStep(step.id, { dueAt: fromInput(e.target.value) })} className={INPUT} />
                   </div>
-                  <StepExecutionFields step={step} tracks={WORKFLOW_TRACKS.filter(track => apiService.cardActor({ kind: track === 'news' ? 'NEWS' : 'PROGRAM' }, false).canManage)} choices={steps.map(item => ({ id: item.id, label: item.title || stepTypes.find(type => type.id === item.type)?.name || item.type }))} onChange={changes => patchStep(step.id, changes)} />
+                  <StepExecutionFields step={step} tracks={WORKFLOW_TRACKS.filter(track => apiService.cardActor({ kind: representativeTrackKind(track) }, false).canManage)} choices={steps.map(item => ({ id: item.id, label: item.title || stepTypes.find(type => type.id === item.type)?.name || item.type }))} onChange={changes => patchStep(step.id, changes)} />
                   <div>
                     <label htmlFor={`step-reviewer-${step.id}`} className={LABEL}>مراجع الخطوة</label>
                     <select id={`step-reviewer-${step.id}`} value={step.reviewerId || ''} onChange={event => patchStep(step.id, { reviewerId: event.target.value || undefined })} className={INPUT}>

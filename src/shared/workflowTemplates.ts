@@ -99,7 +99,7 @@ function ruleError(rule: AssigneeRule | undefined): string | null {
 /** Shape of a template, whoever writes it. */
 export function templateError(t: WorkflowTemplate): string | null {
   if (!t || typeof t !== 'object') return 'قالب غير صالح';
-  if (t.track !== undefined && !['news', 'programmes', 'shared'].includes(t.track)) return 'مسار القالب غير صالح';
+  if (t.track !== undefined && !['news', 'programmes', 'operations', 'shared'].includes(t.track)) return 'مسار القالب غير صالح';
   if (t.drafting !== undefined && typeof t.drafting !== 'boolean') return 'حالة مسودة القالب غير صالحة';
   if (t.publishRequested !== undefined && typeof t.publishRequested !== 'boolean') return 'طلب نشر القالب غير صالح';
   if (typeof t.name !== 'string' || !t.name.trim() || t.name.length > 120) return 'اسم القالب مطلوب وبحد أقصى 120 حرفاً';
@@ -300,6 +300,7 @@ export function templateFromCard(card: ProductionCard, name: string, options: { 
 export function duplicateTemplate(t: WorkflowTemplate, options: { id?: string; newStepId?: () => string } = {}): WorkflowTemplate {
   const stepId = options.newStepId || (() => newId('tst'));
   return {
+    ...(t.track ? { track: t.track } : {}),
     id: options.id || newId('wft'),
     name: `${t.name} (نسخة)`.slice(0, 120),
     kind: t.kind,

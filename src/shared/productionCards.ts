@@ -19,6 +19,7 @@ export const CARD_KINDS = [
   { id: 'BULLETIN', name: 'نشرة' },
   { id: 'PROGRAM', name: 'برنامج' },
   { id: 'INTERVIEW', name: 'مقابلة' },
+  { id: 'OPERATIONS', name: 'عمل تشغيلي / إداري' },
   { id: 'OTHER', name: 'مادة أخرى' },
 ] as const;
 export type CardKind = (typeof CARD_KINDS)[number]['id'];
