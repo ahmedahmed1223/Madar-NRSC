@@ -180,7 +180,8 @@ export interface Story {
 export interface NewsWorkflowLog {
   id: string;
   newsId: string;
-  fromStatus: NewsStatus;
+  /** Creation has no previous status. */
+  fromStatus?: NewsStatus;
   toStatus: NewsStatus;
   changedBy: {
     id: string;
@@ -190,10 +191,9 @@ export interface NewsWorkflowLog {
   comment?: string;
   timestamp: string;
   /**
-   * Review bookkeeping that does not change the status (fromStatus === toStatus):
-   * a quality pass, a reviewer claiming or releasing the story, a breaking request from the field.
+   * Creation or review bookkeeping that does not change an existing status.
    */
-  action?: 'QUALITY_PASSED' | 'REVIEW_CLAIMED' | 'REVIEW_RELEASED' | 'BREAKING_REQUESTED';
+  action?: 'CREATED' | 'QUALITY_PASSED' | 'REVIEW_CLAIMED' | 'REVIEW_RELEASED' | 'BREAKING_REQUESTED';
 }
 
 export interface NewsItem {

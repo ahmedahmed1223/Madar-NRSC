@@ -3,6 +3,7 @@ import { Loader2, AlertTriangle } from 'lucide-react';
 import { authClient, SessionInfo } from './services/authClient';
 import { dataStore } from './services/dataStore';
 import { setPasswordChangeHandler, setUnauthorizedHandler } from './services/http';
+import { interruptNewsTrashMoves } from './services/newsTrash';
 import { LoginView } from './components/auth/LoginView';
 import { ChangePasswordView } from './components/auth/ChangePasswordView';
 import { hasPreparedOfflineShell } from './services/offlineAirShell';
@@ -73,15 +74,20 @@ export default function AppShell() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       // A 401 on the first session check just means nobody is signed in yet.
-      const hadSession = !!authClient.getSession();
+      const session = authClient.getSession();
+      const trashInterrupted = session && interruptNewsTrashMoves(session);
       dataStore.stop();
       authClient.setSession(null);
-      if (hadSession) setNotice('انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً');
+      if (session) setNotice(trashInterrupted
+        ? 'انتهت صلاحية الجلسة أثناء نقل خبر إلى السلة. سجّل الدخول بالحساب نفسه وتحقّق من سلة المحذوفات قبل إعادة المحاولة.'
+        : 'انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً');
       setPhase('login');
     });
     // The server holds every request back until a temporary password is replaced: show that screen.
     setPasswordChangeHandler(() => {
-      if (!authClient.getSession()) return;
+      const session = authClient.getSession();
+      if (!session) return;
+      interruptNewsTrashMoves(session);
       authClient.requirePasswordChange();
       dataStore.stop();
       setPhase('change-password');
@@ -123,7 +129,11 @@ export default function AppShell() {
         // unsent edits stay queued in this browser for the next sign-in
       }
       try {
-        outcome = await authClient.logout(() => dataStore.stop());
+        outcome = await authClient.logout(() => {
+          const session = authClient.getSession();
+          if (session) interruptNewsTrashMoves(session);
+          dataStore.stop();
+        });
         if (outcome === 'cancelled') return;
       } catch {
         setLogoutError('تعذر إكمال تسجيل الخروج. تحقق من الاتصال ثم أعد المحاولة.');

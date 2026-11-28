@@ -308,7 +308,7 @@ export class ApiService {
   static updateNewsStatus(newsId: string, toStatus: NewsStatus, userOrComment?: User | string, optionalComment?: string, opts: { scheduledDate?: string } = {}): NewsItem {
     return newsApi.updateNewsStatus(newsId, toStatus, userOrComment, optionalComment, opts);
   }
-  static deleteNews(newsId: string, user?: User): void { return newsApi.deleteNews(newsId, user); }
+  static deleteNews(newsId: string, user?: User): Promise<void> { return newsApi.deleteNews(newsId, user); }
 
   // --- BREAKING NEWS ---
   static getActiveBreakingNews(): NewsItem[] { return newsApi.getActiveBreakingNews(); }

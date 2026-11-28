@@ -639,7 +639,16 @@ export const POLICIES: Record<CollectionName, Policy> = {
   stories: storiesPolicy,
   programs: require('programs.manage'),
   episodes: episodesPolicy,
-  guests: require('guests.manage'),
+  guests: ({ auth, kind, before, after }) => {
+    if (!auth.can('guests.manage')) return DENIED;
+    if (kind === 'delete' || !after) return null;
+    const email = after.email;
+    if (email == null || email === '' || email === before?.email) return null;
+    // Use the syntax accepted by the form's HTML email input.
+    const valid = typeof email === 'string' &&
+      /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(email);
+    return valid ? null : 'البريد الإلكتروني للضيف غير صالح';
+  },
   tasks: tasksPolicy,
   media: mediaPolicy,
   mediaFolders: mediaFolderChangeError,

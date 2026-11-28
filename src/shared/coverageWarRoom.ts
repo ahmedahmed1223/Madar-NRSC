@@ -36,6 +36,7 @@ export function coverageTimeline(story: Story, news: readonly NewsItem[], reques
     const link = `/news/${encodeURIComponent(item.id)}`;
     add(id, item.createdAt, 'أُضيف خبر', item.title, link);
     for (const update of item.workflowLogs || []) {
+      if (update.action === 'CREATED') continue;
       const label = update.action ? WORKFLOW_ACTIONS[update.action] : update.fromStatus !== update.toStatus ? NEWS_STATUS_LABELS[update.toStatus] : '';
       if (label) add(`${id}:${update.id}`, update.timestamp, label, [item.title, update.changedBy?.name].filter(Boolean).join(' · '), link);
     }
