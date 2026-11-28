@@ -1,8 +1,11 @@
-import type { EditorialTask, TaskStatus } from '../types';
+import type { EditorialTask, TaskStatus, User } from '../types';
 import { messageEntryPath, splitMessageFocus } from '../shared/chat';
-import { normalizeTaskStatus, taskWorkflowOptions, type TaskWorkflowRules } from '../shared/taskWorkflow';
+import { isTaskClosed, normalizeTaskStatus, taskOverdueMs, taskWorkflowOptions, type TaskWorkflowRules } from '../shared/taskWorkflow';
 import { stationWorkDay } from '../shared/myWork';
+import { addDaysIso } from '../shared/dates';
 import { weekDays } from '../shared/planning';
+import { onDutyAt, type RosterEntry } from '../shared/roster';
+import { isStepOpen, type ProductionCard } from '../shared/productionCards';
 
 /** Board columns, in workflow order. Cancelled tasks sit in their own column, folded by default. */
 export const TASK_BOARD_COLUMNS: { status: TaskStatus; label: string; color: string; collapsible?: boolean }[] = [
@@ -146,13 +149,15 @@ export function canChangeTaskStatus(task: Pick<EditorialTask, 'assigneeId' | 'as
   return canAssign || (!!userId && isMyTask(task, userId));
 }
 
-export type TaskView = 'LIST' | 'KANBAN';
+export type TaskView = 'LIST' | 'KANBAN' | 'TIMELINE' | 'UNIFIED';
+export const TASK_VIEWS: readonly TaskView[] = ['KANBAN', 'LIST', 'TIMELINE', 'UNIFIED'];
 const VIEW_KEY = 'madar-tasks-view';
 
 /** The list is the default; a colleague's own choice is remembered on this device. */
 export function savedTaskView(): TaskView {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'KANBAN' ? 'KANBAN' : 'LIST';
+    const raw = localStorage.getItem(VIEW_KEY) as TaskView | null;
+    return raw && TASK_VIEWS.includes(raw) ? raw : 'LIST';
   } catch {
     return 'LIST';
   }
@@ -165,3 +170,135 @@ export function saveTaskView(view: TaskView): void {
     // Storage blocked: the choice lasts for this visit.
   }
 }
+
+export type TimelineBucketId = 'OVERDUE' | 'TODAY' | 'TOMORROW' | 'THIS_WEEK' | 'LATER';
+
+export const TIMELINE_BUCKETS: readonly { id: TimelineBucketId; label: string; accent: string }[] = [
+  { id: 'OVERDUE', label: 'متأخرة', accent: 'border-rose-300 bg-rose-50/60 text-rose-900' },
+  { id: 'TODAY', label: 'اليوم', accent: 'border-blue-300 bg-blue-50/60 text-blue-900' },
+  { id: 'TOMORROW', label: 'غداً', accent: 'border-amber-300 bg-amber-50/60 text-amber-900' },
+  { id: 'THIS_WEEK', label: 'هذا الأسبوع', accent: 'border-emerald-300 bg-emerald-50/60 text-emerald-900' },
+  { id: 'LATER', label: 'لاحقاً / بدون موعد', accent: 'border-slate-300 bg-slate-50/80 text-slate-800' },
+];
+
+const TIMELINE_PRIORITY_RANK: Record<string, number> = { CRITICAL: 0, URGENT: 0, HIGH: 1, NORMAL: 2, MEDIUM: 2, LOW: 3 };
+
+/** Groups tasks into shift-planning timeline buckets (متأخرة، اليوم، غداً، هذا الأسبوع، لاحقاً / بدون موعد). */
+export function bucketTasksForTimeline<T extends Pick<EditorialTask, 'dueDate' | 'status' | 'priority'>>(
+  tasks: T[],
+  now: number,
+  timezone?: string,
+): { id: TimelineBucketId; label: string; accent: string; tasks: T[] }[] {
+  const today = stationWorkDay(new Date(now), timezone);
+  const tomorrow = addDaysIso(today, 1);
+  const thisWeek = new Set(weekDays(today));
+  const grouped = new Map<TimelineBucketId, T[]>(TIMELINE_BUCKETS.map((b) => [b.id, []]));
+
+  for (const task of tasks) {
+    const status = normalizeTaskStatus(task.status);
+    const closed = isTaskClosed(status);
+    const parsed = task.dueDate ? Date.parse(task.dueDate) : NaN;
+    if (!task.dueDate || !Number.isFinite(parsed)) {
+      grouped.get('LATER')!.push(task);
+      continue;
+    }
+    const dueDay = /^\d{4}-\d{2}-\d{2}$/.test(task.dueDate)
+      ? task.dueDate
+      : stationWorkDay(new Date(parsed), timezone);
+    if (!closed && (dueDay < today || taskOverdueMs(task, now) > 0)) {
+      grouped.get('OVERDUE')!.push(task);
+    } else if (dueDay === today) {
+      grouped.get('TODAY')!.push(task);
+    } else if (dueDay === tomorrow) {
+      grouped.get('TOMORROW')!.push(task);
+    } else if (dueDay > tomorrow && thisWeek.has(dueDay)) {
+      grouped.get('THIS_WEEK')!.push(task);
+    } else {
+      grouped.get('LATER')!.push(task);
+    }
+  }
+
+  const dueTs = (t: Pick<EditorialTask, 'dueDate'>) => {
+    const v = t.dueDate ? Date.parse(t.dueDate) : NaN;
+    return Number.isFinite(v) ? v : Infinity;
+  };
+  const sortBucket = (a: T, b: T) => {
+    const prA = TIMELINE_PRIORITY_RANK[a.priority as string] ?? 2;
+    const prB = TIMELINE_PRIORITY_RANK[b.priority as string] ?? 2;
+    if (prA !== prB) return prA - prB;
+    const tA = dueTs(a);
+    const tB = dueTs(b);
+    return tA === tB ? 0 : tA < tB ? -1 : 1;
+  };
+
+  return TIMELINE_BUCKETS.map((b) => ({
+    ...b,
+    tasks: grouped.get(b.id)!.sort(sortBucket),
+  }));
+}
+
+export interface AssigneeLoadInfo {
+  onDuty: boolean;
+  openTasks: number;
+  openCardSteps: number;
+  totalOpen: number;
+}
+
+/** Computes each colleague's current on-duty status and open work count (open tasks + open card steps). */
+export function buildAssigneeLoadMap(
+  tasks: Pick<EditorialTask, 'assigneeId' | 'assignedToId' | 'status' | 'deletedAt'>[],
+  cards: Pick<ProductionCard, 'status' | 'deletedAt' | 'steps'>[],
+  roster: RosterEntry[],
+  now: number,
+): Map<string, AssigneeLoadInfo> {
+  const onDutyIds = new Set(onDutyAt(roster, now).map((e) => e.userId));
+  const openTasksByUser = new Map<string, number>();
+  const openStepsByUser = new Map<string, number>();
+  const seen = new Set<string>(onDutyIds);
+
+  for (const task of tasks) {
+    if (task.deletedAt) continue;
+    const status = normalizeTaskStatus(task.status);
+    if (isTaskClosed(status)) continue;
+    const uid = task.assigneeId || task.assignedToId;
+    if (!uid) continue;
+    seen.add(uid);
+    openTasksByUser.set(uid, (openTasksByUser.get(uid) || 0) + 1);
+  }
+
+  for (const card of cards) {
+    if (card.deletedAt || card.status !== 'OPEN') continue;
+    for (const step of card.steps || []) {
+      if (!isStepOpen(step) || !step.assigneeId) continue;
+      seen.add(step.assigneeId);
+      openStepsByUser.set(step.assigneeId, (openStepsByUser.get(step.assigneeId) || 0) + 1);
+    }
+  }
+
+  const result = new Map<string, AssigneeLoadInfo>();
+  for (const uid of seen) {
+    const openTasks = openTasksByUser.get(uid) || 0;
+    const openCardSteps = openStepsByUser.get(uid) || 0;
+    result.set(uid, {
+      onDuty: onDutyIds.has(uid),
+      openTasks,
+      openCardSteps,
+      totalOpen: openTasks + openCardSteps,
+    });
+  }
+  return result;
+}
+
+/** Formats an assignee picker option with job title, on-duty badge, and current open load. */
+export function formatAssigneeOptionLabel(
+  user: Pick<User, 'id' | 'fullName' | 'jobTitle'>,
+  load?: AssigneeLoadInfo,
+): string {
+  const base = user.jobTitle ? `${user.fullName} — ${user.jobTitle}` : user.fullName;
+  const parts = [base];
+  if (load?.onDuty) parts.push('مناوب الآن');
+  const open = load?.totalOpen ?? 0;
+  parts.push(open > 0 ? `${open} قيد العمل` : 'متاح');
+  return parts.join(' · ');
+}
+
