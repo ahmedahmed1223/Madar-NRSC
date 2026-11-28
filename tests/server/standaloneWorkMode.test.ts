@@ -591,4 +591,181 @@ describe('standalone low-privilege work mode — isolated work_uploads deliverab
   });
 });
 
+describe('standalone low-privilege work mode — Work-First DashboardView & role presets', () => {
+  it('saves WORK_ONLY_ROLE_PRESETS through server sync and renders 1-click preset buttons in RoleEditModal', async () => {
+    const { WORK_ONLY_ROLE_PRESETS: presets } = await import('../../src/shared/rbac');
+    expect(presets).toHaveLength(2);
+    expect(presets[0]).toMatchObject({
+      id: 'WORK_EXECUTOR',
+      nameAr: 'منفّذ مهام وتكليفات — مقيّد بعمله',
+      permissions: ['work.assigned_only', 'tasks.view', 'cards.view', 'cards.work', 'requests.create', 'handover.view'],
+      screens: ['messages', 'cards', 'requests', 'tasks'],
+    });
+    expect(presets[1]).toMatchObject({
+      id: 'WORK_COORDINATOR',
+      nameAr: 'منسق مهام وتكليفات تشغيلي',
+      permissions: ['tasks.view', 'tasks.create_assign', 'cards.view', 'cards.work', 'cards.manage', 'requests.create', 'requests.manage', 'workload.view_department', 'handover.view', 'handover.publish'],
+      screens: ['messages', 'cards', 'requests', 'tasks', 'roster', 'workload'],
+    });
+
+    // Both presets pass server role policy via /api/v1/data/sync
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    for (const preset of presets) {
+      const saved = await syncOp(admin, 'roles', `role-${preset.id.toLowerCase()}`, {
+        id: `role-${preset.id.toLowerCase()}`,
+        roleCode: preset.roleCode,
+        nameAr: preset.nameAr,
+        nameEn: preset.nameEn,
+        description: preset.description,
+        color: preset.color,
+        badgeBg: preset.badgeBg,
+        badgeText: preset.nameAr,
+        isSystemRole: false,
+        permissions: preset.permissions,
+        screens: preset.screens,
+      });
+      expect(saved.ok, `${preset.id}: ${saved.message}`).toBe(true);
+    }
+
+    // RoleEditModal shows preset buttons when creating a custom role, and hides them when editing
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { RoleEditModal } = await import('../../src/components/users/RoleEditModal');
+    const createHtml = renderToStaticMarkup(React.createElement(RoleEditModal, {
+      isOpen: true,
+      onClose: () => undefined,
+      onSave: () => undefined,
+      roleToEdit: null,
+    }));
+    expect(createHtml).toContain('data-testid="work-role-presets"');
+    expect(createHtml).toContain('منفّذ مهام وتكليفات — مقيّد بعمله');
+    expect(createHtml).toContain('منسق مهام وتكليفات تشغيلي');
+
+    const editHtml = renderToStaticMarkup(React.createElement(RoleEditModal, {
+      isOpen: true,
+      onClose: () => undefined,
+      onSave: () => undefined,
+      roleToEdit: {
+        id: 'role-existing',
+        roleCode: 'EXISTING_ROLE',
+        nameAr: 'دور قائم',
+        nameEn: 'Existing Role',
+        description: '',
+        color: '#2563eb',
+        badgeBg: 'bg-blue-50 text-blue-700 border-blue-200',
+        badgeText: 'دور قائم',
+        isSystemRole: false,
+        permissions: ['tasks.view'],
+      },
+    }));
+    expect(editHtml).not.toContain('data-testid="work-role-presets"');
+  });
+
+  it('renders Work-First primaryAction, todaySummary, and operational metrics in DashboardView when news and episodes are unavailable', async () => {
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { DashboardView } = await import('../../src/views/DashboardView');
+    const { dataStore } = await import('../../src/services/dataStore');
+    const { apiService } = await import('../../src/services/api');
+    const { COLLECTIONS } = await import('../../src/shared/collections');
+    const { WORK_ONLY_ROLE_PRESETS: presets } = await import('../../src/shared/rbac');
+
+    const roles = presets.map((p) => ({
+      id: `role-${p.id.toLowerCase()}`,
+      roleCode: p.roleCode,
+      nameAr: p.nameAr,
+      nameEn: p.nameEn,
+      description: p.description,
+      color: p.color,
+      badgeBg: p.badgeBg,
+      badgeText: p.nameAr,
+      isSystemRole: false,
+      permissions: p.permissions,
+      screens: p.screens,
+    }));
+    const nowIso = new Date().toISOString();
+    const cards = [{
+      id: 'crd-dash-1',
+      title: 'فحص التجهيزات',
+      kind: 'OPERATIONS',
+      priority: 'NORMAL',
+      status: 'OPEN',
+      steps: [
+        { id: 's-open', type: 'prep', status: 'IN_PROGRESS', complexity: 1, assigneeId: 'u-exec' },
+        { id: 's-done', type: 'verify', status: 'DONE', complexity: 1, assigneeId: 'u-exec', doneAt: nowIso },
+      ],
+    }];
+    const requests = [{
+      id: 'req-dash-1',
+      type: 'MONTAGE',
+      departmentId: 'production',
+      title: 'تجهيز ملف عرض',
+      priority: 'URGENT',
+      status: 'OPEN',
+      requesterId: 'u-coord',
+      requesterName: 'منسق',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    }];
+    const settings = { id: 'singleton', defaultTimezone: 'UTC', moduleAccess: { news: { mode: 'disabled' }, programmes: { mode: 'disabled' } } };
+
+    const getFromFixture = (key: string, fallback: unknown) => {
+      if (key === COLLECTIONS.roles.storageKey) return roles;
+      if (key === COLLECTIONS.settings.storageKey) return settings;
+      if (key === COLLECTIONS.productionCards.storageKey) return cards;
+      if (key === COLLECTIONS.requests.storageKey) return requests;
+      return fallback;
+    };
+    vi.spyOn(dataStore, 'get').mockImplementation(getFromFixture as any);
+    vi.spyOn(dataStore, 'getSnapshot').mockImplementation(getFromFixture as any);
+    vi.spyOn(apiService, 'getPersonalTasks').mockReturnValue([]);
+    vi.spyOn(apiService, 'getPersonalNotes').mockReturnValue([]);
+
+    const coordUser: any = { id: 'u-coord', fullName: 'سارة المنسقة', role: 'SUPPORT_SERVICES', customRoleId: 'role-work_coordinator', departmentId: 'production', isActive: true };
+    const execUser: any = { id: 'u-exec', fullName: 'خالد المنفذ', role: 'SUPPORT_SERVICES', customRoleId: 'role-work_executor', departmentId: 'production', isActive: true };
+
+    const coordHtml = renderToStaticMarkup(React.createElement(DashboardView, {
+      newsList: [],
+      episodes: [],
+      tasks: [
+        { id: 't-open', title: 'متابعة التوريد', status: 'TODO', priority: 'NORMAL', assigneeId: 'u-coord' },
+        { id: 't-done', title: 'جرد المستودع', status: 'COMPLETED', priority: 'NORMAL', assigneeId: 'u-exec', completedAt: nowIso },
+      ],
+      guests: [],
+      currentUser: coordUser,
+      onNavigate: () => undefined,
+    }));
+    expect(coordHtml).toContain('إسناد مهمة جديدة');
+    expect(coordHtml).toContain('مهام مفتوحة');
+    expect(coordHtml).toContain('تكليفات جارية');
+    expect(coordHtml).toContain('طلبات القسم');
+    expect(coordHtml).toContain('أُنجز اليوم');
+
+    // Executor with an open task sees «متابعة مهامي المفتوحة» and personal task + step summary
+    const execWithTaskHtml = renderToStaticMarkup(React.createElement(DashboardView, {
+      newsList: [],
+      episodes: [],
+      tasks: [{ id: 't-exec-1', title: 'تسليم التقرير', status: 'IN_PROGRESS', priority: 'HIGH', assigneeId: 'u-exec' }],
+      guests: [],
+      currentUser: execUser,
+      onNavigate: () => undefined,
+    }));
+    expect(execWithTaskHtml).toContain('متابعة مهامي المفتوحة');
+    expect(execWithTaskHtml).toContain('مهمة واحدة مفتوحة بانتظارك');
+    expect(execWithTaskHtml).toContain('خطوة تكليف واحدة بانتظارك');
+
+    // Executor with no open tasks falls back to «فتح تكليفاتي»
+    const execCardsOnlyHtml = renderToStaticMarkup(React.createElement(DashboardView, {
+      newsList: [],
+      episodes: [],
+      tasks: [],
+      guests: [],
+      currentUser: execUser,
+      onNavigate: () => undefined,
+    }));
+    expect(execCardsOnlyHtml).toContain('فتح تكليفاتي');
+  });
+});
+
+
 

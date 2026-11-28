@@ -25,6 +25,10 @@ import { setupCommand } from '../services/uiEvents';
 import { AdminExceptionSummary, ApprovedMaterialSummary } from '../components/dashboard/DailyDashboardSummaries';
 import { canShowAdminExceptions, canShowApprovedMaterial, isApprovedMaterial } from '../shared/dailyDashboardSummaries';
 import { isTaskClosed } from '../shared/taskWorkflow';
+import { assignedWorkOnly, cardAssignedTo, taskAssigneeId } from '../shared/assignedWork';
+import { isCardLate, isStepOpen } from '../shared/productionCards';
+import { isRequestClosed } from '../shared/production';
+import { departmentIdOf } from '../shared/departments';
 interface DashboardViewProps {
   newsList: NewsItem[];
   breakingNews?: BreakingNews[];
@@ -66,18 +70,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSelectNews = (_id: string) => {},
   onCreateNews = () => {},
   onCreateEpisode = () => {},
-  onCreateTask = () => {},
+  onCreateTask,
   onOpenBulletin,
 }) => {
-  useLiveData(['settings', 'roles', 'productionCards'], 60_000);
+  useLiveData(['settings', 'roles', 'productionCards', 'requests'], 60_000);
   const referenceTime = Date.now();
   const stationZone = apiService.getSettings().defaultTimezone;
   const [activeQueueTab, setActiveQueueTab] = useState<'DRAFT' | 'UNDER_REVIEW' | 'APPROVED' | 'PUBLISHED'>('UNDER_REVIEW');
   const [selectedDashboardCategory, setSelectedDashboardCategory] = useState<string>('ALL');
 
+  const can = (permission: string) => RbacService.hasPermission(currentUser, permission);
+  const canOpen = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
+  const restrictedToOwnWork = assignedWorkOnly(can);
+
   const underReviewCount = (newsList || []).filter((n) => n.status === 'UNDER_REVIEW').length;
   // Only what this colleague can act on: others' stories, and for a branch manager their stations' writers.
-  const canReview = RbacService.hasPermission(currentUser, 'news.review') || RbacService.hasPermission(currentUser, 'news.approve');
+  const canReview = can('news.review') || can('news.approve');
   const stationOfUser = new Map(apiService.getUsers().map((u) => [u.id, u.stationId]));
   const stations = stationsOf(apiService.getSettings());
   const reviewQueue = reviewableNews(newsList, currentUser, { canReview, stations, stationOf: (id) => stationOfUser.get(id) });
@@ -93,7 +101,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const todayEpisodes = (episodes || []).filter(
     (e) => e.status === 'ON_AIR' || ((e.broadcastDate || '').slice(0, 10) === todayKey && !['CANCELLED', 'ARCHIVED', 'BROADCASTED'].includes(e.status))
   );
-  const openTasks = (tasks || []).filter((t) => !isTaskClosed(t.status));
+  const visibleTasks = restrictedToOwnWork
+    ? (tasks || []).filter((t) => taskAssigneeId(t) === currentUser.id)
+    : (tasks || []);
+  const openTasks = visibleTasks.filter((t) => !isTaskClosed(t.status));
+  const myOpenTasks = openTasks.filter((t) => taskAssigneeId(t) === currentUser.id);
   const overdueTasks = openTasks.filter((t) => t.dueDate && Date.parse(t.dueDate) < referenceTime).length;
   const stationDate = new Intl.DateTimeFormat('en-CA', { timeZone: validZone(stationZone), year: 'numeric', month: '2-digit', day: '2-digit' });
   const dayOf = (iso?: string) => (iso && Number.isFinite(Date.parse(iso)) ? stationDate.format(new Date(iso)) : '');
@@ -123,11 +135,44 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
-  const canSetup = RbacService.hasPermission(currentUser, 'system.settings');
+  const canSetup = can('system.settings');
   // Each role sees the panels of its job: the news queues for writers and editors, the broadcast
   // schedule for programme and air staff and for managers, the guest directory for those who book guests.
-  const can = (permission: string) => RbacService.hasPermission(currentUser, permission);
-  const canOpen = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
+  const workFirst = !canOpen('news') && !canOpen('episodes');
+  const canAssignTasks = canOpen('tasks') && (can('tasks.create_assign') || RbacService.leadsDepartment(currentUser));
+  const allCards = apiService
+    .getCards()
+    .filter((c) => !c.deletedAt && (!restrictedToOwnWork || cardAssignedTo(c, currentUser.id)));
+  const openCards = allCards.filter((c) => c.status === 'OPEN');
+  const lateCardsCount = openCards.filter((c) => isCardLate(c, referenceTime)).length;
+  const blockedCardsCount = openCards.filter((c) => (c.steps || []).some((s) => s.status === 'BLOCKED')).length;
+  const myOpenCardSteps = openCards
+    .flatMap((c) => c.steps || [])
+    .filter((s) => isStepOpen(s) && (s.assigneeId === currentUser.id || s.reviewerId === currentUser.id));
+
+  const userDeptId = departmentIdOf(currentUser);
+  const deptRequests = apiService
+    .getRequests()
+    .filter(
+      (r) =>
+        !r.deletedAt &&
+        ((userDeptId && r.departmentId === userDeptId) ||
+          r.requesterId === currentUser.id ||
+          r.assigneeId === currentUser.id ||
+          r.addressedToId === currentUser.id)
+    );
+  const openDeptRequests = deptRequests.filter((r) => !isRequestClosed(r.status));
+  const urgentDeptRequests = openDeptRequests.filter((r) => r.priority === 'URGENT').length;
+
+  const completedTasksToday = visibleTasks.filter(
+    (t) => isTaskClosed(t.status) && t.status !== 'CANCELLED' && dayOf(t.completedAt) === todayKey
+  ).length;
+  const completedStepsToday = allCards
+    .flatMap((c) => c.steps || [])
+    .filter((s) => s.status === 'DONE' && dayOf(s.doneAt) === todayKey && (!restrictedToOwnWork || s.assigneeId === currentUser.id))
+    .length;
+  const completedTodayCount = completedTasksToday + completedStepsToday;
+
   const domain = sectionOrderFor(currentUser)[1];
   const inPreparation = upcomingEpisodes.filter(episode => !episode.deletedAt && !['ON_AIR', 'READY_FOR_BROADCAST'].includes(episode.status));
   const nextEpisode = inPreparation.find(episode => episode.producerId === currentUser.id) || inPreparation[0];
@@ -142,34 +187,105 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     ? nextIssue
       ? { label: nextIssue.blocked ? 'متابعة تكليف متعطل' : 'متابعة تكليف متأخر', Icon: AlertTriangle, run: () => onNavigate(`/cards/${encodeURIComponent(nextIssue.card.id)}`) }
       : { label: 'متابعة التكليفات', Icon: ClipboardList, run: () => onNavigate('cards') }
-    : domain === 'programs' && canOpen('episodes')
-      ? nextEpisode && canOpen('episode-workspace')
-        ? { label: 'متابعة تجهيز الحلقة', Icon: Video, run: () => onSelectEpisode(nextEpisode.id) }
-        : canCreateEpisode
-          ? { label: 'إعداد حلقة جديدة', Icon: Video, run: onCreateEpisode }
-          : { label: 'فتح الحلقات', Icon: Video, run: () => onNavigate('episodes') }
-      : canOpen('news') && nextReview
-        ? { label: 'مراجعة خبر ينتظر قرارك', Icon: FileCheck, run: () => onSelectNews(nextReview.id) }
-        : canCreateNews
-          ? { label: 'خبر صحفي جديد', Icon: Plus, run: onCreateNews }
+    : workFirst
+      ? canAssignTasks
+        ? { label: 'إسناد مهمة جديدة', Icon: Plus, run: () => (onCreateTask ? onCreateTask() : onNavigate('tasks')) }
+        : canOpen('tasks') && myOpenTasks.length > 0
+          ? { label: 'متابعة مهامي المفتوحة', Icon: CheckSquare, run: () => onNavigate('tasks') }
+          : canOpen('cards')
+            ? { label: 'فتح تكليفاتي', Icon: ClipboardList, run: () => onNavigate('cards') }
+            : null
+      : domain === 'programs' && canOpen('episodes')
+        ? nextEpisode && canOpen('episode-workspace')
+          ? { label: 'متابعة تجهيز الحلقة', Icon: Video, run: () => onSelectEpisode(nextEpisode.id) }
           : canCreateEpisode
             ? { label: 'إعداد حلقة جديدة', Icon: Video, run: onCreateEpisode }
-            : null;
+            : { label: 'فتح الحلقات', Icon: Video, run: () => onNavigate('episodes') }
+        : canOpen('news') && nextReview
+          ? { label: 'مراجعة خبر ينتظر قرارك', Icon: FileCheck, run: () => onSelectNews(nextReview.id) }
+          : canCreateNews
+            ? { label: 'خبر صحفي جديد', Icon: Plus, run: onCreateNews }
+            : canCreateEpisode
+              ? { label: 'إعداد حلقة جديدة', Icon: Video, run: onCreateEpisode }
+              : null;
   const showQueues = canOpen('news') && (can('news.create') || canReview);
   const showSchedule = canOpen('episodes') && (domain === 'programs' || domain === 'air' || domain === 'admin' || can('episodes.create'));
   const showGuests = canOpen('guests') && (domain === 'programs' || domain === 'admin' || can('guests.manage'));
   const setup = useSetupReminder(currentUser);
   const sideOnly = !showSchedule && !showQueues;
-  const metrics = [
-    { screen: 'news', label: 'أخبار', period: 'اليوم', value: newsToday, note: `${publishedToday} نُشر اليوم · ${underReviewCount} قيد المراجعة الآن`, tone: 'text-slate-900' },
-    { screen: 'breaking', label: 'العاجل على الشريط', period: 'الآن', value: activeBreakingCount, note: `من ${breakingNews.length} عاجل مسجل`, tone: activeBreakingCount ? 'text-red-700' : 'text-slate-900' },
-    { screen: 'episodes', label: 'حلقات', period: 'اليوم', value: todayEpisodes.length, note: `${countLabel(upcomingEpisodes.length, { zero: 'لا حلقات قادمة', one: 'حلقة قادمة واحدة', two: 'حلقتان قادمتان', few: 'حلقات قادمة', many: 'حلقة قادمة' })} · ${countLabel(programs.length, { zero: 'لا برامج', one: 'برنامج واحد', two: 'برنامجان', few: 'برامج', many: 'برنامجاً' })}`, tone: 'text-slate-900' },
-    { screen: 'tasks', label: 'مهام مفتوحة', period: 'الآن', value: openTasks.length, note: `${overdueTasks} متأخرة · من ${tasks.length} في كل الفترات`, tone: overdueTasks ? 'text-amber-700' : 'text-slate-900' },
-  ].filter(metric => canOpen(metric.screen)).map(metric => ({ ...metric, onSelect: () => onNavigate(metric.screen) }));
-  const todaySummary = [
-    canOpen('episodes') && countLabel(todayEpisodes.length, { zero: 'لا حلقات مجدولة', one: 'حلقة واحدة مجدولة', two: 'حلقتان مجدولتان', few: 'حلقات مجدولة', many: 'حلقة مجدولة' }),
-    canOpen('news') && canReview && countLabel(pendingReviewNewsCount, { zero: 'لا أخبار تنتظر مراجعتك', one: 'خبر واحد ينتظر مراجعتك', two: 'خبران ينتظران مراجعتك', few: 'أخبار تنتظر مراجعتك', many: 'خبراً ينتظر مراجعتك' }),
-  ].filter(Boolean).join(' · ');
+  const metrics = workFirst
+    ? [
+        canOpen('tasks')
+          ? {
+              label: 'مهام مفتوحة',
+              period: 'الآن',
+              value: openTasks.length,
+              note: `${overdueTasks} متأخرة · من ${visibleTasks.length} في كل الفترات`,
+              tone: overdueTasks ? 'text-amber-700' : 'text-slate-900',
+              onSelect: () => onNavigate('tasks'),
+            }
+          : null,
+        canOpen('cards')
+          ? {
+              label: 'تكليفات جارية',
+              period: 'الآن',
+              value: openCards.length,
+              note: `${lateCardsCount} متأخرة · ${blockedCardsCount} متعطلة`,
+              tone: blockedCardsCount ? 'text-red-700' : lateCardsCount ? 'text-amber-700' : 'text-slate-900',
+              onSelect: () => onNavigate('cards'),
+            }
+          : null,
+        canOpen('requests')
+          ? {
+              label: 'طلبات القسم',
+              period: 'الآن',
+              value: openDeptRequests.length,
+              note: urgentDeptRequests ? `${urgentDeptRequests} عاجلة · من ${deptRequests.length} طلباً` : `من ${deptRequests.length} طلباً مرتبطاً بقسمك`,
+              tone: urgentDeptRequests ? 'text-amber-700' : 'text-slate-900',
+              onSelect: () => onNavigate('requests'),
+            }
+          : null,
+        canOpen('tasks') || canOpen('cards')
+          ? {
+              label: 'أُنجز اليوم',
+              period: 'اليوم',
+              value: completedTodayCount,
+              note: `${completedTasksToday} مهام · ${completedStepsToday} خطوات تكليف`,
+              tone: completedTodayCount > 0 ? 'text-emerald-700' : 'text-slate-900',
+              onSelect: () => onNavigate(canOpen('tasks') ? 'tasks' : 'cards'),
+            }
+          : null,
+      ].filter((m): m is NonNullable<typeof m> => m !== null)
+    : [
+        { screen: 'news', label: 'أخبار', period: 'اليوم', value: newsToday, note: `${publishedToday} نُشر اليوم · ${underReviewCount} قيد المراجعة الآن`, tone: 'text-slate-900' },
+        { screen: 'breaking', label: 'العاجل على الشريط', period: 'الآن', value: activeBreakingCount, note: `من ${breakingNews.length} عاجل مسجل`, tone: activeBreakingCount ? 'text-red-700' : 'text-slate-900' },
+        { screen: 'episodes', label: 'حلقات', period: 'اليوم', value: todayEpisodes.length, note: `${countLabel(upcomingEpisodes.length, { zero: 'لا حلقات قادمة', one: 'حلقة قادمة واحدة', two: 'حلقتان قادمتان', few: 'حلقات قادمة', many: 'حلقة قادمة' })} · ${countLabel(programs.length, { zero: 'لا برامج', one: 'برنامج واحد', two: 'برنامجان', few: 'برامج', many: 'برنامجاً' })}`, tone: 'text-slate-900' },
+        { screen: 'tasks', label: 'مهام مفتوحة', period: 'الآن', value: openTasks.length, note: `${overdueTasks} متأخرة · من ${visibleTasks.length} في كل الفترات`, tone: overdueTasks ? 'text-amber-700' : 'text-slate-900' },
+      ].filter(metric => canOpen(metric.screen)).map(({ screen, ...metric }) => ({ ...metric, onSelect: () => onNavigate(screen) }));
+  const todaySummary = (workFirst
+    ? [
+        canOpen('tasks') &&
+          countLabel(myOpenTasks.length, {
+            zero: 'لا مهام مفتوحة بانتظارك',
+            one: 'مهمة واحدة مفتوحة بانتظارك',
+            two: 'مهمتان مفتوحتان بانتظارك',
+            few: 'مهام مفتوحة بانتظارك',
+            many: 'مهمة مفتوحة بانتظارك',
+          }),
+        canOpen('cards') &&
+          countLabel(myOpenCardSteps.length, {
+            zero: 'لا خطوات تكليف بانتظارك',
+            one: 'خطوة تكليف واحدة بانتظارك',
+            two: 'خطوتا تكليف بانتظارك',
+            few: 'خطوات تكليف بانتظارك',
+            many: 'خطوة تكليف بانتظارك',
+          }),
+      ]
+    : [
+        canOpen('episodes') && countLabel(todayEpisodes.length, { zero: 'لا حلقات مجدولة', one: 'حلقة واحدة مجدولة', two: 'حلقتان مجدولتان', few: 'حلقات مجدولة', many: 'حلقة مجدولة' }),
+        canOpen('news') && canReview && countLabel(pendingReviewNewsCount, { zero: 'لا أخبار تنتظر مراجعتك', one: 'خبر واحد ينتظر مراجعتك', two: 'خبران ينتظران مراجعتك', few: 'أخبار تنتظر مراجعتك', many: 'خبراً ينتظر مراجعتك' }),
+      ]
+  ).filter(Boolean).join(' · ');
   const openApprovedMaterial = (id: string) => {
     const viewer = apiService.getCurrentUser();
     if (viewer.id !== currentUser.id || !canShowApprovedMaterial((permission) => RbacService.hasPermission(viewer, permission), (screen) => RbacService.canOpenScreen(viewer, screen))) return false;
@@ -511,7 +627,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <CheckSquare className="w-5 h-5 text-amber-700" />
-                <h3 className="font-bold text-slate-800 text-sm">مهام تحريرية مستعجلة</h3>
+                <h3 className="font-bold text-slate-800 text-sm">{workFirst ? 'مهام العمل المفتوحة' : 'مهام تحريرية مستعجلة'}</h3>
               </div>
               <button
                 onClick={() => onNavigate('TASKS')}

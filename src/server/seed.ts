@@ -240,6 +240,7 @@ const NEW_PERMISSION_GRANTS: Record<string, string[]> = {
   'cards.work': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'JOURNALIST', 'PRODUCER', 'PRESENTER', 'REPORTER', 'MEDIA', 'CREW'],
   'cards.manage': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'PRODUCER'],
   'workload.view': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'PRODUCER'],
+  'workload.view_department': ['SUPER_ADMIN', 'ADMIN'],
   'workload.view_all': ['SUPER_ADMIN', 'ADMIN'],
   'messages.groups': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'JOURNALIST', 'PRODUCER', 'PRESENTER', 'REPORTER', 'MEDIA', 'CREW'],
   // Deleting episodes left `episodes.edit` (preparers and directors keep editing, not deleting).

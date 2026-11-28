@@ -508,6 +508,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'MEDIUM',
   },
   {
+    code: 'workload.view_department',
+    nameAr: 'متابعة أعباء القسم',
+    nameEn: 'View Department Workload',
+    description: 'عرض أعباء العمل والمهام والتكليفات ضمن القسم والمحطة المرتبطة به',
+    category: 'AUDIT',
+    categoryNameAr: 'سجل التدقيق والأمان',
+    riskLevel: 'LOW',
+  },
+  {
     code: 'workload.view_all',
     nameAr: 'متابعة أعباء وأداء كل المحطات',
     nameEn: 'View All Stations Workload',
@@ -1064,6 +1073,43 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     isSystemRole: true,
     screens: ['news', 'bulletins', 'stories', 'diary', 'guests', 'media', 'messages', 'cards', 'requests', 'tasks', 'bookings', 'roster', 'workload'],
     permissions: ['messages.groups', 'resources.book', 'bulletins.edit', 'news.view', 'news.create', 'news.edit_own', 'news.breaking_request', 'rundown.view', 'guests.view', 'media.view', 'media.upload', 'tasks.view', 'requests.create', 'cards.view', 'cards.work'],
+  },
+];
+
+export interface RolePreset {
+  id: 'WORK_EXECUTOR' | 'WORK_COORDINATOR';
+  roleCode: string;
+  nameAr: string;
+  nameEn: string;
+  description: string;
+  color: string;
+  badgeBg: string;
+  permissions: string[];
+  screens: string[];
+}
+
+export const WORK_ONLY_ROLE_PRESETS: readonly RolePreset[] = [
+  {
+    id: 'WORK_EXECUTOR',
+    roleCode: 'WORK_EXECUTOR',
+    nameAr: 'منفّذ مهام وتكليفات — مقيّد بعمله',
+    nameEn: 'Work Executor',
+    description: 'استلام وإنجاز المهام والتكليفات المسندة إليه مباشرة مع تسليم المخرجات وطلبات القسم دون الحاجة لصلاحيات البث أو الأخبار',
+    color: '#059669',
+    badgeBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    permissions: ['work.assigned_only', 'tasks.view', 'cards.view', 'cards.work', 'requests.create', 'handover.view'],
+    screens: ['messages', 'cards', 'requests', 'tasks'],
+  },
+  {
+    id: 'WORK_COORDINATOR',
+    roleCode: 'WORK_COORDINATOR',
+    nameAr: 'منسق مهام وتكليفات تشغيلي',
+    nameEn: 'Operational Work Coordinator',
+    description: 'توزيع المهام والتكليفات التشغيلية ومتابعة طلبات وأعباء القسم وموجز تسليم المناوبة دون صلاحيات التحرير الإخباري أو البرامجي',
+    color: '#2563eb',
+    badgeBg: 'bg-blue-50 text-blue-700 border-blue-200',
+    permissions: ['tasks.view', 'tasks.create_assign', 'cards.view', 'cards.work', 'cards.manage', 'requests.create', 'requests.manage', 'workload.view_department', 'handover.view', 'handover.publish'],
+    screens: ['messages', 'cards', 'requests', 'tasks', 'roster', 'workload'],
   },
 ];
 

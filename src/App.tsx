@@ -993,6 +993,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                 onSelectNews={(id) => handleEditNewsClick(id)}
                 onCreateNews={handleCreateNewNewsClick}
                 onCreateEpisode={() => openCreate('episodes')}
+                onCreateTask={() => openCreate('tasks')}
                 onNavigate={(view: any) => {
                   if (String(view).includes('/')) { openLink(String(view).startsWith('/') ? String(view) : `/${view}`); return; }
                   const map: Record<string, string> = { NEWS_LIST: 'news', BREAKING_NEWS: 'breaking' };

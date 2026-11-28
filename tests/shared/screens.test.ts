@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { QUICK_SCREENS } from '../../src/shared/commandPalette';
-import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
+import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS, WORK_ONLY_ROLE_PRESETS } from '../../src/shared/rbac';
 import { ASSIGNABLE_SCREENS, canOpenScreen, roleOpensScreen, screensError } from '../../src/shared/screens';
 import { DEPARTMENTS } from '../../src/shared/departments';
 import { REQUEST_TYPES } from '../../src/shared/production';
@@ -102,6 +102,20 @@ describe('default roles', () => {
   it('never list a screen whose permission the role lacks', () => {
     for (const r of DEFAULT_ROLE_DEFINITIONS) {
       for (const nav of r.screens || []) expect(canOpenScreen(nav, r, (p) => r.permissions.includes(p)), `${r.roleCode}: ${nav}`).toBe(true);
+    }
+  });
+
+  it('ships valid work-only role presets for executors and operational coordinators', () => {
+    expect(WORK_ONLY_ROLE_PRESETS.map((p) => p.id)).toEqual(['WORK_EXECUTOR', 'WORK_COORDINATOR']);
+    const knownPermissions = new Set(ALL_PERMISSIONS.map((p) => p.code));
+    for (const preset of WORK_ONLY_ROLE_PRESETS) {
+      expect(screensError(preset.screens), preset.id).toBeNull();
+      for (const perm of preset.permissions) {
+        expect(knownPermissions.has(perm), `${preset.id}: ${perm}`).toBe(true);
+      }
+      for (const nav of preset.screens) {
+        expect(canOpenScreen(nav, preset, (p) => preset.permissions.includes(p)), `${preset.id}: ${nav}`).toBe(true);
+      }
     }
   });
 });

@@ -108,14 +108,18 @@ export function WorkloadView(props: WorkloadViewProps) {
 }
 
 const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpen }) => {
-  const canView = RbacService.hasPermission(currentUser, 'workload.view');
+  const canViewStation = RbacService.hasPermission(currentUser, 'workload.view');
+  const canViewDept = RbacService.hasPermission(currentUser, 'workload.view_department');
+  const canView = canViewStation || canViewDept;
   const canViewAll = RbacService.hasPermission(currentUser, 'workload.view_all');
+  const userDeptId = departmentIdOf(currentUser);
+  const deptOnly = canViewDept && !canViewStation && !canViewAll;
   const [version, setVersion] = useState(0);
   const [tab, setTab] = useState<Tab>(canView ? 'LOAD' : 'FILE');
   const [range, setRange] = useState<Range>('week');
   const [fromDay, setFromDay] = useState(() => stationDay(Date.now() - 6 * 86400_000));
   const [toDay, setToDay] = useState(() => stationDay(Date.now()));
-  const [department, setDepartment] = useState('ALL');
+  const [department, setDepartment] = useState(() => (deptOnly && userDeptId ? userDeptId : 'ALL'));
   const [role, setRole] = useState('ALL');
   const [groupBy, setGroupBy] = useState<GroupBy>('department');
   const [show, setShow] = useState<Show>('ALL');
@@ -169,8 +173,17 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const [station, setStation] = useState(() => (!seesEverything && currentUser.stationId && scope.has(currentUser.stationId) ? currentUser.stationId : 'ALL'));
   const [handoverStationId, setHandoverStationId] = useState(() => (currentUser.stationId && scope.has(currentUser.stationId) ? currentUser.stationId : 'ALL'));
   const visibleUsers = useMemo(
-    () => (canView ? users.filter((u) => u.isActive !== false && !u.deletedAt && (seesEverything || (u.stationId && scope.has(u.stationId)) || u.id === currentUser.id)) : users.filter((u) => u.id === currentUser.id)),
-    [canView, users, scope, seesEverything, currentUser.id]
+    () =>
+      canView
+        ? users.filter(
+            (u) =>
+              u.isActive !== false &&
+              !u.deletedAt &&
+              (!deptOnly || !userDeptId || departmentIdOf(u) === userDeptId) &&
+              (seesEverything || (u.stationId && scope.has(u.stationId)) || u.id === currentUser.id)
+          )
+        : users.filter((u) => u.id === currentUser.id),
+    [canView, deptOnly, userDeptId, users, scope, seesEverything, currentUser.id]
   );
   const departmentsInUse = DEPARTMENTS.filter((d) => visibleUsers.some((u) => departmentIdOf(u) === d.id));
   const rolesInUse = [...new Map(visibleUsers.map((u) => [roleIdOf(u), roleOf(u)])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'ar'));
