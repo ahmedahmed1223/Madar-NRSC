@@ -12,6 +12,7 @@ import { stationName, stationScope, stationsOf, type Station } from './stations'
 import { allDepartments, departmentName, type Department } from './departments';
 import { workReminderError, workReminderInstant, type WorkReminderOptions } from './workReminders';
 import { deliverablesError, type TaskDeliverable } from './workContext';
+import { customCardKindsOf, type CustomCardKindDef } from './taskCustomization';
 
 export const CARD_KINDS = [
   { id: 'NEWS', name: 'خبر' },
@@ -23,8 +24,9 @@ export const CARD_KINDS = [
   { id: 'OPERATIONS', name: 'عمل تشغيلي / إداري' },
   { id: 'OTHER', name: 'مادة أخرى' },
 ] as const;
-export type CardKind = (typeof CARD_KINDS)[number]['id'];
-export const cardKindName = (id?: string) => CARD_KINDS.find((k) => k.id === id)?.name || 'مادة';
+export type CardKind = (typeof CARD_KINDS)[number]['id'] | (string & {});
+export const cardKindName = (id?: string, customKinds?: readonly { id: string; name: string }[]) =>
+  CARD_KINDS.find((k) => k.id === id)?.name || customKinds?.find((k) => k.id === id)?.name || 'مادة';
 
 /** A kind of step; the weight says how heavy this kind of work is when loads are compared. */
 export interface StepType {
@@ -395,15 +397,17 @@ export interface CardActor {
 export interface CardContext {
   stations: Station[];
   stepTypes: StepType[];
+  cardKinds?: readonly CustomCardKindDef[];
   /** Active users by id with their station. */
   users: Map<string, { stationId?: string }>;
 }
 
 /** Builds the context the rules need from the shared settings and the user list. */
-export function cardContextOf(settings: { stations?: Station[]; cardStepTypes?: StepType[] } | null | undefined, users: { id: string; stationId?: string; isActive?: boolean; deletedAt?: string | null }[]): CardContext {
+export function cardContextOf(settings: { stations?: Station[]; cardStepTypes?: StepType[]; cardKinds?: CustomCardKindDef[] } | null | undefined, users: { id: string; stationId?: string; isActive?: boolean; deletedAt?: string | null }[]): CardContext {
   return {
     stations: stationsOf(settings),
     stepTypes: stepTypesOf(settings),
+    cardKinds: customCardKindsOf(settings),
     users: new Map(users.filter((u) => u.isActive !== false && !u.deletedAt).map((u) => [u.id, { stationId: u.stationId }])),
   };
 }
@@ -525,10 +529,10 @@ export const MAX_CARD_STEPS = 30;
 export const MAX_CHECKLIST = 20;
 
 /** Shape of a card, whoever writes it. */
-export function cardError(card: ProductionCard): string | null {
+export function cardError(card: ProductionCard, customKinds?: readonly { id: string }[]): string | null {
   if (!card || typeof card !== 'object') return 'تكليف غير صالح';
   if (typeof card.title !== 'string' || !card.title.trim() || card.title.length > 200) return 'عنوان التكليف مطلوب وبحد أقصى 200 حرف';
-  if (!CARD_KINDS.some((k) => k.id === card.kind)) return 'نوع المادة غير معروف';
+  if (!CARD_KINDS.some((k) => k.id === card.kind) && !customKinds?.some((k) => k.id === card.kind)) return 'نوع المادة غير معروف';
   if (card.priority !== 'NORMAL' && card.priority !== 'URGENT') return 'أولوية التكليف غير معروفة';
   if (!CARD_STATUSES.some((s) => s.id === card.status)) return 'حالة التكليف غير معروفة';
   if (!optText(card.cancellationReason, 1000)) return 'سبب الإلغاء بحد أقصى 1000 حرف';
@@ -615,7 +619,7 @@ const changedKeys = (a: object, b: object) => [...new Set([...Object.keys(a), ..
 
 /** Returns an Arabic error when the actor may not make this change, otherwise null. */
 export function cardChangeError(before: ProductionCard | null, after: ProductionCard, actor: CardActor, ctx: CardContext): string | null {
-  const shape = cardError(after);
+  const shape = cardError(after, ctx.cardKinds);
   if (shape) return shape;
   if (before && (before.templateId !== after.templateId || before.templateVersion !== after.templateVersion)) return 'يبقى إصدار القالب محفوظًا للتكليف الجاري';
   if (after.status === 'CLOSED' && before?.status !== 'CLOSED') {
