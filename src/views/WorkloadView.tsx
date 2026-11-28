@@ -20,6 +20,7 @@ import { managerScope, stationBranchOptions, stationFilterMatcher, stationGroups
 import { departmentIdOf, departmentName, DEPARTMENTS } from '../shared/departments';
 import { findUserRole } from '../shared/rbac';
 import { onDutyAt } from '../shared/roster';
+import { taskCategoriesOf } from '../shared/taskCustomization';
 import { dmChannel, groupChannel, MAX_MESSAGE_CHARS, stationChannel } from '../shared/chat';
 import { AR, countLabel, countWithNumber } from '../shared/arabicPlural';
 import {
@@ -201,8 +202,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   }, [range, fromDay, toDay]);
   const periodLabel = range === 'custom' ? `${formatDay(fromDay)} — ${formatDay(toDay)}` : RANGE_NAMES[range];
 
+  const taskCategories = taskCategoriesOf(settings);
   const items = useMemo(
-    () => collectWork({ cards, tasks: apiService.getTasks(), requests: apiService.getRequests(), news: apiService.getNews(), users, stepTypes }),
+    () => collectWork({ cards, tasks: apiService.getTasks(), requests: apiService.getRequests(), news: apiService.getNews(), users, stepTypes, taskCategories }),
     // Recomputed when shared data changes (version) or the user list is replaced.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [version, users]
@@ -269,9 +271,20 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const handoverStation = handoverStationId === 'ALL' ? (seesEverything ? null : currentUser.stationId || null) : handoverStationId;
   const brief = useMemo(() => {
     const at = Date.now();
-    return buildHandover(cards, { stationId: handoverStation, from: at - shiftHours * 3600_000, now: at, aheadHours: shiftHours, stepTypes, time: when, stationName: (id) => stationName(stations, id) });
+    const stationOfUser = new Map(users.map((u) => [u.id, u.stationId]));
+    return buildHandover(cards, {
+      stationId: handoverStation,
+      from: at - shiftHours * 3600_000,
+      now: at,
+      aheadHours: shiftHours,
+      stepTypes,
+      time: when,
+      stationName: (id) => stationName(stations, id),
+      tasks: apiService.getTasks(),
+      userStationOf: (id) => stationOfUser.get(id),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards, handoverStation, shiftHours, version]);
+  }, [cards, handoverStation, shiftHours, version, users]);
   const briefHeading = `موجز تسليم المناوبة — ${handoverStation ? `محطة ${stationName(stations, handoverStation)}` : 'كل المحطات'} — ${when(new Date(brief.from).toISOString())} إلى ${timeOnly(new Date(brief.to).toISOString())}`;
   const sections = handoverSections(shiftHours);
 
@@ -996,9 +1009,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 ) : (
                   <ul className="divide-y divide-slate-100 text-xs">
                     {rows.map((row) => (
-                      <li key={row.cardId} className="py-2 leading-6">
+                      <li key={row.taskId ? `task:${row.taskId}` : row.cardId} className="py-2 leading-6">
                         {row.urgent && <span className="ml-1 px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-3xs">عاجل</span>}
-                        <button type="button" onClick={() => onOpen({ nav: 'cards', id: row.cardId })} className="font-bold text-blue-700 hover:underline">{row.title}</button>
+                        <button type="button" onClick={() => onOpen(row.kind === 'task' && row.taskId ? { nav: 'tasks', id: row.taskId } : { nav: 'cards', id: row.cardId })} className="font-bold text-blue-700 hover:underline">{row.title}</button>
                         <span className="text-slate-700"> — {row.detail}</span>
                         {row.doneInShift.length > 0 && <span className="block text-2xs text-emerald-800">أُنجز في المناوبة: {row.doneInShift.join('؛ ')}</span>}
                         {row.notes.map((note, i) => (
