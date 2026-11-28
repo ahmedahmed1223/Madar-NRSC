@@ -61,6 +61,7 @@ import { stampWorkflowPublication } from '../shared/workflowPublication';
 import { cardWorkflowAccess, cardWorkflowTrack, workflowAccess } from '../shared/workflowAccess';
 import { WORKFLOW_TRACKS } from '../shared/workflowTracks';
 import { cardNotices, stampCard } from './cards';
+import { stampWorkDeliverables } from './workDeliverables';
 import { prepareDigitalPackage } from '../shared/digitalPublishing';
 import { moduleForRecord, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
 import { moduleAvailability, moduleAllowed, moduleAllowsRecord } from './moduleAccess';
@@ -835,7 +836,7 @@ export class SyncService {
         if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
 
         if (collection === 'tasks' && !after.deletedAt) {
-          after = stampTaskContextSnapshot(this.db, before, after, auth);
+          after = stampWorkDeliverables(this.db, before, stampTaskContextSnapshot(this.db, before, after, auth), auth);
         }
         if (collection === 'news' && (before?.digitalPackage !== undefined || after.digitalPackage !== undefined)) {
           const prepared = prepareDigitalPackage(before, after, { id: auth.user.id, canApprove: auth.can('news.approve'), now: new Date().toISOString() });
@@ -863,7 +864,7 @@ export class SyncService {
           };
           const attached = new Set(before?.mediaIds || []);
           if ((after.mediaIds || []).some((mid: string) => !attached.has(mid) && !mediaTitle(mid))) throw new SyncReject('INVALID', 'الملف المرفق غير موجود في مكتبة الوسائط');
-          after = stampCardContextSnapshot(this.db, before, stampCard(before, after, auth.user, users, stepTypesOf(this.db.getRow('settings', SINGLETON_ID)?.d), auth.can('cards.manage'), { mediaTitle }));
+          after = stampWorkDeliverables(this.db, before, stampCardContextSnapshot(this.db, before, stampCard(before, after, auth.user, users, stepTypesOf(this.db.getRow('settings', SINGLETON_ID)?.d), auth.can('cards.manage'), { mediaTitle })), auth);
         }
         if (collection === 'users') {
           // 2FA status is owned by the server (enrolment endpoints), never by the client.

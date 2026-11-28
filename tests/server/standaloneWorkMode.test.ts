@@ -418,3 +418,177 @@ describe('standalone low-privilege work mode — safe contextSnapshot bridge & d
   });
 });
 
+describe('standalone low-privilege work mode — isolated work_uploads deliverables', () => {
+  it('includes work_uploads in DB migrations, CRUD helpers, TRANSFER_TABLES, and verifyLocalUploadInventory', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { MIGRATIONS } = await import('../../src/server/dbMigrations');
+    const { POSTGRES_SCHEMA_VERSION } = await import('../../src/server/postgres/schema');
+    const { TRANSFER_TABLES } = await import('../../src/server/databaseTransfer');
+    const { uploadsDir } = await import('../../src/server/uploads');
+
+    expect(MIGRATIONS.at(-1)?.version).toBe(13);
+    expect(POSTGRES_SCHEMA_VERSION).toBe(5);
+    expect(TRANSFER_TABLES).toContain('work_uploads');
+
+    const dir = uploadsDir(server.config.dataDir);
+    fs.mkdirSync(dir, { recursive: true });
+    const storedName = 'wupl-test.pdf';
+    fs.writeFileSync(path.join(dir, storedName), Buffer.from('%PDF-1.4 sample'));
+
+    server.db.insertWorkUpload({
+      id: 'wupl-test',
+      storedName,
+      originalName: 'تقرير-إنجاز.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 15,
+      uploadedBy: 'usr-6',
+      createdAt: '2026-11-28T12:00:00.000Z',
+    });
+    expect(server.db.getWorkUpload('wupl-test')).toMatchObject({
+      id: 'wupl-test',
+      storedName,
+      originalName: 'تقرير-إنجاز.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 15,
+      uploadedBy: 'usr-6',
+    });
+    expect(() => server.db.verifyLocalUploadInventory()).not.toThrow();
+
+    // Altered file size fails inventory verification, and missing file fails lstat
+    fs.writeFileSync(path.join(dir, storedName), Buffer.from('short'));
+    expect(() => server.db.verifyLocalUploadInventory()).toThrow(/Upload inventory/);
+    fs.rmSync(path.join(dir, storedName));
+    expect(() => server.db.verifyLocalUploadInventory()).toThrow();
+
+    server.db.deleteWorkUpload('wupl-test');
+    expect(server.db.getWorkUpload('wupl-test')).toBeNull();
+    expect(() => server.db.verifyLocalUploadInventory()).not.toThrow();
+  });
+
+  it('allows low-privilege executors without media access to upload deliverables, blocks SVG/HTML, and enforces task/card read ACL on download', async () => {
+    // Disable media, news, programmes, bulletins globally
+    const settingsRow = server.db.getRow('settings', 'singleton')!;
+    server.db.writeRow('settings', 'singleton', {
+      ...settingsRow.d,
+      moduleAccess: {
+        media: { mode: 'disabled' },
+        news: { mode: 'disabled' },
+        programmes: { mode: 'disabled' },
+        bulletins: { mode: 'disabled' },
+      },
+    }, settingsRow.p, null);
+
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const executor = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const otherExec = await loginAgent(server.app, 'producer@akhbar.tv');
+    const execId = (await executor.get('/api/v1/auth/me')).body.user.id as string;
+    const otherId = (await otherExec.get('/api/v1/auth/me')).body.user.id as string;
+
+    // Restrict both executor and otherExec to SUPPORT_SERVICES (work.assigned_only, NO media permissions)
+    for (const uid of [execId, otherId]) {
+      const row = server.db.getRow('users', uid)!;
+      server.db.writeRow('users', uid, {
+        ...row.d,
+        role: 'SUPPORT_SERVICES',
+        customRoleId: undefined,
+        customPermissions: [],
+      }, row.p, null);
+    }
+
+    // Confirm /api/v1/media/upload is 403 for executor
+    await executor.post('/api/v1/media/upload')
+      .set('X-NRCS-Client', 'web')
+      .set('Content-Type', 'application/pdf')
+      .send(Buffer.from('%PDF-1.4'))
+      .expect(403);
+
+    // Rejects script-capable SVG and HTML on /api/v1/work/upload
+    for (const mime of ['image/svg+xml', 'text/html']) {
+      await executor.post('/api/v1/work/upload')
+        .set('X-NRCS-Client', 'web')
+        .set('Content-Type', mime)
+        .send(Buffer.from('<svg></svg>'))
+        .expect(415);
+    }
+
+    // Executor uploads DOCX (attachment disposition) and PDF (inline disposition) without media module
+    const docxUpload = await executor.post('/api/v1/work/upload')
+      .set('X-NRCS-Client', 'web')
+      .set('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+      .set('X-File-Name', encodeURIComponent('تقرير-تشغيلي.docx'))
+      .send(Buffer.from('PK-fake-docx-bytes'))
+      .expect(201);
+    expect(docxUpload.body).toMatchObject({
+      success: true,
+      deliverable: {
+        name: 'تقرير-تشغيلي.docx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        sizeBytes: 18,
+        uploadedById: execId,
+      },
+    });
+    const docxDeliv = docxUpload.body.deliverable;
+    expect(docxDeliv.url).toBe(`/api/v1/work/files/${docxDeliv.id}`);
+
+    const pdfUpload = await executor.post('/api/v1/work/upload')
+      .set('X-NRCS-Client', 'web')
+      .set('Content-Type', 'application/pdf')
+      .set('X-File-Name', encodeURIComponent('ملخص.pdf'))
+      .send(Buffer.from('%PDF-1.4-deliverable'))
+      .expect(201);
+    const pdfDeliv = pdfUpload.body.deliverable;
+
+    // Uploader can download own files immediately with nosniff + proper Content-Disposition
+    const ownDocx = await executor.get(docxDeliv.url).expect(200);
+    expect(ownDocx.headers['x-content-type-options']).toBe('nosniff');
+    expect(ownDocx.headers['content-disposition']).toMatch(/^attachment;/);
+
+    const ownPdf = await executor.get(pdfDeliv.url).expect(200);
+    expect(ownPdf.headers['x-content-type-options']).toBe('nosniff');
+    expect(ownPdf.headers['content-disposition']).toMatch(/^inline;/);
+
+    // Admin and otherExec CANNOT download unattached private work upload yet
+    await admin.get(docxDeliv.url).expect(404);
+    await otherExec.get(docxDeliv.url).expect(404);
+
+    // Admin creates a task assigned to execId
+    const createdTask = await syncOp(admin, 'tasks', 'tsk-deliv-1', {
+      id: 'tsk-deliv-1',
+      title: 'تسليم التقرير التشغيلي',
+      status: 'TODO',
+      priority: 'NORMAL',
+      assigneeId: execId,
+    });
+    expect(createdTask.ok).toBe(true);
+
+    // Other user cannot hijack execId's upload onto their own task
+    const otherTask = await syncOp(admin, 'tasks', 'tsk-other-1', {
+      id: 'tsk-other-1',
+      title: 'مهمة منفصلة',
+      status: 'TODO',
+      priority: 'NORMAL',
+      assigneeId: otherId,
+    });
+    const hijack = await syncOp(otherExec, 'tasks', 'tsk-other-1', {
+      ...otherTask.row.d,
+      deliverables: [docxDeliv],
+    }, otherTask.row.v);
+    expect(hijack.ok).toBe(false);
+
+    // Executor attaches deliverable to their assigned task
+    const attached = await syncOp(executor, 'tasks', 'tsk-deliv-1', {
+      ...createdTask.row.d,
+      status: 'IN_PROGRESS',
+      deliverables: [docxDeliv, pdfDeliv],
+    }, createdTask.row.v);
+    expect(attached.ok).toBe(true);
+
+    // Now admin (who canRead tsk-deliv-1) CAN download, while otherExec (assigned_only to otherId) still gets 404!
+    await admin.get(docxDeliv.url).expect(200);
+    await admin.get(pdfDeliv.url).expect(200);
+    await otherExec.get(docxDeliv.url).expect(404);
+  });
+});
+
+

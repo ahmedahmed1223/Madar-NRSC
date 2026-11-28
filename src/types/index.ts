@@ -492,7 +492,7 @@ export interface Guest {
   arrivalStatus?: 'CONFIRMED' | 'PENDING' | 'ARRIVED';
 }
 
-export type { WorkContextSnapshot } from '../shared/workContext';
+export type { TaskDeliverable, WorkContextSnapshot } from '../shared/workContext';
 
 export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'IN_REVIEW' | 'BLOCKED' | 'DONE' | 'COMPLETED' | 'CANCELLED';
 export type TaskPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'URGENT' | 'NORMAL';
@@ -519,6 +519,7 @@ export interface EditorialTask {
   relatedEntityId?: string;
   relatedEntityTitle?: string;
   contextSnapshot?: import('../shared/workContext').WorkContextSnapshot;
+  deliverables?: import('../shared/workContext').TaskDeliverable[];
   notes?: string;
   createdAt?: string;
   /** Stamped by the server when the task is finished. */

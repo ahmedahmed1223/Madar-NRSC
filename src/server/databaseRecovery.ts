@@ -110,7 +110,11 @@ export async function rehearseBackup(db: NewsroomDatabase, fileName: string, tem
       if (exists) {
         const columns = probe.pragma('table_info(uploads)') as { name: string }[];
         const evictable = columns.some(column => column.name === 'local_evicted');
-        uploads = probe.prepare('SELECT stored_name, size_bytes' + (evictable ? ', local_evicted' : '') + ' FROM uploads').all() as BackupSnapshotInventory['uploads'];
+        const hasWorkUploads = !!probe.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'work_uploads'").get();
+        uploads = [
+          ...(probe.prepare('SELECT stored_name, size_bytes' + (evictable ? ', local_evicted' : '') + ' FROM uploads').all() as BackupSnapshotInventory['uploads']),
+          ...(hasWorkUploads ? (probe.prepare('SELECT stored_name, size_bytes, 0 AS local_evicted FROM work_uploads').all() as BackupSnapshotInventory['uploads']) : []),
+        ];
       }
     } finally { probe.close(); }
     let mediaVerified = false;

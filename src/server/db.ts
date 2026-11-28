@@ -82,6 +82,16 @@ export interface UploadRecord {
   scope?: 'media' | 'chat' | 'legacy';
 }
 
+export interface WorkUploadRecord {
+  id: string;
+  storedName: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedBy: string;
+  createdAt: string;
+}
+
 export interface SessionRecord {
   id: string;
   userId: string;
@@ -246,12 +256,14 @@ export class NewsroomDatabase {
   }
 
   verifyLocalUploadInventory() {
-    const rows = this.db.prepare('SELECT stored_name, size_bytes FROM uploads WHERE local_evicted = 0')
-      .all() as { stored_name: string; size_bytes: number }[];
+    const rows = [
+      ...(this.db.prepare('SELECT stored_name, size_bytes FROM uploads WHERE local_evicted = 0').all() as { stored_name: string; size_bytes: number }[]),
+      ...(this.db.prepare('SELECT stored_name, size_bytes FROM work_uploads').all() as { stored_name: string; size_bytes: number }[]),
+    ];
     for (const { stored_name, size_bytes } of rows) {
       if (path.basename(stored_name) !== stored_name) throw new Error('Invalid upload filename during database transfer');
       const file = fs.lstatSync(path.join(this.dataDir, 'uploads', stored_name));
-      if (!file.isFile() || file.size !== size_bytes) throw new Error('Upload inventory could not be verified');
+      if (!file.isFile() || file.size !== Number(size_bytes)) throw new Error('Upload inventory could not be verified');
     }
   }
 
@@ -921,6 +933,47 @@ export class NewsroomDatabase {
       ...(r.remote_primary === 1 && { remotePrimary: true }),
       scope: r.scope,
     };
+  }
+
+  insertWorkUpload(u: WorkUploadRecord) {
+    this.db
+      .prepare('INSERT INTO work_uploads (id, stored_name, original_name, mime_type, size_bytes, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(u.id, u.storedName, u.originalName, u.mimeType, u.sizeBytes, u.uploadedBy, u.createdAt);
+  }
+
+  getWorkUpload(id: string): WorkUploadRecord | null {
+    const r = this.db.prepare('SELECT * FROM work_uploads WHERE id = ?').get(id) as any;
+    if (!r) return null;
+    return {
+      id: r.id,
+      storedName: r.stored_name,
+      originalName: r.original_name,
+      mimeType: r.mime_type,
+      sizeBytes: Number(r.size_bytes),
+      uploadedBy: r.uploaded_by,
+      createdAt: r.created_at,
+    };
+  }
+
+  deleteWorkUpload(id: string) {
+    this.db.prepare('DELETE FROM work_uploads WHERE id = ?').run(id);
+  }
+
+  workEntitiesWithDeliverable(uploadId: string): { c: 'tasks' | 'productionCards'; d: any }[] {
+    const rows = this.db
+      .prepare(`SELECT collection, data FROM entities WHERE collection IN ('tasks', 'productionCards') AND deleted = 0 AND instr(data, ?) > 0`)
+      .all(uploadId) as { collection: 'tasks' | 'productionCards'; data: string }[];
+    const expectedUrl = `/api/v1/work/files/${uploadId}`;
+    return rows.flatMap(({ collection, data }) => {
+      const parsed = JSON.parse(data);
+      if (parsed?.deletedAt || !Array.isArray(parsed?.deliverables)) return [];
+      const references = parsed.deliverables.some((item: any) => item && (
+        item.uploadId === uploadId ||
+        item.id === uploadId ||
+        (typeof item.url === 'string' && item.url.split(/[?#]/, 1)[0] === expectedUrl)
+      ));
+      return references ? [{ c: collection, d: parsed }] : [];
+    });
   }
 
   /** Public library references, including recoverable rows and sync tombstones. */
