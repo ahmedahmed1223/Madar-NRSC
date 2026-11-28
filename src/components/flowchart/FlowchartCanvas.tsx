@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Building2, CheckCircle2, CircleDot, Flag, GitBranch, MapPin } from 'lucide-react';
 import {
   Background,
@@ -56,7 +56,7 @@ interface Props {
   height?: number;
 }
 
-type MadarNode = Node<FlowchartCanvasNode & { editable: boolean } & Record<string, unknown>, 'madar'>;
+type MadarNode = Node<FlowchartCanvasNode & { editable: boolean; width: number; height: number } & Record<string, unknown>, 'madar'>;
 type MadarEdge = Edge<{ testId: string; dimmed: boolean; highlighted: boolean; routeIndex: number }, 'madar'>;
 
 type NodeShape = 'start' | 'step' | 'terminal' | 'station' | 'main-station' | 'state';
@@ -80,10 +80,22 @@ const TONES: Record<WorkflowTone, string> = {
   skipped: 'border-dashed border-slate-300 bg-slate-50 text-slate-500',
 };
 
+const ViewportZoom = createContext(1);
+
 function MadarNodeView({ data, selected }: NodeProps<MadarNode>) {
   const tone = data.tone || 'neutral';
   const shape = data.shape || 'step';
   const { Icon, classes } = SHAPES[shape];
+  const isEndpoint = shape === 'start' || shape === 'terminal';
+  // The graph scales its viewport, so convert the touch target back to graph units.
+  const viewportZoom = useContext(ViewportZoom);
+  const hitSize = isEndpoint ? Math.ceil(44 / viewportZoom) : undefined;
+  const appearance = `overflow-hidden border p-3 text-start transition-colors ${classes} ${TONES[tone]} ${selected ? 'border-blue-600 ring-2 ring-blue-300' : 'hover:border-blue-500'}`;
+  const content = <>
+    <span className="flex items-center gap-2"><Icon size={17} className="shrink-0" aria-hidden="true" /><strong className="min-w-0 truncate text-sm">{data.label}</strong></span>
+    {data.description && <span className="mt-1 block truncate text-xs opacity-80">{data.description}</span>}
+    {data.meta?.[0] && <span className="mt-2 block truncate text-2xs opacity-75">{data.meta[0]}</span>}
+  </>;
   return <>
     {[Position.Right, Position.Left, Position.Top, Position.Bottom].map(position =>
       <Handle key={`target-${position}`} id={position} type="target" position={position} isConnectable={data.editable && position === Position.Right}
@@ -91,10 +103,11 @@ function MadarNodeView({ data, selected }: NodeProps<MadarNode>) {
         className={data.editable && position === Position.Right ? 'madar-flowchart-port' : '!opacity-0'} />
     )}
     <button type="button" dir="rtl" data-node-shape={shape} data-workflow-node={data.id} data-testid={data.testId} aria-pressed={!!selected}
-      className={`h-full w-full overflow-hidden border p-3 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${classes} ${TONES[tone]} ${selected ? 'border-blue-600 ring-2 ring-blue-300' : 'hover:border-blue-500'}`}>
-      <span className="flex items-center gap-2"><Icon size={17} className="shrink-0" aria-hidden="true" /><strong className="min-w-0 truncate text-sm">{data.label}</strong></span>
-      {data.description && <span className="mt-1 block truncate text-xs opacity-80">{data.description}</span>}
-      {data.meta?.[0] && <span className="mt-2 block truncate text-2xs opacity-75">{data.meta[0]}</span>}
+      style={isEndpoint ? { minWidth: hitSize, minHeight: hitSize } : undefined}
+      className={`h-full w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${isEndpoint
+        ? 'absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center'
+        : appearance}`}>
+      {isEndpoint ? <span className={`flex shrink-0 flex-col justify-center ${appearance}`} style={{ width: data.width, height: data.height }}>{content}</span> : content}
     </button>
     {[Position.Right, Position.Left, Position.Top, Position.Bottom].map(position =>
       <Handle key={`source-${position}`} id={position} type="source" position={position} isConnectable={data.editable && position === Position.Left}
@@ -118,6 +131,7 @@ const edgeTypes = { madar: MadarEdgeView };
 
 export function FlowchartCanvas({ nodes: inputNodes, edges: inputEdges, selectedId, onSelect, onConnectSteps, label, directed = true, focusSelectedEdges = false, autoLayout = true, height = 430 }: Props) {
   const [mode, setMode] = useState<ThemeMode>('light');
+  const [viewportZoom, setViewportZoom] = useState(1);
   useEffect(() => {
     setMode(currentTheme());
     return subscribeTheme(setMode);
@@ -146,7 +160,7 @@ export function FlowchartCanvas({ nodes: inputNodes, edges: inputEdges, selected
       targetPosition: Position.Right,
       selected: node.id === selectedId,
       zIndex: 10,
-      data: { ...node, editable: linking && node.shape === 'step' },
+      data: { ...node, width: layout[node.id].width, height: layout[node.id].height, editable: linking && node.shape === 'step' },
       style: { width: layout[node.id].width, height: layout[node.id].height },
       draggable: false,
       connectable: linking && node.shape === 'step',
@@ -186,39 +200,42 @@ export function FlowchartCanvas({ nodes: inputNodes, edges: inputEdges, selected
 
   return <div className="madar-flowchart overflow-hidden border-b border-slate-200 bg-slate-50" style={{ height: `min(${height}px, 58dvh)` }} role="group" aria-label={`${label} — مخطط تفاعلي`}>
     <ReactFlowProvider>
-      <ReactFlow
-        key={signature}
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
-        forceColorMode={mode}
-        onNodeClick={(_, node) => onSelect(node.id)}
-        fitView
-        fitViewOptions={{ padding: 0.18, maxZoom: 1 }}
-        minZoom={0.25}
-        maxZoom={1.8}
-        nodesDraggable={false}
-        nodesConnectable={linking}
-        isValidConnection={canConnect}
-        onConnect={({ source, target }) => onConnectSteps?.(source, target)}
-        nodesFocusable={false}
-        edgesFocusable={false}
-        deleteKeyCode={null}
-        zoomOnScroll={false}
-        panOnDrag
-        preventScrolling={false}
-        ariaLabelConfig={{
-          'controls.zoomIn.ariaLabel': 'تكبير المخطط',
-          'controls.zoomOut.ariaLabel': 'تصغير المخطط',
-          'controls.fitView.ariaLabel': 'إظهار المخطط كاملًا',
-        }}
-        proOptions={{ hideAttribution: false }}
-      >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1} />
-        <Controls showInteractive={false} position="bottom-left" aria-label="التحكم في عرض المخطط" />
-        <MiniMap position="bottom-right" className="!hidden sm:!block !pointer-events-none" nodeColor="#94a3b8" maskColor="rgba(148, 163, 184, 0.16)" />
-      </ReactFlow>
+      <ViewportZoom.Provider value={viewportZoom}>
+        <ReactFlow
+          key={signature}
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          forceColorMode={mode}
+          onNodeClick={(_, node) => onSelect(node.id)}
+          onViewportChange={({ zoom }: { zoom: number }) => setViewportZoom(zoom)}
+          fitView
+          fitViewOptions={{ padding: 0.18, maxZoom: 1 }}
+          minZoom={0.25}
+          maxZoom={1.8}
+          nodesDraggable={false}
+          nodesConnectable={linking}
+          isValidConnection={canConnect}
+          onConnect={({ source, target }) => onConnectSteps?.(source, target)}
+          nodesFocusable={false}
+          edgesFocusable={false}
+          deleteKeyCode={null}
+          zoomOnScroll={false}
+          panOnDrag
+          preventScrolling={false}
+          ariaLabelConfig={{
+            'controls.zoomIn.ariaLabel': 'تكبير المخطط',
+            'controls.zoomOut.ariaLabel': 'تصغير المخطط',
+            'controls.fitView.ariaLabel': 'إظهار المخطط كاملًا',
+          }}
+          proOptions={{ hideAttribution: false }}
+        >
+          <Background variant={BackgroundVariant.Dots} gap={24} size={1} />
+          <Controls showInteractive={false} position="bottom-left" aria-label="التحكم في عرض المخطط" />
+          <MiniMap position="bottom-right" className="!hidden sm:!block !pointer-events-none" nodeColor="#94a3b8" maskColor="rgba(148, 163, 184, 0.16)" />
+        </ReactFlow>
+      </ViewportZoom.Provider>
     </ReactFlowProvider>
   </div>;
 }

@@ -15,6 +15,7 @@ import {
 } from '../../shared/newsWorkflow';
 import { dataStore } from '../dataStore';
 import { apiFetch } from '../http';
+import { moveNewsToTrash } from '../newsTrash';
 import { RbacService } from '../rbacService';
 import type { NewsItem, NewsStatus, Story, User, WireItem } from '../../types';
 import { ApiDomainDeps, getSnapshot, getStored, setStored, STORAGE_KEYS } from './storeContext';
@@ -166,7 +167,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
         {
           id: newId('log'),
           newsId,
-          fromStatus: initialStatus,
+          action: 'CREATED',
           toStatus: initialStatus,
           changedBy: { id: currentUser.id, name: currentUser.fullName, role: currentUser.role },
           comment: 'إنشاء الخبر لأول مرة',
@@ -273,15 +274,10 @@ export function createNewsApi(deps: ApiDomainDeps) {
     return updated;
   }
 
-  function deleteNews(newsId: string, user?: User): void {
+  async function deleteNews(newsId: string, user?: User): Promise<void> {
     const currentUser = user || deps.getCurrentUser();
     if (!RbacService.hasPermission(currentUser, 'news.delete')) throw new Error('صلاحياتك لا تسمح بحذف الأخبار.');
-    const all = getStored<NewsItem[]>(STORAGE_KEYS.NEWS, []);
-    const idx = all.findIndex((n) => n.id === newsId);
-    if (idx !== -1) {
-      all[idx] = { ...all[idx], deletedAt: new Date().toISOString(), isBreaking: false };
-      setStored(STORAGE_KEYS.NEWS, all);
-    }
+    await moveNewsToTrash(newsId, currentUser.id);
   }
 
   function getActiveBreakingNews(): NewsItem[] {

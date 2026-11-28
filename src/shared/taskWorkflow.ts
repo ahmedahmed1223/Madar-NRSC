@@ -115,3 +115,18 @@ export function taskDurationLabel(seconds: number): string {
   const hours = Math.floor(minutes / 60);
   return [hours ? countLabel(hours, AR.hour) : '', minutes % 60 ? countLabel(minutes % 60, AR.minute) : ''].filter(Boolean).join(' و');
 }
+
+/** Positive elapsed time for an open, overdue task. */
+export function taskOverdueMs(task: Pick<EditorialTask, 'dueDate' | 'status'>, now = Date.now()): number {
+  if (!task.dueDate || isTaskClosed(task.status)) return 0;
+  const elapsed = now - Date.parse(task.dueDate);
+  return elapsed > 0 ? elapsed : 0;
+}
+
+export function taskOverdueLabel(milliseconds: number): string {
+  if (milliseconds <= 0) return '';
+  if (milliseconds < 60_000) return 'أقل من دقيقة';
+  if (milliseconds < 3_600_000) return countLabel(Math.floor(milliseconds / 60_000), { ...AR.minute, two: 'دقيقتين' });
+  if (milliseconds < 86_400_000) return countLabel(Math.floor(milliseconds / 3_600_000), { ...AR.hour, two: 'ساعتين' });
+  return countLabel(Math.floor(milliseconds / 86_400_000), { ...AR.day, two: 'يومين' });
+}

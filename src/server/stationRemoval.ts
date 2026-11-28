@@ -43,6 +43,9 @@ export function removeStation(db: NewsroomDatabase, stationId: string, replaceme
     const stations: Station[] = stationsOf(settings);
     const station = stations.find((s) => s.id === stationId);
     if (!station) throw new StationRemovalError(404, 'المحطة غير موجودة');
+    if (stations.some(child => child.parentStationId === stationId)) {
+      throw new StationRemovalError(409, 'انقل المحطات والنقاط التابعة قبل حذف المحطة الأم');
+    }
     const replacement = replacementId ? stations.find((s) => s.id === replacementId && s.id !== stationId) : undefined;
     if (replacementId && !replacement) throw new StationRemovalError(400, 'المحطة البديلة غير موجودة');
     const usage = stationUsage(db, stationId);

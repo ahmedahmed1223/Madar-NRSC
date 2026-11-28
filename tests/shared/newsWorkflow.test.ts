@@ -4,11 +4,13 @@ import {
   canEditNewsContent,
   canTransition,
   isBreakingLive,
+  lastSubmittedAt,
   makeNewsSlug,
+  newsWorkflowLogLabel,
   transitionDenial,
 } from '../../src/shared/newsWorkflow';
 import { DEFAULT_ROLE_DEFINITIONS, evaluatePermission } from '../../src/shared/rbac';
-import type { NewsItem } from '../../src/types';
+import type { NewsItem, NewsWorkflowLog } from '../../src/types';
 
 const canFor = (role: any) => (p: string) => evaluatePermission({ role, isActive: true }, p, DEFAULT_ROLE_DEFINITIONS);
 const story = (over: Partial<NewsItem> = {}) => ({ id: 'n1', authorId: 'u-j', status: 'DRAFT', ...over }) as NewsItem;
@@ -63,5 +65,18 @@ describe('editorial workflow', () => {
   it('builds unique, readable slugs for Arabic titles', () => {
     expect(makeNewsSlug('قمّة الرياض: اتفاق جديد؟', 'nws-abc-123')).toBe('قمة-الرياض-اتفاق-جديد-123');
     expect(makeNewsSlug('', 'nws-x-9')).toBe('news-9');
+  });
+
+  it('labels old and new direct creations without inventing a previous status', () => {
+    const creation: NewsWorkflowLog = {
+      id: 'create', newsId: 'n1', action: 'CREATED', toStatus: 'UNDER_REVIEW',
+      changedBy: { id: 'u-j', name: 'المحرر', role: 'JOURNALIST' }, timestamp: '2026-11-28T09:00:00Z',
+    };
+    const legacy: NewsWorkflowLog = { ...creation, action: undefined, fromStatus: 'UNDER_REVIEW' };
+    for (const log of [creation, legacy]) {
+      expect(newsWorkflowLogLabel(log, 0)).toBe('أُنشئ الخبر بحالة «قيد المراجعة»');
+      expect(lastSubmittedAt(story({ status: 'UNDER_REVIEW', workflowLogs: [log] }))).toBe(creation.timestamp);
+    }
+    expect(newsWorkflowLogLabel({ ...legacy, fromStatus: 'DRAFT' }, 1)).toBe('من «مسودة» إلى «قيد المراجعة»');
   });
 });

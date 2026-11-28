@@ -4,7 +4,7 @@
  * manager follows, and a strip per station. Pure functions so the dashboard and tests agree.
  */
 import { isCardLate, isStepLate, isStepOpen, type CardStep, type ProductionCard } from './productionCards';
-import { stationScope, type Station } from './stations';
+import { stationChildrenIds, stationScope, type Station } from './stations';
 
 /** Roles that follow others' work and get «حالة اليوم» at the top of their home screen. */
 export const MANAGER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'GENERAL_MANAGER', 'MAIN_STATION_MANAGER', 'STATION_MANAGER'] as const;
@@ -15,7 +15,7 @@ export const isCardBlocked = (card: ProductionCard) => card.status === 'OPEN' &&
 
 /**
  * Stations a manager follows: everyone for central management (no station), the main station
- * and administrators; a branch manager follows their own station and those linked with it.
+ * and administrators; a branch manager follows their station, its descendants and direct links.
  */
 export function managerScope(user: { role?: string; stationId?: string | null; managedStationIds?: string[]; managedGroupIds?: string[] }, stations: Station[], seesAll = false, groups?: StationGroup[]): Set<string> {
   if (seesAll || user.role === 'SUPER_ADMIN' || user.role === 'ADMIN' || user.role === 'MAIN_STATION_MANAGER') return new Set(stations.map((s) => s.id));
@@ -41,14 +41,24 @@ export function stationGroupsOf(settings: unknown): StationGroup[] {
     .map((g) => ({ id: g.id, name: g.name, stationIds: g.stationIds.filter((x: unknown) => typeof x === 'string') }));
 }
 
-/**
- * A station filter value: 'ALL', a station id, or 'group:<id>' for a station group.
- * Returns whether a station id passes it.
- */
-export function stationFilterMatcher(value: string, groups: StationGroup[]): (stationId?: string | null) => boolean {
+export function stationBranchOptions(stations: Station[]) {
+  const parentIds = new Set(stations.map(station => station.parentStationId));
+  return stations.filter(station => parentIds.has(station.id))
+    .map(station => ({ value: `subtree:${station.id}`, label: `${station.name} وتوابعها` }));
+}
+
+/** Match all stations, a single station, a group, or a station with its descendants. */
+export function stationFilterMatcher(value: string, groups: StationGroup[], stations: Station[] = []): (stationId?: string | null) => boolean {
   if (value === 'ALL') return () => true;
   if (value.startsWith('group:')) {
     const ids = new Set(groups.find((g) => g.id === value.slice(6))?.stationIds || []);
+    return (id) => !!id && ids.has(id);
+  }
+  if (value.startsWith('subtree:')) {
+    const root = value.slice('subtree:'.length);
+    if (!stations.some(station => station.id === root)) return () => false;
+    const ids = stationChildrenIds(stations, root);
+    ids.add(root);
     return (id) => !!id && ids.has(id);
   }
   return (id) => id === value;

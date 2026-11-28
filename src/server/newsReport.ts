@@ -18,7 +18,7 @@ function newsReportScope(db: NewsroomDatabase, auth: AuthContext, filters: NewsR
   const allGroups = stationGroupsOf(settings);
   const scope = managerScope(auth.user, stations, auth.can('workload.view_all'), allGroups);
   const groups = allGroups.filter(group => group.stationIds.some(id => scope.has(id)));
-  const matchesStation = stationFilterMatcher(filters.station, groups);
+  const matchesStation = stationFilterMatcher(filters.station, groups, stations);
   const seesAll = stations.every(station => scope.has(station.id));
   return { scope, includes: (stationId: string | null) => (seesAll || scope.has(stationId ?? '')) && matchesStation(stationId) && moduleAllowed(auth, 'news', stationId ?? undefined) };
 }

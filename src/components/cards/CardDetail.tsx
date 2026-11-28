@@ -340,17 +340,17 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           setBriefReviewOpen(false);
           setMessage({ ok: true, text: 'أُدرج المقترح في مسودة النص. احفظه بعد المراجعة. الاعتماد يبقى للمحرر المسؤول.' });
         }} />}
-      <header className="flex flex-wrap items-start gap-3">
-        <button type="button" onClick={onClose} className="shrink-0 inline-flex items-center gap-1.5 min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-700 hover:bg-slate-50">
+      <header className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 sm:flex sm:flex-wrap">
+        <button type="button" onClick={onClose} className="shrink-0 justify-self-start inline-flex items-center gap-1.5 min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-700 hover:bg-slate-50">
           <ArrowRight className="w-4 h-4" />
           التكليفات
         </button>
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold text-slate-900 leading-8">{card.title}</h1>
+        <div className="min-w-0 sm:flex-1">
+          <h1 className="wrap-anywhere text-xl font-bold text-slate-900 leading-8">{card.title}</h1>
           <MessageOriginLabel origin={card.messageOrigin} />
           <p className="text-xs text-slate-500">تكليف — {cardKindName(card.kind)}{card.ownerStationId ? ` — محطة ${stationName(stations, card.ownerStationId)}` : ''}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2">
           <button type="button" onClick={() => void copy(new URL(`/cards/${encodeURIComponent(card.id)}`, window.location.origin).toString(), 'نُسخ رابط التكليف.')} className={`${BTN} border border-slate-200 text-slate-700`}>
             <Link2 className="w-3.5 h-3.5" />نسخ الرابط
           </button>
