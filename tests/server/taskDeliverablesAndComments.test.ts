@@ -55,7 +55,7 @@ beforeAll(async () => {
       media: { mode: 'disabled' },
     },
     taskCustomFields: [
-      { id: 'cf-link-ref', name: 'رقم المرجع', type: 'text', requiredOnComplete: true },
+      { id: 'cf-link-ref', label: 'رقم المرجع', kind: 'text', requiredOnComplete: true },
     ],
   }, settingsRow.p, null);
 });

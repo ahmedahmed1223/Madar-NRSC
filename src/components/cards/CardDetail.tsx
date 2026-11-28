@@ -8,6 +8,7 @@ import { CardBriefReview } from './CardBriefReview';
 import { CardConsolidationControl } from './CardConsolidationControl';
 import { CardTimingValues } from './CardTimingValues';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
+import { CommentThread } from '../comments/CommentThread';
 import { stepReceiptDeadline, stepReceiptPending, stepStartError } from '../../shared/cardExecution';
 import { newId } from '../../shared/ids';
 import { fromLocalInputValue } from '../../shared/dates';
@@ -909,6 +910,14 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
             ))}
           </ol>
         </section>
+
+        <div className="pt-3 border-t border-slate-100">
+          <CommentThread
+            target={{ kind: 'card', id: card.id, title: card.title }}
+            currentUser={apiService.getCurrentUser()}
+            title="تعليقات الفريق والإشارات"
+          />
+        </div>
 
         {actor.canManage && (
           <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-100">

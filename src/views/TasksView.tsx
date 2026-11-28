@@ -10,7 +10,8 @@ import { RbacService } from '../services/rbacService';
 import React, { useEffect, useRef, useState } from 'react';
 import { newId } from '../shared/ids';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
-import { Plus, Clock, User as UserIcon, Search, Trash2, Edit2, Link2, Lock, ChevronDown, CheckSquare, X } from 'lucide-react';
+import { Plus, Clock, User as UserIcon, Search, Trash2, Edit2, Link2, Lock, ChevronDown, CheckSquare, X, Paperclip, PanelLeftOpen } from 'lucide-react';
+import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
 import { TASK_BOARD_COLUMNS, TASK_PERIOD_OPTIONS, TASK_STATUS_OPTIONS, RELATED_ENTITY_LABELS, canChangeTaskStatus, canOpenWorkTarget, isMyTask, relatedTaskPath, taskListPageWithStatuses, taskPeriodMatcher, taskStatusChoices, type TaskPeriod, type TaskView } from '../services/taskBoard';
@@ -180,7 +181,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const columnLimit = (status: string) => columnLimits[status] ?? 30;
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<EditorialTask | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [messageOrigin, setMessageOrigin] = useState<MessageTaskOrigin | null>(null);
+  const selectedTask = selectedTaskId
+    ? tasks.find((task) => task.id === selectedTaskId && !(task as EditorialTask & { deletedAt?: string }).deletedAt) ?? null
+    : null;
   const focusedTask = focusId && ENTITY_ID_PATTERN.test(focusId) ? tasks.find(task => task.id === focusId && !(task as EditorialTask & { deletedAt?: string }).deletedAt && (!assignedOnly || isMyTask(task, currentUser.id))) : undefined;
 
   // Form states
@@ -713,10 +718,32 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       </div>
 
-      <h4 className="text-xs font-bold text-slate-800 leading-snug">{t.title}</h4>
+      <button
+        type="button"
+        onClick={() => setSelectedTaskId(t.id)}
+        className="text-right text-xs font-bold text-slate-800 hover:text-blue-700 leading-snug w-full focus-visible:outline-2 focus-visible:outline-blue-500 rounded"
+      >
+        {t.title}
+      </button>
 
       {t.description && (
         <p className="text-2xs text-slate-500 line-clamp-2">{t.description}</p>
+      )}
+
+      {((t.checklist?.length ?? 0) > 0 || (t.deliverables?.length ?? 0) > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-2xs font-semibold text-slate-600 tabular-nums">
+          {(t.checklist?.length ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5">
+              ✓ {t.checklist!.filter((c) => c.done).length}/{t.checklist!.length}
+            </span>
+          )}
+          {(t.deliverables?.length ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 text-blue-700 px-1.5 py-0.5">
+              <Paperclip className="w-3 h-3" aria-hidden="true" />
+              {t.deliverables!.length}
+            </span>
+          )}
+        </div>
       )}
 
       {checklistPreview(t)}
@@ -736,6 +763,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
       <TaskExecution task={t} now={now} />
       {movementControl(t)}
+      <button
+        type="button"
+        onClick={() => setSelectedTaskId(t.id)}
+        className="w-full min-h-10 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 text-xs font-bold text-slate-700 transition-colors"
+      >
+        <PanelLeftOpen className="w-3.5 h-3.5" aria-hidden="true" />
+        التفاصيل والتسليم
+      </button>
       </>
       )}
     </SortableItem>
@@ -745,6 +780,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
     <div className="space-y-6">
       {focusId && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
         <span>{focusedTask ? 'المهمة المحددة' : 'العنصر المطلوب غير متاح؛ يمكنك متابعة العمل من القائمة.'}</span>
+        {focusedTask && (
+          <button
+            type="button"
+            onClick={() => setSelectedTaskId(focusedTask.id)}
+            className="min-h-11 px-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700"
+          >
+            <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+            التفاصيل والتسليم
+          </button>
+        )}
         <button type="button" onClick={onClearFocus} className="min-h-11 px-3 inline-flex items-center gap-2 text-blue-700"><X className="w-4 h-4" />عرض كل المهام</button>
       </div>}
       {/* Header */}
@@ -1011,9 +1056,29 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   <td role="cell" className="min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 @min-[54rem]/task-list:py-3 font-bold text-slate-800 wrap-anywhere">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="@max-[54rem]/task-list:text-sm">{t.title}</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTaskId(t.id)}
+                          className="text-right hover:text-blue-700 hover:underline @max-[54rem]/task-list:text-sm focus-visible:outline-2 focus-visible:outline-blue-500 rounded"
+                        >
+                          {t.title}
+                        </button>
                         {categoryBadge(t)}
+                        {(t.checklist?.length ?? 0) > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-2xs font-semibold text-slate-600 tabular-nums">
+                            ✓ {t.checklist!.filter((c) => c.done).length}/{t.checklist!.length}
+                          </span>
+                        )}
+                        {(t.deliverables?.length ?? 0) > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 text-blue-700 px-1.5 py-0.5 text-2xs font-semibold tabular-nums">
+                            <Paperclip className="w-3 h-3" aria-hidden="true" />
+                            {t.deliverables!.length}
+                          </span>
+                        )}
                       </div>
+                      {t.description && (
+                        <p className="text-2xs font-normal text-slate-500 line-clamp-1">{t.description}</p>
+                      )}
                       {checklistPreview(t)}
                       {relatedChip(t)}
                     </div>
@@ -1042,6 +1107,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   </td>
                   <td role="cell" className="@max-[54rem]/task-list:self-end @min-[54rem]/task-list:px-4 @min-[54rem]/task-list:py-3 text-center">
                     <div className="flex items-center justify-end @min-[54rem]/task-list:justify-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTaskId(t.id)}
+                        aria-label={`التفاصيل والتسليم: ${t.title}`}
+                        title="التفاصيل والتسليم"
+                        className="min-h-11 px-2.5 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 text-xs font-bold text-slate-700"
+                      >
+                        <PanelLeftOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span className="hidden xl:inline">التفاصيل والتسليم</span>
+                      </button>
                       {canManage(t) && (
                       <button
                         type="button"
@@ -1447,6 +1522,32 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </fieldset>
         </form>
       </FormPage>
+
+      <TaskDetailDrawer
+        task={selectedTask}
+        onClose={() => setSelectedTaskId(null)}
+        currentUser={currentUser}
+        users={allUsers}
+        categories={categories}
+        customFields={customFields}
+        workflow={workflow}
+        canManage={selectedTask ? canManage(selectedTask) : false}
+        canEditExecution={selectedTask ? canMove(selectedTask) : false}
+        canClaim={selectedTask ? canClaimTask(selectedTask) : false}
+        pending={selectedTask ? pending(selectedTask) : false}
+        onSaveTask={onSaveTask}
+        onEdit={(task) => {
+          setSelectedTaskId(null);
+          handleOpenEdit(task);
+        }}
+        onDelete={async (task) => {
+          await handleDelete(task);
+          setSelectedTaskId(null);
+        }}
+        onClaim={handleClaimTask}
+        onOpenLink={onOpenLink}
+        relatedPath={selectedTask ? relatedTaskPath(selectedTask, bulletinOfStory) : null}
+      />
     </div>
   );
 };
