@@ -3,10 +3,72 @@ import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { notify } from '../../services/notify';
 import { SINGLETON_ID } from '../../shared/collections';
-import { stationsError, stationsOf, type Station } from '../../shared/stations';
+import { stationChildrenIds, stationsError, stationsOf, type Station } from '../../shared/stations';
 
 const input = 'w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900';
 const action = 'min-h-11 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50';
+
+export function stationSiteLabel(station: Station): string {
+  if (station.isMain) return 'محطة رئيسية';
+  if (station.kind === 'field') return 'نقطة ميدانية';
+  return station.parentStationId ? 'فرع' : 'محطة مستقلة';
+}
+
+/** Depth-first for the list, with each parent aligned to the middle of its children on the map. */
+export function stationHierarchyRows(stations: readonly Station[]) {
+  const known = new Set(stations.map(station => station.id));
+  const visited = new Set<string>();
+  const rows: { station: Station; depth: number; row: number }[] = [];
+  let nextRow = 0;
+  const visit = (station: Station, depth: number) => {
+    if (visited.has(station.id)) return;
+    visited.add(station.id);
+    const location = { station, depth, row: 0 };
+    rows.push(location);
+    const firstRow = nextRow;
+    for (const child of stations) {
+      if (child.parentStationId === station.id) visit(child, depth + 1);
+    }
+    if (nextRow === firstRow) nextRow++;
+    location.row = (firstRow + nextRow - 1) / 2;
+  };
+  for (const station of stations) {
+    if (!station.parentStationId || !known.has(station.parentStationId)) visit(station, 0);
+  }
+  for (const station of stations) visit(station, 0);
+  return rows;
+}
+
+export function StationHierarchyFields({ station, stations, onChange }: {
+  station: Station;
+  stations: readonly Station[];
+  onChange: (changes: Pick<Station, 'kind' | 'parentStationId'>) => void;
+}) {
+  const fieldId = useId();
+  const typeId = fieldId + '-kind';
+  const parentId = fieldId + '-parent';
+  const descendants = stationChildrenIds(stations, station.id);
+  const eligibleParents = stations.filter(peer => peer.id !== station.id && peer.kind !== 'field' && !descendants.has(peer.id));
+  const isField = station.kind === 'field';
+  return <div className="grid gap-3 sm:grid-cols-2">
+    <label htmlFor={typeId} className="space-y-1 text-xs font-bold text-slate-800">
+      <span>نوع الموقع</span>
+      <select id={typeId} value={isField ? 'field' : 'station'} disabled={!!station.isMain} className={input}
+        onChange={event => onChange({ kind: event.target.value === 'field' ? 'field' : undefined })}>
+        <option value="station">محطة</option>
+        <option value="field" disabled={descendants.size > 0 || eligibleParents.length === 0}>نقطة ميدانية</option>
+      </select>
+    </label>
+    <label htmlFor={parentId} className="space-y-1 text-xs font-bold text-slate-800">
+      <span>المحطة الأم</span>
+      <select id={parentId} value={station.parentStationId || ''} disabled={!!station.isMain} required={isField} className={input}
+        onChange={event => onChange({ parentStationId: event.target.value || undefined })}>
+        <option value="" disabled={isField}>{isField ? 'اختر المحطة الأم' : 'بلا محطة أم'}</option>
+        {eligibleParents.map(peer => <option key={peer.id} value={peer.id}>{peer.name || 'محطة بلا اسم'}</option>)}
+      </select>
+    </label>
+  </div>;
+}
 
 export function StationNetworkEditor({ station, stations, onClose }: {
   station: Station;
@@ -20,6 +82,8 @@ export function StationNetworkEditor({ station, stations, onClose }: {
   const [error, setError] = useState('');
   const dirty = JSON.stringify(draft) !== JSON.stringify(station);
   const peers = stations.filter(peer => peer.id !== station.id && !peer.isMain);
+  const canOpenLinks = !draft.parentStationId && draft.kind !== 'field';
+  const openLinks = canOpenLinks && draft.linkedIds === undefined;
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -61,17 +125,19 @@ export function StationNetworkEditor({ station, stations, onClose }: {
             onChange={event => setDraft({ ...draft, name: event.target.value })} />
         </label>
         <label className="flex min-h-11 items-center gap-2 self-end text-sm">
-          <input type="checkbox" checked={!!draft.isMain} onChange={event => setDraft({ ...draft, isMain: event.target.checked })} />
+          <input type="checkbox" checked={!!draft.isMain} disabled={!!draft.parentStationId || draft.kind === 'field'}
+            onChange={event => setDraft({ ...draft, isMain: event.target.checked })} />
           تعيينها محطة رئيسية
         </label>
       </div>
+      <StationHierarchyFields station={draft} stations={stations} onChange={changes => setDraft(current => ({ ...current, ...changes }))} />
       {!draft.isMain && <fieldset className="space-y-2">
         <legend className="text-xs font-bold text-slate-800">روابط التعاون الصادرة من هذه المحطة</legend>
-        <label className="flex min-h-11 items-center gap-2 text-sm">
-          <input type="checkbox" checked={draft.linkedIds === undefined} onChange={event => setDraft({ ...draft, linkedIds: event.target.checked ? undefined : [] })} />
+        {canOpenLinks && <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input type="checkbox" checked={openLinks} onChange={event => setDraft({ ...draft, linkedIds: event.target.checked ? undefined : [] })} />
           التعاون المفتوح مع المحطات غير المقيدة
-        </label>
-        {draft.linkedIds !== undefined && <div className="flex flex-wrap gap-x-5">
+        </label>}
+        {!openLinks && <div className="flex flex-wrap gap-x-5">
           {peers.map(peer => <label key={peer.id} className="flex min-h-11 items-center gap-2 break-words text-sm">
             <input type="checkbox" checked={draft.linkedIds?.includes(peer.id) || false} onChange={event => {
               const selected = draft.linkedIds || [];

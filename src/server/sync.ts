@@ -27,7 +27,7 @@ import {
 } from '../shared/collections';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { CollectionPagePosition, NewsroomDatabase } from './db';
-import { canRead, POLICIES, WriteKind } from './policy';
+import { canRead, POLICIES, stationBindingVisible, WriteKind } from './policy';
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
 import { sanitizeWorkSections } from '../shared/workContext';
 import { preparePersonalTask } from '../shared/personalTasks';
@@ -54,7 +54,7 @@ import { publishMessageWorkAttachments, readableActionMessage } from './messageA
 import { messageActionOrigin } from '../shared/messageActions';
 import { recordOneTimeMediaUse } from './mediaUsage';
 import { newAutoTranscriptionJob } from './autoMediaTranscription';
-import { archiveRemovedStations, managedScopeError, rememberStationSettings, stationGroupsOf, stationsArchiveOf, stationsOf } from '../shared/stations';
+import { archiveRemovedStations, managedScopeError, rememberStationSettings, stationGroupsOf, stationScope, stationsArchiveOf, stationsOf } from '../shared/stations';
 import { roleAuditEntries, settingsAuditEntries, userAuditEntries, type AuditEntryDraft } from '../shared/auditTrail';
 import { mergeCardOutputs } from './cardConsolidation';
 import { stampWorkflowPublication } from '../shared/workflowPublication';
@@ -177,8 +177,11 @@ export class SyncService {
     }) : [];
     const team = auth.departmentTaskMembers?.();
     const teamTasks = team ? departmentTaskIds(this.db, auth.user.id, team) : null;
+    const settings = this.lookup('settings', SINGLETON_ID);
+    const stationIds = [...stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings))].sort();
     const access = JSON.stringify([[...auth.permissions].sort(), [...auth.productionAssignments?.() || []].sort(), assigned, teamTasks, moduleAvailability(auth), auth.user.stationId, auth.user.departmentId,
-      WORKFLOW_TRACKS.map(track => auth.user.workflowRoles?.[track]), rights, sharedCards, this.lookup('settings', SINGLETON_ID)?.moduleAccess,
+      WORKFLOW_TRACKS.map(track => auth.user.workflowRoles?.[track]), rights, sharedCards, settings?.moduleAccess,
+      stationIds, this.db.getMeta('station_binding_rev'),
       !moduleAllowed(auth, 'media') && auth.can('media.view') ? [...linkedMediaIds(this.db, auth)].sort() : null]);
     return createHash('sha256').update(access).digest('base64url');
   }
@@ -195,6 +198,13 @@ export class SyncService {
     if (row.deleted && row.c === 'tasks' && auth.departmentTaskMembers?.()) return false;
     if (row.deleted) {
       const module = moduleForRecord(row.c, row.id, row.d, id => !!this.lookup('episodes', id));
+      if (row.c === 'stories' || row.c === 'resources' || row.c === 'bookings') {
+        const binding = this.db.stationTombstoneScope(row.c, row.id);
+        if (binding === undefined && !auth.can('system.settings')) return false;
+        if (row.c === 'stories' && !auth.can('news.view')) return false;
+        const settings = this.lookup('settings', SINGLETON_ID);
+        return stationBindingVisible(auth, binding, settings) && (!module || moduleAllowed(auth, module, binding || undefined));
+      }
       return !module || moduleAllowed(auth, module, row.d?.stationId);
     }
     return canRead(auth, row.c, row.d, this.lookup);
@@ -800,6 +810,7 @@ export class SyncService {
           after = { ...after, createdAt: before?.createdAt ?? now, updatedAt: now };
           if (collection === 'diary') after = { ...after, createdById: before?.createdById ?? auth.user.id, createdByName: before?.createdByName ?? auth.user.fullName };
           if (collection === 'bookings') {
+            delete after.stationAtDeletion;
             after = { ...after, bookedById: before?.bookedById ?? auth.user.id, bookedByName: before?.bookedByName ?? auth.user.fullName };
             if (!after.assigneeId) after.assigneeId = after.bookedById;
           }
@@ -935,6 +946,13 @@ export class SyncService {
           }
         }
         const row = this.db.writeRow(collection, id, after, position, auth.user.id);
+        // A rebind can remove a previously visible record (and a resource's bookings)
+        // without a deletion. Refresh old projections instead of sending a hidden ID.
+        const stationRebound = before && (collection === 'stories' || collection === 'resources')
+          && (before.stationId || null) !== (after.stationId || null);
+        const bookingRebound = before && collection === 'bookings' && before.resourceId !== after.resourceId
+          && this.lookup('resources', before.resourceId)?.stationId !== this.lookup('resources', after.resourceId)?.stationId;
+        if (stationRebound || bookingRebound) this.db.setMeta('station_binding_rev', String(this.db.currentRev()));
         if (collection === 'news' || collection === 'requests' || collection === 'productionCards') {
           publishMessageWorkAttachments(this.db, collection, id, before, row.d, auth);
         }

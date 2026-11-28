@@ -8,6 +8,25 @@ const stations = [
 ];
 
 describe('buildStationNetwork', () => {
+  it('draws only the configured parent for each nested station or field point', () => {
+    const graph = buildStationNetwork({
+      stations: [
+        { id: 'hq', name: 'المقر', isMain: true },
+        { id: 'gaza', name: 'غزة' },
+        { id: 'north', name: 'الشمال', parentStationId: 'gaza' },
+        { id: 'field', name: 'نقطة ميدانية', kind: 'field', parentStationId: 'north' },
+      ],
+      users: [],
+    });
+
+    expect(graph.edges.filter((edge) => edge.kind === 'parent')).toEqual([
+      { id: 'parent:field:north', source: 'field', target: 'north', kind: 'parent' },
+      { id: 'parent:north:gaza', source: 'north', target: 'gaza', kind: 'parent' },
+    ]);
+    expect(graph.nodes.find((node) => node.id === 'field')?.open).toBe(false);
+    expect(graph.nodes.find((node) => node.id === 'gaza')?.open).toBe(true);
+  });
+
   it('does not turn open cooperation into explicit edges', () => {
     const result = buildStationNetwork({
       stations: [{ id: 'gaza', name: 'غزة' }, { id: 'beirut', name: 'بيروت' }],
@@ -19,6 +38,21 @@ describe('buildStationNetwork', () => {
       { id: 'gaza', open: true, scopeIds: ['beirut', 'gaza'] },
       { id: 'beirut', open: true, scopeIds: ['beirut', 'gaza'] },
     ]);
+  });
+
+  it('keeps hierarchy and cooperation edge IDs distinct for existing station IDs', () => {
+    const graph = buildStationNetwork({
+      stations: [
+        { id: 'office', name: 'المكتب الرئيسي' },
+        { id: 'parent', name: 'مكتب متعاون' },
+        { id: 'zebra', name: 'المكتب التابع', parentStationId: 'office', linkedIds: ['parent'] },
+      ],
+      users: [],
+    });
+
+    expect(graph.edges).toHaveLength(2);
+    expect(graph.edges).toContainEqual({ id: 'parent:zebra', source: 'parent', target: 'zebra' });
+    expect(new Set(graph.edges.map((edge) => edge.id)).size).toBe(graph.edges.length);
   });
 
   it('draws one asymmetric declared link and keeps its scope symmetric', () => {

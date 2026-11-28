@@ -22,7 +22,7 @@ import { AR, countLabel } from '../shared/arabicPlural';
 import { SortTh, sortList, usePersistentSort } from '../components/common/SortHeader';
 import { ExportMenu, docContext } from '../components/common/ExportMenu';
 import { newsListDoc } from '../services/documents/builders';
-import { NEWS_STATUS_LABELS } from '../shared/newsWorkflow';
+import { NEWS_STATUS_LABELS, newsWorkflowLogLabel } from '../shared/newsWorkflow';
 import { NewsArchiveModal } from '../components/news/NewsArchiveModal';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Search, Filter, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen } from 'lucide-react';
@@ -1089,7 +1089,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 سجل سير الموافقات والاعتمادات
               </h4>
               <div className="space-y-2.5">
-                {previewNews.workflowLogs?.map((log) => (
+                {previewNews.workflowLogs?.map((log, index) => (
                   <div
                     key={log.id}
                     className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 flex items-start justify-between text-xs"
@@ -1099,10 +1099,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                         <span>{log.changedBy.name}</span>
                         <span className="text-2xs text-blue-600">({RbacService.getRoleBadge(log.changedBy.role).labelAr || log.changedBy.role})</span>
                         <span className="text-slate-500 text-2xs">
-                          {log.fromStatus ? `من «${NEWS_STATUS_LABELS[log.fromStatus as NewsStatus] || log.fromStatus}» إلى «${NEWS_STATUS_LABELS[log.toStatus as NewsStatus] || log.toStatus}»` : `إلى «${NEWS_STATUS_LABELS[log.toStatus as NewsStatus] || log.toStatus}»`}
+                          {newsWorkflowLogLabel(log, index)}
                         </span>
                       </div>
-                      <p className="text-slate-600 mt-1">{log.comment}</p>
+                      {log.comment && log.action !== 'CREATED' && <p className="text-slate-600 mt-1">{log.comment}</p>}
                     </div>
                     <span className="text-2xs text-slate-500 font-mono">
                       {new Date(log.timestamp).toLocaleString(appLocale(), zoneOptions())}

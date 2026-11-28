@@ -680,9 +680,16 @@ export class NewsroomDatabase {
     }[rule];
     const boundedTrash = rule === 'trashed' && trashActiveSince !== undefined;
     const eligible = boundedTrash ? "AND json_extract(data, '$.deletedAt') >= ?" : '';
+    const preserveBookedStationResources = collection === 'resources' && rule === 'trashed'
+      ? `AND (COALESCE(json_extract(entities.data, '$.stationId'), '') = '' OR NOT EXISTS (
+          SELECT 1 FROM entities AS booking
+          WHERE booking.collection = 'bookings' AND booking.deleted = 0
+            AND json_extract(booking.data, '$.resourceId') = entities.id
+        ))`
+      : '';
     const values = boundedTrash ? [collection, cutoffIso, trashActiveSince, limit] : [collection, cutoffIso, limit];
     const rows = this.db
-      .prepare(`SELECT id FROM entities WHERE collection = ? AND deleted = 0 AND ${condition} ${eligible} ORDER BY updated_at ASC LIMIT ?`)
+      .prepare(`SELECT id FROM entities WHERE collection = ? AND deleted = 0 AND ${condition} ${eligible} ${preserveBookedStationResources} ORDER BY updated_at ASC LIMIT ?`)
       .all(...values) as { id: string }[];
     return rows.map((r) => r.id);
   }
@@ -700,10 +707,32 @@ export class NewsroomDatabase {
   /** Soft-delete (tombstone) so other browsers learn about the removal via the change feed. */
   /** Ownership survives deletion, but private tombstone payloads never leave the server. */
   privateRecordOwner(collection: PrivateRecordCollection, id: string): string | null {
-    const row = this.db.prepare('SELECT data FROM entities WHERE collection = ? AND id = ?').get(collection, id) as { data: string } | undefined;
-    if (!row) return null;
-    const data = JSON.parse(row.data);
+    const data = this.storedEntityData(collection, id);
     return typeof data?.ownerId === 'string' ? data.ownerId : null;
+  }
+
+  /** Read server-side ownership metadata even after the public payload becomes a tombstone. */
+  private storedEntityData(collection: CollectionName, id: string) {
+    const row = this.db.prepare('SELECT data FROM entities WHERE collection = ? AND id = ?').get(collection, id) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) : null;
+  }
+
+  /** Null is shared. Undefined means the station of a deleted record could not be established. */
+  stationTombstoneScope(collection: 'stories' | 'resources' | 'bookings', id: string): string | null | undefined {
+    const data = this.storedEntityData(collection, id);
+    if (!data) return undefined;
+    let binding: unknown = data.stationId;
+    if (collection === 'bookings') {
+      if (Object.hasOwn(data, 'stationAtDeletion')) {
+        binding = data.stationAtDeletion;
+      } else {
+        const resource = typeof data.resourceId === 'string' ? this.storedEntityData('resources', data.resourceId) : null;
+        if (!resource) return undefined;
+        binding = resource.stationId;
+      }
+    }
+    if (binding == null || binding === '') return null;
+    return typeof binding === 'string' ? binding : undefined;
   }
 
   listPrivateRecords(collection: PrivateRecordCollection, ownerId: string): EntityRow[] {
@@ -800,13 +829,17 @@ export class NewsroomDatabase {
   }
 
   private tombstoneEntity(collection: CollectionName, id: string, userId: string | null): EntityRow | null {
+    const booking = collection === 'bookings' ? this.storedEntityData(collection, id) : null;
+    const resource = typeof booking?.resourceId === 'string' ? this.storedEntityData('resources', booking.resourceId) : null;
+    // A later resource move or removal must not change the audience of an earlier deletion.
+    const tombstoneData = booking ? JSON.stringify({ ...booking, stationAtDeletion: resource ? resource.stationId || null : false }) : null;
     const rev = this.nextRev();
     const res = this.db
       .prepare(
-        `UPDATE entities SET deleted = 1, version = version + 1, rev = ?, updated_at = ?, updated_by = ?
+        `UPDATE entities SET deleted = 1, version = version + 1, rev = ?, updated_at = ?, updated_by = ?, data = COALESCE(?, data)
          WHERE collection = ? AND id = ? AND deleted = 0`
       )
-      .run(rev, new Date().toISOString(), userId, collection, id);
+      .run(rev, new Date().toISOString(), userId, tombstoneData, collection, id);
     if (res.changes === 0) return null;
     if (this.db instanceof PostgresDatabase && collection === 'news') updatePostgresArchiveEntry(this.db, id);
     return this.getRow(collection, id, true);

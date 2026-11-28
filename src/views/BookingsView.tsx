@@ -12,6 +12,7 @@ import { FormPage } from '../components/common/FormPage';
 import { Modal } from '../components/common/Modal';
 import { arabicDate, localDateString } from '../shared/dates';
 import { Booking, bookingsOnDay, bookingStatusOf, Resource, RESOURCE_KINDS, resourceKindName, shiftDay } from '../shared/planning';
+import { stationGroupsOf, stationName, stationsArchiveOf, stationsOf, stationScope } from '../shared/stations';
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' });
@@ -25,10 +26,16 @@ interface BookingsViewProps {
 
 /** Studios, cameras, live units, edit suites and crews on one day timeline; overlapping bookings are refused. */
 export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, focusId }) => {
-  useLiveData(['resources', 'bookings'], 60_000);
+  useLiveData(['resources', 'bookings', 'settings'], 60_000);
   const canBook = RbacService.hasPermission(currentUser, 'resources.book') || RbacService.hasPermission(currentUser, 'resources.manage');
   const canManage = RbacService.hasPermission(currentUser, 'resources.manage');
   const resources = apiService.getResources();
+  const settings = apiService.getSettings();
+  const stations = stationsOf(settings);
+  const stationArchive = stationsArchiveOf(settings);
+  const allowedStations = stationScope(stations, currentUser, stationGroupsOf(settings));
+  const stationChoices = RbacService.hasPermission(currentUser, 'system.settings') ? stations : stations.filter(station => allowedStations.has(station.id));
+  const stationLabel = (id: string) => stationName(stations, id, stationArchive);
   const bookings = apiService.getBookings();
   const focused = focusId ? bookings.find((b) => b.id === focusId) : undefined;
   const [day, setDay] = useState(() => (focused ? localDateString(new Date(focused.start)) : localDateString()));
@@ -65,7 +72,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
     .filter((b) => b.status !== 'CANCELLED' && Date.parse(b.end) > now && (b.assigneeId === currentUser.id || b.bookedById === currentUser.id))
     .sort((a, b) => a.start.localeCompare(b.start))
     .slice(0, 8);
-  const resName = (id: string) => resources.find((r) => r.id === id)?.name || 'مورد محذوف';
+  const resName = (id: string) => {
+    const resource = resources.find(item => item.id === id);
+    if (!resource) return 'مورد محذوف';
+    return resource.stationId ? `${resource.name} — ${stationLabel(resource.stationId)}` : resource.name;
+  };
   const userName = (id?: string) => users.find((u) => u.id === id)?.fullName || '';
   const canEdit = (b: Booking) => canManage || b.bookedById === currentUser.id;
 
@@ -171,7 +182,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                     <div className="flex items-center justify-between gap-2 p-3 lg:sticky lg:start-0 lg:z-30 lg:w-44 lg:shrink-0 lg:border-e lg:border-slate-200 lg:bg-white lg:p-2 xl:w-48 text-xs">
                       <div className="min-w-0">
                         <p className="font-bold text-slate-800 max-lg:text-sm [overflow-wrap:anywhere] lg:truncate" title={r.name}>{r.name}</p>
-                        <p className="text-2xs text-slate-600">{resourceKindName(r.kind)}</p>
+                        <p className="text-2xs text-slate-600">
+                          {resourceKindName(r.kind)}{r.stationId && ` · ${stationLabel(r.stationId)}`}
+                        </p>
                       </div>
                       {canBook && (
                         <button type="button" aria-label={`حجز ${r.name}`} title={`حجز ${r.name}`} onClick={() => openNewBooking(r.id)} className="min-h-11 shrink-0 inline-flex items-center justify-center gap-1 px-2.5 lg:min-h-9 lg:min-w-9 lg:px-0 rounded-lg border border-slate-300 text-blue-700 font-bold hover:bg-blue-50">
@@ -300,12 +313,17 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
       )}
 
       {editing && <BookingForm isOpen onClose={() => setEditing(null)} currentUser={currentUser} users={users} booking={editing} confirmOnSave reconfirmOnReschedule />}
-      {managing && <ResourcesManager onClose={() => setManaging(false)} resources={resources} />}
+      {managing && <ResourcesManager onClose={() => setManaging(false)} resources={resources} stations={stationChoices} stationLabel={stationLabel} />}
     </div>
   );
 };
 
-const ResourcesManager: React.FC<{ onClose: () => void; resources: Resource[] }> = ({ onClose, resources }) => {
+const ResourcesManager: React.FC<{
+  onClose: () => void;
+  resources: Resource[];
+  stations: ReturnType<typeof stationsOf>;
+  stationLabel: (id: string) => string;
+}> = ({ onClose, resources, stations, stationLabel }) => {
   const [draft, setDraft] = useState<Partial<Resource>>({ kind: 'STUDIO' });
   const save = (e: React.FormEvent) => {
     e.preventDefault();
@@ -315,7 +333,7 @@ const ResourcesManager: React.FC<{ onClose: () => void; resources: Resource[] }>
   };
   return (
     <FormPage isOpen onClose={onClose} title="الموارد القابلة للحجز" subtitle="استوديوهات، كاميرات، وحدات بث، غرف مونتاج، طواقم">
-      <form onSubmit={save} className="grid sm:grid-cols-4 gap-2 items-end mb-4">
+      <form onSubmit={save} className="grid sm:grid-cols-2 xl:grid-cols-5 gap-2 items-end mb-4">
         <label className="text-xs font-bold text-slate-700 sm:col-span-1">
           النوع
           <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as Resource['kind'] })} className="mt-1 w-full px-2 py-2 rounded-xl border border-slate-300 bg-white text-sm">
@@ -333,6 +351,14 @@ const ResourcesManager: React.FC<{ onClose: () => void; resources: Resource[] }>
         <label className="text-xs font-bold text-slate-700">
           المكان (اختياري)
           <input value={draft.location || ''} onChange={(e) => setDraft({ ...draft, location: e.target.value })} maxLength={120} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+        </label>
+        <label className="text-xs font-bold text-slate-700">
+          المحطة أو النقطة الميدانية
+          <select value={draft.stationId ?? ''} onChange={event => setDraft({ ...draft, stationId: event.target.value || undefined })} className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-2 text-sm">
+            <option value="">مشترك بين المحطات</option>
+            {draft.stationId && !stations.some(station => station.id === draft.stationId) && <option value={draft.stationId}>{stationLabel(draft.stationId)}</option>}
+            {stations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
+          </select>
         </label>
         <div className="flex gap-2">
           <button type="submit" className="flex-1 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
@@ -352,6 +378,7 @@ const ResourcesManager: React.FC<{ onClose: () => void; resources: Resource[] }>
             <span className={r.isActive === false ? 'text-slate-500 line-through' : ''}>
               <span className="font-bold text-slate-800">{r.name}</span> — {resourceKindName(r.kind)}
               {r.location ? ` — ${r.location}` : ''}
+              {r.stationId && ` — ${stationLabel(r.stationId)}`}
             </span>
             <span className="flex gap-1">
               <button type="button" onClick={() => setDraft(r)} aria-label={`تعديل ${r.name}`} className="p-1.5 rounded hover:bg-slate-100">

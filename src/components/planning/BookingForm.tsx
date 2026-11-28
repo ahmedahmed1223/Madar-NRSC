@@ -9,6 +9,7 @@ import { FormPage } from '../common/FormPage';
 import { fromLocalInputValue, toLocalInputValue } from '../../shared/dates';
 import { newId } from '../../shared/ids';
 import { Booking, BookingLink, bookingConflicts, BOOKING_STATUSES, RESOURCE_KINDS, resourceKindName, type ResourceKind } from '../../shared/planning';
+import { stationName, stationsArchiveOf, stationsOf } from '../../shared/stations';
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' });
 
@@ -103,6 +104,9 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
   };
 
   const grouped = RESOURCE_KINDS.map((k) => ({ ...k, items: resources.filter((r) => r.kind === k.id) })).filter((g) => g.items.length);
+  const settings = apiService.getSettings();
+  const stations = stationsOf(settings);
+  const stationArchive = stationsArchiveOf(settings);
 
   return (
     <FormPage isOpen={isOpen} onClose={() => { if (savingRef.current) return false; onClose(); }} title={booking?.id ? 'تعديل حجز' : resourceKind === 'STUDIO' ? 'حجز استوديو' : 'حجز مورد'} subtitle={link ? `مرتبط بـ: ${link.title}` : 'استوديو، كاميرا، وحدة بث، غرفة مونتاج أو طاقم'}>
@@ -121,6 +125,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
                       <option key={r.id} value={r.id}>
                         {r.name}
                         {r.location ? ` — ${r.location}` : ''}
+                        {r.stationId && ` — ${stationName(stations, r.stationId, stationArchive)}`}
                       </option>
                     ))}
                   </optgroup>

@@ -1,5 +1,6 @@
 import { CollectionName, SINGLETON_ID } from '../shared/collections';
-import type { AuthContext } from './auth';
+import { buildAuthContext, type AuthContext } from './auth';
+import { canRead } from './policy';
 import type { NewsroomDatabase } from './db';
 import { DeptRequest, requestStatusName, requestTypeOf } from '../shared/production';
 import { supportTrack } from '../shared/trackSupport';
@@ -245,6 +246,11 @@ export function notifyBooking(db: NewsroomDatabase, before: any, after: Booking,
   const changed = !before || before.assigneeId !== who || before.start !== after.start || before.end !== after.end || before.status !== after.status;
   if (!changed) return;
   const resource = db.getRow('resources', after.resourceId)?.d;
+  if (resource?.stationId) {
+    const recipient = db.getRow('users', who)?.d;
+    if (!recipient || recipient.isActive === false || recipient.deletedAt ||
+        !canRead(buildAuthContext(db, recipient, 'booking-notice'), 'bookings', after, (c, id) => db.getRow(c, id)?.d)) return;
+  }
   const when = `${localStamp(after.start)}–${localStamp(after.end, false)}`;
   writeNotification(db, {
     userId: who,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stampTaskWorkflow, taskTiming, taskTransitionError, taskWorkflowOptions } from '../../src/shared/taskWorkflow';
+import { stampTaskWorkflow, taskOverdueLabel, taskOverdueMs, taskTiming, taskTransitionError, taskWorkflowOptions } from '../../src/shared/taskWorkflow';
 import type { EditorialTask } from '../../src/types';
 
 const initial: EditorialTask = { id: 'task-duration', title: 'إعداد التقرير', priority: 'NORMAL', status: 'TODO' };
@@ -27,5 +27,35 @@ describe('task execution workflow', () => {
     expect(taskWorkflowOptions('DONE', { reopenManagersOnly: true }, false)).toEqual([]);
     expect(taskTransitionError(initial, { ...initial, status: 'BLOCKED' }, { requireBlockedReason: true }, false)).toBeTruthy();
     expect(taskTransitionError(initial, { ...initial, status: 'CANCELLED' }, {}, false)).toBeTruthy();
+  });
+});
+
+describe('overdue tasks', () => {
+  const dueDate = at(0);
+  const active = { ...initial, dueDate };
+  const due = Date.parse(dueDate);
+
+  it.each([
+    [-1, ''],
+    [0, ''],
+    [1, 'أقل من دقيقة'],
+    [59_999, 'أقل من دقيقة'],
+    [60_000, 'دقيقة واحدة'],
+    [120_000, 'دقيقتين'],
+    [3_599_999, '59 دقيقة'],
+    [3_600_000, 'ساعة واحدة'],
+    [86_399_999, '23 ساعة'],
+    [86_400_000, 'يوم واحد'],
+  ])('formats the elapsed duration at %d ms from the deadline', (offset, label) => {
+    expect(taskOverdueLabel(taskOverdueMs(active, due + offset))).toBe(label);
+  });
+
+  it('leaves completed, cancelled and undated tasks out of overdue counts', () => {
+    const now = due + 3_600_000;
+    expect(taskOverdueMs({ ...active, status: 'COMPLETED' }, now)).toBe(0);
+    expect(taskOverdueMs({ ...active, status: 'DONE' }, now)).toBe(0);
+    expect(taskOverdueMs({ ...active, status: 'CANCELLED' }, now)).toBe(0);
+    expect(taskOverdueMs(initial, now)).toBe(0);
+    expect(taskOverdueMs({ ...active, dueDate: 'invalid' }, now)).toBe(0);
   });
 });

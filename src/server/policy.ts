@@ -21,6 +21,7 @@ import { rosterEntryError } from '../shared/roster';
 import type { CollectionName } from '../shared/collections';
 import { messageWorkMediaIds, type PrivateMessageMedia } from '../shared/messageActions';
 import type { AuthContext } from './auth';
+import type { SystemSettings } from '../types';
 import { videosError } from '../shared/newsVideos';
 import { settingsError } from '../shared/settings';
 import { allowsModule, moduleForCollection, moduleForRecord, moduleSubject, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
@@ -162,13 +163,27 @@ const newsPolicy: Policy = ({ auth, kind, before, after }) => {
   return null;
 };
 
-const storiesPolicy: Policy = ({ auth, kind, before, after }) => {
+const STATION_OUT_OF_SCOPE = 'المحطة خارج نطاق المحطات التي يمكنك الوصول إليها';
+
+export function stationBindingVisible(auth: AuthContext, stationId: unknown, settings?: SystemSettings): boolean {
+  return stationId == null || stationId === '' || typeof stationId === 'string' &&
+    (auth.can('system.settings') || stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings)).has(stationId));
+}
+
+function stationBindingError(auth: AuthContext, beforeId: unknown, afterId: unknown, settings?: SystemSettings): string | null {
+  if (!stationBindingVisible(auth, beforeId, settings)) return STATION_OUT_OF_SCOPE;
+  if (afterId == null || afterId === '' || afterId === beforeId) return null;
+  if (!stationsOf(settings).some(station => station.id === afterId)) return 'المحطة المختارة غير موجودة أو أُزيلت';
+  return stationBindingVisible(auth, afterId, settings) ? null : STATION_OUT_OF_SCOPE;
+}
+
+const storiesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   const canEdit = any(auth, 'news.create', 'news.edit_any');
-  if (kind === 'delete' || isSoftDelete(before, after)) return auth.can('news.delete') ? null : DENIED;
-  if (isRestore(before, after)) {
-    return auth.can('news.delete') && (canEdit || !changesFieldsBesidesRestore(before, after)) ? null : DENIED;
-  }
-  return canEdit ? null : DENIED;
+  const mayWrite = kind === 'delete' || isSoftDelete(before, after) ? auth.can('news.delete')
+    : isRestore(before, after) ? auth.can('news.delete') && (canEdit || !changesFieldsBesidesRestore(before, after))
+    : canEdit;
+  if (!mayWrite) return DENIED;
+  return stationBindingError(auth, before?.stationId, after?.stationId, list?.('settings')[0]);
 };
 
 /** Fields a status transition is allowed to touch without content-edit rights. */
@@ -524,8 +539,13 @@ const diaryPolicy: Policy = ({ auth, kind, before, after }) => {
   return 'صلاحياتك لا تسمح بتعديل أجندة التغطية';
 };
 
-const resourcesPolicy: Policy = ({ auth, kind, after }) => {
+const resourcesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if (!auth.can('resources.manage')) return 'إدارة الموارد لمسؤول الحجوزات';
+  const stationError = stationBindingError(auth, before?.stationId, after?.stationId, list?.('settings')[0]);
+  if (stationError) return stationError;
+  if (kind === 'delete' && before?.stationId && list?.('bookings').some(booking => booking.resourceId === before.id)) {
+    return 'احتفظ بالمورد في الأرشيف للحفاظ على محطة حجوزاته السابقة';
+  }
   if (kind === 'delete' || !after || after.deletedAt) return null;
   if (typeof after.name !== 'string' || !after.name.trim() || after.name.length > 120) return 'اسم المورد مطلوب';
   if (!RESOURCE_KINDS.some((k) => k.id === after.kind)) return 'نوع المورد غير معروف';
@@ -533,10 +553,23 @@ const resourcesPolicy: Policy = ({ auth, kind, after }) => {
 };
 
 /** Anyone allowed to book may book; only the booker (or a resources manager) changes a booking. */
-const bookingsPolicy: Policy = ({ auth, kind, before, after }) => {
+const bookingsPolicy: Policy = ({ auth, kind, before, after, list }) => {
   const manager = auth.can('resources.manage');
   if (!manager && !auth.can('resources.book')) return 'صلاحياتك لا تسمح بحجز الموارد';
   if (before && !manager && before.bookedById !== auth.user.id) return 'يعدّل الحجز أو يلغيه صاحبه أو مسؤول الحجوزات';
+  const resources = list?.('resources') ?? [];
+  const previousResource = resources.find(resource => resource.id === before?.resourceId);
+  const nextResource = resources.find(resource => resource.id === after?.resourceId);
+  if (before && !previousResource && !auth.can('system.settings')) return 'تعذر التحقق من نطاق المورد المحجوز';
+  const previousStation = previousResource?.stationId;
+  const nextStation = nextResource?.stationId;
+  const settings = list?.('settings')[0];
+  const stationError = stationBindingError(auth, previousStation, nextStation, settings);
+  if (before?.resourceId !== after?.resourceId && nextStation && !stationsOf(settings).some(station => station.id === nextStation)) {
+    return 'محطة المورد غير موجودة أو أُزيلت';
+  }
+  if (stationError) return stationError;
+  if ([previousStation, nextStation].some(id => id && !moduleAllowed(auth, 'planning', id))) return MODULE_UNAVAILABLE;
   if (kind === 'delete' || !after || after.deletedAt) return null;
   return bookingError(after);
 };
@@ -617,7 +650,16 @@ export const POLICIES: Record<CollectionName, Policy> = {
   stories: storiesPolicy,
   programs: require('programs.manage'),
   episodes: episodesPolicy,
-  guests: require('guests.manage'),
+  guests: ({ auth, kind, before, after }) => {
+    if (!auth.can('guests.manage')) return DENIED;
+    if (kind === 'delete' || !after) return null;
+    const email = after.email;
+    if (email == null || email === '' || email === before?.email) return null;
+    // Use the syntax accepted by the form's HTML email input.
+    const valid = typeof email === 'string' &&
+      /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(email);
+    return valid ? null : 'البريد الإلكتروني للضيف غير صالح';
+  },
   tasks: tasksPolicy,
   media: mediaPolicy,
   mediaFolders: mediaFolderChangeError,
@@ -1017,7 +1059,15 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     case 'news':
       return auth.can('news.view');
     case 'stories':
-      return auth.can('news.view');
+      return auth.can('news.view') && stationBindingVisible(auth, data?.stationId, lookup?.('settings', 'singleton'));
+    case 'resources':
+      return stationBindingVisible(auth, data?.stationId, lookup?.('settings', 'singleton'));
+    case 'bookings': {
+      const resource = typeof data?.resourceId === 'string' ? lookup?.('resources', data.resourceId) : undefined;
+      if (!resource) return auth.can('system.settings');
+      return stationBindingVisible(auth, resource?.stationId, lookup?.('settings', 'singleton')) &&
+        (!resource?.stationId || moduleAllowed(auth, 'planning', resource.stationId));
+    }
     case 'programs':
       return any(auth, 'programs.view', 'programs.manage');
     case 'episodes':

@@ -109,6 +109,7 @@ test('task creation preserves the draft on refusal and a later status move waits
     await status.selectOption('IN_PROGRESS');
     await expect(status).toBeDisabled();
     await expect(page.getByText('بانتظار تأكيد نقل المهمة', { exact: true })).toBeVisible();
+    await expect(page.getByText('لم يؤكد الخادم الحفظ بعد', { exact: true })).toBeVisible({ timeout: 16_000 });
     expect((await bootstrap()).collections.tasks.find((row: any) => row.id === proposedId).d.status).toBe('TODO');
     release();
     await expect(status).toBeEnabled();

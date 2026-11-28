@@ -1,5 +1,4 @@
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
-import { countLabel } from '../shared/labels';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { priorityLabel, statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
@@ -21,24 +20,17 @@ import { assignmentScope } from '../shared/assignmentScope';
 import type { WorkReminderOptions } from '../shared/workReminders';
 import { WorkReminderFields } from '../components/common/WorkReminderFields';
 import { departmentsOf, departmentWorkScope } from '../shared/departments';
-import { isTaskClosed, normalizeTaskStatus, taskDurationLabel, taskTiming } from '../shared/taskWorkflow';
+import { isTaskClosed, normalizeTaskStatus, taskDurationLabel, taskOverdueLabel, taskOverdueMs, taskTiming } from '../shared/taskWorkflow';
 import { dataStore } from '../services/dataStore';
 import { useLiveData } from '../hooks/useLiveData';
 import { useQueueFilter } from '../hooks/useQueueFilter';
 
-/** Whole days a task is past its due time (0 when not overdue or already done). */
-function overdueDays(t: EditorialTask, now = Date.now()): number {
-  if (!t.dueDate || isTaskClosed(t.status)) return 0;
-  const late = now - new Date(t.dueDate).getTime();
-  return late > 0 ? Math.max(1, Math.floor(late / 86_400_000)) : 0;
-}
-
-const OverdueBadge: React.FC<{ task: EditorialTask }> = ({ task }) => {
-  const days = overdueDays(task);
-  if (!days) return null;
+const OverdueBadge: React.FC<{ task: EditorialTask; now: number }> = ({ task, now }) => {
+  const duration = taskOverdueLabel(taskOverdueMs(task, now));
+  if (!duration) return null;
   return (
     <span className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-2xs font-bold whitespace-nowrap">
-      متأخرة {countLabel(days, { zero: '', one: 'يوماً واحداً', two: 'يومين', few: 'أيام', many: 'يوماً' })}
+      متأخرة منذ {duration}
     </span>
   );
 };
@@ -409,21 +401,21 @@ export const TasksView: React.FC<TasksViewProps> = ({
     if (!focusedTask && !dueInPeriod(t)) return false;
     if (priorityFilter !== 'ALL' && !(priorityFilter === 'URGENT' ? t.priority === 'URGENT' || t.priority === 'CRITICAL' : t.priority === priorityFilter)) return false;
     if (assigneeFilter !== 'ALL' && (t.assigneeId || t.assignedToId) !== assigneeFilter) return false;
-    if (overdueOnly && !overdueDays(t, now)) return false;
+    if (overdueOnly && !taskOverdueMs(t, now)) return false;
     return !searchQuery.trim() || matchesQuery(searchQuery, t.title, t.description, assigneeOf(t), t.relatedEntityTitle);
   });
 
   const taskCounts = {
     visible: filteredTasks.length,
     open: filteredTasks.filter(task => !isTaskClosed(task.status)).length,
-    overdue: filteredTasks.filter(task => overdueDays(task, now) > 0).length,
+    overdue: filteredTasks.filter(task => taskOverdueMs(task, now) > 0).length,
     blocked: filteredTasks.filter(task => task.status === 'BLOCKED').length,
     urgent: filteredTasks.filter(task => task.priority === 'URGENT' || task.priority === 'CRITICAL').length,
   };
   const followUpRank = (task: EditorialTask) => {
     if (isTaskClosed(task.status)) return 2;
     const needsReview = task.status === 'IN_REVIEW' && canManage(task);
-    return needsReview || task.status === 'BLOCKED' || overdueDays(task, now) > 0 ? 0 : 1;
+    return needsReview || task.status === 'BLOCKED' || taskOverdueMs(task, now) > 0 ? 0 : 1;
   };
   const listTasks = [...filteredTasks].sort((a, b) => {
     const aRank = followUpRank(a);
@@ -524,8 +516,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <UserIcon className="w-3 h-3 text-slate-500" />
           <span className="font-semibold text-slate-700">{assigneeOf(t)}</span>
         </div>
-        <div className={`flex items-center gap-1 tabular-nums ${overdueDays(t) ? 'text-amber-800' : 'text-slate-500'}`}>
-          <OverdueBadge task={t} />
+        <div className={`flex items-center gap-1 tabular-nums ${taskOverdueMs(t, now) ? 'text-amber-800' : 'text-slate-500'}`}>
+          <OverdueBadge task={t} now={now} />
           <Clock className="w-3 h-3" />
           <span>{t.dueDate ? new Date(t.dueDate).toLocaleDateString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short' }) : ''}</span>
         </div>
@@ -819,8 +811,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   <td role="cell" className="@max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:p-3 tabular-nums text-slate-600">
                     <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">تاريخ الاستحقاق</div>
                     <div className="flex flex-wrap items-center gap-1">
-                      <span className={overdueDays(t) ? 'text-amber-800 font-semibold' : ''}>{t.dueDate ? new Date(t.dueDate).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' }) : '—'}</span>
-                      <OverdueBadge task={t} />
+                      <span className={taskOverdueMs(t, now) ? 'text-amber-800 font-semibold' : ''}>{t.dueDate ? new Date(t.dueDate).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' }) : '—'}</span>
+                      <OverdueBadge task={t} now={now} />
                     </div>
                     <TaskExecution task={t} now={now} />
                   </td>

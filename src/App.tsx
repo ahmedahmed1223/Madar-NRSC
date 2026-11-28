@@ -377,9 +377,9 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     }
   };
 
-  const handleDeleteNews = (newsId: string) => {
+  const handleDeleteNews = async (newsId: string) => {
     try {
-      apiService.deleteNews(newsId, currentUser);
+      await apiService.deleteNews(newsId, currentUser);
       if (selectedNewsItem?.id === newsId) {
         setSelectedNewsItem(null);
       }
@@ -404,12 +404,17 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     let done = 0;
     const skipped: string[] = [];
     const failures: { id: string; title: string; reason: string }[] = [];
+    const session = authClient.getSession();
     for (const id of newsIds) {
       try {
-        if (action === 'DELETE') apiService.deleteNews(id, currentUser);
-        else apiService.updateNewsStatus(id, target[action], currentUser, comment[action]);
-        const outcome = await dataStore.awaitWrite('news', id);
-        if (!outcome.ok) throw new Error(outcome.message || 'لم يؤكد الخادم تنفيذ الإجراء');
+        if (action === 'DELETE') {
+          if (!session || authClient.getSession() !== session) throw new Error('انتهت الجلسة قبل نقل الخبر.');
+          await apiService.deleteNews(id, currentUser);
+        } else {
+          apiService.updateNewsStatus(id, target[action], currentUser, comment[action]);
+          const outcome = await dataStore.awaitWrite('news', id);
+          if (!outcome.ok) throw new Error(outcome.message || 'لم يؤكد الخادم تنفيذ الإجراء');
+        }
         done++;
       } catch (err: any) {
         const title = newsList.find((n) => n.id === id)?.title || id;

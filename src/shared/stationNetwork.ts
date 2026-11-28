@@ -31,6 +31,8 @@ export interface StationNetworkEdge {
   id: string;
   source: string;
   target: string;
+  /** Structural edges run from a child station to its parent. */
+  kind?: 'parent';
 }
 
 export interface StationNetwork {
@@ -47,13 +49,19 @@ export function buildStationNetwork(input: StationNetworkInput): StationNetwork 
     id: station.id,
     name: station.name,
     isMain: !!station.isMain,
-    open: station.linkedIds === undefined,
+    open: station.linkedIds === undefined && !station.parentStationId,
     memberCount: activeUsers.filter(user => user.stationId === station.id).length,
     groupNames: groups.filter(group => group.stationIds.includes(station.id)).map(group => group.name),
     managerNames: managers.filter(user => stationScope(stations, user, groups).has(station.id)).map(user => user.fullName),
     scopeIds: [...stationScope(stations, station.id, groups)].sort(),
   }));
   const edges: StationNetworkEdge[] = [];
+  const stationIds = new Set(stations.map(station => station.id));
+  for (const station of stations) {
+    const parent = station.parentStationId;
+    if (!parent || parent === station.id || !stationIds.has(parent)) continue;
+    edges.push({ id: `parent:${station.id}:${parent}`, source: station.id, target: parent, kind: 'parent' });
+  }
   for (let index = 0; index < stations.length; index += 1) {
     const source = stations[index];
     if (source.isMain) continue;

@@ -30,7 +30,7 @@ export const routeChanged = channel<string>();
 /** Asks the app to open an address ("/messages", "/cards/<id>") from a component outside the screen tree. */
 export const navigateTo = channel<string>();
 /** Asks the chat drawer to open, close or toggle. */
-export const intercomCommand = channel<'open' | 'close' | 'toggle'>();
+export const intercomCommand = channel<'open' | 'close' | 'toggle' | { action: 'toggle'; opener: HTMLElement }>();
 /** The chat drawer reports whether it is open and how many messages are unread. */
 export const intercomState = channel<{ open: boolean; unread: number }>();
 

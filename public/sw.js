@@ -47,6 +47,7 @@ async function promoteCache({ controlName, activeKey, previousKey, prefix, name 
 }
 
 let precaching = null;
+let preparingAppCache = null;
 let lastManifestCheck = 0;
 
 /** Downloads every file of the current build once, then makes that build's cache the active one. */
@@ -61,20 +62,21 @@ function precacheApp() {
     const name = APP_PREFIX + manifest.version;
     const cache = await caches.open(name);
     if (name === await activeAppCacheName() && await cache.match('/app-complete') && await cache.match(THEME_KEY)) return;
+    preparingAppCache = cache;
+    const runtime = await caches.open(APP_RUNTIME);
     const queue = [...manifest.assets];
     // A few at a time, so a phone on a weak link is not flooded.
     const worker = async () => {
       for (let url = queue.shift(); url; url = queue.shift()) {
         if (await cache.match(url)) continue;
-        const runtime = await caches.open(APP_RUNTIME);
         const known = await runtime.match(url);
         if (known) { await cache.put(url, known); continue; }
-        const asset = await fetch(url, { credentials: 'omit', redirect: 'error' });
+        const asset = await fetch(url, { credentials: 'omit', redirect: 'error', priority: 'low' });
         if (!asset.ok) throw new Error('asset ' + url);
         await cache.put(url, asset);
       }
     };
-    await Promise.all([worker(), worker(), worker(), worker()]);
+    await Promise.all([worker(), worker()]);
     // Only publish a cache when all files needed to open it are present.
     for (const url of [SHELL_KEY, THEME_KEY]) {
       const file = await fetch(url, { cache: 'no-store', credentials: 'omit', redirect: 'error' });
@@ -88,7 +90,10 @@ function precacheApp() {
     }
     await cache.put('/app-complete', new Response(manifest.version));
     await promoteCache({ controlName: APP_CONTROL, activeKey: '/active-app', previousKey: '/previous-app', prefix: APP_PREFIX, name });
-  })().catch(() => undefined).finally(() => { precaching = null; });
+  })().catch(() => undefined).finally(() => {
+    preparingAppCache = null;
+    precaching = null;
+  });
   return precaching;
 }
 
@@ -155,6 +160,11 @@ async function assetResponse(event, url) {
   const appNames = [await activeAppCacheName(), await cachePointer(APP_CONTROL, '/previous-app'), APP_RUNTIME].filter(Boolean);
   for (const name of appNames) {
     const hit = await (await caches.open(name)).match(url.pathname);
+    if (hit) return hit;
+  }
+  // Content-hashed files can be used as soon as they arrive. The shell still waits for promotion.
+  if (preparingAppCache && APP_ASSET_RE.test(url.pathname)) {
+    const hit = await preparingAppCache.match(url.pathname);
     if (hit) return hit;
   }
   const response = await fetch(request);

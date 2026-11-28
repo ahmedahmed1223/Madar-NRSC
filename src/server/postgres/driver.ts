@@ -97,13 +97,20 @@ export class PostgresDatabase {
     if (this.closed) throw new PostgresError('CONNECTION_LOST');
     Atomics.store(this.signal, 0, 0);
     this.port.postMessage(request);
-    // The worker gets the server result before notifying this synchronous caller.
+    const deadline = performance.now() + this.timeoutMs;
     // An expired operation can have reached COMMIT, so never reconnect or replay here.
-    if (Atomics.wait(this.signal, 0, 0, this.timeoutMs) === 'timed-out') {
+    if (Atomics.wait(this.signal, 0, 0, Math.max(0, deadline - performance.now())) === 'timed-out') {
       this.dispose();
       throw new PostgresError('WORKER_TIMEOUT');
     }
-    const response = receiveMessageOnPort(this.port)?.message as PostgresResponse | undefined;
+    // The futex notification can arrive before the posted reply becomes visible on the port.
+    let response: PostgresResponse | undefined;
+    while (performance.now() < deadline) {
+      response = receiveMessageOnPort(this.port)?.message as PostgresResponse | undefined;
+      if (response) break;
+      const remaining = deadline - performance.now();
+      if (remaining > 0) Atomics.wait(this.signal, 0, 1, Math.min(1, remaining));
+    }
     if (!response) {
       this.dispose();
       throw new PostgresError('CONNECTION_LOST');

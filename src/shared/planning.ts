@@ -116,6 +116,7 @@ export interface Resource {
   name: string;
   kind: ResourceKind;
   location?: string;
+  stationId?: string;
   notes?: string;
   isActive: boolean;
   createdAt: string;

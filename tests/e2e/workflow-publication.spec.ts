@@ -3,7 +3,7 @@ import { signIn } from './helpers';
 
 test('publishes a workflow draft and restores an earlier version as a new release', async ({ browser }) => {
   const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv');
-  const name = 'قالب النشرة للعمل المتوازي';
+  const name = `قالب النشرة للعمل المتوازي ${Date.now()}`;
   try {
     await page.goto('/cards');
     await page.getByText('القوالب', { exact: true }).first().click();

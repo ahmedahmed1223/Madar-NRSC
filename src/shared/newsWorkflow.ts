@@ -1,5 +1,5 @@
 import { appLocale, zoneOptions } from './dateFormat';
-import type { NewsItem, NewsStatus } from '../types/index';
+import type { NewsItem, NewsStatus, NewsWorkflowLog } from '../types/index';
 
 /**
  * Editorial workflow shared by the editor UI and the server policy, so a button is
@@ -239,6 +239,15 @@ export function contentSignature(item: Partial<Pick<NewsItem, 'title' | 'summary
 }
 
 const isBookkeeping = (log: { fromStatus?: string; toStatus?: string; action?: string }) => !!log.action || log.fromStatus === log.toStatus;
+const isNewsCreation = (log: NewsWorkflowLog, index: number) =>
+  index === 0 && (log.action === 'CREATED' || (!log.action && log.fromStatus === log.toStatus));
+
+export function newsWorkflowLogLabel(log: NewsWorkflowLog, index: number): string {
+  const destination = NEWS_STATUS_LABELS[log.toStatus] || log.toStatus;
+  if (isNewsCreation(log, index)) return `أُنشئ الخبر بحالة «${destination}»`;
+  if (!log.fromStatus || log.fromStatus === log.toStatus) return `الحالة «${destination}»`;
+  return `من «${NEWS_STATUS_LABELS[log.fromStatus] || log.fromStatus}» إلى «${destination}»`;
+}
 
 /** When the story last entered review (its latest submission), if known. */
 export function lastSubmittedAt(item: Partial<NewsItem> | null | undefined): string | undefined {
@@ -246,7 +255,7 @@ export function lastSubmittedAt(item: Partial<NewsItem> | null | undefined): str
   for (let i = logs.length - 1; i >= 0; i--) {
     const log = logs[i];
     // The first entry records the creation; a story may be created straight into review.
-    if (log.toStatus === 'UNDER_REVIEW' && !log.action && (i === 0 || !isBookkeeping(log))) return log.timestamp;
+    if (log.toStatus === 'UNDER_REVIEW' && (isNewsCreation(log, i) || !isBookkeeping(log))) return log.timestamp;
   }
   return undefined;
 }
