@@ -50,6 +50,19 @@ test('a private mobile task syncs and its reminder opens the task from a new ses
     await second.page.getByRole('button', { name: 'إعادة فتح' }).click();
     await second.page.getByRole('tab', { name: 'مفتوحة' }).click();
     await expect(second.page.getByRole('button', { name: title, exact: true })).toBeVisible();
+
+    // Regression: completing and deleting a personal task must send baseV and succeed without CONFLICT
+    await second.page.getByRole('button', { name: 'إكمال', exact: true }).click();
+    await second.page.getByRole('tab', { name: 'مكتملة' }).click();
+    await expect(second.page.getByRole('button', { name: title, exact: true })).toBeVisible();
+    await second.page.getByRole('button', { name: `حذف ${title}`, exact: true }).click();
+    const confirmModal = second.page.getByRole('alertdialog').or(second.page.getByRole('dialog')).last();
+    await confirmModal.getByRole('button', { name: 'حذف', exact: true }).click();
+    await expect(second.page.getByRole('button', { name: title, exact: true })).toHaveCount(0);
+    await expect.poll(async () => {
+      const synced = await (await second.page.request.get('/api/v1/data')).json();
+      return synced.collections.personalTasks.some((row: { id: string }) => row.id === task.id);
+    }).toBe(false);
     expect(second.errors).toEqual([]);
   } finally {
     await second.close();
