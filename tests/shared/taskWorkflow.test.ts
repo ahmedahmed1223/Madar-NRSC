@@ -59,7 +59,7 @@ describe('task execution workflow', () => {
     expect(taskTransitionError(withChecklist, {
       ...withChecklist,
       status: 'IN_REVIEW',
-      deliverables: [{ id: 'd1', kind: 'LINK', label: 'النسخة النهائية', url: 'https://example.com/final.mp4' }],
+      deliverables: [{ id: 'd1', kind: 'link', name: 'النسخة النهائية', url: 'https://example.com/final.mp4' }],
     }, { requireDeliverableOrNote: true }, false)).toBeNull();
   });
 });

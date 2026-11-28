@@ -19,11 +19,31 @@ import { assignedWorkOnly } from '../shared/assignedWork';
 import { assignmentScope } from '../shared/assignmentScope';
 import type { WorkReminderOptions } from '../shared/workReminders';
 import { WorkReminderFields } from '../components/common/WorkReminderFields';
-import { departmentsOf, departmentWorkScope } from '../shared/departments';
+import { departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { isTaskClosed, normalizeTaskStatus, taskDurationLabel, taskOverdueLabel, taskOverdueMs, taskTiming } from '../shared/taskWorkflow';
+import {
+  applicableCustomFields,
+  customFieldsValueError,
+  taskCategoriesOf,
+  taskCategoryById,
+  taskCustomFieldsOf,
+  taskTemplatesOf,
+  type TaskCategoryColor,
+  type TaskChecklistItem,
+  type TaskTemplateDef,
+} from '../shared/taskCustomization';
 import { dataStore } from '../services/dataStore';
 import { useLiveData } from '../hooks/useLiveData';
 import { useQueueFilter } from '../hooks/useQueueFilter';
+
+const CATEGORY_BADGE_CLASS: Record<TaskCategoryColor, string> = {
+  blue: 'bg-blue-50 text-blue-700 border-blue-200',
+  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  amber: 'bg-amber-50 text-amber-800 border-amber-200',
+  violet: 'bg-violet-50 text-violet-700 border-violet-200',
+  sky: 'bg-sky-50 text-sky-700 border-sky-200',
+  slate: 'bg-slate-100 text-slate-700 border-slate-200',
+};
 
 const OverdueBadge: React.FC<{ task: EditorialTask; now: number }> = ({ task, now }) => {
   const duration = taskOverdueLabel(taskOverdueMs(task, now));
@@ -99,15 +119,38 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, []);
   const settings = apiService.getSettings();
   const workflow = settings.taskWorkflow;
+  const departments = departmentsOf(settings);
+  const activeDepartments = departments.filter((d) => !d.archived);
+  const categories = taskCategoriesOf(settings);
+  const activeCategories = categories.filter((c) => !c.archived);
+  const actorDeptId = findDepartmentId(currentUser, departments) || currentUser.departmentId;
+  const templates = taskTemplatesOf(settings).filter(
+    (tpl) => !tpl.departmentId || !actorDeptId || tpl.departmentId === actorDeptId,
+  );
+  const customFields = taskCustomFieldsOf(settings);
   const assignedOnly = assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission));
-  const scope = departmentWorkScope(currentUser.id, departmentsOf(settings));
+  const scope = departmentWorkScope(currentUser.id, departments);
   const scopedManager = !assignedOnly && scope.led.length > 0 && currentUser.role !== 'ADMIN' && currentUser.role !== 'SUPER_ADMIN';
   const allUsers = apiService.getUsers();
   const teamIds = scopedManager ? new Set(allUsers.filter(user => scope.departmentFor(user)).map(user => user.id)) : null;
   const eligibility = assignmentScope(currentUser, settings);
   const assignableUsers = allUsers.filter(user => (!teamIds || teamIds.has(user.id)) && !eligibility.errorFor(user));
   const canAssign = scopedManager || RbacService.hasPermission(currentUser, 'tasks.create_assign');
-  const canManage = (task: EditorialTask) => teamIds ? teamIds.has(task.assigneeId || task.assignedToId || '') : canAssign;
+  const canCreateOwn = !canAssign && !assignedOnly && workflow?.allowAssigneeCreateOwn === true && RbacService.hasPermission(currentUser, 'tasks.view');
+  const canCreateTask = canAssign || canCreateOwn;
+  const canManage = (task: EditorialTask) => {
+    if (!teamIds) return canAssign;
+    const aid = task.assigneeId || task.assignedToId;
+    if (aid) return teamIds.has(aid);
+    return !!workflow?.allowSelfClaim && !!task.departmentId && scope.led.some((d) => d.id === task.departmentId);
+  };
+  const canClaimTask = (task: EditorialTask) =>
+    !assignedOnly &&
+    workflow?.allowSelfClaim === true &&
+    RbacService.hasPermission(currentUser, 'tasks.view') &&
+    !(task.assigneeId || task.assignedToId) &&
+    (!task.departmentId || task.departmentId === actorDeptId) &&
+    (!task.stationId || !currentUser.stationId || task.stationId === currentUser.stationId);
   const [savedTab, setActiveTabState] = useQueueFilter<TaskView>(currentUser.id, 'tasks', 'view', 'LIST', ['KANBAN', 'LIST']);
   const activeTab = focusId ? 'LIST' : savedTab;
   const setActiveTab = (view: TaskView) => {
@@ -121,6 +164,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [searchQuery, setSearchQuery] = useQueueFilter(currentUser.id, 'tasks', 'query', '');
   const [selectedStatus, setSelectedStatus] = useQueueFilter(currentUser.id, 'tasks', 'status', 'ALL', TASK_STATUS_OPTIONS.map(option => option.value));
   const [priorityFilter, setPriorityFilter] = useQueueFilter<'ALL' | NewsPriority>(currentUser.id, 'tasks', 'priority', 'ALL', ['URGENT', 'HIGH', 'NORMAL', 'LOW']);
+  const [categoryFilter, setCategoryFilter] = useQueueFilter(currentUser.id, 'tasks', 'category', 'ALL', categories.map((c) => c.id));
   const [assigneeFilter, setAssigneeFilter] = useQueueFilter(currentUser.id, 'tasks', 'assignee', 'ALL', [...new Set(tasks.map(task => task.assigneeId || task.assignedToId).filter((id): id is string => !!id))]);
   const [overdueOnly, setOverdueOnly] = useQueueFilter(currentUser.id, 'tasks', 'overdueOnly', false);
   const [period, setPeriod] = useQueueFilter<TaskPeriod>(currentUser.id, 'tasks', 'period', () => {
@@ -143,32 +187,53 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<NewsPriority>('NORMAL');
+  const [categoryId, setCategoryId] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
   const [dueDate, setDueDate] = useState(toLocalInputValue());
   const [reminderOptions, setReminderOptions] = useState<WorkReminderOptions>();
   const [assigneeId, setAssigneeId] = useState(currentUser.id);
   const [status, setStatus] = useState<TaskStatus>('TODO');
   const [blockedReason, setBlockedReason] = useState('');
+  const [deliveryNote, setDeliveryNote] = useState('');
+  const [checklist, setChecklist] = useState<TaskChecklistItem[]>([]);
+  const [newChecklistText, setNewChecklistText] = useState('');
+  const [customFieldValues, setCustomFieldValues] = useState<Record<string, string | number | boolean>>({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const newTaskId = useRef<string | null>(null);
   const moving = useRef(new Set<string>());
   const [movingTasks, setMovingTasks] = useState<ReadonlySet<string>>(new Set());
   const draft = useFormDraft(`task:${currentUser.id}:${editingTask?.id || (messageOrigin ? `message:${messageOrigin.channel}:${messageOrigin.messageId}` : 'new')}`, isModalOpen,
-    { title, description, priority, dueDate, assigneeId, status, blockedReason, reminderOptions }, value => {
+    { title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, deliveryNote, checklist, customFieldValues, reminderOptions }, value => {
       setTitle(value.title); setDescription(value.description); setPriority(value.priority);
+      setCategoryId(value.categoryId || ''); setDepartmentId(value.departmentId || '');
       setDueDate(value.dueDate); setAssigneeId(value.assigneeId); setStatus(normalizeTaskStatus(value.status));
       setBlockedReason(value.blockedReason || '');
+      setDeliveryNote(value.deliveryNote || '');
+      setChecklist(Array.isArray(value.checklist) ? value.checklist : []);
+      setCustomFieldValues(value.customFieldValues || {});
       setReminderOptions(value.reminderOptions);
     });
 
-  const TASK_TEMPLATES = [
-    'تصوير تقرير ميداني VT مع المقابلات',
-    'تغطية المؤتمر الصحفي والبث المباشر',
-    'إعداد مادة أوتوكيو لنشرة الثامنة',
-    'التنسيق والحجز مع ضيف الاستوديو',
-    'تدقيق لغوي وصحفي لملف التغطية',
-  ];
+  const applyTemplate = (tmpl: TaskTemplateDef) => {
+    setTitle(tmpl.title);
+    if (tmpl.description) setDescription(tmpl.description);
+    if (tmpl.categoryId) setCategoryId(tmpl.categoryId);
+    if (tmpl.priority) setPriority(tmpl.priority);
+    if (tmpl.dueHours) {
+      setDueDate(toLocalInputValue(new Date(Date.now() + tmpl.dueHours * 3600 * 1000)));
+    }
+    if (tmpl.checklist?.length) {
+      setChecklist(tmpl.checklist.map((text) => ({ id: newId('chk'), text, done: false })));
+    }
+  };
 
+  const handleAddChecklistItem = () => {
+    const text = newChecklistText.trim();
+    if (!text) return;
+    setChecklist((prev) => [...prev, { id: newId('chk'), text, done: false }]);
+    setNewChecklistText('');
+  };
 
   const handleSetDeadlinePreset = (hoursToAdd: number) => {
     const target = new Date(Date.now() + hoursToAdd * 3600 * 1000);
@@ -183,25 +248,31 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setTitle('');
     setDescription('');
     setPriority('NORMAL');
+    setCategoryId(activeCategories[0]?.id || '');
+    setDepartmentId(actorDeptId || '');
     setDueDate(toLocalInputValue(new Date(Date.now() + 86400000)));
     setReminderOptions(undefined);
-    setAssigneeId(teamIds && !teamIds.has(currentUser.id) ? assignableUsers[0]?.id || '' : currentUser.id);
+    setAssigneeId(canCreateOwn ? currentUser.id : (teamIds && !teamIds.has(currentUser.id) ? assignableUsers[0]?.id || '' : currentUser.id));
     setStatus('TODO');
     setBlockedReason('');
+    setDeliveryNote('');
+    setChecklist([]);
+    setNewChecklistText('');
+    setCustomFieldValues({});
     setIsModalOpen(true);
   };
 
   useEffect(() => {
     const origin = takeMessageTask(currentUser.id);
-    if (!origin || !canAssign) return;
+    if (!origin || !canCreateTask) return;
     handleOpenAdd();
     setMessageOrigin(origin);
     setTitle(origin.suggestedTitle);
-  }, [currentUser.id, canAssign]);
+  }, [currentUser.id, canCreateTask]);
 
   useEffect(() => {
     if (!openNewRequest) return;
-    if (canAssign && !isModalOpen) handleOpenAdd();
+    if (canCreateTask && !isModalOpen) handleOpenAdd();
     onOpenNewHandled?.();
     // Open once per request, using the current form defaults.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -214,17 +285,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setTitle(t.title);
     setDescription(t.description || '');
     setPriority(t.priority);
+    setCategoryId(t.categoryId || '');
+    setDepartmentId(t.departmentId || '');
     setDueDate(toLocalInputValue(t.dueDate || new Date()));
     setReminderOptions(t.reminderOptions);
-    setAssigneeId(t.assigneeId || t.assignedToId || currentUser.id);
+    setAssigneeId(t.assigneeId || t.assignedToId || '');
     setStatus(normalizeTaskStatus(t.status) as TaskStatus);
     setBlockedReason(t.blockedReason || '');
+    setDeliveryNote(t.deliveryNote || '');
+    setChecklist(Array.isArray(t.checklist) ? t.checklist : []);
+    setNewChecklistText('');
+    setCustomFieldValues(t.customFieldValues || {});
     setIsModalOpen(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || saving || !(editingTask ? canManage(editingTask) : canAssign)) return;
+    if (!title.trim() || saving || !(editingTask ? canManage(editingTask) : canCreateTask)) return;
     const reason = blockedReason.trim();
     const current = editingTask && apiService.getTasks().find(item => item.id === editingTask.id);
     if (editingTask && (!current || normalizeTaskStatus(current.status) !== normalizeTaskStatus(editingTask.status) || current.blockedReason !== editingTask.blockedReason)) {
@@ -239,11 +316,26 @@ export const TasksView: React.FC<TasksViewProps> = ({
       setSaveError('الحالة المختارة غير متاحة لهذه المهمة. اختر حالة من القائمة.');
       return;
     }
+    const effectiveAssigneeId = canCreateOwn && !editingTask ? currentUser.id : assigneeId;
+    const allowPool = canAssign && workflow?.allowSelfClaim === true;
     const originalAssignee = editingTask?.assigneeId || editingTask?.assignedToId;
-    const assignee = (assigneeId === originalAssignee ? allUsers : assignableUsers).find(u => u.id === assigneeId);
-    if (!assignee) { setSaveError('اختر مسؤولًا نشطًا عن المهمة.'); return; }
+    const assignee = effectiveAssigneeId
+      ? (effectiveAssigneeId === originalAssignee ? allUsers : assignableUsers).find(u => u.id === effectiveAssigneeId)
+      : undefined;
+    if (!assignee && !(allowPool && !effectiveAssigneeId)) {
+      setSaveError('اختر مسؤولًا نشطًا عن المهمة.');
+      return;
+    }
     const deadline = fromLocalInputValue(dueDate);
     if (!deadline) { setSaveError('حدد موعد تسليم صالحًا.'); return; }
+    const enteringComplete = editingTask && normalizeTaskStatus(editingTask.status) !== status && (status === 'IN_REVIEW' || status === 'COMPLETED');
+    const cfError = customFieldsValueError(
+      customFields,
+      customFieldValues,
+      !editingTask ? 'create' : enteringComplete ? 'complete' : 'update',
+      categoryId || undefined,
+    );
+    if (cfError) { setSaveError(cfError); return; }
     setSaving(true);
     setSaveError('');
     try {
@@ -254,13 +346,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
       title,
       description,
       priority,
+      ...(categoryId ? { categoryId } : { categoryId: undefined }),
+      ...(!assignee && departmentId ? { departmentId } : { departmentId: undefined }),
       dueDate: deadline,
       reminderOptions,
-      assigneeName: assignee.fullName,
+      assigneeName: assignee?.fullName,
       status,
       ...(status === 'BLOCKED' && (reason || editingTask?.blockedReason) ? { blockedReason: reason } : {}),
-      assigneeId: assignee.id,
-      assigneeAvatar: assignee.avatarUrl,
+      ...(deliveryNote.trim() ? { deliveryNote: deliveryNote.trim() } : { deliveryNote: undefined }),
+      checklist,
+      customFieldValues,
+      assigneeId: assignee?.id,
+      assigneeAvatar: assignee?.avatarUrl,
       ...(editingTask ? {} : { createdById: currentUser.id, createdByName: currentUser.fullName }),
       ...(messageOrigin ? {
         relatedEntityType: 'MESSAGE',
@@ -273,6 +370,39 @@ export const TasksView: React.FC<TasksViewProps> = ({
     } finally { setSaving(false); }
   };
 
+  const handleClaimTask = async (task: EditorialTask) => {
+    if (!canClaimTask(task) || moving.current.has(task.id) || dataStore.hasPendingWrite('tasks', task.id)) return;
+    moving.current.add(task.id);
+    setMovingTasks(new Set(moving.current));
+    try {
+      const ok = await onSaveTask({
+        id: task.id,
+        assigneeId: currentUser.id,
+        assigneeName: currentUser.fullName,
+        assigneeAvatar: currentUser.avatarUrl,
+      });
+      if (ok !== false) notify({ type: 'success', message: `استلمت المهمة «${task.title}»` });
+    } finally {
+      moving.current.delete(task.id);
+      setMovingTasks(new Set(moving.current));
+    }
+  };
+
+  const handleToggleChecklistItem = async (task: EditorialTask, itemId: string) => {
+    if (!canMove(task) || moving.current.has(task.id) || dataStore.hasPendingWrite('tasks', task.id)) return;
+    const nextChecklist = (task.checklist || []).map((item) =>
+      item.id === itemId ? { ...item, done: !item.done } : item,
+    );
+    moving.current.add(task.id);
+    setMovingTasks(new Set(moving.current));
+    try {
+      await onSaveTask({ id: task.id, checklist: nextChecklist });
+    } finally {
+      moving.current.delete(task.id);
+      setMovingTasks(new Set(moving.current));
+    }
+  };
+
   const handleQuickStatusChange = async (task: EditorialTask, newStatus: TaskStatus) => {
     const id = task.id;
     if (!canMove(task) || moving.current.has(id) || dataStore.hasPendingWrite('tasks', id)) return false;
@@ -280,10 +410,22 @@ export const TasksView: React.FC<TasksViewProps> = ({
       notify({ type: 'warning', message: 'هذه الحالة غير متاحة للمهمة الحالية.' });
       return false;
     }
+    if (newStatus === 'IN_REVIEW' || newStatus === 'COMPLETED') {
+      if (workflow?.requireChecklistComplete && task.checklist?.some((item) => !item.done)) {
+        notify({ type: 'warning', message: 'أكمل جميع بنود قائمة التحقق قبل تسليم المهمة أو إكمالها.' });
+        return false;
+      }
+      const cfErr = customFieldsValueError(customFields, task.customFieldValues, 'complete', task.categoryId);
+      if (cfErr) {
+        notify({ type: 'warning', message: cfErr });
+        return false;
+      }
+    }
     moving.current.add(id);
     setMovingTasks(new Set(moving.current));
     try {
       let reason: string | undefined;
+      let noteForDelivery: string | undefined;
       if (newStatus === 'BLOCKED') {
         const answer = await promptDialog({
           title: 'إيقاف المهمة',
@@ -300,13 +442,31 @@ export const TasksView: React.FC<TasksViewProps> = ({
           return false;
         }
       }
+      if ((newStatus === 'IN_REVIEW' || newStatus === 'COMPLETED') && workflow?.requireDeliverableOrNote && !task.deliveryNote?.trim() && !task.deliverables?.length) {
+        const answer = await promptDialog({
+          title: 'ملاحظة التسليم',
+          label: 'ملخص المخرج أو ملاحظة التسليم',
+          message: `أضف ملاحظة تسليم للمهمة «${task.title}» قبل إرسالها.`,
+          confirmLabel: 'تأكيد التسليم',
+          multiline: true,
+          required: true,
+        });
+        if (answer === null) return false;
+        noteForDelivery = answer.trim();
+        if (!noteForDelivery) return false;
+      }
       const current = apiService.getTasks().find(item => item.id === id);
       if (apiService.getCurrentUser().id !== currentUser.id) return false;
       if (!current || !canMove(current) || normalizeTaskStatus(current.status) !== normalizeTaskStatus(task.status) || dataStore.hasPendingWrite('tasks', id)) {
         notify({ type: 'warning', message: 'تغيّرت المهمة. راجع حالتها الحالية قبل المحاولة مجددًا.' });
         return false;
       }
-      return await onSaveTask({ id, status: newStatus, ...(newStatus === 'BLOCKED' ? { blockedReason: reason } : {}) }) !== false;
+      return await onSaveTask({
+        id,
+        status: newStatus,
+        ...(newStatus === 'BLOCKED' ? { blockedReason: reason } : {}),
+        ...(noteForDelivery ? { deliveryNote: noteForDelivery } : {}),
+      }) !== false;
     } finally {
       moving.current.delete(id);
       setMovingTasks(new Set(moving.current));
@@ -400,6 +560,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     if ((assignedOnly || mineOnly) && !isMyTask(t, currentUser.id)) return false;
     if (!focusedTask && !dueInPeriod(t)) return false;
     if (priorityFilter !== 'ALL' && !(priorityFilter === 'URGENT' ? t.priority === 'URGENT' || t.priority === 'CRITICAL' : t.priority === priorityFilter)) return false;
+    if (categoryFilter !== 'ALL' && t.categoryId !== categoryFilter) return false;
     if (assigneeFilter !== 'ALL' && (t.assigneeId || t.assignedToId) !== assigneeFilter) return false;
     if (overdueOnly && !taskOverdueMs(t, now)) return false;
     return !searchQuery.trim() || matchesQuery(searchQuery, t.title, t.description, assigneeOf(t), t.relatedEntityTitle);
@@ -422,7 +583,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     const bRank = followUpRank(b);
     return aRank - bRank || (aRank === 2 ? compareForBoard(a, b, true) : cmp(dueTime(a), dueTime(b)) || compareForBoard(a, b, false));
   });
-  const taskListPage = useIncremental(listTasks, 50, `${searchQuery}|${selectedStatus}|${priorityFilter}|${assigneeFilter}|${overdueOnly}|${period}|${mineOnly}|${assignedOnly}`);
+  const taskListPage = useIncremental(listTasks, 50, `${searchQuery}|${selectedStatus}|${priorityFilter}|${categoryFilter}|${assigneeFilter}|${overdueOnly}|${period}|${mineOnly}|${assignedOnly}`);
   const visibleListTasks = activeTab === 'LIST' ? taskListPageWithStatuses(listTasks, taskListPage.visible.length) : [];
   const selectedDeadline = dueDate ? Date.parse(fromLocalInputValue(dueDate)) : NaN;
   const pastDueOpenTask = Number.isFinite(selectedDeadline) && selectedDeadline < now
@@ -433,11 +594,57 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const focusRing = (id: string) => (focusId === id ? 'ring-2 ring-blue-500 ring-offset-2' : '');
 
   const pending = (task: EditorialTask) => movingTasks.has(task.id) || dataStore.hasPendingWrite('tasks', task.id);
+  const categoryBadge = (task: EditorialTask) => {
+    const cat = taskCategoryById(categories, task.categoryId);
+    if (!cat) return null;
+    return (
+      <span className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-2xs font-bold ${CATEGORY_BADGE_CLASS[cat.color]}`}>
+        {cat.name}
+      </span>
+    );
+  };
+  const checklistPreview = (task: EditorialTask) => {
+    if (!task.checklist?.length) return null;
+    const done = task.checklist.filter((c) => c.done).length;
+    const interactive = canMove(task) && !pending(task);
+    return (
+      <div className="space-y-1 rounded-lg border border-slate-100 bg-slate-50/70 p-2">
+        <div className="text-2xs font-bold text-slate-600 tabular-nums">قائمة التحقق ({done}/{task.checklist.length})</div>
+        <ul className="space-y-1">
+          {task.checklist.slice(0, 4).map((item) => (
+            <li key={item.id} className="flex items-center gap-1.5 text-2xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={item.done}
+                disabled={!interactive}
+                onChange={() => void handleToggleChecklistItem(task, item.id)}
+                className="size-3.5 accent-emerald-600"
+              />
+              <span className={item.done ? 'line-through text-slate-400' : ''}>{item.text}</span>
+            </li>
+          ))}
+          {task.checklist.length > 4 && (
+            <li className="text-2xs text-slate-500">+{task.checklist.length - 4} بنود أخرى</li>
+          )}
+        </ul>
+      </div>
+    );
+  };
   const movementControl = (task: EditorialTask) => {
     const current = normalizeTaskStatus(task.status);
     const options = canMove(task) ? optionsFor(task, true) : [];
     return <div className="space-y-1">
       {pending(task) && <p role="status" className="text-xs text-slate-600">بانتظار تأكيد نقل المهمة</p>}
+      {canClaimTask(task) && (
+        <button
+          type="button"
+          disabled={pending(task)}
+          onClick={() => void handleClaimTask(task)}
+          className="min-h-10 w-full rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+        >
+          استلام المهمة
+        </button>
+      )}
       {options.length > 1 ? (
         <select
           aria-label={`حالة المهمة: ${task.title}`}
@@ -471,12 +678,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
       <>
       <div className="flex items-start justify-between gap-2">
         {handle}
-        <Badge
-          variant={priorityVariant(t.priority)}
-          size="sm"
-        >
-          {priorityLabel(t.priority)}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-1">
+          <Badge
+            variant={priorityVariant(t.priority)}
+            size="sm"
+          >
+            {priorityLabel(t.priority)}
+          </Badge>
+          {categoryBadge(t)}
+        </div>
         <div className="flex items-center gap-1">
           {canManage(t) && (
           <button
@@ -509,6 +719,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <p className="text-2xs text-slate-500 line-clamp-2">{t.description}</p>
       )}
 
+      {checklistPreview(t)}
       {relatedChip(t)}
 
       <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-2xs text-slate-500">
@@ -572,14 +783,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </button>
           </div>
 
-          {canAssign && (
+          {canCreateTask && (
           <button
             type="button"
             onClick={handleOpenAdd}
             className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
           >
             <Plus className="w-4 h-4" />
-            تكليف بمهمة
+            {canAssign ? 'إسناد مهمة جديدة' : 'مهمة جديدة لنفسي'}
           </button>
           )}
         </div>
@@ -619,6 +830,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <option value="NORMAL">عادية</option>
             <option value="LOW">منخفضة</option>
           </select>
+          <label htmlFor="tasks-category-filter" className="sr-only">التصنيف</label>
+          <select id="tasks-category-filter" aria-label="التصنيف" value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800">
+            <option value="ALL">كل التصنيفات</option>
+            {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
+          </select>
           <label htmlFor="tasks-assignee-filter" className="sr-only">المسؤول</label>
           <select id="tasks-assignee-filter" aria-label="المسؤول" value={assigneeFilter} onChange={event => setAssigneeFilter(event.target.value)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800">
             <option value="ALL">كل المسؤولين</option>
@@ -644,7 +860,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             />
             مهامي فقط
           </label>}
-          <button type="button" onClick={() => { setSearchQuery(''); setSelectedStatus('ALL'); setPriorityFilter('ALL'); setAssigneeFilter('ALL'); setOverdueOnly(false); setPeriod('ALL'); setMineOnly(false); }} className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          <button type="button" onClick={() => { setSearchQuery(''); setSelectedStatus('ALL'); setPriorityFilter('ALL'); setCategoryFilter('ALL'); setAssigneeFilter('ALL'); setOverdueOnly(false); setPeriod('ALL'); setMineOnly(false); }} className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
             إعادة ضبط الفلاتر
           </button>
         </div>
@@ -794,7 +1010,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 <tr role="row" key={t.id} data-task-id={t.id} tabIndex={-1} className={`@max-[54rem]/task-list:grid @max-[54rem]/task-list:grid-cols-2 @max-[54rem]/task-list:gap-x-3 @max-[54rem]/task-list:gap-y-2.5 @max-[54rem]/task-list:p-3 hover:bg-slate-50/70 ${focusId === t.id ? 'bg-blue-50' : ''}`}>
                   <td role="cell" className="min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 @min-[54rem]/task-list:py-3 font-bold text-slate-800 wrap-anywhere">
                     <div className="space-y-1">
-                      <div className="@max-[54rem]/task-list:text-sm">{t.title}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="@max-[54rem]/task-list:text-sm">{t.title}</span>
+                        {categoryBadge(t)}
+                      </div>
+                      {checklistPreview(t)}
                       {relatedChip(t)}
                     </div>
                   </td>
@@ -870,7 +1090,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         isOpen={isModalOpen}
         draft={draft}
         onClose={() => { if (saving) return false; setIsModalOpen(false); }}
-        title={editingTask ? 'تعديل المهمة التحريرية' : 'إسناد وتكليف بمهمة صحفية'}
+        title={editingTask ? 'تعديل المهمة' : canAssign ? 'إسناد مهمة جديدة' : 'مهمة جديدة لنفسي'}
         maxWidth="md"
       >
         <form onSubmit={handleSubmit} aria-busy={saving} className="space-y-4">
@@ -878,7 +1098,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <fieldset disabled={saving} className="space-y-4">
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label htmlFor="task-title-input" className="block text-xs font-bold text-slate-700">عنوان المهمة الصحفية *</label>
+              <label htmlFor="task-title-input" className="block text-xs font-bold text-slate-700">عنوان المهمة *</label>
               {title && (
                 <button
                   type="button"
@@ -895,53 +1115,102 @@ export const TasksView: React.FC<TasksViewProps> = ({
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="مثال: تصوير تقرير ميداني عن فعاليات القمة"
+              placeholder="مثال: تجهيز التقرير أو متابعة طلب القسم"
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:ring-2 focus:ring-blue-500"
             />
-            {/* Quick Title Templates */}
-            <div className="mt-1.5 flex flex-wrap gap-1">
-              <span className="text-2xs text-slate-500 font-bold">قوالب مهام:</span>
-              {TASK_TEMPLATES.map((tmpl) => (
-                <button
-                  key={tmpl}
-                  type="button"
-                  onClick={() => setTitle(tmpl)}
-                  className="min-h-11 text-xs bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 px-2 rounded-lg transition-colors"
-                >
-                  {tmpl}
-                </button>
-              ))}
-            </div>
+            {/* Quick Task Templates */}
+            {templates.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                <span className="text-2xs text-slate-500 font-bold">قوالب سريعة:</span>
+                {templates.map((tmpl) => (
+                  <button
+                    key={tmpl.id}
+                    type="button"
+                    onClick={() => applyTemplate(tmpl)}
+                    className="min-h-11 text-xs bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 px-2.5 rounded-lg transition-colors"
+                  >
+                    {tmpl.name}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>
-            <label htmlFor="task-desc-textarea" className="block text-xs font-bold text-slate-700 mb-1">التفاصيل والتوجيهات الفنية</label>
+            <label htmlFor="task-desc-textarea" className="block text-xs font-bold text-slate-700 mb-1">التفاصيل والتوجيهات</label>
             <textarea
               id="task-desc-textarea"
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="وصف المطلوب، المقابلات المطلوبة، وزمن التقرير، والتنسيق مع المصورين..."
+              placeholder="وصف المطلوب، الخطوات الأساسية، وأي ملاحظات تنفيذية..."
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500"
             />
           </div>
 
-          <div>
-            <label htmlFor="task-assignee-input" className="block text-xs font-bold text-slate-700 mb-1">المكلف بالمهمة الصحفية</label>
-            <select
-              id="task-assignee-input"
-              value={assigneeId}
-              onChange={(e) => setAssigneeId(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 bg-white"
-            >
-              {!assignableUsers.some(user => user.id === assigneeId) && <option value={assigneeId} disabled>{allUsers.find(user => user.id === assigneeId)?.fullName || 'اختر مسؤولًا نشطًا'}</option>}
-              {assignableUsers.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.fullName} — {u.jobTitle}
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="task-category-select" className="block text-xs font-bold text-slate-700 mb-1">تصنيف المهمة</label>
+              <select
+                id="task-category-select"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 bg-white"
+              >
+                <option value="">بلا تصنيف</option>
+                {activeCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>{cat.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="task-assignee-input" className="block text-xs font-bold text-slate-700 mb-1">المسؤول المكلّف</label>
+              {canCreateOwn && !editingTask ? (
+                <input
+                  id="task-assignee-input"
+                  type="text"
+                  readOnly
+                  value={currentUser.fullName}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold bg-slate-50 text-slate-700"
+                />
+              ) : (
+                <select
+                  id="task-assignee-input"
+                  value={assigneeId}
+                  onChange={(e) => setAssigneeId(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 bg-white"
+                >
+                  {canAssign && workflow?.allowSelfClaim && (
+                    <option value="">تركها متاحة للاستلام في القسم</option>
+                  )}
+                  {assigneeId && !assignableUsers.some(user => user.id === assigneeId) && (
+                    <option value={assigneeId} disabled>{allUsers.find(user => user.id === assigneeId)?.fullName || 'اختر مسؤولًا نشطًا'}</option>
+                  )}
+                  {assignableUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.fullName} — {u.jobTitle}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
           </div>
+
+          {canAssign && workflow?.allowSelfClaim && !assigneeId && activeDepartments.length > 0 && (
+            <div>
+              <label htmlFor="task-pool-department" className="block text-xs font-bold text-slate-700 mb-1">القسم المستهدف للاستلام</label>
+              <select
+                id="task-pool-department"
+                value={departmentId}
+                onChange={(e) => setDepartmentId(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 bg-white"
+              >
+                <option value="">متاحة لجميع الأقسام</option>
+                {activeDepartments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -983,6 +1252,142 @@ export const TasksView: React.FC<TasksViewProps> = ({
               rows={3}
             />
           </label>}
+
+          {/* Checklist Builder */}
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <div className="text-xs font-bold text-slate-700">قائمة التحقق ({checklist.length})</div>
+            {checklist.length > 0 && (
+              <ul className="space-y-1.5">
+                {checklist.map((item) => (
+                  <li key={item.id} className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 border border-slate-200 text-xs">
+                    <label className="flex items-center gap-2 flex-1 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={item.done}
+                        onChange={(e) => setChecklist((prev) => prev.map((c) => (c.id === item.id ? { ...c, done: e.target.checked } : c)))}
+                        className="size-4 accent-emerald-600"
+                      />
+                      <span className={`truncate ${item.done ? 'line-through text-slate-400' : 'text-slate-800'}`}>{item.text}</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setChecklist((prev) => prev.filter((c) => c.id !== item.id))}
+                      aria-label={`إزالة البند ${item.text}`}
+                      className="p-1 text-slate-400 hover:text-rose-600"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={newChecklistText}
+                onChange={(e) => setNewChecklistText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddChecklistItem();
+                  }
+                }}
+                placeholder="أضف بند تحقق جديد..."
+                maxLength={200}
+                className="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"
+              />
+              <button
+                type="button"
+                onClick={handleAddChecklistItem}
+                disabled={!newChecklistText.trim()}
+                className="min-h-9 px-3 rounded-lg bg-slate-800 text-white text-xs font-bold disabled:opacity-40"
+              >
+                إضافة
+              </button>
+            </div>
+          </div>
+
+          {/* Dynamic Custom Fields */}
+          {applicableCustomFields(customFields, categoryId || undefined).length > 0 && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <div className="text-xs font-bold text-slate-700">حقول مخصصة</div>
+              {applicableCustomFields(customFields, categoryId || undefined).map((field) => {
+                const rawVal = customFieldValues[field.id];
+                const isReq = (!editingTask && field.requiredOnCreate) ||
+                  ((status === 'IN_REVIEW' || status === 'COMPLETED') && field.requiredOnComplete);
+                return (
+                  <div key={field.id}>
+                    {field.kind === 'checkbox' ? (
+                      <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={rawVal === true}
+                          onChange={(e) => setCustomFieldValues((prev) => ({ ...prev, [field.id]: e.target.checked }))}
+                          className="size-4 accent-blue-600"
+                        />
+                        {field.label}{isReq ? ' *' : ''}
+                      </label>
+                    ) : (
+                      <>
+                        <label htmlFor={`task-cf-${field.id}`} className="block text-xs font-bold text-slate-700 mb-1">
+                          {field.label}{isReq ? ' *' : ''}
+                        </label>
+                        {field.kind === 'select' ? (
+                          <select
+                            id={`task-cf-${field.id}`}
+                            value={typeof rawVal === 'string' ? rawVal : ''}
+                            required={isReq}
+                            onChange={(e) => setCustomFieldValues((prev) => ({ ...prev, [field.id]: e.target.value }))}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white"
+                          >
+                            <option value="">اختر...</option>
+                            {(field.options || []).map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                          </select>
+                        ) : (
+                          <input
+                            id={`task-cf-${field.id}`}
+                            type={field.kind === 'number' ? 'number' : field.kind === 'url' ? 'url' : 'text'}
+                            required={isReq}
+                            value={rawVal === undefined || rawVal === null ? '' : String(rawVal)}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setCustomFieldValues((prev) => {
+                                const next = { ...prev };
+                                if (v === '') {
+                                  delete next[field.id];
+                                } else {
+                                  next[field.id] = field.kind === 'number' ? Number(v) : v;
+                                }
+                                return next;
+                              });
+                            }}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white"
+                          />
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {(workflow?.requireDeliverableOrNote || deliveryNote || status === 'IN_REVIEW' || status === 'COMPLETED') && (
+            <div>
+              <label htmlFor="task-delivery-note" className="block text-xs font-bold text-slate-700 mb-1">
+                ملاحظة التسليم {workflow?.requireDeliverableOrNote && (status === 'IN_REVIEW' || status === 'COMPLETED') ? '*' : ''}
+              </label>
+              <textarea
+                id="task-delivery-note"
+                rows={2}
+                maxLength={3000}
+                value={deliveryNote}
+                onChange={(e) => setDeliveryNote(e.target.value)}
+                placeholder="ملخص ما أُنجز أو رابط/مرجع التسليم..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          )}
 
           <div>
             <div className="flex items-center justify-between mb-1">
