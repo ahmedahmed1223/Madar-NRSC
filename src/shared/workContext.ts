@@ -29,7 +29,7 @@ export interface TaskDeliverable {
 
 export function deliverablesError(value: unknown): string | null {
   if (value === undefined || value === null) return null;
-  if (!Array.isArray(value) || value.length > 50) return 'الحد الأقصى 50 مرفق تسليم';
+  if (!Array.isArray(value) || value.length > 20) return 'الحد الأقصى 20 مرفق تسليم';
   const seen = new Set<string>();
   for (const item of value) {
     if (!item || typeof item !== 'object') return 'مرفق التسليم غير صالح';

@@ -153,7 +153,7 @@ export function createRevCoalescer(flush: (rev: number) => void, delayMs = SSE_R
 
 // These rows all carry working content or parent-specific broadcast state.
 const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions']);
-const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
+const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'comments', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
 
 export class SyncService {
   constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }) {}

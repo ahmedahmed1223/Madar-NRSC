@@ -178,8 +178,11 @@ export function stampWorkDeliverables(db: NewsroomDatabase, before: any, after: 
   }
 
   const prevByUpload = new Map<string, TaskDeliverable>();
+  const prevById = new Map<string, TaskDeliverable>();
   for (const prev of (before?.deliverables as TaskDeliverable[] | undefined) || []) {
-    if (!prev || prev.kind !== 'file') continue;
+    if (!prev) continue;
+    if (prev.id) prevById.set(prev.id, prev);
+    if (prev.kind !== 'file') continue;
     const uid = extractWorkUploadId(prev);
     if (uid) prevByUpload.set(uid, prev);
   }
@@ -190,29 +193,23 @@ export function stampWorkDeliverables(db: NewsroomDatabase, before: any, after: 
       if (item.uploadId !== undefined || (typeof item.url === 'string' && item.url.includes(WORK_FILE_URL_PREFIX))) {
         throw new SyncReject('INVALID', 'الرابط الخارجي لا يمكن أن يشير إلى ملف تسليم داخلي');
       }
+      const trimmedUrl = item.url.trim();
+      const existingLink = prevById.get(item.id);
+      const preserveAuthor = existingLink && existingLink.kind === 'link' && existingLink.url === trimmedUrl;
       return {
         id: item.id,
         kind: 'link',
         name: item.name.trim(),
-        url: item.url.trim(),
+        url: trimmedUrl,
         ...(item.note?.trim() ? { note: item.note.trim() } : {}),
-        addedById: item.addedById || auth.user.id,
-        addedByName: item.addedByName || auth.user.fullName,
-        addedAt: item.addedAt || now,
+        addedById: preserveAuthor && existingLink.addedById ? existingLink.addedById : auth.user.id,
+        addedByName: preserveAuthor && existingLink.addedByName ? existingLink.addedByName : auth.user.fullName,
+        addedAt: preserveAuthor && existingLink.addedAt ? existingLink.addedAt : now,
       };
     }
     const uid = extractWorkUploadId(item);
     if (!uid) {
-      return {
-        id: item.id,
-        kind: item.kind,
-        name: item.name.trim(),
-        url: item.url.trim(),
-        ...(item.note?.trim() ? { note: item.note.trim() } : {}),
-        addedById: item.addedById || auth.user.id,
-        addedByName: item.addedByName || auth.user.fullName,
-        addedAt: item.addedAt || now,
-      };
+      throw new SyncReject('INVALID', 'ملف التسليم يتطلب معرّف ملف مرفوع صالح');
     }
     const existing = prevByUpload.get(uid);
     if (existing) {

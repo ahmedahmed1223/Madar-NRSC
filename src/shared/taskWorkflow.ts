@@ -85,8 +85,8 @@ export function taskTransitionError(before: EditorialTask | null, after: Editori
     if (reason.length > 500) return 'يجب ألا يزيد سبب التعطل على 500 حرف';
   }
   if (after.deliveryNote !== undefined && after.deliveryNote !== null) {
-    if (typeof after.deliveryNote !== 'string' || after.deliveryNote.length > 3000) {
-      return 'يجب ألا تزيد ملاحظة التسليم على 3000 حرف';
+    if (typeof after.deliveryNote !== 'string' || after.deliveryNote.length > 2000) {
+      return 'يجب ألا تزيد ملاحظة التسليم على 2000 حرف';
     }
   }
   if (current !== next && (next === 'IN_REVIEW' || next === 'COMPLETED')) {

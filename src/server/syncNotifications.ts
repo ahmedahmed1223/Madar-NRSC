@@ -17,6 +17,7 @@ import type { CardNoticeContext } from './cards';
 import { parseChannel, type ChatMessage, type Conversation } from '../shared/chat';
 import { moduleForLink } from '../shared/moduleAccess';
 import { moduleAllowedForUser } from './moduleAccess';
+import { taskAssigneeId } from '../shared/assignedWork';
 
 function listData(db: NewsroomDatabase, collection: CollectionName): any[] {
   return db.listCollection(collection).map((r) => r.d);
@@ -115,17 +116,45 @@ export function notifyMessage(db: NewsroomDatabase, message: ChatMessage): void 
   }
 }
 
-/** Mentioned colleagues, and the story's author, hear about a new comment. */
+/** Mentioned colleagues, and the story's author or task/card participants, hear about a new comment. */
 export function notifyComment(db: NewsroomDatabase, c: TeamComment, auth: AuthContext): void {
   const recipients = new Map<string, string>();
   c.mentions.forEach((id) => recipients.set(id, `${c.authorName} أشار إليك`));
+
+  let aclCollection: 'tasks' | 'productionCards' | null = null;
+  let aclTarget: any = null;
+
   if (c.target.kind === 'news') {
     const authorId = db.getRow('news', c.target.id)?.d?.authorId;
     if (authorId && !recipients.has(authorId)) recipients.set(authorId, `تعليق جديد من ${c.authorName} على خبرك`);
+  } else if (c.target.kind === 'task') {
+    const task = db.getRow('tasks', c.target.id)?.d;
+    if (!task || task.deletedAt) return;
+    aclCollection = 'tasks';
+    aclTarget = task;
+    const assigneeId = taskAssigneeId(task);
+    if (assigneeId && !recipients.has(assigneeId)) recipients.set(assigneeId, `تعليق جديد من ${c.authorName} على المهمة`);
+    if (task.creatorId && !recipients.has(task.creatorId)) recipients.set(task.creatorId, `تعليق جديد من ${c.authorName} على المهمة`);
+  } else if (c.target.kind === 'card') {
+    const card = db.getRow('productionCards', c.target.id)?.d;
+    if (!card || card.deletedAt) return;
+    aclCollection = 'productionCards';
+    aclTarget = card;
+    if (card.ownerId && !recipients.has(card.ownerId)) recipients.set(card.ownerId, `تعليق جديد من ${c.authorName} على التكليف`);
   }
+
   recipients.delete(auth.user.id);
+  const lookup = (col: CollectionName, id: string) => db.getRow(col, id)?.d;
+  const linkUrl = commentLink(c.target);
+
   for (const [userId, title] of recipients) {
-    writeNotification(db, { userId, title, message: `«${c.target.title}»: ${c.text.slice(0, 140)}`, linkUrl: commentLink(c.target), category: 'mention', type: 'SYSTEM' });
+    if (aclCollection && aclTarget) {
+      const user = db.getRow('users', userId)?.d;
+      if (!user || user.isActive === false || user.deletedAt) continue;
+      const recipientAuth = buildAuthContext(db, user, 'comment-notice');
+      if (!canRead(recipientAuth, aclCollection, aclTarget, lookup)) continue;
+    }
+    writeNotification(db, { userId, title, message: `«${c.target.title}»: ${c.text.slice(0, 140)}`, linkUrl, category: 'mention', type: 'SYSTEM' });
   }
 }
 

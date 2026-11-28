@@ -42,6 +42,7 @@ import { handledChangeError, manualWireError } from '../shared/wires';
 import { PERSONAL_NOTE_BODY_LIMIT, PERSONAL_NOTE_TITLE_LIMIT } from '../shared/personalWorkspace';
 import { isTaskClosed, normalizeTaskStatus, taskTransitionError } from '../shared/taskWorkflow';
 import { customFieldsValueError, taskChecklistError, taskCustomFieldsOf } from '../shared/taskCustomization';
+import { deliverablesError } from '../shared/workContext';
 import { assignedWorkOnly, cardAssignedTo, taskAssignedTo, taskAssigneeId } from '../shared/assignedWork';
 import { assignmentScope } from '../shared/assignmentScope';
 import { workReminderError, workReminderInstant } from '../shared/workReminders';
@@ -426,6 +427,22 @@ const checklistStructureChanged = (before: any, after: any) => {
   return JSON.stringify(prev) !== JSON.stringify(next);
 };
 
+const foreignDeliverablesTampered = (before: any, after: any, actorId: string) => {
+  const prev = Array.isArray(before?.deliverables) ? before.deliverables : [];
+  const next = Array.isArray(after?.deliverables) ? after.deliverables : [];
+  const nextById = new Map<string, any>(next.filter((d: any) => d?.id).map((d: any) => [d.id, d]));
+  for (const item of prev) {
+    if (!item?.id) continue;
+    const ownerId = item.addedById || item.uploadedById;
+    if (!ownerId || ownerId === actorId) continue;
+    const kept = nextById.get(item.id);
+    if (!kept || kept.kind !== item.kind || kept.url !== item.url || (kept.uploadId ?? null) !== (item.uploadId ?? null)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
   const settings = list?.('settings')[0];
   const rules = settings?.taskWorkflow;
@@ -443,6 +460,8 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
     if (reminder) return reminder;
     const checklistErr = taskChecklistError(after.checklist);
     if (checklistErr) return checklistErr;
+    const delivErr = deliverablesError(after.deliverables);
+    if (delivErr) return delivErr;
     const transition = taskTransitionError(before, after, rules, canManage);
     if (transition) return transition;
 
@@ -521,6 +540,9 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
     if (TASK_PROTECTED_FIELDS.some((key) => changed(before, after, key)) || checklistStructureChanged(before, after)) {
       return 'تغيير تفاصيل التكليف لمسؤولي المهام';
     }
+    if (foreignDeliverablesTampered(before, after, auth.user.id)) {
+      return 'لا يمكنك حذف أو تعديل مرفق تسليم أضافه زميل آخر';
+    }
     return null;
   }
 
@@ -532,6 +554,9 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
         TASK_PROTECTED_FIELDS.some((key) => changed(before, after, key)) ||
         checklistStructureChanged(before, after)) {
       return 'تغيير التكليف لمسؤولي المهام';
+    }
+    if (foreignDeliverablesTampered(before, after, auth.user.id)) {
+      return 'لا يمكنك حذف أو تعديل مرفق تسليم أضافه زميل آخر';
     }
     return null;
   }
@@ -809,6 +834,8 @@ export const POLICIES: Record<CollectionName, Policy> = {
       return before?.authorId === auth.user.id || auth.can('system.settings') ? null : 'يحذف التعليق كاتبه فقط';
     }
     if (kind !== 'create') return 'التعليقات لا تُعدَّل بعد نشرها';
+    const invalid = commentError(after);
+    if (invalid) return invalid;
     if (after.threadId) {
       const thread = (list?.('reviewThreads') || []).find((t: any) => t.id === after.threadId);
       if (!thread || thread.entityId !== after.target?.id || after.target?.kind !== (thread.collection === 'news' ? 'news' : 'bulletinStory')) return 'المراجعة والرد لا يخصان النص نفسه';
@@ -818,8 +845,21 @@ export const POLICIES: Record<CollectionName, Policy> = {
       if (news && !auth.can('news.view')) return DENIED;
       const allowed = news ? (auth.can('news.review') || auth.can('news.edit_any') || canEditNewsContent(p => auth.can(p), auth.user.id, target)) : (auth.can('bulletins.edit') || auth.can('bulletins.approve'));
       if (!allowed) return DENIED;
-    } else if (!auth.can('news.view')) return DENIED;
-    return commentError(after);
+      return null;
+    }
+    const lookup = list ? (c: CollectionName, id: string) => (c === 'settings' ? list('settings')[0] : list(c).find((r: any) => r.id === id)) : undefined;
+    if (after.target?.kind === 'task') {
+      const task = (list?.('tasks') || []).find((t: any) => t.id === after.target.id && !t.deletedAt);
+      if (!task || !canRead(auth, 'tasks', task, lookup)) return 'المهمة غير متاحة للتعليق';
+      return null;
+    }
+    if (after.target?.kind === 'card') {
+      const card = (list?.('productionCards') || []).find((c: any) => c.id === after.target.id && !c.deletedAt);
+      if (!card || !canRead(auth, 'productionCards', card, lookup)) return 'التكليف غير متاح للتعليق';
+      return null;
+    }
+    if (assignedWorkOnly(auth.can) || !auth.can('news.view')) return DENIED;
+    return null;
   },
   bulletins: bulletinsPolicy,
   bulletinStories: bulletinStoriesPolicy,
@@ -1051,6 +1091,9 @@ export const POLICIES: Record<CollectionName, Policy> = {
     }
     const error = cardChangeError(before, after, actor, ctx);
     if (error) return error;
+    if (!canManage && before && after && foreignDeliverablesTampered(before, after, auth.user.id)) {
+      return 'لا يمكنك حذف أو تعديل مرفق تسليم أضافه زميل آخر';
+    }
     const scope = assignmentScope(auth.user, settings);
     const isNewWork = !before || before.status !== 'OPEN' && after.status === 'OPEN' ||
       after.steps.some((step: { id: string }) => !before.steps?.some((old: { id: string }) => old.id === step.id));
@@ -1126,7 +1169,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
   },
 };
 
-const SUPPORT_COLLECTIONS = new Set<CollectionName>(['roles', 'users', 'settings', 'tasks', 'productionCards',
+const SUPPORT_COLLECTIONS = new Set<CollectionName>(['roles', 'users', 'settings', 'tasks', 'productionCards', 'comments',
   'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
 
 /** Read filter per collection; returning false hides the row from the user. */
@@ -1138,6 +1181,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     if (collection === 'users') return data?.id === auth.user.id;
     if (collection === 'tasks') return auth.can('tasks.view') && taskAssignedTo(data, auth.user.id);
     if (collection === 'productionCards') return auth.can('cards.view') && cardAssignedTo(data, auth.user.id);
+    if (collection === 'comments' && data?.target?.kind !== 'task' && data?.target?.kind !== 'card') return false;
   }
   const parentVisible = (parent: CollectionName, id: unknown) => {
     const target = typeof id === 'string' && lookup?.(parent, id);
@@ -1226,8 +1270,18 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       return any(auth, 'system.settings', 'news.view', 'episodes.view', 'rundown.presenter_teleprompter', 'bulletins.view');
     case 'reviewThreads':
       return data?.collection === 'news' ? parentVisible('news', data?.entityId) : parentVisible('bulletinStories', data?.entityId);
-    case 'comments':
-      return !data?.threadId || parentVisible('reviewThreads', data.threadId);
+    case 'comments': {
+      if (data?.threadId) return parentVisible('reviewThreads', data.threadId);
+      if (data?.target?.kind === 'task') {
+        const task = typeof data.target.id === 'string' ? lookup?.('tasks', data.target.id) : null;
+        return !!task && !task.deletedAt && canRead(auth, 'tasks', task, lookup);
+      }
+      if (data?.target?.kind === 'card') {
+        const card = typeof data.target.id === 'string' ? lookup?.('productionCards', data.target.id) : null;
+        return !!card && !card.deletedAt && canRead(auth, 'productionCards', card, lookup);
+      }
+      return true;
+    }
     case 'auditLogs':
       return auth.can('audit.view');
     case 'wires':
