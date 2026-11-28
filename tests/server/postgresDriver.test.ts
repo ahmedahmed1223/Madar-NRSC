@@ -88,6 +88,7 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
         DROP INDEX idx_entities_source_id;
         DROP INDEX idx_entities_program_type_id;
         ALTER TABLE uploads DROP COLUMN remote_primary;
+        DROP TABLE work_uploads;
         DELETE FROM schema_migrations WHERE version >= 2;
         INSERT INTO meta(key, value) VALUES ('migration-check', 'preserve');
         INSERT INTO uploads(id, stored_name, original_name, mime_type, size_bytes, uploaded_by, created_at)
@@ -95,7 +96,7 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
       `);
       initializePostgresSchema(db);
       expect(db.query('SELECT version FROM schema_migrations ORDER BY version').rows)
-        .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }]);
+        .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
       expect(db.query("SELECT value FROM meta WHERE key = 'migration-check'").rows).toEqual([{ value: 'preserve' }]);
       expect(db.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN (
         'idx_news_scheduled', 'idx_bookings_resource_window', 'idx_entities_category_id',
@@ -108,6 +109,7 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
       expect(tables).toEqual([
         'entities', 'entity_history', 'meta', 'news_archive_index', 'push_subscriptions', 'schema_migrations',
         'sessions', 'share_fetches', 'share_index', 'upload_copies', 'uploads', 'user_credentials', 'work_reminders',
+        'work_uploads',
       ]);
 
       db.transaction(() => {

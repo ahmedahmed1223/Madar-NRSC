@@ -6,8 +6,8 @@ test('shows eligible recipients and saves task and production deadline reminders
   const { page, errors, close } = await signIn(browser, 'editor@akhbar.tv');
   try {
     await openNav(page, 'المهام');
-    await page.getByRole('button', { name: 'تكليف بمهمة', exact: true }).click();
-    const task = page.getByRole('region', { name: 'إسناد وتكليف بمهمة صحفية' });
+    await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();
+    const task = page.getByRole('region', { name: 'إسناد مهمة جديدة' });
     const assignee = task.locator('#task-assignee-input');
     await expect(assignee.locator('option[value="usr-1"]')).toHaveCount(0);
     await assignee.selectOption('usr-6');

@@ -8,11 +8,32 @@
 import { countLabel, AR } from './arabicPlural';
 import { departmentName } from './departments';
 import { cardHoldReason, cardState, currentStep, isStepOwnLate, isStepOpen, stepTypeName, type CardStep, type ProductionCard, type StepType } from './productionCards';
+import { isTaskClosed, normalizeTaskStatus, taskOverdueMs } from './taskWorkflow';
+import { taskAssigneeId } from './assignedWork';
 
 export type HandoverSectionKey = 'stuck' | 'dueNext' | 'inProgress' | 'finished';
 
+export interface HandoverTaskInput {
+  id: string;
+  title: string;
+  status: string;
+  priority?: string;
+  dueDate?: string;
+  blockedReason?: string;
+  assigneeId?: string;
+  assignedToId?: string;
+  assigneeName?: string;
+  assignedToName?: string;
+  departmentId?: string;
+  stationId?: string;
+  deletedAt?: string | null;
+}
+
 export interface HandoverLine {
   cardId: string;
+  /** Defaults to 'card' when omitted; 'task' for blocked/urgent overdue tasks. */
+  kind?: 'card' | 'task';
+  taskId?: string;
   title: string;
   /** The step the card waits on now, who has it and when it is due (or why it is stuck). */
   detail: string;
@@ -46,6 +67,12 @@ export interface HandoverOptions {
   time: (iso: string) => string;
   /** Station names, so a step addressed to a whole station reads «محطة غزة — لم تُستلم». */
   stationName?: (id: string) => string;
+  /** Optional tasks to surface blocked or urgent overdue tasks alongside cards. */
+  tasks?: HandoverTaskInput[];
+  /** Optional lookup from userId -> stationId for tasks without an explicit stationId. */
+  userStationOf?: (userId: string) => string | undefined;
+  /** Optional department filter for tasks. */
+  departmentId?: string | null;
 }
 
 const between = (iso: string | undefined, from: number, to: number) => {
@@ -64,7 +91,7 @@ export function stepHolder(step: Pick<CardStep, 'assigneeName' | 'assigneeId' | 
 }
 
 export function buildHandover(cards: ProductionCard[], options: HandoverOptions): HandoverBrief {
-  const { stationId, from, now, stepTypes, time, stationName } = options;
+  const { stationId, from, now, stepTypes, time, stationName, tasks, userStationOf, departmentId } = options;
   const aheadHours = options.aheadHours ?? 8;
   const ahead = now + aheadHours * 3600_000;
   const brief: HandoverBrief = { from, to: now, stationId, aheadHours, stuck: [], dueNext: [], inProgress: [], finished: [] };
@@ -85,7 +112,7 @@ export function buildHandover(cards: ProductionCard[], options: HandoverOptions)
     const notes = (card.log || [])
       .filter((e) => e.kind === 'NOTE' && mine(e.stationId) && between(e.at, from, now))
       .map((e) => `${e.byName || ''}: ${e.text}`);
-    const row = (detail: string): HandoverLine => ({ cardId: card.id, title: card.title, detail, urgent: card.priority === 'URGENT', doneInShift, notes });
+    const row = (detail: string): HandoverLine => ({ cardId: card.id, kind: 'card', title: card.title, detail, urgent: card.priority === 'URGENT', doneInShift, notes });
 
     if (card.status !== 'OPEN') {
       if (doneInShift.length || notes.length) brief.finished.push(row(card.status === 'CLOSED' ? 'أُغلقت البطاقة' : 'أُنجزت'));
@@ -128,6 +155,40 @@ export function buildHandover(cards: ProductionCard[], options: HandoverOptions)
       continue;
     }
     if (doneInShift.length || notes.length) brief.inProgress.push(row(waitingText));
+  }
+
+  for (const task of tasks || []) {
+    if (task.deletedAt) continue;
+    const status = normalizeTaskStatus(task.status);
+    if (isTaskClosed(status)) continue;
+    const assigneeId = taskAssigneeId(task);
+    const taskStationId = task.stationId || (assigneeId ? userStationOf?.(assigneeId) : undefined);
+    if (stationId !== null && taskStationId !== stationId) continue;
+    if (departmentId && task.departmentId && task.departmentId !== departmentId) continue;
+
+    const isBlocked = status === 'BLOCKED';
+    const isUrgent = task.priority === 'URGENT' || task.priority === 'CRITICAL';
+    const isOverdue = taskOverdueMs({ dueDate: task.dueDate, status }, now) > 0;
+    if (!isBlocked && !(isUrgent && isOverdue)) continue;
+
+    const holder =
+      task.assigneeName ||
+      task.assignedToName ||
+      (task.departmentId ? `قسم ${departmentName(task.departmentId)} — لم تُستلم` : 'غير مسندة');
+    const detail = isBlocked
+      ? `مهمة متعطلة — ${holder}: ${task.blockedReason || 'بدون سبب مكتوب'}`
+      : `مهمة عاجلة متأخرة — ${holder}${task.dueDate ? `، كان التسليم ${time(task.dueDate)}` : ''}`;
+
+    brief.stuck.push({
+      cardId: `task:${task.id}`,
+      kind: 'task',
+      taskId: task.id,
+      title: task.title,
+      detail,
+      urgent: isUrgent,
+      doneInShift: [],
+      notes: [],
+    });
   }
 
   const urgentFirst = (a: HandoverLine, b: HandoverLine) => Number(b.urgent) - Number(a.urgent);

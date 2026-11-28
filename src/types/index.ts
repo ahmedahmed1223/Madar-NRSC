@@ -493,6 +493,8 @@ export interface Guest {
   arrivalStatus?: 'CONFIRMED' | 'PENDING' | 'ARRIVED';
 }
 
+export type { TaskDeliverable, WorkContextSnapshot } from '../shared/workContext';
+
 export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'IN_REVIEW' | 'BLOCKED' | 'DONE' | 'COMPLETED' | 'CANCELLED';
 export type TaskPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'URGENT' | 'NORMAL';
 
@@ -514,14 +516,22 @@ export interface EditorialTask {
   startDate?: string;
   dueDate?: string;
   reminderOptions?: import('../shared/workReminders').WorkReminderOptions;
-  relatedEntityType?: 'NEWS' | 'EPISODE' | 'PROGRAM' | 'GENERAL' | 'BULLETIN' | 'BULLETIN_STORY' | 'MESSAGE';
+  relatedEntityType?: 'NEWS' | 'EPISODE' | 'PROGRAM' | 'GENERAL' | 'BULLETIN' | 'BULLETIN_STORY' | 'MESSAGE' | 'CARD' | 'REQUEST' | 'DIARY' | 'BOOKING';
   relatedEntityId?: string;
   relatedEntityTitle?: string;
+  contextSnapshot?: import('../shared/workContext').WorkContextSnapshot;
+  deliverables?: import('../shared/workContext').TaskDeliverable[];
   notes?: string;
   createdAt?: string;
   /** Stamped by the server when the task is finished. */
   completedAt?: string;
   blockedReason?: string;
+  categoryId?: string;
+  departmentId?: string;
+  stationId?: string;
+  checklist?: import('../shared/taskCustomization').TaskChecklistItem[];
+  deliveryNote?: string;
+  customFieldValues?: Record<string, string | number | boolean>;
   execution?: import('../shared/taskWorkflow').TaskExecution;
   statusHistory?: import('../shared/taskWorkflow').TaskStatusRecord[];
 }
@@ -625,6 +635,10 @@ export interface SystemSettings {
   moduleAccess?: import('../shared/moduleAccess').ModuleAccessSettings;
   editorialPublishing?: import('../shared/editorialStylebook').EditorialPublishingSettings;
   taskWorkflow?: import('../shared/taskWorkflow').TaskWorkflowRules;
+  taskCategories?: import('../shared/taskCustomization').TaskCategoryDef[];
+  taskTemplates?: import('../shared/taskCustomization').TaskTemplateDef[];
+  taskCustomFields?: import('../shared/taskCustomization').TaskCustomFieldDef[];
+  cardKinds?: import('../shared/taskCustomization').CustomCardKindDef[];
   /** The administrator's quick setup: steps confirmed and when it was finished (see shared/setup). */
   setup?: import('../shared/setup').SetupState;
   /** Dropbox and the station's shared folder (see shared/storage). */

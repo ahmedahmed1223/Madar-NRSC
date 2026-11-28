@@ -3,7 +3,7 @@ import { transferDatabase } from './databaseTransfer';
 import { PostgresDatabase } from './postgres/driver';
 import { openSqliteDatabase } from './sqliteDatabase';
 
-const exposedTables = ['entities', 'uploads', 'entity_history', 'upload_copies', 'share_index', 'share_fetches', 'work_reminders'] as const;
+const exposedTables = ['entities', 'uploads', 'entity_history', 'upload_copies', 'share_index', 'share_fetches', 'work_reminders', 'work_uploads'] as const;
 
 /** The query runs on a detached, disposable snapshot that contains only approved operational tables. */
 export function readConsoleQuery(database: Database.Database | PostgresDatabase, sql: string, maxRows: number) {

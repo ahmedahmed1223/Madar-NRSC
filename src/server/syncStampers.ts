@@ -15,8 +15,197 @@ import {
   type StoryApproval,
 } from '../shared/bulletins';
 import { localStamp } from './notifications';
-import { parseChannel, type ChatMessage, type Conversation } from '../shared/chat';
+import { canReadMessage, parseChannel, splitMessageFocus, type ChatMessage, type Conversation } from '../shared/chat';
 import { presenterReading } from '../shared/presenterTiming';
+import { cardKindName } from '../shared/productionCards';
+import type { WorkContextSnapshot } from '../shared/workContext';
+import { canRead } from './policy';
+
+const EXCERPT_LIMIT = 280;
+
+function plainExcerpt(raw: unknown, max = EXCERPT_LIMIT): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const cleaned = raw
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return undefined;
+  return cleaned.length <= max ? cleaned : `${cleaned.slice(0, max - 1).trimEnd()}…`;
+}
+
+function combineDateAndTime(date: unknown, time: unknown): string | undefined {
+  if (typeof date !== 'string' || !date) return undefined;
+  if (date.includes('T')) return date;
+  if (typeof time === 'string' && /^\d{2}:\d{2}/.test(time) && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return `${date}T${time.length === 5 ? `${time}:00` : time}`;
+  }
+  return date;
+}
+
+function buildContextSnapshot(db: NewsroomDatabase, kind: string, targetId: string, auth: AuthContext, fallbackTitle?: string): WorkContextSnapshot | undefined {
+  if (!targetId) return undefined;
+  const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
+  const readableRow = (collection: CollectionName, id: string) => {
+    const row = db.getRow(collection, id)?.d;
+    if (!row || row.deletedAt || !canRead(auth, collection, row, lookup)) return undefined;
+    return row;
+  };
+  switch (kind) {
+    case 'NEWS': {
+      const row = readableRow('news', targetId);
+      if (!row) return undefined;
+      return {
+        kind: 'NEWS',
+        id: targetId,
+        title: String(row.title || row.shortTitle || 'خبر'),
+        subtitle: [row.categoryName, row.locationName].filter(Boolean).join(' · ') || undefined,
+        targetAt: row.scheduledDate || row.publishDate || row.eventDate || undefined,
+        excerpt: plainExcerpt(row.summary || row.content),
+      };
+    }
+    case 'EPISODE': {
+      const row = readableRow('episodes', targetId);
+      if (!row) return undefined;
+      return {
+        kind: 'EPISODE',
+        id: targetId,
+        title: String(row.title || 'حلقة'),
+        subtitle: [row.programName, row.studioName].filter(Boolean).join(' · ') || undefined,
+        targetAt: combineDateAndTime(row.broadcastDate, row.startTime),
+        excerpt: plainExcerpt(row.description || row.introScript),
+      };
+    }
+    case 'PROGRAM': {
+      const row = readableRow('programs', targetId);
+      if (!row) return undefined;
+      return {
+        kind: 'PROGRAM',
+        id: targetId,
+        title: String(row.name || 'برنامج'),
+        subtitle: [row.typeName, row.studioName].filter(Boolean).join(' · ') || undefined,
+        excerpt: plainExcerpt(row.description),
+      };
+    }
+    case 'BULLETIN': {
+      const row = readableRow('bulletins', targetId);
+      if (!row) return undefined;
+      return {
+        kind: 'BULLETIN',
+        id: targetId,
+        title: String(row.title || 'نشرة'),
+        subtitle: [row.date, row.startTime, row.studioName].filter(Boolean).join(' · ') || undefined,
+        targetAt: combineDateAndTime(row.date, row.startTime),
+        excerpt: plainExcerpt(row.notes),
+      };
+    }
+    case 'BULLETIN_STORY': {
+      const row = readableRow('bulletinStories', targetId);
+      if (!row) return undefined;
+      const bul = row.bulletinId ? db.getRow('bulletins', String(row.bulletinId))?.d : undefined;
+      return {
+        kind: 'BULLETIN_STORY',
+        id: targetId,
+        title: String(row.slug || 'قصة في نشرة'),
+        subtitle: bul ? [bul.title, bul.date, bul.startTime].filter(Boolean).join(' · ') || undefined : undefined,
+        targetAt: bul ? combineDateAndTime(bul.date, bul.startTime) : undefined,
+        excerpt: plainExcerpt(row.script || row.directorNotes),
+      };
+    }
+    case 'DIARY': {
+      const row = readableRow('diary', targetId);
+      if (!row) return undefined;
+      return {
+        kind: 'DIARY',
+        id: targetId,
+        title: String(row.title || 'حدث تغطية'),
+        subtitle: [row.location, row.date, row.startTime].filter(Boolean).join(' · ') || undefined,
+        targetAt: combineDateAndTime(row.date, row.startTime),
+        excerpt: plainExcerpt(row.notes),
+      };
+    }
+    case 'BOOKING': {
+      const row = readableRow('bookings', targetId);
+      if (!row) return undefined;
+      const resource = row.resourceId ? db.getRow('resources', String(row.resourceId))?.d : undefined;
+      return {
+        kind: 'BOOKING',
+        id: targetId,
+        title: String(row.title || 'حجز مورد'),
+        subtitle: [resource?.name, resource?.location].filter(Boolean).join(' · ') || undefined,
+        targetAt: row.start || undefined,
+        excerpt: plainExcerpt(row.notes),
+      };
+    }
+    case 'REQUEST': {
+      const row = readableRow('requests', targetId);
+      if (!row) return undefined;
+      return {
+        kind: 'REQUEST',
+        id: targetId,
+        title: String(row.title || 'طلب قسم'),
+        subtitle: [requestTypeOf(row.type)?.name, row.requesterName].filter(Boolean).join(' · ') || undefined,
+        targetAt: row.dueAt || undefined,
+        excerpt: plainExcerpt(row.details),
+      };
+    }
+    case 'CARD': {
+      const row = readableRow('productionCards', targetId);
+      if (!row) return undefined;
+      return {
+        kind: 'CARD',
+        id: targetId,
+        title: String(row.title || 'تكليف'),
+        subtitle: [cardKindName(row.kind), row.ownerName].filter(Boolean).join(' · ') || undefined,
+        targetAt: row.dueAt || row.airAt || undefined,
+        excerpt: plainExcerpt(row.brief),
+      };
+    }
+    case 'MESSAGE': {
+      const parsed = splitMessageFocus(targetId);
+      const msgId = parsed.messageId || targetId;
+      const row = readableRow('messages', msgId);
+      if (!row || !canReadMessage(row, auth.user.id)) return undefined;
+      return {
+        kind: 'MESSAGE',
+        id: targetId,
+        title: String(fallbackTitle || row.userName || 'رسالة'),
+        subtitle: row.userName ? String(row.userName) : undefined,
+        targetAt: row.timestamp || undefined,
+        excerpt: plainExcerpt(row.text),
+      };
+    }
+    default:
+      return undefined;
+  }
+}
+
+export function stampTaskContextSnapshot(db: NewsroomDatabase, before: any, after: any, auth: AuthContext) {
+  const { contextSnapshot: _clientForged, ...rest } = after;
+  const kind = after.relatedEntityType;
+  const targetId = typeof after.relatedEntityId === 'string' ? after.relatedEntityId : '';
+  if (!kind || kind === 'GENERAL' || !targetId) return rest;
+  const fresh = buildContextSnapshot(db, kind, targetId, auth, after.relatedEntityTitle);
+  const unchangedLink = before?.relatedEntityType === kind && before?.relatedEntityId === targetId;
+  const snapshot = fresh ?? (unchangedLink ? before?.contextSnapshot : undefined);
+  return snapshot ? { ...rest, relatedEntityTitle: fresh?.title || rest.relatedEntityTitle, contextSnapshot: snapshot } : rest;
+}
+
+export function stampCardContextSnapshot(db: NewsroomDatabase, before: any, after: any, auth: AuthContext) {
+  const { contextSnapshot: _clientForged, ...rest } = after;
+  const target = after.target;
+  if (!target?.kind || typeof target.id !== 'string' || !target.id) return rest;
+  const kindMap: Record<string, string> = { news: 'NEWS', episode: 'EPISODE', bulletin: 'BULLETIN' };
+  const mappedKind = kindMap[target.kind];
+  if (!mappedKind) return rest;
+  const fresh = buildContextSnapshot(db, mappedKind, target.id, auth);
+  const unchangedLink = before?.target?.kind === target.kind && before?.target?.id === target.id;
+  const snapshot = fresh ?? (unchangedLink ? before?.contextSnapshot : undefined);
+  return snapshot ? { ...rest, contextSnapshot: snapshot } : rest;
+}
 
 /** Thrown inside a write transaction to reject one op (the transaction rolls back). */
 export class SyncReject extends Error {

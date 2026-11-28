@@ -7,11 +7,16 @@ import { SINGLETON_ID } from '../../shared/collections';
 import type { TaskWorkflowRules } from '../../shared/taskWorkflow';
 import { buildTaskStatusGraph } from '../../shared/workflowGraph';
 import { WorkflowFlowchart } from '../workflow/WorkflowFlowchart';
+import { TaskCustomizationPanel } from './TaskCustomizationPanel';
 
 const RULES = [
   { key: 'requireReview', label: 'اشتراط المراجعة قبل إكمال المهمة', hint: 'تنتقل المهمة إلى المراجعة، ثم يقرّ مسؤولو المهام الإكمال بعد المراجعة.' },
   { key: 'requireBlockedReason', label: 'اشتراط توضيح سبب التعطل', hint: 'يُسجّل الزميل السبب قبل نقل المهمة إلى حالة التعطل.' },
   { key: 'reopenManagersOnly', label: 'قصر إعادة الفتح على مديري المهام', hint: 'يعيد فتح المهمة المكتملة من يملك صلاحية إدارة المهام وإسنادها.' },
+  { key: 'requireChecklistComplete', label: 'اشتراط إكمال قائمة التحقق قبل التسليم', hint: 'لا تنتقل المهمة إلى المراجعة أو الإكمال ما دام فيها بند تحقق غير مكتمل.' },
+  { key: 'requireDeliverableOrNote', label: 'اشتراط مخرج أو ملاحظة تسليم', hint: 'يُلزم المكلّف بإرفاق مخرج أو كتابة ملاحظة تسليم قبل الإرسال للمراجعة أو الإكمال.' },
+  { key: 'allowSelfClaim', label: 'إتاحة استلام المهام غير المسندة', hint: 'يسمح بإنشاء مهام متاحة في القسم ليقوم أحد الزملاء باستلامها وتنفيذها.' },
+  { key: 'allowAssigneeCreateOwn', label: 'السماح بإنشاء مهام شخصية للذات', hint: 'يسمح لمن يملك عرض المهام بإنشاء مهمة مسندة إلى نفسه فقط.' },
 ] as const;
 const linkButton = 'min-h-11 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-800 hover:bg-slate-50';
 
@@ -97,6 +102,7 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
         {error && <p role="alert" className="text-xs font-bold text-rose-800">{error}</p>}
       </form>}
       />
+      <TaskCustomizationPanel />
       <div className="grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2">
         <div className="space-y-2">
           <h3 className="text-sm font-bold text-slate-900">أنواع خطوات التكليفات</h3>

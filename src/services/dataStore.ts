@@ -195,7 +195,7 @@ export class DataStore {
   private collectionWindows = new Map<CollectionName, CollectionWindow>();
   private collectionSearchWindows = new Map<CollectionName, CollectionSearchWindow>();
   private searchGenerations = new Map<CollectionName, number>();
-  private dirty = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete' }>();
+  private dirty = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete'; baseV?: number }>();
   private inFlight = new Set<string>();
   private listeners = new Set<Listener>();
   private rev = 0;
@@ -744,10 +744,14 @@ export class DataStore {
 
     for (const id of [...metaMap.keys()]) {
       if (seen.has(id)) continue;
+      const known = metaMap.get(id);
       metaMap.delete(id);
       // Logs are append-only on the server; trimming them locally is purely cosmetic.
-      if (!APPEND_ONLY_COLLECTIONS.has(c)) this.markDirty(c, id, 'delete');
-      else this.dirty.delete(keyOf(c, id));
+      if (!APPEND_ONLY_COLLECTIONS.has(c)) {
+        this.markDirty(c, id, 'delete', known && known.v > 0 ? known.v : undefined);
+      } else {
+        this.dirty.delete(keyOf(c, id));
+      }
     }
 
     this.data.set(c, clone(next));
@@ -761,8 +765,8 @@ export class DataStore {
     this.emit({ type: 'data-changed', collections: [c], remote: false });
   }
 
-  private markDirty(c: CollectionName, id: string, op: 'upsert' | 'delete') {
-    this.dirty.set(keyOf(c, id), { c, id, op });
+  private markDirty(c: CollectionName, id: string, op: 'upsert' | 'delete', baseV?: number) {
+    this.dirty.set(keyOf(c, id), baseV !== undefined ? { c, id, op, baseV } : { c, id, op });
   }
 
   // --- Push -----------------------------------------------------------------
@@ -881,9 +885,12 @@ export class DataStore {
     this.emitStatus();
   }
 
-  private buildOp(c: CollectionName, id: string, op: 'upsert' | 'delete'): SyncOp {
+  private buildOp(c: CollectionName, id: string, op: 'upsert' | 'delete', explicitBaseV?: number): SyncOp {
     const m = this.meta.get(c)?.get(id);
-    if (op === 'delete') return { c, op, id, baseV: undefined };
+    if (op === 'delete') {
+      const baseV = explicitBaseV ?? this.dirty.get(keyOf(c, id))?.baseV ?? (m && m.v > 0 ? m.v : undefined);
+      return { c, op, id, baseV };
+    }
     const baseV = m && m.v > 0 ? m.v : undefined;
     return { c, op, id, d: m ? JSON.parse(m.json) : undefined, p: m?.p, baseV };
   }
@@ -930,7 +937,7 @@ export class DataStore {
     const entries = [...this.dirty.entries()].slice(0, this.singleOps > 0 ? 1 : BATCH_SIZE);
     if (entries.length === 0) return 'idle';
 
-    const ops = entries.map(([, e]) => this.buildOp(e.c, e.id, e.op));
+    const ops = entries.map(([, e]) => this.buildOp(e.c, e.id, e.op, e.baseV));
     entries.forEach(([k]) => {
       this.dirty.delete(k);
       this.inFlight.add(k);
@@ -1201,7 +1208,7 @@ export class DataStore {
       if (e.op === 'delete') {
         if (!known || known.v >= e.v) continue;
         this.removeLocal(e.c, e.id);
-        this.markDirty(e.c, e.id, 'delete');
+        this.markDirty(e.c, e.id, 'delete', known.v > 0 ? known.v : undefined);
       } else {
         if (known && known.v >= e.v) continue;
         // Based on this copy's version (or new here), so the server accepts it as the latest edit.
@@ -1230,7 +1237,7 @@ export class DataStore {
       const storageKey = accountStorageKey(PENDING_KEY, this.userId);
       const keys = [...this.dirty.values(), ...[...this.inFlight].map((k) => {
         const [c, id] = k.split('\u0000') as [CollectionName, string];
-        return { c, id, op: this.meta.get(c)?.has(id) ? ('upsert' as const) : ('delete' as const) };
+        return { c, id, op: this.meta.get(c)?.has(id) ? ('upsert' as const) : ('delete' as const), baseV: undefined as number | undefined };
       })].filter(e => e.c !== 'editLocks' || e.op === 'delete');
       if (keys.length === 0) {
         // The scoped queue is empty after acknowledgement. Remove a legacy copy only if owned.
@@ -1240,7 +1247,7 @@ export class DataStore {
         this.pendingStorageFailed = false;
         return;
       }
-      const payload: PersistedPending = { userId: this.userId, ops: keys.map((e) => this.buildOp(e.c, e.id, e.op)) };
+      const payload: PersistedPending = { userId: this.userId, ops: keys.map((e) => this.buildOp(e.c, e.id, e.op, e.baseV)) };
       localStorage.setItem(storageKey, JSON.stringify(payload));
       this.pendingStorageFailed = false;
     } catch {
@@ -1273,12 +1280,13 @@ export class DataStore {
       if (op.op === 'delete') {
         if (!known) continue;
         this.removeLocal(op.c, op.id);
+        this.markDirty(op.c, op.id, 'delete', op.baseV ?? (known.v > 0 ? known.v : undefined));
       } else {
         // Keep the version the edit was based on so stale edits surface as conflicts.
         const row: EntityRow = { c: op.c, id: op.id, v: op.baseV ?? 0, p: op.p ?? known?.p ?? 0, d: op.d };
         this.replaceLocal(op.c, row);
+        this.markDirty(op.c, op.id, 'upsert');
       }
-      this.markDirty(op.c, op.id, op.op);
       touched.add(op.c);
     }
     if (touched.size) {

@@ -112,7 +112,11 @@ async function buildBundle(db: NewsroomDatabase, source: string, staging: string
   try {
     if (snapshot.pragma('integrity_check', { simple: true }) !== 'ok') throw new Error('Backup database failed integrity check');
     const evictable = (snapshot.prepare('PRAGMA table_info(uploads)').all() as { name: string }[]).some((c) => c.name === 'local_evicted');
-    const all = snapshot.prepare(`SELECT id, stored_name, size_bytes${evictable ? ', local_evicted' : ''} FROM uploads`).all() as typeof uploads;
+    const hasWorkUploads = !!snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'work_uploads'").get();
+    const all = [
+      ...(snapshot.prepare(`SELECT id, stored_name, size_bytes${evictable ? ', local_evicted' : ''} FROM uploads`).all() as typeof uploads),
+      ...(hasWorkUploads ? (snapshot.prepare('SELECT id, stored_name, size_bytes, 0 AS local_evicted FROM work_uploads').all() as typeof uploads) : []),
+    ];
     uploads = all.filter(u => u.stored_name && (includeRemote || !u.local_evicted));
     elsewhere = all.length - uploads.length;
   } finally { snapshot.close(); }

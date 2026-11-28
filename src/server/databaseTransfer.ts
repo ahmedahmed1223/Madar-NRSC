@@ -13,6 +13,7 @@ const TABLE_KEYS = {
   share_index: ['path'],
   share_fetches: ['upload_id'],
   work_reminders: ['collection', 'entity_id', 'slot', 'kind'],
+  work_uploads: ['id'],
 } as const;
 
 export const TRANSFER_TABLES = Object.keys(TABLE_KEYS) as (keyof typeof TABLE_KEYS)[];

@@ -29,6 +29,33 @@ test('creates nested folders, selects media and moves them without changing the 
     await folders.getByRole('button', { name: 'تغطيات مرئية', exact: true }).click();
     await folders.getByRole('button', { name: 'ملفات الفجر', exact: true }).click();
     await expect(page.getByRole('checkbox', { name: selectionName!, exact: true })).toBeVisible();
+
+    // Rename current folder, navigate up to parent, create a sibling destination, and move the renamed folder into it
+    await folders.getByRole('button', { name: 'إعادة تسمية', exact: true }).click();
+    const renameDialog = page.getByRole('dialog', { name: 'إعادة تسمية المجلد' });
+    await renameDialog.getByLabel('اسم المجلد الجديد').fill('ملفات الفجر المعدّلة');
+    await renameDialog.getByRole('button').last().click();
+    await expect(folders.getByRole('button', { name: 'ملفات الفجر المعدّلة', exact: true })).toBeVisible();
+
+    await folders.getByRole('button', { name: 'المجلد الأعلى', exact: true }).click();
+    await expect(folders.getByRole('button', { name: 'ملفات الفجر المعدّلة', exact: true })).toBeVisible();
+    await create('أرشيف منقول');
+
+    await folders.getByRole('button', { name: 'نقل ملفات الفجر المعدّلة', exact: true }).click();
+    const moveFolderDialog = page.getByRole('dialog', { name: 'نقل مجلد الوسائط' });
+    await moveFolderDialog.getByLabel('المجلد الوجهة').selectOption({ label: 'تغطيات مرئية / أرشيف منقول' });
+    await moveFolderDialog.getByRole('button', { name: 'تأكيد النقل' }).click();
+    await expect(moveFolderDialog).toHaveCount(0);
+
+    await folders.getByRole('button', { name: 'أرشيف منقول', exact: true }).click();
+    await expect(folders.getByRole('button', { name: 'ملفات الفجر المعدّلة', exact: true })).toBeVisible();
+
+    // Create and delete an empty folder cleanly
+    await create('مجلد مؤقت للحذف');
+    await folders.getByRole('button', { name: 'حذف مجلد مؤقت للحذف', exact: true }).click();
+    const deleteConfirm = page.getByRole('alertdialog').or(page.getByRole('dialog')).last();
+    await deleteConfirm.getByRole('button', { name: 'حذف', exact: true }).click();
+    await expect(folders.getByRole('button', { name: 'مجلد مؤقت للحذف', exact: true })).toHaveCount(0);
   } finally {
     await close();
   }

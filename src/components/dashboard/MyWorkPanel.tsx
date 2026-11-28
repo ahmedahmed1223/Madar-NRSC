@@ -24,6 +24,8 @@ import type { PersonalTask } from '../../shared/personalTasks';
 import type { PersonalNote } from '../../shared/personalWorkspace';
 import { taskAssigneeId } from '../../shared/assignedWork';
 import { isTaskClosed } from '../../shared/taskWorkflow';
+import { RELATED_ENTITY_LABELS, relatedTaskPath } from '../../services/taskBoard';
+import { canOpenWorkTarget } from '../../services/workTargetAccess';
 
 interface MyWorkPanelProps {
   currentUser: User;
@@ -173,16 +175,22 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
     .map((t) => {
       const overdue = t.dueDate && new Date(t.dueDate).getTime() < now;
       const urgent = t.priority === 'URGENT' || t.priority === 'CRITICAL';
+      const snap = t.contextSnapshot;
+      const rawPath = relatedTaskPath(t, storyId => apiService.getBulletins().flatMap(b => apiService.getBulletinStories(b.id)).find(s => s.id === storyId)?.bulletinId);
+      const canOpenRelated = !!rawPath && canOpenWorkTarget(currentUser, rawPath);
+      const lockedContext = !canOpenRelated && t.relatedEntityType && t.relatedEntityType !== 'GENERAL' && (snap?.title || t.relatedEntityTitle)
+        ? `🔒 ${RELATED_ENTITY_LABELS[snap?.kind || t.relatedEntityType] || 'سجل'}: ${snap?.title || t.relatedEntityTitle}`
+        : '';
       return {
         id: t.id,
         title: t.title,
-        meta: [urgent ? 'عاجل' : '', overdue ? 'متأخرة' : t.dueDate ? new Date(t.dueDate).toLocaleDateString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short' }) : ''].filter(Boolean).join(' · ') || undefined,
+        meta: [urgent ? 'عاجل' : '', overdue ? 'متأخرة' : t.dueDate ? new Date(t.dueDate).toLocaleDateString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short' }) : '', lockedContext].filter(Boolean).join(' · ') || undefined,
         tone: overdue || urgent ? ('red' as const) : ('slate' as const),
         urgent,
         overdue: !!overdue,
           onClick: () => {
-            if (canOpen('bulletins') && t.relatedEntityType === 'BULLETIN' && t.relatedEntityId) openBulletin(t.relatedEntityId);
-            else if (canOpen('bulletins') && t.relatedEntityType === 'BULLETIN_STORY') {
+            if (canOpenRelated && t.relatedEntityType === 'BULLETIN' && t.relatedEntityId) openBulletin(t.relatedEntityId);
+            else if (canOpenRelated && t.relatedEntityType === 'BULLETIN_STORY') {
               const story = apiService.getBulletins().flatMap(b => apiService.getBulletinStories(b.id)).find(s => s.id === t.relatedEntityId);
               if (story) { try { sessionStorage.setItem('madar-open-bulletin-story', story.id); } catch { /* Keep navigation available. */ } openBulletin(story.bulletinId); } else onNavigate(`/tasks/${encodeURIComponent(t.id)}`);
             } else onNavigate(`/tasks/${encodeURIComponent(t.id)}`);
@@ -232,7 +240,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
 
   const mentions: Row[] = apiService
     .getComments()
-    .filter((c) => c.mentions?.includes(me) && now - new Date(c.createdAt).getTime() < 7 * DAY && canOpen(commentLink(c.target).split('/')[1]))
+    .filter((c) => c.mentions?.includes(me) && now - new Date(c.createdAt).getTime() < 7 * DAY && canOpenWorkTarget(currentUser, commentLink(c.target)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((c) => ({
       id: c.id,

@@ -184,6 +184,7 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
   );
 
   if (root) return createPortal(page, root);
+  if (typeof document === 'undefined') return page;
   // Outside the app shell: fall back to a full-screen page.
   return createPortal(
     <div className="fixed inset-0 z-50 bg-slate-50 overflow-y-auto p-4 sm:p-6">{page}</div>,

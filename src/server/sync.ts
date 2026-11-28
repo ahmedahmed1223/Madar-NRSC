@@ -61,6 +61,7 @@ import { stampWorkflowPublication } from '../shared/workflowPublication';
 import { cardWorkflowAccess, cardWorkflowTrack, workflowAccess } from '../shared/workflowAccess';
 import { WORKFLOW_TRACKS } from '../shared/workflowTracks';
 import { cardNotices, stampCard } from './cards';
+import { stampWorkDeliverables } from './workDeliverables';
 import { prepareDigitalPackage } from '../shared/digitalPublishing';
 import { moduleForRecord, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
 import { moduleAvailability, moduleAllowed, moduleAllowsRecord } from './moduleAccess';
@@ -78,6 +79,8 @@ import {
   stampCue,
   stamp,
   stampMessage,
+  stampTaskContextSnapshot,
+  stampCardContextSnapshot,
   propagateReferenceRename,
 } from './syncStampers';
 import {
@@ -150,7 +153,7 @@ export function createRevCoalescer(flush: (rev: number) => void, delayMs = SSE_R
 
 // These rows all carry working content or parent-specific broadcast state.
 const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions']);
-const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
+const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'comments', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
 
 export class SyncService {
   constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }) {}
@@ -757,12 +760,29 @@ export class SyncService {
             const finished = status === 'COMPLETED';
             const now = new Date().toISOString();
             const { assignedToId: _legacyId, assignedToName: _legacyName, ...canonicalTask } = after;
+            const checklist = Array.isArray(after.checklist)
+              ? after.checklist.map((item: any) => {
+                  const prev = Array.isArray(before?.checklist)
+                    ? before.checklist.find((p: any) => p?.id === item?.id)
+                    : undefined;
+                  if (item?.done) {
+                    return {
+                      ...item,
+                      doneAt: prev?.done && prev.doneAt ? prev.doneAt : now,
+                      doneById: prev?.done && prev.doneById ? prev.doneById : auth.user.id,
+                    };
+                  }
+                  const { doneAt: _da, doneById: _db, ...undone } = item || {};
+                  return undone;
+                })
+              : after.checklist;
             // Completion time is the server's, so output can be measured per period.
             after = stampTaskWorkflow(before, {
               ...canonicalTask,
+              ...(checklist !== undefined ? { checklist } : {}),
               status,
               assigneeId,
-              assigneeName: member?.fullName || after.assigneeName || after.assignedToName,
+              assigneeName: assigneeId ? (member?.fullName || after.assigneeName || after.assignedToName) : undefined,
               creatorId: before?.creatorId || auth.user.id,
               creatorName: before?.creatorName || auth.user.fullName,
               createdAt: before?.createdAt || now,
@@ -836,9 +856,17 @@ export class SyncService {
             after.messageOrigin = messageActionOrigin(message);
           }
         }
+        if (collection === 'tasks' || collection === 'productionCards') {
+          if (before?.contextSnapshot !== undefined) after.contextSnapshot = before.contextSnapshot;
+          else delete after.contextSnapshot;
+        }
         const denied = POLICIES[collection]({ auth, collection, kind, before, after, list: this.listData });
         if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
 
+        if (collection === 'tasks') {
+          if (!after.deletedAt) after = stampTaskContextSnapshot(this.db, before, after, auth);
+          after = stampWorkDeliverables(this.db, before, after, auth);
+        }
         if (collection === 'news' && (before?.digitalPackage !== undefined || after.digitalPackage !== undefined)) {
           const prepared = prepareDigitalPackage(before, after, { id: auth.user.id, canApprove: auth.can('news.approve'), now: new Date().toISOString() });
           if (prepared.error) return { ok: false, code: 'FORBIDDEN', message: prepared.error, current } as SyncOpResult;
@@ -854,18 +882,21 @@ export class SyncService {
           const now = new Date().toISOString();
           after = stampWorkflowPublication(before, { ...after, name: String(after.name).trim(), builtIn: before?.builtIn === true || undefined, createdById: before?.createdById ?? auth.user.id, createdByName: before?.createdByName ?? auth.user.fullName, createdAt: before?.createdAt ?? now, updatedAt: now }, auth.user, now);
         }
-        if (collection === 'productionCards' && !after.deletedAt) {
-          // Stamped after the policy so the rules compare exactly what the browser sent.
-          const users = new Map<string, any>(this.listData('users').map((u: any) => [u.id, u]));
-          // Library items attached to a card must exist; their titles go into the trail.
-          const mediaTitle = (mediaId: string) => {
-            const item = this.db.getRow('media', mediaId)?.d;
-            if (item?.privateMessageMedia) return item.ownerId === auth.user.id && !item.deletedAt ? 'مرفق رسالة خاص' : undefined;
-            return item && !item.deletedAt ? String(item.title || item.originalName || item.fileName || 'ملف') : undefined;
-          };
-          const attached = new Set(before?.mediaIds || []);
-          if ((after.mediaIds || []).some((mid: string) => !attached.has(mid) && !mediaTitle(mid))) throw new SyncReject('INVALID', 'الملف المرفق غير موجود في مكتبة الوسائط');
-          after = stampCard(before, after, auth.user, users, stepTypesOf(this.db.getRow('settings', SINGLETON_ID)?.d), auth.can('cards.manage'), { mediaTitle });
+        if (collection === 'productionCards') {
+          if (!after.deletedAt) {
+            // Stamped after the policy so the rules compare exactly what the browser sent.
+            const users = new Map<string, any>(this.listData('users').map((u: any) => [u.id, u]));
+            // Library items attached to a card must exist; their titles go into the trail.
+            const mediaTitle = (mediaId: string) => {
+              const item = this.db.getRow('media', mediaId)?.d;
+              if (item?.privateMessageMedia) return item.ownerId === auth.user.id && !item.deletedAt ? 'مرفق رسالة خاص' : undefined;
+              return item && !item.deletedAt ? String(item.title || item.originalName || item.fileName || 'ملف') : undefined;
+            };
+            const attached = new Set(before?.mediaIds || []);
+            if ((after.mediaIds || []).some((mid: string) => !attached.has(mid) && !mediaTitle(mid))) throw new SyncReject('INVALID', 'الملف المرفق غير موجود في مكتبة الوسائط');
+            after = stampCardContextSnapshot(this.db, before, stampCard(before, after, auth.user, users, stepTypesOf(this.db.getRow('settings', SINGLETON_ID)?.d), auth.can('cards.manage'), { mediaTitle }), auth);
+          }
+          after = stampWorkDeliverables(this.db, before, after, auth);
         }
         if (collection === 'users') {
           // 2FA status is owned by the server (enrolment endpoints), never by the client.

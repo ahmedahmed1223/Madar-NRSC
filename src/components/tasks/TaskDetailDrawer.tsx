@@ -1,0 +1,1007 @@
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CheckSquare,
+  ChevronDown,
+  Clock,
+  Edit2,
+  ExternalLink,
+  FileText,
+  History,
+  Layers,
+  Link2,
+  Loader2,
+  Lock,
+  Paperclip,
+  Play,
+  Plus,
+  Send,
+  Trash2,
+  Upload,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import type { EditorialTask, TaskStatus, User } from '../../types';
+import { appLocale, zoneOptions } from '../../shared/dateFormat';
+import { priorityLabel, statusLabel } from '../../shared/labels';
+import { newId } from '../../shared/ids';
+import {
+  isTaskClosed,
+  normalizeTaskStatus,
+  taskDurationLabel,
+  taskOverdueLabel,
+  taskOverdueMs,
+  taskTiming,
+  taskWorkflowOptions,
+  type CanonicalTaskStatus,
+  type TaskWorkflowRules,
+} from '../../shared/taskWorkflow';
+import {
+  applicableCustomFields,
+  customFieldsValueError,
+  taskCategoryById,
+  type TaskCategoryColor,
+  type TaskCategoryDef,
+  type TaskCustomFieldDef,
+} from '../../shared/taskCustomization';
+import type { TaskDeliverable } from '../../shared/workContext';
+import { RELATED_ENTITY_LABELS, canOpenWorkTarget } from '../../services/taskBoard';
+import { confirmDialog } from '../../services/dialogs';
+import { notify } from '../../services/notify';
+import { useModalFocus } from '../../hooks/useModalFocus';
+import { Badge } from '../common/Badge';
+import { CommentThread } from '../comments/CommentThread';
+
+export interface TaskDetailDrawerProps {
+  task: EditorialTask | null;
+  onClose: () => void;
+  currentUser: User;
+  users: User[];
+  categories: TaskCategoryDef[];
+  customFields: TaskCustomFieldDef[];
+  workflow?: TaskWorkflowRules;
+  canManage: boolean;
+  canEditExecution: boolean;
+  canClaim: boolean;
+  canPromoteToCard?: boolean;
+  pending: boolean;
+  onSaveTask: (patch: Partial<EditorialTask>) => boolean | void | Promise<boolean | void>;
+  onEdit?: (task: EditorialTask) => void;
+  onDelete?: (task: EditorialTask) => void;
+  onClaim?: (task: EditorialTask) => void | Promise<void>;
+  onPromoteToCard?: (task: EditorialTask) => void;
+  onOpenLink?: (path: string) => void;
+  relatedPath?: string | null;
+}
+
+const CATEGORY_BADGE_CLASS: Record<TaskCategoryColor, string> = {
+  blue: 'bg-blue-50 text-blue-700 border-blue-200',
+  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  amber: 'bg-amber-50 text-amber-800 border-amber-200',
+  violet: 'bg-violet-50 text-violet-700 border-violet-200',
+  sky: 'bg-sky-50 text-sky-700 border-sky-200',
+  slate: 'bg-slate-100 text-slate-700 border-slate-200',
+};
+
+const priorityVariant = (p?: string) => (p === 'URGENT' || p === 'CRITICAL' ? 'danger' : p === 'HIGH' ? 'warning' : 'default');
+const statusVariant = (s: CanonicalTaskStatus) =>
+  s === 'COMPLETED' ? 'success' : s === 'IN_PROGRESS' ? 'primary' : s === 'BLOCKED' ? 'danger' : s === 'CANCELLED' ? 'default' : 'warning';
+
+function formatBytes(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes)) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDateTime(iso?: string): string {
+  if (!iso || !Number.isFinite(Date.parse(iso))) return '—';
+  return new Date(iso).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' });
+}
+
+export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
+  task,
+  onClose,
+  currentUser,
+  users,
+  categories,
+  customFields,
+  workflow,
+  canManage,
+  canEditExecution,
+  canClaim,
+  canPromoteToCard,
+  pending,
+  onSaveTask,
+  onEdit,
+  onDelete,
+  onClaim,
+  onPromoteToCard,
+  onOpenLink,
+  relatedPath,
+}) => {
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const titleId = useId();
+  const isOpen = !!task;
+
+  useModalFocus(isOpen, drawerRef, { close: onClose });
+
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!task) return;
+    setNow(Date.now());
+    const intervalMs = task.execution?.runningSince ? 10_000 : 60_000;
+    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [task?.id, task?.execution?.runningSince]);
+
+  const [deliveryNote, setDeliveryNote] = useState('');
+  const [cfValues, setCfValues] = useState<Record<string, string | number | boolean>>({});
+  const [blockFormOpen, setBlockFormOpen] = useState(false);
+  const [blockReason, setBlockReason] = useState('');
+  const [linkFormOpen, setLinkFormOpen] = useState(false);
+  const [linkName, setLinkName] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [actionError, setActionError] = useState('');
+
+  useEffect(() => {
+    if (!task) return;
+    setDeliveryNote(task.deliveryNote || '');
+    setCfValues(task.customFieldValues || {});
+    setBlockFormOpen(false);
+    setBlockReason(task.blockedReason || '');
+    setLinkFormOpen(false);
+    setLinkName('');
+    setLinkUrl('');
+    setActionError('');
+  }, [task?.id, task?.deliveryNote, task?.blockedReason, JSON.stringify(task?.customFieldValues || {})]);
+
+  const userNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of users) map.set(u.id, u.fullName);
+    return map;
+  }, [users]);
+
+  if (!task) return null;
+
+  const currentStatus = normalizeTaskStatus(task.status);
+  const allowedNext = canEditExecution ? taskWorkflowOptions(task.status, workflow, canManage) : [];
+  const category = taskCategoryById(categories, task.categoryId);
+  const fields = applicableCustomFields(customFields, task.categoryId);
+  const deliverables = task.deliverables || [];
+  const checklist = task.checklist || [];
+  const checklistDone = checklist.filter((i) => i.done).length;
+  const overdueLabel = taskOverdueLabel(taskOverdueMs(task, now));
+  const { activeSeconds, elapsedSeconds } = taskTiming(task, now);
+  const assigneeName =
+    task.assigneeName ||
+    task.assignedToName ||
+    userNameById.get(task.assigneeId || task.assignedToId || '') ||
+    'غير مسندة';
+  const creatorName =
+    task.creatorName ||
+    (task as EditorialTask & { createdByName?: string }).createdByName ||
+    userNameById.get(task.creatorId || (task as EditorialTask & { createdById?: string }).createdById || '') ||
+    '—';
+
+  const noteDirty = deliveryNote.trim() !== (task.deliveryNote || '').trim();
+  const cfDirty = JSON.stringify(cfValues) !== JSON.stringify(task.customFieldValues || {});
+
+  // Completion gate evaluation for IN_REVIEW / COMPLETED transitions
+  const completionBlockers: string[] = [];
+  if (allowedNext.includes('IN_REVIEW') || allowedNext.includes('COMPLETED')) {
+    if (workflow?.requireChecklistComplete && checklist.some((i) => !i.done)) {
+      const remaining = checklist.length - checklistDone;
+      completionBlockers.push(`أكمل بنود قائمة التحقق المتبقية (${remaining}) قبل التسليم أو الإكمال.`);
+    }
+    if (workflow?.requireDeliverableOrNote && !deliveryNote.trim() && deliverables.length === 0) {
+      completionBlockers.push('أرفق مخرجاً (ملف أو رابط) أو اكتب ملاحظة تسليم قبل الإرسال أو الإكمال.');
+    }
+    const cfCompleteErr = customFieldsValueError(customFields, cfValues, 'complete', task.categoryId);
+    if (cfCompleteErr) completionBlockers.push(cfCompleteErr);
+  }
+
+  const runSave = async (patch: Partial<EditorialTask>, successMessage?: string) => {
+    setBusy(true);
+    setActionError('');
+    try {
+      const ok = await onSaveTask({ id: task.id, ...patch });
+      if (ok === false) {
+        setActionError('لم يؤكد الخادم التعديل. راجع البيانات وحاول مجدداً.');
+        return false;
+      }
+      if (successMessage) notify({ type: 'success', message: successMessage });
+      return true;
+    } catch (err: any) {
+      setActionError(err?.message || 'تعذر حفظ التعديل');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTransition = async (next: CanonicalTaskStatus) => {
+    if (next === 'BLOCKED') {
+      setBlockFormOpen(true);
+      setActionError('');
+      return;
+    }
+    if ((next === 'IN_REVIEW' || next === 'COMPLETED') && completionBlockers.length > 0) {
+      setActionError(completionBlockers[0]);
+      return;
+    }
+    const patch: Partial<EditorialTask> = { status: next as TaskStatus };
+    if (noteDirty) patch.deliveryNote = deliveryNote.trim() || undefined;
+    if (cfDirty) patch.customFieldValues = cfValues;
+    await runSave(patch, `تم تحديث الحالة إلى «${statusLabel(next, 'task')}»`);
+  };
+
+  const handleConfirmBlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const reason = blockReason.trim();
+    if (workflow?.requireBlockedReason && !reason) {
+      setActionError('اذكر سبب تعطل المهمة قبل حفظ الحالة.');
+      return;
+    }
+    const ok = await runSave({ status: 'BLOCKED', blockedReason: reason || undefined }, 'تم تسجيل توقف المهمة');
+    if (ok) setBlockFormOpen(false);
+  };
+
+  const handleToggleChecklist = async (itemId: string) => {
+    if (!canEditExecution || busy || pending) return;
+    const nextChecklist = checklist.map((item) =>
+      item.id === itemId ? { ...item, done: !item.done } : item,
+    );
+    await runSave({ checklist: nextChecklist });
+  };
+
+  const handleSaveDeliveryNote = async () => {
+    if (!canEditExecution || busy || pending || !noteDirty) return;
+    await runSave({ deliveryNote: deliveryNote.trim() || undefined }, 'تم حفظ ملاحظة التسليم');
+  };
+
+  const handleSaveCustomFields = async () => {
+    if (!canEditExecution || busy || pending || !cfDirty) return;
+    const err = customFieldsValueError(customFields, cfValues, 'update', task.categoryId);
+    if (err) {
+      setActionError(err);
+      return;
+    }
+    await runSave({ customFieldValues: cfValues }, 'تم حفظ الحقول المخصصة');
+  };
+
+  const handleUploadDeliverable = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canEditExecution) return;
+    if (deliverables.length >= 20) {
+      setActionError('الحد الأقصى 20 مرفق تسليم للمهمة.');
+      return;
+    }
+    setUploading(true);
+    setActionError('');
+    try {
+      const res = await fetch('/api/v1/work/upload', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'X-NRCS-Client': 'web',
+          'Content-Type': file.type || 'application/octet-stream',
+          'X-File-Name': encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.deliverable) {
+        throw new Error(body?.error || body?.message || `فشل رفع الملف (${res.status})`);
+      }
+      const nextDeliverables: TaskDeliverable[] = [...deliverables, body.deliverable];
+      await runSave({ deliverables: nextDeliverables }, `تم إرفاق «${file.name}»`);
+    } catch (err: any) {
+      setActionError(err?.message || 'تعذر رفع ملف التسليم');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleAddLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const url = linkUrl.trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) {
+      setActionError('أدخل رابطاً صالحاً يبدأ بـ http:// أو https://');
+      return;
+    }
+    if (deliverables.length >= 20) {
+      setActionError('الحد الأقصى 20 مرفق تسليم للمهمة.');
+      return;
+    }
+    const item: TaskDeliverable = {
+      id: newId('dlv'),
+      kind: 'link',
+      name: linkName.trim() || url,
+      url,
+    };
+    const ok = await runSave({ deliverables: [...deliverables, item] }, 'تمت إضافة رابط التسليم');
+    if (ok) {
+      setLinkName('');
+      setLinkUrl('');
+      setLinkFormOpen(false);
+    }
+  };
+
+  const handleRemoveDeliverable = async (item: TaskDeliverable) => {
+    const ok = await confirmDialog({
+      title: 'حذف مرفق التسليم',
+      message: `حذف «${item.name}» من مخرجات هذه المهمة؟`,
+      confirmLabel: 'حذف',
+      danger: true,
+    });
+    if (!ok) return;
+    await runSave({ deliverables: deliverables.filter((d) => d.id !== item.id) }, 'تم حذف مرفق التسليم');
+  };
+
+  const transitionButtonMeta = (next: CanonicalTaskStatus): { label: string; className: string; icon?: React.ReactNode } => {
+    switch (next) {
+      case 'IN_PROGRESS':
+        return {
+          label: currentStatus === 'TODO' ? 'بدء التنفيذ الآن' : 'استئناف التنفيذ',
+          className: 'bg-blue-600 hover:bg-blue-700 text-white',
+          icon: <Play className="w-3.5 h-3.5" aria-hidden="true" />,
+        };
+      case 'IN_REVIEW':
+        return {
+          label: 'إرسال للمراجعة',
+          className: currentStatus === 'IN_PROGRESS' ? 'bg-blue-600 hover:bg-blue-700 text-white' : 'bg-white border border-blue-300 text-blue-700 hover:bg-blue-50',
+          icon: <Send className="w-3.5 h-3.5 rotate-180" aria-hidden="true" />,
+        };
+      case 'COMPLETED':
+        return {
+          label: 'إكمال المهمة',
+          className: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+          icon: <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />,
+        };
+      case 'BLOCKED':
+        return {
+          label: 'تسجيل توقف / عائق',
+          className: 'bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100',
+          icon: <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />,
+        };
+      case 'TODO':
+        return {
+          label: 'إعادة للانتظار',
+          className: 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50',
+        };
+      case 'CANCELLED':
+        return {
+          label: 'إلغاء المهمة',
+          className: 'bg-white border border-rose-200 text-rose-700 hover:bg-rose-50',
+        };
+    }
+  };
+
+  const hasContext = !!task.relatedEntityId && !!task.relatedEntityType && task.relatedEntityType !== 'GENERAL';
+  const snap = task.contextSnapshot;
+  const contextKindLabel = RELATED_ENTITY_LABELS[snap?.kind || task.relatedEntityType || ''] || 'سجل مرتبط';
+  const contextTitle = snap?.title || task.relatedEntityTitle || 'بلا عنوان';
+  const contextOpenable = !!relatedPath && !!onOpenLink && canOpenWorkTarget(currentUser, relatedPath);
+  const disabled = busy || pending;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-xs"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        data-testid="task-detail-drawer"
+        className="relative flex flex-col w-full max-w-2xl h-full bg-white shadow-2xl border-r border-slate-200 outline-hidden"
+      >
+        {/* Header */}
+        <header className="shrink-0 px-5 py-4 border-b border-slate-200 bg-slate-50/80 space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant={statusVariant(currentStatus)} size="sm">
+                  {statusLabel(currentStatus, 'task')}
+                </Badge>
+                <Badge variant={priorityVariant(task.priority)} size="sm">
+                  {priorityLabel(task.priority)}
+                </Badge>
+                {category && (
+                  <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-2xs font-bold ${CATEGORY_BADGE_CLASS[category.color]}`}>
+                    {category.name}
+                  </span>
+                )}
+                {overdueLabel && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-2xs font-bold">
+                    متأخرة منذ {overdueLabel}
+                  </span>
+                )}
+              </div>
+              <h2 id={titleId} className="text-base sm:text-lg font-bold text-slate-900 leading-snug wrap-anywhere">
+                {task.title}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {canManage && onEdit && (
+                <button
+                  type="button"
+                  onClick={() => onEdit(task)}
+                  aria-label="تعديل بيانات المهمة"
+                  title="تعديل بيانات المهمة"
+                  className="min-w-11 min-h-11 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200/70"
+                >
+                  <Edit2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+              {canManage && onDelete && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(task)}
+                  aria-label="حذف المهمة"
+                  title="حذف المهمة"
+                  className="min-w-11 min-h-11 flex items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"
+                >
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="إغلاق تفاصيل المهمة"
+                title="إغلاق"
+                className="min-w-11 min-h-11 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200/70"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {/* Meta strip */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
+            <span className="inline-flex items-center gap-1">
+              <UserIcon className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+              المسؤول: <strong className="text-slate-800">{assigneeName}</strong>
+            </span>
+            <span>
+              المُكلِّف: <strong className="text-slate-800">{creatorName}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1 tabular-nums">
+              <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+              الاستحقاق: <strong className={overdueLabel ? 'text-amber-800' : 'text-slate-800'}>{formatDateTime(task.dueDate)}</strong>
+            </span>
+          </div>
+
+          {elapsedSeconds !== null && (
+            <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums text-slate-600 pt-1 border-t border-slate-200/70">
+              <span className="inline-flex items-center gap-1.5">
+                {task.execution?.runningSince && !isTaskClosed(currentStatus) && (
+                  <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" aria-hidden="true" />
+                )}
+                مدة التنفيذ الفعلي: <strong className="text-slate-900">{taskDurationLabel(activeSeconds)}</strong>
+              </span>
+              <span>
+                المدة الكلية منذ البدء: <strong className="text-slate-900">{taskDurationLabel(elapsedSeconds)}</strong>
+              </span>
+            </div>
+          )}
+        </header>
+
+        {/* Scrollable Workspace Body */}
+        <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-5">
+          {/* Blocked reason callout */}
+          {currentStatus === 'BLOCKED' && task.blockedReason && (
+            <div role="status" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" aria-hidden="true" />
+              <div>
+                <strong className="block mb-0.5">سبب التوقف المسجّل:</strong>
+                <p className="whitespace-pre-line">{task.blockedReason}</p>
+              </div>
+            </div>
+          )}
+
+          {/* Always-visible action/upload error banner (Wave 3 Minor #1) */}
+          {actionError && (
+            <p role="alert" className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+              {actionError}
+            </p>
+          )}
+
+          {/* One-Click Status Action Bar & Promote to Assignment */}
+          {(canClaim || allowedNext.length > 0 || (canPromoteToCard && !!onPromoteToCard && !isTaskClosed(currentStatus) && task.relatedEntityType !== 'CARD')) && (
+            <section aria-label="إجراءات حالة المهمة" className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {canClaim && onClaim && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => void onClaim(task)}
+                    className="inline-flex items-center gap-1.5 min-h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    <CheckSquare className="w-4 h-4" aria-hidden="true" />
+                    استلام المهمة
+                  </button>
+                )}
+                {allowedNext.map((next) => {
+                  const meta = transitionButtonMeta(next);
+                  return (
+                    <button
+                      key={next}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => void handleTransition(next)}
+                      className={`inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-xl text-xs font-bold transition-colors disabled:opacity-50 ${meta.className}`}
+                    >
+                      {meta.icon}
+                      {meta.label}
+                    </button>
+                  );
+                })}
+                {canPromoteToCard && onPromoteToCard && !isTaskClosed(currentStatus) && task.relatedEntityType !== 'CARD' && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onPromoteToCard(task)}
+                    className="inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-xl border border-violet-300 bg-violet-50 hover:bg-violet-100 text-violet-800 text-xs font-bold transition-colors disabled:opacity-50"
+                  >
+                    <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                    تحويل إلى تكليف متعدد الخطوات
+                  </button>
+                )}
+              </div>
+
+              {blockFormOpen && (
+                <form onSubmit={handleConfirmBlock} className="rounded-xl border border-amber-200 bg-white p-3 space-y-2">
+                  <label htmlFor="drawer-block-reason" className="block text-xs font-bold text-slate-800">
+                    سبب التوقف أو العائق {workflow?.requireBlockedReason ? '(مطلوب)' : '(اختياري)'}
+                  </label>
+                  <textarea
+                    id="drawer-block-reason"
+                    rows={2}
+                    maxLength={500}
+                    value={blockReason}
+                    onChange={(e) => setBlockReason(e.target.value)}
+                    placeholder="وضّح ما يعطّل تنفيذ المهمة..."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={disabled}
+                      className="min-h-10 px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      تأكيد التوقف
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBlockFormOpen(false)}
+                      className="min-h-10 px-3 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700"
+                    >
+                      تراجع
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {completionBlockers.length > 0 && (
+                <div data-testid="task-completion-gates" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 space-y-1">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+                    متطلبات قبل التسليم أو الإكمال:
+                  </p>
+                  <ul className="list-disc list-inside space-y-0.5 text-2xs">
+                    {completionBlockers.map((msg, i) => (
+                      <li key={i}>{msg}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Instructions & Safe Context */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-bold text-slate-800">التعليمات والتفاصيل</h3>
+            {task.description ? (
+              <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed bg-slate-50/60 border border-slate-200 rounded-xl p-3.5">
+                {task.description}
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500">لا توجد تعليمات إضافية لهذه المهمة.</p>
+            )}
+
+            {hasContext && (
+              <div
+                data-testid={contextOpenable ? 'work-context-link-card' : 'work-context-badge'}
+                className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-800">
+                      {contextOpenable ? (
+                        <Link2 className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{contextKindLabel}: {contextTitle}</span>
+                    </div>
+                    {(snap?.subtitle || snap?.targetAt) && (
+                      <p className="text-2xs text-slate-500 tabular-nums">
+                        {[snap?.subtitle, snap?.targetAt ? formatDateTime(snap.targetAt) : ''].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                  {contextOpenable && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenLink(relatedPath)}
+                      className="shrink-0 inline-flex items-center gap-1 min-h-10 px-3 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                      فتح المصدر
+                    </button>
+                  )}
+                </div>
+                {snap?.excerpt && <p className="text-xs text-slate-600 leading-relaxed">{snap.excerpt}</p>}
+              </div>
+            )}
+          </section>
+
+          {/* Custom Fields */}
+          {fields.length > 0 && (
+            <section className="space-y-2.5 rounded-2xl border border-slate-200 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-slate-800">الحقول المخصصة</h3>
+                {canEditExecution && cfDirty && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => void handleSaveCustomFields()}
+                    className="min-h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-2xs font-bold disabled:opacity-50"
+                  >
+                    حفظ الحقول
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {fields.map((field) => {
+                  const val = cfValues[field.id];
+                  const inputId = `drawer-cf-${field.id}`;
+                  return (
+                    <div key={field.id} className="space-y-1">
+                      <label htmlFor={inputId} className="flex items-center gap-1 text-2xs font-bold text-slate-700">
+                        <span>{field.label}</span>
+                        {field.requiredOnComplete && (
+                          <span className="text-amber-700 font-semibold">(مطلوب عند الإكمال)</span>
+                        )}
+                      </label>
+                      {field.kind === 'checkbox' ? (
+                        <label className="inline-flex items-center gap-2 min-h-11 text-xs text-slate-700 cursor-pointer">
+                          <input
+                            id={inputId}
+                            type="checkbox"
+                            disabled={!canEditExecution || disabled}
+                            checked={val === true}
+                            onChange={(e) => setCfValues((prev) => ({ ...prev, [field.id]: e.target.checked }))}
+                            className="size-4 accent-blue-600"
+                          />
+                          <span>{val === true ? 'نعم' : 'لا'}</span>
+                        </label>
+                      ) : field.kind === 'select' ? (
+                        <select
+                          id={inputId}
+                          disabled={!canEditExecution || disabled}
+                          value={typeof val === 'string' ? val : ''}
+                          onChange={(e) => setCfValues((prev) => ({ ...prev, [field.id]: e.target.value }))}
+                          className="w-full min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 disabled:bg-slate-50"
+                        >
+                          <option value="">اختر…</option>
+                          {(field.options || []).map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          id={inputId}
+                          type={field.kind === 'number' ? 'number' : field.kind === 'url' ? 'url' : 'text'}
+                          disabled={!canEditExecution || disabled}
+                          value={val === undefined || val === null ? '' : String(val)}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setCfValues((prev) => ({
+                              ...prev,
+                              [field.id]: field.kind === 'number' && raw !== '' ? Number(raw) : raw,
+                            }));
+                          }}
+                          className="w-full min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 disabled:bg-slate-50"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Interactive Checklist */}
+          {checklist.length > 0 && (
+            <section className="space-y-2.5 rounded-2xl border border-slate-200 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <CheckSquare className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                  قائمة التحقق
+                </h3>
+                <span className="text-xs font-bold tabular-nums text-slate-600">
+                  {checklistDone} / {checklist.length}
+                </span>
+              </div>
+              <div
+                className="h-2 rounded-full bg-slate-100 overflow-hidden"
+                role="progressbar"
+                aria-label="تقدم قائمة التحقق"
+                aria-valuemin={0}
+                aria-valuemax={checklist.length}
+                aria-valuenow={checklistDone}
+              >
+                <div
+                  className="h-full bg-emerald-500 transition-all"
+                  style={{ width: `${(checklistDone / checklist.length) * 100}%` }}
+                />
+              </div>
+              <ul className="divide-y divide-slate-100">
+                {checklist.map((item) => (
+                  <li key={item.id}>
+                    <label className="flex items-center gap-2.5 min-h-11 py-1.5 text-xs text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={item.done}
+                        disabled={!canEditExecution || disabled}
+                        onChange={() => void handleToggleChecklist(item.id)}
+                        className="size-4 accent-emerald-600 shrink-0"
+                      />
+                      <span className={`flex-1 ${item.done ? 'line-through text-slate-600' : ''}`}>
+                        {item.text}
+                      </span>
+                      {item.done && item.doneAt && (
+                        <span className="text-2xs text-slate-600 tabular-nums shrink-0">
+                          {formatDateTime(item.doneAt)}
+                        </span>
+                      )}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* Deliverables & Handoff Box */}
+          <section className="space-y-3 rounded-2xl border border-slate-200 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <Paperclip className="w-4 h-4 text-blue-600" aria-hidden="true" />
+                مخرجات العمل وملاحظة التسليم ({deliverables.length})
+              </h3>
+              {canEditExecution && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    onChange={(e) => void handleUploadDeliverable(e)}
+                    className="sr-only"
+                    aria-label="رفع ملف تسليم"
+                  />
+                  <button
+                    type="button"
+                    disabled={disabled || uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 min-h-10 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Upload className="w-3.5 h-3.5" aria-hidden="true" />}
+                    {uploading ? 'جارٍ الرفع…' : 'رفع ملف تسليم'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => setLinkFormOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 min-h-10 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold disabled:opacity-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    إضافة رابط تسليم
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {linkFormOpen && canEditExecution && (
+              <form onSubmit={handleAddLink} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    maxLength={240}
+                    value={linkName}
+                    onChange={(e) => setLinkName(e.target.value)}
+                    placeholder="اسم المخرج (مثلاً: النسخة النهائية)"
+                    aria-label="اسم رابط التسليم"
+                    className="min-h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                  <input
+                    type="url"
+                    required
+                    value={linkUrl}
+                    onChange={(e) => setLinkUrl(e.target.value)}
+                    placeholder="https://..."
+                    aria-label="رابط التسليم"
+                    dir="ltr"
+                    className="min-h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={disabled || !linkUrl.trim()}
+                    className="min-h-10 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    حفظ الرابط
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLinkFormOpen(false)}
+                    className="min-h-10 px-3 rounded-lg border border-slate-300 text-xs text-slate-700"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {deliverables.length === 0 ? (
+              <p className="text-2xs text-slate-500">لم تُرفق مخرجات بعد.</p>
+            ) : (
+              <ul className="space-y-2">
+                {deliverables.map((d) => {
+                  const ownerId = d.addedById || d.uploadedById;
+                  const ownerName = d.addedByName || d.uploadedByName || (ownerId ? userNameById.get(ownerId) : '');
+                  const canRemove = canManage || (canEditExecution && ownerId === currentUser.id);
+                  return (
+                    <li key={d.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
+                      <div className="min-w-0 flex items-center gap-2">
+                        {d.kind === 'file' ? (
+                          <FileText className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Link2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                        )}
+                        <div className="min-w-0">
+                          <a
+                            href={d.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block text-xs font-bold text-blue-700 hover:underline truncate"
+                          >
+                            {d.name}
+                          </a>
+                          <div className="flex flex-wrap items-center gap-2 text-2xs text-slate-500 tabular-nums">
+                            {d.sizeBytes ? <span>{formatBytes(d.sizeBytes)}</span> : null}
+                            {ownerName ? <span>بواسطة {ownerName}</span> : null}
+                            {d.addedAt ? <span>{formatDateTime(d.addedAt)}</span> : null}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <a
+                          href={d.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`فتح ${d.name}`}
+                          className="min-w-10 min-h-10 flex items-center justify-center rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50"
+                        >
+                          <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                        </a>
+                        {canRemove && (
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => void handleRemoveDeliverable(d)}
+                            aria-label={`حذف ${d.name}`}
+                            className="min-w-10 min-h-10 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {/* Delivery Note */}
+            <div className="space-y-1.5 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="drawer-delivery-note" className="text-xs font-bold text-slate-700">
+                  ملخص ما تم إنجازه / ملاحظات التسليم
+                </label>
+                <span className="text-2xs text-slate-600 tabular-nums">{deliveryNote.length}/2000</span>
+              </div>
+              <textarea
+                id="drawer-delivery-note"
+                rows={3}
+                maxLength={2000}
+                disabled={!canEditExecution || disabled}
+                value={deliveryNote}
+                onChange={(e) => setDeliveryNote(e.target.value)}
+                placeholder="اكتب ملخص الإنجاز أو أي ملاحظات للمراجع…"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 disabled:bg-slate-50"
+              />
+              {canEditExecution && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={disabled || !noteDirty}
+                    onClick={() => void handleSaveDeliveryNote()}
+                    className="min-h-10 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-40"
+                  >
+                    حفظ ملاحظة التسليم
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Collapsible Status History */}
+          {task.statusHistory && task.statusHistory.length > 0 && (
+            <section className="rounded-2xl border border-slate-200 overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={historyOpen}
+                onClick={() => setHistoryOpen((v) => !v)}
+                className="w-full min-h-11 px-4 flex items-center justify-between text-xs font-bold text-slate-700 bg-slate-50/70 hover:bg-slate-100"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <History className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                  سجل الحالات ({task.statusHistory.length})
+                </span>
+                <ChevronDown className={`w-4 h-4 transition-transform ${historyOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+              {historyOpen && (
+                <ol className="divide-y divide-slate-100 px-4 py-2 text-xs">
+                  {[...task.statusHistory].reverse().map((rec, idx) => (
+                    <li key={`${rec.at}-${idx}`} className="py-2 flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-slate-800">{statusLabel(rec.status, 'task')}</span>
+                        <span className="text-slate-500"> — {userNameById.get(rec.byId) || rec.byId}</span>
+                        {rec.reason && <p className="text-2xs text-rose-700 mt-0.5">السبب: {rec.reason}</p>}
+                      </div>
+                      <span className="text-2xs text-slate-600 tabular-nums shrink-0">{formatDateTime(rec.at)}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+          )}
+
+          {/* Team Comments & @mentions */}
+          <div className="rounded-2xl border border-slate-200 p-4">
+            <CommentThread
+              target={{ kind: 'task', id: task.id, title: task.title }}
+              currentUser={currentUser}
+              users={users}
+              title="تعليقات المهمة والإشارات"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

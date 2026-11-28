@@ -11,19 +11,31 @@ describe('workflow tracks', () => {
     expect(workflowTrackOf('INTERVIEW', 'episode')).toBe('programmes');
     expect(workflowTrackOf('PROGRAM', 'bulletin')).toBe('news');
     expect(workflowTrackOf('PROGRAM')).toBe('programmes');
+    expect(workflowTrackOf('OPERATIONS')).toBe('operations');
+    expect(workflowTrackOf('OTHER')).toBe('operations');
+    expect(workflowTrackOf('OTHER', 'news')).toBe('news');
+    expect(workflowTrackOf('OTHER', 'bulletin')).toBe('news');
+    expect(workflowTrackOf('OTHER', 'episode')).toBe('programmes');
+    expect(workflowTrackOf('NEWS')).toBe('news');
+    expect(workflowTrackOf('BRIEF')).toBe('news');
+    expect(workflowTrackOf('REPORT')).toBe('news');
+    expect(workflowTrackOf('BULLETIN')).toBe('news');
+    expect(workflowTrackOf('INTERVIEW')).toBe('news');
     const dual = { role: 'EDITOR', isActive: true, workflowRoles: { news: 'MANAGER', programmes: 'PREPARER' } } as const;
     expect(mayManageWorkflowTrack(dual, 'news')).toBe(true);
     expect(mayManageWorkflowTrack(dual, 'programmes', true)).toBe(false);
     expect(mayReadWorkflowTrack(dual, 'programmes')).toBe(true);
-    for (const track of ['news', 'programmes'] as const) {
-      const otherTrack = track === 'news' ? 'programmes' : 'news';
+    expect(mayReadWorkflowTrack(dual, 'operations')).toBe(false);
+    for (const track of ['news', 'programmes', 'operations'] as const) {
+      const otherTracks = (['news', 'programmes', 'operations'] as const).filter(item => item !== track);
       const scoped = { role: 'EDITOR', isActive: true, workflowRoles: { [track]: 'PREPARER' } } as const;
       expect(mayReadWorkflowTrack(scoped, track)).toBe(true);
-      expect(mayReadWorkflowTrack(scoped, otherTrack)).toBe(false);
+      for (const otherTrack of otherTracks) expect(mayReadWorkflowTrack(scoped, otherTrack)).toBe(false);
       expect(mayManageWorkflowTrack({ role: 'GENERAL_MANAGER', isActive: true }, track)).toBe(true);
     }
     const legacy = { role: 'EDITOR', isActive: true } as const;
     expect(mayReadWorkflowTrack(legacy, 'news')).toBe(true);
+    expect(mayReadWorkflowTrack(legacy, 'operations')).toBe(true);
     expect(mayManageWorkflowTrack(legacy, 'programmes', true)).toBe(true);
   });
 

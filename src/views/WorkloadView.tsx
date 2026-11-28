@@ -20,6 +20,7 @@ import { managerScope, stationBranchOptions, stationFilterMatcher, stationGroups
 import { departmentIdOf, departmentName, DEPARTMENTS } from '../shared/departments';
 import { findUserRole } from '../shared/rbac';
 import { onDutyAt } from '../shared/roster';
+import { taskCategoriesOf } from '../shared/taskCustomization';
 import { dmChannel, groupChannel, MAX_MESSAGE_CHARS, stationChannel } from '../shared/chat';
 import { AR, countLabel, countWithNumber } from '../shared/arabicPlural';
 import {
@@ -108,14 +109,18 @@ export function WorkloadView(props: WorkloadViewProps) {
 }
 
 const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpen }) => {
-  const canView = RbacService.hasPermission(currentUser, 'workload.view');
+  const canViewStation = RbacService.hasPermission(currentUser, 'workload.view');
+  const canViewDept = RbacService.hasPermission(currentUser, 'workload.view_department');
+  const canView = canViewStation || canViewDept;
   const canViewAll = RbacService.hasPermission(currentUser, 'workload.view_all');
+  const userDeptId = departmentIdOf(currentUser);
+  const deptOnly = canViewDept && !canViewStation && !canViewAll;
   const [version, setVersion] = useState(0);
   const [tab, setTab] = useState<Tab>(canView ? 'LOAD' : 'FILE');
   const [range, setRange] = useState<Range>('week');
   const [fromDay, setFromDay] = useState(() => stationDay(Date.now() - 6 * 86400_000));
   const [toDay, setToDay] = useState(() => stationDay(Date.now()));
-  const [department, setDepartment] = useState('ALL');
+  const [department, setDepartment] = useState(() => (deptOnly && userDeptId ? userDeptId : 'ALL'));
   const [role, setRole] = useState('ALL');
   const [groupBy, setGroupBy] = useState<GroupBy>('department');
   const [show, setShow] = useState<Show>('ALL');
@@ -170,8 +175,17 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const [station, setStation] = useState(() => (!seesEverything && currentUser.stationId && scope.has(currentUser.stationId) ? currentUser.stationId : 'ALL'));
   const [handoverStationId, setHandoverStationId] = useState(() => (currentUser.stationId && scope.has(currentUser.stationId) ? currentUser.stationId : 'ALL'));
   const visibleUsers = useMemo(
-    () => (canView ? users.filter((u) => u.isActive !== false && !u.deletedAt && (seesEverything || (u.stationId && scope.has(u.stationId)) || u.id === currentUser.id)) : users.filter((u) => u.id === currentUser.id)),
-    [canView, users, scope, seesEverything, currentUser.id]
+    () =>
+      canView
+        ? users.filter(
+            (u) =>
+              u.isActive !== false &&
+              !u.deletedAt &&
+              (!deptOnly || (!!userDeptId && departmentIdOf(u) === userDeptId) || u.id === currentUser.id) &&
+              (seesEverything || (u.stationId && scope.has(u.stationId)) || u.id === currentUser.id)
+          )
+        : users.filter((u) => u.id === currentUser.id),
+    [canView, deptOnly, userDeptId, users, scope, seesEverything, currentUser.id]
   );
   const departmentsInUse = DEPARTMENTS.filter((d) => visibleUsers.some((u) => departmentIdOf(u) === d.id));
   const rolesInUse = [...new Map(visibleUsers.map((u) => [roleIdOf(u), roleOf(u)])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'ar'));
@@ -188,8 +202,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   }, [range, fromDay, toDay]);
   const periodLabel = range === 'custom' ? `${formatDay(fromDay)} — ${formatDay(toDay)}` : RANGE_NAMES[range];
 
+  const taskCategories = taskCategoriesOf(settings);
   const items = useMemo(
-    () => collectWork({ cards, tasks: apiService.getTasks(), requests: apiService.getRequests(), news: apiService.getNews(), users, stepTypes }),
+    () => collectWork({ cards, tasks: apiService.getTasks(), requests: apiService.getRequests(), news: apiService.getNews(), users, stepTypes, taskCategories }),
     // Recomputed when shared data changes (version) or the user list is replaced.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [version, users]
@@ -197,7 +212,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const scopedItems = useMemo(() => (seesEverything ? items : items.filter((i) => i.stationId && scope.has(i.stationId))), [items, scope, seesEverything]);
 
   // Filters: station, department and role pick the people; their work follows them.
-  const teamFiltered = department !== 'ALL' || role !== 'ALL';
+  const teamFiltered = deptOnly || department !== 'ALL' || role !== 'ALL';
   const matchesTeam = (u: User) => (department === 'ALL' || departmentIdOf(u) === department) && (role === 'ALL' || roleIdOf(u) === role);
   const teamUsers = visibleUsers.filter(matchesTeam);
   const inStation = stationFilterMatcher(station, groups, stations);
@@ -256,9 +271,20 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const handoverStation = handoverStationId === 'ALL' ? (seesEverything ? null : currentUser.stationId || null) : handoverStationId;
   const brief = useMemo(() => {
     const at = Date.now();
-    return buildHandover(cards, { stationId: handoverStation, from: at - shiftHours * 3600_000, now: at, aheadHours: shiftHours, stepTypes, time: when, stationName: (id) => stationName(stations, id) });
+    const stationOfUser = new Map(users.map((u) => [u.id, u.stationId]));
+    return buildHandover(cards, {
+      stationId: handoverStation,
+      from: at - shiftHours * 3600_000,
+      now: at,
+      aheadHours: shiftHours,
+      stepTypes,
+      time: when,
+      stationName: (id) => stationName(stations, id),
+      tasks: apiService.getTasks(),
+      userStationOf: (id) => stationOfUser.get(id),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards, handoverStation, shiftHours, version]);
+  }, [cards, handoverStation, shiftHours, version, users]);
   const briefHeading = `موجز تسليم المناوبة — ${handoverStation ? `محطة ${stationName(stations, handoverStation)}` : 'كل المحطات'} — ${when(new Date(brief.from).toISOString())} إلى ${timeOnly(new Date(brief.to).toISOString())}`;
   const sections = handoverSections(shiftHours);
 
@@ -454,8 +480,15 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           <div role="group" aria-label="تصفية عبء العمل وتصديره" className={FILTER_BAR}>
             {periodFilter}
             {stationSelect(station, setStation, seesEverything ? 'كل المحطات' : 'محطاتي', true)}
-            <select aria-label="القسم" value={department} onChange={(e) => setDepartment(e.target.value)} className={SELECT}>
-              <option value="ALL">كل الأقسام</option>
+            <select
+              aria-label="القسم"
+              value={deptOnly ? (userDeptId || '') : department}
+              onChange={(e) => { if (!deptOnly) setDepartment(e.target.value); }}
+              disabled={deptOnly}
+              className={SELECT}
+            >
+              {!deptOnly && <option value="ALL">كل الأقسام</option>}
+              {deptOnly && !departmentsInUse.length && <option value="">لا يوجد قسم محدد</option>}
               {departmentsInUse.map((d) => (
                 <option key={d.id} value={d.id}>{d.name}</option>
               ))}
@@ -976,9 +1009,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 ) : (
                   <ul className="divide-y divide-slate-100 text-xs">
                     {rows.map((row) => (
-                      <li key={row.cardId} className="py-2 leading-6">
+                      <li key={row.taskId ? `task:${row.taskId}` : row.cardId} className="py-2 leading-6">
                         {row.urgent && <span className="ml-1 px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-3xs">عاجل</span>}
-                        <button type="button" onClick={() => onOpen({ nav: 'cards', id: row.cardId })} className="font-bold text-blue-700 hover:underline">{row.title}</button>
+                        <button type="button" onClick={() => onOpen(row.kind === 'task' && row.taskId ? { nav: 'tasks', id: row.taskId } : { nav: 'cards', id: row.cardId })} className="font-bold text-blue-700 hover:underline">{row.title}</button>
                         <span className="text-slate-700"> — {row.detail}</span>
                         {row.doneInShift.length > 0 && <span className="block text-2xs text-emerald-800">أُنجز في المناوبة: {row.doneInShift.join('؛ ')}</span>}
                         {row.notes.map((note, i) => (

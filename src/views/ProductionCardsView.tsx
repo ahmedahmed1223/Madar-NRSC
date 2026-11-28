@@ -19,6 +19,9 @@ import { AssignmentReports } from '../components/cards/AssignmentReports';
 import { templateFromCard, type WorkflowTemplate } from '../shared/workflowTemplates';
 import { promptDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
+import { navigateTo } from '../services/uiEvents';
+import { takeTaskPromotion, type TaskPromotionDraft } from '../services/taskPromotion';
+import { canOpenWorkTarget, cardTargetPath } from '../services/workTargetAccess';
 import { CARD_STATE_STYLE, STEP_STATUS_STYLE, stationDay, timeOnly, when } from '../components/cards/cardUi';
 import { matchesQuery } from '../shared/search';
 import {
@@ -95,7 +98,16 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   const [unassignedOnly, setUnassignedOnly] = useQueueFilter(currentUser.id, 'cards', 'unassignedOnly', false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ProductionCard | null>(null);
+  const [promotionDraft, setPromotionDraft] = useState<TaskPromotionDraft | null>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const promoted = takeTaskPromotion(currentUser.id);
+    if (!promoted || !canCreate) return;
+    setEditing(null);
+    setPromotionDraft(promoted);
+    setFormOpen(true);
+  }, [currentUser.id, canCreate]);
 
   useEffect(() => {
     if (!openNewRequest) return;
@@ -194,8 +206,11 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   const page = useIncremental(filtered, 40, `${stateFilter}|${kind}|${station}|${period}|${query}|${unassignedOnly}`);
 
   const openTarget = (card: ProductionCard) => {
+    const path = cardTargetPath(card);
+    if (!path || !canOpenWorkTarget(currentUser, path)) return;
     if (card.target?.kind === 'news') onOpenNews(card.target.id);
-    if (card.target?.kind === 'episode') onOpenEpisode(card.target.id);
+    else if (card.target?.kind === 'episode') onOpenEpisode(card.target.id);
+    else if (card.target?.kind === 'bulletin') navigateTo.emit(path);
   };
 
   const cardRow = (card: ProductionCard, extra?: React.ReactNode) => {
@@ -237,11 +252,32 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   const form = (
     <CardFormPage
       isOpen={formOpen}
-      onClose={() => setFormOpen(false)}
+      onClose={() => {
+        setFormOpen(false);
+        setPromotionDraft(null);
+      }}
       card={editing}
+      draft={editing ? undefined : promotionDraft ?? undefined}
       users={users}
       currentUser={currentUser}
       onSaved={(saved, text) => {
+        if (promotionDraft?.sourceTaskId) {
+          try {
+            const source = apiService.getTasks().find((t) => t.id === promotionDraft.sourceTaskId);
+            if (source) {
+              apiService.saveTask({
+                ...source,
+                relatedEntityType: 'CARD',
+                relatedEntityId: saved.id,
+                relatedEntityTitle: saved.title,
+              });
+            }
+          } catch {
+            // Card creation succeeded; task back-link is best-effort if the user lacks task-edit permission.
+          } finally {
+            setPromotionDraft(null);
+          }
+        }
         refresh();
         notify({ type: 'success', message: text, action: editing ? undefined : { label: 'فتح التكليف', run: () => onFocus(saved.id) } });
         if (!editing) setTab('ALL');
@@ -294,7 +330,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
               setEditing(card);
               setFormOpen(true);
             }}
-            onOpenTarget={assignedOnly ? undefined : openTarget}
+            onOpenTarget={openTarget}
             onSaveAsTemplate={canManage ? saveAsTemplate : undefined}
           />
         ) : (

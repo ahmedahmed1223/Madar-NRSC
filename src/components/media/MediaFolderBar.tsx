@@ -1,20 +1,23 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, Folder, FolderPlus, ListChecks, Move } from 'lucide-react';
+import { ArrowUp, ChevronLeft, Folder, FolderInput, FolderPlus, ListChecks, Move, Pencil, Trash2 } from 'lucide-react';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { confirmSaved } from '../../services/confirmSave';
 import { dataStore } from '../../services/dataStore';
-import { promptDialog } from '../../services/dialogs';
+import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { RbacService } from '../../services/rbacService';
 import { COLLECTIONS } from '../../shared/collections';
+import { assignedWorkOnly } from '../../shared/assignedWork';
 import { newId } from '../../shared/ids';
-import { mediaFolderNameError, type MediaFolder } from '../../shared/mediaFolders';
+import { mayChangeMediaFolder, mediaFolderNameError, type MediaFolder } from '../../shared/mediaFolders';
 import { matchesQuery } from '../../shared/search';
+import { stationGroupsOf, stationScope, stationsOf } from '../../shared/stations';
 import type { MediaAsset, User } from '../../types';
 import { Modal } from '../common/Modal';
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
+const iconButton = 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 
 export function useMediaFolders(user: User, media: MediaAsset[], canUpload: boolean, query: string) {
   useLiveData(['mediaFolders']);
@@ -26,8 +29,14 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [moving, setMoving] = useState(false);
+  const [movingFolder, setMovingFolder] = useState(false);
   const ownStations = new Map(apiService.getUsers().map(person => [person.id, person.stationId]));
   const isManager = RbacService.hasPermission(user, 'media.delete');
+  const assignedOnly = assignedWorkOnly((permission) => RbacService.hasPermission(user, permission));
+  const settings = apiService.getSettings();
+  const scope = stationScope(stationsOf(settings), user, stationGroupsOf(settings));
+  const mayChangeFolder = (target: MediaFolder) =>
+    !assignedOnly && mayChangeMediaFolder(target, user.id, scope, canUpload, isManager);
   const mayMove = (asset: MediaAsset) => canUpload && !asset.privateMessageMedia &&
     (isManager || asset.ownerId === user.id || asset.uploadedById === user.id);
   const folder = folderId ? byId.get(folderId) : undefined;
@@ -65,6 +74,94 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     dataStore.set(COLLECTIONS.mediaFolders.storageKey, [...dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, []), record]);
     await confirmSaved('mediaFolders', id, 'أُنشئ المجلد');
   };
+
+  const rename = async (target: MediaFolder) => {
+    if (!mayChangeFolder(target)) return false;
+    const nextName = (await promptDialog({
+      title: 'إعادة تسمية المجلد',
+      label: 'اسم المجلد الجديد',
+      defaultValue: target.name,
+      required: true,
+    }))?.trim();
+    if (!nextName || nextName === target.name) return false;
+    const error = mediaFolderNameError(nextName);
+    if (error) {
+      notify({ type: 'error', message: error });
+      return false;
+    }
+    const latest = dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, []);
+    dataStore.set(
+      COLLECTIONS.mediaFolders.storageKey,
+      latest.map(row => (row.id === target.id ? { ...row, name: nextName } : row)),
+    );
+    return confirmSaved('mediaFolders', target.id, 'تغيّر اسم المجلد');
+  };
+
+  const isDescendant = (candidateId: string, ancestorId: string): boolean => {
+    const visited = new Set<string>();
+    let current = byId.get(candidateId);
+    while (current && !visited.has(current.id)) {
+      if (current.id === ancestorId) return true;
+      visited.add(current.id);
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+    return false;
+  };
+
+  const validFolderDestinations = (target: MediaFolder): MediaFolder[] => {
+    const targetStation = target.stationId ?? null;
+    return folders.filter(dest => {
+      if (dest.id === target.id) return false;
+      if (isDescendant(dest.id, target.id)) return false;
+      if (dest.stationId && dest.stationId !== targetStation) return false;
+      return true;
+    });
+  };
+
+  const moveFolder = async (target: MediaFolder, parentId: string | null) => {
+    if (movingFolder || !mayChangeFolder(target)) return false;
+    const normalizedParent = parentId || null;
+    if ((target.parentId ?? null) === normalizedParent) return true;
+    setMovingFolder(true);
+    try {
+      const latest = dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, []);
+      dataStore.set(
+        COLLECTIONS.mediaFolders.storageKey,
+        latest.map(row => (row.id === target.id ? { ...row, parentId: normalizedParent } : row)),
+      );
+      return await confirmSaved('mediaFolders', target.id, 'نُقل المجلد');
+    } finally {
+      setMovingFolder(false);
+    }
+  };
+
+  const removeFolder = async (target: MediaFolder) => {
+    if (!mayChangeFolder(target)) return false;
+    const hasSubfolders = folders.some(row => row.parentId === target.id);
+    const hasMedia = media.some(asset => asset.folderId === target.id);
+    if (hasSubfolders || hasMedia) {
+      notify({ type: 'error', message: 'انقل وسائط المجلد ومجلداته الفرعية قبل حذفه' });
+      return false;
+    }
+    const confirmed = await confirmDialog({
+      title: 'حذف المجلد',
+      message: `حذف المجلد الفارغ «${target.name}»؟`,
+      confirmLabel: 'حذف',
+      danger: true,
+    });
+    if (!confirmed) return false;
+    const latest = dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, []);
+    dataStore.set(
+      COLLECTIONS.mediaFolders.storageKey,
+      latest.filter(row => row.id !== target.id),
+    );
+    const ok = await confirmSaved('mediaFolders', target.id, 'حُذف المجلد');
+    if (ok && folderId === target.id) {
+      open(target.parentId ?? null);
+    }
+    return ok;
+  };
+
   const pickable = media.filter(asset => selected.has(asset.id) && mayMove(asset));
   const targets = folders.filter(target => pickable.every(asset => {
     const ownerStation = ownStations.get(asset.ownerId || asset.uploadedById || '');
@@ -112,7 +209,8 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
   const visible = folders.filter(row => (recursive || (row.parentId || null) === (folder?.id ?? null)) &&
     (!query.trim() || matchesQuery(query, row.name)));
   return {
-    folder, path, visible, targets, open, create, canUpload, searchEverywhere, setSearchEverywhere,
+    folder, path, visible, targets, open, create, rename, removeFolder, mayChangeFolder, validFolderDestinations, moveFolder, movingFolder,
+    canUpload, searchEverywhere, setSearchEverywhere,
     selecting, toggleSelectionMode, selected, toggle, mayMove, moving, move, selectionCount: pickable.length,
     accepts: (asset: MediaAsset) => recursive || ((asset.folderId && byId.has(asset.folderId) ? asset.folderId : null) === (folder?.id ?? null)),
   };
@@ -121,33 +219,109 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
 export function MediaFolderBar({ model, clearSearch }: { model: ReturnType<typeof useMediaFolders>; clearSearch: () => void }) {
   const [dialog, setDialog] = useState(false);
   const [destination, setDestination] = useState('');
+  const [folderToMove, setFolderToMove] = useState<MediaFolder | null>(null);
+  const [folderDestination, setFolderDestination] = useState('');
   const breadcrumbs = model.path(model.folder?.id);
   const open = (id: string | null) => { model.open(id); clearSearch(); };
+  const openMoveFolder = (target: MediaFolder) => {
+    setFolderToMove(target);
+    setFolderDestination(target.parentId || '');
+  };
+  const folderDestinations = folderToMove ? model.validFolderDestinations(folderToMove) : [];
+
   return (
     <section aria-label="مجلدات الوسائط" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <nav aria-label="مسار المجلد" className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
-          <button type="button" onClick={() => open(null)} aria-current={!breadcrumbs.length ? 'page' : undefined} className="min-h-11 rounded-lg px-2 font-bold text-blue-800 hover:bg-blue-50">المكتبة</button>
-          {breadcrumbs.map((folder, index) => (
-            <span key={folder.id} className="inline-flex min-w-0 items-center gap-1">
-              <ChevronLeft className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
-              <button type="button" onClick={() => open(folder.id)} aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined}
-                className="min-h-11 min-w-0 rounded-lg px-2 text-start font-semibold text-slate-800 [overflow-wrap:anywhere] hover:bg-slate-100">{folder.name}</button>
-            </span>
-          ))}
-        </nav>
-        {model.canUpload && <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} onClick={() => void model.create()}><FolderPlus className="size-4" aria-hidden="true" />مجلد جديد</button>
-          <button type="button" aria-pressed={model.selecting} className={button} onClick={model.toggleSelectionMode}><ListChecks className="size-4" aria-hidden="true" />{model.selecting ? 'إنهاء التحديد' : 'تحديد الملفات'}</button>
-        </div>}
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {model.folder && (
+            <button
+              type="button"
+              onClick={() => open(model.folder?.parentId ?? null)}
+              className={button}
+            >
+              <ArrowUp className="size-4" aria-hidden="true" />
+              المجلد الأعلى
+            </button>
+          )}
+          <nav aria-label="مسار المجلد" className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
+            <button type="button" onClick={() => open(null)} aria-current={!breadcrumbs.length ? 'page' : undefined} className="min-h-11 rounded-lg px-2 font-bold text-blue-800 hover:bg-blue-50">المكتبة</button>
+            {breadcrumbs.map((folder, index) => (
+              <span key={folder.id} className="inline-flex min-w-0 items-center gap-1">
+                <ChevronLeft className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
+                <button type="button" onClick={() => open(folder.id)} aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined}
+                  className="min-h-11 min-w-0 rounded-lg px-2 text-start font-semibold text-slate-800 [overflow-wrap:anywhere] hover:bg-slate-100">{folder.name}</button>
+              </span>
+            ))}
+          </nav>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {model.folder && model.mayChangeFolder(model.folder) && (
+            <>
+              <button type="button" className={button} onClick={() => void model.rename(model.folder!)}>
+                <Pencil className="size-4" aria-hidden="true" />
+                إعادة تسمية
+              </button>
+              <button type="button" className={button} onClick={() => openMoveFolder(model.folder!)}>
+                <FolderInput className="size-4" aria-hidden="true" />
+                نقل المجلد
+              </button>
+              <button type="button" className={button + ' text-rose-700'} onClick={() => void model.removeFolder(model.folder!)}>
+                <Trash2 className="size-4" aria-hidden="true" />
+                حذف المجلد
+              </button>
+            </>
+          )}
+          {model.canUpload && (
+            <>
+              <button type="button" className={button} onClick={() => void model.create()}><FolderPlus className="size-4" aria-hidden="true" />مجلد جديد</button>
+              <button type="button" aria-pressed={model.selecting} className={button} onClick={model.toggleSelectionMode}><ListChecks className="size-4" aria-hidden="true" />{model.selecting ? 'إنهاء التحديد' : 'تحديد الملفات'}</button>
+            </>
+          )}
+        </div>
       </div>
       {!!model.visible.length && <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3" aria-label="المجلدات">
-        {model.visible.map(folder => <li key={folder.id}>
-          <button type="button" onClick={() => open(folder.id)} className={button + ' w-full justify-start text-start'}>
-            <Folder className="size-4 shrink-0 text-amber-700" aria-hidden="true" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{folder.name}</span>
-          </button>
-        </li>)}
+        {model.visible.map(folder => {
+          const canEdit = model.mayChangeFolder(folder);
+          return (
+            <li key={folder.id} className="flex items-stretch gap-1.5">
+              <button type="button" onClick={() => open(folder.id)} className={button + ' min-w-0 flex-1 justify-start text-start'}>
+                <Folder className="size-4 shrink-0 text-amber-700" aria-hidden="true" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{folder.name}</span>
+              </button>
+              {canEdit && (
+                <>
+                  <button
+                    type="button"
+                    aria-label={`إعادة تسمية ${folder.name}`}
+                    title="إعادة تسمية"
+                    onClick={() => void model.rename(folder)}
+                    className={iconButton}
+                  >
+                    <Pencil className="size-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`نقل ${folder.name}`}
+                    title="نقل المجلد"
+                    onClick={() => openMoveFolder(folder)}
+                    className={iconButton}
+                  >
+                    <FolderInput className="size-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`حذف ${folder.name}`}
+                    title="حذف المجلد"
+                    onClick={() => void model.removeFolder(folder)}
+                    className={iconButton + ' text-rose-700'}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </button>
+                </>
+              )}
+            </li>
+          );
+        })}
       </ul>}
       {model.selecting && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
         <span role="status" className="text-sm font-semibold text-slate-800">{model.selectionCount} محدد</span>
@@ -163,6 +337,37 @@ export function MediaFolderBar({ model, clearSearch }: { model: ReturnType<typeo
         </label>
         <button type="button" disabled={model.moving || !model.selectionCount} className={button + ' mt-3'}
           onClick={async () => { if (await model.move(destination || null)) setDialog(false); }}>{model.moving ? 'جارٍ النقل…' : 'تأكيد النقل'}</button>
+      </Modal>
+      <Modal isOpen={!!folderToMove} onClose={() => { if (!model.movingFolder) setFolderToMove(null); }} title="نقل مجلد الوسائط">
+        <label className="block space-y-1 text-sm font-semibold text-slate-800">
+          المجلد الوجهة
+          <select
+            value={folderDestination}
+            onChange={event => setFolderDestination(event.target.value)}
+            disabled={model.movingFolder}
+            className="block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3"
+          >
+            <option value="">جذر المكتبة</option>
+            {folderDestinations.map(dest => (
+              <option key={dest.id} value={dest.id}>
+                {model.path(dest.id).map(row => row.name).join(' / ')}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          disabled={model.movingFolder || !folderToMove}
+          className={button + ' mt-3'}
+          onClick={async () => {
+            if (!folderToMove) return;
+            if (await model.moveFolder(folderToMove, folderDestination || null)) {
+              setFolderToMove(null);
+            }
+          }}
+        >
+          {model.movingFolder ? 'جارٍ النقل…' : 'تأكيد النقل'}
+        </button>
       </Modal>
     </section>
   );

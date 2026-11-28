@@ -12,6 +12,7 @@ import { cardContributions, cardState, isStepOpen, stepPoints, stepTypeName, typ
 import type { Station } from './stations';
 import { taskAssigneeId } from './assignedWork';
 import { isTaskClosed, normalizeTaskStatus, taskTiming } from './taskWorkflow';
+import { taskCategoryById, type TaskCategoryDef } from './taskCustomization';
 
 export type WorkSource = 'CARD_STEP' | 'TASK' | 'REQUEST' | 'NEWS' | 'REVIEW';
 
@@ -66,6 +67,7 @@ export interface WorkInputs {
   news: any[];
   users: UserLike[];
   stepTypes: StepType[];
+  taskCategories?: TaskCategoryDef[];
   now?: number;
 }
 
@@ -113,16 +115,18 @@ export function collectWork(input: WorkInputs): WorkItem[] {
     const userId = taskAssigneeId(task);
     if (!userId) continue;
     const done = isTaskClosed(status);
+    const category = input.taskCategories ? taskCategoryById(input.taskCategories, task.categoryId) : undefined;
+    const points = category && Number.isFinite(category.weight) && category.weight > 0 ? category.weight : SOURCE_WEIGHTS.TASK;
     items.push({
       key: `task:${task.id}`,
       source: 'TASK',
       userId,
       stationId: stationOf.get(userId),
       title: task.title,
-      typeName: WORK_SOURCE_NAMES.TASK,
-      points: SOURCE_WEIGHTS.TASK,
+      typeName: category?.name || WORK_SOURCE_NAMES.TASK,
+      points,
       open: !done,
-      blocked: task.status === 'BLOCKED',
+      blocked: status === 'BLOCKED',
       overdue: !done && past(task.dueDate, now),
       dueAt: task.dueDate,
       startedAt: task.execution?.startedAt,

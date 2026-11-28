@@ -1,7 +1,7 @@
 import { SETTLED_NEWS_STATUSES } from '../../shared/collections';
 import type { PostgresDatabase } from './driver';
 
-export const POSTGRES_SCHEMA_VERSION = 4;
+export const POSTGRES_SCHEMA_VERSION = 5;
 
 // Keep raw payloads and timestamps reversible. SQLite BINARY and PostgreSQL C
 // both compare UTF-8 byte order, which also keeps transfer pagination stable.
@@ -211,6 +211,15 @@ const migrations = [
   CREATE INDEX IF NOT EXISTS idx_entities_program_type_id ON entities
     ((data::json ->> 'typeId'))
     WHERE collection = 'programs' AND deleted = 0;`,
+  `CREATE TABLE IF NOT EXISTS work_uploads (
+    id TEXT COLLATE "C" PRIMARY KEY,
+    stored_name TEXT COLLATE "C" NOT NULL,
+    original_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes BIGINT NOT NULL,
+    uploaded_by TEXT COLLATE "C" NOT NULL,
+    created_at TEXT COLLATE "C" NOT NULL
+  );`,
 ];
 
 export function initializePostgresSchema(db: PostgresDatabase): void {

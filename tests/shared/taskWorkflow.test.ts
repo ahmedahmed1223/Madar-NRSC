@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stampTaskWorkflow, taskOverdueLabel, taskOverdueMs, taskTiming, taskTransitionError, taskWorkflowOptions } from '../../src/shared/taskWorkflow';
+import { stampTaskWorkflow, taskOverdueLabel, taskOverdueMs, taskTiming, taskTransitionError, taskWorkflowError, taskWorkflowOptions } from '../../src/shared/taskWorkflow';
 import type { EditorialTask } from '../../src/types';
 
 const initial: EditorialTask = { id: 'task-duration', title: 'إعداد التقرير', priority: 'NORMAL', status: 'TODO' };
@@ -27,6 +27,40 @@ describe('task execution workflow', () => {
     expect(taskWorkflowOptions('DONE', { reopenManagersOnly: true }, false)).toEqual([]);
     expect(taskTransitionError(initial, { ...initial, status: 'BLOCKED' }, { requireBlockedReason: true }, false)).toBeTruthy();
     expect(taskTransitionError(initial, { ...initial, status: 'CANCELLED' }, {}, false)).toBeTruthy();
+  });
+
+  it('validates extended TaskWorkflowRules and enforces checklist and deliverable completion gates', () => {
+    expect(taskWorkflowError({
+      requireReview: true,
+      requireBlockedReason: true,
+      reopenManagersOnly: false,
+      requireChecklistComplete: true,
+      requireDeliverableOrNote: true,
+      allowSelfClaim: true,
+      allowAssigneeCreateOwn: true,
+    })).toBeNull();
+    expect(taskWorkflowError({ unknownRule: true })).toBeTruthy();
+
+    const withChecklist: EditorialTask = {
+      ...initial,
+      status: 'IN_PROGRESS',
+      checklist: [
+        { id: 'c1', text: 'التحقق من الصوت', done: true },
+        { id: 'c2', text: 'التصدير النهائي', done: false },
+      ],
+    };
+    expect(taskTransitionError(withChecklist, { ...withChecklist, status: 'IN_REVIEW' }, { requireChecklistComplete: true }, false)).toContain('قائمة التحقق');
+    expect(taskTransitionError(withChecklist, { ...withChecklist, status: 'COMPLETED' }, { requireChecklistComplete: true }, true)).toContain('قائمة التحقق');
+    const allDone = { ...withChecklist, checklist: withChecklist.checklist!.map((c) => ({ ...c, done: true })) };
+    expect(taskTransitionError(withChecklist, { ...allDone, status: 'IN_REVIEW' }, { requireChecklistComplete: true }, false)).toBeNull();
+
+    expect(taskTransitionError(withChecklist, { ...withChecklist, status: 'IN_REVIEW' }, { requireDeliverableOrNote: true }, false)).toContain('ملاحظة تسليم');
+    expect(taskTransitionError(withChecklist, { ...withChecklist, status: 'IN_REVIEW', deliveryNote: 'تم التسليم على الخادم' }, { requireDeliverableOrNote: true }, false)).toBeNull();
+    expect(taskTransitionError(withChecklist, {
+      ...withChecklist,
+      status: 'IN_REVIEW',
+      deliverables: [{ id: 'd1', kind: 'link', name: 'النسخة النهائية', url: 'https://example.com/final.mp4' }],
+    }, { requireDeliverableOrNote: true }, false)).toBeNull();
   });
 });
 

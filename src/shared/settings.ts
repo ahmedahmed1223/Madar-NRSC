@@ -6,6 +6,7 @@ import { setupStateError } from './setup';
 import { validateStorage } from './storage';
 import { stepTypesError } from './productionCards';
 import { taskWorkflowError } from './taskWorkflow';
+import { customCardKindsError, taskCategoriesError, taskCustomFieldsError, taskTemplatesError } from './taskCustomization';
 import { editorialPublishingError } from './editorialStylebook';
 import { moduleAccessError } from './moduleAccess';
 import { isColorPalette } from './appearancePalette';
@@ -36,6 +37,14 @@ export function settingsError(settings: Partial<SystemSettings>, previous?: Part
   if (editorialError) return editorialError;
   const workflowError = taskWorkflowError(settings.taskWorkflow);
   if (workflowError) return workflowError;
+  const categoriesError = taskCategoriesError(settings.taskCategories);
+  if (categoriesError) return categoriesError;
+  const templatesError = taskTemplatesError(settings.taskTemplates);
+  if (templatesError) return templatesError;
+  const customFieldsError = taskCustomFieldsError(settings.taskCustomFields);
+  if (customFieldsError) return customFieldsError;
+  const cardKindsError = customCardKindsError(settings.cardKinds);
+  if (cardKindsError) return cardKindsError;
   for (const key of ['onAirDisplayMode', 'studioDisplayMode'] as const) {
     if (settings[key] !== undefined && !['OPERATIONAL', 'TEXT'].includes(settings[key]!)) return 'وضع العرض غير صالح';
   }

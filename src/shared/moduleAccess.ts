@@ -154,6 +154,8 @@ export function moduleForRecord(collection: CollectionName, id: string | undefin
     if (['news', 'story'].includes(data?.target?.kind)) return 'news';
     if (['episode', 'segment'].includes(data?.target?.kind)) return 'programmes';
     if (data?.target?.kind === 'bulletinStory') return 'bulletins';
+    if (data?.target?.kind === 'task') return 'tasks';
+    if (data?.target?.kind === 'card') return 'assignments';
   }
   if (collection === 'editLocks' || collection === 'reviewThreads') {
     const target = data?.collection ?? data?.targetCollection ?? data?.entityType ?? (collection === 'editLocks' ? id?.split(':')[0] : undefined);

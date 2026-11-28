@@ -47,6 +47,7 @@ import { databaseEngineStatus, readDatabaseEngineState, scheduleDatabaseEngine }
 import { createResumableUploadRouter } from './resumableUploads';
 import { mediaTranscriptionRouter } from './mediaTranscription';
 import { messageActionsRouter } from './messageActions';
+import { workDeliverablesRouter } from './workDeliverables';
 import { mediaUploadPersistence, queueCopiesForUpload, registerStorageRoutes, sendStoredFile } from './storage';
 import path from 'path';
 import fs from 'fs';
@@ -699,6 +700,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     // From the server's disk, else from Dropbox/Google Drive/the shared folder (see storage.ts).
     await sendStoredFile(db, config, req, res, record, HttpError);
   }));
+
+  // --- Isolated task/assignment deliverable uploads -------------------------
+  app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
 
   // --- Messaging: files and older history -------------------------------------
 

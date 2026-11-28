@@ -282,4 +282,18 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         WHERE collection = 'programs' AND deleted = 0;
     `,
   },
+  {
+    version: 13,
+    sql: `
+      CREATE TABLE IF NOT EXISTS work_uploads (
+        id TEXT PRIMARY KEY,
+        stored_name TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        uploaded_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
