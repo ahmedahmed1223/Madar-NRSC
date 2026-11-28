@@ -7,6 +7,10 @@ export interface TaskWorkflowRules {
   requireReview?: boolean;
   requireBlockedReason?: boolean;
   reopenManagersOnly?: boolean;
+  requireChecklistComplete?: boolean;
+  requireDeliverableOrNote?: boolean;
+  allowSelfClaim?: boolean;
+  allowAssigneeCreateOwn?: boolean;
 }
 
 export interface TaskExecution {
@@ -51,7 +55,15 @@ export function taskWorkflowOptions(status: TaskStatus | undefined, rules: TaskW
 
 export function taskWorkflowError(value: unknown): string | null {
   if (value === undefined) return null;
-  const fields = ['requireReview', 'requireBlockedReason', 'reopenManagersOnly'];
+  const fields = [
+    'requireReview',
+    'requireBlockedReason',
+    'reopenManagersOnly',
+    'requireChecklistComplete',
+    'requireDeliverableOrNote',
+    'allowSelfClaim',
+    'allowAssigneeCreateOwn',
+  ];
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.entries(value).some(([key, item]) => !fields.includes(key) || typeof item !== 'boolean')) {
     return 'خيارات سير عمل المهام غير صالحة';
@@ -71,6 +83,23 @@ export function taskTransitionError(before: EditorialTask | null, after: Editori
     const reason = typeof after.blockedReason === 'string' ? after.blockedReason.trim() : '';
     if (rules?.requireBlockedReason && !reason) return 'اذكر سبب تعطل المهمة';
     if (reason.length > 500) return 'يجب ألا يزيد سبب التعطل على 500 حرف';
+  }
+  if (after.deliveryNote !== undefined && after.deliveryNote !== null) {
+    if (typeof after.deliveryNote !== 'string' || after.deliveryNote.length > 3000) {
+      return 'يجب ألا تزيد ملاحظة التسليم على 3000 حرف';
+    }
+  }
+  if (current !== next && (next === 'IN_REVIEW' || next === 'COMPLETED')) {
+    if (rules?.requireChecklistComplete && Array.isArray(after.checklist) && after.checklist.some((item) => !item.done)) {
+      return 'أكمل جميع بنود قائمة التحقق قبل تسليم المهمة أو إكمالها';
+    }
+    if (rules?.requireDeliverableOrNote) {
+      const hasNote = typeof after.deliveryNote === 'string' && after.deliveryNote.trim().length > 0;
+      const hasDeliverables = Array.isArray(after.deliverables) && after.deliverables.length > 0;
+      if (!hasNote && !hasDeliverables) {
+        return 'أرفق مخرجاً أو اكتب ملاحظة تسليم قبل إرسال المهمة للمراجعة أو إكمالها';
+      }
+    }
   }
   return null;
 }

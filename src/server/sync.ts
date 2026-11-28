@@ -760,12 +760,29 @@ export class SyncService {
             const finished = status === 'COMPLETED';
             const now = new Date().toISOString();
             const { assignedToId: _legacyId, assignedToName: _legacyName, ...canonicalTask } = after;
+            const checklist = Array.isArray(after.checklist)
+              ? after.checklist.map((item: any) => {
+                  const prev = Array.isArray(before?.checklist)
+                    ? before.checklist.find((p: any) => p?.id === item?.id)
+                    : undefined;
+                  if (item?.done) {
+                    return {
+                      ...item,
+                      doneAt: prev?.done && prev.doneAt ? prev.doneAt : now,
+                      doneById: prev?.done && prev.doneById ? prev.doneById : auth.user.id,
+                    };
+                  }
+                  const { doneAt: _da, doneById: _db, ...undone } = item || {};
+                  return undone;
+                })
+              : after.checklist;
             // Completion time is the server's, so output can be measured per period.
             after = stampTaskWorkflow(before, {
               ...canonicalTask,
+              ...(checklist !== undefined ? { checklist } : {}),
               status,
               assigneeId,
-              assigneeName: member?.fullName || after.assigneeName || after.assignedToName,
+              assigneeName: assigneeId ? (member?.fullName || after.assigneeName || after.assignedToName) : undefined,
               creatorId: before?.creatorId || auth.user.id,
               creatorName: before?.creatorName || auth.user.fullName,
               createdAt: before?.createdAt || now,

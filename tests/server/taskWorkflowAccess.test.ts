@@ -129,4 +129,166 @@ it('lets a non-manager assignee progress a pre-existing legacy task row with ass
   expect(progressed.row.d.assignedToName).toBeUndefined();
 });
 
+async function regularStaff(id: string, email: string, departmentId: string) {
+  const example = server.db.getRow('users', 'usr-3')!.d;
+  const user = { ...example, id, role: 'JOURNALIST', departmentId, fullName: `موظف ${id}`, email };
+  server.db.writeRow('users', user.id, user, 40, null);
+  const credential = server.db.getCredentials(example.id)!;
+  server.db.setPassword(user.id, user.email, credential.passwordHash, false);
+  return { user, agent: await loginAgent(server.app, user.email, DEMO_PASSWORD) };
+}
+
+it('enforces checklist completion, deliveryNote/deliverables, and custom field gates on the server', async () => {
+  const { user, agent } = await regularStaff('usr-gate-staff', 'gate@example.test', 'newsroom');
+  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  const settings = server.db.getRow('settings', 'singleton')!;
+  const updatedSettings = await send(manager, 'settings', settings.id, {
+    ...settings.d,
+    taskWorkflow: {
+      requireChecklistComplete: true,
+      requireDeliverableOrNote: true,
+    },
+    taskCustomFields: [
+      { id: 'loc', label: 'الموقع', kind: 'text', requiredOnCreate: true },
+      { id: 'clip', label: 'رابط المخرج', kind: 'url', requiredOnComplete: true, categoryIds: ['field'] },
+    ],
+  }, settings.v);
+  expect(updatedSettings.ok, updatedSettings.message).toBe(true);
+
+  // Missing requiredOnCreate custom field -> rejected
+  const missingCreateField = await send(manager, 'tasks', 'gate-task', {
+    id: 'gate-task',
+    title: 'تغطية ميدانية',
+    status: 'TODO',
+    priority: 'HIGH',
+    categoryId: 'field',
+    assigneeId: user.id,
+    checklist: [{ id: 'c1', text: 'تأكيد التصاريح', done: false }],
+  });
+  expect(missingCreateField.ok).toBe(false);
+
+  // Valid create
+  const created = await send(manager, 'tasks', 'gate-task', {
+    id: 'gate-task',
+    title: 'تغطية ميدانية',
+    status: 'TODO',
+    priority: 'HIGH',
+    categoryId: 'field',
+    assigneeId: user.id,
+    checklist: [{ id: 'c1', text: 'تأكيد التصاريح', done: false }],
+    customFieldValues: { loc: 'المركز الإعلامي' },
+  });
+  expect(created.ok, created.message).toBe(true);
+
+  // Assignee cannot modify checklist text/structure
+  const tamperedChecklist = await send(agent, 'tasks', 'gate-task', {
+    ...created.row.d,
+    checklist: [{ id: 'c1', text: 'تم تعديل النص', done: true }],
+  }, created.row.v);
+  expect(tamperedChecklist.ok).toBe(false);
+
+  // Cannot move to IN_REVIEW while checklist is incomplete
+  const blockedByChecklist = await send(agent, 'tasks', 'gate-task', {
+    ...created.row.d,
+    status: 'IN_REVIEW',
+    deliveryNote: 'جاهز',
+    customFieldValues: { loc: 'المركز الإعلامي', clip: 'https://example.com/v.mp4' },
+  }, created.row.v);
+  expect(blockedByChecklist.ok).toBe(false);
+
+  // Cannot move to IN_REVIEW without deliveryNote or deliverables
+  const blockedByDelivery = await send(agent, 'tasks', 'gate-task', {
+    ...created.row.d,
+    status: 'IN_REVIEW',
+    checklist: [{ id: 'c1', text: 'تأكيد التصاريح', done: true }],
+    customFieldValues: { loc: 'المركز الإعلامي', clip: 'https://example.com/v.mp4' },
+  }, created.row.v);
+  expect(blockedByDelivery.ok).toBe(false);
+
+  // Cannot move to IN_REVIEW without requiredOnComplete custom field
+  const blockedByCustomField = await send(agent, 'tasks', 'gate-task', {
+    ...created.row.d,
+    status: 'IN_REVIEW',
+    checklist: [{ id: 'c1', text: 'تأكيد التصاريح', done: true }],
+    deliveryNote: 'تم التسليم',
+  }, created.row.v);
+  expect(blockedByCustomField.ok).toBe(false);
+
+  // All gates satisfied -> succeeds and stamps checklist doneAt/doneById
+  const passed = await send(agent, 'tasks', 'gate-task', {
+    ...created.row.d,
+    status: 'IN_REVIEW',
+    checklist: [{ id: 'c1', text: 'تأكيد التصاريح', done: true }],
+    deliveryNote: 'تم التسليم بنجاح',
+    customFieldValues: { loc: 'المركز الإعلامي', clip: 'https://example.com/v.mp4' },
+  }, created.row.v);
+  expect(passed.ok, passed.message).toBe(true);
+  expect(passed.row.d.checklist[0].doneById).toBe(user.id);
+  expect(passed.row.d.checklist[0].doneAt).toBeTruthy();
+});
+
+it('enforces allowSelfClaim and allowAssigneeCreateOwn while keeping work.assigned_only strict', async () => {
+  const { user: newsStaff, agent: newsAgent } = await regularStaff('usr-pool-news', 'pool-news@example.test', 'newsroom');
+  const { agent: montageAgent } = await regularStaff('usr-pool-montage', 'pool-montage@example.test', 'montage');
+  const { user: assignedOnlyUser, agent: assignedOnlyAgent } = await driver();
+  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+
+  const settings = server.db.getRow('settings', 'singleton')!;
+  const updated = await send(manager, 'settings', settings.id, {
+    ...settings.d,
+    taskWorkflow: { allowSelfClaim: true, allowAssigneeCreateOwn: true },
+  }, settings.v);
+  expect(updated.ok, updated.message).toBe(true);
+
+  // Manager creates an unassigned pool task for newsroom
+  const poolTask = await send(manager, 'tasks', 'pool-task-1', {
+    id: 'pool-task-1',
+    title: 'متابعة بيان رسمي',
+    status: 'TODO',
+    priority: 'NORMAL',
+    departmentId: 'newsroom',
+  });
+  expect(poolTask.ok, poolTask.message).toBe(true);
+  expect(poolTask.row.d.assigneeId).toBeUndefined();
+
+  // work.assigned_only user cannot see or claim the pool task, nor self-create
+  const driverData = (await assignedOnlyAgent.get('/api/v1/data')).body;
+  expect(driverData.collections.tasks.some((t: any) => t.id === 'pool-task-1')).toBe(false);
+  expect((await send(assignedOnlyAgent, 'tasks', 'pool-task-1', { ...poolTask.row.d, assigneeId: assignedOnlyUser.id }, poolTask.row.v)).ok).toBe(false);
+  expect((await send(assignedOnlyAgent, 'tasks', 'driver-own-task', {
+    id: 'driver-own-task', title: 'مهمة ذاتية', status: 'TODO', priority: 'NORMAL', assigneeId: assignedOnlyUser.id,
+  })).ok).toBe(false);
+
+  // Staff in another department cannot claim newsroom pool task
+  expect((await send(montageAgent, 'tasks', 'pool-task-1', { ...poolTask.row.d, assigneeId: 'usr-pool-montage' }, poolTask.row.v)).ok).toBe(false);
+
+  // Staff in matching department cannot alter title while claiming
+  expect((await send(newsAgent, 'tasks', 'pool-task-1', { ...poolTask.row.d, title: 'عنوان معدل', assigneeId: newsStaff.id }, poolTask.row.v)).ok).toBe(false);
+
+  // Staff in matching department claims the pool task cleanly
+  const claimed = await send(newsAgent, 'tasks', 'pool-task-1', { ...poolTask.row.d, assigneeId: newsStaff.id }, poolTask.row.v);
+  expect(claimed.ok, claimed.message).toBe(true);
+  expect(claimed.row.d.assigneeId).toBe(newsStaff.id);
+  expect(claimed.row.d.assigneeName).toBe(newsStaff.fullName);
+
+  // Regular staff can create a task strictly assigned to themselves, not to others
+  const ownTask = await send(newsAgent, 'tasks', 'self-task-1', {
+    id: 'self-task-1',
+    title: 'مراجعة أرشيف التغطية',
+    status: 'TODO',
+    priority: 'NORMAL',
+    assigneeId: newsStaff.id,
+  });
+  expect(ownTask.ok, ownTask.message).toBe(true);
+  const forOther = await send(newsAgent, 'tasks', 'other-task-1', {
+    id: 'other-task-1',
+    title: 'مهمة لزميل',
+    status: 'TODO',
+    priority: 'NORMAL',
+    assigneeId: 'usr-pool-montage',
+  });
+  expect(forOther.ok).toBe(false);
+});
+
+
 

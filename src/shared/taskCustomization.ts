@@ -362,7 +362,7 @@ export function applicableCustomFields(
 export function customFieldsValueError(
   defs: readonly TaskCustomFieldDef[],
   values: unknown,
-  phase: 'create' | 'complete',
+  phase: 'create' | 'complete' | 'update',
   categoryId?: string,
 ): string | null {
   if (values !== undefined && values !== null && (typeof values !== 'object' || Array.isArray(values))) {
@@ -406,7 +406,7 @@ export function customFieldsValueError(
       }
     }
 
-    const required = phase === 'create' ? def.requiredOnCreate === true : def.requiredOnComplete === true;
+    const required = phase === 'create' ? def.requiredOnCreate === true : phase === 'complete' ? def.requiredOnComplete === true : false;
     if (required) {
       const satisfied =
         def.kind === 'checkbox'

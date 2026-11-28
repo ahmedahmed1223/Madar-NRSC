@@ -13,7 +13,7 @@ import { commentError } from '../shared/comments';
 import { episodePlanError } from '../shared/episodePlan';
 import { episodeReadiness, requestChangeError } from '../shared/production';
 import { handlesSupport, supportRecipient, supportTrack } from '../shared/trackSupport';
-import { departmentIdOf, departmentsAtStation, departmentsError, departmentsOf, departmentStationIds, findDepartmentId, isDepartmentId, removedDepartmentsInUse } from '../shared/departments';
+import { departmentIdOf, departmentsAtStation, departmentsError, departmentsOf, departmentStationIds, departmentWorkScope, findDepartmentId, isDepartmentId, removedDepartmentsInUse } from '../shared/departments';
 import { DEFAULT_ROLE_DEFINITIONS, findUserRole } from '../shared/rbac';
 import { canControlOnAir, isCueForUser, isPresenterAccount, PRESENTER_INSTRUCTION_MS } from '../shared/onair';
 import { bulletinError, findShow, formatError, isApprover, nextApprovalStep, canActOnStep, approvalStepName, plainText, storyError, storyStatusError } from '../shared/bulletins';
@@ -40,7 +40,8 @@ import { mediaFolderChangeError, mediaPlacementError } from './mediaFolders';
 import { canEditNewsContent, contentDenial, embargoDenial, isUnderEmbargo, reviewBookkeepingDenial, transitionDenial } from '../shared/newsWorkflow';
 import { handledChangeError, manualWireError } from '../shared/wires';
 import { PERSONAL_NOTE_BODY_LIMIT, PERSONAL_NOTE_TITLE_LIMIT } from '../shared/personalWorkspace';
-import { taskTransitionError } from '../shared/taskWorkflow';
+import { normalizeTaskStatus, taskTransitionError } from '../shared/taskWorkflow';
+import { customFieldsValueError, taskChecklistError, taskCustomFieldsOf } from '../shared/taskCustomization';
 import { assignedWorkOnly, cardAssignedTo, taskAssignedTo, taskAssigneeId } from '../shared/assignedWork';
 import { assignmentScope } from '../shared/assignmentScope';
 import { workReminderError, workReminderInstant } from '../shared/workReminders';
@@ -405,22 +406,65 @@ const bulletinStoriesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   return storyError(after) || storyStatusError(before, after, bulletin, actor);
 };
 
+const TASK_PROTECTED_FIELDS = [
+  'title',
+  'description',
+  'dueDate',
+  'relatedEntityType',
+  'relatedEntityId',
+  'relatedEntityTitle',
+  'priority',
+  'reminderOptions',
+  'categoryId',
+  'departmentId',
+  'stationId',
+] as const;
+
+const checklistStructureChanged = (before: any, after: any) => {
+  const prev = Array.isArray(before?.checklist) ? before.checklist.map((c: any) => ({ id: c?.id, text: c?.text })) : [];
+  const next = Array.isArray(after?.checklist) ? after.checklist.map((c: any) => ({ id: c?.id, text: c?.text })) : [];
+  return JSON.stringify(prev) !== JSON.stringify(next);
+};
+
 const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
+  const settings = list?.('settings')[0];
+  const rules = settings?.taskWorkflow;
+  const departments = departmentsOf(settings);
   const team = auth.departmentTaskMembers?.();
+  const ledDepartments = team ? departmentWorkScope(auth.user.id, departments).led : [];
   const inTeam = (task: any) => {
     const id = taskAssigneeId(task);
-    return !!id && team?.has(id) === true;
+    if (id) return team?.has(id) === true;
+    return !!rules?.allowSelfClaim && !!task?.departmentId && ledDepartments.some((d) => d.id === task.departmentId);
   };
   const canManage = team ? (!before || inTeam(before)) && (kind === 'delete' || inTeam(after)) : auth.can('tasks.create_assign');
   if (after && kind !== 'delete') {
     const reminder = workReminderError(after.reminderOptions, Number.isFinite(workReminderInstant(after.dueDate)));
     if (reminder) return reminder;
-    const rules = list?.('settings')[0]?.taskWorkflow;
+    const checklistErr = taskChecklistError(after.checklist);
+    if (checklistErr) return checklistErr;
     const transition = taskTransitionError(before, after, rules, canManage);
     if (transition) return transition;
+
+    const fieldDefs = taskCustomFieldsOf(settings);
+    const prevStatus = normalizeTaskStatus(before?.status);
+    const nextStatus = normalizeTaskStatus(after.status);
+    const enteringReviewOrComplete = prevStatus !== nextStatus && (nextStatus === 'IN_REVIEW' || nextStatus === 'COMPLETED');
+    if (kind === 'create') {
+      const cfCreate = customFieldsValueError(fieldDefs, after.customFieldValues, 'create', after.categoryId);
+      if (cfCreate) return cfCreate;
+    }
+    if (enteringReviewOrComplete) {
+      const cfComplete = customFieldsValueError(fieldDefs, after.customFieldValues, 'complete', after.categoryId);
+      if (cfComplete) return cfComplete;
+    } else if (kind === 'update' && changed(before, after, 'customFieldValues')) {
+      const cfUpdate = customFieldsValueError(fieldDefs, after.customFieldValues, 'update', after.categoryId);
+      if (cfUpdate) return cfUpdate;
+    }
+
     const assigneeId = taskAssigneeId(after);
     if (assigneeId && taskAssigneeId(before) !== assigneeId) {
-      const scope = assignmentScope(auth.user, list?.('settings')[0]);
+      const scope = assignmentScope(auth.user, settings);
       const error = scope.errorFor((list?.('users') || []).find(u => u.id === assigneeId));
       if (error) return error;
     }
@@ -454,10 +498,39 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
     }
   }
   if (canManage) return null;
-  // Assignees may progress their own tasks.
+
+  const isAssignedOnly = assignedWorkOnly(auth.can);
+
+  // Self-created task: when allowAssigneeCreateOwn is enabled, a tasks.view user (not assigned-only) may create a task assigned strictly to themselves.
+  if (kind === 'create' && rules?.allowAssigneeCreateOwn && auth.can('tasks.view') && !isAssignedOnly &&
+      !after?.deletedAt && taskAssigneeId(after) === auth.user.id) {
+    return null;
+  }
+
+  // Self-claim pool: when allowSelfClaim is enabled, a regular tasks.view user (not assigned-only) may claim an unassigned task matching their department/station.
+  if (kind === 'update' && rules?.allowSelfClaim && auth.can('tasks.view') && !isAssignedOnly &&
+      before && !taskAssigneeId(before) && taskAssigneeId(after) === auth.user.id && !isSoftDelete(before, after)) {
+    const actorDeptId = findDepartmentId(auth.user, departments) || departmentIdOf(auth.user);
+    if (before.departmentId && before.departmentId !== actorDeptId) {
+      return 'لا يمكنك استلام مهمة مخصصة لقسم آخر';
+    }
+    if (before.stationId && auth.user.stationId && before.stationId !== auth.user.stationId) {
+      return 'لا يمكنك استلام مهمة مخصصة لمحطة أخرى';
+    }
+    if (TASK_PROTECTED_FIELDS.some((key) => changed(before, after, key)) || checklistStructureChanged(before, after)) {
+      return 'تغيير تفاصيل التكليف لمسؤولي المهام';
+    }
+    return null;
+  }
+
+  // Assignees may progress their own tasks (status, blockedReason, checklist ticking, deliveryNote, deliverables, customFieldValues).
   if ((auth.can('tasks.view') || team) && kind === 'update' && taskAssignedTo(before, auth.user.id) && taskAssignedTo(after, auth.user.id) && !isSoftDelete(before, after)) {
-    const protectedFields = ['title', 'description', 'dueDate', 'relatedEntityType', 'relatedEntityId', 'relatedEntityTitle', 'priority', 'reminderOptions'];
-    return taskAssigneeId(before) !== taskAssigneeId(after) || protectedFields.some(key => changed(before, after, key)) ? 'تغيير التكليف لمسؤولي المهام' : null;
+    if (taskAssigneeId(before) !== taskAssigneeId(after) ||
+        TASK_PROTECTED_FIELDS.some((key) => changed(before, after, key)) ||
+        checklistStructureChanged(before, after)) {
+      return 'تغيير التكليف لمسؤولي المهام';
+    }
+    return null;
   }
   return 'صلاحياتك لا تسمح بإدارة المهام';
 };
@@ -1135,7 +1208,13 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     case 'tasks': {
       const team = auth.departmentTaskMembers?.();
       const assigneeId = taskAssigneeId(data);
-      return team ? (!!assigneeId && team.has(assigneeId)) || taskAssignedTo(data, auth.user.id) : auth.can('tasks.view') || auth.can('tasks.create_assign');
+      if (team) {
+        if (assigneeId) return team.has(assigneeId) || taskAssignedTo(data, auth.user.id);
+        const settings = lookup?.('settings', 'singleton');
+        const scope = departmentWorkScope(auth.user.id, departmentsOf(settings));
+        return !!data?.departmentId && scope.led.some((d) => d.id === data.departmentId);
+      }
+      return auth.can('tasks.view') || auth.can('tasks.create_assign');
     }
     case 'newsCorrections':
       const news = typeof data?.newsId === 'string' ? lookup?.('news', data.newsId) : null;
