@@ -13,6 +13,7 @@ import { Story, NewsItem, NewsPriority, Category, User } from '../types';
 import { Badge } from '../components/common/Badge';
 import { CoverageHub } from '../components/stories/CoverageHub';
 import { apiService } from '../services/api';
+import { stationGroupsOf, stationName, stationsArchiveOf, stationsOf, stationScope } from '../shared/stations';
 
 interface StoriesViewProps {
   stories: Story[];
@@ -54,6 +55,11 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
 }) => {
   const canCreateNews = RbacService.hasPermission(currentUser, 'news.create');
   const canManageStories = canCreateNews || RbacService.hasPermission(currentUser, 'news.edit_any');
+  const settings = apiService.getSettings();
+  const stations = stationsOf(settings);
+  const stationArchive = stationsArchiveOf(settings);
+  const allowedStations = stationScope(stations, currentUser, stationGroupsOf(settings));
+  const stationChoices = RbacService.hasPermission(currentUser, 'system.settings') ? stations : stations.filter(station => allowedStations.has(station.id));
   // Mirrors the server's stories policy: deleting a coverage needs news.delete.
   const canDeleteStories = !!onDeleteStory && RbacService.hasPermission(currentUser, 'news.delete');
   const handleDeleteStory = async (story: Story) => {
@@ -86,13 +92,15 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
   const [priority, setPriority] = useState<NewsPriority>('HIGH');
   const [status, setStatus] = useState<'ACTIVE' | 'RESOLVED' | 'ARCHIVED'>('ACTIVE');
   const [locationName, setLocationName] = useState('غرفة الأخبار المركزية');
+  const [stationId, setStationId] = useState('');
   const [keywordsInput, setKeywordsInput] = useState('');
   const draft = useFormDraft(`story:${currentUser?.id || 'anonymous'}:${editingStory?.id || 'new'}`, isModalOpen,
-    { title, description, categoryId, priority, status, locationName, keywordsInput }, value => {
+    { title, description, categoryId, priority, status, locationName, stationId, keywordsInput }, value => {
       setTitle(value.title); setDescription(value.description); setCategoryId(value.categoryId);
       setPriority(value.priority); setStatus(value.status); setLocationName(value.locationName);
+      setStationId(value.stationId ?? editingStory?.stationId ?? '');
       setKeywordsInput(value.keywordsInput);
-    });
+    }, ['stationId']);
 
   const handleOpenAddModal = () => {
     setEditingStory(null);
@@ -102,6 +110,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
     setPriority('HIGH');
     setStatus('ACTIVE');
     setLocationName('');
+    setStationId('');
     setKeywordsInput('');
     setIsModalOpen(true);
   };
@@ -114,6 +123,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
     setPriority(story.priority);
     setStatus(story.status);
     setLocationName(story.locationName || '');
+    setStationId(story.stationId || '');
     setKeywordsInput(story.keywords?.join('، ') || '');
     setIsModalOpen(true);
   };
@@ -138,6 +148,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
       priority,
       status,
       locationName: locationName.trim(),
+      stationId: stationId || undefined,
       keywords,
       startedAt: editingStory?.startedAt || new Date().toISOString(),
     };
@@ -152,7 +163,8 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
     if (story.status !== activeTab) return false;
     if (selectedCategory !== 'ALL' && story.categoryId !== selectedCategory) return false;
     if (searchQuery.trim()) {
-      if (!matchesQuery(searchQuery, story.title, story.description, story.locationName, story.categoryName)) return false;
+      if (!matchesQuery(searchQuery, story.title, story.description, story.locationName, story.categoryName,
+        story.stationId && stationName(stations, story.stationId, stationArchive))) return false;
     }
     return true;
   });
@@ -273,6 +285,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
                       {story.locationName}
                     </span>
                   )}
+                  {story.stationId && <span className="text-2xs font-semibold text-slate-700">{stationName(stations, story.stationId, stationArchive)}</span>}
                 </div>
 
                 <div className="flex items-center gap-1">
@@ -438,7 +451,15 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="block text-xs font-bold text-slate-700">
+              المحطة أو النقطة الميدانية
+              <select value={stationId} onChange={event => setStationId(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs">
+                <option value="">مشتركة بين المحطات</option>
+                {stationId && !stationChoices.some(station => station.id === stationId) && <option value={stationId}>{stationName(stations, stationId, stationArchive)}</option>}
+                {stationChoices.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
+              </select>
+            </label>
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label htmlFor="stories-view-field-5" className="block text-xs font-bold text-slate-700">الموقع / المدينة الرئيسية</label>
@@ -547,7 +568,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
           isOpen
           onClose={() => setDetailStory(null)}
           title={`ملف التغطية: ${detailStory.title}`}
-          subtitle="مواد التغطية وغرفة العمليات ونقاش الفريق"
+          subtitle={detailStory.stationId ? stationName(stations, detailStory.stationId, stationArchive) : 'مواد التغطية وغرفة العمليات ونقاش الفريق'}
           maxWidth="6xl"
         >
           <CoverageHub

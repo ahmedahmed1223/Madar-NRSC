@@ -66,7 +66,9 @@ describe('release version', () => {
     assertVersionAt('README.md latest release notes link label', latestReleaseLink?.[1] ?? 'missing', pkg.version);
     assertVersionAt('README.md latest release notes link target', latestReleaseLink?.[2] ?? 'missing', pkg.version);
     expect(pkg.scripts['release:version']).toBe('node scripts/set-release-version.mjs');
-    expect(RELEASES[0].items.length).toBeGreaterThan(0);
+    const latest = RELEASES[0];
+    const items = latest.sections ? latest.sections.flatMap(section => section.items) : latest.items;
+    expect(items.length).toBeGreaterThan(0);
     expect(new Set(RELEASES.map(release => release.version)).size).toBe(RELEASES.length);
   });
 

@@ -16,7 +16,7 @@ import { matchesQuery } from '../shared/search';
 import { buildHandover, handoverSections, handoverText } from '../shared/handover';
 import { cardKindName, stepTypesOf } from '../shared/productionCards';
 import { stationName, stationsOf } from '../shared/stations';
-import { managerScope, stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
+import { managerScope, stationBranchOptions, stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
 import { departmentIdOf, departmentName, DEPARTMENTS } from '../shared/departments';
 import { findUserRole } from '../shared/rbac';
 import { onDutyAt } from '../shared/roster';
@@ -165,6 +165,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const groups = stationGroupsOf(settings).filter((g) => g.stationIds.some((id) => scope.has(id)));
   const seesEverything = scope.size === stations.length;
   const visibleStations = stations.filter((s) => scope.has(s.id));
+  const branches = stationBranchOptions(visibleStations);
   // A branch manager starts on their own station; the main station and central management on all.
   const [station, setStation] = useState(() => (!seesEverything && currentUser.stationId && scope.has(currentUser.stationId) ? currentUser.stationId : 'ALL'));
   const [handoverStationId, setHandoverStationId] = useState(() => (currentUser.stationId && scope.has(currentUser.stationId) ? currentUser.stationId : 'ALL'));
@@ -199,7 +200,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const teamFiltered = department !== 'ALL' || role !== 'ALL';
   const matchesTeam = (u: User) => (department === 'ALL' || departmentIdOf(u) === department) && (role === 'ALL' || roleIdOf(u) === role);
   const teamUsers = visibleUsers.filter(matchesTeam);
-  const inStation = stationFilterMatcher(station, groups);
+  const inStation = stationFilterMatcher(station, groups, stations);
   const peopleUsers = teamUsers.filter((u) => inStation(u.stationId));
   const teamIds = new Set(teamUsers.map((u) => u.id));
   const peopleIds = new Set(peopleUsers.map((u) => u.id));
@@ -207,7 +208,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const teamItems = scopedItems.filter((i) => (i.userId ? teamIds.has(i.userId) : !teamFiltered));
   const filteredItems = teamItems.filter((i) => (i.userId ? peopleIds.has(i.userId) : inStation(i.stationId)));
 
-  const comparedStations = visibleStations.filter((s) => station === 'ALL' || !station.startsWith('group:') || inStation(s.id));
+  const branch = branches.find(option => option.value === station);
+  const groupedStations = station.startsWith('group:') || station.startsWith('subtree:');
+  const comparedStations = groupedStations ? visibleStations.filter((s) => inStation(s.id)) : visibleStations;
   const stationRows = useMemo(() => loadByStation(teamItems, teamUsers, comparedStations, period), [teamItems, teamUsers, comparedStations, period]);
   const now = Date.now();
   const roster = apiService.getRoster();
@@ -294,7 +297,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
   const filterSummary = [
     `الفترة: ${periodLabel}`,
-    `المحطة: ${station === 'ALL' ? 'كل المحطات' : station.startsWith('group:') ? groups.find((g) => `group:${g.id}` === station)?.name || '' : stationName(stations, station)}`,
+    `المحطة: ${station === 'ALL' ? (seesEverything ? 'كل المحطات' : 'محطاتي') : branch?.label || groups.find((g) => `group:${g.id}` === station)?.name || stationName(stations, station)}`,
     department !== 'ALL' ? `القسم: ${departmentName(department)}` : '',
     role !== 'ALL' ? `الدور: ${rolesInUse.find(([id]) => id === role)?.[1] || role}` : '',
   ]
@@ -350,6 +353,11 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const stationSelect = (value: string, onChange: (v: string) => void, allLabel: string, withGroups = false) => (
     <select aria-label="المحطة" value={value} onChange={(e) => onChange(e.target.value)} className={SELECT}>
       {(seesEverything || visibleStations.length > 1) && <option value="ALL">{allLabel}</option>}
+      {withGroups && branches.length > 0 && (
+        <optgroup label="المحطات وتوابعها">
+          {branches.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </optgroup>
+      )}
       {withGroups && groups.length > 0 && (
         <optgroup label="مجموعات المحطات">
           {groups.map((g) => (
@@ -445,7 +453,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           <PrintHeading title="متابعة الفرق والتكاليف" />
           <div role="group" aria-label="تصفية عبء العمل وتصديره" className={FILTER_BAR}>
             {periodFilter}
-            {stationSelect(station, setStation, 'كل المحطات', true)}
+            {stationSelect(station, setStation, seesEverything ? 'كل المحطات' : 'محطاتي', true)}
             <select aria-label="القسم" value={department} onChange={(e) => setDepartment(e.target.value)} className={SELECT}>
               <option value="ALL">كل الأقسام</option>
               {departmentsInUse.map((d) => (
@@ -561,7 +569,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             </div>
           </section>
 
-          {(station === 'ALL' || station.startsWith('group:')) && stationRows.length > 1 && (
+          {(station === 'ALL' || groupedStations) && stationRows.length > 1 && (
             <section className="space-y-2">
               <h2 className="text-sm font-bold text-slate-900">مقارنة المحطات</h2>
               <p className="text-2xs text-slate-500">

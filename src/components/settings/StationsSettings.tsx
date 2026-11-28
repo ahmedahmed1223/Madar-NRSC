@@ -8,7 +8,10 @@ import { newId } from '../../shared/ids';
 import { MAX_STEP_TYPES, stepTypesError, stepTypesOf, type StepType } from '../../shared/productionCards';
 import { countLabel } from '../../shared/arabicPlural';
 import { MAX_STATION_GROUPS, MAX_STATIONS, stationGroupsError, stationGroupsOf, stationScope, stationsError, stationsOf, type Station, type StationGroup } from '../../shared/stations';
+import { StationHierarchyFields, stationHierarchyRows, stationSiteLabel } from './StationNetworkEditor';
 
+const CHILDREN_REMOVAL = 'انقل الفروع والنقاط الميدانية التابعة إلى محطة أخرى ثم أعد محاولة الحذف.';
+const CHILD_ACTION = 'min-h-11 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50';
 const INPUT = 'w-full min-h-11 px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm text-slate-900';
 const COLLEAGUES = { one: 'زميل واحد', two: 'زميلان', few: 'زملاء', many: 'زميلاً', zero: 'لا زملاء' };
 const TYPE_ROW = 'grid grid-cols-[minmax(0,1fr)_6rem_2.75rem] sm:grid-cols-[minmax(0,1fr)_6rem_7.5rem_2.75rem] gap-2';
@@ -61,6 +64,10 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
 
   const patch = (id: string, changes: Partial<Station>) => setStations((list) => list.map((s) => (s.id === id ? { ...s, ...changes } : s)));
   const setMain = (id: string | null) => setStations((list) => list.map((s) => ({ ...s, isMain: s.id === id ? true : undefined })));
+  const addStation = (parentStationId?: string, kind?: Station['kind']) => {
+    setStations(list => [...list, { id: newId('st'), name: '', parentStationId, kind }]);
+  };
+  const hasDirectChildren = (stationId: string) => stations.some(station => station.parentStationId === stationId);
   const toggleLink = (station: Station, otherId: string) => {
     const links = station.linkedIds || [];
     patch(station.id, { linkedIds: links.includes(otherId) ? links.filter((x) => x !== otherId) : [...links, otherId] });
@@ -71,6 +78,10 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
   };
 
   const removeStation = async (station: Station) => {
+    if (hasDirectChildren(station.id)) {
+      setError(CHILDREN_REMOVAL);
+      return;
+    }
     // A station added in this form and never saved has nothing attached to it.
     if (!savedStations.some((s) => s.id === station.id)) return dropLocally(station.id);
     if (dirty) {
@@ -88,6 +99,10 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
 
   const confirmRemoval = async () => {
     if (!removal?.usage) return;
+    if (hasDirectChildren(removal.station.id)) {
+      setRemoval({ ...removal, error: CHILDREN_REMOVAL });
+      return;
+    }
     const needsReplacement = removal.usage.members.length > 0 || removal.usage.openSteps.length > 0 || removal.usage.openCardsOwned > 0 || !!removal.usage.localDepartments?.length;
     if (needsReplacement && !removal.replacementId) {
       setRemoval({ ...removal, error: 'اختر المحطة التي ينتقل إليها الزملاء والمهام المفتوحة.' });
@@ -151,27 +166,35 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
       <fieldset disabled={saving} className="space-y-3">
         <legend className="text-lg font-bold text-slate-900">المحطات</legend>
         <p className="text-sm text-slate-600 max-w-3xl">
-          أضف أو احذف المحطات بحسب هيكل مؤسستك. المحطة الرئيسية تتابع كل الفروع، وكل فرع يتابع نفسه والمحطة الرئيسية والمحطات المرتبطة به. تُحدَّد محطة كل زميل من «المستخدمون والصلاحيات».
+          أضف المحطات والفروع والنقاط الميدانية بحسب هيكل مؤسستك. تُحدَّد التبعية من «المحطة الأم»، وتتابع كل محطة المواقع التابعة لها. روابط التعاون تُضبط لكل محطة على حدة.
         </p>
         <label className="flex items-center gap-2 min-h-11 text-sm">
           <input type="radio" name="main-station" checked={!stations.some((s) => s.isMain)} onChange={() => setMain(null)} />
-          بلا محطة رئيسية: كل المحطات متساوية
+          بلا محطة رئيسية
         </label>
-        <ul className="space-y-3">
-          {stations.map((station, index) => {
-            const others = stations.filter((s) => s.id !== station.id);
-            const open = station.linkedIds === undefined;
-            const follows = [...stationScope(stations, station.id, groups)].filter((id) => id !== station.id).map((id) => stations.find((s) => s.id === id)?.name);
-            const restrictedOthers = others.filter((o) => !o.isMain && o.linkedIds !== undefined && !o.linkedIds.includes(station.id));
+        <ul aria-label="تسلسل المحطات والنقاط الميدانية" className="space-y-3">
+          {stationHierarchyRows(stations).map(({ station, depth }, index) => {
+            const others = stations.filter(peer => peer.id !== station.id);
+            const canOpenLinks = !station.parentStationId && station.kind !== 'field';
+            const open = canOpenLinks && station.linkedIds === undefined;
+            const scope = stationScope(stations, station.id, groups);
+            const follows = others.filter(peer => scope.has(peer.id)).map(peer => peer.name);
+            const restrictedOthers = others.filter(peer => !scope.has(peer.id));
+            const parent = stations.find(peer => peer.id === station.parentStationId);
+            const name = station.name || 'محطة بلا اسم';
             return (
-              <li key={station.id} className="border border-slate-200 rounded-xl bg-white p-4 space-y-3">
+              <li key={station.id} data-station-id={station.id} style={{ marginInlineStart: Math.min(depth, 3) * 12 }} className="border border-slate-200 rounded-xl bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 font-bold text-slate-700">{stationSiteLabel(station)}</span>
+                  {parent && <span>المحطة الأم: {parent.name || 'محطة بلا اسم'}</span>}
+                </div>
                 <div className="flex flex-wrap items-end gap-3">
                   <div className="flex-1 min-w-48">
                     <label htmlFor={`station-name-${station.id}`} className="block text-sm font-bold text-slate-700 mb-1">اسم المحطة {index + 1}</label>
                     <input id={`station-name-${station.id}`} value={station.name} maxLength={60} required onChange={(e) => patch(station.id, { name: e.target.value })} className={INPUT} />
                   </div>
                   <label className="flex items-center gap-2 min-h-11 text-sm font-bold text-slate-700">
-                    <input type="radio" name="main-station" checked={!!station.isMain} onChange={() => setMain(station.id)} />
+                    <input type="radio" name="main-station" checked={!!station.isMain} disabled={!!station.parentStationId || station.kind === 'field'} onChange={() => setMain(station.id)} />
                     المحطة الرئيسية
                   </label>
                   <span className="min-h-11 flex items-center text-sm text-slate-600 tabular-nums">{countLabel(members(station.id), COLLEAGUES)}</span>
@@ -179,16 +202,25 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
+                <StationHierarchyFields station={station} stations={stations} onChange={changes => patch(station.id, changes)} />
+                {station.kind !== 'field' && stations.length < MAX_STATIONS && <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => addStation(station.id)} aria-label={'إضافة فرع إلى ' + name} className={CHILD_ACTION}>
+                    <Plus className="size-4" aria-hidden="true" /> إضافة فرع
+                  </button>
+                  <button type="button" onClick={() => addStation(station.id, 'field')} aria-label={'إضافة نقطة ميدانية إلى ' + name} className={CHILD_ACTION}>
+                    <Plus className="size-4" aria-hidden="true" /> إضافة نقطة ميدانية
+                  </button>
+                </div>}
                 {station.isMain ? (
                   <p className="text-sm text-slate-600">المحطة الرئيسية تتابع كل المحطات وتكلّف أي زميل فيها.</p>
                 ) : others.length > 0 ? (
                   <div className="space-y-2">
-                    <label className="flex items-center gap-2 min-h-11 text-sm">
+                    {canOpenLinks && <label className="flex items-center gap-2 min-h-11 text-sm">
                       <input type="checkbox" checked={open} onChange={(e) => patch(station.id, { linkedIds: e.target.checked ? undefined : [] })} />
                       مفتوحة لكل المحطات غير المقيّدة
-                    </label>
+                    </label>}
                     {open && restrictedOthers.length > 0 && (
-                      <p className="text-xs text-amber-800">لا تشمل المحطات المقيّدة التي لم تربطها بها: {restrictedOthers.map((o) => o.name).join('، ')}.</p>
+                      <p className="text-xs text-amber-800">لا يشمل التعاون المفتوح هذه المحطات تلقائيًا: {restrictedOthers.map((o) => o.name).join('، ')}.</p>
                     )}
                     {!open && (
                       <div role="group" aria-label={`المحطات المرتبطة بمحطة ${station.name}`} className="flex flex-wrap gap-x-5 gap-y-1">
@@ -209,7 +241,7 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
           })}
         </ul>
         {stations.length < MAX_STATIONS && (
-          <button type="button" onClick={() => setStations((list) => [...list, { id: newId('st'), name: '' }])} className="min-h-11 inline-flex items-center gap-2 px-4 rounded-lg border border-dashed border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50">
+          <button type="button" onClick={() => addStation()} className="min-h-11 inline-flex items-center gap-2 px-4 rounded-lg border border-dashed border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50">
             <Plus className="w-4 h-4" />
             إضافة محطة
           </button>

@@ -232,6 +232,17 @@ function stationsAuditText(before: any, after: any): string | null {
   if (mainBefore !== mainAfter) parts.push(`المحطة الرئيسية: ${q(mainBefore || 'لا توجد')} ← ${q(mainAfter || 'لا توجد')}`);
   const links = a.filter((s) => { const x = b.find((y) => y.id === s.id); return x && !same(x.linkedIds, s.linkedIds); }).map((s) => s.name);
   if (links.length) parts.push(`تغيّر ارتباط: ${list(links)}`);
+  for (const station of a) {
+    const previous = b.find(item => item.id === station.id);
+    if (previous && previous.parentStationId !== station.parentStationId) {
+      const from = previous.parentStationId ? stationLabel(b, previous.parentStationId) : 'دون محطة أم';
+      const to = station.parentStationId ? stationLabel(a, station.parentStationId) : 'دون محطة أم';
+      parts.push(`تبعية ${q(station.name)}: ${q(from)} ← ${q(to)}`);
+    }
+    if (previous && previous.kind !== station.kind) {
+      parts.push(`نوع ${q(station.name)}: ${station.kind === 'field' ? 'نقطة ميدانية' : 'محطة'}`);
+    }
+  }
   if (!same(before?.stationGroups, after?.stationGroups)) {
     const groups = (after?.stationGroups || []).map((g: any) => `${g.name} (${list((g.stationIds || []).map((id: string) => stationLabel(a, id)))})`);
     parts.push(`مجموعات المحطات: ${groups.length ? list(groups) : 'لا توجد'}`);

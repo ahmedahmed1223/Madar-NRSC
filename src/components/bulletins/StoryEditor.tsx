@@ -2,7 +2,7 @@ import { countLabel } from '../../shared/arabicPlural';
 import { LongTextField } from '../common/TextSizeControls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { BulletinRemoteGuest } from '../../shared/bulletins';
-import type { EntityRow } from '../../shared/collections';
+import { ENTITY_ID_PATTERN, type EntityRow } from '../../shared/collections';
 import { BulletinGuestFields } from './BulletinGuestFields';
 import { StoryMediaReview } from './StoryMediaReview';
 import { StoryHistory } from './StoryHistory';
@@ -26,6 +26,7 @@ import {
   GraphicKind,
   isApprover,
   mmss,
+  nextApprovalStep,
   plainText,
   readSeconds,
   STORY_TYPES,
@@ -59,16 +60,30 @@ export const anchorCopyFromNews = (n: { summary?: string; content?: string }) =>
   return plainText(n.content || '').split('\n').find((l) => l.trim()) || '';
 };
 
+async function confirmStoryWrite(id: string): Promise<EntityRow> {
+  const outcome = await dataStore.awaitWrite('bulletinStories', id);
+  if (!outcome.ok) throw new Error(outcome.message || 'لم يؤكد الخادم حفظ القصة بعد؛ بقيت الحقول لإعادة المحاولة');
+  const row = dataStore.confirmedRow('bulletinStories', id);
+  if (!row?.d || row.d.deletedAt) throw new Error('تعذر تأكيد النسخة المحفوظة من القصة');
+  return row;
+}
+
+function hasStoryApproval(story: BulletinStory | undefined, stepId: string, userId: string): boolean {
+  return (story?.status === 'READY' || story?.status === 'APPROVED') &&
+    !!story.approvals?.some(approval => approval.stepId === stepId && approval.byId === userId);
+}
+
 export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onClose, onSaved }) => {
   const isOpen = !!story;
   const isNew = !story?.id;
   const [base, setBase] = useState<EntityRow | null>(null);
-  const savedStory: Partial<BulletinStory> | null = base && base.id === story?.id ? base.d : story;
+  const [pendingId, setPendingId] = useState<string>();
+  const savedStory: Partial<BulletinStory> | null = base && base.id === (story?.id || pendingId) ? base.d : story;
   const actor = { id: currentUser.id, canApprove: RbacService.hasPermission(currentUser, 'bulletins.approve'), canEdit: RbacService.hasPermission(currentUser, 'bulletins.edit'), role: currentUser.role };
   const approver = isApprover(bulletin, actor);
   /** May give the story's next sign-off now. */
-  const approverNow = isApprover(bulletin, actor, savedStory?.id ? savedStory : { approvals: [] });
-  const progress = savedStory?.id ? approvalProgress(bulletin, savedStory as BulletinStory) : null;
+  const approverNow = isApprover(bulletin, actor, { approvals: isNew ? [] : savedStory?.approvals });
+  const progress = savedStory ? approvalProgress(bulletin, { status: savedStory.status || 'DRAFT', approvals: savedStory.approvals }) : null;
   const mayEdit = actor.canEdit || approver;
   const lock = useEditLock('bulletinStories', story?.id, isOpen && !isNew && mayEdit);
   const lockedByOther = lock.status === 'locked';
@@ -90,7 +105,6 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [initialized, setInitialized] = useState('');
-  const pendingId = useRef<string | undefined>(undefined);
   const graphicsRequestId = useRef<string | undefined>(undefined);
   const [sourceSnapshot, setSourceSnapshot] = useState<string | undefined>();
   const [comparison, setComparison] = useState<{ script: string; stamp: string } | null>(null);
@@ -113,7 +127,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
     setReturnNote('');
     setNewsStamp(value.newsUpdatedAt);
     setSourceSnapshot(value.newsSourceSnapshot);
-    setComparison(null); setSourceUndo(null); pendingId.current = undefined; graphicsRequestId.current = undefined;
+    setComparison(null); setSourceUndo(null); setPendingId(isNew ? source?.id : undefined); graphicsRequestId.current = undefined;
     setBase(source); setLatest(null); setLegacyDraft(false); setError(null);
   };
 
@@ -132,8 +146,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
   const newsChanged = !!news && !!newsStamp && news.updatedAt > newsStamp;
   const status = savedStory?.status || 'DRAFT';
 
-  const payload = (): Partial<BulletinStory> & { bulletinId: string } => ({
-    id: story?.id || pendingId.current,
+  const payload = (id?: string): Partial<BulletinStory> & { bulletinId: string } => ({
+    id,
     bulletinId: bulletin.id,
     ...(story?.rank !== undefined && !story.id ? { rank: story.rank } : {}),
     ...(savedStory?.newsId ? { newsId: savedStory.newsId, newsUpdatedAt: newsStamp, newsSourceSnapshot: sourceSnapshot } : {}),
@@ -151,44 +165,94 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || bulletin.id}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { slug, type, script, anchorName, clipMediaId: clipMediaId || '', clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base },
+    { slug, type, script, anchorName, clipMediaId: clipMediaId || '', clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
       setSlug(value.slug); setType(value.type); setScript(value.script); setAnchorName(value.anchorName);
       setClipMediaId(value.clipMediaId || undefined); setClipSeconds(value.clipSeconds); setManualSeconds(value.manualSeconds);
       setGraphics(value.graphics); setDirectorNotes(value.directorNotes); setNewsStamp(value.newsStamp || undefined); setSourceSnapshot(value.sourceSnapshot || undefined);
       setRemoteGuest(value.remoteGuest);
-      if (story?.id && value.base?.id === story.id && value.base.c === 'bulletinStories' && Number.isSafeInteger(value.base.v) && value.base.v > 0) {
-        setBase(value.base); setLegacyDraft(false);
-      } else if (story?.id) setLegacyDraft(true);
-    }, ['base']);
+      const recoveredBase = value.base;
+      if (recoveredBase?.c === 'bulletinStories' && Number.isSafeInteger(recoveredBase.v) && recoveredBase.v > 0 &&
+          (story?.id ? recoveredBase.id === story.id : recoveredBase.d?.bulletinId === bulletin.id && recoveredBase.d?.writerId === currentUser.id)) {
+        if (isNew) setPendingId(recoveredBase.id);
+        setBase(recoveredBase); setLegacyDraft(false);
+      } else if (story?.id) {
+        setLegacyDraft(true);
+      } else {
+        setPendingId(typeof value.pendingId === 'string' && ENTITY_ID_PATTERN.test(value.pendingId) ? value.pendingId : undefined);
+        setBase(null);
+      }
+    }, ['base', 'pendingId']);
+  // A save can change the recovery snapshot while the server acknowledges each step.
+  const clearSavedDraft = useRef(recovery.clearDraft);
+  clearSavedDraft.current = recovery.clearDraft;
   const save = async (statusChange?: BulletinStory['status'], extra: Partial<BulletinStory> = {}) => {
     if (saving || !canEdit) return;
     setSaving(true); setError(null);
+    const approveNew = isNew && statusChange === 'APPROVED';
+    let saveBase = base;
+    let id = story?.id || pendingId;
     try {
       if (story?.id && !base) throw new Error('انتظر تأكيد القصة ثم افتحها مجدداً قبل الحفظ');
       if (legacyDraft && !await confirmDialog({ title: 'مراجعة مسودة مستعادة', message: 'لم تُحفظ النسخة المرجعية لهذه المسودة القديمة. راجع النص المحفوظ في سجل النسخ قبل تطبيق المسودة.', confirmLabel: 'تطبيق المسودة' })) return;
-      const saved = apiService.saveBulletinStory({ ...payload(), ...(statusChange ? { status: statusChange } : {}), ...extra }, base ?? undefined);
-      pendingId.current = saved.id;
-      const outcome = await dataStore.awaitWrite('bulletinStories', saved.id);
-      if (!outcome.ok) throw new Error(outcome.message || 'لم يؤكد الخادم حفظ القصة بعد؛ بقيت الحقول لإعادة المحاولة');
-      const accepted = apiService.getBulletinStories(bulletin.id).find(s => s.id === saved.id);
+      let confirmed: EntityRow | null = null;
+      if (isNew && id) {
+        const outcome = await dataStore.awaitWrite('bulletinStories', id);
+        if (outcome.pending) throw new Error(outcome.message || 'انتظر تأكيد الحفظ السابق لهذه القصة');
+        confirmed = dataStore.confirmedRow('bulletinStories', id);
+        if (confirmed && (confirmed.d?.bulletinId !== bulletin.id || confirmed.d?.writerId !== currentUser.id)) {
+          throw new Error('تعذر استعادة المسودة لهذه النشرة');
+        }
+        if (confirmed && !saveBase) { saveBase = confirmed; setBase(confirmed); }
+      }
+      if (approveNew && !saveBase) {
+        // Creation only saves the draft. A separate update records the authorized sign-off.
+        const draft = apiService.saveBulletinStory({ ...payload(id), status: 'DRAFT' });
+        id = draft.id;
+        setPendingId(id);
+        saveBase = await confirmStoryWrite(draft.id);
+        setBase(saveBase);
+      }
+
+      const fields = payload(id);
+      const step = statusChange === 'APPROVED' ? nextApprovalStep(bulletin, approveNew ? null : saveBase?.d) : null;
+      if (statusChange === 'APPROVED' && !step) throw new Error('لا توجد خطوة اعتماد متاحة لهذه القصة');
+      let accepted: BulletinStory;
+      if (approveNew && step && confirmed && hasStoryApproval(confirmed.d, step.id, currentUser.id)) {
+        // The previous request may have completed after the user saw a timeout. Avoid signing the next step.
+        const guest: BulletinRemoteGuest | undefined = confirmed.d.remoteGuest;
+        const sameGuest = guest?.guestId === fields.remoteGuest?.guestId && guest?.confirmed === fields.remoteGuest?.confirmed;
+        const changedFields = Object.entries(fields).some(([key, value]) => key !== 'remoteGuest' && JSON.stringify(confirmed.d[key]) !== JSON.stringify(value));
+        if (!sameGuest || changedFields) {
+          throw new Error('سُجل اعتماد النسخة السابقة؛ حمّل النسخة المحفوظة قبل متابعة تعديل القصة');
+        }
+        accepted = confirmed.d;
+      } else {
+        const saved = apiService.saveBulletinStory({ ...fields, ...(statusChange ? { status: statusChange } : {}), ...extra }, saveBase ?? undefined);
+        id = saved.id;
+        if (isNew) setPendingId(id);
+        accepted = (await confirmStoryWrite(saved.id)).d;
+      }
+      if (step && !hasStoryApproval(accepted, step.id, currentUser.id)) throw new Error('لم يؤكد الخادم تسجيل اعتمادك لهذه الخطوة');
       const text =
         statusChange === 'APPROVED'
-          ? accepted?.status === 'APPROVED' ? 'اعتُمدت القصة للهواء' : 'سُجل اعتمادك؛ القصة بانتظار الخطوة التالية'
+          ? accepted.status === 'APPROVED' ? 'اعتُمدت القصة للهواء' : 'سُجل اعتمادك؛ القصة بانتظار الخطوة التالية'
           : statusChange === 'READY'
           ? 'أُرسلت القصة لمحرر النشرة للاعتماد'
           : statusChange === 'DRAFT' && status !== 'DRAFT'
           ? 'أُعيدت القصة للتعديل'
-          : status === 'APPROVED' && saved.status !== 'APPROVED'
+          : status === 'APPROVED' && accepted.status !== 'APPROVED'
           ? 'حُفظت التعديلات وأُعيدت القصة للاعتماد'
           : 'حُفظت القصة';
       onSaved?.(text);
-      recovery.clearDraft();
+      clearSavedDraft.current();
       onClose();
     } catch (err: any) {
-      setError(err?.message || 'تعذر حفظ القصة');
-      const current = story?.id ? dataStore.confirmedRow('bulletinStories', story.id) : null;
-      if (current && base && current.v !== base.v) setLatest(current);
+      const message = err?.message || 'تعذر حفظ القصة';
+      const current = id ? dataStore.confirmedRow('bulletinStories', id) : null;
+      const draftWasSaved = approveNew && saveBase?.d.status === 'DRAFT' && (!current || current.d.status === 'DRAFT');
+      setError(draftWasSaved ? `حُفظت القصة كمسودة. ${message}` : message);
+      if (current && saveBase && current.v !== saveBase.v) setLatest(current);
     } finally { setSaving(false); }
   };
 

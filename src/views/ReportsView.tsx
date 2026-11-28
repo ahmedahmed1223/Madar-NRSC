@@ -5,7 +5,7 @@ import { previewWorkspacePage } from '../services/documents/printPreview';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { stationName, stationsOf } from '../shared/stations';
-import { managerScope, stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
+import { managerScope, stationBranchOptions, stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
 import { productionSummary } from '../shared/workload';
 import { stepTypesOf } from '../shared/productionCards';
 import { addDaysIso, fromLocalInputValue, localDateString } from '../shared/dates';
@@ -73,10 +73,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const allStations = stationsOf(settings);
   const scope = managerScope(currentUser, allStations, RbacService.hasPermission(currentUser, 'workload.view_all'));
   const stations = allStations.filter((s) => scope.has(s.id));
+  const branches = stationBranchOptions(stations);
   const groups = stationGroupsOf(settings).filter((g) => g.stationIds.some((id) => scope.has(id)));
   const seesAll = stations.length === allStations.length;
-  const inStation = stationFilterMatcher(selectedStation, groups);
-  const stationLabel = selectedStation === 'ALL' ? (seesAll ? 'كل المحطات' : 'محطاتي') : selectedStation.startsWith('group:') ? groups.find((g) => `group:${g.id}` === selectedStation)?.name || '' : stationName(allStations, selectedStation);
+  const inStation = stationFilterMatcher(selectedStation, groups, allStations);
+  const stationLabel = selectedStation === 'ALL'
+    ? (seesAll ? 'كل المحطات' : 'محطاتي')
+    : branches.find(option => option.value === selectedStation)?.label
+      || groups.find(g => `group:${g.id}` === selectedStation)?.name
+      || stationName(allStations, selectedStation);
 
   const today = localDateString();
   // Start of the selected reporting window in the configured time basis.
@@ -292,6 +297,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               className={REPORT_FILTER}
             >
               <option value="ALL">{seesAll ? 'كل المحطات' : 'كل محطاتي'}</option>
+              {branches.length > 0 && (
+                <optgroup label="المحطات وتوابعها">
+                  {branches.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </optgroup>
+              )}
               {groups.length > 0 && (
                 <optgroup label="مجموعات المحطات">
                   {groups.map((g) => <option key={g.id} value={`group:${g.id}`}>{g.name}</option>)}

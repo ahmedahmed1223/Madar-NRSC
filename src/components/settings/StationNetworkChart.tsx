@@ -3,7 +3,7 @@ import { GitBranch, List, Map as MapIcon, Pencil } from 'lucide-react';
 import type { StationNetwork } from '../../shared/stationNetwork';
 import type { Station } from '../../shared/stations';
 import { FlowchartCanvas } from '../flowchart/FlowchartCanvas';
-import { StationNetworkEditor } from './StationNetworkEditor';
+import { StationNetworkEditor, stationHierarchyRows, stationSiteLabel } from './StationNetworkEditor';
 
 interface Props {
   network: StationNetwork;
@@ -18,11 +18,20 @@ export function StationNetworkChart({ network, stations, onEditStations, canEdit
   const [selectedId, setSelectedId] = useState(network.nodes[0]?.id);
   const selected = network.nodes.find(node => node.id === selectedId) ?? network.nodes[0];
   const editing = canEdit && editingId ? stations.find(station => station.id === editingId) : undefined;
-  const ordered = [...network.nodes].sort((a, b) => Number(b.isMain) - Number(a.isMain));
+  const stationById = new Map(stations.map(station => [station.id, station]));
+  const hierarchy = stationHierarchyRows([...stations].sort((a, b) => Number(!!b.isMain) - Number(!!a.isMain)));
+  const positions = new Map(hierarchy.map(({ station, depth, row }, index) => [station.id, { column: depth, row, index }]));
+  const ordered = [...network.nodes].sort((a, b) => (positions.get(a.id)?.index ?? 0) - (positions.get(b.id)?.index ?? 0));
+  const selectedStation = selected && stationById.get(selected.id);
+  const selectedParent = selectedStation?.parentStationId ? stationById.get(selectedStation.parentStationId) : undefined;
+  const hasHierarchy = network.edges.some(edge => edge.kind === 'parent');
   const scopeNames = selected ? stations.filter(station => selected.scopeIds.includes(station.id)).map(station => station.name) : [];
   const nodeSummary = (id: string) => {
     const node = network.nodes.find(item => item.id === id);
-    if (!node) return '';
+    const station = stationById.get(id);
+    if (!node || !station) return '';
+    const parent = station.parentStationId ? stationById.get(station.parentStationId) : undefined;
+    if (parent) return stationSiteLabel(station) + ' · تتبع ' + parent.name;
     return node.isMain ? 'المحطة الرئيسية؛ تتابع كل المحطات' : node.open ? 'محطة مفتوحة للمحطات غير المقيدة' : 'محطة بنطاق تعاون محدد';
   };
 
@@ -31,7 +40,7 @@ export function StationNetworkChart({ network, stations, onEditStations, canEdit
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-3 py-2 sm:px-4">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900"><GitBranch size={17} aria-hidden="true" />المحطات وروابط التعاون</h3>
-          <p className="mt-0.5 text-xs text-slate-600">الخطوط المتقطعة روابط مصرّح بها؛ نطاق المتابعة يظهر في تفاصيل المحطة.</p>
+          <p className="mt-0.5 text-xs text-slate-600">الخطوط المتصلة تبيّن التبعية للمحطة الأم، والمتقطعة روابط تعاون مصرّح بها.</p>
         </div>
         <div role="group" aria-label="طريقة عرض المحطات" className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1">
           <button type="button" aria-pressed={mode === 'map'} onClick={() => setMode('map')} className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-bold ${mode === 'map' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><MapIcon size={15} aria-hidden="true" />عرض الخريطة</button>
@@ -48,12 +57,17 @@ export function StationNetworkChart({ network, stations, onEditStations, canEdit
           tone: node.isMain ? 'current' : 'neutral',
           testId: `station-node-${node.id}`,
           shape: node.isMain ? 'main-station' : 'station',
+          column: positions.get(node.id)?.column,
+          row: positions.get(node.id)?.row,
         }))}
-        edges={network.edges.map(edge => ({ ...edge, kind: 'return', testId: `station-link-${edge.source}-${edge.target}` }))}
+        edges={network.edges.map(edge => (edge.kind === 'parent' ? {
+          id: edge.id, source: edge.target, target: edge.source, kind: 'forward', testId: 'station-parent-' + edge.source + '-' + edge.target,
+        } : { ...edge, kind: 'return', testId: `station-link-${edge.source}-${edge.target}` }))}
         selectedId={selected?.id}
         onSelect={setSelectedId}
         label="خريطة تعاون المحطات"
         directed={false}
+        autoLayout={!hasHierarchy}
         height={460}
       /> : <ul aria-label="قائمة المحطات وروابطها" className="grid gap-3 bg-slate-50 p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-3">
         {ordered.map(node => <li key={node.id}>
@@ -69,12 +83,14 @@ export function StationNetworkChart({ network, stations, onEditStations, canEdit
         <div className="min-w-0 space-y-2 break-words text-sm">
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="text-base font-bold text-slate-900">{selected.name}</h4>
+            {selectedStation && !selected.isMain && <span className="rounded-md bg-slate-100 px-2 py-0.5 text-2xs font-bold text-slate-700">{stationSiteLabel(selectedStation)}</span>}
             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-2xs font-bold text-slate-700">{selected.isMain ? 'المحطة الرئيسية' : selected.open ? 'تعاون مفتوح' : 'تعاون محدد'}</span>
             <span className="text-xs text-slate-600">{selected.memberCount} زملاء نشطين</span>
           </div>
+          {selectedParent && <p className="text-xs leading-5 text-slate-600"><strong>المحطة الأم:</strong> {selectedParent.name}</p>}
           <p className="leading-6 text-slate-700"><strong>تتابع وتكلّف:</strong> {scopeNames.join('، ') || 'نفسها فقط'}.</p>
-          {selected.isMain && <p className="text-xs text-slate-600">المحطة الرئيسية تتابع جميع الفروع؛ لا تمثل الخطوط تبعية إدارية.</p>}
-          {selected.open && !selected.isMain && <p className="text-xs text-slate-600">غياب قائمة الروابط يعني الانفتاح على المحطات غير المقيدة، لا غياب التعاون.</p>}
+          {selected.isMain && <p className="text-xs text-slate-600">المحطة الرئيسية تتابع جميع المحطات والفروع والنقاط الميدانية.</p>}
+          {selected.open && !selected.isMain && <p className="text-xs text-slate-600">التعاون المفتوح يسري بين المحطات المستقلة غير المقيّدة.</p>}
           <p className="text-xs leading-5 text-slate-600"><strong>المجموعات:</strong> {selected.groupNames.join('، ') || 'ليست ضمن مجموعة محطات'}.</p>
           <p className="text-xs leading-5 text-slate-600"><strong>المديرون العامون:</strong> {selected.managerNames.join('، ') || 'لا مدير عام محدد لهذه المحطة'}.</p>
         </div>

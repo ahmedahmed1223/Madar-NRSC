@@ -168,6 +168,7 @@ export interface Story {
   status: 'ACTIVE' | 'RESOLVED' | 'ARCHIVED';
   keywords: string[];
   locationName?: string;
+  stationId?: string;
   startedAt: string;
   endedAt?: string;
   createdBy: string;

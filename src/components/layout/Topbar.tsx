@@ -320,9 +320,9 @@ export const Topbar: React.FC<TopbarProps> = ({
 
         {canOpen('messages') && <button
           type="button"
-          onClick={() => {
+          onClick={event => {
             setIsNotifOpen(false);
-            intercomCommand.emit('toggle');
+            intercomCommand.emit({ action: 'toggle', opener: event.currentTarget });
           }}
           aria-label={chat.unread > 0 ? `المحادثة الداخلية (${chat.unread} رسالة جديدة)` : 'المحادثة الداخلية'}
           aria-expanded={chat.open}

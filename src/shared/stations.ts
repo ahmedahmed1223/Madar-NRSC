@@ -5,8 +5,8 @@
  *
  * Users belong to one station; work on production cards is attributed to the station of the
  * person who did it. A station's "scope" is the set of stations its supervisors follow and may
- * assign work to: the main station follows everyone, a branch follows itself, the main station
- * and the stations it is linked with.
+ * assign work to: the main station follows everyone. A station follows itself, its descendants,
+ * the main station and its direct cooperation links.
  */
 
 export interface Station {
@@ -14,9 +14,13 @@ export interface Station {
   name: string;
   /** The main station: follows every branch. At most one. */
   isMain?: boolean;
+  /** Direct parent in the station hierarchy, independent of cooperation links. */
+  parentStationId?: string;
+  /** Field points are leaves. Older records without a kind are stations. */
+  kind?: 'field';
   /**
-   * Stations this one works with. Absent means "all stations" (one open newsroom);
-   * a list restricts it to those (links count in both directions).
+   * Stations this one works with (links count in both directions).
+   * Absent retains open cooperation between unattached stations.
    */
   linkedIds?: string[];
 }
@@ -92,18 +96,31 @@ export function archiveRemovedStations(before: Station[], after: Station[], arch
 
 export const mainStation = (stations: Station[]) => stations.find((s) => s.isMain);
 
+/** All descendants of one station, excluding the station itself. */
+export function stationChildrenIds(stations: readonly Station[], stationId: string): Set<string> {
+  const visited = new Set([stationId]);
+  for (const parentId of visited) {
+    for (const station of stations) {
+      if (station.parentStationId === parentId) visited.add(station.id);
+    }
+  }
+  visited.delete(stationId);
+  return visited;
+}
+
 /** Who a scope is computed for: a station id, or a person (their station and, for a general manager, what they are given). */
 export type ScopeSubject = string | null | undefined | { stationId?: string | null; managedStationIds?: string[]; managedGroupIds?: string[] };
 
-/** Scope of one known station: itself, the main station and the stations linked with it (the main station follows all). */
+/** Descendants are in scope without inheriting the other stations connected to them. */
 function ownScope(stations: Station[], own: Station): Set<string> {
   if (own.isMain) return new Set(stations.map((s) => s.id));
-  const scope = new Set<string>([own.id]);
+  const scope = stationChildrenIds(stations, own.id);
+  scope.add(own.id);
   for (const other of stations) {
     if (other.id === own.id) continue;
-    // An explicit link on either side connects the two; two stations without lists are both open.
-    const linked = own.linkedIds?.includes(other.id) || other.linkedIds?.includes(own.id) || (own.linkedIds === undefined && other.linkedIds === undefined);
-    if (other.isMain || linked) scope.add(other.id);
+    const explicit = own.linkedIds?.includes(other.id) || other.linkedIds?.includes(own.id);
+    const open = !own.parentStationId && !other.parentStationId && own.linkedIds === undefined && other.linkedIds === undefined;
+    if (other.isMain || explicit || open) scope.add(other.id);
   }
   return scope;
 }
@@ -177,13 +194,28 @@ export function stationsError(value: unknown): string | null {
     const name = station.name.trim().toLocaleLowerCase();
     if (ids.has(station.id) || names.has(name)) return 'اسم المحطة أو معرّفها مكرر';
     if (station.isMain !== undefined && typeof station.isMain !== 'boolean') return 'تحديد المحطة الرئيسية غير صالح';
+    if (station.kind !== undefined && station.kind !== 'field') return 'نوع المحطة غير صالح';
     ids.add(station.id);
     names.add(name);
   }
   if (value.filter((s) => s.isMain).length > 1) return 'محطة رئيسية واحدة فقط؛ البقية فروع';
+  const byId = new Map<string, Station>(value.map(station => [station.id, station]));
   for (const station of value) {
-    if (station.linkedIds === undefined) continue;
-    if (!Array.isArray(station.linkedIds) || station.linkedIds.some((id: unknown) => typeof id !== 'string' || !ids.has(id) || id === station.id)) return `ارتباطات محطة «${station.name}» تشير إلى محطة غير موجودة`;
+    const parentId = station.parentStationId;
+    if (station.linkedIds !== undefined && (!Array.isArray(station.linkedIds) || station.linkedIds.some((id: unknown) => typeof id !== 'string' || !ids.has(id) || id === station.id))) return `ارتباطات محطة «${station.name}» تشير إلى محطة غير موجودة`;
+    if (parentId !== undefined && (typeof parentId !== 'string' || !ids.has(parentId) || parentId === station.id)) return `المحطة الأم لـ«${station.name}» غير صالحة`;
+    if (station.isMain && parentId !== undefined) return 'المحطة الرئيسية لا تتبع محطة أخرى';
+    if (station.kind === 'field' && parentId === undefined) return `اختر المحطة الأم للنقطة الميدانية «${station.name}»`;
+    if (parentId && byId.get(parentId)?.kind === 'field') return 'لا يمكن أن تتبع محطة أو نقطةٌ نقطةً ميدانية';
+  }
+  for (const station of byId.values()) {
+    const visited = new Set([station.id]);
+    let parentId = station.parentStationId;
+    while (parentId) {
+      if (visited.has(parentId)) return 'تبعيات المحطات لا تسمح بالارتباط الدائري';
+      visited.add(parentId);
+      parentId = byId.get(parentId)?.parentStationId;
+    }
   }
   return null;
 }
