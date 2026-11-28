@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileText,
   History,
+  Layers,
   Link2,
   Loader2,
   Lock,
@@ -63,11 +64,13 @@ export interface TaskDetailDrawerProps {
   canManage: boolean;
   canEditExecution: boolean;
   canClaim: boolean;
+  canPromoteToCard?: boolean;
   pending: boolean;
   onSaveTask: (patch: Partial<EditorialTask>) => boolean | void | Promise<boolean | void>;
   onEdit?: (task: EditorialTask) => void;
   onDelete?: (task: EditorialTask) => void;
   onClaim?: (task: EditorialTask) => void | Promise<void>;
+  onPromoteToCard?: (task: EditorialTask) => void;
   onOpenLink?: (path: string) => void;
   relatedPath?: string | null;
 }
@@ -108,11 +111,13 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   canManage,
   canEditExecution,
   canClaim,
+  canPromoteToCard,
   pending,
   onSaveTask,
   onEdit,
   onDelete,
   onClaim,
+  onPromoteToCard,
   onOpenLink,
   relatedPath,
 }) => {
@@ -507,8 +512,15 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             </div>
           )}
 
-          {/* One-Click Status Action Bar */}
-          {(canClaim || allowedNext.length > 0) && (
+          {/* Always-visible action/upload error banner (Wave 3 Minor #1) */}
+          {actionError && (
+            <p role="alert" className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+              {actionError}
+            </p>
+          )}
+
+          {/* One-Click Status Action Bar & Promote to Assignment */}
+          {(canClaim || allowedNext.length > 0 || (canPromoteToCard && !!onPromoteToCard && !isTaskClosed(currentStatus) && task.relatedEntityType !== 'CARD')) && (
             <section aria-label="إجراءات حالة المهمة" className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 {canClaim && onClaim && (
@@ -537,6 +549,17 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     </button>
                   );
                 })}
+                {canPromoteToCard && onPromoteToCard && !isTaskClosed(currentStatus) && task.relatedEntityType !== 'CARD' && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onPromoteToCard(task)}
+                    className="inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-xl border border-violet-300 bg-violet-50 hover:bg-violet-100 text-violet-800 text-xs font-bold transition-colors disabled:opacity-50"
+                  >
+                    <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                    تحويل إلى تكليف متعدد الخطوات
+                  </button>
+                )}
               </div>
 
               {blockFormOpen && (
@@ -584,12 +607,6 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     ))}
                   </ul>
                 </div>
-              )}
-
-              {actionError && (
-                <p role="alert" className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-                  {actionError}
-                </p>
               )}
             </section>
           )}

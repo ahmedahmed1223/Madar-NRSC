@@ -14,6 +14,7 @@ import { Plus, Clock, User as UserIcon, Search, Trash2, Edit2, Link2, Lock, Chev
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
+import { buildPromotionDraftFromTask, queueTaskPromotion } from '../services/taskPromotion';
 import { TASK_BOARD_COLUMNS, TASK_PERIOD_OPTIONS, TASK_STATUS_OPTIONS, RELATED_ENTITY_LABELS, canChangeTaskStatus, canOpenWorkTarget, isMyTask, relatedTaskPath, taskListPageWithStatuses, taskPeriodMatcher, taskStatusChoices, type TaskPeriod, type TaskView } from '../services/taskBoard';
 import { EditorialTask, TaskStatus, NewsPriority, User } from '../types';
 import { assignedWorkOnly } from '../shared/assignedWork';
@@ -1534,6 +1535,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
         canManage={selectedTask ? canManage(selectedTask) : false}
         canEditExecution={selectedTask ? canMove(selectedTask) : false}
         canClaim={selectedTask ? canClaimTask(selectedTask) : false}
+        canPromoteToCard={
+          !!onOpenLink &&
+          dataStore.moduleAvailability(currentUser.id, 'assignments') !== false &&
+          RbacService.canUseModule(currentUser, 'assignments') &&
+          RbacService.canOpenScreen(currentUser, 'cards') &&
+          apiService.cardActor(undefined, false).canManage &&
+          RbacService.acceptsNewAssignments(currentUser)
+        }
         pending={selectedTask ? pending(selectedTask) : false}
         onSaveTask={onSaveTask}
         onEdit={(task) => {
@@ -1545,6 +1554,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
           setSelectedTaskId(null);
         }}
         onClaim={handleClaimTask}
+        onPromoteToCard={(task) => {
+          queueTaskPromotion(currentUser.id, buildPromotionDraftFromTask(task));
+          setSelectedTaskId(null);
+          onOpenLink?.('/cards');
+        }}
         onOpenLink={onOpenLink}
         relatedPath={selectedTask ? relatedTaskPath(selectedTask, bulletinOfStory) : null}
       />

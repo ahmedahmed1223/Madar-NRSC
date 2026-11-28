@@ -24,7 +24,13 @@ interface CardFormPageProps {
   onClose: () => void;
   /** Card being edited; absent for a new card. */
   card?: ProductionCard | null;
-  draft?: Pick<ProductionCard, 'title' | 'brief' | 'mediaIds' | 'messageOrigin'> & { id?: string };
+  draft?: Pick<ProductionCard, 'title' | 'brief' | 'mediaIds' | 'messageOrigin'> & {
+    id?: string;
+    dueAt?: string;
+    priority?: 'NORMAL' | 'URGENT';
+    kind?: CardKind;
+    links?: CardLink[];
+  };
   users: User[];
   currentUser: User;
   onSaved: (card: ProductionCard, message: string) => void;
@@ -69,16 +75,17 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
     }
     const nextTitle = card?.title || draft?.title || '';
     const defaultKind = (['NEWS', 'OPERATIONS', 'PROGRAM'] as const).find(k => apiService.cardActor({ kind: k }, false).canManage) || 'NEWS';
-    const nextKind = card?.kind || defaultKind;
+    const draftKind = draft?.kind && apiService.cardActor({ kind: draft.kind }, false).canManage ? draft.kind : undefined;
+    const nextKind = card?.kind || draftKind || defaultKind;
     const nextTarget = card?.target;
     const nextBrief = card?.brief || draft?.brief || '';
-    const nextUrgent = card?.priority === 'URGENT';
+    const nextUrgent = card ? card.priority === 'URGENT' : draft?.priority === 'URGENT';
     const nextOwnerId = card?.ownerId || currentUser.id;
-    const nextDueAt = localInput(card?.dueAt);
+    const nextDueAt = localInput(card?.dueAt || draft?.dueAt);
     const nextReminderOptions = card?.reminderOptions;
     const nextAirAt = localInput(card?.airAt);
     const nextSteps = card?.steps || CARD_STEP_PRESETS[1].types.filter((t) => stepTypes.some((x) => x.id === t)).map(newStep);
-    const nextLinks = card?.links || [];
+    const nextLinks = card?.links || draft?.links || [];
     setTitle(nextTitle);
     setKind(nextKind);
     setTarget(nextTarget);
