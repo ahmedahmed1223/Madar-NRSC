@@ -771,11 +771,11 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                         onChange={() => void handleToggleChecklist(item.id)}
                         className="size-4 accent-emerald-600 shrink-0"
                       />
-                      <span className={`flex-1 ${item.done ? 'line-through text-slate-400' : ''}`}>
+                      <span className={`flex-1 ${item.done ? 'line-through text-slate-600' : ''}`}>
                         {item.text}
                       </span>
                       {item.done && item.doneAt && (
-                        <span className="text-2xs text-slate-400 tabular-nums shrink-0">
+                        <span className="text-2xs text-slate-600 tabular-nums shrink-0">
                           {formatDateTime(item.doneAt)}
                         </span>
                       )}
@@ -932,7 +932,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 <label htmlFor="drawer-delivery-note" className="text-xs font-bold text-slate-700">
                   ملخص ما تم إنجازه / ملاحظات التسليم
                 </label>
-                <span className="text-2xs text-slate-400 tabular-nums">{deliveryNote.length}/2000</span>
+                <span className="text-2xs text-slate-600 tabular-nums">{deliveryNote.length}/2000</span>
               </div>
               <textarea
                 id="drawer-delivery-note"
@@ -983,7 +983,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                         <span className="text-slate-500"> — {userNameById.get(rec.byId) || rec.byId}</span>
                         {rec.reason && <p className="text-2xs text-rose-700 mt-0.5">السبب: {rec.reason}</p>}
                       </div>
-                      <span className="text-2xs text-slate-400 tabular-nums shrink-0">{formatDateTime(rec.at)}</span>
+                      <span className="text-2xs text-slate-600 tabular-nums shrink-0">{formatDateTime(rec.at)}</span>
                     </li>
                   ))}
                 </ol>

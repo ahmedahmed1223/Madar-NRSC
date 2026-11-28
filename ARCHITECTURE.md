@@ -189,6 +189,23 @@ tests/                    اختبارات Vitest (منطق مشترك، API، �
 - **المراسلات** (`src/shared/chat.ts`): كل الرسائل في مجموعة `messages` (للإضافة فقط). القناة تحدد النوع: `general`، معرّف قسم، `st:<محطة>`، `dm:<أ>:<ب>` (المعرّفان مرتبان)، `grp:<مجموعة>`. الخادم يختم على الرسالة الخاصة حقل `to` (طرفا المحادثة أو أعضاء المجموعة لحظة الإرسال)، ومرشح القراءة `canReadMessage` يعتمد عليه في التحميل الأولي وسحب التغييرات والسجل الأقدم وتنزيل المرفقات. المجموعات في `conversations` (يراها أعضاؤها)، ومؤشرات القراءة في `chatReads` (صف خاص لكل مستخدم).
 - **مراقبة النظام** (`src/server/adminOverview.ts`, `src/server/jobs.ts`): تقرير للقراءة يجمع الجلسات والتخزين والحسابات والمحتوى وآخر تشغيل لكل مهمة دورية، مع إنهاء جلسات مستخدم.
 
+## 5.4 منظومة المهام والتكليفات المستقلة (الإصدار 5.1+)
+
+تعمل منظومة المهام والتكليفات (`Tasks` و`Production Cards`) كنظام تشغيل عمل مستقل بالكامل حتى عند تعطيل وحدات البث والأخبار (`news`، `programmes`، `bulletins`، `media`):
+
+- **أدوار العمل المستقل (`WORK_ONLY_ROLE_PRESETS` في `src/shared/rbac.ts`):**
+  - `WORK_EXECUTOR` (**منفّذ مهام وتكليفات — مقيّد بعمله**): يحمل قيد `work.assigned_only` مع صلاحيات `tasks.view`، `cards.view`، `cards.work`، `requests.create`، `handover.view` وشاشات العمل فقط؛ يعرض له `DashboardView` لوحة «العمل أولاً» (Work-First Dashboard) بمؤشرات تشغيلية وإجراءات مباشرة دون أي شاشات بث محجوبة.
+  - `WORK_COORDINATOR` (**منسق مهام وتكليفات تشغيلي**): يضيف `tasks.create_assign`، `cards.manage`، `requests.manage`، `workload.view_department`، `handover.publish` لإدارة توزيع العمل ومناوبات القسم.
+- **مسار العمليات المستقل (`operations` track):** إضافة مسار `operations` (`kind: 'OPERATIONS'`) إلى `src/shared/workflowTracks.ts` وقوالب التكليفات، مع أنواع خطوات تشغيلية ودعم `SUPPORT_OPERATIONS` وتوجيه تلقائي للطلبات والبطاقات التشغيلية.
+- **مخرجات العمل المستقلة (`work_uploads` في `src/server/workUploads.ts`):** مسارا `POST /api/v1/work/upload` و`GET /api/v1/work/uploads/:id` يتيحان رفع وتنزيل مخرجات المهام والتكليفات للمكلفين ضمن نطاقهم **حتى عندما تكون وحدة مكتبة الوسائط (`media`) معطّلة**، مع عزل الصلاحيات على الخادم.
+- **جسر السياق الآمن (`contextSnapshot` في `src/shared/workContext.ts`):** عند ربط مهمة بسجل إخباري أو برامجي، يُحفظ ملخص للقراءة فقط (`kind`، `title`، `subtitle`، `excerpt`) يعرضه `TaskDetailDrawer` للمنفّذ دون رابط ميت أو خطأ صلاحية عند تعطيل الوحدة الأصلية.
+- **محرك تخصيص المهام وبوابات الإكمال (`src/shared/taskCustomization.ts`, `src/components/settings/TaskWorkflowSettings.tsx`):**
+  - تصنيفات مخصصة بألوان وأوزان تؤثر في حساب الأعباء (`src/shared/workload.ts`)، قوالب مهام بقوائم تحقق ومهل افتراضية، وحقول مخصصة (نص/رقم/رابط/قائمة/خانة) قابلة للإلزام عند الإنشاء أو الإكمال.
+  - بوابات سير عمل مفروضة على الواجهة والخادم: `requireReview`، `requireBlockedReason`، `reopenManagersOnly`، `requireChecklistComplete`، `requireDeliverableOrNote`، ومجمع الاستلام الذاتي `allowSelfClaim`، وإنشاء المهام الشخصية `allowAssigneeCreateOwn`.
+- **مساحة عمل المهمة والتكامل (`TaskDetailDrawer`, `TasksView`, `CommentThread`):**
+  - درج تفاصيل المهمة (`src/components/tasks/TaskDetailDrawer.tsx`) يجمع انتقالات الحالة بنقرة، قائمة التحقق التفاعلية، مخرجات العمل وملاحظة التسليم، سجل الحالات، تعليقات الفريق مع إشارات `@mentions` (متاحة أيضاً داخل `CardDetail`)، والترقية بنقرة واحدة من مهمة فردية إلى تكليف متعدد الخطوات.
+  - طرق عرض متعددة في `TasksView`: «لوحة» (`KANBAN`)، «قائمة» (`LIST`)، «الجدول الزمني» (`TIMELINE` عبر `src/shared/taskTimeline.ts`)، و«عملي الموحّد» (`UNIFIED` عبر `src/shared/unifiedWork.ts`) الذي يجمع المهام وخطوات التكليفات والطلبات، مع فلاتر محفوظة وإجراءات جماعية ومؤشر حمل المناوبين.
+
 ## 6. محرك الرانداون
 
 في `src/shared/rundown.ts`: تبدأ أول فقرة عند `00:00:00`، ونهاية كل فقرة = بدايتها + مدتها، وبداية الفقرة التالية = نهاية السابقة. تُعاد الحسابات عند كل حفظ، ويُصدَّر الرانداون بصيغة MOS 2.8.5 عبر `/api/v1/episodes/:id/export/mos`.

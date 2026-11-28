@@ -786,15 +786,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <div className="text-2xs font-bold text-slate-600 tabular-nums">قائمة التحقق ({done}/{task.checklist.length})</div>
         <ul className="space-y-1">
           {task.checklist.slice(0, 4).map((item) => (
-            <li key={item.id} className="flex items-center gap-1.5 text-2xs text-slate-700">
-              <input
-                type="checkbox"
-                checked={item.done}
-                disabled={!interactive}
-                onChange={() => void handleToggleChecklistItem(task, item.id)}
-                className="size-3.5 accent-emerald-600"
-              />
-              <span className={item.done ? 'line-through text-slate-400' : ''}>{item.text}</span>
+            <li key={item.id} className="text-2xs text-slate-700">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={item.done}
+                  disabled={!interactive}
+                  onChange={() => void handleToggleChecklistItem(task, item.id)}
+                  className="size-3.5 accent-emerald-600"
+                />
+                <span className={item.done ? 'line-through text-slate-400' : ''}>{item.text}</span>
+              </label>
             </li>
           ))}
           {task.checklist.length > 4 && (
