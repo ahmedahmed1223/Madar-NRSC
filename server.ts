@@ -1,3 +1,4 @@
+import { runTaskScheduling } from './src/server/taskScheduling';
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import path from 'path';
@@ -172,6 +173,7 @@ async function main() {
   registerJob(workReminderJob, 0.5);
   const remindWork = () => {
     try {
+      runTaskScheduling(db, config.dataDir);
       sendDueWorkReminders(db);
       recordJob(workReminderJob);
     } catch (error) {

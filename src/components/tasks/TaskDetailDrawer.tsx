@@ -1,3 +1,7 @@
+import { taskAssigneeId, taskAssigneeName } from '../../shared/assignedWork';
+import { apiService } from '../../services/api';
+import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
+import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -151,8 +155,6 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
   useEffect(() => {
     if (!task) return;
-    setDeliveryNote(task.deliveryNote || '');
-    setCfValues(task.customFieldValues || {});
     setBlockFormOpen(false);
     setBlockReason(task.blockedReason || '');
     setLinkFormOpen(false);
@@ -160,6 +162,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     setLinkUrl('');
     setActionError('');
   }, [task?.id, task?.deliveryNote, task?.blockedReason, JSON.stringify(task?.customFieldValues || {})]);
+
+  useEffect(() => { setDeliveryNote(task?.deliveryNote || ''); }, [task?.id, task?.deliveryNote]);
+  useEffect(() => { setCfValues(task?.customFieldValues || {}); }, [task?.id, JSON.stringify(task?.customFieldValues || {})]);
 
   const userNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -179,9 +184,8 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const overdueLabel = taskOverdueLabel(taskOverdueMs(task, now));
   const { activeSeconds, elapsedSeconds } = taskTiming(task, now);
   const assigneeName =
-    task.assigneeName ||
-    task.assignedToName ||
-    userNameById.get(task.assigneeId || task.assignedToId || '') ||
+    taskAssigneeName(task) ||
+    userNameById.get(taskAssigneeId(task) || '') ||
     'غير مسندة';
   const creatorName =
     task.creatorName ||
@@ -275,13 +279,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     await runSave({ customFieldValues: cfValues }, 'تم حفظ الحقول المخصصة');
   };
 
-  const handleUploadDeliverable = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !canEditExecution) return;
+  const uploadDeliverable = async (file: File) => {
+    if (!canEditExecution || uploading || busy) throw new Error('رفع الملف غير متاح الآن');
     if (deliverables.length >= 20) {
-      setActionError('الحد الأقصى 20 مرفق تسليم للمهمة.');
-      return;
+      throw new Error('الحد الأقصى 20 مرفق تسليم للمهمة.');
     }
     setUploading(true);
     setActionError('');
@@ -301,12 +302,19 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
         throw new Error(body?.error || body?.message || `فشل رفع الملف (${res.status})`);
       }
       const nextDeliverables: TaskDeliverable[] = [...deliverables, body.deliverable];
-      await runSave({ deliverables: nextDeliverables }, `تم إرفاق «${file.name}»`);
+      if (!await runSave({ deliverables: nextDeliverables }, `تم إرفاق «${file.name}»`)) throw new Error('لم يؤكد الخادم إرفاق الملف');
     } catch (err: any) {
       setActionError(err?.message || 'تعذر رفع ملف التسليم');
+      throw err;
     } finally {
       setUploading(false);
     }
+  };
+
+  const handleUploadDeliverable = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) { try { await uploadDeliverable(file); } catch (error) { setActionError(error instanceof Error ? error.message : 'تعذر رفع ملف التسليم'); } }
   };
 
   const handleAddLink = async (e: React.FormEvent) => {
@@ -786,6 +794,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             </section>
           )}
 
+          {!!task.dependsOnTaskIds?.length && <section aria-label="متطلبات بدء المهمة" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <h3 className="text-xs font-bold text-slate-800">المهام السابقة المطلوبة</h3>
+            <p className="text-xs text-slate-600">يجب إكمال هذه المهام قبل بدء التنفيذ أو المراجعة أو الإكمال.</p>
+            <ul className="space-y-1 text-xs text-slate-700">{task.dependsOnTaskIds.map(id => { const predecessor = apiService.getTasks().find(item => item.id === id); return <li key={id}>{predecessor ? <>{predecessor.title} · {normalizeTaskStatus(predecessor.status) === 'COMPLETED' ? 'مكتملة' : 'بانتظار الإكمال'}</> : 'مهمة سابقة غير متاحة ضمن صلاحياتك'}</li>; })}</ul>
+          </section>}
+
           {/* Deliverables & Handoff Box */}
           <section className="space-y-3 rounded-2xl border border-slate-200 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -823,6 +837,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 </div>
               )}
             </div>
+
+            {canEditExecution && <ExternalLinkPanel key={`drop:${task.id}`} kind="work" targetCollection="tasks" targetId={task.id} />}
+
+            {canEditExecution && <VoiceNoteRecorder key={task.id} disabled={disabled || uploading || deliverables.length >= 20} onRecorded={uploadDeliverable} />}
 
             {linkFormOpen && canEditExecution && (
               <form onSubmit={handleAddLink} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">

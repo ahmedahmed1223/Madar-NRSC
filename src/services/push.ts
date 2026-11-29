@@ -11,8 +11,12 @@ export function pushSupport(): { ok: boolean; reason?: string } {
 
 let registration: Promise<ServiceWorkerRegistration> | null = null;
 export function registerServiceWorker(): Promise<ServiceWorkerRegistration> | null {
-  if (!pushSupport().ok) return null;
-  registration ??= navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  if (typeof window === 'undefined' || !window.isSecureContext || !('serviceWorker' in navigator)) return null;
+  registration ??= navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(error => {
+    // A temporary offline/server failure must not poison every later enable attempt.
+    registration = null;
+    throw error;
+  });
   return registration;
 }
 
@@ -25,8 +29,10 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 }
 
 export async function currentPushSubscription(): Promise<PushSubscription | null> {
+  if (!pushSupport().ok) return null;
   const reg = await registerServiceWorker();
-  return reg ? reg.pushManager.getSubscription() : null;
+  const active = reg && (reg.active ? reg : await navigator.serviceWorker.ready);
+  return active ? active.pushManager.getSubscription() : null;
 }
 
 /** Asks permission, subscribes this browser and registers it on the server. */
@@ -35,7 +41,8 @@ export async function enablePush(publicKey: string): Promise<void> {
   if (!support.ok) throw new Error(support.reason);
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') throw new Error('رُفض إذن التنبيهات؛ فعّله من إعدادات الموقع في المتصفح ثم أعد المحاولة');
-  const reg = await registerServiceWorker()!;
+  const registered = await registerServiceWorker()!;
+  const reg = registered.active ? registered : await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
   const key = urlBase64ToUint8Array(publicKey);
   if (sub) {
@@ -53,6 +60,6 @@ export async function enablePush(publicKey: string): Promise<void> {
 export async function disablePush(): Promise<void> {
   const sub = await currentPushSubscription();
   if (!sub) return;
-  await apiService.removePushSubscription(sub.endpoint).catch(() => undefined);
+  await apiService.removePushSubscription(sub.endpoint);
   await sub.unsubscribe();
 }

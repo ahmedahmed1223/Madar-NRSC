@@ -7,6 +7,7 @@ import { RbacService } from '../services/rbacService';
 import { downloadCsv } from '../services/csvExport';
 import { previewWorkspacePage } from '../services/documents/printPreview';
 import { FilterTabs } from '../components/common/FilterTabs';
+import { ApprovalsPanel } from '../components/workload/ApprovalsPanel';
 import { DepartmentWorkPanel } from '../components/workload/DepartmentWorkPanel';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
 import { useLiveData } from '../hooks/useLiveData';
@@ -97,13 +98,14 @@ export function WorkloadView(props: WorkloadViewProps) {
   useLiveData(['settings', 'roles']);
   const leadsDepartment = RbacService.leadsDepartment(currentUser);
   const canViewReport = RbacService.canOpenScreen(currentUser, 'workload', false);
-  const [view, setView] = useState<'DEPARTMENT' | 'REPORT'>('DEPARTMENT');
+  const [view, setView] = useState<'DEPARTMENT' | 'REPORT' | 'APPROVALS'>('DEPARTMENT');
   return <div className="space-y-4">
+    <button type="button" className={TOOL} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
     {leadsDepartment && canViewReport && <div className="flex flex-wrap gap-2" role="group" aria-label="نطاق المتابعة">
       <button type="button" className={TOOL} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
       <button type="button" className={TOOL} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
     </div>}
-    {leadsDepartment && (view === 'DEPARTMENT' || !canViewReport) ? <DepartmentWorkPanel key={currentUser.id} currentUser={currentUser} onOpen={onOpen} />
+    {view === 'APPROVALS' ? <ApprovalsPanel key={currentUser.id} currentUser={currentUser} /> : leadsDepartment && (view === 'DEPARTMENT' || !canViewReport) ? <DepartmentWorkPanel key={currentUser.id} currentUser={currentUser} onOpen={onOpen} />
       : canViewReport ? <WorkloadReport {...props} /> : null}
   </div>;
 }

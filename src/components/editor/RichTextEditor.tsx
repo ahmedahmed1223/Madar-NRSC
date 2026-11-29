@@ -10,6 +10,8 @@ interface RichTextEditorProps {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  label?: string;
+  sourceLabel?: string;
   minHeight?: string;
   /** Shows the text without allowing changes (e.g. while a colleague holds the story). */
   readOnly?: boolean;
@@ -56,6 +58,8 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   value,
   onChange,
   placeholder = 'اكتب نص المادة الصحفية هنا بصياغة مهنية ودقيقة...',
+  label = 'نص الخبر',
+  sourceLabel = 'شيفرة HTML لمحتوى الخبر',
   minHeight = '320px',
   readOnly = false,
   readTimeLead,
@@ -324,7 +328,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           ) : (
             onProofSuggestion && <ProofreadButton value={value} html onSuggest={onProofSuggestion} />
           )}
-          <TextSizeControls label="نص الخبر" text={text} fullscreen={fs} />
+          <TextSizeControls label={label} text={text} fullscreen={fs} />
           <button
             type="button"
             onClick={() => setIsSource(!isSource)}
@@ -341,7 +345,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       </div>
 
       {/* Editor Body: scrolls inside itself so long stories keep the toolbar in view */}
-      <div className={`p-4 overflow-y-auto ${fs.full ? 'flex-1' : 'max-h-[75vh] resize-y'}`} {...(readOnly && !isSource ? { tabIndex: 0, role: 'region', 'aria-label': 'نص الخبر', 'data-fullscreen-focus': true } : {})}>
+      <div className={`p-4 overflow-y-auto ${fs.full ? 'flex-1' : 'max-h-[75vh] resize-y'}`} {...(readOnly && !isSource ? { tabIndex: 0, role: 'region', 'aria-label': label, 'data-fullscreen-focus': true } : {})}>
         {isSource ? (
           <textarea
             value={value}
@@ -349,7 +353,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
             readOnly={readOnly}
             onChange={(e) => onChange(e.target.value)}
             style={{ minHeight }}
-            aria-label="شيفرة HTML لمحتوى الخبر"
+            aria-label={sourceLabel}
             className="w-full bg-transparent border-0 focus:ring-0 focus:outline-hidden resize-y text-slate-800 text-sm leading-relaxed font-mono"
             dir="ltr"
           />
@@ -359,7 +363,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
             data-fullscreen-focus={readOnly ? undefined : true}
             role="textbox"
             aria-multiline="true"
-            aria-label="محتوى الخبر"
+            aria-label={label}
             aria-readonly={readOnly}
             contentEditable={!readOnly}
             tabIndex={readOnly ? -1 : 0}

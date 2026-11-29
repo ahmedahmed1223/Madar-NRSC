@@ -1,3 +1,6 @@
+import { newsArchiveRouter } from './newsArchiveRouter';
+import { announcementsRouter } from './announcements';
+import { dataReadRouter } from './dataRead';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { resolveColorPalette } from '../shared/appearancePalette';
 import { APP_VERSION } from '../shared/releaseVersion';
@@ -19,7 +22,7 @@ import { withBackupSource, databaseOperationLock, DatabaseOperationBusy, rehears
 import { DatabaseConfirmations, ConfirmationFailures } from './databaseConfirmation';
 import { reconcileBackupIncidents } from './backupIncidents';
 import { createRateLimiter } from './rateLimit';
-import { changeBus, createRevCoalescer, isValidCollectionPageCursor, MAX_OPS_PER_REQUEST, SyncService } from './sync';
+import { changeBus, createRevCoalescer, MAX_OPS_PER_REQUEST, SyncService } from './sync';
 import { canRead } from './policy';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { canPinAnnouncement, canonicalMessageChannel } from '../shared/chat';
@@ -78,14 +81,12 @@ import { fetchFeed, getFeedStatus, parseFeed, pollWires } from './wires';
 import { mailEnabled, notificationEmail, sendEmail, sendPush, vapidKeys } from './delivery';
 import { allowedPushEndpoint } from './networkDestinations';
 import { newId } from '../shared/ids';
-import { HISTORY_COLLECTIONS, PAGED_BOOTSTRAP_COLLECTIONS, SINGLETON_ID, isCollectionName } from '../shared/collections';
+import { HISTORY_COLLECTIONS, SINGLETON_ID, isCollectionName } from '../shared/collections';
 import { adminOverview } from './adminOverview';
 import { createFullBackup, lastVerifiedExternalBackup } from './backupDelivery';
 import { listAllBackupFiles, primaryBackupReadiness, primaryBackupTarget, readPrimaryBackup } from './primaryBackupStorage';
 import { removeStation, StationRemovalError, stationUsage } from './stationRemoval';
-import { applyDepartmentSettings } from '../shared/departments';
-import { rememberStationSettings, stationsOf } from '../shared/stations';
-import { searchArchive } from './archiveSearch';
+import { stationsOf } from '../shared/stations';
 import { listNewsReportRecords, summarizeNewsReport } from './newsReport';
 import { readDepartmentWork } from './departmentWork';
 import { canOpenScreen } from '../shared/screens';
@@ -153,9 +154,6 @@ function securityHeaders(config: AppConfig) {
 export function createApp(db: NewsroomDatabase, config: AppConfig) {
   const app = express();
   initializeTrashRetention(db);
-  // Shared helpers (department names, station archive and groups) follow the stored settings.
-  applyDepartmentSettings(db.getRow('settings', 'singleton')?.d);
-  rememberStationSettings(db.getRow('settings', 'singleton')?.d);
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
     config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined);
   const updates = createAppUpdates(config.updates, db);
@@ -783,32 +781,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     })) });
   });
 
-  app.get('/api/v1/data', requireAuth, (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, dbId: db.dbId, ...sync.bootstrap(req.auth!) });
-  });
-
-  app.get('/api/v1/data/episode-summaries', requireAuth, (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: sync.episodeSummaries(req.auth!) });
-  });
-
-  app.get('/api/v1/data/collections/:collection', requireAuth, (req, res) => {
-    const name = req.params.collection;
-    if (!isCollectionName(name) || !PAGED_BOOTSTRAP_COLLECTIONS.has(name)) throw new HttpError(404, 'المجموعة غير متاحة');
-    const rawCursor = req.query.cursor;
-    const cursor = rawCursor === undefined ? null : typeof rawCursor === 'string' ? rawCursor : '';
-    const requestedLimit = req.query.limit === undefined ? undefined : Number(req.query.limit);
-    const limit = requestedLimit ?? 100;
-    const query = typeof req.query.query === 'string' ? req.query.query.trim() : '';
-    if (cursor !== null && !isValidCollectionPageCursor(cursor)) throw new HttpError(400, 'مؤشر الصفحة غير صالح');
-    if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new HttpError(400, 'حجم الصفحة غير صالح');
-    if (query.length > 120) throw new HttpError(400, 'عبارة البحث طويلة جداً');
-    const page = sync.collectionPage(req.auth!, name, cursor, limit, query);
-    if (!page) throw new HttpError(403, 'لا تملك صلاحية قراءة هذه المجموعة');
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, ...page });
-  });
+  app.use('/api/v1/announcements', announcementsRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message)));
 
   app.get('/api/v1/saved-news-filters', requireAuth, requireModule('news'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -937,8 +911,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     const write = (message: string) => {
       if (!res.destroyed && !res.writableEnded && !res.write(message)) res.destroy();
     };
-    const revCoalescer = createRevCoalescer((rev) => write(`event: rev\ndata: ${rev}\n\n`));
-    const onRev = (rev: number) => revCoalescer.push(rev);
+    const revCoalescer = createRevCoalescer((rev, collections) => {
+      write(`event: rev\ndata: ${rev}\n\n`);
+      if (collections) write(`event: collections\ndata: ${JSON.stringify({ rev, collections })}\n\n`);
+    });
+    const onRev = (rev: number, collections?: CollectionName[]) => revCoalescer.push(rev, collections);
     const heartbeat = setInterval(() => write(': ping\n\n'), 25_000);
     const cleanup = () => {
       if (!streams.delete(res)) return;
@@ -1118,51 +1095,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ data: summarizeNewsReport(db, auth, filters) });
   });
 
-  const archiveCutoff = () =>
-    new Date(Date.now() - (config.newsActiveDays > 0 ? config.newsActiveDays : 36500) * 24 * 60 * 60 * 1000).toISOString();
-
-  app.get('/api/v1/archive/news', requirePermission('news.view'), requireModule('news'), (req, res) => {
-    denyAssignedOnlyScope(req.auth!);
-    const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '';
-    const page = Math.max(1, Math.min(1000, Math.trunc(Number(req.query.page) || 1)));
-    const pageSize = 25;
-    const { station, from, to } = req.query;
-    const validDay = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().startsWith(`${value}T`);
-    if ((station !== undefined && (typeof station !== 'string' || station.length > 128)) ||
-        (from !== undefined && !validDay(from)) || (to !== undefined && !validDay(to)) ||
-        (typeof from === 'string' && typeof to === 'string' && from > to)) {
-      throw new HttpError(400, 'فلاتر الأرشيف غير صالحة');
-    }
-    const excluded = stationsOf(db.getRow('settings', SINGLETON_ID)?.d).filter(s => !moduleAllowed(req.auth!, 'news', s.id)).map(s => s.id);
-    const result = searchArchive(db, archiveCutoff(), q, pageSize, (page - 1) * pageSize, {
-      ...(excluded.length ? { excludedStations: excluded } : {}),
-      ...(typeof station === 'string' && station !== 'ALL' && station ? { station } : {}),
-      ...(typeof from === 'string' ? { from } : {}),
-      ...(typeof to === 'string' ? { to } : {}),
-    });
-    res.json({ success: true, data: { ...result, page, pageSize, activeDays: config.newsActiveDays } });
-  });
-
-  app.get('/api/v1/archive/news/:id', requirePermission('news.view'), requireModule('news'), (req, res) => {
-    denyAssignedOnlyScope(req.auth!);
-    const row = db.getRow('news', String(req.params.id));
-    if (!row || row.d?.deletedAt || !moduleAllowed(req.auth!, 'news', row.d.stationId)) throw new HttpError(404, 'الخبر غير موجود في الأرشيف');
-    res.json({ success: true, data: row.d });
-  });
-
-  /** Brings an archived story back into the synced newsroom (e.g. to update or republish it). */
-  app.post('/api/v1/archive/news/:id/reactivate', requirePermission('news.edit_any'), requireModule('news'), (req, res) => {
-    denyAssignedOnlyScope(req.auth!);
-    const id = String(req.params.id);
-    const row = db.getRow('news', id);
-    if (!row || row.d?.deletedAt || !moduleAllowed(req.auth!, 'news', row.d.stationId)) throw new HttpError(404, 'الخبر غير موجود في الأرشيف');
-    const now = new Date().toISOString();
-    db.writeRow('news', id, { ...row.d, updatedAt: now }, row.p, req.auth!.user.id);
-    audit(req.auth!.user, 'NEWS_REACTIVATE', 'NEWS', id, 'INFO', `إعادة خبر من الأرشيف إلى غرفة الأخبار: ${row.d.title}`, req.ip);
+  app.use('/api/v1/archive/news', newsArchiveRouter(db, config.newsActiveDays, (user, id, title, ip) => {
+    audit(user, 'NEWS_REACTIVATE', 'NEWS', id, 'INFO', `إعادة خبر من الأرشيف إلى غرفة الأخبار: ${title}`, ip);
     changeBus.emit('rev', db.currentRev());
-    res.json({ success: true });
-  });
+  }, (status, message) => new HttpError(status, message)));
 
   // --- Agency wire feeds -----------------------------------------------------
 
@@ -1693,8 +1629,6 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     try { result = removeStation(db, req.params.id, replacementId, req.auth!.user); }
     catch (error) { if (error instanceof StationRemovalError) throw new HttpError(error.status, error.message); throw error; }
     const settings = db.getRow('settings', 'singleton')?.d;
-    applyDepartmentSettings(settings);
-    rememberStationSettings(settings);
     audit(req.auth!.user, 'STATION_REMOVE', 'STATION', result.station.id, 'WARNING',
       `حذف محطة «${result.station.name}»${result.replacement ? `: نُقل ${result.movedUsers} من الزملاء و${result.movedSteps} مهمة مفتوحة إلى «${result.replacement.name}»` : ''}؛ يبقى اسمها في سجل الأعمال المنجزة`, req.ip);
     res.json({ success: true, data: { movedUsers: result.movedUsers, movedSteps: result.movedSteps } });

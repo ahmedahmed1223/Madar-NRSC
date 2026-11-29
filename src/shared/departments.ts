@@ -247,7 +247,20 @@ export function findDepartmentId(user: DepartmentMember | null | undefined, list
 }
 
 /** Department of a user record, with the original newsroom fallback for display and routing. */
-export function departmentIdOf(user: DepartmentMember | null | undefined): DepartmentId {
-  if (user?.departmentId && isDepartmentId(user.departmentId)) return user.departmentId;
-  return legacyDepartmentId(user, known) ?? 'newsroom';
+export function departmentIdOf(user: DepartmentMember | null | undefined, list: readonly Department[] = known): DepartmentId {
+  if (user?.departmentId && list.some(d => d.id === user.departmentId)) return user.departmentId;
+  return legacyDepartmentId(user, list) ?? 'newsroom';
+}
+
+/** Settings-bound department lookup for server/database owners; does not mutate shared module state. */
+export function departmentSettingsContext(settings: { departments?: Department[] } | null | undefined) {
+  const departments = departmentsOf(settings);
+  return {
+    departments,
+    departmentIdOf: (user: DepartmentMember | null | undefined) => departmentIdOf(user, departments),
+    departmentName: (id?: string | null) => {
+      const d = departments.find(x => x.id === id);
+      return d ? (d.archived ? `${d.name} (مؤرشف)` : d.name) : 'غير محدد';
+    },
+  };
 }

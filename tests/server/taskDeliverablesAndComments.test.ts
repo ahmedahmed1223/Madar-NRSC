@@ -63,6 +63,18 @@ beforeAll(async () => {
 afterAll(() => server.close());
 
 describe('Wave 3 — Assignee execution, deliverables protection, and task/card comments', () => {
+  it('accepts browser-recorded audio through protected work storage with media disabled', async () => {
+    const executor = await loginAgent(server.app, 'exec-a@akhbar.tv');
+    const other = await loginAgent(server.app, 'exec-b@akhbar.tv');
+    const upload = await executor.post('/api/v1/work/upload').set(H)
+      .set('Content-Type', 'audio/webm;codecs=opus').set('X-File-Name', 'voice-note.webm')
+      .send(Buffer.from('browser-recorded-audio')).expect(201);
+    expect(upload.body.deliverable.mimeType).toBe('audio/webm');
+    const url = upload.body.deliverable.url;
+    await executor.get(url).expect(200);
+    await other.get(url).expect(404);
+  });
+
   it('allows non-manager assignee to tick checklist, edit deliveryNote/customFieldValues, upload deliverables with media disabled, and blocks tampering with foreign deliverables or protected fields', async () => {
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     const execA = await loginAgent(server.app, 'exec-a@akhbar.tv');

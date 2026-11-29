@@ -1,8 +1,12 @@
+import { sourceTypeLabel, SOURCE_TYPE_SUGGESTIONS, RELIABILITY_OPTIONS, sameName } from '../shared/sourceLabels';
 import { StationDateTimeSettings } from '../components/common/DateTimePrefs';
 import { RbacService } from '../services/rbacService';
 import { confirmDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
 import { FormPage } from '../components/common/FormPage';
+import { SettingsNav, GENERAL_LABEL, GENERAL_INPUT, isSettingsSection, SETTINGS_SECTION_KEY, SETTINGS_SECTION_SCOPE, type SettingsSection } from '../components/settings/SettingsNav';
+export type { SettingsSection } from '../components/settings/SettingsNav';
+import { matchesQuery } from '../shared/search';
 import { Avatar } from '../components/common/Avatar';
 import { DemoDataCard } from '../components/settings/DemoDataCard';
 import { stationTimeZone } from '../shared/dates';
@@ -10,7 +14,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { confirmSaved } from '../services/confirmSave';
 import { SINGLETON_ID } from '../shared/collections';
 import { settingsError } from '../shared/settings';
-import { matchesQuery } from '../shared/search';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { resolveColorPalette } from '../shared/appearancePalette';
 import { DEFAULT_BREAKING_HOURS } from '../shared/newsWorkflow';
@@ -94,132 +97,6 @@ interface SettingsViewProps {
   focusSourceId?: string | null;
 }
 
-export type SettingsSection = 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'monitor' | 'editorial' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
-type SectionGroup = 'org' | 'news' | 'system' | 'device';
-const GROUPS: { id: SectionGroup; label: string }[] = [
-  { id: 'org', label: 'المؤسسة' },
-  { id: 'news', label: 'التحرير والهواء' },
-  { id: 'system', label: 'النظام والبيانات' },
-  { id: 'device', label: 'هذا الجهاز' },
-];
-const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint: string; icon: any }[] = [
-  { id: 'station', group: 'org', label: 'المؤسسة والفريق', hint: 'اسم القناة والمنطقة الزمنية والفريق', icon: Tv },
-  { id: 'stations', group: 'org', label: 'المحطات والتكليفات', hint: 'المحطة الرئيسية والفروع ومجموعات المحطات وارتباطها وأنواع المهام وأوزانها', icon: Network },
-  { id: 'departments', group: 'org', label: 'الأقسام الإدارية', hint: 'أقسام المؤسسة ورؤساؤها ومحطاتها (غرفة التحرير، الإنتاج، المونتاج…)', icon: Building2 },
-  { id: 'structure', group: 'org', label: 'الهيكل التنظيمي', hint: 'المحطات والمجموعات والأقسام ورؤساؤها وعدد الزملاء', icon: Workflow },
-  { id: 'editorial', group: 'news', label: 'الأخبار والتحرير', hint: 'قوالب الأخبار وأولوية الخبر ومدة العاجل ومدة الفقرة', icon: FileText },
-  { id: 'categories', group: 'news', label: 'تصنيفات الأخبار', hint: 'تصنيفات المواد الإخبارية وألوانها (غير الأقسام الإدارية)', icon: Layers },
-  { id: 'sources', group: 'news', label: 'الوكالات والمصادر', hint: 'المصادر وخلاصات المصادر', icon: Rss },
-  { id: 'production', group: 'news', label: 'قوائم الإنتاج', hint: 'سير عمل المهام والتكليفات وقوائم الإنتاج وأنواع البرامج', icon: Users },
-  { id: 'airDisplay', group: 'news', label: 'عرض الهواء', hint: 'العرض التشغيلي ونص المذيع', icon: Tv },
-  { id: 'datetime', group: 'news', label: 'التاريخ والوقت', hint: 'التوقيت الموحد والتقويم والساعة', icon: CalendarClock },
-  { id: 'monitor', group: 'system', label: 'مراقبة النظام', hint: 'الجلسات النشطة والتخزين والمهام الدورية وما يحتاج تدخلاً', icon: Activity },
-  { id: 'modules', group: 'system', label: 'وحدات النظام', hint: 'إتاحة وحدات العمل والميزات حسب المحطات والأقسام', icon: Settings },
-  { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الخادم والأمان والنسخ الاحتياطي', icon: Settings },
-  { id: 'storage', group: 'system', label: 'التخزين', hint: 'Dropbox وGoogle Drive والمجلد المشترك وجسر مدار', icon: Cloud },
-  { id: 'data', group: 'system', label: 'البيانات', hint: 'التصدير والاستعادة والبيانات التجريبية', icon: HardDrive },
-  { id: 'preferences', group: 'device', label: 'تفضيلات هذا الجهاز', hint: 'المظهر وحجم الخط وتقليل الحركة', icon: Palette },
-];
-const SECTION_KEY = 'nrcs-settings-section';
-const SECTION_SCOPE: Partial<Record<SettingsSection, string>> = {
-  system: 'خادم المؤسسة · الأمان والنسخ والنشر تؤثر في كل المحطات المتصلة بهذا الخادم.',
-  station: 'المؤسسة · الاسم وهوية البث والتوقيت الموحد مشتركة بين المحطات.',
-  stations: 'المحطات · تعديلات سجل المحطة تنطبق على المحطة المختارة.',
-  departments: 'المؤسسة · تحدد هنا بنية الأقسام الإدارية التي تستخدمها المحطات.',
-  preferences: 'هذا الجهاز · يتغير العرض في هذا المتصفح.',
-};
-const GENERAL_LABEL = 'block font-bold text-slate-700 mb-1';
-const GENERAL_INPUT = 'block w-full min-h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-900';
-const isSection = (value: unknown): value is SettingsSection => SECTIONS.some((x) => x.id === value);
-
-const SOURCE_TYPE_LABELS: Record<string, string> = {
-  REPORTER: 'مراسل',
-  NEWS_AGENCY: 'وكالة أنباء',
-  OFFICIAL_STATEMENT: 'بيان رسمي',
-  INTERVIEW: 'مقابلة',
-  SOCIAL_MEDIA: 'منصات التواصل',
-  SPECIAL_SOURCE: 'مصدر خاص',
-  OTHER: 'أخرى',
-};
-const sourceTypeLabel = (type?: string) => (type ? SOURCE_TYPE_LABELS[type] || type : '');
-const SOURCE_TYPE_SUGGESTIONS = ['وكالة أنباء عالمية', 'وكالة أنباء', 'مراسل خاص', 'بيان رسمي', 'مقابلة', 'منصات التواصل', 'مصدر خاص'];
-const RELIABILITY_OPTIONS = [
-  { value: 5, label: '5 — عالية جداً' },
-  { value: 4, label: '4 — عالية' },
-  { value: 3, label: '3 — متوسطة' },
-  { value: 2, label: '2 — ضعيفة' },
-  { value: 1, label: '1 — ضعيفة جداً' },
-];
-const sameName = (a: string, b: string) => a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
-
-/**
- * Sections grouped by what they set up. A vertical list beside the content on wide screens (the
- * content starts in the first viewport), a grouped selector above it on smaller screens.
- * Searching shows matching sections by label and hint.
- */
-const SettingsNav: React.FC<{ section: SettingsSection; onChange: (s: SettingsSection) => void; counts: Record<string, number>; query: string; onQuery: (q: string) => void }> = ({ section, onChange, counts, query, onQuery }) => {
-  const searching = Boolean(query.trim());
-  const groups = GROUPS.map((group) => ({
-    ...group,
-    items: SECTIONS.filter((s) => s.group === group.id && (!searching || matchesQuery(query, s.label, s.hint))),
-  })).filter(({ items }) => items.length);
-  return (
-    <div className="space-y-3 lg:sticky lg:top-4">
-      <div role="search">
-        <label htmlFor="settings-search" className="sr-only">البحث في الإعدادات</label>
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
-          <input id="settings-search" type="search" value={query} onChange={(e) => onQuery(e.target.value)} className="w-full min-h-11 border border-slate-300 rounded-lg pr-9 pl-3 bg-white text-sm text-slate-800" placeholder="البحث في الإعدادات" />
-        </div>
-      </div>
-      <nav aria-label="أقسام الإعدادات" className="space-y-3">
-        {!searching && (
-          <div className="lg:hidden">
-            <label htmlFor="settings-section" className={GENERAL_LABEL}>قسم الإعدادات</label>
-            <select id="settings-section" value={section} onChange={(e) => { if (isSection(e.target.value)) onChange(e.target.value); }} className={GENERAL_INPUT}>
-              {groups.map(({ id, label, items }) => (
-                <optgroup key={id} label={label}>
-                  {items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </optgroup>
-              ))}
-            </select>
-          </div>
-        )}
-        {!groups.length && <p role="status" className="text-sm text-slate-600 px-1">لا توجد إعدادات مطابقة</p>}
-        <div className={`space-y-3 ${searching ? '' : 'hidden lg:block'}`}>
-          {groups.map((group) => (
-            <div key={group.id}>
-              <h2 className="text-2xs font-bold text-slate-500 px-1 mb-1">{group.label}</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1">
-                {group.items.map((sec) => {
-                  const Icon = sec.icon;
-                  const active = sec.id === section;
-                  return (
-                    <button
-                      key={sec.id}
-                      type="button"
-                      aria-current={active ? 'page' : undefined}
-                      title={sec.hint}
-                      onClick={() => onChange(sec.id)}
-                      className={`text-right min-h-11 lg:min-h-9 px-2.5 py-1.5 rounded-lg border transition-colors flex items-center gap-2 text-sm ${
-                        active ? 'bg-blue-50 border-blue-600 text-blue-900 font-bold' : 'bg-white border-slate-200 lg:border-transparent lg:bg-transparent text-slate-700 hover:bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-500'}`} aria-hidden="true" />
-                      <span className="min-w-0 flex-1 leading-snug">{sec.label}</span>
-                      {counts[sec.id] !== undefined && <span className="text-xs tabular-nums text-slate-600">{counts[sec.id]}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      </nav>
-    </div>
-  );
-};
-
 const PRESET_COLORS = [
   { name: 'أحمر عاجل / سياسي', hex: '#dc2626' },
   { name: 'أخضر اقتصادي', hex: '#16a34a' },
@@ -257,22 +134,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   focusSourceId,
 }) => {
   const [section, setSection] = useState<SettingsSection>(() => {
-    if (isSection(initialSection)) return initialSection;
+    if (isSettingsSection(initialSection)) return initialSection;
     // Back from a cloud provider's consent page (see StorageSettings).
     if (new URLSearchParams(window.location.search).has('storage')) return 'storage';
     try {
-      const saved = localStorage.getItem(SECTION_KEY);
-      return isSection(saved) ? saved : 'system';
+      const saved = localStorage.getItem(SETTINGS_SECTION_KEY);
+      return isSettingsSection(saved) ? saved : 'system';
     } catch {
       return 'system';
     }
   });
   // A section asked for by another screen wins over the remembered one, and becomes the remembered one.
   useEffect(() => {
-    if (!isSection(initialSection)) return;
+    if (!isSettingsSection(initialSection)) return;
     setSection(initialSection);
     try {
-      localStorage.setItem(SECTION_KEY, initialSection);
+      localStorage.setItem(SETTINGS_SECTION_KEY, initialSection);
     } catch {
       // Private mode: the choice lasts for this visit only.
     }
@@ -284,7 +161,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSection(next);
     onSectionChange?.(next);
     try {
-      localStorage.setItem(SECTION_KEY, next);
+      localStorage.setItem(SETTINGS_SECTION_KEY, next);
     } catch {
       // Private mode: the choice lasts for this visit only.
     }
@@ -730,7 +607,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>تم حفظ إعدادات النظام وتطبيقها بنجاح على غرفة الأخبار ولوحة التحكم.</span>
         </div>
       )}
-      {SECTION_SCOPE[section] && <p className="text-xs font-semibold text-slate-700">{SECTION_SCOPE[section]}</p>}
+      {SETTINGS_SECTION_SCOPE[section] && <p className="text-xs font-semibold text-slate-700">{SETTINGS_SECTION_SCOPE[section]}</p>}
       {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
         <div>
           <h2 id="settings-preferences-title" className="text-base font-bold text-slate-900">تفضيلات هذا الجهاز</h2>

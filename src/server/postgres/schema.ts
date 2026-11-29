@@ -1,7 +1,8 @@
+import { POSTGRES_PERFORMANCE_MIGRATION } from '../dbPerformanceMigration';
 import { SETTLED_NEWS_STATUSES } from '../../shared/collections';
 import type { PostgresDatabase } from './driver';
 
-export const POSTGRES_SCHEMA_VERSION = 5;
+export const POSTGRES_SCHEMA_VERSION = 8;
 
 // Keep raw payloads and timestamps reversible. SQLite BINARY and PostgreSQL C
 // both compare UTF-8 byte order, which also keeps transfer pagination stable.
@@ -220,6 +221,30 @@ const migrations = [
     uploaded_by TEXT COLLATE "C" NOT NULL,
     created_at TEXT COLLATE "C" NOT NULL
   );`,
+  `UPDATE entities SET data = jsonb_set(data::jsonb, '{assigneeId}', data::jsonb -> 'assignedToId')::text
+    WHERE collection = 'tasks' AND deleted = 0 AND COALESCE(data::jsonb ->> 'assigneeId', '') = ''
+      AND jsonb_typeof(data::jsonb -> 'assignedToId') = 'string' AND data::jsonb ->> 'assignedToId' <> '';
+  UPDATE entities SET data = jsonb_set(data::jsonb, '{assigneeName}', data::jsonb -> 'assignedToName')::text
+    WHERE collection = 'tasks' AND deleted = 0 AND COALESCE(data::jsonb ->> 'assigneeName', '') = ''
+      AND jsonb_typeof(data::jsonb -> 'assignedToName') = 'string' AND data::jsonb ->> 'assignedToName' <> '';
+  UPDATE entities SET data = (data::jsonb - 'assignedToId' - 'assignedToName')::text
+    WHERE collection = 'tasks' AND deleted = 0 AND (data::jsonb ? 'assignedToId' OR data::jsonb ? 'assignedToName');
+  UPDATE entities SET data = jsonb_set(data::jsonb, '{status}', '"COMPLETED"'::jsonb)::text
+    WHERE collection = 'tasks' AND deleted = 0 AND data::jsonb ->> 'status' = 'DONE';
+  CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON entities ((data::jsonb ->> 'assigneeId'), id)
+    WHERE collection = 'tasks' AND deleted = 0 AND NULLIF(data::jsonb ->> 'deletedAt', '') IS NULL;`,
+  `-- Preserve revisions, timestamps, tombstones and history rows while normalizing live payloads.
+  UPDATE entities SET data = jsonb_set(data::jsonb - 'fileUrl', '{url}', to_jsonb(COALESCE(NULLIF(data::jsonb ->> 'url', ''), data::jsonb ->> 'fileUrl')))::text
+    WHERE collection = 'media' AND deleted = 0 AND jsonb_typeof(data::jsonb -> 'fileUrl') = 'string' AND data::jsonb ->> 'fileUrl' <> '';
+  UPDATE entities SET data = (data::jsonb - 'fileUrl')::text
+    WHERE collection = 'media' AND deleted = 0 AND data::jsonb ? 'fileUrl';
+  UPDATE entities SET data = jsonb_set(data::jsonb - 'videoUrl', '{videos}', jsonb_build_array(jsonb_build_object(
+      'id', 'vid-legacy', 'title', 'المقطع', 'kind', 'link', 'url', data::jsonb ->> 'videoUrl')))::text
+    WHERE collection = 'news' AND deleted = 0 AND jsonb_typeof(data::jsonb -> 'videoUrl') = 'string'
+      AND data::jsonb ->> 'videoUrl' <> '' AND (NOT (data::jsonb ? 'videos') OR data::jsonb -> 'videos' = 'null'::jsonb);
+  UPDATE entities SET data = (data::jsonb - 'videoUrl')::text
+    WHERE collection = 'news' AND deleted = 0 AND data::jsonb ? 'videoUrl';`,
+  POSTGRES_PERFORMANCE_MIGRATION,
 ];
 
 export function initializePostgresSchema(db: PostgresDatabase): void {

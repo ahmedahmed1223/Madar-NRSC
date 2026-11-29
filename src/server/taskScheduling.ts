@@ -1,0 +1,179 @@
+import { createHash } from "node:crypto";
+import {
+	departmentHead,
+	departmentsOf,
+	findDepartmentId,
+} from "../shared/departments";
+import { nextTaskOccurrence } from "../shared/taskScheduling";
+import { isTaskClosed } from "../shared/taskWorkflow";
+import { taskAssigneeId } from "../shared/assignedWork";
+import type { EditorialTask, User } from "../types";
+import { buildAuthContext } from "./auth";
+import type { NewsroomDatabase } from "./db";
+import { moduleAllowedForUser } from "./moduleAccess";
+import { writeNotification } from "./notifications";
+import { canRead } from "./policy";
+import { SyncService, changeBus } from "./sync";
+
+/** Deterministic occurrences and notification ids keep overlapping runs and retries idempotent. */
+export function runTaskScheduling(
+	db: NewsroomDatabase,
+	dataDir: string,
+	now = new Date(),
+) {
+	const settings = db.getRow("settings", "singleton")?.d;
+	const users = db
+		.listCollection("users")
+		.map((row) => row.d as User)
+		.filter((user) => user.isActive !== false && !user.deletedAt);
+	const usersById = new Map(users.map((user) => [user.id, user]));
+	const sync = new SyncService(db, dataDir);
+	let created = 0;
+	let escalated = 0;
+	db.transaction(() => {
+		for (const row of db.listCollection("tasks")) {
+			const task = row.d as EditorialTask & { deletedAt?: string };
+			if (task.deletedAt) continue;
+			const ownerId = task.creatorId || task.createdById;
+			const owner = ownerId ? usersById.get(ownerId) : undefined;
+			if (
+				task.status !== "CANCELLED" &&
+				task.recurrence &&
+				!task.recurrenceSourceId &&
+				task.dueDate &&
+				owner &&
+				moduleAllowedForUser(db, "tasks", owner.id)
+			) {
+				const scheduleSignature = createHash("sha256")
+					.update(
+						JSON.stringify([
+							task.dueDate,
+							task.recurrence,
+							settings?.defaultTimezone,
+						]),
+					)
+					.digest("hex")
+					.slice(0, 16);
+				const key = "task-recurrence:" + task.id + ":" + scheduleSignature;
+				const previous = db.lockMeta(key, task.dueDate);
+				let due = nextTaskOccurrence(
+					previous || task.dueDate,
+					task.recurrence,
+					settings?.defaultTimezone,
+					task.dueDate,
+				);
+				// Prepare the next day's work before its deadline; resume missed dates in bounded batches.
+				for (
+					let count = 0;
+					due &&
+					Date.parse(due) <= now.getTime() + 24 * 60 * 60_000 &&
+					count < 30;
+					count++
+				) {
+					const id =
+						"rec-" +
+						createHash("sha256")
+							.update(task.id + ":" + due)
+							.digest("hex")
+							.slice(0, 32);
+					if (!db.getRow("tasks", id)) {
+						const value: EditorialTask = {
+							...task,
+							id,
+							recurrence: undefined,
+							recurrenceSourceId: task.id,
+							dueDate: due,
+							status: "TODO",
+							createdAt: now.toISOString(),
+							deliverables: [],
+							deliveryNote: undefined,
+							blockedReason: undefined,
+							completedAt: undefined,
+							execution: undefined,
+							statusHistory: [],
+							checklist: task.checklist?.map((item) => ({
+								...item,
+								done: false,
+							})),
+						};
+						const result = sync.apply(
+							buildAuthContext(db, owner, "scheduler"),
+							[{ c: "tasks", op: "upsert", id, d: value }],
+						)[0];
+						if (!result?.ok) break;
+						created++;
+					}
+					db.setMeta(key, due);
+					due = nextTaskOccurrence(
+						due,
+						task.recurrence,
+						settings?.defaultTimezone,
+						task.dueDate,
+					);
+				}
+			}
+
+			const delay = settings?.taskWorkflow?.escalationMinutes;
+			const deadline = Date.parse(task.dueDate || "");
+			if (
+				!Number.isSafeInteger(delay) ||
+				delay < 1 ||
+				!Number.isFinite(deadline) ||
+				now.getTime() < deadline + delay * 60_000 ||
+				isTaskClosed(task.status) ||
+				!["URGENT", "CRITICAL"].includes(task.priority)
+			)
+				continue;
+			const assigneeId = taskAssigneeId(task);
+			const assignee = assigneeId ? usersById.get(assigneeId) : undefined;
+			const departmentId =
+				task.departmentId ||
+				(assignee && findDepartmentId(assignee, departmentsOf(settings)));
+			const leaders = new Set([
+				departmentHead(departmentId, departmentsOf(settings)),
+			]);
+			for (const recipient of users) {
+				if (
+					!leaders.has(recipient.id) &&
+					!(
+						recipient.role === "STATION_MANAGER" &&
+						recipient.stationId &&
+						recipient.stationId === (task.stationId || assignee?.stationId)
+					)
+				)
+					continue;
+				if (!moduleAllowedForUser(db, "tasks", recipient.id)) continue;
+				const auth = buildAuthContext(db, recipient, "scheduler");
+				const lookup = (collection: any, id: string) =>
+					db.getRow(collection, id)?.d;
+				if (!canRead(auth, "tasks", task, lookup)) continue;
+				const id =
+					"sla-" +
+					createHash("sha256")
+						.update(task.id + ":" + task.dueDate + ":" + recipient.id)
+						.digest("hex")
+						.slice(0, 32);
+				const sentKey = "task-escalation:" + id;
+				if (db.lockMeta(sentKey, "") || db.getRow("notifications", id))
+					continue;
+				writeNotification(
+					db,
+					{
+						userId: recipient.id,
+						category: "assignment-reminder",
+						type: "TASK",
+						urgent: true,
+						title: "تصعيد تأخر مهمة عاجلة",
+						message: task.title,
+						linkUrl: "/tasks/" + encodeURIComponent(task.id),
+					},
+					{ id, createdAt: now.toISOString() },
+				);
+				db.setMeta(sentKey, now.toISOString());
+				escalated++;
+			}
+		}
+	});
+	if (created || escalated) changeBus.emit("rev", db.currentRev());
+	return { created, escalated };
+}

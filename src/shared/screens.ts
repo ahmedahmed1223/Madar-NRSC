@@ -14,14 +14,14 @@ export const SCREEN_GROUPS: { label: string; navs: string[] }[] = [
   { label: 'البرامج', navs: ['programs', 'episodes', 'calendar', 'guests'] },
   { label: 'الهواء والاستديو', navs: ['on-air', 'studio-screen'] },
   { label: 'الوسائط', navs: ['media'] },
-  { label: 'الفريق', navs: ['messages', 'cards', 'requests', 'tasks', 'bookings', 'roster'] },
+  { label: 'الفريق', navs: ['messages', 'cards', 'requests', 'tasks', 'bookings', 'roster', 'announcements'] },
   { label: 'الإدارة', navs: ['workload', 'reports', 'audit', 'users', 'settings'] },
 ];
 
 export const ASSIGNABLE_SCREENS: string[] = SCREEN_GROUPS.flatMap((g) => g.navs);
 
 /** Open to everyone: the home page, personal settings and help (the user guide included). */
-const ALWAYS_OPEN = new Set(['dashboard', 'help', 'guide', 'whats-new', 'alerts', 'personal-notes', 'personal-tasks']);
+const ALWAYS_OPEN = new Set(['announcements', 'dashboard', 'help', 'guide', 'whats-new', 'alerts', 'personal-notes', 'personal-tasks', 'work-calendar']);
 
 /** Pages inside another screen follow that screen. */
 const PARENT_SCREEN: Record<string, string> = {

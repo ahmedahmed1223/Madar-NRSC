@@ -22,7 +22,7 @@ import { MessageOriginLabel } from '../components/messages/MessageOriginLabel';
 import { apiService } from '../services/api';
 import { countLabel } from '../shared/arabicPlural';
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
+import { useNewsDraftPersistence } from '../hooks/useNewsDraftPersistence';
 import { NewsVideo, primaryVideoUrl, videosError, videosOf } from '../shared/newsVideos';
 import {
   Save,
@@ -153,8 +153,6 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [statusComment, setStatusComment] = useState('');
   const [showCommentModal, setShowCommentModal] = useState(false);
   const [pendingStatus, setPendingStatus] = useState<NewsStatus | null>(null);
-  const [draftSavedMinute, setDraftSavedMinute] = useState<number | null>(null);
-  const [draftStorageFailed, setDraftStorageFailed] = useState(false);
 
   // Broadcast Production State
   const [isCgModalOpen, setIsCgModalOpen] = useState(false);
@@ -252,35 +250,16 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     embargoNote,
     tagInput,
   });
-  const formFieldsRef = useRef(formFields);
-  formFieldsRef.current = formFields;
-  const isDirty = JSON.stringify(formFields()) !== loadedSnapshotRef.current;
-  // The baseline this render compared against: a callback from an older render (before the story loaded)
-  // must not store its empty fields as a "draft" of the loaded story.
-  const renderSnapshot = loadedSnapshotRef.current;
-  const persistDraftRef = useRef<() => void>(() => {});
-  persistDraftRef.current = () => {
-    if (!loadedSnapshotRef.current || loadedSnapshotRef.current !== renderSnapshot || !isDirty || !editableStory || lockedByOther || hasEmergencyDraft) return;
-    try {
-      const savedAt = new Date();
-      localStorage.setItem(draftKey, JSON.stringify({ ...formFields(), savedAt: savedAt.toISOString(), baseUpdatedAt }));
-      setDraftStorageFailed(false);
-      // Preserve immediate crash recovery while keeping the status text stable as the user types.
-      setDraftSavedMinute(Math.floor(savedAt.getTime() / 60_000));
-    } catch {
-      setDraftStorageFailed(true);
-    }
-  };
-
-  // Closing or reloading the tab with unsaved text asks first (the local recovery copy stays as a safety net).
-  useUnsavedChangesGuard(isDirty, { onBeforeUnload: () => persistDraftRef.current() });
+  const { isDirty, draftSavedMinute, draftStorageFailed, clearDraft: clearPersistedDraft, persistNow: persistDraft, fieldsRef: formFieldsRef } = useNewsDraftPersistence({
+    draftKey,
+    fields: formFields(),
+    baseline: loadedSnapshotRef,
+    baseUpdatedAt,
+    canPersist: editableStory && !lockedByOther && !hasEmergencyDraft,
+  });
 
   const clearDraft = () => {
-    try {
-      localStorage.removeItem(draftKey);
-    } catch {
-      // ignore
-    }
+    clearPersistedDraft();
     setHasEmergencyDraft(false);
     setDraftComparison(undefined);
   };
@@ -324,12 +303,6 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       // ignore
     }
   };
-
-  // Persist each change; a reload must not race a debounce timer.
-  useEffect(() => {
-    persistDraftRef.current();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, shortTitle, summary, content, digitalDraft, categoryId, sourceId, priority, locationName, eventDate, mainImageUrl, videos, keywords, isBreaking, internalNotes, storyId, mediaIds, embargoUntil, embargoNote, tagInput, draftKey, lockedByOther, hasEmergencyDraft, baseUpdatedAt]);
 
   const handleRestoreEmergencyDraft = async () => {
     if (draftVersionChanged && !(await confirmDialog({
@@ -607,7 +580,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       return null;
     }
     const snapshot = JSON.stringify(formFields());
-    persistDraftRef.current();
+    persistDraft();
     savingRef.current = true;
     setSaving(true);
     setSaveState('idle');

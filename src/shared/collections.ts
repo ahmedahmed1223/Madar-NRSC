@@ -21,6 +21,9 @@ export const COLLECTIONS = {
   pronunciationTerms: { storageKey: 'madar_pronunciation_terms_v1', kind: 'list' },
   programTypes: { storageKey: 'nrcs_prg_types_v1', kind: 'list' },
   notifications: { storageKey: 'nrcs_notifs_v1', kind: 'list' },
+  /** Official administration announcements and server-stamped acknowledgements. */
+  announcements: { storageKey: 'madar_announcements_v1', kind: 'list' },
+  announcementAcks: { storageKey: 'madar_announcement_acks_v1', kind: 'list' },
   activityLogs: { storageKey: 'nrcs_activity_v1', kind: 'list' },
   auditLogs: { storageKey: 'nrcs_audit_v1', kind: 'list' },
   settings: { storageKey: 'nrcs_settings_v1', kind: 'singleton' },
@@ -148,7 +151,7 @@ export const MESSAGE_BOOTSTRAP_LIMIT = 1500;
 /** How far back the server looks for them, since most rows of a busy newsroom are other people's conversations. */
 export const MESSAGE_BOOTSTRAP_SCAN = 30000;
 /** Large, user-facing work lists start small and fetch older rows as the user browses. */
-export const PAGED_BOOTSTRAP_COLLECTIONS: ReadonlySet<CollectionName> = new Set(['episodes', 'guests', 'tasks']);
+export const PAGED_BOOTSTRAP_COLLECTIONS: ReadonlySet<CollectionName> = new Set(['episodes', 'guests', 'tasks', 'productionCards', 'requests', 'media', 'bulletins', 'bulletinStories', 'bookings', 'diary']);
 export const PAGED_BOOTSTRAP_LIMIT = 100;
 export const COLLECTION_PAGE_LIMIT = 100;
 

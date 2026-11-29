@@ -82,6 +82,13 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
       initializePostgresSchema(db);
       // Simulate schema 1, then check that all later migrations preserve stored data.
       db.exec(`
+        DROP INDEX idx_entities_deleted_at;
+        DROP INDEX idx_entities_status_station;
+        DROP INDEX idx_entities_station;
+        ALTER TABLE entities DROP COLUMN deleted_at;
+        ALTER TABLE entities ALTER COLUMN data TYPE TEXT COLLATE "C" USING data::text;
+        DROP FUNCTION madar_json_flag(JSONB, TEXT);
+        DROP INDEX idx_tasks_assignee;
         DROP INDEX idx_news_scheduled;
         DROP INDEX idx_bookings_resource_window;
         DROP INDEX idx_entities_category_id;
@@ -96,7 +103,7 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
       `);
       initializePostgresSchema(db);
       expect(db.query('SELECT version FROM schema_migrations ORDER BY version').rows)
-        .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
+        .toEqual(Array.from({ length: 8 }, (_, index) => ({ version: index + 1 })));
       expect(db.query("SELECT value FROM meta WHERE key = 'migration-check'").rows).toEqual([{ value: 'preserve' }]);
       expect(db.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN (
         'idx_news_scheduled', 'idx_bookings_resource_window', 'idx_entities_category_id',

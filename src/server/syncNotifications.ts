@@ -166,24 +166,28 @@ export function notifyRequest(db: NewsroomDatabase, before: any, after: DeptRequ
   if (!before && after.addressedToId) {
     recipients.add(after.addressedToId);
     title = `${after.priority === 'URGENT' ? 'عاجل — ' : ''}تكليف ${type?.name || ''} باسمك`;
-  } else if (before && supportTrack(after.type) && before.addressedToId !== after.addressedToId && after.addressedToId) {
+  } else if (before && before.addressedToId !== after.addressedToId && after.addressedToId) {
     recipients.add(after.addressedToId);
     recipients.add(after.requesterId);
-    title = `أُعيد توجيه طلب المساندة إلى ${after.addressedToName}`;
+    title = `أُعيد توجيه الطلب إلى ${after.addressedToName}`;
   } else if (!before) {
-    const onDuty = onDutyAt(listData(db, 'roster') as RosterEntry[], Date.now(), after.departmentId).map((e) => e.userId);
+    const atDestination = (id: string) => { const member = db.getRow('users', id)?.d; return !after.stationId || !member?.stationId || member.stationId === after.stationId; };
+    const onDuty = onDutyAt(listData(db, 'roster') as RosterEntry[], Date.now(), after.departmentId).map((e) => e.userId).filter(atDestination);
     const members = listData(db, 'users')
-      .filter((u: any) => u.isActive !== false && departmentIdOf(u) === after.departmentId)
+      .filter((u: any) => u.isActive !== false && departmentIdOf(u) === after.departmentId && atDestination(u.id))
       .map((u: any) => u.id);
     (onDuty.length ? onDuty : members).forEach((id) => recipients.add(id));
     // The head of the department (or of the department above it) always hears about new requests.
-    const head = departmentHead(after.departmentId);
+    const head = departmentHead(after.departmentId, departmentsOf(db.getRow('settings', SINGLETON_ID)?.d));
     if (head && db.getRow('users', head)?.d?.isActive !== false) recipients.add(head);
     title = `${after.priority === 'URGENT' ? 'عاجل — ' : ''}طلب ${type?.name || ''} جديد`;
   } else if (before.status !== after.status) {
     recipients.add(after.requesterId);
-    if (after.status === 'CANCELLED' && after.assigneeId) recipients.add(after.assigneeId);
+    if ((after.status === 'CANCELLED' || (before.status === 'DONE' && after.status === 'ACCEPTED')) && after.assigneeId) recipients.add(after.assigneeId);
     title = `طلب ${type?.name || ''}: ${requestStatusName(after.status)}`;
+  } else if (after.reviewAccepted && !before.reviewAccepted) {
+    if (after.assigneeId) recipients.add(after.assigneeId);
+    title = 'قُبل تسليم الطلب';
   } else if ((before.proposedDueAt || null) !== (after.proposedDueAt || null)) {
     if (after.proposedDueAt) {
       recipients.add(after.requesterId);
@@ -197,6 +201,8 @@ export function notifyRequest(db: NewsroomDatabase, before: any, after: DeptRequ
   }
   recipients.delete(auth.user.id);
   for (const userId of recipients) {
+    const user = db.getRow('users', userId)?.d;
+    if (!user || user.isActive === false || user.deletedAt || !canRead(buildAuthContext(db, user, 'request-notice'), 'requests', after, (collection, id) => db.getRow(collection, id)?.d)) continue;
     writeNotification(db, {
       userId,
       title,

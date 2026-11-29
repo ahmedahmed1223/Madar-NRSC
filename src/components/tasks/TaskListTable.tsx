@@ -1,3 +1,4 @@
+import { taskAssigneeId } from '../../shared/assignedWork';
 import React, { useState } from 'react';
 import { Edit2, PanelLeftOpen, Paperclip, Trash2 } from 'lucide-react';
 import { Badge } from '../common/Badge';
@@ -176,7 +177,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
     const assignee = assignableUsers.find((u) => u.id === bulkAssigneeId);
     if (!assignee) return;
     void runBulkUpdate('إعادة الإسناد', (task) =>
-      (task.assigneeId || task.assignedToId) === assignee.id
+      (taskAssigneeId(task)) === assignee.id
         ? null
         : { assigneeId: assignee.id, assigneeName: assignee.fullName, assigneeAvatar: assignee.avatarUrl },
     );

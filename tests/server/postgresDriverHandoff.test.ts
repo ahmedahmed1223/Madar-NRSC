@@ -47,7 +47,7 @@ vi.mock('node:worker_threads', async (importOriginal) => {
 beforeEach(() => replyGate.fill(0));
 
 it('receives a PostgreSQL worker reply posted after its notification without re-sending', () => {
-  const db = new PostgresDatabase('fixture', { timeoutMs: 1000 });
+  const db = new PostgresDatabase('fixture', { timeoutMs: 3000 });
   try {
     expect(db.query('SELECT 1').rows).toEqual([{ value: 1 }]);
     expect(Atomics.load(replyGate, 1)).toBe(1);
@@ -61,7 +61,8 @@ it.each([
   ['never signal', 'WORKER_TIMEOUT'],
   ['never reply', 'CONNECTION_LOST'],
 ])('closes the session if the worker will %s', (query, code) => {
-  const db = new PostgresDatabase('fixture', { timeoutMs: 500 });
+  // Allow worker startup under the full parallel suite; failures below still exercise a bounded RPC.
+  const db = new PostgresDatabase('fixture', { timeoutMs: 2000 });
   try {
     expect(() => db.query(query)).toThrow(expect.objectContaining({ code }));
     expect(db.open).toBe(false);

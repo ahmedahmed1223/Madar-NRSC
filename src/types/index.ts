@@ -383,6 +383,7 @@ export interface EpisodeQuestion {
   topicName: string;
   questionText: string;
   orderIndex: number;
+  /** @deprecated Read compatibility for historical snapshots and older clients. */
   assignedToName?: string;
   notes?: string;
   isAsked: boolean;
@@ -499,11 +500,15 @@ export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'IN_REVIEW' | 'BLOCKED' | 'DON
 export type TaskPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'URGENT' | 'NORMAL';
 
 export interface EditorialTask {
+  recurrence?: import('../shared/taskScheduling').TaskRecurrence;
+  dependsOnTaskIds?: string[];
+  recurrenceSourceId?: string;
   id: string;
   title: string;
   description?: string;
   assigneeId?: string;
   assigneeName?: string;
+  /** @deprecated Read compatibility for historical snapshots and older clients. */
   assignedToId?: string;
   assignedToName?: string;
   assigneeAvatar?: string;

@@ -58,6 +58,10 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
       DROP INDEX idx_entities_category_id;
       DROP INDEX idx_entities_source_id;
       DROP INDEX idx_entities_program_type_id;
+      DROP INDEX idx_entities_deleted_at;
+      DROP INDEX idx_entities_status_station;
+      DROP INDEX idx_entities_station;
+      ALTER TABLE entities DROP COLUMN deleted_at;
       ALTER TABLE uploads DROP COLUMN remote_primary;
       ALTER TABLE uploads DROP COLUMN scope;
       DELETE FROM schema_migrations WHERE version >= 6;

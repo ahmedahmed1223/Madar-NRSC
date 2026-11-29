@@ -3,7 +3,7 @@ import { measureGuestUpload, testGuestDevices, type GuestCheckResult } from '../
 
 const endpoint = '/api/v1/external-intake';
 const HEADER = { 'X-NRCS-Client': 'web' };
-type TicketInfo = { kind: 'upload' | 'guest'; expiresAt: string; maxUpload: number };
+type TicketInfo = { kind: 'upload' | 'guest' | 'work'; expiresAt: string; maxUpload: number };
 
 async function send(path: string, body: object, signal?: AbortSignal) {
   const response = await fetch(endpoint + path, { method: 'POST', headers: { ...HEADER, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
@@ -13,7 +13,16 @@ async function send(path: string, body: object, signal?: AbortSignal) {
 }
 
 export function ExternalIntakeView() {
-  const [token] = useState(() => window.location.hash.slice(1));
+  const [token, setToken] = useState(() => window.location.hash.slice(1));
+  useEffect(() => {
+    const changed = () => setToken(window.location.hash.slice(1));
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
+  return <IntakeTicketPage key={token} token={token} />;
+}
+
+function IntakeTicketPage({ token }: { token: string }) {
   const [info, setInfo] = useState<TicketInfo>();
   const [activity, setActivity] = useState<'upload' | 'check' | 'send' | null>(null);
   const busy = activity !== null;
@@ -42,7 +51,7 @@ export function ExternalIntakeView() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'تعذر رفع الملف.');
-      setDone('استلم مدار الملف الأصلي وأودعه في مكتبة الوسائط.');
+      setDone(info.kind === 'work' ? 'استلم مدار الملف وأرفقه بالعمل المطلوب.' : 'استلم مدار الملف الأصلي وأودعه في مكتبة الوسائط.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'تعذر رفع الملف.'); }
     finally { setActivity(null); }
   };
@@ -68,15 +77,15 @@ export function ExternalIntakeView() {
   return (
     <main dir="rtl" className="min-h-dvh bg-slate-100 px-4 py-12 text-slate-900">
       <section className="mx-auto max-w-xl space-y-4 rounded-xl border border-slate-200 bg-white p-5 sm:p-8">
-        <h1 className="text-2xl font-bold">{info?.kind === 'guest' ? 'الفحص التقني قبل البث' : info?.kind === 'upload' ? 'رفع مادة إلى مدار' : 'رابط مدار'}</h1>
+        <h1 className="text-2xl font-bold">{info?.kind === 'guest' ? 'الفحص التقني قبل البث' : info?.kind === 'work' ? 'تسليم ملف للعمل' : info?.kind === 'upload' ? 'رفع مادة إلى مدار' : 'رابط مدار'}</h1>
         {error && <p role="alert" className="rounded-md bg-rose-50 p-3 text-rose-800">{error}</p>}
         {!info && error && <button type="button" onClick={() => setAttempt(value => value + 1)} className="min-h-11 rounded-lg border border-slate-300 px-4 font-semibold text-blue-700 hover:bg-blue-50">إعادة التحقق من الرابط</button>}
         {done && <p role="status" className="rounded-md bg-emerald-50 p-3 text-emerald-800">{done}</p>}
         {!info && !error && <p role="status">جارٍ التحقق من الرابط…</p>}
-        {info?.kind === 'upload' && !done && <>
-          <p>اختر ملف الفيديو أو الصوت الأصلي. يُستخدم الرابط لرفع ملف واحد.</p>
-          <label className="block font-semibold">ملف الفيديو أو الصوت
-            <input type="file" accept="audio/*,video/*" disabled={busy} aria-describedby="file-limit" onChange={event => { setFile(event.target.files?.[0]); setError(''); }} className="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 p-1 text-sm file:me-2 file:rounded-md file:bg-slate-100 file:px-3 file:py-2" />
+        {(info?.kind === 'upload' || info?.kind === 'work') && !done && <>
+          <p>{info.kind === 'work' ? 'ارفع ملف التسليم ليصل إلى مرفقات العمل مباشرة. يُستخدم الرابط لملف واحد فقط.' : 'اختر ملف الفيديو أو الصوت الأصلي. يُستخدم الرابط لرفع ملف واحد.'}</p>
+          <label className="block font-semibold">{info.kind === 'work' ? 'ملف التسليم' : 'ملف الفيديو أو الصوت'}
+            <input type="file" accept={info.kind === 'work' ? undefined : 'audio/*,video/*'} disabled={busy} aria-describedby="file-limit" onChange={event => { setFile(event.target.files?.[0]); setError(''); }} className="mt-2 block min-h-11 w-full rounded-lg border border-slate-300 p-1 text-sm file:me-2 file:rounded-md file:bg-slate-100 file:px-3 file:py-2" />
           </label>
           <p id="file-limit" className="text-sm text-slate-600">الحد الأقصى {Math.floor(info.maxUpload / (1024 * 1024))} ميغابايت</p>
           <button type="button" disabled={!file || busy} onClick={() => void upload()} className="min-h-11 rounded-lg bg-blue-700 px-4 font-semibold text-white disabled:opacity-50">{busy ? 'جارٍ رفع الملف…' : 'رفع الملف'}</button>

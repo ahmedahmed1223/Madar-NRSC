@@ -96,6 +96,16 @@ export function TaskCustomizationPanel() {
   const [fldOptionsText, setFldOptionsText] = useState('');
   const [fldReqCreate, setFldReqCreate] = useState(false);
   const [fldReqComplete, setFldReqComplete] = useState(false);
+  const [fldCategoryIds, setFldCategoryIds] = useState<string[]>([]);
+  const editTemplate = (id: string, patch: Partial<TaskTemplateDef>) => { setTemplatesDraft(templates.map(row => row.id === id ? { ...row, ...patch } : row)); setStatusMessage(''); setErrorMessage(''); };
+  const editField = (id: string, patch: Partial<TaskCustomFieldDef>) => { setFieldsDraft(fields.map(row => row.id === id ? { ...row, ...patch } : row)); setStatusMessage(''); setErrorMessage(''); };
+  const categoryPicker = (value: string[], change: (ids: string[]) => void, label: string) => (
+    <label className="block space-y-1 text-xs text-slate-600">{label} (بدون اختيار: كل التصنيفات)
+      <select multiple aria-label={label} value={value} onChange={event => change(Array.from(event.target.selectedOptions, option => option.value))} className="block min-h-24 w-full rounded-lg border border-slate-300 bg-white px-2">
+        {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+      </select>
+    </label>
+  );
 
   const persistPatch = async (
     patch: Partial<{
@@ -198,6 +208,9 @@ export function TaskCustomizationPanel() {
     setStatusMessage('');
   };
 
+  const templatesForSave = templates.map(tpl => ({ ...tpl, checklist: tpl.checklist?.map(line => line.trim()).filter(Boolean) }));
+  const fieldsForSave = fields.map(field => ({ ...field, options: field.options?.map(option => option.trim()).filter(Boolean) }));
+
   const removeTemplate = (id: string) => {
     setTemplatesDraft(templates.filter((t) => t.id !== id));
     setErrorMessage('');
@@ -221,6 +234,7 @@ export function TaskCustomizationPanel() {
         ...(options ? { options } : {}),
         ...(fldReqCreate ? { requiredOnCreate: true } : {}),
         ...(fldReqComplete ? { requiredOnComplete: true } : {}),
+        ...(fldCategoryIds.length ? { categoryIds: fldCategoryIds } : {}),
       },
     ];
     setFieldsDraft(next);
@@ -228,6 +242,7 @@ export function TaskCustomizationPanel() {
     setFldOptionsText('');
     setFldReqCreate(false);
     setFldReqComplete(false);
+    setFldCategoryIds([]);
     setErrorMessage('');
     setStatusMessage('');
   };
@@ -398,14 +413,15 @@ export function TaskCustomizationPanel() {
             {templates.length === 0 && <p className="p-4 text-center text-xs text-slate-500">لا توجد قوالب سريعة حالياً.</p>}
             {templates.map((tpl) => (
               <div key={tpl.id} className="flex flex-wrap items-start justify-between gap-2 p-3 text-xs">
-                <div className="space-y-0.5 min-w-0">
-                  <div className="font-bold text-slate-900">{tpl.name}</div>
-                  <div className="text-slate-600">{tpl.title}</div>
-                  <div className="flex flex-wrap gap-2 text-2xs text-slate-500">
-                    {tpl.categoryId && <span>التصنيف: {categories.find((c) => c.id === tpl.categoryId)?.name || tpl.categoryId}</span>}
-                    {tpl.dueHours && <span>المهلة: {tpl.dueHours} ساعة</span>}
-                    {tpl.checklist?.length ? <span>قائمة تحقق: {tpl.checklist.length} بنود</span> : null}
-                  </div>
+                <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
+                  <input aria-label={`اسم القالب ${tpl.name}`} value={tpl.name} maxLength={80} onChange={e => editTemplate(tpl.id, { name: e.target.value })} className="min-h-10 rounded-lg border px-2" />
+                  <input aria-label={`عنوان القالب ${tpl.name}`} value={tpl.title} maxLength={200} onChange={e => editTemplate(tpl.id, { title: e.target.value })} className="min-h-10 rounded-lg border px-2" />
+                  <textarea aria-label={`وصف القالب ${tpl.name}`} value={tpl.description || ''} maxLength={2000} onChange={e => editTemplate(tpl.id, { description: e.target.value })} className="rounded-lg border p-2" />
+                  <textarea aria-label={`قائمة تحقق القالب ${tpl.name}`} value={(tpl.checklist || []).join('\n')} onChange={e => editTemplate(tpl.id, { checklist: e.target.value.split('\n') })} className="rounded-lg border p-2" />
+                  <select aria-label={`تصنيف القالب ${tpl.name}`} value={tpl.categoryId || ''} onChange={e => editTemplate(tpl.id, { categoryId: e.target.value || undefined })} className="min-h-10 rounded-lg border px-2"><option value="">بدون تصنيف</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+                  <select aria-label={`أولوية القالب ${tpl.name}`} value={tpl.priority || 'NORMAL'} onChange={e => editTemplate(tpl.id, { priority: e.target.value as TaskTemplatePriority })} className="min-h-10 rounded-lg border px-2">{(['URGENT', 'HIGH', 'NORMAL', 'LOW'] as const).map((priority, index) => <option key={priority} value={priority}>{['عاجل', 'عالٍ', 'عادي', 'منخفض'][index]}</option>)}</select>
+                  <label>المهلة بالساعات<input type="number" min={1} aria-label={`مهلة القالب ${tpl.name}`} value={tpl.dueHours ?? ''} onChange={e => editTemplate(tpl.id, { dueHours: e.target.value ? Number(e.target.value) : undefined })} className="min-h-10 w-full rounded-lg border px-2" /></label>
+                  <select aria-label={`قسم القالب ${tpl.name}`} value={tpl.departmentId || ''} onChange={e => editTemplate(tpl.id, { departmentId: e.target.value || undefined })} className="min-h-10 rounded-lg border px-2"><option value="">كل الأقسام</option>{departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
                 </div>
                 <button
                   type="button"
@@ -510,8 +526,8 @@ export function TaskCustomizationPanel() {
             type="button"
             disabled={saving || templatesDraft === null}
             onClick={() => void persistPatch(
-              { taskTemplates: templates },
-              taskTemplatesError(templates),
+              { taskTemplates: templatesForSave },
+              taskTemplatesError(templatesForSave),
               () => setTemplatesDraft(null),
               'حُفظت قوالب المهام',
             )}
@@ -528,15 +544,13 @@ export function TaskCustomizationPanel() {
             {fields.length === 0 && <p className="p-4 text-center text-xs text-slate-500">لا توجد حقول مخصصة بعد.</p>}
             {fields.map((fld) => (
               <div key={fld.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
-                <div className="space-y-0.5">
-                  <div className="font-bold text-slate-900">
-                    {fld.label} <span className="font-normal text-slate-500">({FIELD_KIND_LABELS[fld.kind]})</span>
-                  </div>
-                  <div className="flex flex-wrap gap-2 text-2xs text-slate-600">
-                    {fld.requiredOnCreate && <span className="rounded bg-blue-50 px-1.5 py-0.5 font-semibold text-blue-700">مطلوب عند الإنشاء</span>}
-                    {fld.requiredOnComplete && <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">مطلوب عند الإكمال</span>}
-                    {fld.options?.length ? <span>الخيارات: {fld.options.join('، ')}</span> : null}
-                  </div>
+                <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
+                  <input aria-label={`اسم الحقل ${fld.label}`} value={fld.label} maxLength={80} onChange={e => editField(fld.id, { label: e.target.value })} className="min-h-10 rounded-lg border px-2" />
+                  <select aria-label={`نوع الحقل ${fld.label}`} value={fld.kind} onChange={e => editField(fld.id, { kind: e.target.value as TaskCustomFieldKind, options: e.target.value === 'select' ? fld.options || [] : undefined })} className="min-h-10 rounded-lg border px-2">{TASK_CUSTOM_FIELD_KINDS.map(kind => <option key={kind} value={kind}>{FIELD_KIND_LABELS[kind]}</option>)}</select>
+                  {fld.kind === 'select' && <input aria-label={`خيارات الحقل ${fld.label}`} value={(fld.options || []).join('،')} onChange={e => editField(fld.id, { options: e.target.value.split(/[,،\n]/) })} className="min-h-10 rounded-lg border px-2" />}
+                  <label><input type="checkbox" checked={!!fld.requiredOnCreate} onChange={e => editField(fld.id, { requiredOnCreate: e.target.checked })} /> مطلوب عند الإنشاء</label>
+                  <label><input type="checkbox" checked={!!fld.requiredOnComplete} onChange={e => editField(fld.id, { requiredOnComplete: e.target.checked })} /> مطلوب عند الإكمال/المراجعة</label>
+                  {categoryPicker(fld.categoryIds || [], ids => editField(fld.id, { categoryIds: ids.length ? ids : undefined }), `تصنيفات الحقل ${fld.label}`)}
                 </div>
                 <button
                   type="button"
@@ -589,6 +603,7 @@ export function TaskCustomizationPanel() {
                   مطلوب عند الإكمال/المراجعة
                 </label>
               </div>
+              {categoryPicker(fldCategoryIds, setFldCategoryIds, 'تصنيفات الحقل الجديد')}
               <button
                 type="submit"
                 disabled={!fldLabel.trim() || (fldKind === 'select' && !fldOptionsText.trim())}
@@ -603,8 +618,8 @@ export function TaskCustomizationPanel() {
             type="button"
             disabled={saving || fieldsDraft === null}
             onClick={() => void persistPatch(
-              { taskCustomFields: fields },
-              taskCustomFieldsError(fields),
+              { taskCustomFields: fieldsForSave },
+              taskCustomFieldsError(fieldsForSave),
               () => setFieldsDraft(null),
               'حُفظت الحقول المخصصة',
             )}

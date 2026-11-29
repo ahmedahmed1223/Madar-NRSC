@@ -1,3 +1,4 @@
+import { taskAssigneeId, taskAssigneeName } from '../shared/assignedWork';
 import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
@@ -101,7 +102,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const canCreateTask = canAssign || canCreateOwn;
   const canManage = (task: EditorialTask) => {
     if (!teamIds) return canAssign;
-    const aid = task.assigneeId || task.assignedToId;
+    const aid = taskAssigneeId(task);
     if (aid) return teamIds.has(aid);
     return !!workflow?.allowSelfClaim && !!task.departmentId && scope.led.some((d) => d.id === task.departmentId);
   };
@@ -109,7 +110,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     !assignedOnly &&
     workflow?.allowSelfClaim === true &&
     RbacService.hasPermission(currentUser, 'tasks.view') &&
-    !(task.assigneeId || task.assignedToId) &&
+    !(taskAssigneeId(task)) &&
     (!task.departmentId || task.departmentId === actorDeptId) &&
     (!task.stationId || !currentUser.stationId || task.stationId === currentUser.stationId);
   const [savedTab, setActiveTabState] = useQueueFilter<TaskView>(currentUser.id, 'tasks', 'view', 'LIST', [...TASK_VIEWS]);
@@ -126,7 +127,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [selectedStatus, setSelectedStatus] = useQueueFilter(currentUser.id, 'tasks', 'status', 'ALL', TASK_STATUS_OPTIONS.map(option => option.value));
   const [priorityFilter, setPriorityFilter] = useQueueFilter<'ALL' | NewsPriority>(currentUser.id, 'tasks', 'priority', 'ALL', ['URGENT', 'HIGH', 'NORMAL', 'LOW']);
   const [categoryFilter, setCategoryFilter] = useQueueFilter(currentUser.id, 'tasks', 'category', 'ALL', categories.map((c) => c.id));
-  const [assigneeFilter, setAssigneeFilter] = useQueueFilter(currentUser.id, 'tasks', 'assignee', 'ALL', [...new Set(tasks.map(task => task.assigneeId || task.assignedToId).filter((id): id is string => !!id))]);
+  const [assigneeFilter, setAssigneeFilter] = useQueueFilter(currentUser.id, 'tasks', 'assignee', 'ALL', [...new Set(tasks.map(task => taskAssigneeId(task)).filter((id): id is string => !!id))]);
   const [overdueOnly, setOverdueOnly] = useQueueFilter(currentUser.id, 'tasks', 'overdueOnly', false);
   const [period, setPeriod] = useQueueFilter<TaskPeriod>(currentUser.id, 'tasks', 'period', () => {
     if (!assignedOnly) return 'ALL';
@@ -152,6 +153,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setMessageOrigin(null);
     setIsModalOpen(true);
   };
+
+  useEffect(() => {
+    if (focusId !== 'new' || !canCreateTask) return;
+    handleOpenAdd();
+    onClearFocus?.();
+  }, [focusId, canCreateTask]);
 
   useEffect(() => {
     const origin = takeMessageTask(currentUser.id);
@@ -308,14 +315,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   // One status vocabulary for the board and the table (older tasks use DONE for completed).
   const assigneeOf = (t: EditorialTask) =>
-    t.assigneeName || t.assignedToName || apiService.getUsers().find((u) => u.id === (t.assigneeId || t.assignedToId))?.fullName || 'غير مسندة';
+    taskAssigneeName(t) || apiService.getUsers().find((u) => u.id === (taskAssigneeId(t)))?.fullName || 'غير مسندة';
   const dueInPeriod = taskPeriodMatcher(period, now, settings.defaultTimezone);
-  const assigneeIds = [...new Set((tasks || []).map(task => task.assigneeId || task.assignedToId).filter((id): id is string => !!id))];
+  const assigneeIds = [...new Set((tasks || []).map(task => taskAssigneeId(task)).filter((id): id is string => !!id))];
   const assigneeOptions = assigneeIds.map(id => ({
     id,
     name: allUsers.find(user => user.id === id)?.fullName
-      || (tasks || []).find(task => (task.assigneeId || task.assignedToId) === id)?.assigneeName
-      || (tasks || []).find(task => (task.assigneeId || task.assignedToId) === id)?.assignedToName
+      || taskAssigneeName((tasks || []).find(task => taskAssigneeId(task) === id))
       || 'غير معروف',
   })).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
   useEffect(() => {
@@ -333,7 +339,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     if (!focusedTask && !dueInPeriod(t)) return false;
     if (priorityFilter !== 'ALL' && !(priorityFilter === 'URGENT' ? t.priority === 'URGENT' || t.priority === 'CRITICAL' : t.priority === priorityFilter)) return false;
     if (categoryFilter !== 'ALL' && t.categoryId !== categoryFilter) return false;
-    if (assigneeFilter !== 'ALL' && (t.assigneeId || t.assignedToId) !== assigneeFilter) return false;
+    if (assigneeFilter !== 'ALL' && (taskAssigneeId(t)) !== assigneeFilter) return false;
     if (overdueOnly && !taskOverdueMs(t, now)) return false;
     return !searchQuery.trim() || matchesQuery(searchQuery, t.title, t.description, assigneeOf(t), t.relatedEntityTitle);
   });

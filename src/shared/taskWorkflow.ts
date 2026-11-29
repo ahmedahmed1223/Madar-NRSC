@@ -4,6 +4,7 @@ import { AR, countLabel } from './arabicPlural';
 export type CanonicalTaskStatus = Exclude<TaskStatus, 'DONE'>;
 
 export interface TaskWorkflowRules {
+  escalationMinutes?: number;
   requireReview?: boolean;
   requireBlockedReason?: boolean;
   reopenManagersOnly?: boolean;
@@ -65,7 +66,9 @@ export function taskWorkflowError(value: unknown): string | null {
     'allowAssigneeCreateOwn',
   ];
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.entries(value).some(([key, item]) => !fields.includes(key) || typeof item !== 'boolean')) {
+      Object.entries(value).some(([key, item]) => key === 'escalationMinutes'
+        ? !Number.isSafeInteger(item) || Number(item) < 0 || Number(item) > 43200
+        : !fields.includes(key) || typeof item !== 'boolean')) {
     return 'خيارات سير عمل المهام غير صالحة';
   }
   return null;

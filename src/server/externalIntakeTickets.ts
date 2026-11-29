@@ -8,7 +8,10 @@ import type { NewsroomDatabase } from './db';
 import { moduleAllowedForUser } from './moduleAccess';
 
 export type IntakeTicket = {
-  kind: 'upload' | 'guest';
+  kind: 'upload' | 'guest' | 'work';
+  targetCollection?: 'tasks' | 'productionCards';
+  targetId?: string;
+  targetVersion?: number;
   issuer: string;
   expiresAt: string;
   usedAt?: string;
@@ -38,7 +41,7 @@ export function issueIntakeTicket(db: NewsroomDatabase, ticket: IntakeTicket) {
   return `/intake#${token}`;
 }
 
-export function issueContributorDropLink(db: NewsroomDatabase, issuer: string) {
+export function issueContributorDropLink(db: NewsroomDatabase, issuer: string, target?: Pick<IntakeTicket, 'targetCollection' | 'targetId' | 'targetVersion'>) {
   const { dailyLimit, expiryHours } = contributorDropLinkSettings(db.getRow('settings', SINGLETON_ID)?.d);
   if (!dailyLimit) return { status: 'paused' as const };
   return db.transaction(() => {
@@ -51,7 +54,7 @@ export function issueContributorDropLink(db: NewsroomDatabase, issuer: string) {
       return { status: 'limited' as const, retryAfter: Math.ceil((availableAt - now) / 1000) };
     }
     const expiresAt = new Date(now + expiryHours * HOUR_MS).toISOString();
-    const path = issueIntakeTicket(db, { kind: 'upload', issuer, expiresAt });
+    const path = issueIntakeTicket(db, { kind: target ? 'work' : 'upload', issuer, expiresAt, ...target });
     db.setMeta(key, JSON.stringify([...recent, now]));
     return { status: 'issued' as const, path, expiresAt };
   });

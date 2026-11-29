@@ -1,0 +1,52 @@
+name: Database compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_compatibility
+          POSTGRES_USER: madar_compatibility
+          POSTGRES_PASSWORD: madar_compatibility
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_compatibility -d madar_compatibility"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - name: Native JSONB, migration, read pool, authorization and durable work on PostgreSQL
+        env:
+          TEST_DATABASE_ENGINE: postgresql
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+        run: >-
+          npm test -- tests/server/postgresDriver.test.ts tests/server/postgresReadPool.test.ts
+          tests/server/taskAssigneeIndex.test.ts tests/server/databasePerformanceMigration.test.ts
+          tests/server/taskScheduling.test.ts tests/server/requestRouting.test.ts tests/server/chat.test.ts
+          tests/server/announcements.test.ts tests/server/operationalReports.test.ts
+          tests/server/trash.test.ts tests/server/retention.test.ts tests/server/externalIntake.test.ts
+          tests/server/primaryMediaStorage.test.ts tests/server/station-binding-retention.test.ts
+          tests/server/station-bound-planning.test.ts tests/server/stationHierarchy.test.ts
+          tests/server/referenceRenames.test.ts tests/server/newsArchive.test.ts

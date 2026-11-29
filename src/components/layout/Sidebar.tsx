@@ -54,6 +54,7 @@ import {
   CalendarRange,
   NotebookPen,
   Trash2,
+  Megaphone,
 } from 'lucide-react';
 import { EditorialTask, Episode, NewsItem, User } from '../../types';
 import { cardsAwaitingMyDecision, isManagerRole, reviewableNews } from '../../shared/managerToday';
@@ -251,6 +252,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     dashboard: { id: 'dashboard', label: 'الرئيسية', icon: LayoutDashboard, badge: null },
     messages: { id: 'messages', label: 'المراسلات', icon: MessagesSquare, badge: messagesBadge > 0 ? `${messagesBadge > 99 ? '99+' : messagesBadge}` : null, badgeColor: WAITING, count: messagesBadge },
     tasks: { id: 'tasks', label: 'المهام', icon: CheckSquare, badge: tasksBadge > 0 ? `${tasksBadge}` : null, badgeColor: WAITING, count: tasksBadge },
+    'work-calendar': { id: 'work-calendar', label: 'تقويم العمل', icon: Calendar, badge: null },
     'personal-tasks': { id: 'personal-tasks', label: 'مهامي الشخصية', icon: CheckSquare, badge: null },
     cards: { id: 'cards', label: 'التكليفات', icon: ClipboardList, badge: cardsBadge > 0 ? `${cardsBadge}` : null, badgeColor: WAITING, count: cardsBadge },
     requests: { id: 'requests', label: 'طلبات الأقسام', icon: ArrowLeftRight, badge: requestsBadge > 0 ? `${requestsBadge}` : null, badgeColor: WAITING, count: requestsBadge },
@@ -270,6 +272,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     media: { id: 'media', label: 'مكتبة الوسائط', icon: ImageIcon, badge: null },
     bookings: { id: 'bookings', label: 'حجز الموارد', icon: CalendarRange, badge: null },
     roster: { id: 'roster', label: 'المناوبات', icon: CalendarClock, badge: null },
+    announcements: { id: 'announcements', label: 'التعاميم والإعلانات', icon: Megaphone, badge: null },
     workload: { id: 'workload', label: 'متابعة الفرق والتكاليف', icon: Scale, badge: null },
     reports: { id: 'reports', label: 'التقارير', icon: BarChart3, badge: null },
     trash: { id: 'trash', label: 'سلة المحذوفات', icon: Trash2, badge: null },

@@ -5,7 +5,9 @@ import { FilterTabs } from '../components/common/FilterTabs';
 import { ApprovalChainEditor } from '../components/bulletins/ApprovalChainEditor';
 import { confirmSaved } from '../services/confirmSave';
 import { notify } from '../services/notify';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { CollectionPager } from '../components/common/CollectionPager';
+import { dataStore } from '../services/dataStore';
 import { CalendarClock, ChevronLeft, ChevronRight, Plus, Trash2, Edit2, X } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
@@ -77,6 +79,10 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
   const [form, setForm] = useState<NewForm | null>(null);
   const [formatDraft, setFormatDraft] = useState<FormatDraft | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { void dataStore.searchCollection('bulletins', date).catch(() => undefined); }, [date]);
+  const openRundown = (id: string) => {
+    void dataStore.loadCollectionContext('bulletins', id).then(() => onOpenBulletin(id)).catch(error => flash(false, error instanceof Error ? error.message : 'تعذر تحميل سياق النشرة'));
+  };
 
   const flash = (ok: boolean, text: string) => {
     setMessage({ ok, text });
@@ -129,7 +135,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
       setCreating(false);
       if (!ok) return;
       setForm(null);
-      onOpenBulletin(b.id);
+      openRundown(b.id);
     } catch (err: any) {
       setCreating(false);
       flash(false, err?.message || 'تعذر إنشاء النشرة');
@@ -286,7 +292,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                   <button
                     key={b.id}
                     type="button"
-                    onClick={() => onOpenBulletin(b.id)}
+                    onClick={() => openRundown(b.id)}
                     aria-label={`فتح ${b.title}`}
                     className="print-text text-right bg-white p-4 rounded-2xl border border-slate-200 hover:border-blue-400 hover:shadow-md transition-all space-y-3"
                   >
@@ -327,6 +333,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
               })}
             </div>
           )}
+          <CollectionPager collection="bulletins" query={date} noun="النشرات" />
         </>
       )}
 

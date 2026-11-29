@@ -4,13 +4,13 @@ import { selectReviewDeadlines, submittedForReview, reviewDeadlineLabel, reviewB
 import { useLiveData } from '../hooks/useLiveData';
 import { videosOf } from '../shared/newsVideos';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
-import { toLocalInputValue } from '../shared/dates';
 import { notify } from '../services/notify';
 import { useNewsListPreferences } from '../hooks/useNewsListPreferences';
 import { useWorkContext } from '../hooks/useWorkContext';
 import { workContextPage, type WorkContext } from '../shared/workContext';
 import { NEWS_COLUMNS, sanitizeNewsListPreferences } from '../shared/newsListPreferences';
 import { categoryBranchIds, categoryTree, resolveCategoryId } from '../shared/newsCategories';
+import { filterNewsList } from '../shared/newsListQuery';
 import { confirmDialog } from '../services/dialogs';
 import { canEditNewsContent, embargoLabel, isUnderEmbargo } from '../shared/newsWorkflow';
 import { matchesQuery } from '../shared/search';
@@ -172,22 +172,20 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   // Filter logic
   const sourceList = newsList || [];
   const [sort, toggleSort] = usePersistentSort<NewsSortKey>('nrcs_sort_news', { key: 'updatedAt', dir: 'desc' }, NEWS_SORT_KEYS);
-  const filteredNews = sortList(sourceList.filter((item) => {
-    if (activeTab === 'BREAKING') {
-      if (!isBreakingLive(item)) return false;
-    } else if (activeTab !== 'ALL' && item.status !== activeTab) return false;
-    if (categoryIds && !categoryIds.has(item.categoryId || resolveCategoryId(categories, item.categoryName || ''))) return false;
-    if (selectedSource !== 'ALL' && item.sourceId !== selectedSource) return false;
-    if (selectedPriority !== 'ALL' && item.priority !== selectedPriority) return false;
-    if (onlyMine && item.authorId !== currentUser.id) return false;
-    if (authorId !== 'ALL' && item.authorId !== authorId) return false;
-    const day = item.updatedAt ? toLocalInputValue(item.updatedAt).slice(0, 10) : '';
-    if (fromDate && (!day || day < fromDate)) return false;
-    if (toDate && (!day || day > toDate)) return false;
-    if (searchQuery.trim()) {
-      if (!matchesQuery(searchQuery, item.title, item.shortTitle, item.summary, item.authorName, item.categoryName, item.sourceName, item.locationName, item.keywords || [])) return false;
-    }
-    return true;
+  const filteredNews = sortList(filterNewsList({
+    items: sourceList,
+    tab: activeTab,
+    categories,
+    categoryIds,
+    selectedSource,
+    selectedPriority,
+    onlyMine,
+    currentUserId: currentUser.id,
+    authorId,
+    fromDate,
+    toDate,
+    searchQuery,
+    isBreakingLive,
   }), sort, newsSortValue);
 
   const reviewMode = activeTab === 'UNDER_REVIEW' && canReview;

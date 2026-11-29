@@ -298,6 +298,9 @@ interface GroupFormProps {
 const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, users, stations, onSaved, onGone }) => {
   const existing = group && group !== 'new' ? group : null;
   const owner = !existing || existing.ownerId === currentUser.id;
+  const manager = owner || !!existing?.adminIds?.includes(currentUser.id);
+  const [admins, setAdmins] = useState<string[]>([]);
+  const [ownerId, setOwnerId] = useState(currentUser.id);
   const [name, setName] = useState('');
   const [members, setMembers] = useState<string[]>([]);
   const [query, setQuery] = useState('');
@@ -305,6 +308,8 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
 
   useEffect(() => {
     setName(existing?.name || '');
+    setAdmins(existing?.adminIds || []);
+    setOwnerId(existing?.ownerId || currentUser.id);
     setMembers(existing?.memberIds || [currentUser.id]);
     setQuery('');
     setError(null);
@@ -323,33 +328,33 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
   const list = users.filter((u) => matchesQuery(query, u.fullName, u.jobTitle, stationName(stations, u.stationId)));
 
   return (
-    <FormPage isOpen={!!group} onClose={onClose} title={existing ? (owner ? 'إعدادات المجموعة' : existing.name) : 'مجموعة جديدة'} subtitle="رسائل المجموعة يقرؤها أعضاؤها فقط؛ من يُضاف لاحقاً يرى ما يُرسل بعد انضمامه" maxWidth="lg">
+    <FormPage isOpen={!!group} onClose={onClose} title={existing ? (manager ? 'إدارة المجموعة' : existing.name) : 'مجموعة جديدة'} subtitle="رسائل المجموعة يقرؤها أعضاؤها فقط؛ من يُضاف لاحقاً يرى ما يُرسل بعد انضمامه" maxWidth="lg">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          attempt(() => onSaved(apiService.saveConversation({ id: existing?.id, name, memberIds: members })));
+          attempt(() => onSaved(apiService.saveConversation({ id: existing?.id, name, memberIds: members, adminIds: admins, ownerId })));
         }}
         className="space-y-4"
       >
-        {owner ? (
+        {manager ? (
           <div>
             <label htmlFor="group-name" className="block text-sm font-bold text-slate-700 mb-1">اسم المجموعة *</label>
             <input id="group-name" data-autofocus required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: تغطية غزة — فريق المساء" className={INPUT} />
           </div>
         ) : (
-          <p className="text-sm text-slate-700">أنشأها {existing?.ownerName}. يعدّل اسمها وأعضاءها منشئها.</p>
+          <p className="text-sm text-slate-700">مالكها {existing?.ownerName}. يعدّل اسمها وأعضاءها المالك والمشرفون المفوضون.</p>
         )}
 
         <fieldset className="space-y-2">
           <legend className="text-sm font-bold text-slate-700">الأعضاء ({members.length})</legend>
-          {owner && <input type="search" aria-label="بحث عن زميل" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث بالاسم أو المحطة…" className={INPUT} />}
+          {manager && <input type="search" aria-label="بحث عن زميل" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث بالاسم أو المحطة…" className={INPUT} />}
           <ul className="max-h-72 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
-            {(owner ? list : users.filter((u) => members.includes(u.id))).map((u) => (
+            {(manager ? list : users.filter((u) => members.includes(u.id))).map((u) => (
               <li key={u.id}>
                 <label className="flex items-center gap-3 px-3 py-2 min-h-11">
-                  {owner && <input type="checkbox" checked={members.includes(u.id)} disabled={u.id === currentUser.id} onChange={() => setMembers((ids) => (ids.includes(u.id) ? ids.filter((x) => x !== u.id) : [...ids, u.id]))} />}
+                  {manager && <input type="checkbox" checked={members.includes(u.id)} disabled={u.id === ownerId || u.id === currentUser.id || (!owner && admins.includes(u.id))} onChange={() => { setMembers((ids) => (ids.includes(u.id) ? ids.filter((x) => x !== u.id) : [...ids, u.id])); setAdmins(ids => ids.filter(id => id !== u.id)); }} />}
                   <span className="min-w-0">
-                    <span className="block text-sm font-bold text-slate-900 truncate">{u.fullName}{u.id === existing?.ownerId ? ' (المنشئ)' : ''}</span>
+                    <span className="block text-sm font-bold text-slate-900 truncate">{u.fullName}{u.id === ownerId ? ' (المالك)' : admins.includes(u.id) ? ' (مشرف)' : ''}</span>
                     <span className="block text-xs text-slate-600 truncate">{u.jobTitle}{u.stationId ? ` — ${stationName(stations, u.stationId)}` : ''}</span>
                   </span>
                 </label>
@@ -357,6 +362,25 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
             ))}
           </ul>
         </fieldset>
+
+        {owner && (
+          <fieldset className="space-y-2 border-t border-slate-100 pt-3">
+            <legend className="text-sm font-bold text-slate-700">صلاحيات الإدارة</legend>
+            <p className="text-xs text-slate-600">المشرف يعدّل الاسم والأعضاء. المالك وحده يعيّن المشرفين وينقل الملكية ويحذف المجموعة.</p>
+            {users.filter(u => members.includes(u.id) && u.id !== ownerId).map(u => (
+              <label key={u.id} className="flex items-center gap-2 min-h-11 text-sm">
+                <input type="checkbox" checked={admins.includes(u.id)} onChange={() => setAdmins(ids => ids.includes(u.id) ? ids.filter(id => id !== u.id) : [...ids, u.id])} />
+                تفويض {u.fullName} بالإشراف
+              </label>
+            ))}
+            {existing && <label className="block text-sm font-bold text-slate-700">مالك المجموعة
+              <select aria-label="مالك المجموعة" className={INPUT} value={ownerId} onChange={e => setOwnerId(e.target.value)}>
+                {users.filter(u => members.includes(u.id)).map(u => <option key={u.id} value={u.id}>{u.fullName}</option>)}
+              </select>
+              <span className="block text-xs font-normal text-slate-600 mt-1">عند الحفظ تنتقل صلاحيات المالك إلى الزميل المختار.</span>
+            </label>}
+          </fieldset>
+        )}
 
         {error && <p role="alert" className="text-sm font-bold text-rose-700">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100">
@@ -378,8 +402,8 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
               مغادرة المجموعة
             </button>
           )}
-          <button type="button" onClick={onClose} className="min-h-11 px-4 rounded-xl text-sm text-slate-600 hover:bg-slate-100">{owner ? 'إلغاء' : 'إغلاق'}</button>
-          {owner && <button type="submit" className="min-h-11 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold">{existing ? 'حفظ' : 'إنشاء المجموعة'}</button>}
+          <button type="button" onClick={onClose} className="min-h-11 px-4 rounded-xl text-sm text-slate-600 hover:bg-slate-100">{manager ? 'إلغاء' : 'إغلاق'}</button>
+          {manager && <button type="submit" className="min-h-11 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold">{existing ? 'حفظ' : 'إنشاء المجموعة'}</button>}
         </div>
       </form>
     </FormPage>

@@ -9,6 +9,7 @@ import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
+import { CollectionPager } from '../components/common/CollectionPager';
 import { CardDetail } from '../components/cards/CardDetail';
 import { CardTimingValues } from '../components/cards/CardTimingValues';
 import { CardFormPage } from '../components/cards/CardFormPage';
@@ -136,6 +137,9 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   useEffect(() => {
     if (focusId) apiService.markNotificationsReadFor(`/cards/${focusId}`);
   }, [focusId, cards]);
+  useEffect(() => {
+    if (focusId) void dataStore.loadReferences('productionCards', [focusId]).catch(() => undefined);
+  }, [focusId]);
   const opened = focusId ? cards.find((c) => c.id === focusId) || null : null;
   const openCards = useMemo(() => cards.filter((c) => c.status === 'OPEN'), [cards]);
   const today = stationDay(now);
@@ -592,6 +596,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
           {filtered.length === 0 && empty(cards.length === 0 ? 'لا تكليفات بعد. يبدأ التكليف من «تكليف من قالب» ويرافق المادة حتى البث.' : 'لا تكليفات تطابق التصفية.')}
           <ul className="space-y-2">{page.visible.map((card) => cardRow(card))}</ul>
           <ShowMore remaining={page.remaining} onMore={page.showMore} noun="تكليف" />
+          <CollectionPager collection="productionCards" query={query} noun="التكليفات" />
         </section>
       )}
 

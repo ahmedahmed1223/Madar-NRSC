@@ -87,6 +87,7 @@ async function main() {
     { id: 'st-bench-main', name: 'المحطة الرئيسية — الرياض', isMain: true, linkedIds: [] as string[] },
     { id: 'st-bench-jeddah', name: 'محطة جدة', isMain: false, linkedIds: ['st-bench-main'] },
     { id: 'st-bench-cairo', name: 'محطة القاهرة', isMain: false, linkedIds: ['st-bench-main'] },
+    { id: 'st-bench-beirut', name: 'محطة بيروت', isMain: false, linkedIds: ['st-bench-main'] },
   ];
 
   const categories = [
@@ -124,7 +125,7 @@ async function main() {
     }
 
     // 3. 20 users across 3 stations
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 50; i++) {
       const id = `usr-bench-${i}`;
       const st = stations[i % stations.length];
       db.writeRow('users', id, {
@@ -138,8 +139,11 @@ async function main() {
       }, 200 + i, null);
     }
 
-    // 4. 2,000 archived news (180..540 days ago)
-    for (let i = 0; i < 2000; i++) {
+    const benchmarkHash = db.getCredentialsByEmail('admin@akhbar.tv')!.passwordHash;
+    for (let i = 0; i < 50; i++) db.setPassword(`usr-bench-${i}`, `bench.user.${i}@akhbar.tv`, benchmarkHash, false);
+
+    // 4. 5,000 archived news (180..540 days ago)
+    for (let i = 0; i < 5000; i++) {
       const id = `nws-bench-arch-${i}`;
       const cat = categories[i % categories.length];
       const topic = arabicTopics[i % arabicTopics.length];
@@ -154,8 +158,8 @@ async function main() {
         status: 'PUBLISHED',
         categoryId: cat.id,
         categoryName: cat.nameAr,
-        authorId: `usr-bench-${i % 20}`,
-        authorName: `محرر تجريبي ${(i % 20) + 1}`,
+        authorId: `usr-bench-${i % 50}`,
+        authorName: `محرر تجريبي ${(i % 50) + 1}`,
         stationId: st.id,
         publishDate: ts,
         createdAt: ts,
@@ -176,7 +180,7 @@ async function main() {
         description: `متابعة التقرير وتجهيز المواد المرئية للمحطة ${st.name}`,
         status: i % 3 === 0 ? 'IN_PROGRESS' : i % 3 === 1 ? 'TODO' : 'COMPLETED',
         priority: i % 4 === 0 ? 'HIGH' : 'MEDIUM',
-        assigneeId: `usr-bench-${i % 20}`,
+        assigneeId: `usr-bench-${i % 50}`,
         stationId: st.id,
         dueDate: due,
         createdAt: new Date(now - (i % 14) * 86_400_000).toISOString(),
@@ -207,7 +211,7 @@ async function main() {
         start: new Date(startMs).toISOString(),
         end: new Date(endMs).toISOString(),
         status: 'CONFIRMED',
-        bookedById: `usr-bench-${i % 20}`,
+        bookedById: `usr-bench-${i % 50}`,
         createdAt: new Date(now).toISOString(),
       }, 200 + i, null);
     }
@@ -252,7 +256,7 @@ async function main() {
         if (!res.ok) throw new Error(`GET /api/v1/data failed: ${res.status}`);
         return { bytes: buf.byteLength };
       },
-      '500 tasks, 200 bookings, 20 users, 3 stations (2,000 news in archive)',
+      '500 tasks, 200 bookings, 50 users, 4 stations (5,000 news in archive)',
     ));
 
     // Benchmark 2: Sync write batch (POST /api/v1/data/sync — 10 ops)
@@ -358,12 +362,12 @@ async function main() {
         }
         return { bytes: Buffer.byteLength(text) };
       },
-      'FTS5 + Arabic ranking over 2,000 archived stories',
+      'FTS5 + Arabic ranking over 5,000 archived stories',
     ));
 
     // Benchmark 5: Reference rename propagation
     results.push(await benchLoop(
-      'Reference rename propagation (category -> ~400 news)',
+      'Reference rename (no dependent row rewrites)',
       1,
       10,
       async (i) => {
@@ -389,12 +393,49 @@ async function main() {
         if (!parsed.results?.[0]?.ok) throw new Error(`Reference rename rejected: ${text}`);
         return { bytes: Buffer.byteLength(text) };
       },
-      'Indexed listByJsonField + atomic update of 400 referencing news rows',
+      'Reference name resolves by ID; dependent revisions remain unchanged',
     ));
+
+    // Fifty independent authenticated sessions, each reading and writing its own task.
+    const cookies: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      const login = await fetch(`${baseUrl}/api/v1/auth/login`, { method: 'POST', headers: CSRF_HEADERS,
+        body: JSON.stringify({ email: `bench.user.${i}@akhbar.tv`, password: DEMO_PASSWORD }) });
+      if (!login.ok) throw new Error(`Load user login ${i} failed: ${login.status}`);
+      cookies.push(login.headers.get('set-cookie')!.split(';')[0]);
+    }
+    const bootstrapTimes: number[] = [];
+    const bootstrapBytes: number[] = [];
+    const writeTimes: number[] = [];
+    const writeBytes: number[] = [];
+    await Promise.all(cookies.map(async (userCookie, index) => {
+      let started = performance.now();
+      const bootstrap = await fetch(`${baseUrl}/api/v1/data`, { headers: { Cookie: userCookie } });
+      const bytes = await bootstrap.arrayBuffer();
+      if (!bootstrap.ok) throw new Error(`Load bootstrap ${index}: ${bootstrap.status}`);
+      bootstrapTimes.push(performance.now() - started); bootstrapBytes.push(bytes.byteLength);
+      started = performance.now();
+      const id = `task-load-${index}`;
+      const response = await fetch(`${baseUrl}/api/v1/data/sync`, { method: 'POST', headers: { ...CSRF_HEADERS, Cookie: userCookie },
+        body: JSON.stringify({ ops: [{ c: 'personalTasks', id, op: 'upsert', d: { id, title: `Load task ${index}`, notes: '', completed: false, dueAt: null, reminderAt: null, ownerId: `usr-bench-${index}` } }] }) });
+      const text = await response.text();
+      if (!response.ok || !JSON.parse(text).results?.every((result: { ok: boolean }) => result.ok)) throw new Error(`Load write ${index} refused: ${text}`);
+      writeTimes.push(performance.now() - started); writeBytes.push(Buffer.byteLength(text));
+      if (!db.getRow('personalTasks', id)?.d) throw new Error(`Lost load write ${index}`);
+    }));
+    results.push(summarize('50 concurrent users: bootstrap', bootstrapTimes, bootstrapBytes, '50 sessions / 4 stations / 5,000 archived news'));
+    results.push(summarize('50 concurrent users: personal task write', writeTimes, writeBytes, '50 acknowledged distinct writes; verified persisted'));
+    if (process.argv.includes('--gate')) {
+      const budgets = [3000, 1000];
+      const measured = results.slice(-2);
+      for (let index = 0; index < measured.length; index++) if (measured[index].p95Ms > budgets[index]) {
+        throw new Error(`${measured[index].name} p95 ${measured[index].p95Ms.toFixed(1)}ms exceeds ${budgets[index]}ms budget`);
+      }
+    }
 
     // Print report
     console.log('\nMadar NRCS Newsroom Performance Benchmark (SQLite WAL)');
-    console.log(`Dataset seeded in ${seedMs.toFixed(1)} ms: 2,000 archived news, 500 tasks, 200 bookings, 20 users, 3 stations\n`);
+    console.log(`Dataset seeded in ${seedMs.toFixed(1)} ms: 5,000 archived news, 500 tasks, 200 bookings, 50 users, 4 stations\n`);
     console.log('| Benchmark | Runs | p50 (ms) | p95 (ms) | Avg (ms) | Avg Payload (KB) | Notes |');
     console.log('|---|---:|---:|---:|---:|---:|---|');
     for (const r of results) {

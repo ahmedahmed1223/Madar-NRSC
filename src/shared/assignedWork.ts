@@ -9,6 +9,10 @@ export function taskAssigneeId(task: Pick<EditorialTask, 'assigneeId' | 'assigne
   return task?.assigneeId || task?.assignedToId;
 }
 
+export function taskAssigneeName(task: Pick<EditorialTask, 'assigneeName' | 'assignedToName'> | undefined): string | undefined {
+  return task?.assigneeName || task?.assignedToName;
+}
+
 export function taskAssignedTo(task: Pick<EditorialTask, 'assigneeId' | 'assignedToId'> | undefined, userId: string): boolean {
   return taskAssigneeId(task) === userId;
 }

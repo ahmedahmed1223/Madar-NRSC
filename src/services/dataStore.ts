@@ -374,6 +374,45 @@ export class DataStore {
     return result.rows.length > 0;
   }
 
+  /** Load referenced rows independently of the visible list window (e.g. open rundown/media links). */
+  async loadReferences(collection: CollectionName, ids: string[]): Promise<EntityRow[]> {
+    const unique = [...new Set(ids)].filter(id => typeof id === 'string' && id.length > 0).slice(0, 200);
+    if (!unique.length || !this.userId) return [];
+    const lifecycle = this.lifecycle;
+    const userId = this.userId;
+    const result = await this.request<{ success: boolean; rows: EntityRow[] }>(
+      '/api/v1/data/references',
+      { method: 'POST', json: { collection, ids: unique }, signal: this.lifecycleController?.signal },
+    );
+    if (!this.isCurrent(lifecycle, userId)) return [];
+    this.mergeCollectionRows(result.rows);
+    return result.rows;
+  }
+  /** Load the complete bounded child context for an opened rundown without paging other bulletins. */
+  async loadCollectionContext(collection: 'episodes' | 'bulletins', id: string): Promise<EntityRow[]> {
+    if (!id || !this.userId) return [];
+    const lifecycle = this.lifecycle;
+    const userId = this.userId;
+    const result = await this.request<{ success: boolean; parent: EntityRow; rows: EntityRow[] }>(
+      '/api/v1/data/context',
+      { method: 'POST', json: { collection, id }, signal: this.lifecycleController?.signal },
+    );
+    if (!this.isCurrent(lifecycle, userId)) return [];
+    const rows = [result.parent, ...result.rows];
+    this.mergeCollectionRows(rows);
+    const mediaIds = new Set<string>();
+    for (const row of rows) {
+      const data = row.d;
+      if (Array.isArray(data?.mediaIds)) data.mediaIds.forEach((mediaId: unknown) => typeof mediaId === 'string' && mediaIds.add(mediaId));
+      if (Array.isArray(data?.sourceMediaIds)) data.sourceMediaIds.forEach((mediaId: unknown) => typeof mediaId === 'string' && mediaIds.add(mediaId));
+      if (data?.resultMediaId) mediaIds.add(data.resultMediaId);
+      if (data?.clipMediaId) mediaIds.add(data.clipMediaId);
+      if (Array.isArray(data?.videos)) for (const video of data.videos) if (video?.kind === 'library' && video.mediaId) mediaIds.add(video.mediaId);
+      if (Array.isArray(data?.rundown)) for (const segment of data.rundown) if (Array.isArray(segment?.mediaIds)) segment.mediaIds.forEach((mediaId: unknown) => typeof mediaId === 'string' && mediaIds.add(mediaId));
+    }
+    if (mediaIds.size) await this.loadReferences('media', [...mediaIds]);
+    return rows;
+  }
   /** Full-history search is requested only when the user searches; the server filters rows first. */
   async searchCollection(collection: CollectionName, query: string, signal?: AbortSignal): Promise<EntityRow[]> {
     const text = query.trim();

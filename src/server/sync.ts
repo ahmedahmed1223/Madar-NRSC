@@ -1,3 +1,8 @@
+import { operationalReport } from './operationalReports';
+import { canOpenScreen } from '../shared/screens';
+import { findUserRole } from '../shared/rbac';
+import { canonicalTaskPayload } from '../shared/canonicalTask';
+import { canonicalMediaAsset, canonicalNewsItem } from '../shared/mediaCompatibility';
 import { EventEmitter } from 'events';
 import { createHash } from 'node:crypto';
 import {
@@ -41,20 +46,19 @@ import { stampGuestBookingTimes } from '../shared/coverageOverlap';
 import { updateWorkReminders } from './workReminders';
 import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { departmentTaskIds } from './departmentWork';
-import { applyDepartmentSettings, departmentIdOf } from '../shared/departments';
+import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { supportTrack } from '../shared/trackSupport';
 import { newId } from '../shared/ids';
 import { findShow } from '../shared/bulletins';
 import type { RoleDefinition } from '../shared/rbac';
 import { statusLabel } from '../shared/labels';
 import { alertForNewsKeywords, localStamp } from './notifications';
-import { bookingConflicts, type Booking } from '../shared/planning';
 import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
 import { messageActionOrigin } from '../shared/messageActions';
 import { recordOneTimeMediaUse } from './mediaUsage';
 import { newAutoTranscriptionJob } from './autoMediaTranscription';
-import { archiveRemovedStations, managedScopeError, rememberStationSettings, stationGroupsOf, stationScope, stationsArchiveOf, stationsOf } from '../shared/stations';
+import { archiveRemovedStations, managedScopeError, stationGroupsOf, stationScope, stationsArchiveOf, stationsOf } from '../shared/stations';
 import { roleAuditEntries, settingsAuditEntries, userAuditEntries, type AuditEntryDraft } from '../shared/auditTrail';
 import { mergeCardOutputs } from './cardConsolidation';
 import { stampWorkflowPublication } from '../shared/workflowPublication';
@@ -81,7 +85,6 @@ import {
   stampMessage,
   stampTaskContextSnapshot,
   stampCardContextSnapshot,
-  propagateReferenceRename,
 } from './syncStampers';
 import {
   notifyUser,
@@ -125,18 +128,28 @@ changeBus.setMaxListeners(0);
 export const SSE_REV_COALESCE_MS = 80;
 
 /** Micro-batches rapid `changeBus` revision bursts into one flush with the latest revision. */
-export function createRevCoalescer(flush: (rev: number) => void, delayMs = SSE_REV_COALESCE_MS) {
+export function createRevCoalescer(flush: (rev: number, collections?: CollectionName[]) => void, delayMs = SSE_REV_COALESCE_MS) {
   let pendingRev: number | null = null;
+  let pendingCollections = new Set<CollectionName>();
+  let unscoped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  const push = (rev: number) => {
+  const push = (rev: number, collections?: readonly CollectionName[]) => {
     pendingRev = rev;
+    if (!collections) unscoped = true;
+    else collections.forEach(collection => pendingCollections.add(collection));
     if (timer !== null) return;
     timer = setTimeout(() => {
       timer = null;
       const latest = pendingRev;
       pendingRev = null;
-      if (latest !== null) flush(latest);
+      const collections = unscoped ? undefined : [...pendingCollections].sort();
+      pendingCollections = new Set();
+      unscoped = false;
+      if (latest !== null) {
+        if (collections) flush(latest, collections);
+        else flush(latest);
+      }
     }, delayMs);
   };
 
@@ -146,6 +159,8 @@ export function createRevCoalescer(flush: (rev: number) => void, delayMs = SSE_R
       timer = null;
     }
     pendingRev = null;
+    pendingCollections.clear();
+    unscoped = false;
   };
 
   return { push, cancel };
@@ -211,6 +226,10 @@ export class SyncService {
   }
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
+    if (row.c === 'announcements' && row.d && !row.deleted) {
+      const { recipientIds, ...announcement } = row.d;
+      return { ...row, d: { ...announcement, isRecipient: !Array.isArray(recipientIds) || recipientIds.includes(auth.user.id) } };
+    }
     if (isTaskTrashCollection(row.c) && row.d?.deletedAt) {
       return { c: row.c, id: row.id, v: row.v, p: row.p, deleted: true };
     }
@@ -226,10 +245,16 @@ export class SyncService {
   private canPageCollection(auth: AuthContext, collection: CollectionName): boolean {
     if (collection === 'guests') return auth.can('guests.view') || auth.can('guests.manage');
     if (collection === 'tasks') return moduleAllowed(auth, 'tasks') && (auth.can('tasks.view') || auth.can('tasks.create_assign') || !!auth.departmentTaskMembers?.());
-    if (collection === 'episodes') {
-      return moduleAllowed(auth, 'programmes') &&
-        (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('episodes.create') || auth.can('episodes.edit') || !!auth.productionAssignments?.().size);
-    }
+    if (collection === 'productionCards') return moduleAllowed(auth, 'assignments') && (auth.can('cards.view') || auth.can('cards.work') || auth.can('cards.manage'));
+    if (collection === 'requests') return moduleAllowed(auth, 'requests') && (auth.can('requests.create') || auth.can('requests.manage'));
+    // With the library disabled, visible() limits this to linked assets the user may read.
+    if (collection === 'media') return auth.can('media.view') || auth.can('media.upload');
+    if (collection === 'bulletins' || collection === 'bulletinStories') return moduleAllowed(auth, 'bulletins') &&
+      (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('bulletins.edit') || auth.can('bulletins.manage') || auth.can('bulletins.approve') || !!auth.productionAssignments?.().size);
+    if (collection === 'bookings') return moduleAllowed(auth, 'planning') && (auth.can('resources.book') || auth.can('resources.manage') || auth.can('system.settings'));
+    if (collection === 'diary') return moduleAllowed(auth, 'planning');
+    if (collection === 'episodes') return moduleAllowed(auth, 'programmes') &&
+      (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('episodes.create') || auth.can('episodes.edit') || !!auth.productionAssignments?.().size);
     return false;
   }
 
@@ -239,6 +264,13 @@ export class SyncService {
     if (collection === 'guests') return matchesQuery(query, data.fullName, data.organization, data.jobTitle, data.specialty, ...(auth.can('guests.manage') ? [data.email, data.phone] : []));
     if (collection === 'tasks') return matchesQuery(query, data.title, data.description, data.assigneeName, data.assignedToName, data.relatedEntityTitle);
     if (collection === 'episodes') return matchesQuery(query, data.title, data.programName, data.presenterName, data.producerName, data.studioName, String(data.episodeNumber ?? ''));
+    if (collection === 'productionCards') return matchesQuery(query, data.title, data.brief, data.ownerName, data.target?.title, data.templateName, ...(data.steps || []).map((step: any) => step.assigneeName));
+    if (collection === 'requests') return matchesQuery(query, data.title, data.details, data.requesterName, data.assigneeName, data.addressedToName, data.link?.title, ...(data.lines || []).map((line: any) => line.description));
+    if (collection === 'media') return matchesQuery(query, data.title, data.fileName, data.originalName, data.description, ...(data.tags || []));
+    if (collection === 'bulletins') return matchesQuery(query, data.title, data.date, data.startTime, data.kind, data.studioName, data.editorName);
+    if (collection === 'bulletinStories') return matchesQuery(query, data.title, data.summary, data.body, data.slug, data.reporterName, data.writerName);
+    if (collection === 'bookings') return matchesQuery(query, data.title, data.description, data.start, data.end, data.status);
+    if (collection === 'diary') return matchesQuery(query, data.title, data.description, data.location, data.notes, data.date, data.category);
     return false;
   }
 
@@ -263,7 +295,8 @@ export class SyncService {
       const matches = this.db.listCollection(collection)
         .filter(row => this.visible(auth, row) &&
           (!after || row.p > after.position || (row.p === after.position && row.id > after.id)) &&
-          this.matchesCollectionSearch(auth, collection, row.d, query));
+          this.matchesCollectionSearch(auth, collection, row.d, query))
+        .sort((a, b) => a.p - b.p || a.id.localeCompare(b.id));
       const page = matches.slice(0, limit);
       const rows = page.map(row => this.readableRow(auth, row));
       const last = page[page.length - 1];
@@ -349,15 +382,7 @@ export class SyncService {
     }
   }
 
-  /** Departments, station groups and the station archive follow the stored settings (shared helpers read them). */
-  private applySettings() {
-    const settings = this.db.getRow('settings', SINGLETON_ID)?.d;
-    applyDepartmentSettings(settings);
-    rememberStationSettings(settings);
-  }
-
   bootstrap(auth: AuthContext) {
-    this.applySettings();
     const rev = this.db.currentRev();
     if (this.bootstrapRows.rev !== rev || this.bootstrapRows.generation !== this.db.generation) {
       this.bootstrapRows = { rev, generation: this.db.generation, rows: new Map() };
@@ -394,15 +419,62 @@ export class SyncService {
       }
       collections[name] = rows.filter((r) => this.visible(auth, r)).map((r) => this.readableRow(auth, r));
     }
+    // Keep records referenced by the first visible work windows available to synchronous getters.
+    // These supplemental rows never affect the canonical position/id cursor.
+    const referenceRows = (sources: CollectionName[]) => sources.flatMap(source => collections[source] || []);
+    const cardIds = new Set<string>();
+    for (const row of referenceRows(['requests'])) if (row.d?.supportCardId) cardIds.add(row.d.supportCardId);
+    if (cardIds.size) {
+      const pinned = this.collectionReferences(auth, 'productionCards', [...cardIds]) || [];
+      collections.productionCards = [...new Map([...(collections.productionCards || []), ...pinned].map(row => [row.id, row])).values()];
+    }
+    const mediaIds = new Set<string>();
+    for (const row of referenceRows(['news', 'productionCards', 'requests', 'bulletinStories', 'episodes'])) {
+      const data = row.d;
+      if (Array.isArray(data?.mediaIds)) data.mediaIds.forEach((id: unknown) => typeof id === 'string' && mediaIds.add(id));
+      if (Array.isArray(data?.sourceMediaIds)) data.sourceMediaIds.forEach((id: unknown) => typeof id === 'string' && mediaIds.add(id));
+      if (data?.resultMediaId) mediaIds.add(data.resultMediaId);
+      if (data?.clipMediaId) mediaIds.add(data.clipMediaId);
+      if (Array.isArray(data?.videos)) for (const video of data.videos) if (video?.kind === 'library' && video.mediaId) mediaIds.add(video.mediaId);
+      if (Array.isArray(data?.rundown)) for (const segment of data.rundown) if (Array.isArray(segment?.mediaIds)) segment.mediaIds.forEach((id: unknown) => typeof id === 'string' && mediaIds.add(id));
+    }
+    if (mediaIds.size) {
+      const pinned = this.collectionReferences(auth, 'media', [...mediaIds]) || [];
+      collections.media = [...new Map([...(collections.media || []), ...pinned].map(row => [row.id, row])).values()];
+    }
     return { rev, access: this.accessRevision(auth), modules: moduleAvailability(auth), collections, windows };
   }
 
+  /** Exact-reference reads do not advance the list cursor and use canonical visibility/redaction. */
+  collectionReferences(auth: AuthContext, collection: CollectionName, ids: string[]) {
+    if (!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) || !this.canPageCollection(auth, collection)) return null;
+    const unique = [...new Set(ids)].filter(id => typeof id === 'string' && ENTITY_ID_PATTERN.test(id)).slice(0, 200);
+    return unique.flatMap(id => {
+      const row = this.db.getRow(collection, id);
+      return row && this.visible(auth, row) ? [this.readableRow(auth, row)] : [];
+    });
+  }
+
+  /** An opened rundown gets its complete child-story context without fetching every bulletin. */
+  collectionContext(auth: AuthContext, collection: 'episodes' | 'bulletins', id: string) {
+    const parent = this.db.getRow(collection, id);
+    if (!parent || !this.visible(auth, parent)) return null;
+    const parentRow = this.readableRow(auth, parent);
+    const rows = collection === 'bulletins'
+      ? this.db.listCollection('bulletinStories').filter(row => row.d?.bulletinId === id && this.visible(auth, row)).map(row => this.readableRow(auth, row))
+      : [];
+    return { parent: parentRow, rows };
+  }
+
   collectionPage(auth: AuthContext, collection: CollectionName, cursor: string | null, limit = COLLECTION_PAGE_LIMIT, query = '') {
-    this.applySettings();
     if (!PAGED_BOOTSTRAP_COLLECTIONS.has(collection)) return null;
     if (!this.canPageCollection(auth, collection)) return null;
     if (cursor !== null && !isValidCollectionPageCursor(cursor)) return null;
     return this.readCollectionPage(auth, collection, cursor, limit, query);
+  }
+
+  operationalSummary(auth: AuthContext, filters: { days: string; category: string; department: string }) {
+    return operationalReport(this.db, auth, row => this.visible(auth, row), filters);
   }
 
   episodeSummaries(auth: AuthContext) {
@@ -491,7 +563,7 @@ export class SyncService {
    * runs in its own transaction; one rejected op never blocks the others.
    */
   apply(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] {
-    this.applySettings();
+    const beforeRevision = this.db.currentRev();
     const results = ops.map((op): SyncOpResult => {
       const result = this.applyOne(auth, op, ip);
       if (result.ok && ['settings', 'roles', 'users'].includes(op.c)) auth = buildAuthContext(this.db, this.db.getRow('users', auth.user.id)?.d || auth.user, auth.sessionId);
@@ -501,19 +573,16 @@ export class SyncService {
       if (result.ok === false && result.current) return { ...result, current: this.readableRow(auth, result.current) };
       return result;
     });
-    if (ops.some((op) => op?.c === 'settings')) this.applySettings();
-    if (results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev());
+    if (results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
     return results;
   }
 
   consolidateCards(auth: AuthContext, id: string, choice: Parameters<typeof mergeCardOutputs>[3], ip?: string) {
-    this.applySettings();
     mergeCardOutputs(this.db, auth, id, choice, op => this.applyOne(auth, op, ip));
     changeBus.emit('rev', this.db.currentRev());
   }
 
   createAccount(auth: AuthContext, id: string, profile: Record<string, unknown>, attachCredentials: () => void, ip?: string): SyncOpResult {
-    this.applySettings();
     const result = this.db.transaction(() => {
       const created = this.applyOne(auth, { c: 'users', op: 'upsert', id, d: profile }, ip);
       if (created.ok) attachCredentials();
@@ -524,7 +593,6 @@ export class SyncService {
   }
 
   restoreTrash(auth: AuthContext, collection: TrashCollection, id: string, baseV: number, ip?: string): SyncOpResult {
-    this.applySettings();
     const result = this.applyOne(auth, { c: collection, id, op: 'upsert', baseV, d: {} }, ip, true);
     if (result.ok) changeBus.emit('rev', this.db.currentRev());
     return result;
@@ -679,6 +747,8 @@ export class SyncService {
         let after: any = { ...incoming };
         if (COLLECTIONS[collection].kind === 'list') after.id = id;
         after = stamp(collection, after, auth, ip);
+        if (collection === 'media') after = canonicalMediaAsset(after);
+        if (collection === 'news') after = canonicalNewsItem(after);
         if (collection === 'users' && before) {
           for (const field of ['workflowRoles', 'workflowDelegations'] as const) {
             if (!Object.hasOwn(after, field) && Object.hasOwn(before, field)) after[field] = before[field];
@@ -734,12 +804,14 @@ export class SyncService {
             after = { ...after, addressedToId: member.id, addressedToName: member.fullName };
             if (before) after.history = [...after.history, { status: after.status, byId: auth.user.id, byName: auth.user.fullName, at: after.updatedAt,
               redirectedFromId: before.addressedToId, note: `أُعيد التوجيه إلى ${member.fullName}` }];
-          } else if (!before && after.addressedToId) {
+          } else if (after.addressedToId && (!before || destination !== before.addressedToId)) {
             // A named colleague must be a real, active member of the receiving department.
             const member = this.db.getRow('users', String(after.addressedToId))?.d;
-            if (!member || member.isActive === false || departmentIdOf(member) !== after.departmentId) {
+            if (!member || member.isActive === false || departmentIdOf(member, departmentsOf(this.db.getRow('settings', SINGLETON_ID)?.d)) !== after.departmentId) {
               throw new SyncReject('INVALID', 'الزميل المختار ليس من القسم المنفذ للطلب');
             }
+            const recipient = buildAuthContext(this.db, member, 'request-recipient');
+            if (!moduleAllowed(recipient, 'requests', after.stationId) || !canOpenScreen('requests', findUserRole(member, recipient.roles), recipient.can, member.role === 'SUPER_ADMIN')) throw new SyncReject('INVALID', 'المستلم لا يستطيع الوصول إلى وحدة الطلبات');
             after = { ...after, addressedToName: member.fullName };
           }
         }
@@ -762,7 +834,7 @@ export class SyncService {
             const status = after.status === 'DONE' ? 'COMPLETED' : after.status;
             const finished = status === 'COMPLETED';
             const now = new Date().toISOString();
-            const { assignedToId: _legacyId, assignedToName: _legacyName, ...canonicalTask } = after;
+            const canonicalTask = canonicalTaskPayload(after);
             const checklist = Array.isArray(after.checklist)
               ? after.checklist.map((item: any) => {
                   const prev = Array.isArray(before?.checklist)
@@ -878,7 +950,9 @@ export class SyncService {
         if (collection === 'messages') after = stampMessage(this.db, after, auth);
         if (collection === 'conversations') {
           const now = new Date().toISOString();
-          after = { ...after, name: String(after.name).trim(), ownerId: before?.ownerId || auth.user.id, ownerName: before?.ownerName || auth.user.fullName, createdAt: before?.createdAt || now, updatedAt: now };
+          const ownerId = before ? (after.ownerId || before.ownerId) : auth.user.id;
+          const owner = this.db.getRow('users', ownerId)?.d;
+          after = { ...after, name: String(after.name).trim(), ownerId, ownerName: owner?.fullName || before?.ownerName || auth.user.fullName, adminIds: after.adminIds || [], createdAt: before?.createdAt || now, updatedAt: now };
         }
         if (collection === 'chatReads') after = { id, userId: auth.user.id, seen: after.seen, updatedAt: new Date().toISOString() };
         if (collection === 'workflowTemplates' && !after.deletedAt) {
@@ -937,7 +1011,7 @@ export class SyncService {
           const resource = this.db.getRow('resources', String(after.resourceId))?.d;
           if (!resource || resource.deletedAt) throw new SyncReject('INVALID', 'المورد غير موجود');
           if (resource.isActive === false && (!before || before.resourceId !== after.resourceId)) throw new SyncReject('INVALID', `${resource.name} خارج الخدمة حالياً`);
-          const clash = bookingConflicts(after, this.db.listBookingsForResource(String(after.resourceId)).map((r) => r.d) as Booking[])[0];
+          const clash = this.db.listBookingConflicts(after)[0]?.d;
           if (clash) {
             throw new SyncReject('INVALID', `${resource.name} محجوز في هذا الوقت: «${clash.title}» (${localStamp(clash.start)}–${localStamp(clash.end, false)}) باسم ${clash.bookedByName || 'زميل'}`);
           }
@@ -1041,7 +1115,6 @@ export class SyncService {
           }
         }
 
-        propagateReferenceRename(this.db, collection, id, before, after);
 
         if (collection === 'users') {
           if (before && before.email !== after.email) this.db.updateCredentialEmail(id, String(after.email).toLowerCase());

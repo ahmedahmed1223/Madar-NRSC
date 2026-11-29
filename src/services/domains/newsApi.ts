@@ -18,7 +18,7 @@ import { apiFetch } from '../http';
 import { moveNewsToTrash } from '../newsTrash';
 import { RbacService } from '../rbacService';
 import type { NewsItem, NewsStatus, Story, User, WireItem } from '../../types';
-import { ApiDomainDeps, getSnapshot, getStored, setStored, STORAGE_KEYS } from './storeContext';
+import { ApiDomainDeps, getReferencedSnapshot, getSnapshot, getStored, setStored, STORAGE_KEYS } from './storeContext';
 
 export interface WireFeedStatus {
   sourceId: string;
@@ -78,7 +78,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
   }
 
   function getNews(): NewsItem[] {
-    const items = getSnapshot<NewsItem[]>(STORAGE_KEYS.NEWS, []);
+    const items = getReferencedSnapshot<NewsItem>('news');
     return items.filter((n) => !n.deletedAt);
   }
 
@@ -306,7 +306,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
 
   // --- STORIES ---
   function getStories(): Story[] {
-    return getSnapshot<Story[]>(STORAGE_KEYS.STORIES, []).filter((s) => !s.deletedAt);
+    return getReferencedSnapshot<Story>('stories').filter((s) => !s.deletedAt);
   }
 
   function getStory(id: string): Story | undefined {
@@ -375,7 +375,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
 
   // --- AGENCY WIRES ---
   function getWires(): WireItem[] {
-    return getSnapshot<WireItem[]>(COLLECTIONS.wires.storageKey, []);
+    return getReferencedSnapshot<WireItem>('wires');
   }
 
   async function getWireStatus(): Promise<WireStatusInfo> {

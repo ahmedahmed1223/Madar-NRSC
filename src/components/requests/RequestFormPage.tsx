@@ -1,6 +1,10 @@
+import { newId } from '../../shared/ids';
 import React, { useEffect, useState } from 'react';
 import { FormPage } from '../common/FormPage';
 import { apiService } from '../../services/api';
+import { assignmentScope } from '../../shared/assignmentScope';
+import { stationsOf } from '../../shared/stations';
+import { departmentsAtStation, departmentsOf, departmentIdOf } from '../../shared/departments';
 import { departmentName } from '../../shared/departments';
 import { supportTrack } from '../../shared/trackSupport';
 import { cardWorkflowTrack } from '../../shared/workflowAccess';
@@ -36,7 +40,11 @@ interface RequestFormPageProps {
 
 /** Sends a request to another department (montage, graphics, studio, ...). */
 export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClose, draft, onCreated, editing }) => {
+  const [requestId, setRequestId] = useState('');
   const [type, setType] = useState<RequestType>('MONTAGE');
+  const [destinationStation, setDestinationStation] = useState('');
+  const [destinationDepartment, setDestinationDepartment] = useState('production');
+  const [recipientId, setRecipientId] = useState('');
   const [supportCardId, setSupportCardId] = useState('');
   const [supportManagerId, setSupportManagerId] = useState('');
   const [title, setTitle] = useState('');
@@ -51,6 +59,12 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
 
   useEffect(() => {
     if (!isOpen) return;
+    setRequestId(draft?.id || newId('req'));
+    const actor = apiService.getCurrentUser();
+    const availableStations = assignmentScope(actor, apiService.getSettings()).stations;
+    setDestinationStation(editing?.stationId || actor.stationId || [...availableStations][0] || '');
+    setDestinationDepartment(editing?.departmentId || 'production');
+    setRecipientId(editing?.addressedToId || '');
     setSupportCardId(editing?.supportCardId || draft?.supportCardId || '');
     setSupportManagerId(editing?.addressedToId || '');
     if (editing) {
@@ -84,6 +98,7 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
       try {
         // updateRequest applies the same rules as the server (only the sender, only while open).
         apiService.updateRequest(editing.id, {
+          ...(!supportTrack(type) ? { addressedToId: recipientId || undefined } : {}),
           title: title.trim(),
           details: details.trim(),
           priority: urgent ? 'URGENT' : 'NORMAL',
@@ -104,12 +119,13 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
       }
       return;
     }
-    const requiresConfirmation = !!draft?.messageOrigin || !!supportTrack(type);
+    const requiresConfirmation = true;
     if (requiresConfirmation) setSaving(true);
     try {
       const req = apiService.createRequest({
-        id: draft?.id,
+        id: draft?.id || requestId,
         type,
+        ...(!supportTrack(type) ? { stationId: destinationStation || undefined, departmentId: type === 'GENERAL' ? destinationDepartment : requestTypeOf(type)?.departmentId, addressedToId: recipientId || undefined } : {}),
         ...(supportTrack(type) ? { supportCardId, addressedToId: supportManagerId } : {}),
         title,
         details,
@@ -139,15 +155,21 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
   const supportCards = isOpen && track && !editing ? apiService.getCards().filter(card => card.status === 'OPEN' &&
     (card.ownerId === me.id || card.createdById === me.id) && cardWorkflowTrack(card) !== track) : [];
   const managers = isOpen && track && !editing ? supportDestinations(me, track, true, me.id) : [];
-  const canViewMedia = RbacService.hasPermission(me, 'media.view') || RbacService.hasPermission(me, 'media.upload');
+  const canViewMedia = RbacService.canOpenScreen(me, 'media') && (RbacService.hasPermission(me, 'media.view') || RbacService.hasPermission(me, 'media.upload'));
+  const settings = apiService.getSettings();
+  const stationScope = assignmentScope(me, settings).stations;
+  const destinationStations = stationsOf(settings).filter(station => stationScope.has(station.id));
+  const destinationDepartments = departmentsAtStation(destinationStation, departmentsOf(settings));
+  const receivingDepartment = type === 'GENERAL' ? destinationDepartment : target?.departmentId;
+  const recipients = apiService.getUsers().filter(user => user.isActive !== false && !user.deletedAt && RbacService.canOpenScreen(user, 'requests') && departmentIdOf(user) === receivingDepartment && (!destinationStation || !user.stationId || user.stationId === destinationStation));
   const cardMedia = track && !editing ? supportCards.find(card => card.id === supportCardId)?.mediaIds : undefined;
   const supportSources = cardMedia?.length && canViewMedia ? apiService.getMedia().filter(asset => !asset.deletedAt &&
     !asset.privateMessageMedia && cardMedia.includes(asset.id)) : [];
   const library = isOpen && type === 'MONTAGE' && canViewMedia ? apiService.getMedia() : [];
 
   return (
-    <FormPage isOpen={isOpen} onClose={onClose} title={editing ? 'تعديل الطلب' : 'طلب من قسم'} subtitle={(editing?.link || draft?.link) ? `مرتبط بـ: ${(editing?.link || draft?.link)!.title}` : undefined} maxWidth="xl">
-      <form onSubmit={submit} className="space-y-4 text-xs">
+    <FormPage isOpen={isOpen} onClose={() => saving ? false : onClose()} title={editing ? 'تعديل الطلب' : 'طلب من قسم'} subtitle={(editing?.link || draft?.link) ? `مرتبط بـ: ${(editing?.link || draft?.link)!.title}` : undefined} maxWidth="xl">
+      <form onSubmit={submit} className="space-y-4 text-xs"><fieldset disabled={saving} className="min-w-0 space-y-4">
         <MessageOriginLabel origin={editing?.messageOrigin || draft?.messageOrigin} />
         <div>
           <span className="block font-bold text-slate-700 mb-1.5">نوع الطلب</span>
@@ -160,15 +182,22 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
                 aria-checked={type === t.id}
                 aria-disabled={!!editing && type !== t.id}
                 disabled={!!editing && type !== t.id}
-                onClick={() => { if (type !== t.id) { setType(t.id); setSupportManagerId(''); setSupportCardId(''); setSourceMediaIds([]); } }}
+                onClick={() => { if (type !== t.id) { setType(t.id); setSupportManagerId(''); setSupportCardId(''); setSourceMediaIds([]); setRecipientId(''); } }}
                 className={`px-2 py-2 rounded-xl border font-bold disabled:opacity-40 disabled:cursor-not-allowed ${type === t.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
               >
                 {t.name}
               </button>
             ))}
           </div>
-          {target && !track && <p className="mt-1.5 text-2xs text-slate-500">{editing ? 'لا يتغير نوع الطلب بعد إرساله. ' : ''}يصل الطلب إلى مناوبي قسم «{departmentName(target.departmentId)}».</p>}
+          {target && !track && <p className="mt-1.5 text-2xs text-slate-500">{editing ? 'لا يتغير نوع الطلب بعد إرساله. ' : ''}يصل الطلب إلى مناوبي قسم «{departmentName(type === 'GENERAL' ? destinationDepartment : target.departmentId)}».</p>}
         </div>
+        {!track && <fieldset disabled={saving} className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
+          <legend className="px-1 font-bold">جهة التنفيذ</legend>
+          <label className="grid gap-1 font-semibold">محطة التنفيذ<select aria-label="محطة التنفيذ" className="min-h-11 w-full rounded-lg border bg-white px-2" disabled={!!editing} value={destinationStation} onChange={event => { setDestinationStation(event.target.value); setRecipientId(''); }}><option value="">غير محددة · السجلات السابقة</option>{destinationStations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}</select></label>
+          {type === 'GENERAL' ? <label className="grid gap-1 font-semibold">القسم المنفذ<select aria-label="القسم المنفذ" required disabled={!!editing} className="min-h-11 w-full rounded-lg border bg-white px-2" value={destinationDepartment} onChange={event => { setDestinationDepartment(event.target.value); setRecipientId(''); }}><option value="">اختر القسم</option>{destinationDepartments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}</select></label> : <p className="self-center text-sm">القسم المنفذ: {departmentName(receivingDepartment)}</p>}
+          <label className="grid gap-1 font-semibold sm:col-span-2">المستلم<select aria-label="المستلم" className="min-h-11 w-full rounded-lg border bg-white px-2" value={recipientId} onChange={event => setRecipientId(event.target.value)}><option value="">قائمة القسم · يستلمه أحد الزملاء المخوّلين</option>{recipients.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}</select></label>
+          {!recipients.length && <p role="status" className="sm:col-span-2 text-slate-600">لا يوجد زميل نشط في هذا القسم والمحطة. يمكنك إرسال الطلب إلى قائمة القسم.</p>}
+        </fieldset>}
         {track && !editing && <div className="grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1 font-semibold">التكليف الأصلي
             <select required className="min-h-11 w-full rounded-xl border px-2" value={supportCardId} onChange={e => { setSupportCardId(e.target.value); setSourceMediaIds([]); }}>
@@ -193,12 +222,12 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
 
         <div>
           <label htmlFor="request-title" className="block font-bold text-slate-700 mb-1">العنوان *</label>
-          <input id="request-title" data-autofocus value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="مثال: مونتاج تقرير القمة بمدة دقيقتين" className="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+          <input maxLength={200} id="request-title" data-autofocus value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="مثال: مونتاج تقرير القمة بمدة دقيقتين" className="w-full px-3 py-2 border border-slate-300 rounded-xl" />
         </div>
 
         <div>
           <label htmlFor="request-details" className="block font-bold text-slate-700 mb-1">التفاصيل</label>
-          <textarea id="request-details" rows={4} value={details} onChange={(e) => setDetails(e.target.value)} placeholder="ما المطلوب تحديداً؟ المدة، المواد الخام، الملاحظات..." className="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+          <textarea maxLength={8000} id="request-details" rows={4} value={details} onChange={(e) => setDetails(e.target.value)} placeholder="ما المطلوب تحديداً؟ المدة، المواد الخام، الملاحظات..." className="w-full px-3 py-2 border border-slate-300 rounded-xl" />
         </div>
 
         {type === 'GRAPHICS' && (
@@ -240,7 +269,7 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
             {saving ? 'جارٍ الحفظ...' : editing ? 'حفظ التعديلات' : 'إرسال الطلب'}
           </button>
         </div>
-      </form>
+      </fieldset></form>
       {type === 'MONTAGE' && canViewMedia && <MediaPicker isOpen={isOpen && mediaPicker} onClose={() => setMediaPicker(false)} selectedIds={sourceMediaIds}
         onPick={setSourceMediaIds} montageSource canUpload={false} />}
     </FormPage>

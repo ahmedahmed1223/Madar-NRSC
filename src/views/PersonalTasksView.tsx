@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bell, CheckCircle2, Circle, Copy, Plus, Search, Trash2 } from 'lucide-react';
 import { FormPage } from '../components/common/FormPage';
 import { FilterTabs } from '../components/common/FilterTabs';
@@ -91,6 +91,12 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
     setFeedback(null);
     setDraft(taskDraft(task));
   };
+
+  useEffect(() => {
+    if (focusId !== 'new') return;
+    start();
+    onClearFocus();
+  }, [focusId, userId]);
 
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

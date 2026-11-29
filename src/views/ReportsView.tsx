@@ -1,3 +1,4 @@
+import { OperationalReports } from '../components/reports/OperationalReports';
 import { countLabel } from '../shared/labels';
 import { AR, countLabel as countOf } from '../shared/arabicPlural';
 import { downloadCsv } from '../services/csvExport';
@@ -372,6 +373,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         />
         <Metric label="الضيوف في الدليل" scope="العدد الكلي" icon={Users} value={guests.length} note="لا يتأثر بالفترة ولا بالمحطة." />
       </div>
+      <OperationalReports key={currentUser.id} />
+
       <AiringOutcomes accepts={(session, item) => inPeriod(session.startedAt) &&
         (seesAll || !!item.stationId && scope.has(item.stationId)) && inStation(item.stationId) &&
         (selectedCategory === 'ALL' || item.categoryId === selectedCategory)} />

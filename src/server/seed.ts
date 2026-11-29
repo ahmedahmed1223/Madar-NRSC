@@ -13,14 +13,14 @@ import {
   INITIAL_NOTIFICATIONS,
   INITIAL_PROGRAM_TYPES,
   INITIAL_PROGRAMS,
-  INITIAL_SETTINGS,
   INITIAL_SOURCES,
   INITIAL_STORIES,
   INITIAL_TASKS,
   INITIAL_USERS,
-} from '../services/mockData';
-import { demoBulletin, INITIAL_BULLETIN_FORMATS } from '../services/demoBulletins';
-import { demoBookings, demoDiary, INITIAL_RESOURCES } from '../services/demoPlanning';
+} from './seeds/mockData';
+import { INITIAL_SETTINGS } from '../shared/settings';
+import { demoBulletin, INITIAL_BULLETIN_FORMATS } from './seeds/demoBulletins';
+import { demoBookings, demoDiary, INITIAL_RESOURCES } from './seeds/demoPlanning';
 import { localDateString } from '../shared/dates';
 import { validZone } from '../shared/dateFormat';
 import type { AppConfig } from './config';
