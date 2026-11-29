@@ -19,8 +19,10 @@ afterEach(async () => { server.close(); await fs.rm(destination, { recursive: tr
 
 it('restores a verified complete bundle and serves an episode, its assignment and uploaded file', async () => {
   const sqlite = (server.db as any).db;
+  if (server.db.engine === 'sqlite') {
   sqlite.pragma('wal_checkpoint(TRUNCATE)');
   sqlite.pragma('wal_autocheckpoint = 0');
+  }
   await fs.mkdir(path.join(server.dir, 'uploads'));
   await fs.writeFile(path.join(server.dir, 'uploads', 'test.txt'), 'media');
   server.db.insertUpload({ id: 'backup-upload', storedName: 'test.txt', originalName: 'test.txt',
@@ -30,6 +32,8 @@ it('restores a verified complete bundle and serves an episode, its assignment an
     id: 'tsk-recovery-probe', title: 'مراجعة مادة الحلقة', relatedEntityType: 'EPISODE',
     relatedEntityId: episode.id, assigneeId: 'usr-3', status: 'TODO',
   }, 0, null);
+  // WAL-only proof is specific to SQLite; both engines still execute the full bundle restoration.
+  if (server.db.engine === 'sqlite') {
   const walPath = `${server.db.filePath}-wal`;
   expect((await fs.stat(walPath)).size).toBeGreaterThan(32);
   const mainOnlyPath = path.join(destination, 'main-only.sqlite');
@@ -38,6 +42,7 @@ it('restores a verified complete bundle and serves an episode, its assignment an
   try {
     expect(mainOnly.prepare("SELECT 1 FROM entities WHERE collection = 'tasks' AND id = 'tsk-recovery-probe'").get()).toBeUndefined();
   } finally { mainOnly.close(); }
+  }
   const expectedCounts = {
     episodes: server.db.countCollection('episodes'),
     tasks: server.db.countCollection('tasks'),

@@ -10,6 +10,14 @@ afterAll(() => server.close());
 
 function queryPlan(sql: string, ...params: unknown[]): string {
   const sqlite = (server.db as any).db;
+  if (server.db.engine === 'postgresql') {
+    // Verify index eligibility independently of the small fixture's sequential-scan cost.
+    sqlite.exec('SET enable_seqscan = off');
+    try {
+      const rows = sqlite.prepare(`EXPLAIN ${sql}`).all(...params) as { 'QUERY PLAN': string }[];
+      return rows.map(row => row['QUERY PLAN']).join('\n').replace(/Index (?:Only )?Scan using (\w+)/g, 'USING INDEX $1');
+    } finally { sqlite.exec('SET enable_seqscan = on'); }
+  }
   const rows = sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[];
   return rows.map((row) => row.detail).join('\n');
 }
