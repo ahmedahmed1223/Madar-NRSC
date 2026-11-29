@@ -37,6 +37,11 @@ jobs:
           node-version: '26.13.1'
           cache: npm
       - run: npm ci
+      - name: Full suite with real PostgreSQL fixtures
+        env:
+          TEST_DATABASE_ENGINE: postgresql
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+        run: npm test
       - name: Native JSONB, migration, read pool, authorization and durable work on PostgreSQL
         env:
           TEST_DATABASE_ENGINE: postgresql
