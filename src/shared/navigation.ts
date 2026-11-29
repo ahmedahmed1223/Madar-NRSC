@@ -21,7 +21,7 @@ export const NAV_SECTIONS: Record<NavSectionId, NavSection> = {
   programs: { id: 'programs', label: 'البرامج', items: ['episodes', 'programs', 'calendar', 'guests'] },
   air: { id: 'air', label: 'الهواء والاستديو', items: ['on-air', 'studio-screen', 'wallboard'] },
   resources: { id: 'resources', label: 'الوسائط والموارد', items: ['media', 'bookings', 'roster'] },
-  admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['workload', 'reports', 'audit'] },
+  admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['workload', 'reports', 'audit', 'tests'] },
   archive: { id: 'archive', label: 'الاستعادة', items: ['trash'] },
   system: { id: 'system', label: 'إدارة النظام', items: ['settings', 'users'] },
   help: { id: 'help', label: 'المساعدة', items: ['help', 'guide', 'whats-new'] },
@@ -91,7 +91,7 @@ export function sectionOrderFor(user: NavUser | null | undefined): NavSectionId[
 
 /** The section that holds a screen (pages inside a screen follow it). */
 export function sectionOfScreen(nav: string): NavSectionId | undefined {
-  const screen = { 'news-editor': 'news', 'episode-workspace': 'episodes', 'program-detail': 'programs', program_detail: 'programs', database: 'settings', tests: 'settings', alerts: 'settings' }[nav] || nav;
+  const screen = { 'news-editor': 'news', 'episode-workspace': 'episodes', 'program-detail': 'programs', program_detail: 'programs', database: 'settings', alerts: 'settings' }[nav] || nav;
   return (Object.keys(NAV_SECTIONS) as NavSectionId[]).find((id) => NAV_SECTIONS[id].items.includes(screen));
 }
 

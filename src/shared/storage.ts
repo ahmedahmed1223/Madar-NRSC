@@ -16,6 +16,7 @@ import type { DropboxAccountMode } from './dropboxAuthorization';
 export type CloudProviderId = 'dropbox' | 'gdrive';
 export type CopyTarget = CloudProviderId | 'share';
 export type PrimaryStorageTarget = 'local' | CloudProviderId | 'nas';
+export type PrimaryBackupsTarget = PrimaryStorageTarget | 'none';
 
 export const PRIMARY_STORAGE_NAMES: Record<PrimaryStorageTarget, string> = {
   local: 'خادم مدار', dropbox: 'Dropbox', gdrive: 'Google Drive', nas: 'وحدة NAS المتصلة بالخادم',
@@ -50,7 +51,7 @@ export interface ShareStorageSettings {
 
 export interface StorageSettings {
   primaryMedia?: PrimaryStorageTarget;
-  primaryBackups?: PrimaryStorageTarget;
+  primaryBackups?: PrimaryBackupsTarget;
   scheduledBackups?: boolean;
   /** Keep the server's copy once the cloud holds the file (off frees the server's disk). */
   keepLocalCopy?: boolean;
@@ -61,7 +62,7 @@ export interface StorageSettings {
 
 export interface ResolvedStorageSettings {
   primaryMedia: PrimaryStorageTarget;
-  primaryBackups: PrimaryStorageTarget;
+  primaryBackups: PrimaryBackupsTarget;
   scheduledBackups: boolean;
   keepLocalCopy: boolean;
   dropbox: DropboxStorageSettings;
@@ -86,7 +87,7 @@ export function storageOf(settings: { storage?: StorageSettings } | null | undef
   return {
     primaryMedia: s.primaryMedia ?? DEFAULT_STORAGE.primaryMedia,
     primaryBackups: s.primaryBackups ?? DEFAULT_STORAGE.primaryBackups,
-    scheduledBackups: s.scheduledBackups ?? DEFAULT_STORAGE.scheduledBackups,
+    scheduledBackups: (s.primaryBackups ?? DEFAULT_STORAGE.primaryBackups) === 'none' ? false : s.scheduledBackups ?? DEFAULT_STORAGE.scheduledBackups,
     keepLocalCopy: s.keepLocalCopy ?? DEFAULT_STORAGE.keepLocalCopy,
     dropbox: { ...DEFAULT_STORAGE.dropbox, ...(s.dropbox || {}) },
     gdrive: { ...DEFAULT_STORAGE.gdrive, ...(s.gdrive || {}) },
@@ -108,7 +109,7 @@ export interface CloudStatus {
 
 export interface StorageStatus {
   primaryMedia?: PrimaryStorageTarget;
-  primaryBackups?: PrimaryStorageTarget;
+  primaryBackups?: PrimaryBackupsTarget;
   dropbox: CloudStatus & { accountMode?: DropboxAccountMode; folderNeedsSetup?: boolean };
   gdrive: CloudStatus;
   share: {
@@ -159,9 +160,8 @@ export function validateStorage(value: unknown): string | null {
   if (value === undefined) return null;
   if (!value || typeof value !== 'object') return 'إعدادات التخزين غير صالحة';
   const v = value as StorageSettings;
-  for (const target of [v.primaryMedia, v.primaryBackups]) {
-    if (target !== undefined && (typeof target !== 'string' || !Object.hasOwn(PRIMARY_STORAGE_NAMES, target))) return 'وجهة التخزين الأساسي غير صالحة';
-  }
+  if (v.primaryMedia !== undefined && (typeof v.primaryMedia !== 'string' || !Object.hasOwn(PRIMARY_STORAGE_NAMES, v.primaryMedia))) return 'وجهة التخزين الأساسي غير صالحة';
+  if (v.primaryBackups !== undefined && (typeof v.primaryBackups !== 'string' || (v.primaryBackups !== 'none' && !Object.hasOwn(PRIMARY_STORAGE_NAMES, v.primaryBackups)))) return 'وجهة التخزين الأساسي غير صالحة';
   if (v.keepLocalCopy !== undefined && typeof v.keepLocalCopy !== 'boolean') return 'إعدادات التخزين غير صالحة';
   if (v.scheduledBackups !== undefined && typeof v.scheduledBackups !== 'boolean') return 'إعداد النسخ الاحتياطي المجدول غير صالح';
   if (v.dropbox) {

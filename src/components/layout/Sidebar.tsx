@@ -6,6 +6,7 @@ import { localDateString } from '../../shared/dates';
 import { unreadByChannel } from '../../shared/chat';
 import { RbacService } from '../../services/rbacService';
 import { dataStore } from '../../services/dataStore';
+import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import React, { useEffect, useRef, useState } from 'react';
 import { NAV_SECTIONS, defaultFolded, sectionOfScreen, sectionOrderFor, type NavSectionId } from '../../shared/navigation';
@@ -120,6 +121,8 @@ export interface SidebarProps {
   };
 }
 
+const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
+
 export const Sidebar: React.FC<SidebarProps> = ({
   currentView,
   onNavigate,
@@ -135,6 +138,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentUser,
   badgeCounts,
 }) => {
+  useLiveData([...SIDEBAR_BADGE_COLLECTIONS]);
   const [internalCollapsed, setInternalCollapsed] = React.useState(false);
   const toggleCollapse = controlledToggle || (() => setInternalCollapsed(!internalCollapsed));
 
@@ -277,6 +281,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     reports: { id: 'reports', label: 'التقارير', icon: BarChart3, badge: null },
     trash: { id: 'trash', label: 'سلة المحذوفات', icon: Trash2, badge: null },
     audit: { id: 'audit', label: 'سجل التدقيق', icon: ShieldCheck, badge: null },
+    tests: { id: 'tests', label: 'تشخيص وحالة النظام', icon: ShieldCheck, badge: null },
     users: { id: 'users', label: 'المستخدمون والصلاحيات', icon: UserCog, badge: null },
     settings: { id: 'settings', label: 'الإعدادات', icon: Settings, badge: null },
     help: { id: 'help', label: 'المساعدة', icon: BookOpen, badge: null },
@@ -324,7 +329,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       (item.id === 'news' && ['news_list', 'news_create', 'news_edit', 'news-editor'].includes(activeIdentifier)) ||
       (item.id === 'episodes' && activeIdentifier === 'episode-workspace') ||
       (item.id === 'programs' && ['program-detail', 'program_detail'].includes(activeIdentifier)) ||
-      (item.id === 'settings' && ['database', 'tests', 'alerts'].includes(activeIdentifier));
+      (item.id === 'settings' && ['database', 'alerts'].includes(activeIdentifier));
     return (
       <button
         key={item.id}

@@ -15,11 +15,11 @@ export function BackupReadinessEvidence({ data }: { data: BackupStatus }) {
     <div className="rounded-lg bg-slate-50 p-3"><dt className="font-bold">آخر لقطة لقاعدة البيانات</dt>
       <dd className="mt-1 break-words">{data.lastSnapshotAt ? when(data.lastSnapshotAt) : 'لا توجد لقطة مسجلة'}</dd>
       {data.overdue && <dd className="mt-1 text-xs font-bold text-amber-800">تأخر النسخ الدوري</dd>}
-      {data.intervalHours === 0 && <dd className="mt-1 text-xs text-slate-700">النسخ الاحتياطي المجدول متوقف</dd>}
+      {data.primaryDisabled ? <dd className="mt-1 text-xs text-slate-700">النسخ الاحتياطي معطل حسب الإعداد</dd> : data.intervalHours === 0 && <dd className="mt-1 text-xs text-slate-700">النسخ الاحتياطي المجدول متوقف</dd>}
     </div>
     <div className="rounded-lg bg-slate-50 p-3"><dt className="font-bold">آخر نسخة كاملة محققة خارج مجلد البيانات</dt>
       <dd className="mt-1 break-words">{verified ? `${when(verified.at)} · ${target}` : 'لا يوجد تسليم كامل موثّق إلى الوجهة الحالية'}</dd>
-      {data.lastDelivery?.status === 'failed' && <dd className="mt-1 text-xs font-bold text-rose-800">فشلت آخر محاولة تسليم · {when(data.lastDelivery.at)}</dd>}
+      {!data.primaryDisabled && data.lastDelivery?.status === 'failed' && <dd className="mt-1 text-xs font-bold text-rose-800">فشلت آخر محاولة تسليم · {when(data.lastDelivery.at)}</dd>}
     </div>
     <div className="rounded-lg bg-slate-50 p-3"><dt className="font-bold">آخر تجربة لاستعادة القاعدة</dt>
       <dd className="mt-1 break-words">{data.lastRehearsal ? when(data.lastRehearsal.at) : 'لا توجد تجربة مسجلة'}</dd>
@@ -45,6 +45,7 @@ export function BackupReadinessSummary({ canOpenBackups }: { canOpenBackups: boo
       <h2 className="flex items-center gap-2 font-bold"><Archive className="size-4 text-blue-700" aria-hidden="true" /> حالة النسخ والاستعادة</h2>
       {canOpenBackups && <button type="button" className={action} onClick={() => navigateTo.emit('/database')}>فتح النسخ والاستعادة <ArrowUpLeft className="size-4" aria-hidden="true" /></button>}
     </div>
+    {data?.primaryDisabled && <p role="status" className="text-sm text-slate-700">النسخ الاحتياطي معطل حسب الإعداد؛ لن تُنشأ نسخ تلقائية أو يدوية. تبقى النسخ الموجودة متاحة للاستعادة، وتتطلب العمليات المؤثرة وجهة مختارة أو نسخة قائمة سليمة.</p>}
     {!canOpenBackups ? <p className="text-sm text-slate-600">عرض النسخ وتجارب الاستعادة يتطلب صلاحية إدارة قاعدة البيانات.</p>
       : failed ? <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-rose-800">تعذر قراءة حالة النسخ والاستعادة.</p>
         <button type="button" className={action} onClick={() => { setData(null); setFailed(false); setAttempt(value => value + 1); }}><RefreshCw className="size-4" aria-hidden="true" /> إعادة المحاولة</button></div>

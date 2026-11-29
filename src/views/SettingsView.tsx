@@ -8,7 +8,7 @@ import { SettingsNav, GENERAL_LABEL, GENERAL_INPUT, isSettingsSection, SETTINGS_
 export type { SettingsSection } from '../components/settings/SettingsNav';
 import { matchesQuery } from '../shared/search';
 import { Avatar } from '../components/common/Avatar';
-import { DemoDataCard } from '../components/settings/DemoDataCard';
+import { DataLifecycleSettingsPanel } from '../components/settings/DataLifecycleSettingsPanel';
 import { stationTimeZone } from '../shared/dates';
 import React, { useState, useMemo, useEffect } from 'react';
 import { confirmSaved } from '../services/confirmSave';
@@ -36,7 +36,6 @@ import { SystemMonitor } from '../components/settings/SystemMonitor';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { StorageSettings } from '../components/settings/StorageSettings';
-import { TrashRetentionSettings } from '../components/settings/TrashRetentionSettings';
 import { ContributorDropLinkSettings } from '../components/settings/ContributorDropLinkSettings';
 import { ProgramTypesSettings } from '../components/settings/ProgramTypesSettings';
 import { dataStore } from '../services/dataStore';
@@ -1343,74 +1342,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
       )}
 
-      {section === 'data' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        <TrashRetentionSettings />
-        {/* Production Backup & Disaster Recovery Card */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
-          <h3 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-2 flex items-center gap-2">
-            <HardDrive className="w-4 h-4 text-blue-600" aria-hidden="true" />
-            <span>التصدير والاستعادة</span>
-          </h3>
-
-          {backupMsg && (
-            <div
-              className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 ${
-                backupMsg.type === 'success'
-                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  : 'bg-red-50 text-red-800 border border-red-200'
-              }`}
-            >
-              {backupMsg.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-              )}
-              <span>{backupMsg.text}</span>
-            </div>
-          )}
-
-          <div className="space-y-3 text-xs">
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-              <strong className="text-slate-800 block font-bold text-xs">
-                تصدير بيانات العمل الحالية (JSON)
-              </strong>
-              <p className="text-slate-500 text-2xs">
-                ما نزل إلى هذا المتصفح من بيانات العمل (الأخبار الجارية، التصنيفات، التغطيات…) في ملف واحد. ليس نسخة احتياطية: لا يشمل الحسابات وكلمات المرور ولا الملفات المرفوعة ولا الأخبار المؤرشفة الأقدم من مدة العمل. النسخة الاحتياطية الكاملة من «قاعدة البيانات» ← «نسخة احتياطية كاملة الآن».
-              </p>
-              <button
-                type="button"
-                onClick={handleExportBackup}
-                className="flex items-center gap-1.5 min-h-11 px-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                تنزيل بيانات العمل (JSON)
-              </button>
-            </div>
-
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-              <strong className="text-slate-800 block font-bold text-xs">
-                إضافة سجلات من ملف تصدير
-              </strong>
-              <p className="text-slate-500 text-2xs">
-                يضيف من ملف التصدير السجلات غير الموجودة فقط، ولا يستبدل ما هو موجود.
-              </p>
-              <label className="inline-flex items-center gap-1.5 min-h-11 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-lg font-bold transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-blue-500">
-                <Upload className="w-3.5 h-3.5" />
-                <span>اختيار ملف واستعادة</span>
-                <input
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={handleImportBackup}
-                  className="sr-only"
-                />
-              </label>
-            </div>
-          </div>
-        </div>
-          <DemoDataCard />
-        </div>
-      )}
+      {section === 'data' && <DataLifecycleSettingsPanel backupMsg={backupMsg} onExport={handleExportBackup} onImport={handleImportBackup} />}
 
       </div>
       </div>

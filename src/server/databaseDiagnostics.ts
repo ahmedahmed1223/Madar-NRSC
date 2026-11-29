@@ -45,12 +45,14 @@ export function backupStatus(db: NewsroomDatabase, intervalHours: number, destin
   const lastAttempt = attempt(db.getMeta('backup_last_attempt'));
   const lastDelivery = attempt(db.getMeta('backup_last_delivery'));
   const lastCompleteDeliveryAt = lastDelivery?.status === 'ok' ? Date.parse(lastDelivery.at) : NaN;
-  return { lastSnapshotAt, count: files.length, intervalHours: effectiveInterval, incidents: backupIncidents(db),
+  const primaryTarget = storageOf(db.getRow('settings', 'singleton')?.d).primaryBackups;
+  return { lastSnapshotAt, count: files.length, intervalHours: effectiveInterval, primaryTarget, primaryDisabled: primaryTarget === 'none', incidents: backupIncidents(db),
     overdue: effectiveInterval > 0 && (!Number.isFinite(lastCompleteDeliveryAt) || Date.now() - lastCompleteDeliveryAt > effectiveInterval * 3600000),
     lastAttempt, lastDelivery,
     lastVerifiedExternal: lastVerifiedExternalBackup(db, destinations), lastRehearsal: rehearsal(readRehearsalEvidence(db.dataDir)) };
 }
 
 export function scheduledBackupInterval(db: NewsroomDatabase, serverIntervalHours: number): number {
-  return storageOf(db.getRow('settings', 'singleton')?.d).scheduledBackups ? serverIntervalHours : 0;
+  const storage = storageOf(db.getRow('settings', 'singleton')?.d);
+  return storage.primaryBackups !== 'none' && storage.scheduledBackups ? serverIntervalHours : 0;
 }

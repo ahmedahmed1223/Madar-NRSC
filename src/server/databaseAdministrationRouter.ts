@@ -14,7 +14,7 @@ import { backupStatus } from './databaseDiagnostics';
 import { withBackupSource, databaseOperationLock, DatabaseOperationBusy, rehearseBackup } from './databaseRecovery';
 import { DatabaseConfirmations, ConfirmationFailures } from './databaseConfirmation';
 import { reconcileBackupIncidents } from './backupIncidents';
-import { createFullBackup } from './backupDelivery';
+import { BackupDestinationRequired, createFullBackup } from './backupDelivery';
 import { listAllBackupFiles, primaryBackupReadiness, primaryBackupTarget, readPrimaryBackup } from './primaryBackupStorage';
 import { databaseEngineStatus, readDatabaseEngineState, scheduleDatabaseEngine } from './databaseEngineState';
 import { initializeTrashRetention } from './retention';
@@ -39,9 +39,14 @@ export function databaseAdministrationRouter(options: {
   const app = Router();
   const { db, config, audit, HttpError, broadcastActive, isDraining, changed } = options;
   const dbAdmin = requirePermission('system.database_manage');
-  const safetyDatabaseSnapshot = () => primaryBackupTarget(db) === 'local'
-    ? db.createBackup('prerestore', config.backupRetention)
-    : createFullBackup(db, config, 'prerestore');
+  const safetyDatabaseSnapshot = async () => {
+    const target = primaryBackupTarget(db);
+    if (target === 'none') {
+      // A retained backup can predate newer writes; it cannot replace the safety snapshot.
+      throw new HttpError(409, 'اختر وجهة للنسخ الاحتياطي لحفظ الكتابات الحالية قبل إجراء العملية', 'BACKUP_DESTINATION_REQUIRED');
+    }
+    return target === 'local' ? db.createBackup('prerestore', config.backupRetention) : createFullBackup(db, config, 'prerestore');
+  };
   const requireBackupFile = (fileName: string) => {
     if (!readPrimaryBackup(db.dataDir, fileName)) db.backupFilePath(fileName);
   };
@@ -332,6 +337,7 @@ export function databaseAdministrationRouter(options: {
       try { full = await databaseWork(() => createFullBackup(db, config)); }
       catch (error) {
         if (error instanceof HttpError) throw error;
+        if (error instanceof BackupDestinationRequired) throw new HttpError(409, 'اختر وجهة التخزين الأساسي للنسخ الاحتياطية قبل إنشاء نسخة جديدة', error.code);
         logger.error('manual backup failed', { error: String((error as Error)?.message || error) });
         await checkBackupIncidents();
         audit(req.auth!.user, 'DB_BACKUP_FAILED', 'DATABASE', 'newsroom', 'WARNING', 'تعذر إكمال النسخة الاحتياطية الكاملة (القاعدة والملفات)', req.ip);

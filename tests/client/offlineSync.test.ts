@@ -50,6 +50,31 @@ it('loads paged workspace history and merges server-filtered search results', as
   }
 });
 
+it('hydrates every collection page once before complete-screen calculations', async () => {
+  const first = { c: 'tasks' as const, id: 'task-first', v: 1, p: 0, d: { id: 'task-first', title: 'أولى' } };
+  const second = { c: 'tasks' as const, id: 'task-second', v: 1, p: 1, d: { id: 'task-second', title: 'ثانية' } };
+  const third = { c: 'tasks' as const, id: 'task-third', v: 1, p: 2, d: { id: 'task-third', title: 'ثالثة' } };
+  let calls = 0;
+  const transport = (async (url: string) => {
+    if (url === '/api/v1/data') return { rev: 1, collections: { tasks: [first] }, windows: { tasks: { cursor: '0~task-first', hasMore: true } } };
+    if (url.includes('/collections/tasks')) {
+      calls += 1;
+      return calls === 1
+        ? { rows: [second], cursor: '1~task-second', hasMore: true }
+        : { rows: [third], cursor: '2~task-third', hasMore: false };
+    }
+    throw new Error(`unexpected ${url}`);
+  }) as Transport;
+  const store = new DataStore(transport, false);
+  try {
+    await store.start('editor');
+    await store.loadAllCollection('tasks');
+    expect(store.get<any[]>(COLLECTIONS.tasks.storageKey, []).map(task => task.id)).toEqual(['task-first', 'task-second', 'task-third']);
+    expect(store.collectionHasMore('tasks')).toBe(false);
+    expect(calls).toBe(2);
+  } finally { store.stop(); }
+});
+
 class FakeConnectivity implements Connectivity {
   online = true;
   private listeners = new Set<(online: boolean) => void>();

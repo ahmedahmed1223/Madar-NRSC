@@ -47,3 +47,28 @@ for (const { device, width, height } of [{ device: 'desktop', width: 1440, heigh
     }
   });
 }
+
+test('allows disabling primary backups without disabling media storage', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  const { page } = admin;
+  try {
+    page.setDefaultTimeout(10_000);
+    await page.goto('/settings');
+    await openSettingsSection(page, 'التخزين');
+    const media = page.getByRole('combobox', { name: 'التخزين الأساسي للوسائط', exact: true });
+    const backups = page.getByRole('combobox', { name: 'التخزين الأساسي للنسخ الاحتياطية', exact: true });
+    expect(await media.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value))).not.toContain('none');
+    await backups.selectOption('none');
+    const schedule = page.getByRole('checkbox', { name: 'تشغيل النسخ الاحتياطية المجدولة' });
+    await expect(schedule).not.toBeChecked();
+    await expect(schedule).toBeDisabled();
+    await expect(page.getByText('النسخ التلقائي متوقف لعدم اختيار وجهة. اختر وجهة قبل إنشاء نسخة جديدة', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'حفظ إعدادات التخزين' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'حُفظت إعدادات التخزين.' })).toBeVisible();
+    const settings = (await (await page.request.get('/api/v1/data')).json()).collections.settings[0].d;
+    expect(settings.storage).toMatchObject({ primaryMedia: 'local', primaryBackups: 'none', scheduledBackups: false });
+    await page.goto('/database');
+    await expect(page.getByRole('button', { name: 'نسخة احتياطية كاملة الآن', exact: true })).toBeDisabled();
+    await expect(page.locator('#backup-destination-disabled')).toBeVisible();
+  } finally { await admin.close(); }
+});

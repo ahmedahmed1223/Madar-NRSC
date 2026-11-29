@@ -4,6 +4,7 @@ import { apiService } from "../../services/api";
 import { dataStore } from "../../services/dataStore";
 import { RbacService } from "../../services/rbacService";
 import { useLiveData } from "../../hooks/useLiveData";
+import { useCompleteCollections, CollectionCompletenessNotice } from "../../hooks/useCompleteCollections";
 import {
 	approvalQueue,
 	type ApprovalQueueItem,
@@ -55,6 +56,12 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 		RbacService.hasPermission(currentUser, permission);
 	const canOpen = (screen: string) =>
 		RbacService.canOpenScreen(currentUser, screen);
+	const completeness = useCompleteCollections([
+		...(canOpen("tasks") ? ["tasks" as const] : []),
+		...(canOpen("cards") ? ["productionCards" as const] : []),
+		...(canOpen("requests") ? ["requests" as const] : []),
+		...(canOpen("bulletins") ? ["bulletins" as const, "bulletinStories" as const] : []),
+	]);
 	const settings = apiService.getSettings();
 	const scope = departmentWorkScope(currentUser.id, departmentsOf(settings));
 	const scopedManager =
@@ -223,6 +230,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 	};
 	return (
 		<section className="space-y-4 p-3" aria-label="قائمة الاعتمادات">
+			<CollectionCompletenessNotice state={completeness} label="قائمة الاعتمادات" />
 			<header>
 				<h1 className="text-xl font-bold">الاعتمادات بانتظار قراري</h1>
 				<p className="text-sm text-slate-600">

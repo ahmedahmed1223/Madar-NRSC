@@ -124,7 +124,7 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 	const openRecord = async (row: AnnouncementRecord) => {
 		setDetail(row);
 		setError("");
-		if (row.isRecipient) {
+		if (row.isRecipient && !announcementExpired(row)) {
 			try {
 				await announcementsApi.open(row.id);
 			} catch (failure: any) {

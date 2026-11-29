@@ -193,6 +193,7 @@ export class DataStore {
   private data = new Map<CollectionName, any>();
   private meta = new Map<CollectionName, Map<string, RowMeta>>();
   private collectionWindows = new Map<CollectionName, CollectionWindow>();
+  private collectionHydrations = new Map<CollectionName, Promise<void>>();
   private collectionSearchWindows = new Map<CollectionName, CollectionSearchWindow>();
   private searchGenerations = new Map<CollectionName, number>();
   private dirty = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete'; baseV?: number }>();
@@ -354,6 +355,25 @@ export class DataStore {
 
   collectionHasMore(collection: CollectionName): boolean {
     return this.collectionWindows.get(collection)?.hasMore ?? false;
+  }
+
+  /** Hydrate a complete workspace collection for screens whose totals must cover full history. */
+  async loadAllCollection(collection: CollectionName, onPage?: (loadedPages: number) => void): Promise<void> {
+    const active = this.collectionHydrations.get(collection);
+    if (active) return active;
+    const task = async () => {
+      let loadedPages = 0;
+      while (this.isReady() && this.collectionHasMore(collection)) {
+        const loaded = await this.loadMoreCollection(collection);
+        if (!loaded) break;
+        loadedPages += 1;
+        onPage?.(loadedPages);
+      }
+      if (this.collectionHasMore(collection)) throw new Error('لم يكتمل تحميل المجموعة. أعد المحاولة عند استقرار الاتصال.');
+    };
+    const pending = task();
+    this.collectionHydrations.set(collection, pending);
+    try { await pending; } finally { if (this.collectionHydrations.get(collection) === pending) this.collectionHydrations.delete(collection); }
   }
 
   async loadMoreCollection(collection: CollectionName): Promise<boolean> {
@@ -542,6 +562,7 @@ export class DataStore {
     this.data.clear();
     this.meta.clear();
     this.collectionWindows.clear();
+    this.collectionHydrations.clear();
     this.collectionSearchWindows.clear();
     this.searchGenerations.clear();
     this.dirty.clear();

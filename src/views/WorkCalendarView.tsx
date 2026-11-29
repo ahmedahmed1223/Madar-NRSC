@@ -1,29 +1,36 @@
-import { assignmentScope } from "../shared/assignmentScope";
-import { departmentsOf, departmentWorkScope } from "../shared/departments";
-import { useState, useRef, useEffect, type FormEvent } from "react";
-import type { User } from "../types";
-import { apiService } from "../services/api";
-import { RbacService } from "../services/rbacService";
-import { dataStore } from "../services/dataStore";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+	CollectionCompletenessNotice,
+	useCompleteCollections,
+} from "../hooks/useCompleteCollections";
 import { useLiveData } from "../hooks/useLiveData";
+import { apiService } from "../services/api";
+import { dataStore } from "../services/dataStore";
+import { RbacService } from "../services/rbacService";
 import { assignedWorkOnly } from "../shared/assignedWork";
+import { assignmentScope } from "../shared/assignmentScope";
 import { addDaysIso, fromLocalInputValue } from "../shared/dates";
-import { stationWorkDay, stationWorkTime } from "../shared/myWork";
-import { departmentName } from "../shared/departments";
+import {
+	departmentName,
+	departmentsOf,
+	departmentWorkScope,
+} from "../shared/departments";
+import { newId } from "../shared/ids";
 import { statusLabel } from "../shared/labels";
+import { stationWorkDay, stationWorkTime } from "../shared/myWork";
+import { BOOKING_STATUSES } from "../shared/planning";
 import { requestStatusName } from "../shared/production";
 import { stepStatusName } from "../shared/productionCards";
-import { BOOKING_STATUSES } from "../shared/planning";
-import { newId } from "../shared/ids";
 import {
 	buildWorkCalendar,
 	calendarEventOnDay,
+	WORK_CALENDAR_LABELS,
+	type WorkCalendarEvent,
+	type WorkCalendarKind,
 	workCalendarDays,
 	workCalendarIcs,
-	WORK_CALENDAR_LABELS,
-	type WorkCalendarKind,
-	type WorkCalendarEvent,
 } from "../shared/workCalendar";
+import type { User } from "../types";
 
 const field =
 	"min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
@@ -76,6 +83,12 @@ export function WorkCalendarView({
 	const [feedback, setFeedback] = useState("");
 	const canOpen = (nav: WorkCalendarKind) =>
 		RbacService.canOpenScreen(currentUser, nav);
+	const completeness = useCompleteCollections([
+		...(canOpen("tasks") ? ["tasks" as const] : []),
+		...(canOpen("cards") ? ["productionCards" as const] : []),
+		...(canOpen("requests") ? ["requests" as const] : []),
+		...(canOpen("bookings") ? ["bookings" as const] : []),
+	]);
 	const assignedOnly = assignedWorkOnly((permission) =>
 		RbacService.hasPermission(currentUser, permission),
 	);
@@ -110,7 +123,11 @@ export function WorkCalendarView({
 				leadership.departmentFor(user)),
 	);
 
-  const effectiveAssignee = assignableUsers.some(user => user.id === newAssignee) ? newAssignee : assignableUsers[0]?.id || '';
+	const effectiveAssignee = assignableUsers.some(
+		(user) => user.id === newAssignee,
+	)
+		? newAssignee
+		: assignableUsers[0]?.id || "";
 	const data = {
 		users,
 		tasks: canOpen("tasks") ? apiService.getTasks() : [],
@@ -293,6 +310,10 @@ export function WorkCalendarView({
 			dir="rtl"
 			aria-label="تقويم العمل"
 		>
+			<CollectionCompletenessNotice
+				state={completeness}
+				label="بيانات التقويم"
+			/>
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div>
 					<h1 className="text-xl font-bold text-slate-900">تقويم العمل</h1>
@@ -466,7 +487,7 @@ export function WorkCalendarView({
 					))}
 				</select>
 				<input
-					className={field}
+					className={`${field} w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-[12rem]`}
 					aria-label="بحث في تقويم العمل"
 					placeholder="بحث بالعنوان"
 					value={query}
@@ -573,33 +594,48 @@ export function WorkCalendarView({
 					{feedback}
 				</p>
 			)}
-            {mode === "agenda" && !visible.length && <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center"><h2 className="text-sm font-bold text-slate-900">لا توجد مواعيد في هذه الفترة</h2><p className="mt-2 text-sm text-slate-600">انتقل إلى فترة أخرى أو غيّر الفلاتر لعرض أعمال إضافية.</p></div>}
+			{mode === "agenda" && !visible.length && (
+				<div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center">
+					<h2 className="text-sm font-bold text-slate-900">
+						لا توجد مواعيد في هذه الفترة
+					</h2>
+					<p className="mt-2 text-sm text-slate-600">
+						انتقل إلى فترة أخرى أو غيّر الفلاتر لعرض أعمال إضافية.
+					</p>
+				</div>
+			)}
 			<div
 				className={`grid gap-2 ${mode === "day" || mode === "agenda" ? "" : "md:grid-cols-3 xl:grid-cols-7"}`}
 			>
-				{days.filter(d => mode !== "agenda" || visible.some(event => calendarEventOnDay(event, d, timezone))).map((d) => (
-					<CalendarDay
-						key={d}
-						day={d}
-						today={today}
-						timezone={timezone}
-						events={visible.filter((e) => calendarEventOnDay(e, d, timezone))}
-						onNavigate={onNavigate}
-						canReschedule={canCreateTask}
-						onDrag={setDragged}
-						onDrop={(droppedDay) => void reschedule(droppedDay)}
-						onChoose={(chosenDay) => {
-							setDue(`${chosenDay}T09:00`);
-							setQuickCreateOpen(true);
-							requestAnimationFrame(() =>
-								titleInput.current?.scrollIntoView({
-									block: "center",
-									behavior: "instant",
-								}),
-							);
-						}}
-					/>
-				))}
+				{days
+					.filter(
+						(d) =>
+							mode !== "agenda" ||
+							visible.some((event) => calendarEventOnDay(event, d, timezone)),
+					)
+					.map((d) => (
+						<CalendarDay
+							key={d}
+							day={d}
+							today={today}
+							timezone={timezone}
+							events={visible.filter((e) => calendarEventOnDay(e, d, timezone))}
+							onNavigate={onNavigate}
+							canReschedule={canCreateTask}
+							onDrag={setDragged}
+							onDrop={(droppedDay) => void reschedule(droppedDay)}
+							onChoose={(chosenDay) => {
+								setDue(`${chosenDay}T09:00`);
+								setQuickCreateOpen(true);
+								requestAnimationFrame(() =>
+									titleInput.current?.scrollIntoView({
+										block: "center",
+										behavior: "instant",
+									}),
+								);
+							}}
+						/>
+					))}
 			</div>
 		</section>
 	);

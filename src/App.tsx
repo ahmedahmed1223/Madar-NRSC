@@ -30,6 +30,7 @@ import { authClient } from './services/authClient';
 import { NEWS_STATUS_LABELS, isBreakingLive } from './shared/newsWorkflow';
 import { dataStore } from './services/dataStore';
 import type { CollectionName } from './shared/collections';
+import { screenNeedsCollectionRefresh } from './shared/screenCollections';
 import { registerServiceWorker } from './services/push';
 import { Sidebar, personalBadgeCounts } from './components/layout/Sidebar';
 import { cardProductionAssignment } from './shared/productionCards';
@@ -227,7 +228,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
         setCurrentUser(apiService.getCurrentUser());
       }
       if (includes('broadcastState')) setIsLiveLockActive(apiService.getBroadcastState().liveLock);
-      if (changed && [...changed].some((name) => !appStateCollections.has(name))) {
+      if (changed && [...changed].some((name) => !appStateCollections.has(name)) && screenNeedsCollectionRefresh(activeNavRef.current, changed)) {
         renderCollectionReaders(revision => revision + 1);
       }
     };
@@ -1198,14 +1199,13 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
               <UsersView currentUser={currentUser} onPermissionDirtyChange={dirty => { permissionDirty.current = dirty; }} />
             )}
 
-            {['settings', 'database', 'tests'].includes(activeNav) && (
+            {['settings', 'database'].includes(activeNav) && (
               <div className="space-y-5">
                 {(currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && (
                   <div className="grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-1.5 sm:flex sm:flex-wrap" role="tablist" aria-label="أقسام الإعدادات">
                     {[
                       { id: 'settings', label: 'الإعدادات العامة', show: RbacService.hasPermission(currentUser, 'system.settings') },
                       { id: 'database', label: 'النسخ الاحتياطي وقاعدة البيانات', show: RbacService.hasPermission(currentUser, 'system.database_manage') },
-                      { id: 'tests', label: 'تشخيص وحالة النظام', show: currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage') },
                     ]
                       .filter((t) => t.show)
                       .map((t) => (
@@ -1246,9 +1246,10 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
             {activeNav === 'database' && <DatabaseManagerView />}
 
-            {activeNav === 'tests' && (currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && <TestingView />}
               </div>
             )}
+
+            {activeNav === 'tests' && (currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && <TestingView />}
 
             {activeNav === 'roster' && <RosterView users={allUsers} currentUser={currentUser} onNavigate={openLink} focusId={focusId} />}
 

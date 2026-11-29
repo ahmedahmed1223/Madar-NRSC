@@ -4,9 +4,20 @@ import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS, WORK_ONLY_ROLE_PRESETS } fro
 import { ASSIGNABLE_SCREENS, canOpenScreen, roleOpensScreen, screensError } from '../../src/shared/screens';
 import { DEPARTMENTS } from '../../src/shared/departments';
 import { REQUEST_TYPES } from '../../src/shared/production';
+import { screenNeedsCollectionRefresh } from '../../src/shared/screenCollections';
 
 const role = (code: string) => DEFAULT_ROLE_DEFINITIONS.find((r) => r.roleCode === code)!;
 const canOf = (code: string) => (permission: string) => role(code).permissions.includes(permission);
+
+describe('active screen collection refreshes', () => {
+  it('refreshes direct readers only for collections used by the active screen', () => {
+    expect(screenNeedsCollectionRefresh('messages', new Set(['messages']))).toBe(true);
+    expect(screenNeedsCollectionRefresh('dashboard', new Set(['messages']))).toBe(false);
+    expect(screenNeedsCollectionRefresh('dashboard', new Set(['notifications']))).toBe(false);
+    expect(screenNeedsCollectionRefresh('requests', new Set(['requests']))).toBe(true);
+    expect(screenNeedsCollectionRefresh('requests', new Set(['announcements']))).toBe(false);
+  });
+});
 
 describe('screens a role opens', () => {
   it('opens everything when the role has no list, and only its list otherwise', () => {

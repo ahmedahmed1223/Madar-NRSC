@@ -11,6 +11,7 @@ interface RichTextEditorProps {
   onChange: (value: string) => void;
   placeholder?: string;
   label?: string;
+  inputLabel?: string;
   sourceLabel?: string;
   minHeight?: string;
   /** Shows the text without allowing changes (e.g. while a colleague holds the story). */
@@ -59,6 +60,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   onChange,
   placeholder = 'اكتب نص المادة الصحفية هنا بصياغة مهنية ودقيقة...',
   label = 'نص الخبر',
+  inputLabel = 'محتوى الخبر',
   sourceLabel = 'شيفرة HTML لمحتوى الخبر',
   minHeight = '320px',
   readOnly = false,
@@ -201,7 +203,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       tabIndex={fs.full ? -1 : undefined}
       role={fs.full ? 'dialog' : undefined}
       aria-modal={fs.full || undefined}
-      aria-label={fs.full ? 'نص الخبر' : undefined}
+      aria-label={fs.full ? label : undefined}
       className={`border border-slate-200 overflow-hidden bg-white shadow-xs focus-within:border-blue-500 transition-all ${
         fs.full ? 'fixed inset-0 z-[70] flex flex-col rounded-none' : 'rounded-xl'
       }`}
@@ -363,7 +365,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
             data-fullscreen-focus={readOnly ? undefined : true}
             role="textbox"
             aria-multiline="true"
-            aria-label={label}
+            aria-label={inputLabel}
             aria-readonly={readOnly}
             contentEditable={!readOnly}
             tabIndex={readOnly ? -1 : 0}

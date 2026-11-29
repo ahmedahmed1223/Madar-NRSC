@@ -52,3 +52,10 @@ it('reschedules from a successful manual backup before the next automatic run', 
     stop();
   }
 });
+
+it('keeps the scheduler paused when no primary backup destination is selected', async () => {
+  vi.useFakeTimers();
+  const run = vi.fn(async () => {});
+  const stop = startBackupSchedule(() => ({ intervalHours: 0, lastDelivery: null, lastAttempt: null }), run);
+  try { await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000); expect(run).not.toHaveBeenCalled(); } finally { stop(); }
+});

@@ -85,3 +85,12 @@ it('initializes the notification cursor before startup incidents so enabled chan
   await delivery.deliverPending(server.db, server.config);
   expect(Number(server.db.getMeta('notify_delivery_rev'))).toBeGreaterThan(before);
 });
+
+it('reports a disabled destination without leaving active backup failure alarms', async () => {
+  const run = await reconciler();
+  await run(server.db, status());
+  expect(notifications().length).toBeGreaterThan(0);
+  await run(server.db, { ...status(), primaryTarget: 'none', primaryDisabled: true });
+  expect((await import('../../src/server/backupIncidents')).backupIncidents(server.db).every(incident => !incident.active)).toBe(true);
+  expect(server.db.getMeta('backup_incidents_pending_v1')).toBe('[]');
+});

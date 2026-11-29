@@ -14,14 +14,12 @@ import { PronunciationPanel } from '../components/rundown/PronunciationPanel';
 import { NewsCorrectionsPanel } from '../components/editor/NewsCorrectionsPanel';
 import { matchingPronunciations } from '../shared/pronunciation';
 import { confirmDialog, promptDialog } from '../services/dialogs';
-import { ProofreadButton } from '../components/editor/WritingAids';
 import { contentDenial, embargoLabel, isUnderEmbargo } from '../shared/newsWorkflow';
 import { toLocalInputValue, fromLocalInputValue } from '../shared/dates';
 import { RequestFormPage, RequestDraft } from '../components/requests/RequestFormPage';
 import { MessageOriginLabel } from '../components/messages/MessageOriginLabel';
 import { apiService } from '../services/api';
-import { countLabel } from '../shared/arabicPlural';
-import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNewsDraftPersistence } from '../hooks/useNewsDraftPersistence';
 import { NewsVideo, primaryVideoUrl, videosError, videosOf } from '../shared/newsVideos';
 import {
@@ -35,11 +33,7 @@ import {
   History,
   Info,
   Clock,
-  Copy,
   RotateCcw,
-  X,
-  Wand2,
-  Check,
   Lock,
   ShieldCheck,
   Hand,
@@ -59,8 +53,8 @@ import { LowerThirdGeneratorModal } from '../components/editor/LowerThirdGenerat
 import { AiNewsCoPilotModal } from '../components/editor/AiNewsCoPilotModal';
 import { wordDiff, type DiffRun } from '../shared/textDiff';
 import { plainText } from '../shared/bulletins';
-import { CoverageOverlap } from '../components/news/CoverageOverlap';
 import { NewsMetadataPanel } from '../components/editor/NewsMetadataPanel';
+import { NewsStoryFields } from '../components/news/NewsStoryFields';
 import { NewsBroadcastToolsBar } from '../components/editor/NewsBroadcastToolsBar';
 import { NewsStatusTransitionModal } from '../components/editor/NewsStatusTransitionModal';
 
@@ -109,7 +103,6 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   // Version of the story this editor is based on; a different server copy means someone else saved.
   const [baseUpdatedAt, setBaseUpdatedAt] = useState<string | undefined>(newsItem?.updatedAt);
   const loadedSnapshotRef = useRef<string>('');
-  const headlineRef = useRef<HTMLTextAreaElement>(null);
 
   const can = (perm: string) => RbacService.hasPermission(currentUser, perm);
   const canUseEditorialAi = RbacService.canUseModule(currentUser, 'editorialAi');
@@ -120,13 +113,6 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const lockedByOther = lock.status === 'locked' || !!lock.readerSees;
   const [fieldBreaking, setFieldBreaking] = useState(() => !newsItem && !!initialBreaking && canRequestBreaking(can));
   const [title, setTitle] = useState('');
-  // The headline wraps instead of scrolling sideways, so the editor always sees all of it.
-  useLayoutEffect(() => {
-    const el = headlineRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight + 2}px`;
-  }, [title]);
   const [shortTitle, setShortTitle] = useState('');
   const [summary, setSummary] = useState('');
   const [content, setContent] = useState('');
@@ -161,17 +147,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [draftComparison, setDraftComparison] = useState<{ key: string; fields: { label: string; runs: DiffRun[] }[] }>();
   const [draftVersionChanged, setDraftVersionChanged] = useState(false);
   const [copiedPrompter, setCopiedPrompter] = useState(false);
-  const [copiedTitle, setCopiedTitle] = useState(false);
-  // A secondary preview: closed until the editor asks for it, open from the start for breaking news.
-  const [tickerChoice, setTickerChoice] = useState<boolean | null>(null);
-  const showTickerPreview = tickerChoice ?? isBreaking;
 
-  const LEAD_STARTERS = [
-    'عاجل: أفادت مصادر رسمية مطلعة...',
-    'في تطور لافت، أعلنت السلطات اليوم عن...',
-    'كشف بيان صحفي صادر عن الوزارة تفاصيل...',
-    'عقدت اليوم جلسة مباحثات موسعة تناولت...',
-  ];
 
   const DIRECTIVE_PRESETS = [
     '[للمذيع: نبرة جادة والتركيز على الأرقام]',
@@ -191,20 +167,6 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     []
   );
 
-
-  const handleGenerateShortTitle = () => {
-    if (!title.trim()) return;
-    const words = title.trim().split(/\s+/);
-    const shortened = words.slice(0, 8).join(' ');
-    setShortTitle(shortened);
-  };
-
-  const handleCopyTitle = () => {
-    if (!title) return;
-    navigator.clipboard.writeText(title);
-    setCopiedTitle(true);
-    setTimeout(() => setCopiedTitle(false), 2000);
-  };
 
   // Drafts are per user so colleagues sharing a workstation never see each other's unsaved text.
   const draftKey = `nrcs_draft_${currentUser.id}_${newsItem?.id || 'new'}`;
@@ -1243,221 +1205,23 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left 2 Cols: Main Editor */}
         <div className="lg:col-span-2 space-y-5">
-          {/* Main Title & Strap Controls */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
-            {/* Title Input */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="news-headline-input" className="block text-xs font-bold text-slate-700">
-                  العنوان الرئيسي للمادة الصحفية *
-                </label>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`text-2xs tabular-nums px-2 py-0.5 rounded-md font-semibold transition-colors ${
-                      title.length === 0
-                        ? 'text-slate-500 bg-slate-100'
-                        : title.length < 30
-                        ? 'text-amber-700 bg-amber-50 border border-amber-200'
-                        : title.length <= 75
-                        ? 'text-emerald-700 bg-emerald-50 border border-emerald-200'
-                        : 'text-rose-700 bg-rose-50 border border-rose-200'
-                    }`}
-                  >
-                    {title.length}/75 حرف{' '}
-                    {title.length >= 30 && title.length <= 75 ? '(طول مثالي للبث)' : title.length > 75 ? '(طويل نسبياً)' : ''}
-                  </span>
-                  {title && (
-                    <button
-                      type="button"
-                      onClick={handleCopyTitle}
-                      className="text-2xs text-slate-500 hover:text-blue-600 flex items-center gap-1 bg-slate-100 hover:bg-blue-50 min-h-6 px-2 py-0.5 rounded transition-colors"
-                      title="نسخ العنوان"
-                    >
-                      {copiedTitle ? <Check className="w-3 h-3 text-emerald-700" /> : <Copy className="w-3 h-3" />}
-                      {copiedTitle ? 'تم النسخ' : 'نسخ'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="relative">
-                <textarea
-                  id="news-headline-input"
-                  ref={headlineRef}
-                  rows={1}
-                  required
-                  readOnly={ro}
-                  value={title}
-                  onKeyDown={(e) => {
-                    // A headline is one line of copy: Enter does not break it (Ctrl/Cmd+Enter still sends).
-                    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing) e.preventDefault();
-                  }}
-                  onChange={(e) => {
-                    setTitle(e.target.value.replace(/\s*[\r\n]+\s*/g, ' '));
-                    if (contentError?.field === 'title') setContentError(null);
-                  }}
-                  aria-invalid={contentError?.field === 'title' || undefined}
-                  aria-describedby={contentError?.field === 'title' ? 'news-content-error' : undefined}
-                  placeholder="اكتب عنواناً جذاباً ودقيقاً يصف جوهر الحدث..."
-                  className="block w-full resize-none overflow-hidden leading-snug pl-10 pr-4 py-3 bg-white border border-slate-300 aria-[invalid=true]:border-rose-500 rounded-xl text-base font-bold text-slate-800 placeholder:font-normal placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-                />
-                {title && !ro && (
-                  <button
-                    type="button"
-                    onClick={() => setTitle('')}
-                    className="absolute left-3 top-2.5 p-1.5 text-slate-500 hover:text-rose-600 rounded-full hover:bg-slate-100"
-                    title="مسح العنوان"
-                    aria-label="مسح العنوان"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-              {contentError?.field === 'title' && (
-                <p id="news-content-error" role="alert" className="mt-1.5 text-xs font-bold text-rose-700">
-                  {contentError.message}
-                </p>
-              )}
-              {!ro && !newsItem && currentUser.stationId && <CoverageOverlap title={title} stationId={currentUser.stationId} />}
-            </div>
-
-            {/* Short Title & Ticker Simulator */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="news-short-title-input" className="block text-xs font-bold text-slate-700">
-                  العنوان المختصر (يستخدم في شريط البث السفلي Ticker والأوتوكيو)
-                </label>
-                <div className="flex items-center gap-2">
-                  <span className="text-2xs tabular-nums text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
-                    {countLabel(shortTitle.length, { one: 'حرف واحد', two: 'حرفان', few: 'أحرف', many: 'حرفاً', zero: '0 حرف' })}
-                  </span>
-                  {(shortTitle || title) && (
-                    <button
-                      type="button"
-                      onClick={() => setTickerChoice(!showTickerPreview)}
-                      aria-pressed={showTickerPreview}
-                      className="min-h-6 px-2 rounded-md text-2xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 aria-pressed:bg-slate-800 aria-pressed:text-white"
-                    >
-                      معاينة الشريط
-                    </button>
-                  )}
-                  {title && !shortTitle && !ro && (
-                    <button
-                      type="button"
-                      onClick={handleGenerateShortTitle}
-                      className="text-2xs text-blue-600 hover:text-blue-700 font-bold flex items-center gap-1 bg-blue-50 px-2 py-0.5 rounded hover:bg-blue-100 transition-colors"
-                    >
-                      <Wand2 className="w-3 h-3" />
-                      توليد من العنوان
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="relative">
-                <input
-                  id="news-short-title-input"
-                  type="text"
-                  value={shortTitle}
-                  readOnly={ro}
-                  onChange={(e) => setShortTitle(e.target.value)}
-                  placeholder="عنوان مختصر ومكثف لا يتجاوز 10 كلمات..."
-                  className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-                  maxLength={120}
-                />
-                {shortTitle && !ro && (
-                  <button
-                    type="button"
-                    onClick={() => setShortTitle('')}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-rose-600 rounded-full hover:bg-slate-100"
-                    title="مسح العنوان المختصر"
-                    aria-label="مسح العنوان المختصر"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              {/* Live Ticker Strap Preview Simulator */}
-              {(shortTitle || title) && showTickerPreview && (
-                <div id="news-ticker-preview" className="theme-fixed mt-2 p-2.5 bg-slate-950 text-white rounded-xl border border-slate-800 shadow-inner flex items-center gap-3 overflow-hidden">
-                  <div className="flex items-center gap-1.5 px-2.5 py-1 bg-red-600 text-white font-bold text-2xs rounded tracking-wide shrink-0">
-                    <Flame className="w-3 h-3" />
-                    شريط الأخبار
-                  </div>
-                  <div className="text-xs font-bold text-amber-200 truncate flex-1 font-sans">
-                    {shortTitle || title}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Summary / Lead Paragraph */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="news-summary-textarea" className="block text-xs font-bold text-slate-700">
-                  المقدمة والملخص الإخباري
-                </label>
-                <div className="flex items-center gap-2">
-                  <span className="text-2xs tabular-nums text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
-                    {countLabel((summary.match(/\S+/g) || []).length, { one: 'كلمة واحدة', two: 'كلمتان', few: 'كلمات', many: 'كلمة', zero: '0 كلمة' })}
-                  </span>
-                  {summary && !ro && (
-                    <button
-                      type="button"
-                      onClick={() => setSummary('')}
-                      className="inline-flex items-center min-h-6 px-1.5 rounded-md text-2xs text-rose-700 hover:text-rose-800 hover:bg-rose-50"
-                      title="مسح الملخص"
-                    >
-                      مسح
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {canEditContent ? (
-                <div className="flex justify-end mb-1">
-                  <ProofreadButton value={`${title}\n${summary}`} onFix={(next) => {
-                    const [t, ...rest] = next.split('\n');
-                    setTitle(t);
-                    setSummary(rest.join('\n'));
-                  }} />
-                </div>
-              ) : canPostReview && (
-                <div className="flex justify-end mb-1">
-                  <ProofreadButton value={`${title}\n${summary}`} onSuggest={(sg) => noteOnHeadline(sg.excerpt, sg.note)} />
-                </div>
-              )}
-              <textarea
-                id="news-summary-textarea"
-                rows={3}
-                lang="ar"
-                spellCheck
-                readOnly={ro}
-                value={summary}
-                onChange={(e) => setSummary(e.target.value)}
-                placeholder="يجيب عن الأسئلة الصحفية الستة (من، ماذا، أين، متى، لماذا، كيف)..."
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs leading-relaxed text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-              />
-
-              {/* Quick Lead Templates */}
-              {!summary && !ro && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  <span className="text-2xs text-slate-500 font-bold">بدايات سريعة:</span>
-                  {LEAD_STARTERS.map((starter, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setSummary(starter)}
-                      className="text-2xs bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 px-2 py-0.5 rounded-md transition-colors border border-slate-200"
-                    >
-                      {starter.slice(0, 24)}...
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          <NewsStoryFields
+            title={title}
+            shortTitle={shortTitle}
+            summary={summary}
+            readOnly={ro}
+            canEditContent={canEditContent}
+            canPostReview={canPostReview}
+            isNew={!newsItem}
+            stationId={currentUser.stationId}
+            isBreaking={isBreaking}
+            contentError={contentError}
+            onTitleChange={value => { setTitle(value); if (contentError?.field === 'title') setContentError(null); }}
+            onShortTitleChange={setShortTitle}
+            onSummaryChange={setSummary}
+            onApplyProofread={(nextTitle, nextSummary) => { setTitle(nextTitle); setSummary(nextSummary); }}
+            onNoteOnHeadline={noteOnHeadline}
+          />
 
           {/* Full Rich Text Editor */}
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-2">

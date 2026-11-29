@@ -249,7 +249,7 @@ export function AnnouncementComposer({
 									body: textFromHtml(html),
 								}))
 							}
-							label="نص التعميم"
+							label="نص التعميم" inputLabel="نص التعميم"
 							sourceLabel="شيفرة HTML لنص التعميم"
 							placeholder="اكتب نص التعميم. يمكنك تنسيق الفقرات وإضافة صورة أو رابط."
 							minHeight="220px"
