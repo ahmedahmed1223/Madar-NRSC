@@ -1,3 +1,4 @@
+import { createLegacyPostgresSchema } from '../postgresFixtures';
 import Database from "better-sqlite3";
 import { expect, it } from "vitest";
 import { MIGRATIONS } from "../../src/server/dbMigrations";
@@ -157,10 +158,7 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)(
 		const schema = "madar_assignee_" + randomBytes(8).toString("hex");
 		const db = new PostgresDatabase(process.env.POSTGRES_TEST_URL!, { schema });
 		try {
-			initializePostgresSchema(db);
-			db.exec(
-				"DROP INDEX idx_tasks_assignee; DELETE FROM schema_migrations WHERE version = 6",
-			);
+			createLegacyPostgresSchema(db, 5);
 			for (const [id, data, deleted] of fixtures)
 				db.query(
 					"INSERT INTO entities(collection,id,data,position,version,rev,deleted,created_at,updated_at,updated_by) VALUES ('tasks',$1,$2,9,7,23,$3,'created','updated','actor')",

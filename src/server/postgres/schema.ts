@@ -194,7 +194,7 @@ const baseline = `
     EXECUTE FUNCTION madar_delete_work_reminders();
 `;
 
-const migrations = [
+export const POSTGRES_MIGRATIONS = [
   baseline,
   `CREATE INDEX idx_news_scheduled ON entities(position, id)
     WHERE collection = 'news' AND deleted = 0 AND (data::json ->> 'status') = 'SCHEDULED';`,
@@ -258,7 +258,7 @@ export function initializePostgresSchema(db: PostgresDatabase): void {
       throw new Error('Incompatible PostgreSQL schema version');
     }
     for (let index = rows.length; index < POSTGRES_SCHEMA_VERSION; index++) {
-      db.exec(migrations[index]);
+      db.exec(POSTGRES_MIGRATIONS[index]);
       db.query('INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)', [index + 1, new Date().toISOString()]);
     }
     const operator = db.query<{ operator_class: string }>(`

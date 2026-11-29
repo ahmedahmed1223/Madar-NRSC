@@ -1256,6 +1256,9 @@ export class NewsroomDatabase {
    * are copied: a file left behind by an abandoned form is never sent anywhere.
    */
   dueCopies(target: UploadCopyRow['target'], limit: number, nowIso = new Date().toISOString()): UploadCopyRow[] {
+    const messageReference = this.engine === 'postgresql'
+      ? "e.data @> jsonb_build_object('attachments', jsonb_build_array(jsonb_build_object('id', c.upload_id)))"
+      : "EXISTS (SELECT 1 FROM json_each(e.data, '$.attachments') AS attachment WHERE CASE WHEN attachment.type = 'object' THEN json_extract(attachment.value, '$.id') END = c.upload_id)";
     return (
       this.db
         .prepare(
@@ -1263,7 +1266,7 @@ export class NewsroomDatabase {
            WHERE c.target = ? AND c.state = 'PENDING' AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= ?)
              AND (
                EXISTS (SELECT 1 FROM entities e WHERE e.collection = 'media' AND e.deleted = 0 AND json_extract(e.data, '$.deletedAt') IS NULL AND instr(e.data, '/api/v1/media/files/' || c.upload_id) > 0)
-               OR EXISTS (SELECT 1 FROM entities e WHERE e.collection = 'messages' AND e.deleted = 0 AND instr(e.data, '"id":"' || c.upload_id || '"') > 0)
+               OR EXISTS (SELECT 1 FROM entities e WHERE e.collection = 'messages' AND e.deleted = 0 AND ${messageReference})
              )
            ORDER BY c.updated_at ASC LIMIT ?`
         )
@@ -1396,8 +1399,10 @@ export class NewsroomDatabase {
   /** Messages that carry an uploaded file (to decide who may download it). */
   messagesWithUpload(uploadId: string): any[] {
     const rows = this.db
-      .prepare(`SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 AND instr(data, ?) > 0 LIMIT 20`)
-      .all(`"id":"${uploadId}"`) as { data: string }[];
+      .prepare(this.engine === 'postgresql'
+        ? `SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 AND data @> jsonb_build_object('attachments', jsonb_build_array(jsonb_build_object('id', CAST(? AS TEXT)))) LIMIT 20`
+        : `SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 AND EXISTS (SELECT 1 FROM json_each(data, '$.attachments') AS attachment WHERE CASE WHEN attachment.type = 'object' THEN json_extract(attachment.value, '$.id') END = ?) LIMIT 20`)
+      .all(uploadId) as { data: string }[];
     return rows.map((r) => JSON.parse(r.data)).filter((m) => (m.attachments || []).some((a: any) => a.id === uploadId));
   }
 

@@ -1,3 +1,4 @@
+import { createLegacyPostgresSchema } from '../postgresFixtures';
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
@@ -79,24 +80,8 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
     const schema = 'madar_driver_test_' + randomBytes(8).toString('hex');
     const db = new PostgresDatabase(testUrl!, { schema });
     try {
-      initializePostgresSchema(db);
-      // Simulate schema 1, then check that all later migrations preserve stored data.
+      createLegacyPostgresSchema(db, 1);
       db.exec(`
-        DROP INDEX idx_entities_deleted_at;
-        DROP INDEX idx_entities_status_station;
-        DROP INDEX idx_entities_station;
-        ALTER TABLE entities DROP COLUMN deleted_at;
-        ALTER TABLE entities ALTER COLUMN data TYPE TEXT COLLATE "C" USING data::text;
-        DROP FUNCTION madar_json_flag(JSONB, TEXT);
-        DROP INDEX idx_tasks_assignee;
-        DROP INDEX idx_news_scheduled;
-        DROP INDEX idx_bookings_resource_window;
-        DROP INDEX idx_entities_category_id;
-        DROP INDEX idx_entities_source_id;
-        DROP INDEX idx_entities_program_type_id;
-        ALTER TABLE uploads DROP COLUMN remote_primary;
-        DROP TABLE work_uploads;
-        DELETE FROM schema_migrations WHERE version >= 2;
         INSERT INTO meta(key, value) VALUES ('migration-check', 'preserve');
         INSERT INTO uploads(id, stored_name, original_name, mime_type, size_bytes, uploaded_by, created_at)
           VALUES ('old-upload', 'stored.mp4', 'original.mp4', 'video/mp4', 20, 'test', '2026-01-01');
@@ -156,4 +141,10 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
     const reopened = new PostgresDatabase(testUrl!, { schema });
     reopened.close();
   });
+});
+
+it('casts JSONB candidate text searches without relying on textual JSON key spacing', async () => {
+  const { compilePostgresStatement } = await import('../../src/server/postgres/statements');
+  expect(compilePostgresStatement('SELECT data FROM entities WHERE instr(data, ?) > 0').text).toBe('SELECT data FROM entities WHERE strpos(CAST(data AS TEXT), $1) > 0');
+  expect(compilePostgresStatement('SELECT e.data FROM entities e WHERE instr(e.data, ?) > 0').text).toBe('SELECT e.data FROM entities e WHERE strpos(CAST(e.data AS TEXT), $1) > 0');
 });
