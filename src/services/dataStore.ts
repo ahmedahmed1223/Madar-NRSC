@@ -196,7 +196,7 @@ export class DataStore {
   private collectionSearchWindows = new Map<CollectionName, CollectionSearchWindow>();
   private searchGenerations = new Map<CollectionName, number>();
   private dirty = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete'; baseV?: number }>();
-  private inFlight = new Set<string>();
+  private inFlight = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete'; baseV?: number }>();
   private listeners = new Set<Listener>();
   private rev = 0;
   private accessRevision?: string;
@@ -530,7 +530,7 @@ export class DataStore {
     this.modules = res.modules;
     this.collectionWindows = new Map(Object.entries(res.windows || {}) as [CollectionName, CollectionWindow][]);
     // Unsent local edits survive a full reload: they are laid back over the server copy.
-    const pendingKeys = [...this.dirty.keys(), ...this.inFlight];
+    const pendingKeys = [...new Set([...this.dirty.keys(), ...this.inFlight.keys()])];
     const pending = pendingKeys
       .map((k) => {
         const [c, id] = k.split('\u0000') as [CollectionName, string];
@@ -938,9 +938,9 @@ export class DataStore {
     if (entries.length === 0) return 'idle';
 
     const ops = entries.map(([, e]) => this.buildOp(e.c, e.id, e.op, e.baseV));
-    entries.forEach(([k]) => {
+    entries.forEach(([k, e]) => {
       this.dirty.delete(k);
-      this.inFlight.add(k);
+      this.inFlight.set(k, e);
     });
 
     try {
@@ -1235,10 +1235,10 @@ export class DataStore {
     if (typeof localStorage === 'undefined' || !this.userId) return;
     try {
       const storageKey = accountStorageKey(PENDING_KEY, this.userId);
-      const keys = [...this.dirty.values(), ...[...this.inFlight].map((k) => {
-        const [c, id] = k.split('\u0000') as [CollectionName, string];
-        return { c, id, op: this.meta.get(c)?.has(id) ? ('upsert' as const) : ('delete' as const), baseV: undefined as number | undefined };
-      })].filter(e => e.c !== 'editLocks' || e.op === 'delete');
+      const keys = [
+        ...this.dirty.values(),
+        ...[...this.inFlight.entries()].filter(([k]) => !this.dirty.has(k)).map(([, e]) => e),
+      ].filter(e => e.c !== 'editLocks' || e.op === 'delete');
       if (keys.length === 0) {
         // The scoped queue is empty after acknowledgement. Remove a legacy copy only if owned.
         const legacy: PersistedPending | null = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
