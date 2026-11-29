@@ -488,6 +488,7 @@ export class DataStore {
     for (const row of rows) {
       const key = keyOf(row.c, row.id);
       if (this.dirty.has(key) || this.inFlight.has(key)) continue;
+      if ((this.meta.get(row.c)?.get(row.id)?.v ?? 0) > row.v) continue;
       this.replaceLocal(row.c, row, true);
       touched.add(row.c);
     }
@@ -501,6 +502,7 @@ export class DataStore {
       if (this.dirty.has(key) || this.inFlight.has(key)) continue;
       const json = JSON.stringify(row.d);
       const prior = this.meta.get(row.c)?.get(row.id);
+      if (prior && prior.v > row.v) continue;
       // Keep referenced reads quiet when the server returns the same canonical row again.
       if (prior && prior.v === row.v && prior.p === row.p && prior.json === json) continue;
       const before = prior && { v: prior.v, p: prior.p, json: prior.json };

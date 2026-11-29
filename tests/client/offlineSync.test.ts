@@ -394,3 +394,28 @@ describe('sync while the connection is down', () => {
     expect(h.store.pendingCount()).toBe(0);
   });
 });
+
+it('does not replace a newer collaborator update with an older in-flight reference or search result', async () => {
+  const older = { c: 'tasks' as const, id: 'task-concurrent-read', v: 1, p: 0, d: { id: 'task-concurrent-read', title: 'نسخة سابقة', status: 'TODO' } };
+  const newer = { ...older, v: 2, d: { ...older.d, title: 'تحديث الزميل', status: 'COMPLETED' } };
+  let resolveReferences!: (value: unknown) => void;
+  const pendingReferences = new Promise(resolve => { resolveReferences = resolve; });
+  const transport = (async (url: string) => {
+    if (url === '/api/v1/data') return { dbId: 'concurrent-reads', rev: 1, collections: { tasks: [older] } };
+    if (url === '/api/v1/data/references') return pendingReferences;
+    if (url.startsWith('/api/v1/data/changes')) return { rev: 2, reset: false, changes: [newer] };
+    throw new Error(`unexpected ${url}`);
+  }) as Transport;
+  const store = new DataStore(transport, false);
+  try {
+    await store.start('editor');
+    const referenceRead = store.loadReferences('tasks', [older.id]);
+    await store.pull();
+    expect(store.get<any[]>(COLLECTIONS.tasks.storageKey, [])[0]).toMatchObject(newer.d);
+    resolveReferences({ success: true, rows: [older] });
+    await referenceRead;
+    expect(store.get<any[]>(COLLECTIONS.tasks.storageKey, [])[0]).toMatchObject(newer.d);
+    store.mergeSearchRows([older]);
+    expect(store.get<any[]>(COLLECTIONS.tasks.storageKey, [])[0]).toMatchObject(newer.d);
+  } finally { store.stop(); }
+});
