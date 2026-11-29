@@ -61,7 +61,7 @@ import { stampWorkflowPublication } from '../shared/workflowPublication';
 import { cardWorkflowAccess, cardWorkflowTrack, workflowAccess } from '../shared/workflowAccess';
 import { WORKFLOW_TRACKS } from '../shared/workflowTracks';
 import { cardNotices, stampCard } from './cards';
-import { stampWorkDeliverables } from './workDeliverables';
+import { removeUnreferencedWorkUpload, stampWorkDeliverables, workUploadIdsFromEntity } from './workDeliverables';
 import { prepareDigitalPackage } from '../shared/digitalPublishing';
 import { moduleForRecord, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
 import { moduleAvailability, moduleAllowed, moduleAllowsRecord } from './moduleAccess';
@@ -641,9 +641,12 @@ export class SyncService {
             this.db.deleteUserPushSubscriptions(id);
           }
           const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
+          // `tasks` always takes the `taskTrash` soft-delete branch above and purges in retention.ts.
+          const workUploadIds = collection === 'productionCards' ? workUploadIdsFromEntity(before) : [];
           const row = this.db.deleteRow(collection, id, auth.user.id)!;
           this.auditAdministration(collection, before, null, auth, ip);
           if (uploadId) removeUnreferencedMediaUpload(this.db, this.dataDir, uploadId);
+          for (const workUploadId of workUploadIds) removeUnreferencedWorkUpload(this.db, this.dataDir, workUploadId);
           return { ok: true, row } as SyncOpResult;
         }
 

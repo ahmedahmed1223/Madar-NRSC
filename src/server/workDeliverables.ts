@@ -164,6 +164,50 @@ function extractWorkUploadId(item: Partial<TaskDeliverable>): string | undefined
   return fromField || fromUrl;
 }
 
+/** Extracts unique `work_uploads` IDs referenced by a task or productionCard's `deliverables`. */
+export function workUploadIdsFromEntity(doc: any): string[] {
+  if (!Array.isArray(doc?.deliverables)) return [];
+  const ids = new Set<string>();
+  for (const item of doc.deliverables) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.uploadId === 'string' && /^[A-Za-z0-9_-]+$/.test(item.uploadId)) {
+      ids.add(item.uploadId);
+    }
+    if (typeof item.url === 'string' && item.url.startsWith(WORK_FILE_URL_PREFIX)) {
+      const id = item.url.slice(WORK_FILE_URL_PREFIX.length).split(/[?#]/, 1)[0];
+      if (/^[A-Za-z0-9_-]+$/.test(id)) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
+/** Removes a `work_uploads` record and its file on disk if no active or trashed task/card still references it. */
+export function removeUnreferencedWorkUpload(db: NewsroomDatabase, dataDir: string, uploadId: string): boolean {
+  if (db.isWorkUploadReferenced(uploadId)) return false;
+  const record = db.getWorkUpload(uploadId);
+  if (!record) return false;
+  db.deleteWorkUpload(uploadId);
+  const baseName = record.storedName ? path.basename(record.storedName) : '';
+  if (baseName && baseName === record.storedName && baseName !== '.' && baseName !== '..') {
+    const filePath = path.join(uploadsDir(dataDir), baseName);
+    try {
+      fs.rmSync(filePath, { force: true });
+    } catch (err) {
+      logger.warn('failed to delete work upload file', { id: uploadId, error: String(err) });
+    }
+  }
+  return true;
+}
+
+/** Purges orphan `work_uploads` older than `cutoffIso` that are no longer referenced by any task/card. */
+export function purgeOrphanWorkUploads(db: NewsroomDatabase, dataDir: string, cutoffIso: string, limit = 1000): number {
+  let removed = 0;
+  for (const record of db.listWorkUploadsBefore(cutoffIso, limit)) {
+    if (removeUnreferencedWorkUpload(db, dataDir, record.id)) removed += 1;
+  }
+  return removed;
+}
+
 /**
  * Validates and stamps `deliverables` on `tasks` and `productionCards` during sync,
  * ensuring no user can attach another user's private `work_uploads` record.
