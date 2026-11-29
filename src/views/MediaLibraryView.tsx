@@ -2,7 +2,6 @@ import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { confirmDialog } from '../services/dialogs';
 import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
-import { dataStore } from '../services/dataStore';
 import { VIDEO_STATUSES, isVideoReady, videoStatusName } from '../shared/production';
 import { FormPage } from '../components/common/FormPage';
 import { RbacService } from '../services/rbacService';
@@ -110,14 +109,6 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     (RbacService.hasPermission(currentUser, 'media.delete') || (canUpload && [a.ownerId, a.uploadedById].includes(currentUser.id)));
   const [selectedType, setSelectedType] = useState<MediaFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  useEffect(() => {
-    if (!searchQuery.trim()) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void dataStore.searchCollection('media', searchQuery, controller.signal).catch(() => undefined);
-    }, 180);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [searchQuery]);
   const sourceFilter = useMediaStorageFilter(mediaAssets);
   const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
   const [destination, setDestination] = useState<UploadDestination>('default');
@@ -584,18 +575,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           </div>
         )}
       </div>
-      <ShowMore
-        remaining={assetPage.remaining + (searchQuery.trim()
-          ? Number(dataStore.collectionSearchHasMore('media', searchQuery))
-          : Number(dataStore.collectionHasMore('media')))}
-        onMore={() => {
-          assetPage.showMore();
-          if (searchQuery.trim()) void dataStore.loadMoreSearchCollection('media', searchQuery);
-          else void dataStore.loadMoreCollection('media');
-        }}
-        onAll={assetPage.remaining > 0 ? assetPage.showAll : undefined}
-        noun="مادة"
-      />
+      <ShowMore remaining={assetPage.remaining} onMore={assetPage.showMore} onAll={assetPage.showAll} noun="مادة" />
 
       <Modal isOpen={dropboxOpen} onClose={() => setDropboxOpen(false)} title="تصفّح Dropbox">
         <ExternalFilePicker sources={['dropbox']} onPicked={canUpload ? file => {

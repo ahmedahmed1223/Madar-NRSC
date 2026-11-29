@@ -6,7 +6,6 @@ import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { navigateTo } from '../services/uiEvents';
 import { FilterTabs } from '../components/common/FilterTabs';
-import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { matchesQuery } from '../shared/search';
 import { REQUEST_TYPES } from '../shared/production';
 import { isMediaDeliveryRequest, mediaDeliveryQueue } from '../shared/productionWorkQueues';
@@ -157,20 +156,6 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
       .filter(r => !!focusSegmentId || matchesFilters(r))
       .sort((a, b) => Number(b.priority === 'URGENT') - Number(a.priority === 'URGENT') || b.createdAt.localeCompare(a.createdAt));
 
-  useEffect(() => {
-    if (!query.trim()) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void dataStore.searchCollection('requests', query, controller.signal).catch(() => undefined);
-    }, 180);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query]);
-
-  const requestPage = useIncremental(
-    list,
-    40,
-    `${listTab}|${dept}|${typeFilter}|${showClosed}|${urgentOnly}|${overdueOnly}|${query}|${focusId ?? ''}|${focusSegmentId ?? ''}`,
-  );
   const newsById = new Map(canSeeNews && list.some(request => request.link?.kind === 'news') ? apiService.getNews().map(item => [item.id, item] as const) : []);
   const episodesById = new Map(canSeeEpisodes && list.some(request => request.link?.episodeId) ? apiService.getEpisodes().map(item => [item.id, item] as const) : []);
   const mediaById = new Map(canSeeMedia && list.some(request => request.resultMediaId || request.sourceMediaIds?.length) ? apiService.getMedia().map(item => [item.id, item] as const) : []);
@@ -271,7 +256,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
             {listTab === 'DELIVERY' ? 'لا توجد طلبات وسائط مطابقة بانتظار التسليم.' : listTab === 'INBOX' ? `لا توجد طلبات مفتوحة لقسم ${departmentName(canManage ? dept : myDept)}.` : showClosed ? 'لا توجد طلبات.' : 'لا توجد طلبات مفتوحة. فعّل «عرض المنجز والمغلق» لرؤية ما سبق.'}
           </p>
         )}
-        {requestPage.visible.map((r) => {
+        {list.map((r) => {
           const type = requestTypeOf(r.type);
           const track = supportTrack(r.type);
           const isHandler = track ? handlesSupport(r, currentUser) : departmentIdOf(currentUser) === r.departmentId || canManage;
@@ -447,17 +432,6 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           );
         })}
       </div>
-      <ShowMore
-        remaining={requestPage.remaining + (query.trim()
-          ? Number(dataStore.collectionSearchHasMore('requests', query))
-          : Number(dataStore.collectionHasMore('requests')))}
-        onMore={() => {
-          requestPage.showMore();
-          if (query.trim()) void dataStore.loadMoreSearchCollection('requests', query);
-          else void dataStore.loadMoreCollection('requests');
-        }}
-        noun="طلب"
-      />
 
       <RequestFormPage
         isOpen={formOpen}
