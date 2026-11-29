@@ -20,7 +20,7 @@ async function confirmedStory(page: Page, title: string, status: NewsItem['statu
 }
 
 async function openTimeline(page: Page, story: NewsItem) {
-  await page.goto('/news');
+  await openNav(page, 'الأخبار');
   await page.getByRole('searchbox', { name: 'البحث في الأخبار' }).fill(story.title);
   await page.locator(`[data-news-id="${story.id}"]`).getByRole('button', { name: story.title, exact: true }).click();
   return page.getByRole('dialog', { name: story.title, exact: true });
@@ -29,7 +29,7 @@ async function openTimeline(page: Page, story: NewsItem) {
 test('a saved draft, its submission, and a return note appear as separate events', async ({ browser }) => {
   const writer = await signIn(browser, 'journalist@akhbar.tv');
   const editor = await signIn(browser, 'editor@akhbar.tv');
-  const title = 'تغطية ميدانية حُفظت مسودة';
+  const title = 'تغطية ميدانية حُفظت مسودة ' + Date.now();
   const note = 'يرجى توثيق مصدر الرقم المذكور في النص.';
   try {
     await startStory(writer.page, title);
@@ -66,10 +66,11 @@ test('a saved draft, its submission, and a return note appear as separate events
 
 test('save and send records a single creation in review without a draft transition', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'journalist@akhbar.tv');
-  const title = 'تغطية ميدانية أُرسلت مباشرة';
+  const title = 'تغطية ميدانية أُرسلت مباشرة ' + Date.now();
   try {
     await startStory(page, title);
     await page.getByRole('button', { name: 'حفظ وإرسال للمراجعة', exact: true }).click();
+    await expect(page).toHaveURL(/\/news$/);
     const story = await confirmedStory(page, title, 'UNDER_REVIEW');
     expect(story.workflowLogs).toMatchObject([{ action: 'CREATED', toStatus: 'UNDER_REVIEW' }]);
     expect(story.workflowLogs[0]).not.toHaveProperty('fromStatus');
