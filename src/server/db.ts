@@ -1011,10 +1011,45 @@ export class NewsroomDatabase {
     });
   }
 
-  listWorkUploadsBefore(cutoffIso: string, limit = 1000): WorkUploadRecord[] {
+  /**
+   * Returns all `work_uploads` IDs referenced by any non-permanently-deleted task or productionCard
+   * (including trashed/soft-deleted ones that can still be restored) in a single pass.
+   */
+  referencedWorkUploadIds(): Set<string> {
     const rows = this.db
-      .prepare('SELECT * FROM work_uploads WHERE created_at < ? ORDER BY created_at ASC LIMIT ?')
-      .all(cutoffIso, limit) as any[];
+      .prepare(`SELECT data FROM entities WHERE collection IN ('tasks', 'productionCards') AND deleted = 0`)
+      .all() as { data: string }[];
+    const prefix = '/api/v1/work/files/';
+    const referenced = new Set<string>();
+    for (const { data } of rows) {
+      const parsed = JSON.parse(data);
+      if (!Array.isArray(parsed?.deliverables)) continue;
+      for (const item of parsed.deliverables) {
+        if (!item || typeof item !== 'object') continue;
+        if (typeof item.uploadId === 'string' && item.uploadId) referenced.add(item.uploadId);
+        if (typeof item.url === 'string' && item.url.startsWith(prefix)) {
+          const id = item.url.slice(prefix.length).split(/[?#]/, 1)[0];
+          if (id) referenced.add(id);
+        }
+      }
+    }
+    return referenced;
+  }
+
+  listWorkUploadsBefore(
+    cutoffIso: string,
+    limit = 1000,
+    after?: { createdAt: string; id: string },
+  ): WorkUploadRecord[] {
+    const rows = after
+      ? (this.db
+          .prepare(
+            'SELECT * FROM work_uploads WHERE created_at < ? AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at ASC, id ASC LIMIT ?',
+          )
+          .all(cutoffIso, after.createdAt, after.createdAt, after.id, limit) as any[])
+      : (this.db
+          .prepare('SELECT * FROM work_uploads WHERE created_at < ? ORDER BY created_at ASC, id ASC LIMIT ?')
+          .all(cutoffIso, limit) as any[]);
     return rows.map((r) => ({
       id: r.id,
       storedName: r.stored_name,

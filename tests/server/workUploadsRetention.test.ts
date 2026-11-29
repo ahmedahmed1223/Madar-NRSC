@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 import { runRetention } from '../../src/server/retention';
 import { uploadsDir } from '../../src/server/uploads';
-import { WORK_FILE_URL_PREFIX } from '../../src/server/workDeliverables';
+import { purgeOrphanWorkUploads, WORK_FILE_URL_PREFIX } from '../../src/server/workDeliverables';
 import { stepTypesOf } from '../../src/shared/productionCards';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -197,5 +197,55 @@ describe('work_uploads garbage collection and purged-entity cleanup', () => {
     expect(server.db.getRow('productionCards', 'crd-hard-delete-gc')).toBeNull();
     expect(server.db.getWorkUpload(deliverable.uploadId)).toBeNull();
     expect(fs.existsSync(diskPath)).toBe(false);
+  });
+
+  it('paginates past older referenced uploads without starving newer orphans when limit is reached by active rows', () => {
+    const { db, config } = server;
+    const now = Date.now();
+    // Seed 3 older referenced uploads (older than the orphans), then 3 newer orphans past limit=2
+    const refPaths = [
+      seedWorkUpload('wupl-page-ref-1', new Date(now - 20 * DAY).toISOString()),
+      seedWorkUpload('wupl-page-ref-2', new Date(now - 19 * DAY).toISOString()),
+      seedWorkUpload('wupl-page-ref-3', new Date(now - 18 * DAY).toISOString()),
+    ];
+    const orphanPath1 = seedWorkUpload('wupl-page-orphan-1', new Date(now - 10 * DAY).toISOString());
+    const orphanPath2 = seedWorkUpload('wupl-page-orphan-2', new Date(now - 9 * DAY).toISOString());
+    const orphanPath3 = seedWorkUpload('wupl-page-orphan-3', new Date(now - 8 * DAY).toISOString());
+
+    db.writeRow('tasks', 'tsk-page-refs', {
+      id: 'tsk-page-refs',
+      title: 'مهمة بمرفقات قديمة نشطة',
+      status: 'TODO',
+      assigneeId: 'usr-1',
+      deliverables: [
+        { id: 'dlv-p1', kind: 'file', uploadId: 'wupl-page-ref-1', url: `${WORK_FILE_URL_PREFIX}wupl-page-ref-1`, name: 'r1.txt' },
+        { id: 'dlv-p2', kind: 'file', uploadId: 'wupl-page-ref-2', url: `${WORK_FILE_URL_PREFIX}wupl-page-ref-2`, name: 'r2.txt' },
+        { id: 'dlv-p3', kind: 'file', uploadId: 'wupl-page-ref-3', url: `${WORK_FILE_URL_PREFIX}wupl-page-ref-3`, name: 'r3.txt' },
+      ],
+    }, 0, null);
+
+    // limit=2, batchSize=2: first pages only contain referenced rows, yet pagination must reach and remove 2 orphans
+    const cutoffIso = new Date(now - DAY).toISOString();
+    const removedFirst = purgeOrphanWorkUploads(db, config.dataDir, cutoffIso, 2, 2);
+    expect(removedFirst).toBe(2);
+
+    // All 3 referenced uploads remain intact
+    for (let i = 0; i < refPaths.length; i++) {
+      expect(db.getWorkUpload(`wupl-page-ref-${i + 1}`)).not.toBeNull();
+      expect(fs.existsSync(refPaths[i])).toBe(true);
+    }
+    // First 2 orphans removed, 3rd orphan deferred to next run
+    expect(db.getWorkUpload('wupl-page-orphan-1')).toBeNull();
+    expect(fs.existsSync(orphanPath1)).toBe(false);
+    expect(db.getWorkUpload('wupl-page-orphan-2')).toBeNull();
+    expect(fs.existsSync(orphanPath2)).toBe(false);
+    expect(db.getWorkUpload('wupl-page-orphan-3')).not.toBeNull();
+    expect(fs.existsSync(orphanPath3)).toBe(true);
+
+    // Second pass picks up the remaining orphan
+    const removedSecond = purgeOrphanWorkUploads(db, config.dataDir, cutoffIso, 2, 2);
+    expect(removedSecond).toBe(1);
+    expect(db.getWorkUpload('wupl-page-orphan-3')).toBeNull();
+    expect(fs.existsSync(orphanPath3)).toBe(false);
   });
 });

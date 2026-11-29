@@ -181,29 +181,56 @@ export function workUploadIdsFromEntity(doc: any): string[] {
   return [...ids];
 }
 
+function deleteWorkUploadRecordAndFile(db: NewsroomDatabase, dataDir: string, record: WorkUploadRecord): void {
+  db.deleteWorkUpload(record.id);
+  const baseName = record.storedName ? path.basename(record.storedName) : '';
+  if (baseName && baseName === record.storedName && baseName !== '.' && baseName !== '..' && !baseName.includes('\\')) {
+    const filePath = path.join(uploadsDir(dataDir), baseName);
+    try {
+      fs.rmSync(filePath, { force: true });
+    } catch (err) {
+      logger.warn('failed to delete work upload file', { id: record.id, error: String(err) });
+    }
+  }
+}
+
 /** Removes a `work_uploads` record and its file on disk if no active or trashed task/card still references it. */
 export function removeUnreferencedWorkUpload(db: NewsroomDatabase, dataDir: string, uploadId: string): boolean {
   if (db.isWorkUploadReferenced(uploadId)) return false;
   const record = db.getWorkUpload(uploadId);
   if (!record) return false;
-  db.deleteWorkUpload(uploadId);
-  const baseName = record.storedName ? path.basename(record.storedName) : '';
-  if (baseName && baseName === record.storedName && baseName !== '.' && baseName !== '..') {
-    const filePath = path.join(uploadsDir(dataDir), baseName);
-    try {
-      fs.rmSync(filePath, { force: true });
-    } catch (err) {
-      logger.warn('failed to delete work upload file', { id: uploadId, error: String(err) });
-    }
-  }
+  deleteWorkUploadRecordAndFile(db, dataDir, record);
   return true;
 }
 
-/** Purges orphan `work_uploads` older than `cutoffIso` that are no longer referenced by any task/card. */
-export function purgeOrphanWorkUploads(db: NewsroomDatabase, dataDir: string, cutoffIso: string, limit = 1000): number {
+/**
+ * Purges up to `limit` orphan `work_uploads` older than `cutoffIso` that are no longer referenced
+ * by any active or trashed task/card, paginating past older referenced rows in a single ref pass.
+ */
+export function purgeOrphanWorkUploads(
+  db: NewsroomDatabase,
+  dataDir: string,
+  cutoffIso: string,
+  limit = 1000,
+  batchSize = Math.max(limit, 500),
+): number {
+  if (limit <= 0) return 0;
+  const pageSize = Math.max(1, batchSize);
+  const referenced = db.referencedWorkUploadIds();
   let removed = 0;
-  for (const record of db.listWorkUploadsBefore(cutoffIso, limit)) {
-    if (removeUnreferencedWorkUpload(db, dataDir, record.id)) removed += 1;
+  let cursor: { createdAt: string; id: string } | undefined;
+  while (removed < limit) {
+    const batch = db.listWorkUploadsBefore(cutoffIso, pageSize, cursor);
+    if (batch.length === 0) break;
+    for (const record of batch) {
+      if (referenced.has(record.id)) continue;
+      deleteWorkUploadRecordAndFile(db, dataDir, record);
+      removed += 1;
+      if (removed >= limit) break;
+    }
+    if (batch.length < pageSize) break;
+    const last = batch[batch.length - 1];
+    cursor = { createdAt: last.createdAt, id: last.id };
   }
   return removed;
 }
