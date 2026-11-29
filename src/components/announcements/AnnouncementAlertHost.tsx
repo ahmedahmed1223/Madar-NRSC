@@ -1,14 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Megaphone, Volume2, VolumeX } from "lucide-react";
-import type { User } from "../../types";
-import {
-	announcementNeedsAcknowledgment,
-	formatAnnouncementDate,
-	type AnnouncementRecord,
-} from "../../shared/announcements";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useModalFocus } from "../../hooks/useModalFocus";
 import { announcementsApi } from "../../services/announcements";
 import { dataStore } from "../../services/dataStore";
-import { useModalFocus } from "../../hooks/useModalFocus";
+import {
+	type AnnouncementRecord,
+	announcementNeedsAcknowledgment,
+	formatAnnouncementDate,
+} from "../../shared/announcements";
+import type { User } from "../../types";
 import { AnnouncementBody } from "./AnnouncementBody";
 
 const soundKey = (userId: string) => `madar-announcement-sound:${userId}`;
@@ -49,6 +49,20 @@ export function AnnouncementAlertHost({
 		.filter((a) => announcementNeedsAcknowledgment(a, currentUser.id))
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	const current = pending[0];
+	useEffect(() => {
+		if (
+			!current ||
+			onAir ||
+			document.visibilityState !== "visible" ||
+			displayed.current.has(current.id)
+		)
+			return;
+		displayed.current.add(current.id);
+		void announcementsApi
+			.view(current.id)
+			.catch(() => displayed.current.delete(current.id));
+	}, [current?.id, onAir]);
+	useEffect(() => setOpenedId(null), [current?.id]);
 	useModalFocus(!!current, dialogRef, {
 		close: () => undefined,
 		global: true,
@@ -168,15 +182,30 @@ export function AnnouncementAlertHost({
 						<p className="mt-1 text-sm font-semibold">{current.title}</p>
 					</div>
 				</header>
-				<div className="max-h-[55vh] overflow-y-auto whitespace-pre-wrap px-5 py-5 text-sm leading-7 text-slate-800">
-					{current.body}
+				<div
+					className={`overflow-y-auto px-5 py-5 text-sm leading-7 text-slate-800 ${openedId === current.id ? "max-h-[65vh]" : "max-h-[30vh]"}`}
+				>
+					<AnnouncementBody announcement={current} />
 				</div>
 				<div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-4">
 					<span className="text-xs text-slate-600">
 						{current.authorName} · {formatAnnouncementDate(current.createdAt)}
 					</span>
 					<div className="flex flex-wrap items-center gap-2">
-						<button type="button" onClick={() => void announcementsApi.open(current.id).then(() => setOpenedId(current.id)).catch(failure => setAckError(failure?.message || "تعذر تسجيل فتح التعميم"))} className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">{openedId === current.id ? "تم فتح التعميم" : "قراءة النص كاملاً"}</button>
+						<button
+							type="button"
+							onClick={() =>
+								void announcementsApi
+									.open(current.id)
+									.then(() => setOpenedId(current.id))
+									.catch((failure) =>
+										setAckError(failure?.message || "تعذر تسجيل فتح التعميم"),
+									)
+							}
+							className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
+						>
+							{openedId === current.id ? "تم فتح التعميم" : "قراءة النص كاملاً"}
+						</button>
 						<button
 							type="button"
 							onClick={() => void enableSound()}
