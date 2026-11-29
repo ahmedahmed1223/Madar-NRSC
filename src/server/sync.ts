@@ -419,10 +419,7 @@ export class SyncService {
     const windows: Partial<Record<CollectionName, { cursor: string | null; hasMore: boolean }>> = {};
     for (const name of COLLECTION_NAMES) {
       let rows: EntityRow[];
-      // Collections added to paging later keep the full per-row visibility scan for users the page gate rejects
-      // (shared cards, media linked to readable work), so narrowing their access never hides records they may see.
-      const pagedWithFallback = name === 'productionCards' || name === 'requests' || name === 'media';
-      if (PAGED_BOOTSTRAP_COLLECTIONS.has(name) && !(pagedWithFallback && !this.canPageCollection(auth, name))) {
+      if (PAGED_BOOTSTRAP_COLLECTIONS.has(name)) {
         const page = this.readCollectionPage(auth, name, null, PAGED_BOOTSTRAP_LIMIT);
         rows = page.rows;
         windows[name] = { cursor: page.cursor, hasMore: page.hasMore };
