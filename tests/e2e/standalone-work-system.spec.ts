@@ -258,10 +258,16 @@ test('standalone WORK_EXECUTOR completes news-linked task with gates, work/uploa
       await expect(chk2).toBeChecked();
 
       // Upload a deliverable file via /api/v1/work/upload (must succeed even with media module disabled!)
+      // Use the visible control so Playwright waits for checklist saves.
+      const [fileChooser] = await Promise.all([
+        executor.page.waitForEvent('filechooser', { timeout: 15_000 }),
+        drawer.getByRole('button', { name: 'رفع ملف تسليم', exact: true }).and(drawer.locator('button')).click(),
+      ]);
       const uploadResponsePromise = executor.page.waitForResponse(
         (res) => res.url().includes('/api/v1/work/upload') && res.request().method() === 'POST',
+        { timeout: 15_000 },
       );
-      await drawer.locator('input[type="file"][aria-label="رفع ملف تسليم"]').setInputFiles({
+      await fileChooser.setFiles({
         name: 'deliverable-report.txt',
         mimeType: 'text/plain',
         buffer: Buffer.from('Final operational deliverable content', 'utf8'),
