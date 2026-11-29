@@ -58,6 +58,7 @@ test('allows disabling primary backups without disabling media storage', async (
     const media = page.getByRole('combobox', { name: 'التخزين الأساسي للوسائط', exact: true });
     const backups = page.getByRole('combobox', { name: 'التخزين الأساسي للنسخ الاحتياطية', exact: true });
     expect(await media.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value))).not.toContain('none');
+    const originalMedia = await media.inputValue();
     await backups.selectOption('none');
     const schedule = page.getByRole('checkbox', { name: 'تشغيل النسخ الاحتياطية المجدولة' });
     await expect(schedule).not.toBeChecked();
@@ -66,7 +67,7 @@ test('allows disabling primary backups without disabling media storage', async (
     await page.getByRole('button', { name: 'حفظ إعدادات التخزين' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'حُفظت إعدادات التخزين.' })).toBeVisible();
     const settings = (await (await page.request.get('/api/v1/data')).json()).collections.settings[0].d;
-    expect(settings.storage).toMatchObject({ primaryMedia: 'local', primaryBackups: 'none', scheduledBackups: false });
+    expect(settings.storage).toMatchObject({ primaryMedia: originalMedia, primaryBackups: 'none', scheduledBackups: false });
     await page.goto('/database');
     await expect(page.getByRole('button', { name: 'نسخة احتياطية كاملة الآن', exact: true })).toBeDisabled();
     await expect(page.locator('#backup-destination-disabled')).toBeVisible();
