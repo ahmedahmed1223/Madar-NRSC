@@ -47,9 +47,9 @@ test('news requester sends a support request to a programme manager and sees the
     await preparer.page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد الإنجاز' }).click();
     await expect(preparer.page.getByText('أُنجز الطلب', { exact: true })).toBeVisible();
     await owner.page.goto(path);
-    await owner.page.getByText('سجل المساندة', { exact: true }).click();
+    await owner.page.getByText('سجل الطلب', { exact: true }).click();
     await expect(owner.page.getByText(new RegExp('أُعيد التوجيه إلى ' + fixtures[2].row.d.fullName))).toBeVisible();
-    await expect(owner.page.getByText('منجز', { exact: true })).toBeVisible();
+    await expect(owner.page.getByRole('article').getByText('منجز', { exact: true })).toBeVisible();
   } finally {
     const current = (await getData()).users;
     await write(fixtures.map(({ row }) => ({ c: 'users', op: 'upsert', id: row.id, d: row.d, baseV: current.find((entry: any) => entry.id === row.id).v })));

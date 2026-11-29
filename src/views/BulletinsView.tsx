@@ -132,10 +132,20 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
       // Open the rundown only once the server has stored the bulletin (the form keeps its input otherwise).
       setCreating(true);
       const ok = await confirmSaved('bulletins', b.id, `أُنشئت «${b.title}»`);
+      if (!ok) { setCreating(false); return; }
+      try {
+        // Load the parent and its stories while FormPage still owns the history entry. Closing
+        // first triggers an asynchronous history.back() that can race the selected bulletin route.
+        await dataStore.loadCollectionContext('bulletins', b.id);
+      } catch {
+        setCreating(false);
+        setForm(null);
+        flash(false, 'حُفظت النشرة لكن تعذر فتح الرانداون؛ افتحها من قائمة النشرات.');
+        return;
+      }
       setCreating(false);
-      if (!ok) return;
       setForm(null);
-      openRundown(b.id);
+      onOpenBulletin(b.id);
     } catch (err: any) {
       setCreating(false);
       flash(false, err?.message || 'تعذر إنشاء النشرة');

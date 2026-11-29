@@ -33,6 +33,20 @@ const setUser = (id: string, patch: object) => {
 	server.db.writeRow("users", id, { ...row.d, ...patch }, row.v, null);
 };
 describe("request routing boundaries", () => {
+	it("requires an explicit active destination for GENERAL and stamps fixed request types to their configured desk", async () => {
+		const journalist = await loginAgent(server.app, "journalist@akhbar.tv");
+		const general = await journalist.post("/api/v1/data/sync").set(H).send({ ops: [put({
+			id: "routing-general-missing-desk", type: "GENERAL", title: "No destination",
+		})] });
+		expect(general.body.results[0]).toMatchObject({ ok: false, code: "FORBIDDEN", message: "اختر قسماً فعالاً للطلب" });
+		expect(server.db.getRow("requests", "routing-general-missing-desk")).toBeNull();
+
+		const fixed = await journalist.post("/api/v1/data/sync").set(H).send({ ops: [put({
+			id: "routing-fixed-desk", type: "MONTAGE", departmentId: "production", title: "Configured destination",
+		})] });
+		expect(fixed.body.results[0].ok).toBe(true);
+		expect(server.db.getRow("requests", "routing-fixed-desk")?.d.departmentId).toBe("montage");
+	});
 	it("does not project or mutate another department request or an out-of-scope station queue", async () => {
 		setUser("usr-3", { stationId: "gaza" });
 		setUser("usr-7", { stationId: "gaza" });

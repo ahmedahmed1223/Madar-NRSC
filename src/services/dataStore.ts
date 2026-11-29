@@ -388,25 +388,30 @@ export class DataStore {
       { signal }
     );
     if (!this.isCurrent(lifecycle, userId)) return false;
-    const touched = this.mergeCollectionRows(result.rows);
+    const changed = this.mergeCollectionRows(result.rows);
     this.collectionWindows.set(collection, { cursor: result.cursor, hasMore: result.hasMore });
-    if (touched) this.emit({ type: 'data-changed', collections: [collection], remote: true });
+    if (changed.length) this.emit({ type: 'data-changed', collections: changed, remote: true });
     return result.rows.length > 0;
   }
 
   /** Load referenced rows independently of the visible list window (e.g. open rundown/media links). */
   async loadReferences(collection: CollectionName, ids: string[]): Promise<EntityRow[]> {
-    const unique = [...new Set(ids)].filter(id => typeof id === 'string' && id.length > 0).slice(0, 200);
+    const unique = [...new Set(ids)].filter(id => typeof id === 'string' && id.length > 0);
     if (!unique.length || !this.userId) return [];
     const lifecycle = this.lifecycle;
     const userId = this.userId;
-    const result = await this.request<{ success: boolean; rows: EntityRow[] }>(
-      '/api/v1/data/references',
-      { method: 'POST', json: { collection, ids: unique }, signal: this.lifecycleController?.signal },
-    );
-    if (!this.isCurrent(lifecycle, userId)) return [];
-    this.mergeCollectionRows(result.rows);
-    return result.rows;
+    const rows: EntityRow[] = [];
+    for (let offset = 0; offset < unique.length; offset += 200) {
+      const result = await this.request<{ success: boolean; rows: EntityRow[] }>(
+        '/api/v1/data/references',
+        { method: 'POST', json: { collection, ids: unique.slice(offset, offset + 200) }, signal: this.lifecycleController?.signal },
+      );
+      if (!this.isCurrent(lifecycle, userId)) return [];
+      rows.push(...result.rows);
+      const changed = this.mergeCollectionRows(result.rows);
+      if (changed.length) this.emit({ type: 'data-changed', collections: changed, remote: true });
+    }
+    return rows;
   }
   /** Load the complete bounded child context for an opened rundown without paging other bulletins. */
   async loadCollectionContext(collection: 'episodes' | 'bulletins', id: string): Promise<EntityRow[]> {
@@ -419,7 +424,8 @@ export class DataStore {
     );
     if (!this.isCurrent(lifecycle, userId)) return [];
     const rows = [result.parent, ...result.rows];
-    this.mergeCollectionRows(rows);
+    const changed = this.mergeCollectionRows(rows);
+    if (changed.length) this.emit({ type: 'data-changed', collections: changed, remote: true });
     const mediaIds = new Set<string>();
     for (const row of rows) {
       const data = row.d;
@@ -431,7 +437,7 @@ export class DataStore {
       if (Array.isArray(data?.rundown)) for (const segment of data.rundown) if (Array.isArray(segment?.mediaIds)) segment.mediaIds.forEach((mediaId: unknown) => typeof mediaId === 'string' && mediaIds.add(mediaId));
     }
     if (mediaIds.size) await this.loadReferences('media', [...mediaIds]);
-    return rows;
+    return this.isCurrent(lifecycle, userId) ? rows : [];
   }
   /** Full-history search is requested only when the user searches; the server filters rows first. */
   async searchCollection(collection: CollectionName, query: string, signal?: AbortSignal): Promise<EntityRow[]> {
@@ -488,15 +494,21 @@ export class DataStore {
     if (touched.size) this.emit({ type: 'data-changed', collections: [...touched], remote: true });
   }
 
-  private mergeCollectionRows(rows: EntityRow[]): boolean {
-    let touched = false;
+  private mergeCollectionRows(rows: EntityRow[]): CollectionName[] {
+    const changed = new Set<CollectionName>();
     for (const row of rows) {
       const key = keyOf(row.c, row.id);
       if (this.dirty.has(key) || this.inFlight.has(key)) continue;
+      const json = JSON.stringify(row.d);
+      const prior = this.meta.get(row.c)?.get(row.id);
+      // Keep referenced reads quiet when the server returns the same canonical row again.
+      if (prior && prior.v === row.v && prior.p === row.p && prior.json === json) continue;
+      const before = prior && { v: prior.v, p: prior.p, json: prior.json };
       this.replaceLocal(row.c, row, true);
-      touched = true;
+      const after = this.meta.get(row.c)?.get(row.id);
+      if (after && (!before || before.v !== after.v || before.p !== after.p || before.json !== after.json)) changed.add(row.c);
     }
-    return touched;
+    return [...changed];
   }
 
   private allowsLocalRecord(collection: CollectionName, id?: string, data?: unknown): boolean {
