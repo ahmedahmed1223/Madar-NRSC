@@ -321,3 +321,104 @@ it('keeps large-room bootstrap, paging and writes below stable local budgets', a
     server.close();
   }
 });
+
+it('bootstraps bounded windows and serves cursor pages and search for productionCards, requests, and media', async () => {
+  const server = await createTestServer();
+  try {
+    const cardBounds = server.db.positionBounds('productionCards');
+    const requestBounds = server.db.positionBounds('requests');
+    const mediaBounds = server.db.positionBounds('media');
+    server.db.transaction(() => {
+      for (let index = 0; index < 135; index += 1) {
+        const cardId = `page-card-${String(index).padStart(3, '0')}`;
+        server.db.writeRow('productionCards', cardId, {
+          id: cardId,
+          title: index === 0 ? 'تكليف تاريخي أقدم للبحث' : `تكليف صفحة ${index}`,
+          kind: 'REPORT',
+          status: 'OPEN',
+          priority: 'NORMAL',
+          ownerId: 'usr-1',
+          ownerName: 'أحمد الإداري',
+          steps: [],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        }, cardBounds.min - index - 1, null);
+
+        const reqId = `page-req-${String(index).padStart(3, '0')}`;
+        server.db.writeRow('requests', reqId, {
+          id: reqId,
+          title: index === 0 ? 'طلب تاريخي أقدم للبحث' : `طلب قسم ${index}`,
+          type: 'MONTAGE',
+          departmentId: 'video',
+          status: 'OPEN',
+          priority: 'NORMAL',
+          requesterId: 'usr-1',
+          requesterName: 'أحمد الإداري',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        }, requestBounds.min - index - 1, null);
+
+        const mediaId = `page-media-${String(index).padStart(3, '0')}`;
+        server.db.writeRow('media', mediaId, {
+          id: mediaId,
+          title: index === 0 ? 'مادة أرشيفية أقدم للبحث' : `مادة مكتبة ${index}`,
+          fileName: `clip-${index}.mp4`,
+          mediaType: 'VIDEO',
+          url: `/uploads/clip-${index}.mp4`,
+          uploadedById: 'usr-1',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        }, mediaBounds.min - index - 1, null);
+      }
+    });
+
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const bootstrap = await admin.get('/api/v1/data');
+    expect(bootstrap.status).toBe(200);
+
+    for (const collection of ['productionCards', 'requests', 'media'] as const) {
+      expect(bootstrap.body.collections[collection]).toHaveLength(100);
+      expect(bootstrap.body.windows[collection].hasMore).toBe(true);
+      expect(typeof bootstrap.body.windows[collection].cursor).toBe('string');
+
+      const seenIds = bootstrap.body.collections[collection].map((row: any) => row.id);
+      let next = bootstrap.body.windows[collection];
+      while (next.hasMore) {
+        const page = await admin.get(
+          `/api/v1/data/collections/${collection}?cursor=${encodeURIComponent(next.cursor)}&limit=100`,
+        );
+        expect(page.status).toBe(200);
+        next = page.body;
+        seenIds.push(...next.rows.map((row: any) => row.id));
+      }
+      expect(new Set(seenIds).size).toBe(seenIds.length);
+      expect(seenIds.length).toBeGreaterThanOrEqual(135);
+      // Newest row (lowest position, index 134) was in the first bootstrap page; oldest (index 0) was reached via cursor.
+      const prefix = collection === 'productionCards' ? 'page-card' : collection === 'requests' ? 'page-req' : 'page-media';
+      expect(bootstrap.body.collections[collection].map((r: any) => r.id)).toContain(`${prefix}-134`);
+      expect(bootstrap.body.collections[collection].map((r: any) => r.id)).not.toContain(`${prefix}-000`);
+      expect(seenIds).toContain(`${prefix}-000`);
+    }
+
+    const cardSearch = await admin.get(`/api/v1/data/collections/productionCards?query=${encodeURIComponent('تكليف تاريخي أقدم')}`);
+    expect(cardSearch.status).toBe(200);
+    expect(cardSearch.body.rows.map((row: any) => row.id)).toEqual(['page-card-000']);
+
+    const reqSearch = await admin.get(`/api/v1/data/collections/requests?query=${encodeURIComponent('طلب تاريخي أقدم')}`);
+    expect(reqSearch.status).toBe(200);
+    expect(reqSearch.body.rows.map((row: any) => row.id)).toEqual(['page-req-000']);
+
+    const mediaSearch = await admin.get(`/api/v1/data/collections/media?query=${encodeURIComponent('مادة أرشيفية أقدم')}`);
+    expect(mediaSearch.status).toBe(200);
+    expect(mediaSearch.body.rows.map((row: any) => row.id)).toEqual(['page-media-000']);
+
+    // An assigned-work-only user must not be allowed to page requests or media.
+    const reporter = server.db.getRow('users', 'usr-6')!;
+    server.db.writeRow('users', reporter.id, { ...reporter.d, role: 'SUPPORT_SERVICES' }, reporter.p, null);
+    const supportAgent = await loginAgent(server.app, 'reporter@akhbar.tv');
+    expect((await supportAgent.get('/api/v1/data/collections/requests')).status).toBe(403);
+    expect((await supportAgent.get('/api/v1/data/collections/media')).status).toBe(403);
+  } finally {
+    server.close();
+  }
+});
+

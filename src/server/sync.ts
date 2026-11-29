@@ -230,6 +230,18 @@ export class SyncService {
       return moduleAllowed(auth, 'programmes') &&
         (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('episodes.create') || auth.can('episodes.edit') || !!auth.productionAssignments?.().size);
     }
+    if (collection === 'productionCards') {
+      if (!moduleAllowed(auth, 'assignments')) return false;
+      if (assignedWorkOnly(auth.can)) return auth.can('cards.view');
+      const legacy = { view: auth.can('cards.view'), manage: auth.can('cards.manage'), work: auth.can('cards.work') };
+      return WORKFLOW_TRACKS.some(track => workflowAccess(auth.user, track, legacy).view);
+    }
+    if (collection === 'requests') {
+      return !assignedWorkOnly(auth.can) && moduleAllowed(auth, 'requests');
+    }
+    if (collection === 'media') {
+      return !assignedWorkOnly(auth.can) && moduleAllowed(auth, 'media') && (auth.can('media.view') || auth.can('media.upload'));
+    }
     return false;
   }
 
@@ -239,6 +251,39 @@ export class SyncService {
     if (collection === 'guests') return matchesQuery(query, data.fullName, data.organization, data.jobTitle, data.specialty, ...(auth.can('guests.manage') ? [data.email, data.phone] : []));
     if (collection === 'tasks') return matchesQuery(query, data.title, data.description, data.assigneeName, data.assignedToName, data.relatedEntityTitle);
     if (collection === 'episodes') return matchesQuery(query, data.title, data.programName, data.presenterName, data.producerName, data.studioName, String(data.episodeNumber ?? ''));
+    if (collection === 'productionCards') {
+      return matchesQuery(
+        query,
+        data.title,
+        data.brief,
+        data.ownerName,
+        data.target?.title,
+        data.templateName,
+        ...(Array.isArray(data.steps) ? data.steps.flatMap((step: any) => [step?.title, step?.assigneeName]) : []),
+      );
+    }
+    if (collection === 'requests') {
+      return matchesQuery(
+        query,
+        data.title,
+        data.details,
+        data.requesterName,
+        data.assigneeName,
+        data.addressedToName,
+        data.link?.title,
+        Array.isArray(data.lines) ? data.lines : [],
+      );
+    }
+    if (collection === 'media') {
+      return matchesQuery(
+        query,
+        data.title,
+        data.fileName,
+        data.originalName,
+        data.description,
+        Array.isArray(data.tags) ? data.tags : [],
+      );
+    }
     return false;
   }
 

@@ -122,7 +122,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void Promise.allSettled(
-        (['episodes', 'guests', 'tasks'] as const).map(collection =>
+        (['episodes', 'guests', 'tasks', 'productionCards'] as const).map(collection =>
           dataStore.searchCollection(collection, searchTerm, controller.signal)
         )
       );

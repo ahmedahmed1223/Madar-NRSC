@@ -131,6 +131,16 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
     return () => window.clearInterval(timer);
   }, []);
 
+  const activeSearchQuery = tab === 'MINE' ? mineQuery : tab === 'ALL' ? query : '';
+  useEffect(() => {
+    if (!activeSearchQuery.trim()) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void dataStore.searchCollection('productionCards', activeSearchQuery, controller.signal).catch(() => undefined);
+    }, 180);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [activeSearchQuery]);
+
   const refresh = () => setCards(apiService.getCards());
   // Opening a card is reading the notifications that point at it.
   useEffect(() => {
@@ -460,6 +470,16 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
               </li>
             ))}
           </ul>
+          <ShowMore
+            remaining={mineQuery.trim()
+              ? Number(dataStore.collectionSearchHasMore('productionCards', mineQuery))
+              : Number(dataStore.collectionHasMore('productionCards'))}
+            onMore={() => {
+              if (mineQuery.trim()) void dataStore.loadMoreSearchCollection('productionCards', mineQuery);
+              else void dataStore.loadMoreCollection('productionCards');
+            }}
+            noun="تكليف"
+          />
           {canManage && <details className="rounded-xl border border-slate-200 bg-white px-3">
             <summary className="min-h-11 cursor-pointer py-3 text-sm font-bold text-slate-800">حمل الخطوات المفتوحة لكل زميل ({colleagueOpenLoads.length})</summary>
             <ul className="divide-y divide-slate-100">
@@ -591,7 +611,17 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
           </div>
           {filtered.length === 0 && empty(cards.length === 0 ? 'لا تكليفات بعد. يبدأ التكليف من «تكليف من قالب» ويرافق المادة حتى البث.' : 'لا تكليفات تطابق التصفية.')}
           <ul className="space-y-2">{page.visible.map((card) => cardRow(card))}</ul>
-          <ShowMore remaining={page.remaining} onMore={page.showMore} noun="تكليف" />
+          <ShowMore
+            remaining={page.remaining + (query.trim()
+              ? Number(dataStore.collectionSearchHasMore('productionCards', query))
+              : Number(dataStore.collectionHasMore('productionCards')))}
+            onMore={() => {
+              page.showMore();
+              if (query.trim()) void dataStore.loadMoreSearchCollection('productionCards', query);
+              else void dataStore.loadMoreCollection('productionCards');
+            }}
+            noun="تكليف"
+          />
         </section>
       )}
 
