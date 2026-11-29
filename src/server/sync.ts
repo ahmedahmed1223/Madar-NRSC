@@ -108,8 +108,28 @@ export class SyncService {
   constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }) {}
 
   private bootstrapRows = { rev: -1, generation: -1, rows: new Map<CollectionName, EntityRow[]>() };
-  private listData = (c: CollectionName) => this.db.listCollection(c).map((r) => r.d);
-  private lookup = (c: CollectionName, id: string) => this.db.getRow(c, id)?.d;
+  private readCache?: { records: Map<string, any>; lists: Map<CollectionName, any[]> };
+  private listData = (c: CollectionName) => {
+    if (!this.readCache) return this.db.listCollection(c).map(row => row.d);
+    const cached = this.readCache.lists.get(c);
+    if (cached) return cached;
+    const rows = this.db.listCollection(c).map(row => row.d);
+    this.readCache.lists.set(c, rows);
+    return rows;
+  };
+  private lookup = (c: CollectionName, id: string) => {
+    if (!this.readCache) return this.db.getRow(c, id)?.d;
+    const key = `${c}:${id}`;
+    if (!this.readCache.records.has(key)) this.readCache.records.set(key, this.db.getRow(c, id)?.d);
+    return this.readCache.records.get(key);
+  };
+
+  /** Synchronous request-local reads only: never retained across writes, users or DB switches. */
+  private withReadCache<T>(read: () => T): T {
+    if (this.readCache) return read();
+    this.readCache = { records: new Map(), lists: new Map() };
+    try { return read(); } finally { this.readCache = undefined; }
+  }
 
   private accessRevision(auth: AuthContext): string {
     const legacy = { view: auth.can('cards.view'), manage: auth.can('cards.manage'), work: auth.can('cards.work') };
@@ -319,6 +339,10 @@ export class SyncService {
   }
 
   bootstrap(auth: AuthContext) {
+    return this.withReadCache(() => this.bootstrapSnapshot(auth));
+  }
+
+  private bootstrapSnapshot(auth: AuthContext) {
     const rev = this.db.currentRev();
     if (this.bootstrapRows.rev !== rev || this.bootstrapRows.generation !== this.db.generation) {
       this.bootstrapRows = { rev, generation: this.db.generation, rows: new Map() };
@@ -491,6 +515,10 @@ export class SyncService {
   }
 
   changes(auth: AuthContext, since: number, knownAccess?: string) {
+    return this.withReadCache(() => this.changesSnapshot(auth, since, knownAccess));
+  }
+
+  private changesSnapshot(auth: AuthContext, since: number, knownAccess?: string) {
     const rev = this.db.currentRev();
     if (knownAccess !== undefined && knownAccess !== this.accessRevision(auth)) return { rev, reset: true as const };
     if (since < this.db.tombstoneFloor() || since > rev) return { rev, reset: true as const };

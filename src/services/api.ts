@@ -1,3 +1,4 @@
+import { databaseApi } from './domains/databaseApi';
 import { createChatApi } from './domains/chatApi';
 import { createTasksApi } from './domains/tasksApi';
 import type { NewsArchiveFilters } from '../shared/newsArchive';
@@ -7,7 +8,6 @@ import type { WorkSectionPreferences } from '../shared/workContext';
 import { handoverRequest } from './handoverTransport';
 import type { HandoverDraftInput, HandoverRow } from '../shared/shiftHandovers';
 import type { EntityRow, SyncOpResult } from '../shared/collections';
-import type { BackupStatus, BackupVerification, BackupRehearsal, DatabaseDiagnosticReport, RecentServerErrors } from '../shared/databaseDiagnostics';
 import { reviewThreadError, type ReviewThread } from '../shared/reviewThreads';
 import { createSearchIndex, matchesSearch, parseQuery, prepareText, scorePrepared, type SearchIndex } from '../shared/arabicSearch';
 import type { SavedNewsFilterInput, SavedNewsFilterRow } from '../shared/savedNewsFilters';
@@ -31,15 +31,12 @@ import {
   AuditLog,
   SystemSettings,
   EpisodeQuestion,
-  DbStats,
-  SqlQueryResult,
-  DbBackupFileInfo,
   WireItem,
 } from '../types';
 
 import { dataStore } from './dataStore';
 import { authClient } from './authClient';
-import { apiFetch, downloadDatabaseFile } from './http';
+import { apiFetch } from './http';
 import { newId } from '../shared/ids';
 import { addDaysIso } from '../shared/dates';
 import { RosterEntry, rosterEntryError, rosterEntryId } from '../shared/roster';
@@ -1013,56 +1010,17 @@ export class ApiService {
 
   // --- SQLITE DATABASE OPERATIONS (server administration) ---
 
-  static async getDbStats(): Promise<DbStats & { sqlConsoleEnabled?: boolean; resetEnabled?: boolean; confirmationTotpRequired?: boolean }> {
-    const res = await apiFetch<{ data: DbStats }>('/api/v1/db/stats');
-    return res.data;
-  }
-
-  static async executeSqlQuery(query: string): Promise<SqlQueryResult> {
-    try {
-      const res = await apiFetch<{ data: SqlQueryResult }>('/api/v1/db/query', { method: 'POST', json: { query } });
-      return res.data;
-    } catch (err: any) {
-      return { columns: ['Error'], values: [[err.message]], rowCount: 0, executionTimeMs: 0, error: err.message } as SqlQueryResult;
-    }
-  }
-
-  static async resetDatabase(confirmationToken: string, localAirEnded: boolean): Promise<DbStats> {
-    const res = await apiFetch<{ data: DbStats }>('/api/v1/db/reset', { method: 'POST', json: { confirmationToken, localAirEnded }, confirmationErrors: true });
-    await dataStore.pull();
-    return res.data;
-  }
-
-  static async getBackups(): Promise<DbBackupFileInfo[]> {
-    const res = await apiFetch<{ data: DbBackupFileInfo[] }>('/api/v1/db/backups');
-    return res.data;
-  }
-  static async getBackupStatus(): Promise<BackupStatus> {
-    return (await apiFetch<{ data: BackupStatus }>('/api/v1/db/backup-status')).data;
-  }
-  static async getServerErrors(): Promise<RecentServerErrors> {
-    return (await apiFetch<{ data: RecentServerErrors }>('/api/v1/db/errors')).data;
-  }
-  static async getDatabaseDiagnostics(): Promise<DatabaseDiagnosticReport> {
-    return (await apiFetch<{ data: DatabaseDiagnosticReport }>('/api/v1/db/diagnostics')).data;
-  }
-  static async verifyBackup(fileName: string): Promise<BackupVerification> {
-    return (await apiFetch<{ data: BackupVerification }>('/api/v1/db/backups/verify', { method: 'POST', json: { fileName } })).data;
-  }
-  static async rehearseBackup(fileName: string): Promise<BackupRehearsal> {
-    return (await apiFetch<{ data: BackupRehearsal }>('/api/v1/db/backups/rehearse', { method: 'POST', json: { fileName } })).data;
-  }
-  static async confirmDatabaseOperation(input: { action: 'restore' | 'reset'; fileName?: string; password: string; totp?: string }): Promise<{ token: string; expiresAt: string }> {
-    return (await apiFetch<{ data: { token: string; expiresAt: string } }>('/api/v1/db/confirm-operation', { method: 'POST', json: input, confirmationErrors: true })).data;
-  }
-
-  /** Sends the one-time confirmation in the request body before reading the file. */
-  static async downloadConfirmedDatabase(kind: 'download' | 'export', input: { fileName?: string; password: string; totp?: string }) {
-    const { token } = (await apiFetch<{ data: { token: string } }>('/api/v1/db/confirm-operation', { method: 'POST', json: { action: kind, ...input }, confirmationErrors: true })).data;
-    return downloadDatabaseFile(kind === 'download' ? '/api/v1/db/backups/download' : '/api/v1/db/export', {
-      fileName: input.fileName, confirmationToken: token,
-    });
-  }
+  static getDbStats = databaseApi.getDbStats;
+  static executeSqlQuery = databaseApi.executeSqlQuery;
+  static resetDatabase = databaseApi.resetDatabase;
+  static getBackups = databaseApi.getBackups;
+  static getBackupStatus = databaseApi.getBackupStatus;
+  static getServerErrors = databaseApi.getServerErrors;
+  static getDatabaseDiagnostics = databaseApi.getDatabaseDiagnostics;
+  static verifyBackup = databaseApi.verifyBackup;
+  static rehearseBackup = databaseApi.rehearseBackup;
+  static confirmDatabaseOperation = databaseApi.confirmDatabaseOperation;
+  static downloadConfirmedDatabase = databaseApi.downloadConfirmedDatabase;
 
   /** Colleagues, general managers and open card steps still belonging to a station. */
   static getStationUsage(stationId: string): Promise<{ members: { id: string; fullName: string }[]; managers: { id: string; fullName: string }[]; openSteps: { cardId: string; cardTitle: string; stepId: string; assigneeName?: string }[]; openCardsOwned: number; localDepartments?: { id: string; name: string }[] }> {
@@ -1074,16 +1032,8 @@ export class ApiService {
     return referenceApi.removeStation(stationId, replacementId);
   }
 
-  static async createBackup(): Promise<DbBackupFileInfo | null> {
-    const res = await apiFetch<{ data: DbBackupFileInfo }>('/api/v1/db/backups', { method: 'POST' });
-    return res.data;
-  }
-
-  static async restoreBackup(fileName: string, confirmationToken: string, localAirEnded: boolean): Promise<DbStats> {
-    const res = await apiFetch<{ data: DbStats }>('/api/v1/db/backups/restore', { method: 'POST', json: { fileName, confirmationToken, localAirEnded }, confirmationErrors: true });
-    await dataStore.pull();
-    return res.data;
-  }
+  static createBackup = databaseApi.createBackup;
+  static restoreBackup = databaseApi.restoreBackup;
 
   static runSelfHealingDiagnostics(logActivity = true) {
     return selfHealingService.runFullDiagnosticsAndRepair(logActivity);
