@@ -25,7 +25,7 @@ import { localDateString } from '../shared/dates';
 import { validZone } from '../shared/dateFormat';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
-import { departmentIdOf, departmentName } from '../shared/departments';
+import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
 import { buildAuthContext, generatePassword, hashPassword, validatePasswordStrength, verifyPassword } from './auth';
 import { browserSetupAvailable, closeBrowserSetup, prepareBrowserSetup } from './loginSetup';
 import { BUILT_IN_TEMPLATES } from '../shared/workflowTemplates';
@@ -309,11 +309,12 @@ function migrateToDepartments(db: NewsroomDatabase) {
   db.transaction(() => {
     for (const row of db.listCollection('users')) {
       const { securityClearance: _c, shift: _s, ...user } = row.d || {};
-      const departmentId = departmentIdOf(user);
+      const departments = departmentsOf(db.getRow('settings', 'singleton')?.d);
+      const departmentId = departmentIdOf(user, departments);
       const customPermissions = Array.isArray(user.customPermissions)
         ? user.customPermissions.filter((p: string) => p !== 'episodes.evaluate')
         : user.customPermissions;
-      db.writeRow('users', row.id, { ...user, departmentId, department: departmentName(departmentId), customPermissions }, row.p, null);
+      db.writeRow('users', row.id, { ...user, departmentId, department: departmentName(departmentId, departments), customPermissions }, row.p, null);
     }
     for (const row of db.listCollection('roles')) {
       const perms: string[] = row.d?.permissions || [];

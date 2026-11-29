@@ -97,7 +97,7 @@ export const PERMISSION_CATEGORIES: { key: PermissionCategory; labelAr: string; 
 ];
 
 export const ALL_PERMISSIONS: PermissionDefinition[] = [
-  { code: 'announcements.publish', nameAr: 'نشر التعاميم والإعلانات', nameEn: 'Publish Announcements', description: 'نشر تعميم رسمي لجميع مستخدمي التطبيق ومتابعة تأكيد الاطلاع', category: 'ADMINISTRATION', categoryNameAr: 'الإدارة والتعاميم', riskLevel: 'HIGH' },
+  { code: 'announcements.publish', nameAr: 'نشر التعاميم والإعلانات', nameEn: 'Publish Announcements', description: 'نشر تعميم رسمي ومتابعة تأكيد الاطلاع على التعاميم المنشورة بواسطتك', category: 'ADMINISTRATION', categoryNameAr: 'الإدارة والتعاميم', riskLevel: 'HIGH' },
   { code: 'handover.view', nameAr: 'قراءة تسليم الوردية', nameEn: 'View Shift Handover', description: 'قراءة التسليم للقسم أو الوردية المعيّنة والاستلام الصريح', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'LOW' },
   { code: 'handover.publish', nameAr: 'نشر تسليم الوردية', nameEn: 'Publish Shift Handover', description: 'كتابة ونشر تسليم الوردية ضمن القسم المسموح', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'MEDIUM' },
   { code: 'handover.manage', nameAr: 'إدارة تسليم الورديات', nameEn: 'Manage Shift Handovers', description: 'الاطلاع عبر الأقسام وإنشاء التصحيحات والتذكير دون انتحال الاستلام', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'HIGH' },

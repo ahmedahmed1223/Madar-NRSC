@@ -1,0 +1,594 @@
+import { canOpenScreen } from '../shared/screens';
+import { findUserRole } from '../shared/rbac';
+import { canonicalTaskPayload } from '../shared/canonicalTask';
+import { canonicalMediaAsset, canonicalNewsItem } from '../shared/mediaCompatibility';
+import { APPEND_ONLY_COLLECTIONS, COLLECTIONS, CollectionName, HISTORY_COLLECTIONS, LOCKABLE_COLLECTIONS, MERGE_COLLECTIONS, MERGE_HISTORY_KEEP, isLockActive, lockIdFor, ENTITY_ID_PATTERN, EntityRow, SINGLETON_ID, SyncOp, SyncOpResult, isCollectionName, isPrivateRecord } from '../shared/collections';
+import { buildAuthContext, type AuthContext } from './auth';
+import type { NewsroomDatabase } from './db';
+import { canRead, POLICIES, WriteKind } from './policy';
+import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
+import { sanitizeWorkSections } from '../shared/workContext';
+import { preparePersonalTask } from '../shared/personalTasks';
+import { normalizeTaskStatus, stampTaskWorkflow } from '../shared/taskWorkflow';
+import { captureBroadcastPlan } from './broadcastArchive';
+import { stampBulletinMediaReview } from './bulletinMediaReview';
+import { reconcileBulletinStory } from './bulletinStoryVersions';
+import { cueBulletinExclusion } from './bulletinLiveExclusions';
+import { notifyBulletinSourceCorrections } from './bulletinSourceCorrectionNotices';
+import { stampGuestBookingTimes } from '../shared/coverageOverlap';
+import { updateWorkReminders } from './workReminders';
+import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
+import { departmentIdOf, departmentsOf } from '../shared/departments';
+import { supportTrack } from '../shared/trackSupport';
+import { findShow } from '../shared/bulletins';
+import { alertForNewsKeywords, localStamp } from './notifications';
+import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
+import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
+import { messageActionOrigin } from '../shared/messageActions';
+import { recordOneTimeMediaUse } from './mediaUsage';
+import { newAutoTranscriptionJob } from './autoMediaTranscription';
+import { archiveRemovedStations, managedScopeError, stationGroupsOf, stationsArchiveOf, stationsOf } from '../shared/stations';
+import { stampWorkflowPublication } from '../shared/workflowPublication';
+import { cardNotices, stampCard } from './cards';
+import { removeUnreferencedWorkUpload, stampWorkDeliverables, workUploadIdsFromEntity } from './workDeliverables';
+import { prepareDigitalPackage } from '../shared/digitalPublishing';
+import { moduleForRecord, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
+import { moduleAllowed, moduleAllowsRecord } from './moduleAccess';
+import { isTaskTrashCollection, isTrashCollection } from '../shared/trash';
+import { canRestoreTrashRecord, trashScope } from './trash';
+import { SyncReject, isPlainObject, stampRequest, stampOnAir, stampBulletinStory, stampCue, stamp, stampMessage, stampTaskContextSnapshot, stampCardContextSnapshot } from './syncStampers';
+import { notifyUser, cardPeopleContext, settleCardNotifications, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
+
+const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions']);
+const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'comments', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
+export const MAX_ENTITY_BYTES = 512 * 1024;
+
+export interface SyncMutationContext {
+  db: NewsroomDatabase;
+  dataDir: string;
+  autoMedia?: { video: boolean };
+  lookup: (collection: CollectionName, id: string) => any;
+  listData: (collection: CollectionName) => any[];
+  visible: (auth: AuthContext, row: EntityRow, includeTaskTrash?: boolean) => boolean;
+  readableRow: (auth: AuthContext, row: EntityRow) => EntityRow;
+  validateUser: (id: string, user: any) => string | null;
+  auditLifecycle: (collection: CollectionName, before: any, after: any, auth: AuthContext, ip?: string) => void;
+  auditAdministration: (collection: CollectionName, before: any, after: any, auth: AuthContext, ip?: string) => void;
+}
+
+/** One authorized write transaction. Reads, projections and SSE stay in SyncService. */
+export function applySyncMutation(context: SyncMutationContext, auth: AuthContext, op: SyncOp, ip?: string, restore = false): SyncOpResult {
+    if (!isPlainObject(op) || !isCollectionName(op.c) || !['upsert', 'delete'].includes(op.op)) {
+      return { ok: false, code: 'INVALID', message: 'عملية مزامنة غير صالحة' };
+    }
+    const collection = op.c;
+    if (collection === 'newsCorrections') return { ok: false, code: 'FORBIDDEN', message: 'سجل التصحيحات يكتب من الخادم فقط' };
+    const id = COLLECTIONS[collection].kind === 'singleton' ? SINGLETON_ID : op.id;
+    if (typeof id !== 'string' || !ENTITY_ID_PATTERN.test(id)) {
+      return { ok: false, code: 'INVALID', message: 'معرّف غير صالح' };
+    }
+
+    try {
+      return context.db.transaction(() => {
+        if (assignedWorkOnly(auth.can) && !SUPPORT_WRITES.has(collection)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'يقتصر هذا الحساب على العمل المسند له' } as SyncOpResult;
+        }
+        const current = context.db.getRow(collection, id);
+        if (collection === 'shiftHandovers' || collection === 'handoverReceipts') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار تسليم الوردية المخصص' } as SyncOpResult;
+        const before = current?.d ?? null;
+        const taskTrash = isTaskTrashCollection(collection);
+        if (collection === 'media' && before?.deletedAt && !restore && op.op === 'upsert') {
+          return { ok: false, code: 'FORBIDDEN', message: 'استعد المادة من سلة المحذوفات قبل تعديلها' } as SyncOpResult;
+        }
+        if (restore) {
+          if (!isTrashCollection(collection) || !trashScope(auth).includes(collection)) {
+            return { ok: false, code: 'FORBIDDEN', message: 'لا تملك صلاحية الاستعادة من هذا القسم' } as SyncOpResult;
+          }
+          if (!current || !before?.deletedAt || !canRestoreTrashRecord(auth, collection, before, context.lookup, context.listData)) {
+            return { ok: false, code: 'NOT_FOUND', message: 'السجل غير موجود في سلة المحذوفات' } as SyncOpResult;
+          }
+          if (current.v !== op.baseV) {
+            return { ok: false, code: 'CONFLICT', message: 'تغيّر السجل، حدّث سلة المحذوفات ثم حاول مجدداً' } as SyncOpResult;
+          }
+          op = { ...op, d: { ...before, deletedAt: null } };
+        } else if (!current && op.op === 'upsert' && typeof op.baseV === 'number' && op.baseV > 0 && isTrashCollection(collection)) {
+          // A stale edit must not re-create a purged record.
+          return { ok: false, code: 'NOT_FOUND', message: 'لم يعد السجل موجوداً' } as SyncOpResult;
+        }
+        const module = moduleForRecord(collection, id, before, key => !!context.lookup('episodes', key)) ??
+          moduleForRecord(collection, id, op.d, key => !!context.lookup('episodes', key));
+        if (module && (!moduleAllowsRecord(auth, module, collection, before, context.lookup) ||
+          !moduleAllowsRecord(auth, module, collection, op.d, context.lookup))) {
+          return { ok: false, code: 'FORBIDDEN', message: MODULE_UNAVAILABLE } as SyncOpResult;
+        }
+        if (isPrivateRecord(collection)) {
+          const owner = context.db.privateRecordOwner(collection, id);
+          if ((owner && owner !== auth.user.id) || (collection === 'workspacePrefs' && id !== auth.user.id)) {
+            return { ok: false, code: 'FORBIDDEN', message: 'هذا السجل الخاص غير متاح لك' } as SyncOpResult;
+          }
+          if (current && op.op === 'delete' && op.baseV !== current.v) {
+            return { ok: false, code: 'CONFLICT', message: 'تغيّر السجل؛ راجع النسخة الحالية قبل حذفه', current } as SyncOpResult;
+          }
+          if (owner && !current && op.op === 'upsert' && collection !== 'workspacePrefs') {
+            return { ok: false, code: 'CONFLICT', message: 'حُذف هذا السجل؛ أنشئ سجلًا جديدًا' } as SyncOpResult;
+          }
+        }
+        if (taskTrash && !restore && op.op === 'upsert' && (before?.deletedAt || (isPlainObject(op.d) && op.d.deletedAt))) {
+          if (current && !context.visible(auth, current, true)) {
+            return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' } as SyncOpResult;
+          }
+          return { ok: false, code: 'FORBIDDEN', message: 'استخدم سلة المحذوفات لاستعادة المهمة' } as SyncOpResult;
+        }
+        if (current && PRODUCTION_READ_BOUND.has(collection) && !context.visible(auth, current, restore)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'هذه المادة الإنتاجية غير متاحة لك' } as SyncOpResult;
+        }
+        const bulletinBase = collection === 'bulletinStories' && current && op.op === 'upsert' && isPlainObject(op.d) &&
+          typeof op.baseV === 'number' && Number.isSafeInteger(op.baseV)
+          ? current.v === op.baseV ? current.d : context.db.getHistoryVersion(collection, id, op.baseV) : null;
+        const bulletinEdit = bulletinBase && current ? reconcileBulletinStory(bulletinBase, current.d, op.d) : null;
+        const rankOnly = !!bulletinEdit?.rankOnly && (op.p === undefined || current?.p === op.p);
+        // A move in the running order is independent of the current copy editor's lock.
+        if (LOCKABLE_COLLECTIONS.has(collection) && current && !rankOnly) {
+          const lock = context.db.getRow('editLocks', lockIdFor(collection, id))?.d;
+          if (isLockActive(lock) && lock.userId !== auth.user.id) {
+            return {
+              ok: false,
+              code: 'CONFLICT',
+              message: `${collection === 'episodes' ? 'الحلقة' : collection === 'bulletinStories' ? 'قصة النشرة' : 'الخبر'} قيد التحرير الآن لدى ${lock.userName}، لا يمكن حفظ تغييرات عليها حتى ينتهي`,
+              current,
+            } as SyncOpResult;
+          }
+        }
+
+        const liveLocked = !!context.db.getRow('broadcastState', SINGLETON_ID)?.d?.liveLock;
+        const lockBlocks = (after: any) =>
+          liveLocked && (collection === 'episodes' || collection === 'programs') && (op.op === 'delete' || (after?.deletedAt && !current?.d?.deletedAt));
+        if (lockBlocks(op.d)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'قفل البث المباشر مفعّل: لا يمكن حذف البرامج أو الحلقات حتى يُرفع القفل', current } as SyncOpResult;
+        }
+
+        if (op.op === 'delete') {
+          if (!current) return { ok: true, row: { c: collection, id, v: 0, p: 0, deleted: true } } as SyncOpResult;
+          const denied = POLICIES[collection]({ auth, collection, kind: 'delete', before, after: null, list: context.listData });
+          if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
+          if (taskTrash) {
+            if (!before.deletedAt && op.baseV !== undefined && op.baseV !== current.v) {
+              return { ok: false, code: 'CONFLICT', message: 'تغيّر السجل؛ راجع النسخة الحالية قبل حذفه', current } as SyncOpResult;
+            }
+            if (before.deletedAt) return { ok: true, row: context.readableRow(auth, current) } as SyncOpResult;
+            const after = { ...before, deletedAt: new Date().toISOString() };
+            const row = context.db.writeRow(collection, id, after, current.p, auth.user.id);
+            if (collection === 'tasks') updateWorkReminders(context.db, collection, id, null);
+            context.auditLifecycle(collection, before, after, auth, ip);
+            return { ok: true, row: context.readableRow(auth, row) } as SyncOpResult;
+          }
+          if (collection === 'users') {
+            context.db.deleteCredentials(id);
+            context.db.deleteUserSessions(id);
+            context.db.deleteUserPushSubscriptions(id);
+          }
+          const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
+          // `tasks` always takes the `taskTrash` soft-delete branch above and purges in retention.ts.
+          const workUploadIds = collection === 'productionCards' ? workUploadIdsFromEntity(before) : [];
+          const row = context.db.deleteRow(collection, id, auth.user.id)!;
+          context.auditAdministration(collection, before, null, auth, ip);
+          if (uploadId) removeUnreferencedMediaUpload(context.db, context.dataDir, uploadId);
+          for (const workUploadId of workUploadIds) removeUnreferencedWorkUpload(context.db, context.dataDir, workUploadId);
+          return { ok: true, row } as SyncOpResult;
+        }
+
+        if (!isPlainObject(op.d)) return { ok: false, code: 'INVALID', message: 'بيانات غير صالحة' } as SyncOpResult;
+        const size = Buffer.byteLength(JSON.stringify(op.d));
+        if (size > MAX_ENTITY_BYTES) return { ok: false, code: 'INVALID', message: 'حجم السجل يتجاوز الحد المسموح' } as SyncOpResult;
+
+        const kind: WriteKind = current ? 'update' : 'create';
+        // A card written from an older version (offline, or while a colleague saved) is merged when
+        // the two sides touched different things; the merged card then passes the usual rules.
+        let incoming: any = op.d;
+        if (current && op.baseV !== undefined && op.baseV !== current.v && MERGE_COLLECTIONS.has(collection)) {
+          const base = context.db.getHistoryVersion(collection, id, op.baseV);
+          incoming = base ? mergeCardChanges(base, op.d as any, current.d) : null;
+        }
+        if (collection === 'bulletinStories' && current && current.v !== op.baseV) incoming = bulletinEdit?.data;
+        if (current && op.baseV !== undefined && op.baseV !== current.v && !((MERGE_COLLECTIONS.has(collection) || collection === 'bulletinStories') && incoming)) {
+          return {
+            ok: false,
+            code: 'CONFLICT',
+            message: 'تم تعديل هذا السجل من مستخدم آخر، تم تحميل أحدث نسخة',
+            current,
+          } as SyncOpResult;
+        }
+        if (current && op.baseV === undefined && !APPEND_ONLY_COLLECTIONS.has(collection)) {
+          // Client thought this was new but the id already exists (created elsewhere).
+          return { ok: false, code: 'CONFLICT', message: 'السجل موجود مسبقاً', current } as SyncOpResult;
+        }
+
+        let after: any = { ...incoming };
+        if (COLLECTIONS[collection].kind === 'list') after.id = id;
+        after = stamp(collection, after, auth, ip);
+        if (collection === 'media') after = canonicalMediaAsset(after);
+        if (collection === 'news') after = canonicalNewsItem(after);
+        if (collection === 'users' && before) {
+          for (const field of ['workflowRoles', 'workflowDelegations'] as const) {
+            if (!Object.hasOwn(after, field) && Object.hasOwn(before, field)) after[field] = before[field];
+          }
+        }
+        if (collection === 'media' && before && after.deletedAt) after.deletedAt = new Date().toISOString();
+        const target = collection === 'productionCards' ? after.target : null;
+        if (target && (target.kind === 'episode' || target.kind === 'bulletin') &&
+            (target.kind !== before?.target?.kind || target.id !== before?.target?.id)) {
+          const targetCollection = target.kind === 'episode' ? 'episodes' : 'bulletins';
+          const material = typeof target.id === 'string' ? context.lookup(targetCollection, target.id) : null;
+          if (!material || material.deletedAt || !canRead(auth, targetCollection, material, context.lookup)) {
+            return { ok: false, code: 'FORBIDDEN', message: 'لا تملك صلاحية ربط هذه المادة الإنتاجية' } as SyncOpResult;
+          }
+        }
+        if ((collection === 'bulletinStories' || collection === 'onAir') && !canRead(auth, collection, after, context.lookup)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'المادة الإنتاجية المرتبطة غير متاحة لك' } as SyncOpResult;
+        }
+        if (collection === 'savedNewsFilters') {
+          const now = new Date().toISOString();
+          after = { ...after, ownerId: auth.user.id, createdAt: before?.createdAt || now, updatedAt: now,
+            name: typeof after.name === 'string' ? after.name.trim() : after.name };
+        }
+        if (collection === 'workspacePrefs') {
+          after = { id, ownerId: auth.user.id, workSections: sanitizeWorkSections(after.workSections), updatedAt: new Date().toISOString() };
+        }
+        if (collection === 'personalNotes') {
+          const now = new Date().toISOString();
+          after = { id, ownerId: auth.user.id, title: typeof after.title === 'string' ? after.title.trim() : '',
+            body: after.body, pinned: after.pinned === true, createdAt: before?.createdAt || now, updatedAt: now };
+        }
+        if (collection === 'personalTasks') {
+          try {
+            after = preparePersonalTask(id, auth.user.id, after, before);
+          } catch (error) {
+            throw new SyncReject('INVALID', error instanceof Error ? error.message : 'المهمة الشخصية غير صالحة');
+          }
+        }
+        if (collection === 'pronunciationTerms') {
+          const now = new Date().toISOString();
+          after = { id, term: after.term, pronunciation: after.pronunciation, note: after.note, enabled: after.enabled,
+            createdBy: before?.createdBy || auth.user.id, createdAt: before?.createdAt || now, updatedBy: auth.user.id, updatedAt: now };
+        }
+        if (collection === 'requests' && !after.deletedAt) {
+          const destination = after.addressedToId;
+          after = stampRequest(before, after, auth, departmentsOf(context.db.getRow('settings', SINGLETON_ID)?.d));
+          if (supportTrack(after.type) && (!before || destination !== before.addressedToId)) {
+            const member = typeof destination === 'string' ? context.db.getRow('users', destination)?.d : undefined;
+            const recipient = member && buildAuthContext(context.db, member, 'support-recipient');
+            if (!recipient || !moduleAllowed(recipient, 'requests') || !(recipient.can('requests.view') || recipient.can('requests.manage') || recipient.can('requests.create'))) {
+              throw new SyncReject('INVALID', 'المستلم لا يستطيع الوصول إلى طلبات المساندة');
+            }
+            after = { ...after, addressedToId: member.id, addressedToName: member.fullName };
+            if (before) after.history = [...after.history, { status: after.status, byId: auth.user.id, byName: auth.user.fullName, at: after.updatedAt,
+              redirectedFromId: before.addressedToId, note: `أُعيد التوجيه إلى ${member.fullName}` }];
+          } else if (after.addressedToId && (!before || destination !== before.addressedToId)) {
+            // A named colleague must be a real, active member of the receiving department.
+            const member = context.db.getRow('users', String(after.addressedToId))?.d;
+            if (!member || member.isActive === false || departmentIdOf(member, departmentsOf(context.db.getRow('settings', SINGLETON_ID)?.d)) !== after.departmentId) {
+              throw new SyncReject('INVALID', 'الزميل المختار ليس من القسم المنفذ للطلب');
+            }
+            const recipient = buildAuthContext(context.db, member, 'request-recipient');
+            if (!moduleAllowed(recipient, 'requests', after.stationId) || !canOpenScreen('requests', findUserRole(member, recipient.roles), recipient.can, member.role === 'SUPER_ADMIN')) throw new SyncReject('INVALID', 'المستلم لا يستطيع الوصول إلى وحدة الطلبات');
+            after = { ...after, addressedToName: member.fullName };
+          }
+        }
+        if (collection === 'onAir') after = stampOnAir(before, after, auth, findShow(String(after.episodeId), context.listData));
+        if (collection === 'bulletins' && !after.deletedAt) {
+          // The editor's name comes from the directory, never from the client.
+          const editor = after.editorId ? context.db.getRow('users', String(after.editorId))?.d : null;
+          if (after.editorId && (!editor || editor.isActive === false)) throw new SyncReject('INVALID', 'محرر النشرة غير موجود أو موقوف');
+          after = { ...after, editorName: editor?.fullName, createdAt: before?.createdAt ?? after.createdAt ?? new Date().toISOString() };
+        }
+        if (collection === 'bulletinStories' && !after.deletedAt) {
+          const bulletin = context.db.getRow('bulletins', String(after.bulletinId))?.d;
+          after = stampBulletinMediaReview(context.db, before, stampBulletinStory(before, after, auth, bulletin));
+        }
+        if (collection === 'cues') after = stampCue(before, after, auth);
+        if (collection === 'notifications') after = { ...after, senderId: before ? before.senderId : auth.user.id };
+          if (collection === 'tasks') {
+            const assigneeId = taskAssigneeId(after);
+            const member = assigneeId ? context.db.getRow('users', String(assigneeId))?.d : null;
+            const status = after.status === 'DONE' ? 'COMPLETED' : after.status;
+            const finished = status === 'COMPLETED';
+            const now = new Date().toISOString();
+            const canonicalTask = canonicalTaskPayload(after);
+            const checklist = Array.isArray(after.checklist)
+              ? after.checklist.map((item: any) => {
+                  const prev = Array.isArray(before?.checklist)
+                    ? before.checklist.find((p: any) => p?.id === item?.id)
+                    : undefined;
+                  if (item?.done) {
+                    return {
+                      ...item,
+                      doneAt: prev?.done && prev.doneAt ? prev.doneAt : now,
+                      doneById: prev?.done && prev.doneById ? prev.doneById : auth.user.id,
+                    };
+                  }
+                  const { doneAt: _da, doneById: _db, ...undone } = item || {};
+                  return undone;
+                })
+              : after.checklist;
+            // Completion time is the server's, so output can be measured per period.
+            after = stampTaskWorkflow(before, {
+              ...canonicalTask,
+              ...(checklist !== undefined ? { checklist } : {}),
+              status,
+              assigneeId,
+              assigneeName: assigneeId ? (member?.fullName || after.assigneeName || after.assignedToName) : undefined,
+              creatorId: before?.creatorId || auth.user.id,
+              creatorName: before?.creatorName || auth.user.fullName,
+              createdAt: before?.createdAt || now,
+              completedAt: finished ? before?.completedAt || now : undefined,
+            }, auth.user.id, now);
+          }
+          if (collection === 'reviewThreads') {
+            const now = new Date().toISOString();
+            after = { ...after, createdById: before?.createdById || auth.user.id, createdAt: before?.createdAt || now,
+              resolvedById: after.resolved ? (before?.resolved && before.resolvedById || auth.user.id) : undefined,
+              resolvedAt: after.resolved ? (before?.resolved && before.resolvedAt || now) : undefined };
+          }
+          if (collection === 'comments' && !before && !after.deletedAt) {
+          const known = new Set(context.listData('users').filter((u: any) => u.isActive !== false).map((u: any) => u.id));
+          after = {
+            ...after,
+            text: String(after.text).trim(),
+            mentions: [...new Set<string>((after.mentions || []).filter((id: string) => known.has(id) && id !== auth.user.id))],
+            authorId: auth.user.id,
+            authorName: auth.user.fullName,
+            createdAt: new Date().toISOString(),
+          };
+        }
+        if (collection === 'roster' && !after.deletedAt) {
+          // The person on duty must be a real, active colleague; their name comes from the server.
+          const member = context.db.getRow('users', String(after.userId))?.d;
+          if (!member || member.isActive === false) {
+            return { ok: false, code: 'INVALID', message: 'الموظف غير موجود أو موقوف' } as SyncOpResult;
+          }
+          after = { ...after, userName: member.fullName, createdBy: before?.createdBy ?? auth.user.id };
+        }
+        if (collection === 'media') {
+          // Ownership decides who may delete a file, so it is set by the server and never changes.
+          const owner = kind === 'create'
+            ? { id: auth.user.id, name: auth.user.fullName }
+            : { id: before?.ownerId ?? before?.uploadedById, name: before?.ownerName ?? before?.uploadedByName };
+          after = { ...after, ownerId: owner.id, ownerName: owner.name, uploadedById: owner.id, uploadedByName: owner.name };
+        }
+
+        if (collection === 'diary' || collection === 'resources' || collection === 'bookings') {
+          const now = new Date().toISOString();
+          after = { ...after, createdAt: before?.createdAt ?? now, updatedAt: now };
+          if (collection === 'diary') after = { ...after, createdById: before?.createdById ?? auth.user.id, createdByName: before?.createdByName ?? auth.user.fullName };
+          if (collection === 'bookings') {
+            delete after.stationAtDeletion;
+            after = { ...after, bookedById: before?.bookedById ?? auth.user.id, bookedByName: before?.bookedByName ?? auth.user.fullName };
+            if (!after.assigneeId) after.assigneeId = after.bookedById;
+          }
+        }
+          if (collection === 'productionPeople') {
+            const now = new Date().toISOString();
+            after = { ...after, name: typeof after.name === 'string' ? after.name.trim() : after.name, createdAt: before?.createdAt ?? now, updatedAt: now };
+          }
+          if (collection === 'notificationPrefs') after = { ...after, updatedAt: new Date().toISOString() };
+        if (collection === 'users') {
+          // Sign-in time is the server's record (set at login), never the browser's: empty until the first sign-in.
+          if (before?.lastLogin) after.lastLogin = before.lastLogin;
+          else delete after.lastLogin;
+        }
+        if (collection === 'settings') {
+          // Removed stations keep their name in the archive (history of finished work); browsers cannot rewrite it.
+          after.stationsArchive = archiveRemovedStations(stationsOf(before), stationsOf(after), stationsArchiveOf(before));
+          if (!after.stationsArchive.length) delete after.stationsArchive;
+        }
+
+        if (collection === 'news' || collection === 'requests' || collection === 'productionCards') {
+          if (before?.messageOrigin) after.messageOrigin = before.messageOrigin;
+          else if (after.messageOrigin) {
+            const message = readableActionMessage(context.db, auth, after.messageOrigin.messageId);
+            if (!message) throw new SyncReject('FORBIDDEN', 'مصدر الرسالة غير متاح');
+            after.messageOrigin = messageActionOrigin(message);
+          }
+        }
+        if (collection === 'tasks' || collection === 'productionCards') {
+          if (before?.contextSnapshot !== undefined) after.contextSnapshot = before.contextSnapshot;
+          else delete after.contextSnapshot;
+        }
+        const denied = POLICIES[collection]({ auth, collection, kind, before, after, list: context.listData });
+        if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
+
+        if (collection === 'tasks') {
+          if (!after.deletedAt) after = stampTaskContextSnapshot(context.db, before, after, auth);
+          after = stampWorkDeliverables(context.db, before, after, auth);
+        }
+        if (collection === 'news' && (before?.digitalPackage !== undefined || after.digitalPackage !== undefined)) {
+          const prepared = prepareDigitalPackage(before, after, { id: auth.user.id, canApprove: auth.can('news.approve'), now: new Date().toISOString() });
+          if (prepared.error) return { ok: false, code: 'FORBIDDEN', message: prepared.error, current } as SyncOpResult;
+          after = { ...after, digitalPackage: prepared.value };
+        }
+        if (collection === 'messages') after = stampMessage(context.db, after, auth);
+        if (collection === 'conversations') {
+          const now = new Date().toISOString();
+          const ownerId = before ? (after.ownerId || before.ownerId) : auth.user.id;
+          const owner = context.db.getRow('users', ownerId)?.d;
+          after = { ...after, name: String(after.name).trim(), ownerId, ownerName: owner?.fullName || before?.ownerName || auth.user.fullName, adminIds: after.adminIds || [], createdAt: before?.createdAt || now, updatedAt: now };
+        }
+        if (collection === 'chatReads') after = { id, userId: auth.user.id, seen: after.seen, updatedAt: new Date().toISOString() };
+        if (collection === 'workflowTemplates' && !after.deletedAt) {
+          const now = new Date().toISOString();
+          after = stampWorkflowPublication(before, { ...after, name: String(after.name).trim(), builtIn: before?.builtIn === true || undefined, createdById: before?.createdById ?? auth.user.id, createdByName: before?.createdByName ?? auth.user.fullName, createdAt: before?.createdAt ?? now, updatedAt: now }, auth.user, now);
+        }
+        if (collection === 'productionCards') {
+          if (!after.deletedAt) {
+            // Stamped after the policy so the rules compare exactly what the browser sent.
+            const users = new Map<string, any>(context.listData('users').map((u: any) => [u.id, u]));
+            // Library items attached to a card must exist; their titles go into the trail.
+            const mediaTitle = (mediaId: string) => {
+              const item = context.db.getRow('media', mediaId)?.d;
+              if (item?.privateMessageMedia) return item.ownerId === auth.user.id && !item.deletedAt ? 'مرفق رسالة خاص' : undefined;
+              return item && !item.deletedAt ? String(item.title || item.originalName || item.fileName || 'ملف') : undefined;
+            };
+            const attached = new Set(before?.mediaIds || []);
+            if ((after.mediaIds || []).some((mid: string) => !attached.has(mid) && !mediaTitle(mid))) throw new SyncReject('INVALID', 'الملف المرفق غير موجود في مكتبة الوسائط');
+            after = stampCardContextSnapshot(context.db, before, stampCard(before, after, auth.user, users, stepTypesOf(context.db.getRow('settings', SINGLETON_ID)?.d), auth.can('cards.manage'), { mediaTitle }), auth);
+          }
+          after = stampWorkDeliverables(context.db, before, after, auth);
+        }
+        if (collection === 'users') {
+          // 2FA status is owned by the server (enrolment endpoints), never by the client.
+          after.twoFactorEnabled = !!context.db.getCredentials(id)?.totpEnabled;
+          // A station removed later does not block other edits to its former members.
+          const settings = context.db.getRow('settings', SINGLETON_ID)?.d;
+          const stationUnknown = after.stationId && after.stationId !== before?.stationId && !stationsOf(settings).some((s) => s.id === after.stationId);
+          const scopeChanged = JSON.stringify([after.managedStationIds ?? null, after.managedGroupIds ?? null]) !== JSON.stringify([before?.managedStationIds ?? null, before?.managedGroupIds ?? null]);
+          const scopeInvalid = scopeChanged ? managedScopeError(after, stationsOf(settings), stationGroupsOf(settings)) : null;
+          const invalid = stationUnknown ? 'المحطة المختارة غير موجودة' : scopeInvalid || context.validateUser(id, after);
+          if (invalid) return { ok: false, code: 'INVALID', message: invalid, current } as SyncOpResult;
+        }
+
+        let position = typeof op.p === 'number' && Number.isFinite(op.p) ? op.p : undefined;
+        if (position === undefined) {
+          if (current) position = current.p;
+          else position = context.db.positionBounds(collection).max + 1;
+        }
+        if (APPEND_ONLY_COLLECTIONS.has(collection) && !current) {
+          // Newest entries first regardless of what the client asked for.
+          position = context.db.positionBounds(collection).min - 1;
+        }
+
+        if (current && collection === 'settings' && JSON.stringify(before.moduleAccess) !== JSON.stringify(after.moduleAccess)) {
+          context.db.recordHistory(collection, id, current.v, { moduleAccess: before.moduleAccess }, auth.user.id, auth.user.fullName, MERGE_HISTORY_KEEP);
+        }
+        if (current && (HISTORY_COLLECTIONS.has(collection) || collection === 'bulletinStories')) {
+          context.db.recordHistory(collection, id, current.v, current.d, auth.user.id, auth.user.fullName);
+        }
+        if (current && MERGE_COLLECTIONS.has(collection)) {
+          context.db.recordHistory(collection, id, current.v, current.d, auth.user.id, auth.user.fullName, MERGE_HISTORY_KEEP);
+        }
+        if (collection === 'bookings' && !after.deletedAt) {
+          // Checked inside the write transaction so two desks cannot book the same slot at once.
+          const resource = context.db.getRow('resources', String(after.resourceId))?.d;
+          if (!resource || resource.deletedAt) throw new SyncReject('INVALID', 'المورد غير موجود');
+          if (resource.isActive === false && (!before || before.resourceId !== after.resourceId)) throw new SyncReject('INVALID', `${resource.name} خارج الخدمة حالياً`);
+          const clash = context.db.listBookingConflicts(after)[0]?.d;
+          if (clash) {
+            throw new SyncReject('INVALID', `${resource.name} محجوز في هذا الوقت: «${clash.title}» (${localStamp(clash.start)}–${localStamp(clash.end, false)}) باسم ${clash.bookedByName || 'زميل'}`);
+          }
+        }
+        if (collection === 'diary' && !after.deletedAt && (after.assigneeIds || []).length) {
+          const known = new Set(context.listData('users').filter((u: any) => u.isActive !== false).map((u: any) => u.id));
+          if ((after.assigneeIds as string[]).some((uid) => !known.has(uid))) throw new SyncReject('INVALID', 'أحد المكلفين غير موجود أو موقوف');
+        }
+
+        if (collection === 'episodes' && !after.deletedAt) after = stampGuestBookingTimes(before, after, new Date().toISOString());
+        if (collection === 'onAir' && after.status === 'ENDED') {
+          after = { ...after, archivedPlan: before?.archivedPlan || captureBroadcastPlan(after.episodeId, context.listData, context.lookup) };
+        }
+        if (collection === 'media' && kind === 'create' && !after.deletedAt && context.autoMedia) {
+          const job = newAutoTranscriptionJob(after, context.autoMedia.video);
+          if (job && moduleAllowed(auth, 'transcription', after.stationId)) after.autoTranscriptionJob = job;
+        }
+        if (collection === 'media') {
+          // The uploader or a media administrator may attach a file to the library.
+          const uploadId = uploadIdFromMedia(after);
+          if (uploadId && uploadId !== uploadIdFromMedia(before)) {
+            const upload = context.db.getUpload(uploadId);
+            if (!upload || upload.scope === 'chat') throw new SyncReject('INVALID', 'الملف المرفوع غير متاح لمكتبة الوسائط');
+            if (upload.uploadedBy !== auth.user.id && !auth.can('media.delete')) throw new SyncReject('FORBIDDEN', 'لا يمكنك إرفاق ملف رفعه مستخدم آخر');
+            if (mediaUploadIsTrashed(context.db, uploadId)) throw new SyncReject('FORBIDDEN', 'استعد الملف من سلة المحذوفات قبل ربطه مجدداً');
+            if (upload.scope === 'legacy') {
+              if (upload.uploadedBy !== auth.user.id) throw new SyncReject('FORBIDDEN', 'الملف القديم متاح لمن رفعه');
+              context.db.publishLegacyUpload(uploadId, auth.user.id);
+            }
+          }
+        }
+        const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        // A rebind can remove a previously visible record (and a resource's bookings)
+        // without a deletion. Refresh old projections instead of sending a hidden ID.
+        const stationRebound = before && (collection === 'stories' || collection === 'resources')
+          && (before.stationId || null) !== (after.stationId || null);
+        const bookingRebound = before && collection === 'bookings' && before.resourceId !== after.resourceId
+          && context.lookup('resources', before.resourceId)?.stationId !== context.lookup('resources', after.resourceId)?.stationId;
+        if (stationRebound || bookingRebound) context.db.setMeta('station_binding_rev', String(context.db.currentRev()));
+        if (collection === 'news' || collection === 'requests' || collection === 'productionCards') {
+          publishMessageWorkAttachments(context.db, collection, id, before, row.d, auth);
+        }
+        if (collection === 'productionCards' || (collection === 'tasks' && (before?.reminderOptions || after.reminderOptions))) {
+          updateWorkReminders(context.db, collection, id, after.deletedAt ? null : row.d);
+        }
+        if (collection === 'requests' && !after.deletedAt) notifyRequest(context.db, before, after, auth);
+        if (collection === 'productionCards' && !after.deletedAt) {
+          const settings = context.db.getRow('settings', SINGLETON_ID)?.d;
+          for (const n of cardNotices(before, after, auth.user.id, auth.user.fullName, stepTypesOf(settings), cardPeopleContext(context.db, settings))) {
+            notifyUser(context.db, n.userId, n.title, n.message, `/cards/${after.id}`, 'assignment', n.urgent, auth.user.id);
+          }
+        }
+        if (collection === 'productionCards' && after.deletedAt && !before?.deletedAt) settleCardNotifications(context.db, id);
+        if (collection === 'tasks' && !after.deletedAt) {
+          const assignee = taskAssigneeId(after);
+          const assigned = assignee && assignee !== taskAssigneeId(before);
+          const deadline = before && after.dueDate !== before.dueDate;
+          const nextStatus = normalizeTaskStatus(after.status);
+          const status = before && nextStatus !== normalizeTaskStatus(before.status) && ['BLOCKED', 'IN_REVIEW', 'COMPLETED'].includes(nextStatus);
+          const recipients = new Set<string>();
+          if ((assigned || deadline) && assignee) recipients.add(assignee);
+          if (status && after.creatorId) recipients.add(after.creatorId);
+          for (const uid of recipients) if (uid !== auth.user.id) notifyUser(context.db, uid, assigned ? 'مهمة تحريرية جديدة مسندة إليك' : `تحديث التكليف: ${after.title}`, `${after.title} — ${after.status}`, `/tasks/${after.id}`, 'assignment', false, auth.user.id);
+        }
+        if (collection === 'comments' && !before && !after.deletedAt) notifyComment(context.db, after, auth);
+        if (collection === 'messages' && !before) notifyMessage(context.db, after);
+        if (collection === 'bulletinStories' && !after.deletedAt) {
+          notifyBulletinStory(context.db, before, after, auth);
+          cueBulletinExclusion(context.db, before, after, auth.user);
+        }
+        if (collection === 'bulletinStories' && (!before || ['rank', 'floated', 'killed', 'newsId', 'deletedAt'].some(field => before[field] !== after[field]))) {
+          const state = context.lookup('onAir', after.bulletinId);
+          if (state?.status === 'LIVE') notifyBulletinSourceCorrections(context.db, state);
+        }
+        context.auditLifecycle(collection, before, after, auth, ip);
+        context.auditAdministration(collection, before, after, auth, ip);
+        if (collection === 'news' && !after.deletedAt) {
+          notifyNewsWorkflow(context.db, before, after, auth);
+          alertForNewsKeywords(context.db, before, row.d);
+        }
+        if (collection === 'diary' && !after.deletedAt) notifyDiary(context.db, before, after, auth);
+        if (collection === 'bookings' && !after.deletedAt) notifyBooking(context.db, before, after, auth);
+        if (collection === 'bulletins' && !after.deletedAt && after.editorId && after.editorId !== before?.editorId && after.editorId !== auth.user.id) {
+          notifyUser(context.db, after.editorId, `أنت محرر النشرة: ${after.title}`, `${after.date} ${after.startTime} — تعتمد قصصها قبل الهواء`, `/bulletins/${after.id}`, 'bulletin');
+        }
+        if (collection === 'onAir') {
+          if (after.status === 'LIVE') recordOneTimeMediaUse(context.db, { showId: after.episodeId, startedAt: after.startedAt, segmentId: after.currentSegmentId, recordedAt: after.segmentStartedAt }, auth.user.id);
+          // The episode (or bulletin) follows the live state: on air while live, broadcast once ended.
+          const ep = context.db.getRow('episodes', String(after.episodeId));
+          const status = after.status === 'LIVE' ? 'ON_AIR' : 'BROADCASTED';
+          if (ep && ep.d.status !== status) {
+            context.db.writeRow('episodes', ep.id, { ...ep.d, status, updatedAt: new Date().toISOString() }, ep.p, null);
+          }
+          const bul = context.db.getRow('bulletins', String(after.episodeId));
+          if (bul && after.status === 'LIVE' && (!before || ['status', 'currentSegmentId', 'operatorId'].some(field => before[field] !== after[field]))) {
+            notifyBulletinSourceCorrections(context.db, row.d);
+          }
+          const bulStatus = after.status === 'LIVE' ? 'ON_AIR' : 'DONE';
+          if (bul && bul.d.status !== bulStatus) {
+            context.db.writeRow('bulletins', bul.id, { ...bul.d, status: bulStatus, updatedAt: new Date().toISOString() }, bul.p, null);
+          }
+        }
+
+
+        if (collection === 'users') {
+          if (before && before.email !== after.email) context.db.updateCredentialEmail(id, String(after.email).toLowerCase());
+          if (after.isActive === false || after.deletedAt) {
+            context.db.deleteUserSessions(id);
+            context.db.deleteUserPushSubscriptions(id);
+          }
+        }
+        return { ok: true, row } as SyncOpResult;
+      });
+    } catch (err: any) {
+      if (err instanceof SyncReject) return { ok: false, code: err.code, message: err.message, current: context.db.getRow(collection, id) };
+      if (err?.code === 'CREDENTIAL_EMAIL_IN_USE') {
+        return { ok: false, code: 'INVALID', message: 'البريد الإلكتروني مستخدم لحساب آخر' };
+      }
+      throw err;
+    }
+  }

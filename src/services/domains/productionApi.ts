@@ -594,15 +594,17 @@ export function createProductionApi(deps: ApiDomainDeps) {
     if (idx === -1) throw new Error('الطلب غير موجود');
     const before = all[idx];
     const after: DeptRequest = { ...before, ...changes };
+    const settings = deps.getSettings();
+    const departments = departmentsOf(settings);
     if (changes.status === 'ACCEPTED' && before.status === 'OPEN') {
       after.assigneeId = me.id;
       after.assigneeName = me.fullName;
     }
     const err = requestChangeError(before, after, {
       id: me.id,
-      departmentId: departmentIdOf(me),
-      canManage: !supportTrack(before.type) && (RbacService.hasPermission(me, 'requests.manage') || departmentHead(before.departmentId, departmentsOf(deps.getSettings())) === me.id),
-      handlesRequest: mayHandleDepartmentRequest(before, me, RbacService.hasPermission(me, 'requests.manage') || departmentHead(before.departmentId, departmentsOf(deps.getSettings())) === me.id, assignmentScope(me, deps.getSettings()).stations, requestDestinationStation(before, deps.getUsers().find(user => user.id === before.requesterId))),
+      departmentId: departmentIdOf(me, departments),
+      canManage: !supportTrack(before.type) && (RbacService.hasPermission(me, 'requests.manage') || departmentHead(before.departmentId, departments) === me.id),
+      handlesRequest: mayHandleDepartmentRequest(before, me, RbacService.hasPermission(me, 'requests.manage') || departmentHead(before.departmentId, departments) === me.id, assignmentScope(me, settings).stations, requestDestinationStation(before, deps.getUsers().find(user => user.id === before.requesterId)), departments),
       handlesSupport: handlesSupport(before, me),
       routesSupport: !!supportTrack(before.type) && supportRecipient(me, supportTrack(before.type)!, true),
     });

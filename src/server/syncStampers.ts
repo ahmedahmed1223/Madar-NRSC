@@ -6,7 +6,7 @@ import {
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { requestTypeOf } from '../shared/production';
-import { departmentIdOf } from '../shared/departments';
+import { departmentIdOf, type Department } from '../shared/departments';
 import {
   approvalStepsOf,
   canActOnStep,
@@ -220,7 +220,7 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 /** Requester, department, history and assignee of a request are decided by the server. */
-export function stampRequest(before: any, after: any, auth: AuthContext) {
+export function stampRequest(before: any, after: any, auth: AuthContext, departments?: readonly Department[]) {
   const now = new Date().toISOString();
   const by = { byId: auth.user.id, byName: auth.user.fullName, at: now };
   if (!before) {
@@ -234,7 +234,7 @@ export function stampRequest(before: any, after: any, auth: AuthContext) {
       stationId: after.stationId || auth.user.stationId,
       requesterId: auth.user.id,
       requesterName: auth.user.fullName,
-      requesterDepartmentId: departmentIdOf(auth.user),
+      requesterDepartmentId: departmentIdOf(auth.user, departments),
       createdAt: now,
       updatedAt: now,
       history: [{ status: 'OPEN', ...by }],

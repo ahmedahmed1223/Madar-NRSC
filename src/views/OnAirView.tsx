@@ -23,7 +23,7 @@ import type { Episode, User } from '../types';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
-import { DEPARTMENTS, departmentIdOf, departmentName } from '../shared/departments';
+import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
 import { canControlOnAir, CUE_PRESETS, Cue, formatClock, liveTiming, PRESENTER_INSTRUCTIONS } from '../shared/onair';
 import { usePresenterPaces } from '../hooks/usePresenterPaces';
 import { estimatedSegmentRead, presenterKey, rundownBackTimes } from '../shared/presenterTiming';
@@ -73,9 +73,11 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
 
 const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScreen, selectedShowId, onSelectShow }) => {
   useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'cues', 'requests', 'media', 'settings', 'users', 'notifications'], 1000);
+  const settings = apiService.getSettings();
+  const departments = departmentsOf(settings);
   const labelDepartment = createDepartmentLabeler();
   const [displayOverride, setDisplayOverride] = useState<AirDisplayMode | null>(null);
-  const displayMode = displayOverride || airDisplayDefault(apiService.getSettings(), 'onAir');
+  const displayMode = displayOverride || airDisplayDefault(settings, 'onAir');
   const canControl = canControlOnAir(currentUser, (p) => RbacService.hasPermission(currentUser, p));
   const connected = useAirConnection();
   // The station's clock and date, whatever zone this computer runs in.
@@ -456,7 +458,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                     <button type="button" onClick={() => setCueTargets([])} aria-pressed={cueTargets.length === 0} className={`min-h-11 px-2 py-1 rounded-lg text-2xs font-bold border ${cueTargets.length === 0 ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-200 text-slate-600'}`}>
                       الجميع
                     </button>
-                    {DEPARTMENTS.map((d) => (
+                    {departments.map((d) => (
                       <button
                         key={d.id}
                         type="button"
@@ -489,7 +491,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                     {myCues.map((c) => (
                       <div key={c.id} className="text-2xs p-2 rounded-lg bg-slate-50 border border-slate-100">
                         <strong className="text-slate-800">{c.message}</strong>
-                        <span className="text-slate-500"> → {[apiService.getUserById(c.targetUserId || '')?.fullName, ...c.targetDepartmentIds.map(departmentName)].filter(Boolean).join('، ') || 'الجميع'}</span>
+                        <span className="text-slate-500"> → {[apiService.getUserById(c.targetUserId || '')?.fullName, ...c.targetDepartmentIds.map((id) => departmentName(id, departments))].filter(Boolean).join('، ') || 'الجميع'}</span>
                         <span className="block text-emerald-700">{c.acks.length ? `استلم: ${c.acks.map((a) => a.userName).join('، ')}` : 'لم يستلمه أحد بعد'}</span>
                       </div>
                     ))}

@@ -560,7 +560,7 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if (kind === 'update' && rules?.allowSelfClaim && auth.can('tasks.view') && !isAssignedOnly &&
       before && !before.deletedAt && !after?.deletedAt && !isTaskClosed(before.status) &&
       !taskAssigneeId(before) && taskAssigneeId(after) === auth.user.id && !isSoftDelete(before, after)) {
-    const actorDeptId = findDepartmentId(auth.user, departments) || departmentIdOf(auth.user);
+    const actorDeptId = findDepartmentId(auth.user, departments) || departmentIdOf(auth.user, departments);
     if (before.departmentId && before.departmentId !== actorDeptId) {
       return 'لا يمكنك استلام مهمة مخصصة لقسم آخر';
     }
@@ -763,7 +763,7 @@ const settingsPolicy: Policy = (input) => {
   const departmentsInvalid = after?.departments !== undefined ? departmentsError(after.departments, { stationIds: stationsOf(after).map((s) => s.id), userIds, previous: before?.departments }) : null;
   if (departmentsInvalid) return departmentsInvalid;
   const usage = (id: string) =>
-    users.filter((u: any) => departmentIdOf(u) === id).length +
+    users.filter((u: any) => departmentIdOf(u, departmentsOf(before)) === id).length +
     (list?.('roster') || []).filter((r: any) => r && !r.deletedAt && r.departmentId === id).length +
     (list?.('requests') || []).filter((r: any) => r && !r.deletedAt && r.departmentId === id).length +
     (list?.('productionCards') || []).filter((card: any) => !card.deletedAt && card.steps?.some((step: any) => step.departmentId === id)).length;
@@ -934,7 +934,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
       if (after?.purpose !== undefined) return 'نوع التنبيه خاص بتصحيح التلقين المسجّل على الخادم';
       if (!canControlOnAir(auth.user, auth.can) && !auth.can('tasks.intercom_broadcast')) return 'إرسال تنبيهات الهواء للمخرج والكنترول';
       if (typeof after?.message !== 'string' || !after.message.trim() || after.message.length > 300) return 'نص التنبيه غير صالح';
-      if (!Array.isArray(after?.targetDepartmentIds) || !after.targetDepartmentIds.every(isDepartmentId)) return 'القسم المستهدف غير معروف';
+      if (!Array.isArray(after?.targetDepartmentIds) || !after.targetDepartmentIds.every((id: unknown) => isDepartmentId(id, departmentsOf(list?.('settings')[0])))) return 'القسم المستهدف غير معروف';
       if (after.expiresAt !== undefined || after.targetUserId !== undefined) {
         if (after.message.length > 120) return 'اكتب توجيهاً لا يتجاوز 120 حرفاً';
         const ttl = Date.parse(after.expiresAt) - Date.now();
@@ -957,10 +957,11 @@ export const POLICIES: Record<CollectionName, Policy> = {
     const track = supportTrack(before?.type || after?.type);
     if (track && !any(auth, 'requests.manage', 'requests.create')) return DENIED;
     const settings = list?.('settings')[0];
-    const canManage = !track && (auth.can('requests.manage') || departmentHead((before || after)?.departmentId, departmentsOf(settings)) === auth.user.id);
+    const departments = departmentsOf(settings);
+    const canManage = !track && (auth.can('requests.manage') || departmentHead((before || after)?.departmentId, departments) === auth.user.id);
     const scopedStations = assignmentScope(auth.user, settings).stations;
     const destinationStation = requestDestinationStation(before || after, list?.('users').find(user => user.id === (before?.requesterId || after.requesterId)));
-    const handlesRequest = !!before && mayHandleDepartmentRequest(before, auth.user, canManage, scopedStations, destinationStation);
+    const handlesRequest = !!before && mayHandleDepartmentRequest(before, auth.user, canManage, scopedStations, destinationStation, departments);
     if (kind === 'delete' || isSoftDelete(before, after)) {
       if (!track && destinationStation && !scopedStations.has(destinationStation) && before?.requesterId !== auth.user.id) return 'محطة الطلب خارج نطاق حسابك';
       return canManage || (before?.requesterId === auth.user.id && before?.status === 'OPEN') ? null : 'لا يمكنك حذف هذا الطلب';
@@ -973,7 +974,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
       if (after.stationId && !stationsOf(settings).some(station => station.id === after.stationId)) return 'محطة الطلب غير موجودة';
       if ((!before || after.addressedToId !== before.addressedToId) && after.addressedToId) {
         const recipient = list?.('users').find(user => user.id === after.addressedToId);
-        if (!recipient || recipient.isActive === false || recipient.deletedAt || departmentIdOf(recipient) !== after.departmentId) return 'الزميل المختار ليس من القسم المنفذ للطلب';
+        if (!recipient || recipient.isActive === false || recipient.deletedAt || departmentIdOf(recipient, departments) !== after.departmentId) return 'الزميل المختار ليس من القسم المنفذ للطلب';
         if (after.stationId && recipient.stationId && recipient.stationId !== after.stationId) return 'الزميل المختار ليس في محطة الطلب';
         if (recipient.stationId && !scopedStations.has(recipient.stationId)) return 'مستلم الطلب خارج نطاق محطاتك';
       }
@@ -990,7 +991,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
           !canRead(auth, 'productionCards', card, (collection, id) => list?.(collection).find(item => item.id === id))) return 'اختر تكليفاً مفتوحاً تملكه في المسار الآخر';
       }
     }
-    const denied = requestChangeError(before, after, { id: auth.user.id, departmentId: departmentIdOf(auth.user), canManage,
+    const denied = requestChangeError(before, after, { id: auth.user.id, departmentId: departmentIdOf(auth.user, departments), canManage,
       handlesRequest, handlesSupport: !!before && handlesSupport(before, auth.user), routesSupport: !!track && supportRecipient(auth.user, track, true) });
     if (denied) return denied;
     if (after.link?.episodeId && changed(before, after, 'link') && !moduleAllowed(auth, 'programmes')) return MODULE_UNAVAILABLE;
@@ -1243,7 +1244,11 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
   const showVisible = (id: unknown) => parentVisible('episodes', id) || parentVisible('bulletins', id);
   switch (collection) {
     case 'requests':
-      if (!supportTrack(data?.type)) return mayReadDepartmentRequest(data, auth.user, auth.can('requests.manage') || departmentHead(data?.departmentId, departmentsOf(lookup?.('settings', 'singleton'))) === auth.user.id, assignmentScope(auth.user, lookup?.('settings', 'singleton')).stations, requestDestinationStation(data, lookup?.('users', data?.requesterId)));
+      if (!supportTrack(data?.type)) {
+        const settings = lookup?.('settings', 'singleton');
+        const departments = departmentsOf(settings);
+        return mayReadDepartmentRequest(data, auth.user, auth.can('requests.manage') || departmentHead(data?.departmentId, departments) === auth.user.id, assignmentScope(auth.user, settings).stations, requestDestinationStation(data, lookup?.('users', data?.requesterId)), departments);
+      }
       return any(auth, 'requests.create', 'requests.manage') && (data?.requesterId === auth.user.id || handlesSupport(data, auth.user));
     case 'shiftHandovers':
     case 'handoverReceipts': return false;
@@ -1298,9 +1303,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       const work = lookup?.(collection, id);
       if (!work || work.deletedAt || work.messageOrigin?.messageId !== reference.messageId || !messageWorkMediaIds(collection, work).includes(data.id)) return false;
       if (collection === 'requests') {
-        if (supportTrack(work.type)) return canRead(auth, 'requests', work, lookup);
-        return moduleAllowed(auth, 'requests', work.stationId) && (auth.can('requests.manage') || auth.can('requests.create') &&
-          (work.departmentId === departmentIdOf(auth.user) || work.requesterId === auth.user.id));
+        return canRead(auth, 'requests', work, lookup);
       }
       return canRead(auth, collection, work, lookup);
     }

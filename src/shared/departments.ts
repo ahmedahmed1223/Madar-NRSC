@@ -73,10 +73,10 @@ export const applyDepartmentSettings = (settings: { departments?: Department[] }
 /** All known departments, archived included. */
 export const allDepartments = (): readonly Department[] => known;
 
-export const isDepartmentId = (v: unknown): boolean => typeof v === 'string' && known.some((d) => d.id === v);
+export const isDepartmentId = (v: unknown, list: readonly Department[] = known): boolean => typeof v === 'string' && list.some((d) => d.id === v);
 
-export const departmentName = (id?: string | null) => {
-  const d = known.find((x) => x.id === id);
+export const departmentName = (id?: string | null, list: readonly Department[] = known) => {
+  const d = list.find((x) => x.id === id);
   return d ? (d.archived ? `${d.name} (مؤرشف)` : d.name) : 'غير محدد';
 };
 

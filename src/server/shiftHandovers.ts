@@ -6,7 +6,7 @@ import { writeNotification } from './notifications';
 import type { NewsroomDatabase } from './db';
 import type { EntityRow } from '../shared/collections';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
-import { isDepartmentId } from '../shared/departments';
+import { departmentsOf, isDepartmentId } from '../shared/departments';
 import { handoverDraftError, handoverPlainText, shiftHandoverPath, type HandoverDraftInput, type HandoverReference, type HandoverRow, type ShiftHandover } from '../shared/shiftHandovers';
 import { canRead } from './policy';
 import { moduleAllowed, requireModule } from './moduleAccess';
@@ -28,10 +28,11 @@ export function handoverRosterMembers(db: NewsroomDatabase, handover: HandoverDr
 export function handoverVisible(db: NewsroomDatabase, auth: AuthContext, handover: ShiftHandover): boolean {
   if (!auth.can('handover.view')) return false;
   if (handover.state === 'DRAFT') return handover.authorId === auth.user.id;
-  return auth.can('handover.manage') || (isDepartmentId(auth.user.departmentId) && auth.user.departmentId === handover.departmentId) || handoverRosterMembers(db, handover).includes(auth.user.id);
+  const departments = departmentsOf(db.getRow('settings', 'singleton')?.d);
+  return auth.can('handover.manage') || (isDepartmentId(auth.user.departmentId, departments) && auth.user.departmentId === handover.departmentId) || handoverRosterMembers(db, handover).includes(auth.user.id);
 }
 const canSource = (db: NewsroomDatabase, auth: AuthContext, draft: HandoverDraftInput) =>
-  (isDepartmentId(auth.user.departmentId) && auth.user.departmentId === draft.departmentId) || handoverRosterMembers(db, draft, true).includes(auth.user.id);
+  (isDepartmentId(auth.user.departmentId, departmentsOf(db.getRow('settings', 'singleton')?.d)) && auth.user.departmentId === draft.departmentId) || handoverRosterMembers(db, draft, true).includes(auth.user.id);
 
 export function handoverTarget(db: NewsroomDatabase, auth: AuthContext, reference: HandoverReference): any | null {
   const target = db.getRow(reference.collection, reference.id)?.d;

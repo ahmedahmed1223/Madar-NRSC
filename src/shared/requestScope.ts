@@ -1,6 +1,6 @@
 import type { DeptRequest } from "./production";
 import type { User } from "../types";
-import { departmentIdOf } from "./departments";
+import { departmentIdOf, type Department } from "./departments";
 export function requestDestinationStation(
 	request: Pick<DeptRequest, "stationId" | "requesterId">,
 	requester?: Pick<User, "stationId">,
@@ -13,11 +13,12 @@ export function mayReadDepartmentRequest(
 	canManage: boolean,
 	stations: ReadonlySet<string>,
 	destinationStation?: string,
+	departments?: readonly Department[],
 ): boolean {
 	if (request.requesterId === actor.id) return true;
 	if (destinationStation && !stations.has(destinationStation)) return false;
 	if (canManage) return true;
-	if (departmentIdOf(actor) !== request.departmentId) return false;
+	if (departmentIdOf(actor, departments) !== request.departmentId) return false;
 	return (
 		!request.addressedToId ||
 		request.addressedToId === actor.id ||
@@ -30,11 +31,12 @@ export function mayHandleDepartmentRequest(
 	canManage: boolean,
 	stations: ReadonlySet<string>,
 	destinationStation?: string,
+	departments?: readonly Department[],
 ): boolean {
 	if (destinationStation && !stations.has(destinationStation)) return false;
 	if (canManage) return true;
 	return (
-		departmentIdOf(actor) === request.departmentId &&
+		departmentIdOf(actor, departments) === request.departmentId &&
 		(!request.addressedToId || request.addressedToId === actor.id) &&
 		(!request.assigneeId ||
 			request.assigneeId === actor.id ||

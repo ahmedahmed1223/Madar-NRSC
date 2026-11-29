@@ -27,7 +27,8 @@ function queryPlan(sql: string, ...params: unknown[]): string {
     sqlite.exec('SET enable_seqscan = off');
     try {
       const rows = sqlite.prepare(`EXPLAIN ${sql}`).all(...params) as { 'QUERY PLAN': string }[];
-      return rows.map(row => row['QUERY PLAN']).join('\n').replace(/Index (?:Only )?Scan using (\w+)/g, 'USING INDEX $1');
+      return rows.map(row => row['QUERY PLAN']).join('\n').replace(/Index (?:Only )?Scan using (\w+)/g, 'USING INDEX $1')
+        .replace(/Bitmap Index Scan on (\w+)/g, 'USING INDEX $1');
     } finally { sqlite.exec('SET enable_seqscan = on'); }
   }
   const rows = sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[];

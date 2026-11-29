@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "./auth";
+import { requireModule } from "./moduleAccess";
 import { isValidCollectionPageCursor, type SyncService } from "./sync";
 import {
 	PAGED_BOOTSTRAP_COLLECTIONS,
@@ -9,7 +10,7 @@ import {
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
 export function dataReadRouter(
 	databaseId: string | (() => string),
-	sync: Pick<SyncService, "bootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary">,
+	sync: Pick<SyncService, "bootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "workloadSummary">,
 	error: (status: number, message: string) => Error,
 ) {
 	const router = Router();
@@ -21,12 +22,19 @@ export function dataReadRouter(
 			...sync.bootstrap(req.auth!),
 		});
 	});
-  router.get('/operational-summary', requireAuth, (req, res) => {
+  router.get('/operational-summary', requireAuth, requireModule('reports'), (req, res) => {
     const { days = '30', category = '', department = '' } = req.query;
     if (typeof days !== 'string' || !['', '7', '30', '90', '365'].includes(days) || typeof category !== 'string' || category.length > 160 || typeof department !== 'string' || department.length > 128) throw error(400, 'فلاتر التقرير غير صالحة');
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, data: sync.operationalSummary(req.auth!, { days, category, department }) });
   });
+	router.get("/workload-summary", requireAuth, requireModule("reports"), (req, res) => {
+		const auth = req.auth!;
+		if (!auth.can("workload.view") && !auth.can("workload.view_department") && !auth.can("workload.view_all"))
+			throw error(403, "لا تملك صلاحية عرض تقرير الأعباء");
+		res.setHeader("Cache-Control", "no-store");
+		res.json({ success: true, complete: true, items: sync.workloadSummary(auth) });
+	});
 	router.get("/episode-summaries", requireAuth, (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		res.json({ success: true, data: sync.episodeSummaries(req.auth!) });

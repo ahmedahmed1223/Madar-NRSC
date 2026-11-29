@@ -1,0 +1,53 @@
+import { expect, it } from 'vitest';
+import { createTestServer, loginAgent } from '../helpers';
+
+it('projects every readable work item, including archived news outside bootstrap', async () => {
+  const server = await createTestServer({ NEWS_ACTIVE_DAYS: '1' });
+  try {
+    const bounds = server.db.positionBounds('news');
+    server.db.transaction(() => {
+      for (let index = 0; index < 125; index += 1) {
+        const id = `workload-archive-${String(index).padStart(3, '0')}`;
+        server.db.writeRow('news', id, {
+          id, title: `خبر قديم ${index}`, status: 'PUBLISHED', authorId: 'usr-2',
+          publishDate: '2024-01-01T10:00:00.000Z', updatedAt: '2024-01-01T10:00:00.000Z', workflowLogs: [],
+        }, bounds.min - index - 1, null);
+      }
+    });
+    // `updatedAt` lives in the payload; archive retention is based on the entity index column.
+    (server.db as any).db.prepare("UPDATE entities SET updated_at = ? WHERE collection = 'news' AND id LIKE 'workload-archive-%'")
+      .run('2024-01-01T10:00:00.000Z');
+    const agent = await loginAgent(server.app, 'admin@akhbar.tv');
+    const bootstrap = await agent.get('/api/v1/data');
+    expect(bootstrap.body.collections.news.some((row: any) => row.id === 'workload-archive-124')).toBe(false);
+    const projection = await agent.get('/api/v1/data/workload-summary');
+    expect(projection.status).toBe(200);
+    expect(projection.body.complete).toBe(true);
+    expect(projection.body.items.filter((row: any) => row.key.startsWith('news:workload-archive-'))).toHaveLength(125);
+    expect(projection.body.items.some((row: any) => row.key === 'news:workload-archive-124')).toBe(true);
+  } finally { server.close(); }
+});
+
+it('keeps the workload projection within assigned-only visibility and rejects disabled reports', async () => {
+  const server = await createTestServer();
+  try {
+    const worker = server.db.getRow('users', 'usr-6')!;
+    server.db.writeRow('users', worker.id, { ...worker.d, role: 'SUPPORT_SERVICES', customRoleId: undefined, customPermissions: ['workload.view'] }, worker.p, null);
+    server.db.writeRow('tasks', 'projection-task-own', { id: 'projection-task-own', title: 'مهمتي', status: 'TODO', assigneeId: worker.id }, -10, null);
+    server.db.writeRow('tasks', 'projection-task-other', { id: 'projection-task-other', title: 'مهمة زميل', status: 'TODO', assigneeId: 'usr-2' }, -9, null);
+    server.db.writeRow('productionCards', 'projection-card-own', { id: 'projection-card-own', title: 'تكليفي', kind: 'REPORT', status: 'OPEN', ownerId: worker.id, steps: [{ id: 'my-step', type: 'field', title: 'تنفيذ', status: 'TODO', assigneeId: worker.id, complexity: 1 }] }, -10, null);
+    server.db.writeRow('productionCards', 'projection-card-other', { id: 'projection-card-other', title: 'تكليف زميل', kind: 'REPORT', status: 'OPEN', ownerId: 'usr-2', steps: [{ id: 'their-step', type: 'field', title: 'تنفيذ', status: 'TODO', assigneeId: 'usr-2', complexity: 1 }] }, -9, null);
+    const workerAgent = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const projection = await workerAgent.get('/api/v1/data/workload-summary');
+    expect(projection.status).toBe(200);
+    expect(projection.body.items.map((row: any) => row.key)).toContain('task:projection-task-own');
+    expect(projection.body.items.map((row: any) => row.key)).toContain('card:projection-card-own:my-step');
+    expect(projection.body.items.map((row: any) => row.key)).not.toContain('task:projection-task-other');
+    expect(projection.body.items.map((row: any) => row.key)).not.toContain('card:projection-card-other:their-step');
+
+    const settings = server.db.getRow('settings', 'singleton')!;
+    server.db.writeRow('settings', 'singleton', { ...settings.d, moduleAccess: { ...(settings.d.moduleAccess || {}), reports: { mode: 'disabled' } } }, settings.p, null);
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    expect((await admin.get('/api/v1/data/workload-summary')).status).toBe(403);
+  } finally { server.close(); }
+});
