@@ -225,7 +225,11 @@ test('standalone WORK_EXECUTOR completes news-linked task with gates, work/uploa
       // Open Tasks view and click the assigned task to open TaskDetailDrawer
       await executor.page.getByRole('button', { name: 'متابعة مهامي المفتوحة' }).click();
       await expect(executor.page).toHaveURL(/\/tasks$/);
-      await executor.page.getByText(taskTitle, { exact: true }).first().click();
+      // A six-hour deadline can fall tomorrow in the station's timezone.
+      await executor.page.getByLabel('موعد التسليم', { exact: true }).selectOption('ALL');
+      const taskTitleLink = executor.page.getByText(taskTitle, { exact: true }).first();
+      await expect(taskTitleLink).toBeVisible();
+      await taskTitleLink.click();
 
       const drawer = executor.page.getByTestId('task-detail-drawer');
       await expect(drawer).toBeVisible();

@@ -19,7 +19,7 @@ export type Release = {
 
 export const RELEASES: Release[] = [
   {
-    version: '5.2.1',
+    version: '5.2.2',
     date: '2026-11-29',
     title: 'حماية تسليمات العمل وتحسين المزامنة',
     items: [
