@@ -1,3 +1,4 @@
+import { taskAssigneeId } from '../shared/assignedWork';
 import { allowsModule, MODULE_IDS, MODULE_UNAVAILABLE, moduleSubject, type ModuleAvailability, type ModuleId } from '../shared/moduleAccess';
 import { departmentsOf } from '../shared/departments';
 import { findUserRole } from '../shared/rbac';
@@ -14,7 +15,7 @@ export function moduleAllowed(auth: AuthContext, module: ModuleId, stationId?: s
 
 function stationDerivedUserId(collection: CollectionName, data: any): string | undefined {
   const id = collection === 'news' ? data?.authorId
-    : collection === 'tasks' ? data?.assigneeId || data?.assignedToId
+    : collection === 'tasks' ? taskAssigneeId(data)
     : collection === 'media' ? data?.ownerId || data?.uploadedById
     : undefined;
   return typeof id === 'string' ? id : undefined;

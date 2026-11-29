@@ -45,6 +45,7 @@ function runPostgresWorker() {
       const number = Number(value);
       return Number.isFinite(number) && Math.abs(number) <= Number.MAX_SAFE_INTEGER ? number : value;
     };
+    pg.types.setTypeParser(3802, value => value); // Preserve JSON text at the existing repository boundary.
     pg.types.setTypeParser(20, parseNumber); // bigint, including COUNT
     pg.types.setTypeParser(1700, parseNumber); // numeric, including SUM(bigint)
     const serverTimeout = Math.max(50, Math.floor(options.timeoutMs * 0.75));

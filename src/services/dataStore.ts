@@ -193,6 +193,7 @@ export class DataStore {
   private data = new Map<CollectionName, any>();
   private meta = new Map<CollectionName, Map<string, RowMeta>>();
   private collectionWindows = new Map<CollectionName, CollectionWindow>();
+  private collectionHydrations = new Map<CollectionName, Promise<void>>();
   private collectionSearchWindows = new Map<CollectionName, CollectionSearchWindow>();
   private searchGenerations = new Map<CollectionName, number>();
   private dirty = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete'; baseV?: number }>();
@@ -356,6 +357,25 @@ export class DataStore {
     return this.collectionWindows.get(collection)?.hasMore ?? false;
   }
 
+  /** Hydrate a complete workspace collection for screens whose totals must cover full history. */
+  async loadAllCollection(collection: CollectionName, onPage?: (loadedPages: number) => void): Promise<void> {
+    const active = this.collectionHydrations.get(collection);
+    if (active) return active;
+    const task = async () => {
+      let loadedPages = 0;
+      while (this.isReady() && this.collectionHasMore(collection)) {
+        const loaded = await this.loadMoreCollection(collection);
+        if (!loaded) break;
+        loadedPages += 1;
+        onPage?.(loadedPages);
+      }
+      if (this.collectionHasMore(collection)) throw new Error('لم يكتمل تحميل المجموعة. أعد المحاولة عند استقرار الاتصال.');
+    };
+    const pending = task();
+    this.collectionHydrations.set(collection, pending);
+    try { await pending; } finally { if (this.collectionHydrations.get(collection) === pending) this.collectionHydrations.delete(collection); }
+  }
+
   async loadMoreCollection(collection: CollectionName): Promise<boolean> {
     const window = this.collectionWindows.get(collection);
     if (!window?.hasMore || window.cursor === null || !this.userId) return false;
@@ -368,12 +388,57 @@ export class DataStore {
       { signal }
     );
     if (!this.isCurrent(lifecycle, userId)) return false;
-    const touched = this.mergeCollectionRows(result.rows);
+    const changed = this.mergeCollectionRows(result.rows);
     this.collectionWindows.set(collection, { cursor: result.cursor, hasMore: result.hasMore });
-    if (touched) this.emit({ type: 'data-changed', collections: [collection], remote: true });
+    if (changed.length) this.emit({ type: 'data-changed', collections: changed, remote: true });
     return result.rows.length > 0;
   }
 
+  /** Load referenced rows independently of the visible list window (e.g. open rundown/media links). */
+  async loadReferences(collection: CollectionName, ids: string[]): Promise<EntityRow[]> {
+    const unique = [...new Set(ids)].filter(id => typeof id === 'string' && id.length > 0);
+    if (!unique.length || !this.userId) return [];
+    const lifecycle = this.lifecycle;
+    const userId = this.userId;
+    const rows: EntityRow[] = [];
+    for (let offset = 0; offset < unique.length; offset += 200) {
+      const result = await this.request<{ success: boolean; rows: EntityRow[] }>(
+        '/api/v1/data/references',
+        { method: 'POST', json: { collection, ids: unique.slice(offset, offset + 200) }, signal: this.lifecycleController?.signal },
+      );
+      if (!this.isCurrent(lifecycle, userId)) return [];
+      rows.push(...result.rows);
+      const changed = this.mergeCollectionRows(result.rows);
+      if (changed.length) this.emit({ type: 'data-changed', collections: changed, remote: true });
+    }
+    return rows;
+  }
+  /** Load the complete bounded child context for an opened rundown without paging other bulletins. */
+  async loadCollectionContext(collection: 'episodes' | 'bulletins', id: string): Promise<EntityRow[]> {
+    if (!id || !this.userId) return [];
+    const lifecycle = this.lifecycle;
+    const userId = this.userId;
+    const result = await this.request<{ success: boolean; parent: EntityRow; rows: EntityRow[] }>(
+      '/api/v1/data/context',
+      { method: 'POST', json: { collection, id }, signal: this.lifecycleController?.signal },
+    );
+    if (!this.isCurrent(lifecycle, userId)) return [];
+    const rows = [result.parent, ...result.rows];
+    const changed = this.mergeCollectionRows(rows);
+    if (changed.length) this.emit({ type: 'data-changed', collections: changed, remote: true });
+    const mediaIds = new Set<string>();
+    for (const row of rows) {
+      const data = row.d;
+      if (Array.isArray(data?.mediaIds)) data.mediaIds.forEach((mediaId: unknown) => typeof mediaId === 'string' && mediaIds.add(mediaId));
+      if (Array.isArray(data?.sourceMediaIds)) data.sourceMediaIds.forEach((mediaId: unknown) => typeof mediaId === 'string' && mediaIds.add(mediaId));
+      if (data?.resultMediaId) mediaIds.add(data.resultMediaId);
+      if (data?.clipMediaId) mediaIds.add(data.clipMediaId);
+      if (Array.isArray(data?.videos)) for (const video of data.videos) if (video?.kind === 'library' && video.mediaId) mediaIds.add(video.mediaId);
+      if (Array.isArray(data?.rundown)) for (const segment of data.rundown) if (Array.isArray(segment?.mediaIds)) segment.mediaIds.forEach((mediaId: unknown) => typeof mediaId === 'string' && mediaIds.add(mediaId));
+    }
+    if (mediaIds.size) await this.loadReferences('media', [...mediaIds]);
+    return this.isCurrent(lifecycle, userId) ? rows : [];
+  }
   /** Full-history search is requested only when the user searches; the server filters rows first. */
   async searchCollection(collection: CollectionName, query: string, signal?: AbortSignal): Promise<EntityRow[]> {
     const text = query.trim();
@@ -423,21 +488,29 @@ export class DataStore {
     for (const row of rows) {
       const key = keyOf(row.c, row.id);
       if (this.dirty.has(key) || this.inFlight.has(key)) continue;
+      if ((this.meta.get(row.c)?.get(row.id)?.v ?? 0) > row.v) continue;
       this.replaceLocal(row.c, row, true);
       touched.add(row.c);
     }
     if (touched.size) this.emit({ type: 'data-changed', collections: [...touched], remote: true });
   }
 
-  private mergeCollectionRows(rows: EntityRow[]): boolean {
-    let touched = false;
+  private mergeCollectionRows(rows: EntityRow[]): CollectionName[] {
+    const changed = new Set<CollectionName>();
     for (const row of rows) {
       const key = keyOf(row.c, row.id);
       if (this.dirty.has(key) || this.inFlight.has(key)) continue;
+      const json = JSON.stringify(row.d);
+      const prior = this.meta.get(row.c)?.get(row.id);
+      if (prior && prior.v > row.v) continue;
+      // Keep referenced reads quiet when the server returns the same canonical row again.
+      if (prior && prior.v === row.v && prior.p === row.p && prior.json === json) continue;
+      const before = prior && { v: prior.v, p: prior.p, json: prior.json };
       this.replaceLocal(row.c, row, true);
-      touched = true;
+      const after = this.meta.get(row.c)?.get(row.id);
+      if (after && (!before || before.v !== after.v || before.p !== after.p || before.json !== after.json)) changed.add(row.c);
     }
-    return touched;
+    return [...changed];
   }
 
   private allowsLocalRecord(collection: CollectionName, id?: string, data?: unknown): boolean {
@@ -503,6 +576,7 @@ export class DataStore {
     this.data.clear();
     this.meta.clear();
     this.collectionWindows.clear();
+    this.collectionHydrations.clear();
     this.collectionSearchWindows.clear();
     this.searchGenerations.clear();
     this.dirty.clear();

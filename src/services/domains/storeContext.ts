@@ -1,3 +1,5 @@
+import { REFERENCE_FIELDS, resolveReferenceNames } from '../../shared/referenceNames';
+import type { CollectionName } from '../../shared/collections';
 import { COLLECTIONS } from '../../shared/collections';
 import type { OnAirState } from '../../shared/onair';
 import type { SystemSettings, User } from '../../types';
@@ -48,4 +50,13 @@ export interface ApiDomainDeps {
   getSettings: () => SystemSettings;
   getOnAirStates: () => OnAirState[];
   logActivity: (action: string, entityType: string, entityId: string, entityTitle: string, summaryAr: string) => void;
+}
+
+/** Project reference labels without writing the underlying work records. */
+export function getReferencedSnapshot<T>(collection: CollectionName): T[] {
+  const lookups = new Map<CollectionName, Map<string, any>>();
+  for (const [target] of REFERENCE_FIELDS[collection] || []) {
+    lookups.set(target, new Map(getSnapshot<any[]>(COLLECTIONS[target].storageKey, []).map(row => [row.id, row])));
+  }
+  return getSnapshot<T[]>(COLLECTIONS[collection].storageKey, []).map(row => resolveReferenceNames(collection, row, (target, id) => lookups.get(target)?.get(id)));
 }

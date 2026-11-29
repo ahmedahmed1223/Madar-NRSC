@@ -1,6 +1,8 @@
+import { taskAssigneeId } from '../../shared/assignedWork';
 import React, { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { FormPage } from '../common/FormPage';
+import { TaskScheduleFields } from './TaskScheduleFields';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import { BLOCKED_REASON_LIMIT, INITIAL_STATUS_OPTIONS } from './taskUiHelpers';
 import { useFormDraft } from '../../hooks/useFormDraft';
@@ -72,7 +74,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   onSaveTask,
 }) => {
   const defaultAssigneeId = editingTask
-    ? editingTask.assigneeId || editingTask.assignedToId || ''
+    ? taskAssigneeId(editingTask) || ''
     : canCreateOwn
       ? currentUser.id
       : teamIds && !teamIds.has(currentUser.id)
@@ -87,6 +89,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [dueDate, setDueDate] = useState(() =>
     editingTask ? toLocalInputValue(editingTask.dueDate || new Date()) : toLocalInputValue(new Date(Date.now() + 86400000)),
   );
+  const [recurrence, setRecurrence] = useState<EditorialTask['recurrence']>(() => editingTask?.recurrence);
+  const [dependsOnTaskIds, setDependsOnTaskIds] = useState<string[]>(() => editingTask?.dependsOnTaskIds || []);
   const [reminderOptions, setReminderOptions] = useState<WorkReminderOptions | undefined>(() => editingTask?.reminderOptions);
   const [assigneeId, setAssigneeId] = useState(defaultAssigneeId);
   const [status, setStatus] = useState<TaskStatus>(() => (editingTask ? (normalizeTaskStatus(editingTask.status) as TaskStatus) : 'TODO'));
@@ -102,7 +106,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const draft = useFormDraft(
     `task:${currentUser.id}:${editingTask?.id || (messageOrigin ? `message:${messageOrigin.channel}:${messageOrigin.messageId}` : 'new')}`,
     isOpen,
-    { title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, deliveryNote, checklist, customFieldValues, reminderOptions },
+    { title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds },
     (value) => {
       setTitle(value.title);
       setDescription(value.description);
@@ -117,6 +121,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       setChecklist(Array.isArray(value.checklist) ? value.checklist : []);
       setCustomFieldValues(value.customFieldValues || {});
       setReminderOptions(value.reminderOptions);
+      setRecurrence(value.recurrence);
+      setDependsOnTaskIds(Array.isArray(value.dependsOnTaskIds) ? value.dependsOnTaskIds : []);
     },
   );
 
@@ -164,7 +170,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     }
     const effectiveAssigneeId = canCreateOwn && !editingTask ? currentUser.id : assigneeId;
     const allowPool = canAssign && workflow?.allowSelfClaim === true;
-    const originalAssignee = editingTask?.assigneeId || editingTask?.assignedToId;
+    const originalAssignee = taskAssigneeId(editingTask);
     const assignee = effectiveAssigneeId
       ? (effectiveAssigneeId === originalAssignee ? allUsers : assignableUsers).find(u => u.id === effectiveAssigneeId)
       : undefined;
@@ -202,6 +208,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
         ...(!assignee && departmentId ? { departmentId } : { departmentId: undefined }),
         dueDate: deadline,
         reminderOptions,
+        ...(canAssign ? { recurrence, dependsOnTaskIds } : {}),
         assigneeName: assignee?.fullName,
         status,
         ...(status === 'BLOCKED' && (reason || editingTask?.blockedReason) ? { blockedReason: reason } : {}),
@@ -400,6 +407,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               />
             </label>
           )}
+
+          {canAssign && <TaskScheduleFields recurrence={recurrence} onRecurrenceChange={setRecurrence} dependsOnTaskIds={dependsOnTaskIds} onDependenciesChange={setDependsOnTaskIds} tasks={apiService.getTasks()} editingId={editingTask?.id} disabled={saving} />}
 
           {/* Checklist Builder */}
           <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">

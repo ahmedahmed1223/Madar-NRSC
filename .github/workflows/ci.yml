@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -48,8 +52,12 @@ jobs:
           npm test -- tests/server/trash.test.ts tests/server/retention.test.ts tests/server/externalIntake.test.ts
           tests/server/primaryMediaStorage.test.ts tests/server/station-binding-retention.test.ts
           tests/server/station-bound-planning.test.ts tests/server/stationHierarchy.test.ts
+          tests/server/taskScheduling.test.ts tests/server/taskAssigneeIndex.test.ts
+          tests/server/requestRouting.test.ts tests/server/chat.test.ts tests/server/postgresReadPool.test.ts
       - name: Build
         run: npm run build
+      - name: Bundle and 50-session performance budgets
+        run: npm run check:bundles && npm run bench:gate
       - name: Install browsers for workflow tests
         run: npx playwright install --with-deps chromium webkit
       - name: Work controls across Chromium and WebKit on desktop and mobile
@@ -71,6 +79,7 @@ jobs:
           tests/e2e/department-work.spec.ts tests/e2e/support-work.spec.ts tests/e2e/task-workflow-settings.spec.ts
           tests/e2e/premerge-integrations.spec.ts tests/e2e/setup-lifecycle.spec.ts
           tests/e2e/news-trash-session.spec.ts tests/e2e/news-workflow-history.spec.ts
+          tests/e2e/work-calendar.spec.ts tests/e2e/request-routing.spec.ts tests/e2e/workspace-communications.spec.ts tests/e2e/workspace-task-media.spec.ts
           tests/e2e/guest-email-validation.spec.ts
       - name: Login and logout experience
         run: node tests/e2e/run-isolated.mjs tests/e2e/auth-ux.spec.ts tests/e2e/account-security.spec.ts

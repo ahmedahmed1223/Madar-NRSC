@@ -1,11 +1,12 @@
 import type { CollectionName } from '../shared/collections';
 import { byRank, plainText, storyTiming, type Bulletin, type BulletinStory } from '../shared/bulletins';
-import { departmentIdOf } from '../shared/departments';
+import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { segmentGuests } from '../shared/episodePlan';
 import type { BroadcastArchiveItem } from '../shared/broadcastArchive';
 import type { Episode, Guest, NewsItem, User } from '../types';
 
 export function captureBroadcastPlan(showId: string, list: (collection: CollectionName) => any[], lookup: (collection: CollectionName, id: string) => any): BroadcastArchiveItem[] {
+  const departments = departmentsOf(list('settings')?.[0]);
   const episode = lookup('episodes', showId) as Episode | undefined;
   const bulletin = lookup('bulletins', showId) as Bulletin | undefined;
   if (!episode && !bulletin) return [];
@@ -13,7 +14,7 @@ export function captureBroadcastPlan(showId: string, list: (collection: Collecti
     const item = newsId ? lookup('news', newsId) as NewsItem | undefined : undefined;
     const authorId = item?.authorId || responsible;
     const author = authorId ? lookup('users', authorId) as User | undefined : undefined;
-    return { newsId, categoryId: item?.categoryId, stationId: author?.stationId, departmentId: author && departmentIdOf(author) };
+    return { newsId, categoryId: item?.categoryId, stationId: author?.stationId, departmentId: author && departmentIdOf(author, departments) };
   };
   const nameFor = (id?: string) => id ? (lookup('guests', id) as Guest | undefined)?.fullName : undefined;
   if (bulletin) {

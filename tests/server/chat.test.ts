@@ -139,6 +139,26 @@ describe('groups', () => {
     expect(others.reset || !others.changes.some((r: any) => r.c === 'messages' && String(r.d?.channel).startsWith('dm:usr-2:usr-3'))).toBe(true);
   });
 
+  it('enforces delegated managers and stamps transferred ownership', async () => {
+    const id = 'cnv-delegated';
+    const update = async (agent: any, changes: any) => {
+      const row = server.db.getRow('conversations', id)!;
+      return (await sync(agent, [{ c: 'conversations', op: 'upsert', id, baseV: row.v, d: { ...row.d, ...changes } }])).body.results[0];
+    };
+    expect((await sync(editor, [{ c: 'conversations', op: 'upsert', id, d: { id, name: 'Delegated', memberIds: ['usr-2', 'usr-3', 'usr-6'], adminIds: ['usr-3'] } }])).body.results[0].ok).toBe(true);
+    expect((await update(reporter, { adminIds: ['usr-3', 'usr-6'] })).ok).toBe(false);
+    expect((await update(journalist, { name: 'Renamed by manager' })).ok).toBe(true);
+    expect((await update(journalist, { ownerId: 'usr-3' })).ok).toBe(false);
+    expect((await update(journalist, { adminIds: ['usr-3', 'usr-6'] })).ok).toBe(false);
+    expect((await update(journalist, { memberIds: ['usr-3', 'usr-6'] })).ok).toBe(false);
+    expect((await update(editor, { ownerId: 'usr-6', ownerName: 'Forged' })).ok).toBe(true);
+    expect(server.db.getRow('conversations', id)!.d).toMatchObject({ ownerId: 'usr-6' });
+    expect(server.db.getRow('conversations', id)!.d.ownerName).not.toBe('Forged');
+    expect((await update(editor, { adminIds: ['usr-2'] })).ok).toBe(false);
+    expect((await update(reporter, { memberIds: ['usr-2', 'usr-6'], adminIds: [] })).ok).toBe(true);
+    expect((await update(journalist, { name: 'Removed manager' })).ok).toBe(false);
+  });
+
   it('let a member leave, and the owner delete', async () => {
     let row = server.db.getRow('conversations', 'cnv-1')!;
     expect((await sync(journalist, [{ c: 'conversations', op: 'upsert', id: 'cnv-1', d: { ...row.d, memberIds: row.d.memberIds.filter((id: string) => id !== 'usr-3') }, baseV: row.v }])).body.results[0].ok).toBe(true);

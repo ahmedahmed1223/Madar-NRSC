@@ -52,6 +52,7 @@ export interface QuickScreen {
 
 /** Screens reachable from the search, in sidebar order. */
 export const QUICK_SCREENS: QuickScreen[] = [
+  { nav: 'work-calendar', label: 'تقويم العمل', keywords: 'مواعيد عملي يوم أسبوع شهر calendar' },
   { nav: 'dashboard', label: 'الرئيسية', keywords: 'لوحة القيادة عملي' },
   { nav: 'wires', label: 'المصادر', keywords: 'برقيات وكالات rss خلاصات', permission: 'news.view' },
   { nav: 'news', label: 'الأخبار', keywords: 'غرفة الأخبار' },
@@ -73,10 +74,12 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'tasks', label: 'المهام' },
   { nav: 'bookings', label: 'حجز الموارد' },
   { nav: 'roster', label: 'المناوبات', keywords: 'الورديات' },
+  { nav: 'announcements', label: 'التعاميم والإعلانات', keywords: 'إعلان تعميم إدارة' },
   { nav: 'workload', label: 'الأعباء والأداء', keywords: 'ملف انجاز تسليم المناوبة المحطات انتاج' },
   { nav: 'reports', label: 'التقارير', keywords: 'احصائيات' },
   { nav: 'trash', label: 'سلة المحذوفات' },
   { nav: 'audit', label: 'سجل التدقيق', permission: 'audit.view' },
+  { nav: 'tests', label: 'تشخيص وحالة النظام', keywords: 'مراقبة اختبار فحص جاهزية', permission: 'system.database_manage' },
   { nav: 'users', label: 'المستخدمون والصلاحيات', keywords: 'الادوار', permission: 'users.view' },
   { nav: 'settings', label: 'الإعدادات', permission: 'system.settings' },
   { nav: 'help', label: 'المساعدة', keywords: 'دليل' },

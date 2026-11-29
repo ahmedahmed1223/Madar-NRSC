@@ -9,7 +9,7 @@ import { countLabel, AR } from './arabicPlural';
 import { departmentName } from './departments';
 import { cardHoldReason, cardState, currentStep, isStepOwnLate, isStepOpen, stepTypeName, type CardStep, type ProductionCard, type StepType } from './productionCards';
 import { isTaskClosed, normalizeTaskStatus, taskOverdueMs } from './taskWorkflow';
-import { taskAssigneeId } from './assignedWork';
+import { taskAssigneeId, taskAssigneeName } from './assignedWork';
 
 export type HandoverSectionKey = 'stuck' | 'dueNext' | 'inProgress' | 'finished';
 
@@ -172,8 +172,7 @@ export function buildHandover(cards: ProductionCard[], options: HandoverOptions)
     if (!isBlocked && !(isUrgent && isOverdue)) continue;
 
     const holder =
-      task.assigneeName ||
-      task.assignedToName ||
+      taskAssigneeName(task) ||
       (task.departmentId ? `قسم ${departmentName(task.departmentId)} — لم تُستلم` : 'غير مسندة');
     const detail = isBlocked
       ? `مهمة متعطلة — ${holder}: ${task.blockedReason || 'بدون سبب مكتوب'}`

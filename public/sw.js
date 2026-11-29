@@ -250,14 +250,15 @@ self.addEventListener('push', (event) => {
       lang: 'ar',
       icon: '/icon-192.png',
       badge: '/icon.svg',
-      data: { url: typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/' },
+      data: { url: typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//') && !data.url.includes('\\') ? data.url : '/' },
     })
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin).href;
+  const target = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin);
+  const url = target.origin === self.location.origin ? target.href : self.location.origin + '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {

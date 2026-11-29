@@ -10,7 +10,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { storageClient } from '../../services/storageClient';
 import { writeBrowserHistory } from '../../services/browserHistory';
 import { SINGLETON_ID } from '../../shared/collections';
-import { storageOf, validateStorage, type DropboxCheck, type DropboxCheckStatus, type DropboxVerification, type ResolvedStorageSettings, type StorageStatus } from '../../shared/storage';
+import { storageOf, validateStorage, type DropboxCheck, type DropboxCheckStatus, type DropboxVerification, type PrimaryBackupsTarget, type PrimaryStorageTarget, type ResolvedStorageSettings, type StorageStatus } from '../../shared/storage';
 import { copyTextToClipboard } from '../../services/clipboard';
 import { PasswordVisibilityButton } from '../auth/PasswordFields';
 
@@ -193,7 +193,9 @@ export function StorageSettings() {
       <section aria-labelledby="storage-overview" className="space-y-3">
         <h2 id="storage-overview" className="text-lg font-bold text-slate-900">التخزين</h2>
         <PrimaryStorageSettings settings={settings} status={status} backups={backupReadiness} disabled={saving}
-          onChange={(key, value) => setSettings(previous => ({ ...previous, [key]: value }))}
+          onChange={(key, value) => setSettings(previous => key === 'primaryMedia'
+            ? { ...previous, primaryMedia: value as PrimaryStorageTarget }
+            : { ...previous, primaryBackups: value as PrimaryBackupsTarget, scheduledBackups: value === 'none' ? false : previous.scheduledBackups })}
           onScheduleChange={scheduledBackups => setSettings(previous => ({ ...previous, scheduledBackups }))} />
         <p className="text-sm text-slate-600 max-w-3xl leading-6">
           عند اختيار خادم مدار للوسائط، تعمل خيارات النسخ الإضافية إلى الخدمات المربوطة أدناه. يمكن تصفّح الملفات الموجودة أصلًا في الخدمة وإضافتها إلى المكتبة من مكانها.

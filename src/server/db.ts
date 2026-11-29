@@ -1,3 +1,7 @@
+import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
+import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
+import { canonicalTaskPayload } from '../shared/canonicalTask';
+import type { EditorialTask } from '../types';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import fs from 'fs';
@@ -14,7 +18,7 @@ import { transferDatabase, type TransferStore } from './databaseTransfer';
 import { PostgresDatabase } from './postgres/driver';
 import { initializePostgresSchema } from './postgres/schema';
 import { applySqliteMigrations, openSqliteDatabase } from './sqliteDatabase';
-import { rankPostgresArchive, rebuildPostgresArchive, updatePostgresArchiveEntry } from './postgresArchive';
+import { rankPostgresArchive, rankPostgresArchiveAsync, rebuildPostgresArchive, updatePostgresArchiveEntry } from './postgresArchive';
 import { postgresStorageStats } from './postgresStats';
 import { StoredSecrets, type StoredSecretsOptions } from './storedSecrets';
 import { readConsoleQuery } from './sqlConsole';
@@ -175,7 +179,27 @@ export class NewsroomDatabase {
   readonly backupsDir: string;
   readonly engine: DatabaseTarget['engine'];
   private db!: Database.Database | PostgresDatabase;
+  private referenceRows = new Map<CollectionName, Map<string, any>>();
+  private decodeEntityRow = (raw: RawEntityRow): EntityRow => {
+    const row = toEntityRow(raw);
+    if (!row.deleted && REFERENCE_FIELDS[row.c]) row.d = this.resolveCurrentNames(row.c, row.d);
+    return row;
+  };
+
+  resolveCurrentNames<T>(collection: CollectionName, data: T): T {
+    return resolveReferenceNames(collection, data, (target, id) => {
+      let records = this.referenceRows.get(target);
+      if (!records) {
+        const rows = this.db.prepare('SELECT id, data FROM entities WHERE collection = ? AND deleted = 0').all(target) as { id: string; data: string }[];
+        records = new Map(rows.map(row => [row.id, JSON.parse(row.data)]));
+        this.referenceRows.set(target, records);
+      }
+      return records.get(id);
+    });
+  }
+
   generation = 0;
+  private readPool?: PostgresReadPool;
   private archiveVocabularyCache?: { revision: number; before: string; vocabulary: Vocabulary };
   private newsReportCache = { revision: -1, periods: new Map<string | null, NewsReportGroup[]>() };
 
@@ -194,6 +218,7 @@ export class NewsroomDatabase {
 
   private open() {
     this.generation += 1;
+    this.referenceRows.clear();
     this.archiveVocabularyCache = undefined;
     this.newsReportCache = { revision: -1, periods: new Map() };
     if (this.target.engine === 'sqlite') {
@@ -224,6 +249,7 @@ export class NewsroomDatabase {
       initializePostgresSchema(postgres);
       this.storedSecrets.migrate(postgres);
       this.db = postgres;
+      this.readPool = new PostgresReadPool(this.postgresUrl, postgres.schema);
     } catch (error) {
       postgres.close();
       throw error;
@@ -268,12 +294,14 @@ export class NewsroomDatabase {
   }
 
   close() {
+    void this.readPool?.close().catch(() => {});
+    this.readPool = undefined;
     if (this.db?.open) this.db.close();
   }
 
   transaction<T>(fn: () => T): T {
     const database: TransferStore = this.db;
-    return database.transaction(fn)();
+    try { return database.transaction(fn)(); } finally { this.referenceRows.clear(); }
   }
 
   isHealthy(): boolean {
@@ -349,14 +377,14 @@ export class NewsroomDatabase {
   getRow(collection: CollectionName, id: string, includeDeleted = false): EntityRow | null {
     const raw = this.db.prepare('SELECT * FROM entities WHERE collection = ? AND id = ?').get(collection, id) as RawEntityRow | undefined;
     if (!raw || (raw.deleted && !includeDeleted)) return null;
-    return toEntityRow(raw);
+    return this.decodeEntityRow(raw);
   }
 
   listCollection(collection: CollectionName, opts: { limit?: number } = {}): EntityRow[] {
     const sql = `SELECT * FROM entities WHERE collection = ? AND deleted = 0 ORDER BY position ASC, id ASC${opts.limit ? ' LIMIT ?' : ''}`;
     const stmt = this.db.prepare(sql);
     const rows = (opts.limit ? stmt.all(collection, opts.limit) : stmt.all(collection)) as RawEntityRow[];
-    return rows.map(toEntityRow);
+    return rows.map(this.decodeEntityRow);
   }
 
   private static readonly JSON_FIELD_PREDICATES: Record<'categoryId' | 'sourceId' | 'typeId', {
@@ -390,7 +418,22 @@ export class NewsroomDatabase {
     const rows = this.db.prepare(`SELECT * FROM entities INDEXED BY idx_bookings_resource_window
       WHERE collection = 'bookings' AND deleted = 0 AND json_extract(data, '$.resourceId') = ?
       ORDER BY position ASC, id ASC`).all(resourceId) as RawEntityRow[];
-    return rows.map(toEntityRow);
+    return rows.map(this.decodeEntityRow);
+  }
+
+  /** Restricts conflict candidates in SQL; timestamps may contain different UTC offsets. */
+  listBookingConflicts(booking: { id: string; resourceId: string; start: string; end: string; status?: string; deletedAt?: string }): EntityRow[] {
+    if (booking.deletedAt || booking.status === 'CANCELLED') return [];
+    const start = this.engine === 'postgresql' ? "CAST(json_extract(data, '$.start') AS timestamptz)" : "julianday(json_extract(data, '$.start'))";
+    const end = this.engine === 'postgresql' ? "CAST(json_extract(data, '$.end') AS timestamptz)" : "julianday(json_extract(data, '$.end'))";
+    const parameter = this.engine === 'postgresql' ? 'CAST(? AS timestamptz)' : 'julianday(?)';
+    const rows = this.db.prepare(`SELECT * FROM entities INDEXED BY idx_bookings_resource_window
+      WHERE collection = 'bookings' AND deleted = 0 AND json_extract(data, '$.resourceId') = ?
+        AND id <> ? AND NULLIF(json_extract(data, '$.deletedAt'), '') IS NULL
+        AND COALESCE(json_extract(data, '$.status'), '') <> 'CANCELLED'
+        AND ${start} < ${parameter} AND ${end} > ${parameter}
+      ORDER BY position ASC, id ASC`).all(booking.resourceId, booking.id, booking.end, booking.start) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
   }
 
   /** Fetches live rows matching an allowlisted JSON foreign-key field without scanning the collection. */
@@ -403,12 +446,12 @@ export class NewsroomDatabase {
           WHERE ${spec.predicate} AND collection = ? AND deleted = 0 AND ${spec.expr} = ?`).all(collection, value)
       : this.db.prepare(`SELECT * FROM entities
           WHERE collection = ? AND deleted = 0 AND ${spec.expr} = ?`).all(collection, value)) as RawEntityRow[];
-    return rows.map(toEntityRow);
+    return rows.map(this.decodeEntityRow);
   }
 
   listTrashPageAfter(collections: readonly CollectionName[], after: TrashPagePosition | null, limit: number) {
     if (collections.length === 0) return [];
-    const date = "CAST(json_extract(data, '$.deletedAt') AS TEXT)";
+    const date = "deleted_at";
     const scope = collections.map(() => '?').join(', ');
     const cursor = after ? `AND (${date} < ? OR (${date} = ? AND (collection > ? OR (collection = ? AND id > ?))))` : '';
     const values = after ? [after.deletedAt, after.deletedAt, after.collection, after.collection, after.id] : [];
@@ -416,14 +459,14 @@ export class NewsroomDatabase {
       WHERE collection IN (${scope}) AND deleted = 0 AND ${date} <> '' ${cursor}
       ORDER BY trashed_at DESC, collection ASC, id ASC LIMIT ?`)
       .all(...collections, ...values, limit) as (RawEntityRow & { trashed_at: string })[];
-    return rows.map(row => ({ row: toEntityRow(row), deletedAt: row.trashed_at }));
+    return rows.map(row => ({ row: this.decodeEntityRow(row), deletedAt: row.trashed_at }));
   }
 
   listScheduledNews(): EntityRow[] {
     const rows = this.db.prepare(`SELECT * FROM entities
       WHERE collection = 'news' AND deleted = 0 AND json_extract(data, '$.status') = 'SCHEDULED'
       ORDER BY position ASC, id ASC`).all() as RawEntityRow[];
-    return rows.map(toEntityRow);
+    return rows.map(this.decodeEntityRow);
   }
 
   listDueBulletinMediaReviews(now: string): EntityRow[] {
@@ -433,7 +476,7 @@ export class NewsroomDatabase {
     const rows = this.db.prepare(`SELECT * FROM entities
       WHERE collection = 'bulletinStories' AND deleted = 0 AND json_extract(data, '$.deletedAt') IS NULL
         AND ${state} = 'PREVIEW' AND ${deadline} <= ? ORDER BY ${deadline}, id LIMIT 100`).all(now) as RawEntityRow[];
-    return rows.map(toEntityRow);
+    return rows.map(this.decodeEntityRow);
   }
 
   /** A bounded keyset page that stays stable when newer rows are inserted. */
@@ -444,7 +487,7 @@ export class NewsroomDatabase {
       : [collection, limit];
     const rows = this.db.prepare(`SELECT * FROM entities WHERE collection = ? AND deleted = 0 ${where}
       ORDER BY position ASC, id ASC LIMIT ?`).all(...values) as RawEntityRow[];
-    return rows.map(toEntityRow);
+    return rows.map(this.decodeEntityRow);
   }
 
   /** News still in the working set: unfinished work, or settled work touched since `sinceIso`. */
@@ -456,7 +499,7 @@ export class NewsroomDatabase {
          ORDER BY position ASC`
       )
       .all(sinceIso) as RawEntityRow[];
-    return rows.map(toEntityRow);
+    return rows.map(this.decodeEntityRow);
   }
 
   /** Settled news untouched since `beforeIso`, newest first, optionally filtered by text. */
@@ -473,7 +516,7 @@ export class NewsroomDatabase {
       .prepare(`SELECT id, data, updated_at FROM entities AS e INDEXED BY idx_news_archive_updated WHERE ${where} ORDER BY updated_at DESC, id LIMIT @limit OFFSET @offset`)
       .all(params) as { id: string; data: string; updated_at: string }[];
     const items = rows.map((r) => {
-      const d = JSON.parse(r.data);
+      const d = this.resolveCurrentNames('news', JSON.parse(r.data));
       return {
         id: r.id,
         title: d.title || '',
@@ -486,6 +529,60 @@ export class NewsroomDatabase {
       };
     });
     return { total, items };
+  }
+
+  private async readSnapshot<T>(read: (session: AsyncReadSession) => Promise<T>): Promise<T> {
+    const reader = this.readPool;
+    const generation = this.generation;
+    if (!reader) throw new Error('مجمع قراءة البيانات غير متاح');
+    const result = await reader.read(read);
+    if (this.readPool !== reader || this.generation !== generation) throw new Error('تغيرت قاعدة البيانات أثناء القراءة؛ أعد تحميل النتائج');
+    return result;
+  }
+
+  async searchNewsArchiveAsync(beforeIso: string, query: string, limit: number, offset: number, filters: NewsArchiveFilters = {}) {
+    if (!this.readPool) return this.searchNewsArchive(beforeIso, query, limit, offset, filters);
+    return this.readSnapshot(async session => {
+    const q = query.trim();
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const textFilter = q
+      ? `AND (json_extract(data, '$.title') LIKE @like ESCAPE '\\' OR json_extract(data, '$.summary') LIKE @like ESCAPE '\\' OR json_extract(data, '$.content') LIKE @like ESCAPE '\\')`
+      : '';
+    const where = `${ARCHIVE_FILTER} AND updated_at < @before ${textFilter} ${archiveScopeSql(filters)}`;
+    const params = { before: beforeIso, like, limit, offset, ...filters, ...archiveScopeParameters(filters) };
+    const total = (await session.all<{ n: number }>(`SELECT COUNT(*) AS n FROM entities AS e INDEXED BY idx_news_archive_updated WHERE ${where}`, params))[0].n;
+    const rows = await session.all<{ id: string; data: string; updated_at: string }>(`SELECT id, data, updated_at FROM entities AS e INDEXED BY idx_news_archive_updated WHERE ${where} ORDER BY updated_at DESC, id LIMIT @limit OFFSET @offset`, params);
+    const items = rows.map((r) => {
+      const d = this.resolveCurrentNames('news', JSON.parse(r.data));
+      return {
+        id: r.id,
+        title: d.title || '',
+        summary: d.summary || '',
+        status: d.status,
+        categoryName: d.categoryName || '',
+        authorName: d.authorName || '',
+        publishDate: d.publishDate || null,
+        updatedAt: r.updated_at,
+      };
+    });
+    return { total, items };
+    });
+  }
+
+
+  async rankNewsArchiveAsync(before: string, query: string, match: string, limit: number, offset: number, filters: NewsArchiveFilters = {}) {
+    if (!this.readPool) return this.rankNewsArchive(before, query, match, limit, offset, filters);
+    return this.readSnapshot(session => rankPostgresArchiveAsync(session, query, archiveScopeSql(filters), { before, ...filters, ...archiveScopeParameters(filters) }, limit, offset));
+  }
+
+  async archiveVocabularyAsync(before: string): Promise<Vocabulary> {
+    if (!this.readPool) return this.archiveVocabulary(before);
+    return this.readSnapshot(async session => {
+      const rows = await session.all<{ words: string }>(`SELECT json_array(json_extract(data, '$.title'), json_extract(data, '$.summary'), json_extract(data, '$.keywords')) AS words
+        FROM entities INDEXED BY idx_news_archive_updated WHERE ${ARCHIVE_FILTER} AND updated_at < ?`, before);
+      const words = rows.flatMap(({ words }) => (JSON.parse(words) as (string | string[] | null)[]).flat().filter((word): word is string => typeof word === 'string'));
+      return buildVocabulary(words);
+    });
   }
 
   rankNewsArchive(before: string, query: string, match: string, limit: number, offset: number, filters: NewsArchiveFilters = {}) {
@@ -610,22 +707,31 @@ export class NewsroomDatabase {
       .all(sinceRev, limit + 1) as RawEntityRow[];
     const truncated = raws.length > limit;
     return {
-      rows: raws.slice(0, limit).filter((r) => isCollectionName(r.collection)).map(toEntityRow),
+      rows: raws.slice(0, limit).filter((r) => isCollectionName(r.collection)).map(this.decodeEntityRow),
       truncated,
     };
   }
 
   /** Live rows of one collection written after `sinceRev` (oldest first). */
+  changedCollectionsSince(revision: number): CollectionName[] {
+    return (this.db.prepare('SELECT DISTINCT collection FROM entities WHERE rev > ? ORDER BY collection').all(revision) as { collection: string }[])
+      .map(row => row.collection).filter(isCollectionName);
+  }
+
   collectionChangesSince(collection: CollectionName, sinceRev: number, limit: number): { rev: number; row: EntityRow }[] {
     return (
       this.db
         .prepare('SELECT * FROM entities WHERE collection = ? AND rev > ? AND deleted = 0 ORDER BY rev ASC LIMIT ?')
         .all(collection, sinceRev, limit) as RawEntityRow[]
-    ).map((raw) => ({ rev: raw.rev, row: toEntityRow(raw) }));
+    ).map((raw) => ({ rev: raw.rev, row: this.decodeEntityRow(raw) }));
   }
 
   /** Insert or replace a row, bumping its version. Caller handles concurrency checks. */
   writeRow(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
+    this.referenceRows.delete(collection);
+    if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
+      data = canonicalTaskPayload(data as Partial<EditorialTask>);
+    }
     if (this.db instanceof PostgresDatabase && collection === 'news') {
       return this.transaction(() => this.writeEntity(collection, id, data, position, userId));
     }
@@ -674,12 +780,12 @@ export class NewsroomDatabase {
   ): string[] {
     const condition = {
       updated: 'updated_at < ?',
-      trashed: "json_extract(data, '$.deletedAt') IS NOT NULL AND json_extract(data, '$.deletedAt') < ?",
+      trashed: "deleted_at IS NOT NULL AND deleted_at < ?",
       readNotification: "json_extract(data, '$.isRead') = 1 AND updated_at < ?",
       expiredLock: "json_extract(data, '$.expiresAt') < ?",
     }[rule];
     const boundedTrash = rule === 'trashed' && trashActiveSince !== undefined;
-    const eligible = boundedTrash ? "AND json_extract(data, '$.deletedAt') >= ?" : '';
+    const eligible = boundedTrash ? "AND deleted_at >= ?" : '';
     const preserveBookedStationResources = collection === 'resources' && rule === 'trashed'
       ? `AND (COALESCE(json_extract(entities.data, '$.stationId'), '') = '' OR NOT EXISTS (
           SELECT 1 FROM entities AS booking
@@ -742,7 +848,7 @@ export class NewsroomDatabase {
     }
     const rows = this.db.prepare(`SELECT * FROM entities WHERE collection = ? AND deleted = 0
       AND json_extract(data, '$.ownerId') = ? ORDER BY position, id`).all(collection, ownerId) as RawEntityRow[];
-    return rows.map(toEntityRow);
+    return rows.map(this.decodeEntityRow);
   }
 
   duePersonalTaskReminders(now: string, limit = 100): EntityRow[] {
@@ -757,7 +863,7 @@ export class NewsroomDatabase {
             AND json_extract(owner.data, '$.deletedAt') IS NULL
         )
       ORDER BY json_extract(data, '$.reminderAt'), id LIMIT ?`).all(now, limit) as RawEntityRow[];
-    return rows.map(toEntityRow);
+    return rows.map(this.decodeEntityRow);
   }
 
   replaceWorkReminders(collection: WorkReminderCollection, entityId: string, jobs: WorkReminder[]) {
@@ -797,31 +903,33 @@ export class NewsroomDatabase {
 
   assignedWorkIds(userId: string): string[] {
     if (this.db instanceof PostgresDatabase) {
-      const { rows } = this.db.query(`SELECT collection || ':' || id AS key FROM entities AS item WHERE deleted = 0 AND (
-        (collection = 'tasks' AND NULLIF(item.data::jsonb ->> 'deletedAt', '') IS NULL
-          AND COALESCE(NULLIF(item.data::jsonb ->> 'assigneeId', ''), item.data::jsonb ->> 'assignedToId') = $1)
-        OR (collection = 'productionCards' AND (item.data::jsonb ->> 'ownerId' = $1 OR EXISTS (
+      const { rows } = this.db.query(`SELECT collection || ':' || id AS key FROM entities AS item
+        WHERE deleted = 0 AND collection = 'tasks' AND NULLIF(item.data::jsonb ->> 'deletedAt', '') IS NULL
+          AND item.data::jsonb ->> 'assigneeId' = $1
+        UNION ALL
+        SELECT collection || ':' || id AS key FROM entities AS item
+        WHERE deleted = 0 AND collection = 'productionCards' AND (item.data::jsonb ->> 'ownerId' = $1 OR EXISTS (
           SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(item.data::jsonb -> 'steps') = 'array'
             THEN item.data::jsonb -> 'steps' ELSE '[]'::jsonb END) AS step
           WHERE step.value ->> 'assigneeId' = $1 AND COALESCE(step.value ->> 'status', '') <> 'SKIPPED'
-        )))
-      ) ORDER BY key`, [userId]);
+        )) ORDER BY key`, [userId]);
       return rows.map(row => String(row.key));
     }
     const rows = this.db.prepare(`SELECT collection || ':' || id AS key FROM entities AS item
-      WHERE deleted = 0 AND (
-        (collection = 'tasks' AND NULLIF(json_extract(data, '$.deletedAt'), '') IS NULL
-          AND COALESCE(NULLIF(json_extract(data, '$.assigneeId'), ''), json_extract(data, '$.assignedToId')) = @user)
-        OR (collection = 'productionCards' AND (json_extract(data, '$.ownerId') = @user OR EXISTS (
+      WHERE deleted = 0 AND collection = 'tasks' AND NULLIF(json_extract(data, '$.deletedAt'), '') IS NULL
+          AND json_extract(data, '$.assigneeId') = @user
+        UNION ALL
+        SELECT collection || ':' || id AS key FROM entities AS item
+        WHERE deleted = 0 AND collection = 'productionCards' AND (json_extract(data, '$.ownerId') = @user OR EXISTS (
           SELECT 1 FROM json_each(item.data, '$.steps') AS step WHERE step.type = 'object'
             AND json_extract(item.data, step.fullkey || '.assigneeId') = @user
             AND COALESCE(json_extract(item.data, step.fullkey || '.status'), '') <> 'SKIPPED'
-        )))
-      ) ORDER BY key`).all({ user: userId }) as { key: string }[];
+        )) ORDER BY key`).all({ user: userId }) as { key: string }[];
     return rows.map(({ key }) => key);
   }
 
   deleteRow(collection: CollectionName, id: string, userId: string | null): EntityRow | null {
+    this.referenceRows.delete(collection);
     if (this.db instanceof PostgresDatabase && collection === 'news') {
       return this.transaction(() => this.tombstoneEntity(collection, id, userId));
     }
@@ -859,6 +967,7 @@ export class NewsroomDatabase {
   }
 
   deleteCollections(collections: CollectionName[]) {
+    this.referenceRows.clear();
     const stmt = this.db.prepare('DELETE FROM entities WHERE collection = ?');
     this.transaction(() => {
       collections.forEach((c) => stmt.run(c));
@@ -1147,6 +1256,9 @@ export class NewsroomDatabase {
    * are copied: a file left behind by an abandoned form is never sent anywhere.
    */
   dueCopies(target: UploadCopyRow['target'], limit: number, nowIso = new Date().toISOString()): UploadCopyRow[] {
+    const messageReference = this.engine === 'postgresql'
+      ? "e.data @> jsonb_build_object('attachments', jsonb_build_array(jsonb_build_object('id', c.upload_id)))"
+      : "EXISTS (SELECT 1 FROM json_each(e.data, '$.attachments') AS attachment WHERE CASE WHEN attachment.type = 'object' THEN json_extract(attachment.value, '$.id') END = c.upload_id)";
     return (
       this.db
         .prepare(
@@ -1154,7 +1266,7 @@ export class NewsroomDatabase {
            WHERE c.target = ? AND c.state = 'PENDING' AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= ?)
              AND (
                EXISTS (SELECT 1 FROM entities e WHERE e.collection = 'media' AND e.deleted = 0 AND json_extract(e.data, '$.deletedAt') IS NULL AND instr(e.data, '/api/v1/media/files/' || c.upload_id) > 0)
-               OR EXISTS (SELECT 1 FROM entities e WHERE e.collection = 'messages' AND e.deleted = 0 AND instr(e.data, '"id":"' || c.upload_id || '"') > 0)
+               OR EXISTS (SELECT 1 FROM entities e WHERE e.collection = 'messages' AND e.deleted = 0 AND ${messageReference})
              )
            ORDER BY c.updated_at ASC LIMIT ?`
         )
@@ -1287,8 +1399,10 @@ export class NewsroomDatabase {
   /** Messages that carry an uploaded file (to decide who may download it). */
   messagesWithUpload(uploadId: string): any[] {
     const rows = this.db
-      .prepare(`SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 AND instr(data, ?) > 0 LIMIT 20`)
-      .all(`"id":"${uploadId}"`) as { data: string }[];
+      .prepare(this.engine === 'postgresql'
+        ? `SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 AND data @> jsonb_build_object('attachments', jsonb_build_array(jsonb_build_object('id', CAST(? AS TEXT)))) LIMIT 20`
+        : `SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 AND EXISTS (SELECT 1 FROM json_each(data, '$.attachments') AS attachment WHERE CASE WHEN attachment.type = 'object' THEN json_extract(attachment.value, '$.id') END = ?) LIMIT 20`)
+      .all(uploadId) as { data: string }[];
     return rows.map((r) => JSON.parse(r.data)).filter((m) => (m.attachments || []).some((a: any) => a.id === uploadId));
   }
 
@@ -1307,6 +1421,9 @@ export class NewsroomDatabase {
   /** Uploads older than `olderThanMs` that no live media record or message points to. */
   findOrphanUploads(olderThanMs: number): UploadRecord[] {
     const cutoff = new Date(Date.now() - olderThanMs).toISOString();
+    const messageReference = this.engine === 'postgresql'
+      ? "e.data @> jsonb_build_object('attachments', jsonb_build_array(jsonb_build_object('id', u.id)))"
+      : "EXISTS (SELECT 1 FROM json_each(e.data, '$.attachments') AS attachment WHERE CASE WHEN attachment.type = 'object' THEN json_extract(attachment.value, '$.id') END = u.id)";
     const rows = this.db
       .prepare(
         `SELECT u.id FROM uploads u
@@ -1317,7 +1434,7 @@ export class NewsroomDatabase {
            )
            AND NOT EXISTS (
              SELECT 1 FROM entities e
-             WHERE e.collection = 'messages' AND e.deleted = 0 AND instr(e.data, '"id":"' || u.id || '"') > 0
+             WHERE e.collection = 'messages' AND e.deleted = 0 AND ${messageReference}
            )`
       )
       .all(cutoff) as { id: string }[];

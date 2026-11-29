@@ -1,3 +1,4 @@
+import { taskAssigneeId } from '../shared/assignedWork';
 import type { EditorialTask, TaskStatus, User } from '../types';
 import { messageEntryPath, splitMessageFocus } from '../shared/chat';
 import { isTaskClosed, normalizeTaskStatus, taskOverdueMs, taskWorkflowOptions, type TaskWorkflowRules } from '../shared/taskWorkflow';
@@ -83,7 +84,7 @@ export function taskPeriodMatcher(period: TaskPeriod, now: number, timezone?: st
 
 /** Is the task assigned to this colleague (either spelling of the assignee field)? */
 export function isMyTask(task: Pick<EditorialTask, 'assigneeId' | 'assignedToId'>, userId: string): boolean {
-  return (task.assigneeId || task.assignedToId) === userId;
+  return (taskAssigneeId(task)) === userId;
 }
 
 export { canOpenWorkTarget } from './workTargetAccess';
@@ -260,7 +261,7 @@ export function buildAssigneeLoadMap(
     if (task.deletedAt) continue;
     const status = normalizeTaskStatus(task.status);
     if (isTaskClosed(status)) continue;
-    const uid = task.assigneeId || task.assignedToId;
+    const uid = taskAssigneeId(task);
     if (!uid) continue;
     seen.add(uid);
     openTasksByUser.set(uid, (openTasksByUser.get(uid) || 0) + 1);

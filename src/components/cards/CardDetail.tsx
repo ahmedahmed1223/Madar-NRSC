@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ExternalLink, FileText, Gavel, LayoutTemplate, Link2, Lock, Paperclip, Pencil, Play, Send, Sparkles, Undo2, UserPlus, Users, X } from 'lucide-react';
+import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
+import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
+import { apiFetch } from '../../services/http';
+import type { TaskDeliverable } from '../../shared/workContext';
 import { apiService } from '../../services/api';
 import { RELATED_ENTITY_LABELS } from '../../services/taskBoard';
 import { canOpenWorkTarget, cardTargetPath } from '../../services/workTargetAccess';
@@ -96,6 +100,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const [linkUrl, setLinkUrl] = useState('');
   const [mediaQuery, setMediaQuery] = useState('');
   const [mediaPick, setMediaPick] = useState('');
+  const [uploadingDeliverable, setUploadingDeliverable] = useState(false);
 
   useEffect(() => {
     setPanel(null);
@@ -121,6 +126,21 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const worksOnCard = card.steps.some((s) => s.assigneeId === actor.id);
   const canEditScript = open && (actor.canManage || (actor.canWork && (worksOnCard || isOwner)));
   const canEditMaterial = canEditScript;
+  const uploadVoiceNote = async (file: File) => {
+    if (!canEditMaterial || uploadingDeliverable) throw new Error('رفع الملف غير متاح الآن');
+    setUploadingDeliverable(true);
+    try {
+      const response = await apiFetch<{ deliverable: TaskDeliverable }>('/api/v1/work/upload', { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+      apiService.updateCard(card.id, current => {
+        if ((current.deliverables || []).length >= 20) throw new Error('الحد الأقصى 20 مرفق تسليم');
+        return { ...current, deliverables: [...(current.deliverables || []), response.deliverable] };
+      });
+      if (!await confirmSaved('productionCards', card.id, 'أُرفقت الملاحظة الصوتية')) throw new Error('لم يؤكد الخادم إرفاق التسجيل');
+    } catch (error) {
+      setMessage({ ok: false, text: error instanceof Error ? error.message : 'تعذر إرفاق التسجيل' });
+      throw error;
+    } finally { setUploadingDeliverable(false); }
+  };
   const canReassign = open && (actor.canManage || (isOwner && actor.canWork));
   const canDecide = actor.canManage || isOwner;
   const governs = canGovernCard(card, actor, stations);
@@ -765,7 +785,16 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
 
         <section className="space-y-2" aria-labelledby="card-material">
           <h2 id="card-material" className="font-bold text-slate-800 text-sm">المواد والروابط</h2>
-          {attached.length === 0 && !(card.links || []).length && <p className="text-slate-500">لا مواد مرفقة بعد.{canEditMaterial ? ' أرفق ملفاً من المكتبة أو أضف رابطاً للقطات والمقابلات.' : ''}</p>}
+          {canEditMaterial && <ExternalLinkPanel key={`drop-${card.id}`} kind="work" targetCollection="productionCards" targetId={card.id} />}
+          {(card.deliverables || []).length > 0 && <ul className="space-y-2" aria-label="ملفات تسليم التكليف">
+            {(card.deliverables || []).map(file => <li key={file.id} className="space-y-2 rounded-lg border border-slate-200 p-3">
+              <a className="min-h-11 inline-flex items-center gap-2 font-bold text-blue-700" href={file.url} target="_blank" rel="noopener noreferrer"><Paperclip className="h-4 w-4" />{file.name}</a>
+              {file.mimeType?.startsWith('audio/') && <audio controls preload="none" src={file.url} aria-label={file.name} className="max-w-full" />}
+              {canEditMaterial && <button type="button" className="min-h-11 px-3 text-rose-700" onClick={() => act(() => apiService.updateCard(card.id, current => ({ ...current, deliverables: (current.deliverables || []).filter(item => item.id !== file.id) })), 'أُزيل المرفق')}>إزالة المرفق</button>}
+            </li>)}
+          </ul>}
+          {canEditMaterial && <VoiceNoteRecorder key={`voice-${card.id}`} disabled={uploadingDeliverable || (card.deliverables || []).length >= 20} onRecorded={uploadVoiceNote} />}
+          {attached.length === 0 && !(card.links || []).length && !(card.deliverables || []).length && <p className="text-slate-500">لا مواد مرفقة بعد.{canEditMaterial ? ' أرفق ملفاً من المكتبة أو أضف رابطاً للقطات والمقابلات.' : ''}</p>}
           {attached.length > 0 && (
             <ul className="space-y-1.5">
               {attached.map(({ id, item }) => (

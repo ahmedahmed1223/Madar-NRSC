@@ -34,7 +34,7 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
   const current = apiService.getSettings().taskWorkflow;
   const dirty = Object.keys(draft).length > 0;
 
-  const toggle = (key: keyof TaskWorkflowRules, checked: boolean) => {
+  const toggle = (key: (typeof RULES)[number]["key"], checked: boolean) => {
     setDraft(previous => {
       const next = { ...previous };
       if (checked === (current?.[key] === true)) delete next[key];
@@ -92,6 +92,14 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
             </div>
           ))}
         </fieldset>
+        <label className="block space-y-1 text-sm font-semibold text-slate-800">
+          <span>تصعيد تأخر المهمة العاجلة بعد (دقائق)</span>
+          <input type="number" min={0} max={43200} step={1}
+            value={draft.escalationMinutes ?? current?.escalationMinutes ?? 0}
+            onChange={event => { setDraft(previous => ({ ...previous, escalationMinutes: Number(event.target.value) })); setError(''); setMessage(''); }}
+            className="block min-h-11 w-full max-w-xs rounded-lg border border-slate-300 px-3" />
+          <span className="block text-xs font-normal text-slate-600">صفر يوقف التصعيد. يصل التنبيه لرئيس القسم ومدير المحطة ضمن نطاق صلاحياتهما.</span>
+        </label>
         <p className="text-xs text-slate-600">يتوقف احتساب وقت التنفيذ أثناء المراجعة وعند التعطل.</p>
         <div className="flex flex-wrap items-center gap-3">
           <button type="submit" disabled={saving || !dirty} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-xs font-bold text-white disabled:opacity-50">

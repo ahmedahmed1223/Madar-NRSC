@@ -28,6 +28,7 @@ export const isVideoReady = (s?: string) => s === 'READY' || s === 'APPROVED';
 // ---------------------------------------------------------------------------
 
 export const REQUEST_TYPES = [
+  { id: 'GENERAL', name: 'طلب عام', departmentId: 'production' },
   { id: 'MONTAGE', name: 'مونتاج', departmentId: 'montage' },
   { id: 'GRAPHICS', name: 'جرافيك وشارات', departmentId: 'graphics' },
   { id: 'STUDIO', name: 'تجهيز الاستديو', departmentId: 'studio' },
@@ -77,6 +78,12 @@ export interface DeptRequest {
   id: string;
   type: RequestType;
   departmentId: DepartmentId;
+  /** Receiving station; omitted on legacy requests. */
+  stationId?: string;
+  reviewAccepted?: boolean;
+  reviewedAt?: string;
+  reviewedById?: string;
+  reviewNote?: string;
   title: string;
   details?: string;
   priority: 'NORMAL' | 'URGENT';
@@ -112,6 +119,7 @@ interface Actor {
   /** Holds requests.manage (desk chiefs and management). */
   canManage: boolean;
   handlesSupport?: boolean;
+  handlesRequest?: boolean;
   routesSupport?: boolean;
 }
 
@@ -128,17 +136,25 @@ export function requestChangeError(before: DeptRequest | null, after: DeptReques
   const track = supportTrack(after.type);
   if (track && (!after.supportCardId || !after.addressedToId)) return 'اختر التكليف الأصلي ومدير إعداد المسار المطلوب';
   if (!track && after.supportCardId) return 'ربط التكليف مخصص لطلب مساندة المسار';
-  if (after.departmentId !== type.departmentId) return 'القسم لا يطابق نوع الطلب';
-  if (typeof after.title !== 'string' || !after.title.trim()) return 'عنوان الطلب مطلوب';
+  if (after.type !== 'GENERAL' && after.departmentId !== type.departmentId) return 'القسم لا يطابق نوع الطلب';
+  if (typeof after.title !== 'string' || !after.title.trim() || after.title.trim().length > 200) return 'عنوان الطلب مطلوب';
   if (!REQUEST_STATUSES.some((s) => s.id === after.status)) return 'حالة الطلب غير معروفة';
   if (after.sourceMediaIds !== undefined && ((!track && after.type !== 'MONTAGE') || !Array.isArray(after.sourceMediaIds) ||
       after.sourceMediaIds.length > 25 || new Set(after.sourceMediaIds).size !== after.sourceMediaIds.length ||
       after.sourceMediaIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(id)))) return 'ملفات المصدر للطلب غير صالحة';
 
+  if (after.details != null && (typeof after.details !== 'string' || after.details.length > 8000)) return 'تفاصيل الطلب بحد أقصى 8000 حرف';
+  if (after.dueAt && (typeof after.dueAt !== 'string' || !Number.isFinite(Date.parse(after.dueAt)))) return 'موعد التسليم غير صالح';
   if (!before) return after.status === 'OPEN' && !after.proposedDueAt ? null : 'الطلب الجديد يبدأ بحالة «جديد» ويمكن اقتراح موعد بديل بعد إرساله';
 
   const isRequester = before.requesterId === actor.id;
-  const isHandler = track ? actor.handlesSupport === true : actor.departmentId === before.departmentId || actor.canManage;
+  if ((after.reviewAccepted || false) !== (before.reviewAccepted || false) && !(['DONE', 'ACCEPTED'].includes(after.status) && (isRequester || actor.canManage))) return 'قبول التسليم لصاحب الطلب أو مسؤول القسم بعد الإنجاز';
+  if (after.reviewNote !== before.reviewNote && (!(isRequester || actor.canManage) || !['DONE', 'ACCEPTED'].includes(after.status))) return 'ملاحظة المراجعة لصاحب الطلب أو مسؤول القسم';
+  if (after.reviewNote != null && (typeof after.reviewNote !== 'string' || after.reviewNote.length > 1000)) return 'ملاحظة المراجعة بحد أقصى 1000 حرف';
+  const isHandler = track ? actor.handlesSupport === true : actor.handlesRequest ?? (actor.departmentId === before.departmentId || actor.canManage);
+  if (!track && !same(after.addressedToId, before.addressedToId) && !(actor.canManage || (isRequester && before.status === 'OPEN' && after.status === 'OPEN'))) return 'إعادة إسناد الطلب لمسؤول القسم أو لصاحبه قبل الاستلام';
+  if (!track && !same(after.stationId, before.stationId)) return 'لا يمكن تغيير محطة الطلب بعد إرساله';
+  if (!track && after.departmentId !== before.departmentId) return 'لا يمكن تغيير القسم بعد إرسال الطلب';
   if (track) {
     if (!isHandler && !isRequester) return 'إدارة طلب المساندة لطالبه أو للمستلم المخوّل';
     if (after.supportCardId !== before.supportCardId) return 'لا يمكن تغيير التكليف الأصلي';
@@ -177,7 +193,7 @@ export function requestChangeError(before: DeptRequest | null, after: DeptReques
   if (contentChanged && !(isRequester || actor.canManage)) return 'تعديل تفاصيل الطلب لصاحبه فقط';
   if (contentChanged && isRequestClosed(before.status)) return 'لا يمكن تعديل طلب مغلق';
   const resultChanged = !same(before.resultMediaId, after.resultMediaId) || !same(before.resolution, after.resolution);
-  if (resultChanged && !isHandler && !isRequester) return 'نتيجة الطلب يسجلها القسم المنفذ';
+  if (resultChanged && !isHandler) return 'نتيجة الطلب يسجلها القسم المنفذ';
   return null;
 }
 

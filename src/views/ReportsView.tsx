@@ -1,3 +1,4 @@
+import { OperationalReports } from '../components/reports/OperationalReports';
 import { countLabel } from '../shared/labels';
 import { AR, countLabel as countOf } from '../shared/arabicPlural';
 import { downloadCsv } from '../services/csvExport';
@@ -14,6 +15,7 @@ import { when } from '../components/cards/cardUi';
 import React, { useEffect, useState, useMemo } from 'react';
 import { apiFetch } from '../services/http';
 import { useLiveData } from '../hooks/useLiveData';
+import { useCompleteCollections, CollectionCompletenessNotice } from '../hooks/useCompleteCollections';
 import type { NewsReport } from '../shared/newsReport';
 import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download } from 'lucide-react';
 import { Episode, Guest, Category } from '../types';
@@ -64,6 +66,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   onOpenNews,
 }) => {
   const [selectedPeriod, setSelectedPeriod] = useState<'today' | 'week' | 'month' | 'all'>('all');
+  const completeness = useCompleteCollections(["productionCards", "episodes", "guests"]);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedStation, setSelectedStation] = useState<string>('ALL');
 
@@ -118,7 +121,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return () => controller.abort();
   }, [recordsUrl]);
   const sourcePage = recordsResult?.url === recordsUrl ? recordsResult : undefined;
-  const reportRevision = useLiveData(['news', 'users', 'settings'], 60_000);
+  const reportRevision = useLiveData(['news', 'users', 'settings', 'episodes', 'guests', 'productionCards'], 60_000);
   const [attempt, setAttempt] = useState(0);
   const [reportState, setReportState] = useState<{ url: string; data?: NewsReport; updatedAt?: string; error?: string }>();
   useEffect(() => {
@@ -142,7 +145,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   // Per station: the stories its writers worked on in the period, and the production cards it finished.
   const periodRange = useMemo(() => ({ from: periodStart ? periodStart.getTime() : 0, to: Date.now() + 1 }), [periodStart]);
-  const production = useMemo(() => productionSummary(apiService.getCards(), stepTypesOf(settings), periodRange), [periodRange, settings]);
+  const production = useMemo(() => productionSummary(apiService.getCards(), stepTypesOf(settings), periodRange), [periodRange, settings, reportRevision]);
   const stationBreakdown = stations
     .filter((st) => inStation(st.id))
     .map((st) => {
@@ -221,6 +224,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      <CollectionCompletenessNotice state={completeness} label="الحلقات والضيوف والتكليفات" />
       {/* Header with Actions (on paper the sheet heading below replaces it) */}
       <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -237,7 +241,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={!report}
+            disabled={!report || completeness.status !== 'ready'}
             className="flex items-center gap-2 min-h-11 px-4 py-2 disabled:opacity-50 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold"
           >
             <Download className="w-4 h-4" />
@@ -246,7 +250,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <button
             type="button"
             onClick={handlePrint}
-            disabled={!report}
+            disabled={!report || completeness.status !== 'ready'}
             className="flex items-center gap-2 min-h-11 px-4 py-2 disabled:opacity-50 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
           >
             <Printer className="w-4 h-4" />
@@ -372,6 +376,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         />
         <Metric label="الضيوف في الدليل" scope="العدد الكلي" icon={Users} value={guests.length} note="لا يتأثر بالفترة ولا بالمحطة." />
       </div>
+      <div className="min-w-0 max-w-full [&_select]:min-w-0 [&_select]:max-w-full [&_input]:min-w-0 [&_input]:max-w-full">
+        <OperationalReports key={currentUser.id} />
+      </div>
+
       <AiringOutcomes accepts={(session, item) => inPeriod(session.startedAt) &&
         (seesAll || !!item.stationId && scope.has(item.stationId)) && inStation(item.stationId) &&
         (selectedCategory === 'ALL' || item.categoryId === selectedCategory)} />

@@ -210,6 +210,9 @@ describe('storage helpers', () => {
     expect(storageOf(undefined)).toMatchObject({ primaryMedia: 'local', primaryBackups: 'local' });
     expect(validateStorage({ primaryMedia: 'nas', primaryBackups: 'dropbox' })).toBeNull();
     expect(validateStorage({ primaryBackups: 'unsupported' })).toMatch(/وجهة التخزين/);
+    expect(storageOf({ storage: { primaryBackups: 'none', scheduledBackups: true } })).toMatchObject({ primaryMedia: 'local', primaryBackups: 'none', scheduledBackups: false });
+    expect(validateStorage({ primaryBackups: 'none', scheduledBackups: true })).toBeNull();
+    expect(validateStorage({ primaryMedia: 'none' })).toMatch(/وجهة التخزين/);
     expect(validateStorage({ share: { enabled: true, displayPath: '\\\\srv\\news', localNetworks: ['nope'], copyByDefault: true } })).toMatch(/نطاق/);
     expect(validateStorage({ dropbox: { enabled: true, rootPath: '/a/../b' } })).toMatch(/Dropbox/);
     expect(validateStorage({ keepLocalCopy: false, gdrive: { enabled: true, rootName: 'مدار', rootFolderId: '' } })).toBeNull();

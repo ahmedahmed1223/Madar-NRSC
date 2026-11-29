@@ -105,7 +105,10 @@ it('schedules from the last complete delivery instead of resetting the interval 
 
 it('records a real snapshot write failure without exposing its raw error', async () => {
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const write = vi.spyOn((server.db as any).db, 'backup').mockRejectedValueOnce(new Error('password=do-not-export'));
+  const failure = new Error('password=do-not-export');
+  const write = server.db.engine === 'postgresql'
+    ? vi.spyOn(fs.promises, 'writeFile').mockRejectedValueOnce(failure)
+    : vi.spyOn((server.db as any).db, 'backup').mockRejectedValueOnce(failure);
   try {
     const response = await admin.post('/api/v1/db/backups').set('X-NRCS-Client', 'web');
     expect(response.status).toBe(500);

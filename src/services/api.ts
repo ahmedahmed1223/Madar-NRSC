@@ -1,13 +1,13 @@
+import { databaseApi } from './domains/databaseApi';
+import { createChatApi } from './domains/chatApi';
+import { createTasksApi } from './domains/tasksApi';
 import type { NewsArchiveFilters } from '../shared/newsArchive';
 import type { PersonalNote } from '../shared/personalWorkspace';
 import type { PersonalTask, PersonalTaskInput } from '../shared/personalTasks';
-import { assignmentScope } from '../shared/assignmentScope';
-import { departmentsOf, departmentWorkScope } from '../shared/departments';
 import type { WorkSectionPreferences } from '../shared/workContext';
 import { handoverRequest } from './handoverTransport';
 import type { HandoverDraftInput, HandoverRow } from '../shared/shiftHandovers';
 import type { EntityRow, SyncOpResult } from '../shared/collections';
-import type { BackupStatus, BackupVerification, BackupRehearsal, DatabaseDiagnosticReport, RecentServerErrors } from '../shared/databaseDiagnostics';
 import { reviewThreadError, type ReviewThread } from '../shared/reviewThreads';
 import { createSearchIndex, matchesSearch, parseQuery, prepareText, scorePrepared, type SearchIndex } from '../shared/arabicSearch';
 import type { SavedNewsFilterInput, SavedNewsFilterRow } from '../shared/savedNewsFilters';
@@ -31,20 +31,17 @@ import {
   AuditLog,
   SystemSettings,
   EpisodeQuestion,
-  DbStats,
-  SqlQueryResult,
-  DbBackupFileInfo,
   WireItem,
 } from '../types';
 
 import { dataStore } from './dataStore';
 import { authClient } from './authClient';
-import { apiFetch, downloadDatabaseFile } from './http';
+import { apiFetch } from './http';
 import { newId } from '../shared/ids';
 import { addDaysIso } from '../shared/dates';
 import { RosterEntry, rosterEntryError, rosterEntryId } from '../shared/roster';
 import type { DeptRequest } from '../shared/production';
-import { chatReadsError, conversationChangeError, messageError, type ChatAttachment, type ChatReads, type ChatRef, type Conversation } from '../shared/chat';
+import { type ChatAttachment, type ChatReads, type ChatRef, type Conversation } from '../shared/chat';
 import type { CardActor, CardStep, ProductionCard } from '../shared/productionCards';
 import type { WorkflowTemplate } from '../shared/workflowTemplates';
 import { canControlOnAir, Cue, OnAirState, PRESENTER_INSTRUCTION_MS } from '../shared/onair';
@@ -55,8 +52,6 @@ import type { Booking, DiaryEntry, Resource } from '../shared/planning';
 import { COLLECTIONS, BroadcastState, ChatMessage, EditLock, isLockActive, isOwnLock, lockIdFor } from '../shared/collections';
 import { RbacService } from './rbacService';
 export { formatSecondsToTime, parseTimeToSeconds, recalculateRundown } from '../shared/rundown';
-import { taskAssigneeId } from '../shared/assignedWork';
-import { normalizeTaskStatus } from '../shared/taskWorkflow';
 import { selfHealingService } from './selfHealingService';
 
 import { ApiDomainDeps, getSnapshot, getStored, setStored, STORAGE_KEYS } from './domains/storeContext';
@@ -171,6 +166,8 @@ const domainDeps: ApiDomainDeps = {
 const referenceApi = createReferenceApi(domainDeps);
 const newsApi = createNewsApi(domainDeps);
 const productionApi = createProductionApi(domainDeps);
+const tasksApi = createTasksApi(domainDeps);
+const chatApi = createChatApi({ ...domainDeps, markNotificationsReadFor: url => ApiService.markNotificationsReadFor(url) });
 
 export class ApiService {
   static getEpisodeSummaries(signal?: AbortSignal): Promise<EpisodeSummaries> {
@@ -387,95 +384,9 @@ export class ApiService {
   }
 
   // --- TASKS ---
-  static getTasks(): EditorialTask[] {
-    return getSnapshot<EditorialTask[]>(STORAGE_KEYS.TASKS, []);
-  }
-
-  static saveTask(task: Partial<EditorialTask>, user?: User): EditorialTask {
-    const all = getStored<EditorialTask[]>(STORAGE_KEYS.TASKS, []);
-    const currentUser = user || this.getCurrentUser();
-    const existingTask = task.id ? all.find((t) => t.id === task.id) : undefined;
-    const existingAssignee = taskAssigneeId(existingTask);
-    const nextAssignee = taskAssigneeId(task) || existingAssignee || currentUser.id;
-    const users = this.getUsers();
-    const recipient = users.find(member => member.id === nextAssignee);
-    const settings = this.getSettings();
-    const team = RbacService.leadsDepartment(currentUser) && currentUser.role !== 'ADMIN' && currentUser.role !== 'SUPER_ADMIN'
-      ? departmentWorkScope(currentUser.id, departmentsOf(settings)) : null;
-    const isInTeam = (id?: string) => {
-      const member = users.find(candidate => candidate.id === id);
-      return !!member && !!team?.departmentFor(member);
-    };
-    const canAssign = team ? (!existingTask || isInTeam(existingAssignee)) && isInTeam(nextAssignee)
-      : RbacService.hasPermission(currentUser, 'tasks.create_assign');
-    if (!canAssign && !(existingAssignee === currentUser.id && nextAssignee === currentUser.id)) {
-      throw new Error('صلاحياتك لا تسمح بإنشاء المهام أو تعديلها');
-    }
-    if (nextAssignee !== existingAssignee) {
-      const error = assignmentScope(currentUser, settings).errorFor(recipient);
-      if (error) throw new Error(error);
-    }
-    const now = new Date().toISOString();
-    const { assignedToId: _legacyId, assignedToName: _legacyName, ...cleanTask } = task;
-    const nextAssigneeName = recipient?.fullName || task.assigneeName || task.assignedToName || existingTask?.assigneeName || existingTask?.assignedToName || currentUser.fullName;
-
-    if (task.id) {
-      const idx = all.findIndex((t) => t.id === task.id);
-      if (idx !== -1) {
-        const { assignedToId: _oldLegacyId, assignedToName: _oldLegacyName, ...existingClean } = all[idx];
-        all[idx] = {
-          ...existingClean,
-          ...cleanTask,
-          status: normalizeTaskStatus(cleanTask.status ?? existingClean.status),
-          assigneeId: nextAssignee,
-          assigneeName: nextAssigneeName,
-        };
-        setStored(STORAGE_KEYS.TASKS, all);
-        this.logActivity('تحديث مهمة', 'TASK', task.id, all[idx].title, `تحديث حالة المهمة إلى: ${all[idx].status}`);
-        return all[idx];
-      }
-    }
-
-    const newTask: EditorialTask = {
-      id: task.id || newId('tsk'),
-      title: task.title || 'مهمة جديدة',
-      description: task.description || '',
-      assigneeId: nextAssignee,
-      assigneeName: nextAssigneeName,
-      assigneeAvatar: task.assigneeAvatar,
-      creatorId: currentUser.id,
-      creatorName: currentUser.fullName,
-      priority: task.priority || 'MEDIUM',
-      status: normalizeTaskStatus(task.status),
-      startDate: task.startDate || now,
-      dueDate: task.dueDate || new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-      reminderOptions: task.reminderOptions,
-      relatedEntityType: task.relatedEntityType || 'GENERAL',
-      relatedEntityId: task.relatedEntityId,
-      relatedEntityTitle: task.relatedEntityTitle,
-      notes: task.notes || '',
-      createdAt: now,
-    };
-
-    all.unshift(newTask);
-    setStored(STORAGE_KEYS.TASKS, all);
-    this.logActivity('إنشاء مهمة', 'TASK', newTask.id, newTask.title, `تم إسناد مهمة جديدة إلى ${newTask.assigneeName}`);
-
-    // Assignment notifications are written by the server after accepting the task.
-
-    return newTask;
-  }
-
-  static deleteTask(taskId: string, user?: User): void {
-    const currentUser = user || this.getCurrentUser();
-    if (!RbacService.hasPermission(currentUser, 'tasks.create_assign') && !RbacService.leadsDepartment(currentUser)) {
-      throw new Error('صلاحياتك لا تسمح بحذف المهام');
-    }
-    const all = this.getTasks();
-    const filtered = all.filter((t) => t.id !== taskId);
-    setStored(STORAGE_KEYS.TASKS, filtered);
-    this.logActivity('حذف مهمة', 'TASK', taskId, 'مهمة محذوفة', `قام ${currentUser.fullName} بحذف المهمة.`);
-  }
+  static getTasks(): EditorialTask[] { return tasksApi.getTasks(); }
+  static saveTask(task: Partial<EditorialTask>, user?: User): EditorialTask { return tasksApi.saveTask(task, user); }
+  static deleteTask(taskId: string, user?: User): void { return tasksApi.deleteTask(taskId, user); }
 
   // --- MEDIA ---
   static getMedia(): MediaFile[] {
@@ -958,85 +869,15 @@ export class ApiService {
   }
 
   // --- INTERNAL CHAT ---
-  /** Messages oldest-first (the server stores newest first). */
-  static getMessages(): (ChatMessage & { isUrgent?: boolean })[] {
-    return [...getSnapshot<ChatMessage[]>(COLLECTIONS.messages.storageKey, [])].reverse();
-  }
-
-  static sendMessage(channel: ChatMessage['channel'], text: string, isUrgent = false, extra: { attachments?: ChatAttachment[]; ref?: ChatRef } = {}): string {
-    const me = this.getCurrentUser();
-    const message = { id: newId('msg'), channel, text: text.trim(), isUrgent, ...(extra.attachments?.length ? { attachments: extra.attachments } : {}), ...(extra.ref ? { ref: extra.ref } : {}) };
-    const error = messageError(message);
-    if (error) throw new Error(error);
-    const all = getStored<any[]>(COLLECTIONS.messages.storageKey, []);
-    // Shown at once; the server stamps the author, the time and who may read it.
-    all.unshift({ ...message, userId: me.id, userName: me.fullName, userAvatar: me.avatarUrl, timestamp: new Date().toISOString() });
-    // keep the local window bounded; the server keeps the full history
-    if (all.length > 3000) all.length = 3000;
-    setStored(COLLECTIONS.messages.storageKey, all);
-    return message.id;
-  }
-
-  /** Older messages of one conversation than this browser holds (oldest first). */
-  static async loadOlderMessages(channel: string, before: string): Promise<ChatMessage[]> {
-    const res = await apiFetch<{ data: ChatMessage[] }>(`/api/v1/chat/history?channel=${encodeURIComponent(channel)}&before=${encodeURIComponent(before)}`);
-    return res.data;
-  }
-
-  // --- GROUP CONVERSATIONS ---
-  static getConversations(): Conversation[] {
-    const me = this.getCurrentUser().id;
-    return getStored<Conversation[]>(COLLECTIONS.conversations.storageKey, []).filter((c) => !c.deletedAt && c.memberIds.includes(me));
-  }
-
-  /** Creates a group or changes its name and members, checked with the rules the server enforces. */
-  static saveConversation(data: Pick<Conversation, 'name' | 'memberIds'> & { id?: string }): Conversation {
-    const me = this.getCurrentUser();
-    const all = getStored<Conversation[]>(COLLECTIONS.conversations.storageKey, []);
-    const idx = data.id ? all.findIndex((c) => c.id === data.id) : -1;
-    const before = idx === -1 ? null : all[idx];
-    const after: Conversation = { ...(before || { id: newId('cnv'), ownerId: me.id, ownerName: me.fullName, createdAt: new Date().toISOString() }), name: data.name.trim(), memberIds: data.memberIds };
-    const active = new Set(this.getUsers().filter((u) => u.isActive !== false && !u.deletedAt).map((u) => u.id));
-    const error = conversationChangeError(before, after, me.id, RbacService.hasPermission(me, 'messages.groups'), active);
-    if (error) throw new Error(error);
-    if (idx === -1) setStored(COLLECTIONS.conversations.storageKey, [after, ...all]);
-    else {
-      all[idx] = after;
-      setStored(COLLECTIONS.conversations.storageKey, all);
-    }
-    return after;
-  }
-
-  static leaveConversation(id: string): void {
-    const me = this.getCurrentUser();
-    const group = this.getConversations().find((c) => c.id === id);
-    if (group) this.saveConversation({ id, name: group.name, memberIds: group.memberIds.filter((m) => m !== me.id) });
-  }
-
-  static deleteConversation(id: string): void {
-    const all = getStored<Conversation[]>(COLLECTIONS.conversations.storageKey, []);
-    const group = all.find((c) => c.id === id);
-    if (!group || group.ownerId !== this.getCurrentUser().id) throw new Error('يحذف المجموعة منشئها');
-    setStored(COLLECTIONS.conversations.storageKey, all.map((c) => (c.id === id ? { ...c, deletedAt: new Date().toISOString() } : c)));
-  }
-
-  /** Where I have read up to in each conversation (shared by my devices). */
-  static getChatReads(): ChatReads | undefined {
-    const me = this.getCurrentUser().id;
-    return getStored<ChatReads[]>(COLLECTIONS.chatReads.storageKey, []).find((r) => r.id === me);
-  }
-
-  static markChannelRead(channel: string, timestamp: string): void {
-    const me = this.getCurrentUser().id;
-    const all = getStored<ChatReads[]>(COLLECTIONS.chatReads.storageKey, []);
-    const mine = all.find((r) => r.id === me) || { id: me, userId: me, seen: {} };
-    if ((mine.seen[channel] || '') >= timestamp) return;
-    const next: ChatReads = { ...mine, seen: { ...mine.seen, [channel]: timestamp } };
-    if (chatReadsError(next, me)) return;
-    setStored(COLLECTIONS.chatReads.storageKey, [next, ...all.filter((r) => r.id !== me)]);
-    // Reading the conversation is reading its notification; the next message notifies again.
-    this.markNotificationsReadFor(`/messages/${encodeURIComponent(channel)}`);
-  }
+  static getMessages(): (ChatMessage & { isUrgent?: boolean })[] { return chatApi.getMessages(); }
+  static sendMessage(channel: ChatMessage['channel'], text: string, isUrgent = false, extra: { attachments?: ChatAttachment[]; ref?: ChatRef } = {}): string { return chatApi.sendMessage(channel, text, isUrgent, extra); }
+  static loadOlderMessages(channel: string, before: string): Promise<ChatMessage[]> { return chatApi.loadOlderMessages(channel, before); }
+  static getConversations(): Conversation[] { return chatApi.getConversations(); }
+  static saveConversation(data: Pick<Conversation, 'name' | 'memberIds'> & { id?: string; adminIds?: string[]; ownerId?: string }): Conversation { return chatApi.saveConversation(data); }
+  static leaveConversation(id: string): void { return chatApi.leaveConversation(id); }
+  static deleteConversation(id: string): void { return chatApi.deleteConversation(id); }
+  static getChatReads(): ChatReads | undefined { return chatApi.getChatReads(); }
+  static markChannelRead(channel: string, timestamp: string): void { return chatApi.markChannelRead(channel, timestamp); }
 
   // --- NOTIFICATIONS ---
   static getNotifications(): AppNotification[] {
@@ -1169,56 +1010,17 @@ export class ApiService {
 
   // --- SQLITE DATABASE OPERATIONS (server administration) ---
 
-  static async getDbStats(): Promise<DbStats & { sqlConsoleEnabled?: boolean; resetEnabled?: boolean; confirmationTotpRequired?: boolean }> {
-    const res = await apiFetch<{ data: DbStats }>('/api/v1/db/stats');
-    return res.data;
-  }
-
-  static async executeSqlQuery(query: string): Promise<SqlQueryResult> {
-    try {
-      const res = await apiFetch<{ data: SqlQueryResult }>('/api/v1/db/query', { method: 'POST', json: { query } });
-      return res.data;
-    } catch (err: any) {
-      return { columns: ['Error'], values: [[err.message]], rowCount: 0, executionTimeMs: 0, error: err.message } as SqlQueryResult;
-    }
-  }
-
-  static async resetDatabase(confirmationToken: string, localAirEnded: boolean): Promise<DbStats> {
-    const res = await apiFetch<{ data: DbStats }>('/api/v1/db/reset', { method: 'POST', json: { confirmationToken, localAirEnded }, confirmationErrors: true });
-    await dataStore.pull();
-    return res.data;
-  }
-
-  static async getBackups(): Promise<DbBackupFileInfo[]> {
-    const res = await apiFetch<{ data: DbBackupFileInfo[] }>('/api/v1/db/backups');
-    return res.data;
-  }
-  static async getBackupStatus(): Promise<BackupStatus> {
-    return (await apiFetch<{ data: BackupStatus }>('/api/v1/db/backup-status')).data;
-  }
-  static async getServerErrors(): Promise<RecentServerErrors> {
-    return (await apiFetch<{ data: RecentServerErrors }>('/api/v1/db/errors')).data;
-  }
-  static async getDatabaseDiagnostics(): Promise<DatabaseDiagnosticReport> {
-    return (await apiFetch<{ data: DatabaseDiagnosticReport }>('/api/v1/db/diagnostics')).data;
-  }
-  static async verifyBackup(fileName: string): Promise<BackupVerification> {
-    return (await apiFetch<{ data: BackupVerification }>('/api/v1/db/backups/verify', { method: 'POST', json: { fileName } })).data;
-  }
-  static async rehearseBackup(fileName: string): Promise<BackupRehearsal> {
-    return (await apiFetch<{ data: BackupRehearsal }>('/api/v1/db/backups/rehearse', { method: 'POST', json: { fileName } })).data;
-  }
-  static async confirmDatabaseOperation(input: { action: 'restore' | 'reset'; fileName?: string; password: string; totp?: string }): Promise<{ token: string; expiresAt: string }> {
-    return (await apiFetch<{ data: { token: string; expiresAt: string } }>('/api/v1/db/confirm-operation', { method: 'POST', json: input, confirmationErrors: true })).data;
-  }
-
-  /** Sends the one-time confirmation in the request body before reading the file. */
-  static async downloadConfirmedDatabase(kind: 'download' | 'export', input: { fileName?: string; password: string; totp?: string }) {
-    const { token } = (await apiFetch<{ data: { token: string } }>('/api/v1/db/confirm-operation', { method: 'POST', json: { action: kind, ...input }, confirmationErrors: true })).data;
-    return downloadDatabaseFile(kind === 'download' ? '/api/v1/db/backups/download' : '/api/v1/db/export', {
-      fileName: input.fileName, confirmationToken: token,
-    });
-  }
+  static getDbStats = databaseApi.getDbStats;
+  static executeSqlQuery = databaseApi.executeSqlQuery;
+  static resetDatabase = databaseApi.resetDatabase;
+  static getBackups = databaseApi.getBackups;
+  static getBackupStatus = databaseApi.getBackupStatus;
+  static getServerErrors = databaseApi.getServerErrors;
+  static getDatabaseDiagnostics = databaseApi.getDatabaseDiagnostics;
+  static verifyBackup = databaseApi.verifyBackup;
+  static rehearseBackup = databaseApi.rehearseBackup;
+  static confirmDatabaseOperation = databaseApi.confirmDatabaseOperation;
+  static downloadConfirmedDatabase = databaseApi.downloadConfirmedDatabase;
 
   /** Colleagues, general managers and open card steps still belonging to a station. */
   static getStationUsage(stationId: string): Promise<{ members: { id: string; fullName: string }[]; managers: { id: string; fullName: string }[]; openSteps: { cardId: string; cardTitle: string; stepId: string; assigneeName?: string }[]; openCardsOwned: number; localDepartments?: { id: string; name: string }[] }> {
@@ -1230,16 +1032,8 @@ export class ApiService {
     return referenceApi.removeStation(stationId, replacementId);
   }
 
-  static async createBackup(): Promise<DbBackupFileInfo | null> {
-    const res = await apiFetch<{ data: DbBackupFileInfo }>('/api/v1/db/backups', { method: 'POST' });
-    return res.data;
-  }
-
-  static async restoreBackup(fileName: string, confirmationToken: string, localAirEnded: boolean): Promise<DbStats> {
-    const res = await apiFetch<{ data: DbStats }>('/api/v1/db/backups/restore', { method: 'POST', json: { fileName, confirmationToken, localAirEnded }, confirmationErrors: true });
-    await dataStore.pull();
-    return res.data;
-  }
+  static createBackup = databaseApi.createBackup;
+  static restoreBackup = databaseApi.restoreBackup;
 
   static runSelfHealingDiagnostics(logActivity = true) {
     return selfHealingService.runFullDiagnosticsAndRepair(logActivity);

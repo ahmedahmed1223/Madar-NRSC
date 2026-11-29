@@ -50,11 +50,33 @@ export function searchArchive(
   const ranked = db.rankNewsArchive(beforeIso, q, archiveMatch(q), limit, offset, filters);
   const result: { total: number; items: ArchiveItem[]; suggestion?: string } = {
     total: ranked.total,
-    items: ranked.items.map(toItem),
+    items: ranked.items.map(row => toItem({ ...row, d: db.resolveCurrentNames('news', row.d) })),
   };
   if (ranked.total <= 2 && offset === 0 && !filters.station && !filters.excludedStations && !filters.from && !filters.to) {
     const fixed = didYouMean(q, db.archiveVocabulary(beforeIso));
     if (fixed && db.rankNewsArchive(beforeIso, fixed, archiveMatch(fixed), 0, 0).total > ranked.total) result.suggestion = fixed;
+  }
+  return result;
+}
+
+export async function searchArchiveAsync(
+  db: NewsroomDatabase,
+  beforeIso: string,
+  query: string,
+  limit: number,
+  offset: number,
+  filters: NewsArchiveFilters = {},
+): Promise<{ total: number; items: ArchiveItem[]; suggestion?: string }> {
+  const q = query.trim();
+  if (!q || parseQuery(q).empty) return db.searchNewsArchiveAsync(beforeIso, q, limit, offset, filters);
+  const ranked = await db.rankNewsArchiveAsync(beforeIso, q, archiveMatch(q), limit, offset, filters);
+  const result: { total: number; items: ArchiveItem[]; suggestion?: string } = {
+    total: ranked.total,
+    items: ranked.items.map(row => toItem({ ...row, d: db.resolveCurrentNames('news', row.d) })),
+  };
+  if (ranked.total <= 2 && offset === 0 && !filters.station && !filters.excludedStations && !filters.from && !filters.to) {
+    const fixed = didYouMean(q, await db.archiveVocabularyAsync(beforeIso));
+    if (fixed && (await db.rankNewsArchiveAsync(beforeIso, fixed, archiveMatch(fixed), 0, 0)).total > ranked.total) result.suggestion = fixed;
   }
   return result;
 }

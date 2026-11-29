@@ -119,7 +119,7 @@ test('operational readiness warnings remain visible despite a hidden-section pre
 
 test('department request rows open the exact request and unavailable targets fall back', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv');
-  const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'requests', op: 'upsert', id: 'daily-focus-request', d: { type: REQUEST_TYPES[0].id, title: 'Daily focused request', details: 'Prepare the material', priority: 'NORMAL' } }] } });
+  const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'requests', op: 'upsert', id: 'daily-focus-request', d: { type: REQUEST_TYPES[0].id, departmentId: REQUEST_TYPES[0].departmentId, title: 'Daily focused request', details: 'Prepare the material', priority: 'NORMAL' } }] } });
   expect((await response.json()).results[0].ok).toBe(true);
   await page.reload();
   await page.getByTestId('my-sent-requests').getByRole('button', { name: /Daily focused request/ }).click();

@@ -3,12 +3,13 @@ import { BookOpen, Search, Sparkles } from 'lucide-react';
 import type { User } from '../types';
 import { HELP_ARTICLES } from '../content/help';
 import { scoreFields } from '../shared/arabicSearch';
-import { departmentIdOf, departmentName } from '../shared/departments';
+import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
 import { toursFor } from '../components/help/TourHost';
 import { navigateTo, setupCommand, tourCommand } from '../services/uiEvents';
 import { RbacService } from '../services/rbacService';
 import { BookOpenText, PlayCircle, Settings2 } from 'lucide-react';
 import { countLabel } from '../shared/arabicPlural';
+import { apiService } from '../services/api';
 
 const STEP_FORMS = { one: 'خطوة واحدة', two: 'خطوتان', few: 'خطوات', many: 'خطوة' };
 
@@ -20,7 +21,8 @@ interface HelpViewProps {
 
 /** Task-based guides, with the ones for the user's department first. */
 export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew, onOpenShortcuts }) => {
-  const myDept = departmentIdOf(currentUser);
+  const departments = departmentsOf(apiService.getSettings());
+  const myDept = departmentIdOf(currentUser, departments);
   const [query, setQuery] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
   const [activeId, setActiveId] = useState<string>(HELP_ARTICLES[0].id);
@@ -147,7 +149,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew,
                 <h2 className="text-lg font-bold text-slate-900">{active.title}</h2>
                 <p className="text-xs text-slate-500 mt-1">{active.summary}</p>
                 {active.departments.length > 0 && (
-                  <p className="text-2xs text-slate-500 mt-1">الأقسام: {active.departments.map(departmentName).join('، ')}</p>
+                  <p className="text-2xs text-slate-500 mt-1">الأقسام: {active.departments.map((id) => departmentName(id, departments)).join('، ')}</p>
                 )}
               </header>
               {active.sections.map((s) => (

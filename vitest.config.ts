@@ -6,5 +6,7 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     testTimeout: 20000,
     pool: 'forks',
+    // Bound database fixtures and native worker processes on high-core workstations.
+    maxWorkers: 4,
   },
 });

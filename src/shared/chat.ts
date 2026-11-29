@@ -145,6 +145,8 @@ export interface Conversation {
   id: string;
   name: string;
   memberIds: string[];
+  /** Delegated managers may rename and manage ordinary members. Only the owner grants this role. */
+  adminIds?: string[];
   ownerId?: string;
   ownerName?: string;
   createdAt?: string;
@@ -218,7 +220,8 @@ export function sendError(message: any, senderId: string, ctx: ChatContext): str
 
 /**
  * Who may change a group: anyone allowed to create groups starts one (and owns it); the owner
- * renames it and adds or removes people; a member may only leave.
+ * delegates managers and transfers ownership; managers rename it and manage ordinary members.
+ * A member may only leave.
  */
 export function conversationChangeError(before: Conversation | null, after: Conversation, actorId: string, canCreate: boolean, activeUsers: Set<string>): string | null {
   if (!after || typeof after.name !== 'string' || !after.name.trim() || after.name.length > 80) return 'اسم المجموعة مطلوب وبحد أقصى 80 حرفاً';
@@ -228,18 +231,27 @@ export function conversationChangeError(before: Conversation | null, after: Conv
   const added = members.filter((id) => !before?.memberIds.includes(id));
   if (added.some((id) => !activeUsers.has(id))) return 'أحد الأعضاء غير موجود أو موقوف';
 
+  const admins = after.adminIds || [];
+  if (!Array.isArray(admins) || admins.some((id) => typeof id !== 'string' || !members.includes(id)) || new Set(admins).size !== admins.length) return 'مشرفو المجموعة يجب أن يكونوا من أعضائها';
   if (!before) {
     if (!canCreate) return 'صلاحياتك لا تسمح بإنشاء مجموعات';
     if (!members.includes(actorId)) return 'منشئ المجموعة عضو فيها';
     return members.length < 2 ? 'المجموعة تحتاج عضوين على الأقل' : null;
   }
   if (before.deletedAt) return 'المجموعة محذوفة';
-  if (before.ownerId === actorId) return members.includes(actorId) ? null : 'انقل ملكية المجموعة أو احذفها قبل مغادرتها';
+  const ownerId = after.ownerId || before.ownerId;
+  if (!members.includes(ownerId || '')) return 'انقل ملكية المجموعة أو احذفها قبل مغادرتها';
+  if (ownerId !== before.ownerId && !activeUsers.has(ownerId!)) return 'مالك المجموعة الجديد غير موجود أو موقوف';
+  if (before.ownerId === actorId) return null;
   if (!before.memberIds.includes(actorId)) return 'لست عضواً في هذه المجموعة';
-  // A member may leave, nothing else.
+  const oldAdmins = before.adminIds || [];
+  const sameAdmins = (expected: string[]) => admins.length === expected.length && expected.every(id => admins.includes(id));
+  // Leaving revokes the departing administrator as part of the same change.
   const left = before.memberIds.filter((id) => id !== actorId);
-  const onlyLeft = after.name === before.name && !after.deletedAt && members.length === left.length && left.every((id, i) => members[i] === id);
-  return onlyLeft ? null : 'تعديل المجموعة وأعضائها لمنشئها';
+  const onlyLeft = after.name === before.name && ownerId === before.ownerId && !after.deletedAt && sameAdmins(oldAdmins.filter(id => id !== actorId)) && members.length === left.length && left.every((id, i) => members[i] === id);
+  if (onlyLeft) return null;
+  if (oldAdmins.includes(actorId) && members.includes(actorId) && ownerId === before.ownerId && !after.deletedAt && sameAdmins(oldAdmins) && oldAdmins.every(id => members.includes(id))) return null;
+  return 'تعديل المجموعة وأعضائها لمنشئها أو مشرفها؛ منح الإشراف ونقل الملكية للمالك فقط';
 }
 
 export function chatReadsError(reads: any, userId: string): string | null {

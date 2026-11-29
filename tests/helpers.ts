@@ -16,7 +16,7 @@ export const DEMO_PASSWORD = 'Madar@Demo2026';
 export async function createTestServer(env: Record<string, string> = {}) {
   setLogLevel('error');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nrcs-test-'));
-  const usePostgres = process.env.TEST_DATABASE_ENGINE === 'postgresql';
+  const usePostgres = (env.DATABASE_ENGINE || process.env.TEST_DATABASE_ENGINE) === 'postgresql';
   const postgresUrl = usePostgres ? process.env.POSTGRES_TEST_URL : undefined;
   const pgSchema = `madar_test_${randomBytes(6).toString('hex')}`;
   if (usePostgres && !postgresUrl) throw new Error('POSTGRES_TEST_URL is required for PostgreSQL fixtures');

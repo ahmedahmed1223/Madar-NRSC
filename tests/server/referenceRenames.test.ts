@@ -33,7 +33,9 @@ describe('source renames', () => {
     expect(denied.body.results[0].ok).toBe(false);
     expect(row('news', 'nws-src-a').d.sourceName).toBe(source.d.name);
 
+    const originalVersion = row('news', 'nws-src-a').v;
     const res = await sync(admin, [{ c: 'sources', op: 'upsert', id: source.id, d: { ...source.d, name: 'وكالة باسم جديد' }, baseV: source.v }]);
+    expect(row('news', 'nws-src-a').v).toBe(originalVersion);
     expect(res.body.results[0].ok).toBe(true);
     expect(row('sources', source.id).d.name).toBe('وكالة باسم جديد');
     expect(row('news', 'nws-src-a').d.sourceName).toBe('وكالة باسم جديد');

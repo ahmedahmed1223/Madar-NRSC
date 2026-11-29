@@ -1,7 +1,9 @@
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
+import { CollectionPager } from '../components/common/CollectionPager';
 import { confirmDialog } from '../services/dialogs';
 import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
+import { dataStore } from '../services/dataStore';
 import { VIDEO_STATUSES, isVideoReady, videoStatusName } from '../shared/production';
 import { FormPage } from '../components/common/FormPage';
 import { RbacService } from '../services/rbacService';
@@ -124,7 +126,15 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const previewPlayer = useRef<HTMLMediaElement | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   useEffect(() => {
+    if (focusId && !focusId.startsWith('folder:')) void dataStore.loadReferences('media', [focusId]).catch(() => undefined);
+  }, [focusId]);
+  useEffect(() => {
     if (!focusId) return;
+    if (focusId.startsWith('folder:')) {
+      folders.open(focusId.slice(7));
+      setSearchQuery('');
+      return;
+    }
     const asset = mediaAssets.find((a) => a.id === focusId);
     if (asset) setPreviewAsset(asset);
     // Only when another item is asked for, not on every library change.
@@ -455,6 +465,13 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         {assetPage.visible.map((asset) => (
           <article
             key={asset.id}
+            draggable={folders.mayMove(asset)}
+            onDragStart={event => {
+              if (!folders.mayMove(asset)) { event.preventDefault(); return; }
+              const ids = folders.selected.has(asset.id) ? Array.from(folders.selected) : [asset.id];
+              event.dataTransfer.setData('application/x-madar-media-ids', JSON.stringify(ids));
+              event.dataTransfer.effectAllowed = 'move';
+            }}
             className="min-w-0 bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col hover:border-blue-300 transition-colors"
           >
             {folders.selecting && folders.mayMove(asset) && <label className="flex min-h-11 items-center gap-2 border-b border-slate-200 px-3 text-sm font-semibold"><input type="checkbox" checked={folders.selected.has(asset.id)} onChange={() => folders.toggle(asset.id)} aria-label={`تحديد ${asset.title || asset.fileName}`} />تحديد</label>}
@@ -576,6 +593,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         )}
       </div>
       <ShowMore remaining={assetPage.remaining} onMore={assetPage.showMore} onAll={assetPage.showAll} noun="مادة" />
+      <CollectionPager collection="media" query={searchQuery} noun="المواد" />
 
       <Modal isOpen={dropboxOpen} onClose={() => setDropboxOpen(false)} title="تصفّح Dropbox">
         <ExternalFilePicker sources={['dropbox']} onPicked={canUpload ? file => {

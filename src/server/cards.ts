@@ -17,7 +17,7 @@ import {
   type ProductionCard,
   type StepType,
 } from '../shared/productionCards';
-import { stationScope, type Station } from '../shared/stations';
+import { stationScope, type Station, type StationGroup } from '../shared/stations';
 import type { User } from '../types';
 
 const MAX_LOG = 500;
@@ -169,6 +169,7 @@ export interface CardPerson {
 export interface CardNoticeContext {
   people: CardPerson[];
   stations: Station[];
+  groups?: StationGroup[];
 }
 
 /** At most this many colleagues hear about a station-wide step or a blocker. */
@@ -206,7 +207,7 @@ export function cardNotices(before: ProductionCard | null, after: ProductionCard
   const followers = (step: CardStep) =>
     step.stationId && ctx
       ? people
-          .filter((p) => p.canManage && stationScope(ctx.stations, p).has(step.stationId!))
+          .filter((p) => p.canManage && stationScope(ctx.stations, p, ctx.groups || []).has(step.stationId!))
           .slice(0, MAX_FANOUT)
           .map((p) => p.id)
       : [];

@@ -24,6 +24,11 @@ type BundleFile = BackupBundleFile;
 type BackupConfig = ExternalTargets & { backupRetention: number };
 const ABANDONED_STAGING_MS = 24 * 60 * 60 * 1000;
 
+export class BackupDestinationRequired extends Error {
+  readonly code = 'BACKUP_DESTINATION_REQUIRED';
+  constructor() { super('Select a primary backup destination before creating a new backup'); this.name = 'BackupDestinationRequired'; }
+}
+
 function externalTargets({ backupDirectory, backupRemote }: ExternalTargets) {
   const directory = backupDirectory ? path.resolve(backupDirectory) : '';
   const remote = (backupRemote || '').replace(/\/+$/, '');
@@ -211,8 +216,9 @@ export async function deliverBackup(db: NewsroomDatabase, fileName: string,
  * and BACKUP_REMOTE when configured. The delivery outcome is recorded for the backup status.
  */
 export async function createFullBackup(db: NewsroomDatabase, config: BackupConfig, kind?: 'auto' | 'prerestore') {
+  const target = primaryBackupTarget(db);
+  if (target === 'none') throw new BackupDestinationRequired();
   try {
-    const target = primaryBackupTarget(db);
     if (target !== 'local') {
       const destination = (await primaryBackupCarriers(db, config))[target];
       if (!destination) throw new Error('Selected primary backup storage is unavailable');

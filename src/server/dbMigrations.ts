@@ -1,3 +1,4 @@
+import { SQLITE_PERFORMANCE_MIGRATION } from './dbPerformanceMigration';
 import { SETTLED_NEWS_STATUSES } from '../shared/collections';
 
 /** Prototype tables no longer serve as authoritative data. */
@@ -296,4 +297,46 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 14,
+    sql: `
+      -- Quiet storage normalization: do not touch entity revisions, metadata or historical versions.
+      UPDATE entities SET data = json_set(data, '$.assigneeId', json_extract(data, '$.assignedToId'))
+        WHERE collection = 'tasks' AND deleted = 0
+          AND COALESCE(json_extract(data, '$.assigneeId'), '') = ''
+          AND json_type(data, '$.assignedToId') = 'text' AND json_extract(data, '$.assignedToId') <> '';
+      UPDATE entities SET data = json_set(data, '$.assigneeName', json_extract(data, '$.assignedToName'))
+        WHERE collection = 'tasks' AND deleted = 0
+          AND COALESCE(json_extract(data, '$.assigneeName'), '') = ''
+          AND json_type(data, '$.assignedToName') = 'text' AND json_extract(data, '$.assignedToName') <> '';
+      UPDATE entities SET data = json_remove(data, '$.assignedToId', '$.assignedToName')
+        WHERE collection = 'tasks' AND deleted = 0
+          AND (json_type(data, '$.assignedToId') IS NOT NULL OR json_type(data, '$.assignedToName') IS NOT NULL);
+      UPDATE entities SET data = json_set(data, '$.status', 'COMPLETED')
+        WHERE collection = 'tasks' AND deleted = 0 AND json_extract(data, '$.status') = 'DONE';
+      CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON entities (json_extract(data, '$.assigneeId'), id)
+        WHERE collection = 'tasks' AND deleted = 0 AND NULLIF(json_extract(data, '$.deletedAt'), '') IS NULL;
+    `,
+  },
+  {
+    version: 15,
+    sql: `
+      -- Preserve the entity version/revision, timestamps, tombstones and history rows.
+      UPDATE entities
+      SET data = json_remove(json_set(data, '$.url', COALESCE(NULLIF(json_extract(data, '$.url'), ''), json_extract(data, '$.fileUrl'))), '$.fileUrl')
+      WHERE collection = 'media' AND deleted = 0 AND json_type(data, '$.fileUrl') = 'text'
+        AND json_extract(data, '$.fileUrl') <> '';
+      UPDATE entities SET data = json_remove(data, '$.fileUrl')
+      WHERE collection = 'media' AND deleted = 0 AND json_type(data, '$.fileUrl') IS NOT NULL;
+      UPDATE entities
+      SET data = json_remove(json_set(data, '$.videos', json_array(json_object(
+        'id', 'vid-legacy', 'title', 'المقطع', 'kind', 'link', 'url', json_extract(data, '$.videoUrl')
+      ))), '$.videoUrl')
+      WHERE collection = 'news' AND deleted = 0 AND json_type(data, '$.videoUrl') = 'text'
+        AND json_extract(data, '$.videoUrl') <> '' AND COALESCE(json_type(data, '$.videos'), 'null') = 'null';
+      UPDATE entities SET data = json_remove(data, '$.videoUrl')
+      WHERE collection = 'news' AND deleted = 0 AND json_type(data, '$.videoUrl') IS NOT NULL;
+    `,
+  },
+  { version: 16, sql: SQLITE_PERFORMANCE_MIGRATION },
 ];

@@ -1,4 +1,4 @@
-import type { PrimaryStorageTarget } from './storage';
+import type { PrimaryBackupsTarget } from './storage';
 
 export interface RecentServerError { id: string; at: string; message: string }
 
@@ -14,7 +14,8 @@ export interface BackupStatus {
   intervalHours: number;
   overdue: boolean;
   count: number;
-  primaryTarget?: PrimaryStorageTarget;
+  primaryTarget?: PrimaryBackupsTarget;
+  primaryDisabled?: boolean;
   primaryConfigured?: boolean;
   primaryDestinations?: { dropbox: boolean; gdrive: boolean; nas: boolean };
 }

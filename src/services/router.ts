@@ -25,7 +25,7 @@ export interface RouteState {
 }
 
 /** Screens whose list highlights an item given in the address. */
-const FOCUS_SCREENS = new Set(['diary', 'bookings', 'wires', 'cards', 'tasks', 'personal-tasks', 'media', 'guide', 'trash']);
+const FOCUS_SCREENS = new Set(['diary', 'bookings', 'wires', 'cards', 'tasks', 'personal-tasks', 'personal-notes', 'media', 'guide', 'trash']);
 
 const clean = (id: string) => encodeURIComponent(id);
 const validId = (value?: string | null): value is string => !!value && ENTITY_ID_PATTERN.test(value);
@@ -133,6 +133,7 @@ export function parsePath(address: string): {
 }
 
 const TITLES: Record<string, string> = {
+  announcements: 'التعاميم والإعلانات',
   dashboard: 'الرئيسية',
   wires: 'المصادر',
   news: 'الأخبار',
@@ -146,6 +147,7 @@ const TITLES: Record<string, string> = {
   episodes: 'الحلقات',
   'episode-workspace': 'مساحة عمل الحلقة',
   calendar: 'جدول البث',
+  'work-calendar': 'تقويم العمل',
   guests: 'الضيوف',
   'on-air': 'وضع الهواء',
   'studio-screen': 'شاشة الاستديو',

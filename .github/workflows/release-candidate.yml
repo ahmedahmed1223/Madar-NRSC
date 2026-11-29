@@ -71,6 +71,8 @@ jobs:
         env:
           POSTGRES_TEST_URL: postgresql://madar_candidate:madar_candidate@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_candidate
         run: npm run check
+      - name: Enforce bundle and concurrent-session budgets
+        run: npm run check:bundles && npm run bench:gate
       - run: npx playwright install --with-deps chromium webkit
       - name: Complete isolated browser suite
         env:

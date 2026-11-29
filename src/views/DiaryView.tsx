@@ -2,10 +2,12 @@ import { AR, countLabel } from '../shared/arabicPlural';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog } from '../services/dialogs';
 import { GlossaryDatalist } from '../components/editor/WritingAids';
+import { CollectionPager } from '../components/common/CollectionPager';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FilePlus2, Flag, MapPin, Plus, Search, Trash2, Users as UsersIcon } from 'lucide-react';
 import type { Category, NewsDraftSeed, NewsItem, Story, User } from '../types';
 import { apiService } from '../services/api';
+import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
 import { notify, tryAction } from '../services/notify';
 import { useLiveData } from '../hooks/useLiveData';
@@ -56,6 +58,9 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, catego
   const hasFilters = Boolean(query.trim()) || coverage !== 'ALL' || onlyMine;
   const navigateWeek = (date: string) => { setAnchor(date); setMobileDay(hasFilters ? 'ALL' : null); };
 
+  useEffect(() => {
+    if (focusId) void dataStore.loadReferences('diary', [focusId]).catch(() => undefined);
+  }, [focusId]);
   useEffect(() => {
     if (focused) {
       setAnchor(focused.date);
@@ -212,6 +217,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, catego
           );
         })}
       </div>
+      <CollectionPager collection="diary" query={query} noun="الأحداث" />
 
       {editing && (
         <DiaryEntryPage

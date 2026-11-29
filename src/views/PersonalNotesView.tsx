@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Copy, FileText, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
 import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
@@ -22,12 +22,12 @@ const order = (a: PersonalNote, b: PersonalNote) =>
 type NoteDraft = Pick<PersonalNote, 'id' | 'title' | 'body' | 'pinned'>;
 type Feedback = { kind: 'error' | 'pending' | 'success'; text: string };
 
-export function PersonalNotesView({ currentUser }: { currentUser: User }) {
-  return <AccountNotes key={currentUser.id} userId={currentUser.id} />;
+export function PersonalNotesView({ currentUser, focusId, onClearFocus }: { currentUser: User; focusId?: string | null; onClearFocus?: () => void }) {
+  return <AccountNotes key={currentUser.id} userId={currentUser.id} focusId={focusId} onClearFocus={onClearFocus} />;
 }
 
-function AccountNotes({ userId }: { userId: string }) {
-  useLiveData(['personalNotes']);
+function AccountNotes({ userId, focusId, onClearFocus }: { userId: string; focusId?: string | null; onClearFocus?: () => void }) {
+  const revision = useLiveData(['personalNotes']);
   const [query, setQuery] = useState('');
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [draft, setDraft] = useState<NoteDraft | null>(null);
@@ -71,6 +71,14 @@ function AccountNotes({ userId }: { userId: string }) {
     setEditing(!!note);
     setDraft(note ? { ...note } : { id: newId('note'), title: '', body: '', pinned: false });
   };
+
+  useEffect(() => {
+    if (!focusId) return;
+    const note = records.find(record => record.id === focusId);
+    if (!note) return;
+    begin(note);
+    onClearFocus?.();
+  }, [focusId, userId, revision]);
 
   const save = (event: React.FormEvent) => {
     event.preventDefault();

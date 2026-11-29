@@ -3,13 +3,16 @@ import { ChevronDown, Copy, Download, Printer, Scale, Send, X } from 'lucide-rea
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
+import { apiFetch } from '../services/http';
 import { RbacService } from '../services/rbacService';
 import { downloadCsv } from '../services/csvExport';
 import { previewWorkspacePage } from '../services/documents/printPreview';
 import { FilterTabs } from '../components/common/FilterTabs';
+import { ApprovalsPanel } from '../components/workload/ApprovalsPanel';
 import { DepartmentWorkPanel } from '../components/workload/DepartmentWorkPanel';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
 import { useLiveData } from '../hooks/useLiveData';
+import { useCompleteCollections, CollectionCompletenessNotice, type CompleteCollectionsState } from '../hooks/useCompleteCollections';
 import { stationDay, timeOnly, when } from '../components/cards/cardUi';
 import { formatDay } from '../shared/dateFormat';
 import { matchesQuery } from '../shared/search';
@@ -24,7 +27,6 @@ import { taskCategoriesOf } from '../shared/taskCustomization';
 import { dmChannel, groupChannel, MAX_MESSAGE_CHARS, stationChannel } from '../shared/chat';
 import { AR, countLabel, countWithNumber } from '../shared/arabicPlural';
 import {
-  collectWork,
   inPeriod,
   comparePeriods,
   dailyTrend,
@@ -97,13 +99,14 @@ export function WorkloadView(props: WorkloadViewProps) {
   useLiveData(['settings', 'roles']);
   const leadsDepartment = RbacService.leadsDepartment(currentUser);
   const canViewReport = RbacService.canOpenScreen(currentUser, 'workload', false);
-  const [view, setView] = useState<'DEPARTMENT' | 'REPORT'>('DEPARTMENT');
+  const [view, setView] = useState<'DEPARTMENT' | 'REPORT' | 'APPROVALS'>('DEPARTMENT');
   return <div className="space-y-4">
+    <button type="button" className={TOOL} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
     {leadsDepartment && canViewReport && <div className="flex flex-wrap gap-2" role="group" aria-label="نطاق المتابعة">
       <button type="button" className={TOOL} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
       <button type="button" className={TOOL} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
     </div>}
-    {leadsDepartment && (view === 'DEPARTMENT' || !canViewReport) ? <DepartmentWorkPanel key={currentUser.id} currentUser={currentUser} onOpen={onOpen} />
+    {view === 'APPROVALS' ? <ApprovalsPanel key={currentUser.id} currentUser={currentUser} /> : leadsDepartment && (view === 'DEPARTMENT' || !canViewReport) ? <DepartmentWorkPanel key={currentUser.id} currentUser={currentUser} onOpen={onOpen} />
       : canViewReport ? <WorkloadReport {...props} /> : null}
   </div>;
 }
@@ -113,9 +116,37 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const canViewDept = RbacService.hasPermission(currentUser, 'workload.view_department');
   const canView = canViewStation || canViewDept;
   const canViewAll = RbacService.hasPermission(currentUser, 'workload.view_all');
+  const cardCompleteness = useCompleteCollections(["productionCards"]);
+  const [version, setVersion] = useState(0);
+  const [projectionAttempt, setProjectionAttempt] = useState(0);
+  const [projection, setProjection] = useState<{ status: "waiting" | "loading" | "ready" | "error"; items: WorkItem[]; error?: string }>({ status: "waiting", items: [] });
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    setProjection(current => ({ ...current, status: "loading", items: [], error: undefined }));
+    const timer = window.setTimeout(() => {
+      void apiFetch<{ complete: boolean; items: WorkItem[] }>("/api/v1/data/workload-summary", { signal: controller.signal, cache: "no-store" })
+        .then(result => {
+          if (!result.complete) throw new Error("لم يكتمل إسقاط بيانات التقرير.");
+          if (active) setProjection({ status: "ready", items: result.items });
+        })
+        .catch((error: unknown) => {
+          if (active && !controller.signal.aborted) setProjection({ status: "error", items: [], error: error instanceof Error ? error.message : "تعذر تحميل تقرير الأعباء" });
+        });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); controller.abort(); };
+  }, [version, currentUser.id, projectionAttempt]);
+  const completeness: CompleteCollectionsState = {
+    status: projection.status === "error" || cardCompleteness.status === "error" ? "error"
+      : projection.status === "ready" && cardCompleteness.status === "ready" ? "ready"
+        : projection.status === "waiting" || cardCompleteness.status === "waiting" ? "waiting" : "loading",
+    completed: (projection.status === "ready" ? 1 : 0) + (cardCompleteness.status === "ready" ? 1 : 0),
+    total: 2,
+    error: projection.error || cardCompleteness.error,
+    retry: () => { setProjectionAttempt(value => value + 1); cardCompleteness.retry(); },
+  };
   const userDeptId = departmentIdOf(currentUser);
   const deptOnly = canViewDept && !canViewStation && !canViewAll;
-  const [version, setVersion] = useState(0);
   const [tab, setTab] = useState<Tab>(canView ? 'LOAD' : 'FILE');
   const [range, setRange] = useState<Range>('week');
   const [fromDay, setFromDay] = useState(() => stationDay(Date.now() - 6 * 86400_000));
@@ -203,12 +234,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const periodLabel = range === 'custom' ? `${formatDay(fromDay)} — ${formatDay(toDay)}` : RANGE_NAMES[range];
 
   const taskCategories = taskCategoriesOf(settings);
-  const items = useMemo(
-    () => collectWork({ cards, tasks: apiService.getTasks(), requests: apiService.getRequests(), news: apiService.getNews(), users, stepTypes, taskCategories }),
-    // Recomputed when shared data changes (version) or the user list is replaced.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [version, users]
-  );
+  const items = projection.items;
   const scopedItems = useMemo(() => (seesEverything ? items : items.filter((i) => i.stationId && scope.has(i.stationId))), [items, scope, seesEverything]);
 
   // Filters: station, department and role pick the people; their work follows them.
@@ -302,7 +328,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const recipientLabel = (value: string) => [...recipients.groups, ...recipients.stations, ...recipients.people].find((r) => r.value === value)?.label || '';
 
   const sendBrief = async () => {
-    if (!sendTo || sending) return;
+    if (!sendTo || sending || completeness.status !== 'ready') return;
     setSending(true);
     setSendState(null);
     try {
@@ -420,7 +446,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   );
 
   const printButton = (
-    <button type="button" onClick={() => previewWorkspacePage('متابعة الفرق والتكاليف')} className={TOOL}>
+    <button type="button" onClick={() => previewWorkspacePage('متابعة الفرق والتكاليف')} disabled={completeness.status !== 'ready'} className={TOOL}>
       <Printer className="w-4 h-4" />
       طباعة / حفظ PDF
     </button>
@@ -449,6 +475,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
   return (
     <div className="space-y-5">
+      <CollectionCompletenessNotice state={completeness} label="بيانات تقرير الأعباء" />
       {/* On paper each tab prints its own heading (organisation, sheet, filters), so the screen title stays off the sheet. */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 no-print">
         <div>
@@ -501,7 +528,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             </select>
             <span className={EXPORT_TOOLS}>
               {printButton}
-              <button type="button" onClick={exportLoad} className={TOOL}>
+              <button type="button" onClick={exportLoad} disabled={completeness.status !== 'ready'} className={TOOL}>
                 <Download className="w-4 h-4" />
                 CSV
               </button>
@@ -748,7 +775,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             {periodFilter}
             <span className={EXPORT_TOOLS}>
               {printButton}
-              <button type="button" onClick={exportOutput} className={TOOL}>
+              <button type="button" onClick={exportOutput} disabled={completeness.status !== 'ready'} className={TOOL}>
                 <Download className="w-4 h-4" />
                 CSV
               </button>
@@ -827,7 +854,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             {periodFilter}
             <span className={EXPORT_TOOLS}>
               {printButton}
-              <button type="button" onClick={exportFile} className={TOOL}>
+              <button type="button" onClick={exportFile} disabled={completeness.status !== 'ready'} className={TOOL}>
                 <Download className="w-4 h-4" />
                 CSV
               </button>
@@ -945,6 +972,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                     setCopied(false);
                   }
                 }}
+                disabled={completeness.status !== 'ready'}
                 className={TOOL}
               >
                 <Copy className="w-4 h-4" />
@@ -988,7 +1016,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                   {recipients.people.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                 </optgroup>
               </select>
-              <button type="button" disabled={!sendTo || sending} onClick={() => void sendBrief()} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50">
+              <button type="button" disabled={!sendTo || sending || completeness.status !== 'ready'} onClick={() => void sendBrief()} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50">
                 <Send className="w-4 h-4" />
                 {sending ? 'جارٍ الإرسال…' : 'إرسال للمناوبة التالية'}
               </button>

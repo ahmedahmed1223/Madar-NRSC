@@ -166,7 +166,8 @@ export async function primaryBackupReadiness(db: BackupDb, config: BackupTranspo
   const carriers = await primaryBackupCarriers(db, config);
   return {
     primaryTarget,
-    primaryConfigured: primaryTarget === 'local' || Boolean(carriers[primaryTarget]),
+    primaryDisabled: primaryTarget === 'none',
+    primaryConfigured: primaryTarget === 'local' || (primaryTarget !== 'none' && Boolean(carriers[primaryTarget])),
     primaryDestinations: { nas: Boolean(carriers.nas), dropbox: Boolean(carriers.dropbox), gdrive: Boolean(carriers.gdrive) },
   };
 }
@@ -206,7 +207,7 @@ export function listAllBackupFiles(db: Pick<NewsroomDatabase, 'dataDir' | 'listB
 
 export function latestVerifiedPrimaryBackup(db: BackupDb, config: BackupTransportConfig) {
   const kind = primaryBackupTarget(db);
-  if (!kind || kind === 'local') return null;
+  if (!kind || kind === 'local' || kind === 'none') return null;
   const configured = requestedDestinations(config)[kind];
   if (!configured) return null;
   let root: string | undefined;

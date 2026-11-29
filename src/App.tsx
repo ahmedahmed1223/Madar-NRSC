@@ -1,8 +1,9 @@
+import { AnnouncementAlertHost } from './components/announcements/AnnouncementAlertHost';
+import { useCollection } from './hooks/useCollection';
 import { appLocale, zoneOptions } from './shared/dateFormat';
 import { confirmSaved } from './services/confirmSave';
 import { confirmDialog } from './services/dialogs';
 import { onNotify } from './services/notify';
-import { lazyWithRetry } from './services/lazyWithRetry';
 import { ViewErrorBoundary } from './components/common/ViewErrorBoundary';
 import { PrintPreviewHost } from './components/common/PrintPreview';
 import { CueAlertOverlay } from './components/common/CueAlertOverlay';
@@ -29,6 +30,7 @@ import { authClient } from './services/authClient';
 import { NEWS_STATUS_LABELS, isBreakingLive } from './shared/newsWorkflow';
 import { dataStore } from './services/dataStore';
 import type { CollectionName } from './shared/collections';
+import { screenNeedsCollectionRefresh } from './shared/screenCollections';
 import { registerServiceWorker } from './services/push';
 import { Sidebar, personalBadgeCounts } from './components/layout/Sidebar';
 import { cardProductionAssignment } from './shared/productionCards';
@@ -37,46 +39,8 @@ import { Topbar } from './components/layout/Topbar';
 import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
-// Views are code-split so the first load only ships what is on screen.
-const DashboardView = lazyWithRetry(() => import('./views/DashboardView').then((m) => ({ default: m.DashboardView })));
-const WiresView = lazyWithRetry(() => import('./views/WiresView').then((m) => ({ default: m.WiresView })));
-const NewsListView = lazyWithRetry(() => import('./views/NewsListView').then((m) => ({ default: m.NewsListView })));
-const NewsEditorView = lazyWithRetry(() => import('./views/NewsEditorView').then((m) => ({ default: m.NewsEditorView })));
-const ProgramsView = lazyWithRetry(() => import('./views/ProgramsView').then((m) => ({ default: m.ProgramsView })));
-const EpisodesView = lazyWithRetry(() => import('./views/EpisodesView').then((m) => ({ default: m.EpisodesView })));
-const EpisodeWorkspaceView = lazyWithRetry(() => import('./views/EpisodeWorkspaceView').then((m) => ({ default: m.EpisodeWorkspaceView })));
-const GuestsView = lazyWithRetry(() => import('./views/GuestsView').then((m) => ({ default: m.GuestsView })));
-const TasksView = lazyWithRetry(() => import('./views/TasksView').then((m) => ({ default: m.TasksView })));
-const CalendarView = lazyWithRetry(() => import('./views/CalendarView').then((m) => ({ default: m.CalendarView })));
-const MediaLibraryView = lazyWithRetry(() => import('./views/MediaLibraryView').then((m) => ({ default: m.MediaLibraryView })));
-const ReportsView = lazyWithRetry(() => import('./views/ReportsView').then((m) => ({ default: m.ReportsView })));
-const AuditLogsView = lazyWithRetry(() => import('./views/AuditLogsView').then((m) => ({ default: m.AuditLogsView })));
-const UsersView = lazyWithRetry(() => import('./views/UsersView').then((m) => ({ default: m.UsersView })));
+import { DashboardView, WiresView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
 import type { SettingsSection } from './views/SettingsView';
-const SettingsView = lazyWithRetry(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
-const TestingView = lazyWithRetry(() => import('./views/TestingView').then((m) => ({ default: m.TestingView })));
-const OnAirView = lazyWithRetry(() => import('./views/OnAirView').then((m) => ({ default: m.OnAirView })));
-const StudioScreenView = lazyWithRetry(() => import('./views/StudioScreenView').then((m) => ({ default: m.StudioScreenView })));
-const WallboardView = lazyWithRetry(() => import('./views/WallboardView').then((m) => ({ default: m.WallboardView })));
-const TrashView = lazyWithRetry(() => import('./views/TrashView').then((m) => ({ default: m.TrashView })));
-const HelpView = lazyWithRetry(() => import('./views/HelpView').then((m) => ({ default: m.HelpView })));
-const GuideView = lazyWithRetry(() => import('./views/GuideView').then((m) => ({ default: m.GuideView })));
-const WhatsNewView = lazyWithRetry(() => import('./views/WhatsNewView').then((m) => ({ default: m.WhatsNewView })));
-const PersonalNotesView = lazyWithRetry(() => import('./views/PersonalNotesView').then((m) => ({ default: m.PersonalNotesView })));
-const PersonalTasksView = lazyWithRetry(() => import('./views/PersonalTasksView').then((m) => ({ default: m.PersonalTasksView })));
-const RequestsView = lazyWithRetry(() => import('./views/RequestsView').then((m) => ({ default: m.RequestsView })));
-const RosterView = lazyWithRetry(() => import('./views/RosterView').then((m) => ({ default: m.RosterView })));
-const BulletinsView = lazyWithRetry(() => import('./views/BulletinsView').then((m) => ({ default: m.BulletinsView })));
-const BulletinRundownView = lazyWithRetry(() => import('./views/BulletinRundownView').then((m) => ({ default: m.BulletinRundownView })));
-const DatabaseManagerView = lazyWithRetry(() => import('./views/DatabaseManagerView').then((m) => ({ default: m.DatabaseManagerView })));
-const ProgramDetailView = lazyWithRetry(() => import('./views/ProgramDetailView').then((m) => ({ default: m.ProgramDetailView })));
-const StoriesView = lazyWithRetry(() => import('./views/StoriesView').then((m) => ({ default: m.StoriesView })));
-const DiaryView = lazyWithRetry(() => import('./views/DiaryView').then((m) => ({ default: m.DiaryView })));
-const BookingsView = lazyWithRetry(() => import('./views/BookingsView').then((m) => ({ default: m.BookingsView })));
-const ProductionCardsView = lazyWithRetry(() => import('./views/ProductionCardsView').then((m) => ({ default: m.ProductionCardsView })));
-const MessagesView = lazyWithRetry(() => import('./views/MessagesView').then((m) => ({ default: m.MessagesView })));
-const WorkloadView = lazyWithRetry(() => import('./views/WorkloadView').then((m) => ({ default: m.WorkloadView })));
-const NotificationSettingsView = lazyWithRetry(() => import('./views/NotificationSettingsView').then((m) => ({ default: m.NotificationSettingsView })));
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
 import { NewsroomIntercomDrawer } from './components/common/NewsroomIntercomDrawer';
@@ -196,8 +160,8 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   }, []);
 
   // Entities state
-  const [stories, setStories] = useState<Story[]>([]);
-  const [newsList, setNewsList] = useState<NewsItem[]>([]);
+  const stories = useCollection(['stories', 'categories'], () => apiService.getStories());
+  const newsList = useCollection(['news', 'categories', 'sources'], () => apiService.getNews());
   const [reviewQueueIds, setReviewQueueIds] = useState<string[]>([]);
   const [newsReturnDesk, setNewsReturnDesk] = useState<'news' | 'breaking'>('news');
   const [newBreaking, setNewBreaking] = useState(false);
@@ -205,15 +169,15 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   useEffect(() => {
     if (activeNav !== 'requests') setRequestSegmentId(undefined);
   }, [activeNav]);
-  const [programs, setPrograms] = useState<Program[]>([]);
-  const [episodes, setEpisodes] = useState<Episode[]>([]);
-  const [guests, setGuests] = useState<Guest[]>([]);
-  const [tasks, setTasks] = useState<EditorialTask[]>([]);
-  const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [sources, setSources] = useState<NewsSource[]>([]);
-  const [wires, setWires] = useState<WireItem[]>([]);
+  const programs = useCollection(['programs', 'episodes', 'programTypes'], () => apiService.getPrograms());
+  const episodes = useCollection(['episodes', 'programs'], () => apiService.getEpisodes());
+  const guests = useCollection(['guests', 'episodes'], () => apiService.getGuests());
+  const tasks = useCollection(['tasks'], () => apiService.getTasks());
+  const mediaAssets = useCollection(['media'], () => apiService.getMediaAssets());
+  const auditLogs = useCollection(['auditLogs'], () => apiService.getAuditLogs());
+  const categories = useCollection(['categories'], () => apiService.getCategories());
+  const sources = useCollection(['sources'], () => apiService.getNewsSources());
+  const wires = useCollection(['wires', 'sources'], () => apiService.getWires());
   const [studioEpisodeId, setStudioEpisodeId] = useState<string | null>(null);
   const [activeBulletinId, setActiveBulletinId] = useState<string | null>(null);
   const [onAirShowId, setOnAirShowId] = useState<string | null>(null);
@@ -223,8 +187,8 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   };
   // Prefilled fields for a new story written from an agency wire.
   const [newsSeed, setNewsSeed] = useState<NewsDraftSeed | null>(null);
-  const [programTypes, setProgramTypes] = useState(() => apiService.getProgramTypes());
-  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const programTypes = useCollection(['programTypes'], () => apiService.getProgramTypes());
+  const allUsers = useCollection(['users'], () => apiService.getUsers());
 
   // Selection state
   const [selectedNewsItem, setSelectedNewsItem] = useState<NewsItem | null>(null);
@@ -261,28 +225,10 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
         applyColorPalette(settings.colorPalette);
       }
       if (includes('users')) {
-        setAllUsers(apiService.getUsers());
         setCurrentUser(apiService.getCurrentUser());
       }
       if (includes('broadcastState')) setIsLiveLockActive(apiService.getBroadcastState().liveLock);
-      if (includes('programTypes')) setProgramTypes(apiService.getProgramTypes());
-      if (includes('stories')) setStories(apiService.getStories());
-      if (includes('news')) setNewsList(apiService.getNews());
-      // Program counts and guest appearances depend on episode records.
-      if (includes('programs', 'episodes')) {
-        setPrograms(apiService.getPrograms());
-        setEpisodes(apiService.getEpisodes());
-        setGuests(apiService.getGuests());
-      } else if (includes('guests')) {
-        setGuests(apiService.getGuests());
-      }
-      if (includes('tasks')) setTasks(apiService.getTasks());
-      if (includes('media')) setMediaAssets(apiService.getMediaAssets());
-      if (includes('auditLogs')) setAuditLogs(apiService.getAuditLogs());
-      if (includes('categories')) setCategories(apiService.getCategories());
-      if (includes('sources')) setSources(apiService.getNewsSources());
-      if (includes('wires')) setWires(apiService.getWires());
-      if (changed && [...changed].some((name) => !appStateCollections.has(name))) {
+      if (changed && [...changed].some((name) => !appStateCollections.has(name)) && screenNeedsCollectionRefresh(activeNavRef.current, changed)) {
         renderCollectionReaders(revision => revision + 1);
       }
     };
@@ -480,7 +426,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
         if (!sameScreenAddress(browserAddress(), routePathRef.current)) writeBrowserHistory('replace', window.history.state, routePathRef.current);
       }, 300);
     }
-    registerServiceWorker();
+    registerServiceWorker()?.catch(() => undefined);
     const onMessage = (e: MessageEvent) => {
       if (e.data?.type !== 'open-link' || typeof e.data.url !== 'string') return;
       const path = notificationAddress(e.data.url);
@@ -1215,6 +1161,8 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
               />
             )}
 
+            {activeNav === 'work-calendar' && <WorkCalendarView currentUser={currentUser} onNavigate={openLink} />}
+            {activeNav === 'announcements' && <AnnouncementsView currentUser={currentUser} />}
             {activeNav === 'calendar' && (
               <CalendarView
                 episodes={episodes}
@@ -1251,14 +1199,13 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
               <UsersView currentUser={currentUser} onPermissionDirtyChange={dirty => { permissionDirty.current = dirty; }} />
             )}
 
-            {['settings', 'database', 'tests'].includes(activeNav) && (
+            {['settings', 'database'].includes(activeNav) && (
               <div className="space-y-5">
                 {(currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && (
                   <div className="grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-1.5 sm:flex sm:flex-wrap" role="tablist" aria-label="أقسام الإعدادات">
                     {[
                       { id: 'settings', label: 'الإعدادات العامة', show: RbacService.hasPermission(currentUser, 'system.settings') },
                       { id: 'database', label: 'النسخ الاحتياطي وقاعدة البيانات', show: RbacService.hasPermission(currentUser, 'system.database_manage') },
-                      { id: 'tests', label: 'تشخيص وحالة النظام', show: currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage') },
                     ]
                       .filter((t) => t.show)
                       .map((t) => (
@@ -1299,9 +1246,10 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
             {activeNav === 'database' && <DatabaseManagerView />}
 
-            {activeNav === 'tests' && (currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && <TestingView />}
               </div>
             )}
+
+            {activeNav === 'tests' && (currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && <TestingView />}
 
             {activeNav === 'roster' && <RosterView users={allUsers} currentUser={currentUser} onNavigate={openLink} focusId={focusId} />}
 
@@ -1343,7 +1291,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
             {activeNav === 'guide' && <GuideView currentUser={currentUser} focusId={focusId} onFocus={setFocusId} />}
 
             {activeNav === 'whats-new' && <WhatsNewView currentUser={currentUser} />}
-            {activeNav === 'personal-notes' && <PersonalNotesView key={currentUser.id} currentUser={currentUser} />}
+            {activeNav === 'personal-notes' && <PersonalNotesView key={currentUser.id} currentUser={currentUser} focusId={focusId} onClearFocus={() => setFocusId(null)} />}
 
             {activeNav === 'messages' && <MessagesView currentUser={currentUser} users={allUsers} channel={focusId} onChannel={setFocusId} onOpenLink={openLink} />}
 
@@ -1412,6 +1360,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
       {/* Global Newsroom Intercom & Audio Production Drawer */}
       {RbacService.canOpenScreen(currentUser, 'messages') && <NewsroomIntercomDrawer currentUser={currentUser} />}
       <CueAlertOverlay currentUser={currentUser} />
+      <AnnouncementAlertHost currentUser={currentUser} onAir={['onair', 'on-air', 'studio', 'studio-screen', 'wallboard'].includes(activeNav)} />
     </div>
   );
 }

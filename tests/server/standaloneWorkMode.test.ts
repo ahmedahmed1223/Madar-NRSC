@@ -171,7 +171,7 @@ describe('standalone low-privilege work mode — safe contextSnapshot bridge & d
       summary: '',
       mainImageUrl: '',
       sourceId: 'src-1',
-      categoryId: 'cat-1',
+      categoryId: 'cat-2',
       categoryName: 'اقتصاد',
       locationName: 'الدوحة',
       authorId: 'usr-1',
@@ -427,8 +427,8 @@ describe('standalone low-privilege work mode — isolated work_uploads deliverab
     const { TRANSFER_TABLES } = await import('../../src/server/databaseTransfer');
     const { uploadsDir } = await import('../../src/server/uploads');
 
-    expect(MIGRATIONS.at(-1)?.version).toBe(13);
-    expect(POSTGRES_SCHEMA_VERSION).toBe(5);
+    expect(MIGRATIONS.at(-1)?.version).toBe(16);
+    expect(POSTGRES_SCHEMA_VERSION).toBe(8);
     expect(TRANSFER_TABLES).toContain('work_uploads');
 
     const dir = uploadsDir(server.config.dataDir);

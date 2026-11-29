@@ -1,11 +1,11 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { apiService } from '../../services/api';
 import { apiFetch } from '../../services/http';
 import { AR, countLabel } from '../../shared/arabicPlural';
 import { contributorDropLinkSettings } from '../../shared/contributorDropLinkSettings';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 
-type Props = { kind: 'upload' } | { kind: 'guest'; episodeId: string; guestId: string } | { kind: 'guest'; bulletinStoryId: string; guestId: string };
+type Props = { kind: 'work'; targetCollection: 'tasks' | 'productionCards'; targetId: string } | { kind: 'upload' } | { kind: 'guest'; episodeId: string; guestId: string } | { kind: 'guest'; bulletinStoryId: string; guestId: string };
 type Link = { path: string; expiresAt: string; emailed?: boolean };
 
 export function ExternalLinkPanel(props: Props) {
@@ -15,7 +15,10 @@ export function ExternalLinkPanel(props: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const isUpload = props.kind === 'upload';
+  const isUpload = props.kind !== 'guest';
+  const isWork = props.kind === 'work';
+  const identity = JSON.stringify(props);
+  useEffect(() => { setLink(undefined); setMessage(''); setError(''); }, [identity]);
   const { dailyLimit, expiryHours } = contributorDropLinkSettings(isUpload ? apiService.getSettings() : undefined);
   const paused = isUpload && dailyLimit === 0;
   const duration = countLabel(expiryHours, { ...AR.hour, two: 'ساعتين' });
@@ -34,10 +37,10 @@ export function ExternalLinkPanel(props: Props) {
   return (
     <div className="w-full min-w-0">
       <button type="button" aria-expanded={open} aria-controls={open ? panelId : undefined} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-blue-700" onClick={() => setOpen(previous => !previous)}>
-        {isUpload ? 'رابط رفع خارجي' : 'رابط الفحص الذاتي'}
+        {isWork ? 'رابط استلام ملف لهذا العمل' : isUpload ? 'رابط رفع خارجي' : 'رابط الفحص الذاتي'}
       </button>
       {open && <div id={panelId} className="mt-2 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-sm">
-        <p>{isUpload ? `يتيح الرابط رفع ملف فيديو أو صوت واحد إلى المكتبة خلال ${duration}.`
+        <p>{isWork ? `يتيح الرابط رفع ملف واحد إلى مرفقات هذا العمل خلال ${duration} دون حساب. تعديل العمل بعد إنشاء الرابط يُبطله؛ أنشئ رابطاً جديداً بعد حفظ تعديلاتك.` : isUpload ? `يتيح الرابط رفع ملف فيديو أو صوت واحد إلى المكتبة خلال ${duration}.`
           : `يفحص الضيف جهازه دون حساب وتُحفظ النتيجة في ${'bulletinStoryId' in props ? 'فقرة النشرة' : 'الحلقة'}.`}</p>
         {paused && <p role="status" className="text-amber-900">إنشاء روابط الرفع الخارجي متوقف في الإعدادات.</p>}
         <div className="flex flex-wrap gap-2">

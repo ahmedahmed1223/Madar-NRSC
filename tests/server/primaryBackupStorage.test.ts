@@ -106,3 +106,46 @@ it('keeps the reserved NAS archive namespace out of shared-media search', async 
   expect(found.status).toBe(200);
   expect(found.body.data.map((file: { ref: string }) => file.ref)).toEqual(['library/segment.mp4']);
 });
+
+it('disables backup creation without falling back and keeps existing backup data readable', async () => {
+  const settings = server.db.getRow('settings', 'singleton')!;
+  server.db.writeRow('settings', settings.id, { ...settings.d, storage: { ...settings.d.storage, primaryBackups: 'none', scheduledBackups: true } }, settings.p, null);
+  const { app } = createApp(server.db, server.config);
+  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const status = await admin.get('/api/v1/db/backup-status');
+  expect(status.body.data).toMatchObject({ primaryTarget: 'none', primaryDisabled: true, primaryConfigured: false, intervalHours: 0, overdue: false });
+  const response = await admin.post('/api/v1/db/backups').set(headers);
+  expect(response.status).toBe(409);
+  expect(response.body.code).toBe('BACKUP_DESTINATION_REQUIRED');
+  expect(await fs.readdir(server.db.backupsDir)).toEqual([]);
+  expect(JSON.parse(server.db.getMeta('backup_last_delivery') || 'null')).toBeNull();
+});
+
+it('blocks destructive administrative work without a destination or retained verified backup', async () => {
+  const settings = server.db.getRow('settings', 'singleton')!;
+  server.db.writeRow('settings', settings.id, { ...settings.d, storage: { ...settings.d.storage, primaryBackups: 'none' } }, settings.p, null);
+  const { app } = createApp(server.db, server.config);
+  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const before = server.db.listCollection('news').length;
+  const response = await admin.post('/api/v1/admin/demo-data/remove').set(headers).send({ confirm: 'حذف', includeUsers: false });
+  expect(response.status).toBe(409);
+  expect(response.body.code).toBe('BACKUP_DESTINATION_REQUIRED');
+  expect(server.db.listCollection('news')).toHaveLength(before);
+});
+
+it('does not use an older retained backup to bypass preserving new writes before destructive work', async () => {
+  const retained = await server.db.createBackup();
+  const edited = server.db.listCollection('news')[0];
+  server.db.writeRow('news', edited.id, { ...edited.d, title: 'كتابة بعد النسخة المحفوظة' }, edited.p, null);
+  const settings = server.db.getRow('settings', 'singleton')!;
+  server.db.writeRow('settings', settings.id, { ...settings.d, storage: { ...settings.d.storage, primaryBackups: 'none' } }, settings.p, null);
+  const { app } = createApp(server.db, server.config);
+  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const response = await admin.post('/api/v1/admin/demo-data/remove').set(headers).send({ confirm: 'حذف', includeUsers: false });
+  expect(response.status).toBe(409);
+  expect(response.body.code).toBe('BACKUP_DESTINATION_REQUIRED');
+  expect(server.db.getRow('news', edited.id)?.d.title).toBe('كتابة بعد النسخة المحفوظة');
+  const listed = await admin.get('/api/v1/db/backups').expect(200);
+  expect(listed.body.data.some((item: { fileName: string }) => item.fileName === retained.fileName)).toBe(true);
+  await admin.post('/api/v1/db/backups/verify').set(headers).send({ fileName: retained.fileName }).expect(200);
+});

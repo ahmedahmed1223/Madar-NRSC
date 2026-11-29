@@ -1,9 +1,11 @@
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog } from '../services/dialogs';
 import React, { useEffect, useMemo, useState } from 'react';
+import { CollectionPager } from '../components/common/CollectionPager';
 import { CalendarRange, ChevronLeft, ChevronRight, Pencil, Plus, Power, Settings2, Trash2 } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
+import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
 import { tryAction } from '../services/notify';
 import { useLiveData } from '../hooks/useLiveData';
@@ -45,6 +47,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
   const [managing, setManaging] = useState(false);
   const [now, setNow] = useState(Date.now());
 
+  useEffect(() => {
+    if (focusId) void dataStore.loadReferences('bookings', [focusId]).catch(() => undefined);
+  }, [focusId]);
   useEffect(() => {
     if (focused) {
       setDay(localDateString(new Date(focused.start)));
@@ -255,6 +260,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
           </div>
         )}
       </section>
+
+      <CollectionPager collection="bookings" noun="الحجوزات" />
 
       {/* Booking details */}
       {viewing && (

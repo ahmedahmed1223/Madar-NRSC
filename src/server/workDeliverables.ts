@@ -33,6 +33,7 @@ export const WORK_UPLOAD_TYPES: Record<string, string> = {
   'audio/wav': 'wav',
   'audio/x-wav': 'wav',
   'audio/ogg': 'ogg',
+  'audio/webm': 'webm',
   'audio/aac': 'aac',
   'audio/mp4': 'm4a',
   'audio/x-m4a': 'm4a',

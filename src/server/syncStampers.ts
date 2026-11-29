@@ -1,3 +1,4 @@
+import { supportTrack } from '../shared/trackSupport';
 import {
   CollectionName,
   EDIT_LOCK_TTL_MS,
@@ -5,7 +6,7 @@ import {
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { requestTypeOf } from '../shared/production';
-import { departmentIdOf } from '../shared/departments';
+import { departmentIdOf, type Department } from '../shared/departments';
 import {
   approvalStepsOf,
   canActOnStep,
@@ -219,7 +220,7 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 /** Requester, department, history and assignee of a request are decided by the server. */
-export function stampRequest(before: any, after: any, auth: AuthContext) {
+export function stampRequest(before: any, after: any, auth: AuthContext, departments?: readonly Department[]) {
   const now = new Date().toISOString();
   const by = { byId: auth.user.id, byName: auth.user.fullName, at: now };
   if (!before) {
@@ -227,11 +228,13 @@ export function stampRequest(before: any, after: any, auth: AuthContext) {
     return {
       ...rest,
       status: 'OPEN',
+      reviewAccepted: false, reviewedAt: undefined, reviewedById: undefined, reviewNote: undefined,
       priority: after.priority === 'URGENT' ? 'URGENT' : 'NORMAL',
-      departmentId: requestTypeOf(after.type)?.departmentId ?? after.departmentId,
+      departmentId: after.type === 'GENERAL' ? after.departmentId : requestTypeOf(after.type)?.departmentId ?? after.departmentId,
+      stationId: after.stationId || auth.user.stationId,
       requesterId: auth.user.id,
       requesterName: auth.user.fullName,
-      requesterDepartmentId: departmentIdOf(auth.user),
+      requesterDepartmentId: departmentIdOf(auth.user, departments),
       createdAt: now,
       updatedAt: now,
       history: [{ status: 'OPEN', ...by }],
@@ -252,6 +255,19 @@ export function stampRequest(before: any, after: any, auth: AuthContext) {
     addressedToName: before.addressedToName,
     proposedById: before.proposedById,
   };
+  next.reviewAccepted = after.status === 'DONE' ? after.reviewAccepted === true : false;
+  next.reviewedAt = before.reviewedAt; next.reviewedById = before.reviewedById;
+  if (next.reviewAccepted && !before.reviewAccepted) {
+    next.reviewedAt = now; next.reviewedById = auth.user.id;
+    next.history = [...next.history, { status: after.status, ...by, note: after.reviewNote?.trim() || 'قُبل التسليم' }];
+  }
+  if (after.status !== 'DONE') { next.reviewedAt = undefined; next.reviewedById = undefined; }
+  if (!supportTrack(after.type) && after.addressedToId !== before.addressedToId) {
+    next.addressedToId = after.addressedToId || undefined;
+    next.addressedToName = undefined;
+    next.assigneeId = undefined; next.assigneeName = undefined;
+    next.history = [...next.history, { status: after.status, ...by, note: 'أُعيد توجيه الطلب', redirectedFromId: before.addressedToId }];
+  }
   if (after.proposedDueAt !== before.proposedDueAt) {
     next.proposedById = after.proposedDueAt ? auth.user.id : undefined;
     const note = after.proposedDueAt ? `اقتُرح موعد بديل: ${localStamp(after.proposedDueAt)}` : after.dueAt !== before.dueAt ? 'اعتُمد الموعد البديل' : 'رُفض الموعد البديل';
@@ -262,7 +278,7 @@ export function stampRequest(before: any, after: any, auth: AuthContext) {
     next.proposedById = undefined;
   }
   if (after.status !== before.status) {
-    next.history = [...next.history, { status: after.status, ...by, note: after.status === 'REJECTED' ? after.resolution : undefined }];
+    next.history = [...next.history, { status: after.status, ...by, note: after.status === 'REJECTED' ? after.resolution : before.status === 'DONE' ? after.reviewNote : undefined }];
     if (after.status === 'ACCEPTED' && before.status === 'OPEN') {
       next.assigneeId = auth.user.id;
       next.assigneeName = auth.user.fullName;
@@ -476,42 +492,4 @@ export function stampMessage(db: NewsroomDatabase, message: any, auth: AuthConte
     ...(ref ? { ref: { kind: ref.kind, id: ref.id, title: String(ref.title).trim() } } : {}),
     ...(to ? { to: [...to] } : {}),
   };
-}
-
-/**
- * Propagates renames of reference records (categories, sources, programTypes) as system writes
- * inside the same transaction, bypassing per-story permissions and edit locks.
- */
-export function propagateReferenceRename(
-  db: NewsroomDatabase,
-  collection: CollectionName,
-  id: string,
-  before: any,
-  after: any
-): void {
-  if (collection === 'categories' && before && before.nameAr !== after.nameAr) {
-    for (const target of ['news', 'stories'] as const) {
-      for (const ref of db.listByJsonField(target, 'categoryId', id)) {
-        if (ref.d?.categoryName !== after.nameAr) {
-          db.writeRow(target, ref.id, { ...ref.d, categoryName: after.nameAr }, ref.p, null);
-        }
-      }
-    }
-  }
-  if (collection === 'sources' && before && before.name !== after.name && typeof after.name === 'string') {
-    for (const target of ['news', 'wires'] as const) {
-      for (const ref of db.listByJsonField(target, 'sourceId', id)) {
-        if (ref.d?.sourceName !== after.name) {
-          db.writeRow(target, ref.id, { ...ref.d, sourceName: after.name }, ref.p, null);
-        }
-      }
-    }
-  }
-  if (collection === 'programTypes' && before && before.nameAr !== after.nameAr && typeof after.nameAr === 'string') {
-    for (const ref of db.listByJsonField('programs', 'typeId', id)) {
-      if (ref.d?.typeName !== after.nameAr) {
-        db.writeRow('programs', ref.id, { ...ref.d, typeName: after.nameAr }, ref.p, null);
-      }
-    }
-  }
 }

@@ -6,6 +6,7 @@ import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { navigateTo } from '../services/uiEvents';
 import { FilterTabs } from '../components/common/FilterTabs';
+import { CollectionPager } from '../components/common/CollectionPager';
 import { matchesQuery } from '../shared/search';
 import { REQUEST_TYPES } from '../shared/production';
 import { isMediaDeliveryRequest, mediaDeliveryQueue } from '../shared/productionWorkQueues';
@@ -16,7 +17,10 @@ import type { User } from '../types';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
-import { DEPARTMENTS, departmentIdOf, departmentName } from '../shared/departments';
+import { assignmentScope } from '../shared/assignmentScope';
+import { mayHandleDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
+import { stationsOf, stationName } from '../shared/stations';
+import { departmentIdOf, departmentName, departmentHead, departmentsOf } from '../shared/departments';
 import { DeptRequest, isRequestClosed, isVideoReady, requestStatusName, requestTypeOf } from '../shared/production';
 import { RequestFormPage } from '../components/requests/RequestFormPage';
 import { MediaPicker } from '../components/media/MediaPicker';
@@ -50,25 +54,34 @@ type RequestTab = 'INBOX' | 'SENT' | 'ALL' | 'DELIVERY';
 /** Requests between departments: what my department has to do, and what I asked others for. */
 export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenNews, onOpenEpisode, focusId, focusSegmentId, onClearFocus }) => {
   const canManage = RbacService.hasPermission(currentUser, 'requests.manage');
+  const leadsDepartment = RbacService.leadsDepartment(currentUser);
+  const canBrowseTeams = canManage || leadsDepartment;
   const canCreate = RbacService.hasPermission(currentUser, 'requests.create');
   const canUpload = RbacService.hasPermission(currentUser, 'media.upload');
   const canSeeMedia = RbacService.hasPermission(currentUser, 'media.view') && RbacService.canOpenScreen(currentUser, 'media');
   const canSeeNews = RbacService.hasPermission(currentUser, 'news.view') && RbacService.canOpenScreen(currentUser, 'news');
   const canSeeEpisodes = RbacService.canOpenScreen(currentUser, 'episode-workspace') && (RbacService.hasPermission(currentUser, 'programs.view') || RbacService.hasPermission(currentUser, 'rundown.view'));
   const { isOnline } = useOnlineStatus();
-  const myDept = departmentIdOf(currentUser);
+  const settings = apiService.getSettings();
+  const departments = departmentsOf(settings);
+  const myDept = departmentIdOf(currentUser, departments);
+  const allUsers = apiService.getUsers();
+  const stationScope = assignmentScope(currentUser, settings).stations;
+  const stations = stationsOf(settings);
+  const [stationFilter, setStationFilter] = useQueueFilter(currentUser.id, 'requests', 'station', 'ALL');
+  const [statusFilter, setStatusFilter] = useQueueFilter(currentUser.id, 'requests', 'status', 'ALL');
   const labelDepartment = createDepartmentLabeler();
   const [requests, setRequests] = useState<DeptRequest[]>(() => apiService.getRequests());
   const canSeeDelivery = canManage || REQUEST_TYPES.some(type => type.departmentId === myDept && isMediaDeliveryRequest(type.id));
-  const [tab, setTab] = useQueueFilter<RequestTab>(currentUser.id, 'requests', 'tab', 'INBOX', ['INBOX', ...(canCreate ? ['SENT'] : []), ...(canManage ? ['ALL'] : []), ...(canSeeDelivery ? ['DELIVERY'] : [])]);
-  const defaultDept = canManage && !DEPARTMENTS.some(dept => dept.id === myDept) ? DEPARTMENTS[0]?.id || '' : myDept;
-  const [dept, setDept] = useQueueFilter<string>(currentUser.id, 'requests', 'department', defaultDept, canManage ? DEPARTMENTS.map(dept => dept.id) : [myDept]);
+  const [tab, setTab] = useQueueFilter<RequestTab>(currentUser.id, 'requests', 'tab', 'INBOX', ['INBOX', ...(canCreate ? ['SENT'] : []), ...(canBrowseTeams ? ['ALL'] : []), ...(canSeeDelivery ? ['DELIVERY'] : [])]);
+  const defaultDept = canManage && !departments.some(dept => dept.id === myDept) ? departments[0]?.id || '' : myDept;
+  const [dept, setDept] = useQueueFilter<string>(currentUser.id, 'requests', 'department', defaultDept, canManage ? departments.map(dept => dept.id) : leadsDepartment ? departments.filter(dept => departmentHead(dept.id, departments) === currentUser.id).map(dept => dept.id) : [myDept]);
   const [showClosed, setShowClosed] = useQueueFilter(currentUser.id, 'requests', 'showClosed', false);
   const [query, setQuery] = useQueueFilter(currentUser.id, 'requests', 'query', '');
   const [typeFilter, setTypeFilter] = useQueueFilter(currentUser.id, 'requests', 'type', 'ALL', REQUEST_TYPES.filter(type => tab !== 'DELIVERY' || (isMediaDeliveryRequest(type.id) && (canManage || type.departmentId === myDept))).map(type => type.id));
   const [urgentOnly, setUrgentOnly] = useQueueFilter(currentUser.id, 'requests', 'urgentOnly', false);
   const [overdueOnly, setOverdueOnly] = useQueueFilter(currentUser.id, 'requests', 'overdueOnly', false);
-  useLiveData(['requests'], 60_000);
+  useLiveData(['requests', 'productionCards', 'media'], 60_000);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<DeptRequest | null>(null);
   const [doneFor, setDoneFor] = useState<DeptRequest | null>(null);
@@ -76,13 +89,51 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
   const [proposalDate, setProposalDate] = useState('');
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const running = useRef(new Set<string>());
+  const fetchedReferences = useRef({ userId: currentUser.id, productionCards: new Set<string>(), media: new Set<string>() });
+  const [referenceError, setReferenceError] = useState('');
+  const [referenceAttempt, setReferenceAttempt] = useState(0);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const focusedRequest = focusId && ENTITY_ID_PATTERN.test(focusId) ? requests.find(request => request.id === focusId && !request.deletedAt) : undefined;
+  useEffect(() => {
+    let active = true;
+    let failed = false;
+    if (fetchedReferences.current.userId !== currentUser.id) fetchedReferences.current = { userId: currentUser.id, productionCards: new Set(), media: new Set() };
+    const loadInBatches = async (collection: 'productionCards' | 'media', ids: string[]) => {
+      const fetched = fetchedReferences.current[collection];
+      const pending = [...new Set(ids)].filter(id => id && !fetched.has(id));
+      for (let offset = 0; offset < pending.length; offset += 200) {
+        const batch = pending.slice(offset, offset + 200);
+        batch.forEach(id => fetched.add(id));
+        try {
+          await dataStore.loadReferences(collection, batch);
+        } catch {
+          batch.forEach(id => fetched.delete(id));
+          failed = true;
+        }
+      }
+    };
+    const cardIds = requests.map(request => request.supportCardId).filter((id): id is string => !!id);
+    const mediaIds = requests.flatMap(request => [...(request.sourceMediaIds || []), ...(request.resultMediaId ? [request.resultMediaId] : [])]);
+    void Promise.all([loadInBatches('productionCards', cardIds), loadInBatches('media', mediaIds)]).then(() => {
+      if (active) setReferenceError(failed ? 'تعذر تحميل بعض المواد المرتبطة بالطلبات. أعد المحاولة؛ ستبقى الطلبات ظاهرة.' : '');
+    });
+    return () => { active = false; };
+  }, [requests, referenceAttempt, currentUser.id]);
+  useEffect(() => {
+    if (!focusId || !ENTITY_ID_PATTERN.test(focusId)) return;
+    void dataStore.loadReferences('requests', [focusId]).then(rows => {
+      const request = rows[0]?.d as DeptRequest | undefined;
+      if (!request) return;
+      const mediaIds = [...(request.sourceMediaIds || []), ...(request.resultMediaId ? [request.resultMediaId] : [])];
+      if (mediaIds.length) void dataStore.loadReferences('media', mediaIds).catch(() => undefined);
+      if (request.supportCardId) void dataStore.loadReferences('productionCards', [request.supportCardId]).catch(() => undefined);
+    }).catch(() => undefined);
+  }, [focusId]);
 
   useEffect(
     () =>
       dataStore.subscribe((evt) => {
-        if (evt.type === 'sync-status' || (evt.type === 'data-changed' && evt.collections.some(collection => collection === 'requests' || collection === 'media'))) setRequests(apiService.getRequests());
+        if (evt.type === 'sync-status' || (evt.type === 'data-changed' && evt.collections.some(collection => collection === 'requests' || collection === 'media' || collection === 'productionCards'))) setRequests(apiService.getRequests());
       }),
     []
   );
@@ -144,14 +195,16 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
 
   const pendingIds = new Set(requests.filter(request => dataStore.hasPendingWrite('requests', request.id)).map(request => request.id));
   const delivery = mediaDeliveryQueue(requests, myDept, canManage, pendingIds);
-  const listTab = focusSegmentId ? 'ALL' : (tab === 'DELIVERY' && !canSeeDelivery) || (tab === 'ALL' && !canManage) ? 'INBOX' : tab;
-  const matchesFilters = (r: DeptRequest) => (typeFilter === 'ALL' || r.type === typeFilter)
+  const listTab = focusSegmentId ? 'ALL' : (tab === 'DELIVERY' && !canSeeDelivery) || (tab === 'ALL' && !canBrowseTeams) ? 'INBOX' : tab;
+  const matchesFilters = (r: DeptRequest) => (stationFilter === 'ALL' || r.stationId === stationFilter)
+    && (statusFilter === 'ALL' || r.status === statusFilter)
+    && (typeFilter === 'ALL' || r.type === typeFilter)
     && (!urgentOnly || r.priority === 'URGENT')
     && (!overdueOnly || (!isRequestClosed(r.status) && !!r.dueAt && Date.parse(r.dueAt) < Date.now()))
     && matchesQuery(query, r.title, r.details, r.requesterName, r.assigneeName, r.addressedToName, r.link?.title, r.lines || []);
   const list = focusedRequest ? [focusedRequest] : listTab === 'DELIVERY' ? delivery.filter(matchesFilters) : requests
       .filter(r => !focusSegmentId || r.link?.segmentId === focusSegmentId)
-      .filter(r => listTab === 'ALL' || (listTab === 'INBOX' ? (supportTrack(r.type) ? handlesSupport(r, currentUser) : r.departmentId === (canManage ? dept : myDept)) : r.requesterId === currentUser.id))
+      .filter(r => listTab === 'ALL' || (listTab === 'INBOX' ? (supportTrack(r.type) ? handlesSupport(r, currentUser) : r.departmentId === (canBrowseTeams ? dept : myDept)) : r.requesterId === currentUser.id))
       .filter((r) => !!focusSegmentId || showClosed || pendingIds.has(r.id) || !isRequestClosed(r.status))
       .filter(r => !!focusSegmentId || matchesFilters(r))
       .sort((a, b) => Number(b.priority === 'URGENT') - Number(a.priority === 'URGENT') || b.createdAt.localeCompare(a.createdAt));
@@ -163,6 +216,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
 
   return (
     <div className="space-y-5">
+      {referenceError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><span>{referenceError}</span><button type="button" onClick={() => setReferenceAttempt(value => value + 1)} className="min-h-11 rounded-lg border border-amber-400 bg-white px-3 font-semibold">إعادة المحاولة</button></div>}
       {focusId && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700"><span>{focusedRequest ? 'الطلب المحدد' : 'العنصر المطلوب غير متاح؛ يمكنك متابعة العمل من القائمة.'}</span><button type="button" onClick={onClearFocus} className="min-h-11 px-3 inline-flex items-center gap-2 text-blue-700"><X className="w-4 h-4" />عرض جميع الطلبات</button></div>}
       {focusSegmentId && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
         <span>طلبات الفقرة: {requests.find(r => r.link?.segmentId === focusSegmentId)?.link?.title || 'الفقرة المحددة'}</span>
@@ -207,7 +261,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
             { id: 'INBOX' as const, label: 'الوارد لقسمي', count: inboxCount, tone: 'violet' as const },
             ...(canSeeDelivery ? [{ id: 'DELIVERY' as const, label: 'تسليم الوسائط', count: delivery.length, tone: 'amber' as const }] : []),
             ...(canCreate ? [{ id: 'SENT' as const, label: 'طلباتي', tone: 'blue' as const }] : []),
-            ...(canManage ? [{ id: 'ALL' as const, label: 'كل الطلبات', tone: 'slate' as const }] : []),
+            ...(canBrowseTeams ? [{ id: 'ALL' as const, label: 'كل الطلبات', tone: 'slate' as const }] : []),
           ]}
         />
         <input
@@ -218,16 +272,16 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           placeholder="بحث بالعنوان أو الشخص أو الخبر…"
           className="col-span-full min-h-11 w-full min-w-0 px-3 border border-slate-300 rounded-lg text-sm bg-white sm:w-56"
         />
-        {listTab === 'INBOX' && canManage && (
+        {listTab === 'INBOX' && canBrowseTeams && (
           <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="القسم" className="min-h-11 min-w-0 px-3 border border-slate-300 rounded-lg text-sm bg-white">
-            {DEPARTMENTS.map((d) => (
+            {departments.filter(d => canManage || departmentHead(d.id, departments) === currentUser.id).map((d) => (
               <option key={d.id} value={d.id}>
                 {labelDepartment(d)}
               </option>
             ))}
           </select>
         )}
-        <select aria-label="نوع الطلب" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={`min-h-11 min-w-0 px-3 border border-slate-300 rounded-lg text-sm bg-white ${listTab === 'INBOX' && canManage ? '' : 'col-span-full'}`}>
+        <select aria-label="نوع الطلب" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={`min-h-11 min-w-0 px-3 border border-slate-300 rounded-lg text-sm bg-white ${listTab === 'INBOX' && canBrowseTeams ? '' : 'col-span-full'}`}>
           <option value="ALL">كل الأنواع</option>
           {REQUEST_TYPES.filter(type => listTab !== 'DELIVERY' || (isMediaDeliveryRequest(type.id) && (canManage || type.departmentId === myDept))).map((t) => (
             <option key={t.id} value={t.id}>
@@ -248,18 +302,27 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
         </label>}
       </div>
 
+      <div className="flex flex-wrap gap-2">
+        <select aria-label="محطة الطلبات" value={stationFilter} onChange={event => setStationFilter(event.target.value)} className="min-h-11 max-w-full rounded-lg border bg-white px-3 text-sm"><option value="ALL">كل المحطات المتاحة</option>{stations.filter(station => stationScope.has(station.id)).map(station => <option key={station.id} value={station.id}>{station.name}</option>)}</select>
+        <select aria-label="حالة الطلبات" value={statusFilter} onChange={event => { setStatusFilter(event.target.value); if (['DONE', 'REJECTED', 'CANCELLED'].includes(event.target.value)) setShowClosed(true); }} className="min-h-11 max-w-full rounded-lg border bg-white px-3 text-sm"><option value="ALL">كل الحالات</option>{['OPEN', 'ACCEPTED', 'DONE', 'REJECTED', 'CANCELLED'].map(status => <option key={status} value={status}>{requestStatusName(status)}</option>)}</select>
+        <button type="button" className="min-h-11 rounded-lg border px-3 text-sm" onClick={() => { setQuery(''); setTypeFilter('ALL'); setUrgentOnly(false); setOverdueOnly(false); setStatusFilter('ALL'); setStationFilter('ALL'); }}>مسح فلاتر الطلبات</button>
+        <span role="status" className="self-center text-xs text-slate-600">{list.length} طلب مطابق</span>
+      </div>
+      {!dataStore.isReady() && <p role="status" className="text-sm text-slate-500">جارٍ تحديث الطلبات…</p>}
       {!isOnline && <p role="status" className="text-sm text-amber-800">لا اتصال بالخادم؛ يمكن مراجعة الطلبات وتحتاج إجراءاتها إلى الاتصال.</p>}
 
       <div className="space-y-2">
         {list.length === 0 && (
           <p className="text-center text-xs text-slate-500 py-10 bg-white border border-dashed border-slate-300 rounded-2xl">
-            {listTab === 'DELIVERY' ? 'لا توجد طلبات وسائط مطابقة بانتظار التسليم.' : listTab === 'INBOX' ? `لا توجد طلبات مفتوحة لقسم ${departmentName(canManage ? dept : myDept)}.` : showClosed ? 'لا توجد طلبات.' : 'لا توجد طلبات مفتوحة. فعّل «عرض المنجز والمغلق» لرؤية ما سبق.'}
+            {listTab === 'DELIVERY' ? 'لا توجد طلبات وسائط مطابقة بانتظار التسليم.' : listTab === 'INBOX' ? `لا توجد طلبات مفتوحة لقسم ${departmentName(canManage ? dept : myDept, departments)}.` : showClosed ? 'لا توجد طلبات.' : 'لا توجد طلبات مفتوحة. فعّل «عرض المنجز والمغلق» لرؤية ما سبق.'}
           </p>
         )}
         {list.map((r) => {
           const type = requestTypeOf(r.type);
           const track = supportTrack(r.type);
-          const isHandler = track ? handlesSupport(r, currentUser) : departmentIdOf(currentUser) === r.departmentId || canManage;
+          const managesRequest = canManage || departmentHead(r.departmentId, departmentsOf(settings)) === currentUser.id;
+          const isHandler = track ? handlesSupport(r, currentUser) : mayHandleDepartmentRequest(r, currentUser, managesRequest, stationScope, requestDestinationStation(r, allUsers.find(user => user.id === r.requesterId)), departments);
+          const recipients = !track && managesRequest && !isRequestClosed(r.status) ? allUsers.filter(user => user.isActive !== false && !user.deletedAt && departmentIdOf(user, departments) === r.departmentId && (!r.stationId || !user.stationId || user.stationId === r.stationId) && user.id !== r.assigneeId) : [];
           const reroute = track && isHandler && r.status === 'OPEN' && supportRecipient(currentUser, track, true)
             ? supportDestinations(currentUser, track, false, r.requesterId) : [];
           const sourceCard = track && r.supportCardId && apiService.getCard(r.supportCardId);
@@ -277,7 +340,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
             <article key={r.id} className={`bg-white border rounded-2xl p-4 space-y-2 ${r.priority === 'URGENT' && !isRequestClosed(r.status) ? 'border-red-300' : 'border-slate-200'}`}>
               <div className="flex flex-wrap items-center gap-2 text-2xs">
                 <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 font-bold">{type?.name}</span>
-                <span className="text-slate-500">إلى: {departmentName(r.departmentId)}</span>
+                <span className="text-slate-500">إلى: {departmentName(r.departmentId, departments)}</span>
                 {r.priority === 'URGENT' && <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">عاجل</span>}
                 <span className={`px-2 py-0.5 rounded-md border font-bold ${pendingWrite ? STATUS_STYLE.ACCEPTED : STATUS_STYLE[r.status]}`}>{pendingWrite ? 'بانتظار تأكيد الخادم' : requestStatusName(r.status)}</span>
                 {overdue && <span className="px-2 py-0.5 rounded-md border border-amber-200 bg-amber-50 text-amber-800 font-bold">متأخر</span>}
@@ -307,9 +370,10 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs text-slate-500">
                 <span>
                   من: {r.requesterName}
-                  {r.requesterDepartmentId ? ` (${departmentName(r.requesterDepartmentId)})` : ''}
+                  {r.requesterDepartmentId ? ` (${departmentName(r.requesterDepartmentId, departments)})` : ''}
                 </span>
-                {r.status === 'OPEN' && !pendingWrite && !track && <span>لدى قسم {departmentName(r.departmentId)} · بانتظار الاستلام</span>}
+                {r.stationId && <span>محطة التنفيذ: {stationName(stations, r.stationId)}</span>}
+                {r.status === 'OPEN' && !pendingWrite && !track && <span>لدى قسم {departmentName(r.departmentId, departments)} · بانتظار الاستلام</span>}
                 {track && (sourceCard ? <button type="button" className="min-h-11 font-semibold text-blue-700" onClick={() => navigateTo.emit(`/cards/${encodeURIComponent(sourceCard.id)}`)}>التكليف الأصلي · {sourceCard.title}</button> : <span>التكليف الأصلي خارج نطاق حسابك</span>)}
                 {r.addressedToName && !r.assigneeName && <span className="font-bold text-violet-700">موجّه إلى: {r.addressedToName}</span>}
                 {r.assigneeName && !pendingWrite && <span>{r.status === 'OPEN' ? 'آخر مستلم' : 'تولّى الطلب'}: {r.assigneeName}</span>}
@@ -326,9 +390,10 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                 ) : <span>المصدر المرتبط غير متاح</span>)}
                 {resultMedia && <button type="button" onClick={() => navigateTo.emit(`/media/${encodeURIComponent(resultMedia.id)}`)} className="min-h-11 text-blue-700 hover:underline break-words min-w-0">المادة المسلّمة: {resultMedia.title || resultMedia.fileName}</button>}
               </div>
+              {r.reviewNote && <p className="text-xs text-violet-800">ملاحظة المراجعة: {r.reviewNote}</p>}
               {r.resolution && <p className="text-2xs text-rose-700">السبب: {r.resolution}</p>}
-              {track && !!r.history?.length && <details className="text-xs text-slate-700">
-                <summary className="min-h-9 cursor-pointer font-semibold">سجل المساندة</summary>
+              {!!r.history?.length && <details className="text-xs text-slate-700">
+                <summary className="min-h-9 cursor-pointer font-semibold">سجل الطلب</summary>
                 <ol className="space-y-1 ps-4">{r.history.map((entry, i) => <li key={i}>{when(entry.at)} · {entry.byName} · {entry.note || requestStatusName(entry.status)}</li>)}</ol>
               </details>}
 
@@ -345,6 +410,10 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                   </label>
                   <button className="min-h-11 px-2 text-xs font-bold text-blue-700">تأكيد إعادة التوجيه</button>
                 </form>}
+                {recipients.length > 0 && <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+                  event.preventDefault(); const destination = new FormData(event.currentTarget).get('recipient');
+                  if (typeof destination === 'string' && destination) void changeStatus(r, { addressedToId: destination, status: 'OPEN' }, 'أُعيد إسناد الطلب وأُشعر المستلم');
+                }}><label className="grid gap-1 text-xs font-semibold">إعادة إسناد الطلب<select required name="recipient" className="min-h-11 max-w-full rounded-lg border px-2"><option value="">اختر زميلاً بالقسم والمحطة</option>{recipients.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}</select></label><button type="submit" className="min-h-11 px-2 text-xs font-bold text-blue-700">تأكيد الإسناد</button></form>}
                 {r.proposedDueAt && !isRequestClosed(r.status) && <div className="flex flex-wrap items-center gap-2 text-xs" aria-label="الموعد البديل">
                   <span>موعد مقترح <time dateTime={r.proposedDueAt}>{when(r.proposedDueAt)}</time></span>
                   {isRequester && <>
@@ -413,7 +482,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                   <button
                     type="button"
                     onClick={async () => {
-                      const ok = await confirmDialog({ title: 'حذف الطلب', message: `حذف الطلب «${r.title}» نهائياً؟ لن يظهر لقسم ${departmentName(r.departmentId)} بعد الآن.`, confirmLabel: 'حذف الطلب', danger: true });
+                      const ok = await confirmDialog({ title: 'حذف الطلب', message: `حذف الطلب «${r.title}» نهائياً؟ لن يظهر لقسم ${departmentName(r.departmentId, departments)} بعد الآن.`, confirmLabel: 'حذف الطلب', danger: true });
                       if (ok) void act(r, async () => { apiService.deleteRequest(r.id); await confirmRequestWrite(r.id); }, 'حُذف الطلب');
                     }}
                     className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-red-200 text-red-700 text-xs font-bold hover:bg-red-50"
@@ -422,8 +491,10 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                     حذف
                   </button>
                 )}
-                {(isRequester || canManage) && r.status === 'DONE' && (
-                  <button type="button" onClick={() => changeStatus(r, { status: 'ACCEPTED' }, 'أُعيد فتح الطلب')} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600">
+                {r.reviewAccepted && <span className="self-center text-xs font-bold text-emerald-800">قُبل التسليم {r.reviewedAt && when(r.reviewedAt)}</span>}
+                {(isRequester || managesRequest) && r.status === 'DONE' && !r.reviewAccepted && <button type="button" className="min-h-11 rounded-lg bg-emerald-700 px-3 text-xs font-bold text-white" onClick={() => changeStatus(r, { reviewAccepted: true }, 'قُبل التسليم وأُشعر المنفذ')}>قبول التسليم</button>}
+                {(isRequester || managesRequest) && r.status === 'DONE' && (
+                  <button type="button" onClick={async () => { const note = await promptDialog({ title: 'إعادة التسليم للتعديل', label: 'ما المطلوب تعديله؟', required: true, multiline: true }); if (note?.trim()) void changeStatus(r, { status: 'ACCEPTED', reviewAccepted: false, reviewNote: note.trim() }, 'أُعيد التسليم للتعديل مع الملاحظة'); }} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600">
                     إعادة فتح
                   </button>
                 )}
@@ -432,6 +503,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           );
         })}
       </div>
+      <CollectionPager collection="requests" query={query} noun="الطلبات" />
 
       <RequestFormPage
         isOpen={formOpen}

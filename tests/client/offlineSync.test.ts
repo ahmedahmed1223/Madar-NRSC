@@ -50,6 +50,67 @@ it('loads paged workspace history and merges server-filtered search results', as
   }
 });
 
+it('emits changed reference/context rows once and batches context media references', async () => {
+  const mediaIds = Array.from({ length: 205 }, (_, index) => `med-context-${index}`);
+  const parent = { c: 'bulletins' as const, id: 'bul-context', v: 1, p: 0, d: { id: 'bul-context', title: 'نشرة سياق' } };
+  const story = { c: 'bulletinStories' as const, id: 'bst-context', v: 1, p: 0, d: { id: 'bst-context', bulletinId: parent.id, mediaIds } };
+  const referenceBatchSizes: number[] = [];
+  const transport = (async (url: string, init: any = {}) => {
+    if (url === '/api/v1/data') return { rev: 1, collections: { bulletins: [], bulletinStories: [], media: [] } };
+    if (url === '/api/v1/data/context') return { success: true, parent, rows: [story] };
+    if (url === '/api/v1/data/references') {
+      const ids = init.json.ids as string[];
+      referenceBatchSizes.push(ids.length);
+      return { success: true, rows: ids.map(id => ({ c: 'media', id, v: 1, p: Number(id.split('-').at(-1)), d: { id, title: id } })) };
+    }
+    throw new Error(`unexpected ${url}`);
+  }) as Transport;
+  const store = new DataStore(transport, false);
+  const events: DataStoreEvent[] = [];
+  try {
+    await store.start('editor');
+    store.subscribe(event => events.push(event));
+    await expect(store.loadCollectionContext('bulletins', parent.id)).resolves.toHaveLength(2);
+    expect(store.get<any[]>(COLLECTIONS.bulletins.storageKey, []).map(row => row.id)).toContain(parent.id);
+    expect(store.get<any[]>(COLLECTIONS.bulletinStories.storageKey, []).map(row => row.id)).toContain(story.id);
+    expect(store.get<any[]>(COLLECTIONS.media.storageKey, [])).toHaveLength(205);
+    expect(referenceBatchSizes).toEqual([200, 5]);
+    expect(events.filter(event => event.type === 'data-changed').map(event => event.type === 'data-changed' ? event.collections : [])).toEqual([
+      ['bulletins', 'bulletinStories'], ['media'], ['media'],
+    ]);
+
+    const eventCount = events.length;
+    await store.loadCollectionContext('bulletins', parent.id);
+    expect(events).toHaveLength(eventCount);
+    expect(referenceBatchSizes).toEqual([200, 5, 200, 5]);
+  } finally { store.stop(); }
+});
+
+it('hydrates every collection page once before complete-screen calculations', async () => {
+  const first = { c: 'tasks' as const, id: 'task-first', v: 1, p: 0, d: { id: 'task-first', title: 'أولى' } };
+  const second = { c: 'tasks' as const, id: 'task-second', v: 1, p: 1, d: { id: 'task-second', title: 'ثانية' } };
+  const third = { c: 'tasks' as const, id: 'task-third', v: 1, p: 2, d: { id: 'task-third', title: 'ثالثة' } };
+  let calls = 0;
+  const transport = (async (url: string) => {
+    if (url === '/api/v1/data') return { rev: 1, collections: { tasks: [first] }, windows: { tasks: { cursor: '0~task-first', hasMore: true } } };
+    if (url.includes('/collections/tasks')) {
+      calls += 1;
+      return calls === 1
+        ? { rows: [second], cursor: '1~task-second', hasMore: true }
+        : { rows: [third], cursor: '2~task-third', hasMore: false };
+    }
+    throw new Error(`unexpected ${url}`);
+  }) as Transport;
+  const store = new DataStore(transport, false);
+  try {
+    await store.start('editor');
+    await store.loadAllCollection('tasks');
+    expect(store.get<any[]>(COLLECTIONS.tasks.storageKey, []).map(task => task.id)).toEqual(['task-first', 'task-second', 'task-third']);
+    expect(store.collectionHasMore('tasks')).toBe(false);
+    expect(calls).toBe(2);
+  } finally { store.stop(); }
+});
+
 class FakeConnectivity implements Connectivity {
   online = true;
   private listeners = new Set<(online: boolean) => void>();
@@ -332,4 +393,29 @@ describe('sync while the connection is down', () => {
     expect(h.syncCalls).toBe(before + 1);
     expect(h.store.pendingCount()).toBe(0);
   });
+});
+
+it('does not replace a newer collaborator update with an older in-flight reference or search result', async () => {
+  const older = { c: 'tasks' as const, id: 'task-concurrent-read', v: 1, p: 0, d: { id: 'task-concurrent-read', title: 'نسخة سابقة', status: 'TODO' } };
+  const newer = { ...older, v: 2, d: { ...older.d, title: 'تحديث الزميل', status: 'COMPLETED' } };
+  let resolveReferences!: (value: unknown) => void;
+  const pendingReferences = new Promise(resolve => { resolveReferences = resolve; });
+  const transport = (async (url: string) => {
+    if (url === '/api/v1/data') return { dbId: 'concurrent-reads', rev: 1, collections: { tasks: [older] } };
+    if (url === '/api/v1/data/references') return pendingReferences;
+    if (url.startsWith('/api/v1/data/changes')) return { rev: 2, reset: false, changes: [newer] };
+    throw new Error(`unexpected ${url}`);
+  }) as Transport;
+  const store = new DataStore(transport, false);
+  try {
+    await store.start('editor');
+    const referenceRead = store.loadReferences('tasks', [older.id]);
+    await store.pull();
+    expect(store.get<any[]>(COLLECTIONS.tasks.storageKey, [])[0]).toMatchObject(newer.d);
+    resolveReferences({ success: true, rows: [older] });
+    await referenceRead;
+    expect(store.get<any[]>(COLLECTIONS.tasks.storageKey, [])[0]).toMatchObject(newer.d);
+    store.mergeSearchRows([older]);
+    expect(store.get<any[]>(COLLECTIONS.tasks.storageKey, [])[0]).toMatchObject(newer.d);
+  } finally { store.stop(); }
 });

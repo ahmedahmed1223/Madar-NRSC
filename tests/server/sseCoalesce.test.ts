@@ -106,3 +106,18 @@ describe('SSE changeBus rev coalescing', () => {
     });
   });
 });
+
+it('merges changed collection hints and falls back to unscoped updates when any producer omits them', () => {
+  vi.useFakeTimers();
+  try {
+    const flush = vi.fn();
+    const coalescer = createRevCoalescer(flush);
+    coalescer.push(1, ['tasks']); coalescer.push(2, ['tasks', 'notifications']);
+    vi.advanceTimersByTime(SSE_REV_COALESCE_MS);
+    expect(flush).toHaveBeenLastCalledWith(2, ['notifications', 'tasks']);
+    coalescer.push(3, ['tasks']); coalescer.push(4);
+    vi.advanceTimersByTime(SSE_REV_COALESCE_MS);
+    expect(flush).toHaveBeenLastCalledWith(4);
+    coalescer.cancel();
+  } finally { vi.useRealTimers(); }
+});

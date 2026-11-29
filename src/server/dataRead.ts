@@ -1,0 +1,85 @@
+import { Router } from "express";
+import { requireAuth } from "./auth";
+import { requireModule } from "./moduleAccess";
+import { isValidCollectionPageCursor, type SyncService } from "./sync";
+import {
+	PAGED_BOOTSTRAP_COLLECTIONS,
+	isCollectionName,
+} from "../shared/collections";
+
+/** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
+export function dataReadRouter(
+	databaseId: string | (() => string),
+	sync: Pick<SyncService, "bootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "workloadSummary">,
+	error: (status: number, message: string) => Error,
+) {
+	const router = Router();
+	router.get("/", requireAuth, (req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		res.json({
+			success: true,
+			dbId: typeof databaseId === "function" ? databaseId() : databaseId,
+			...sync.bootstrap(req.auth!),
+		});
+	});
+  router.get('/operational-summary', requireAuth, requireModule('reports'), (req, res) => {
+    const { days = '30', category = '', department = '' } = req.query;
+    if (typeof days !== 'string' || !['', '7', '30', '90', '365'].includes(days) || typeof category !== 'string' || category.length > 160 || typeof department !== 'string' || department.length > 128) throw error(400, 'فلاتر التقرير غير صالحة');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, data: sync.operationalSummary(req.auth!, { days, category, department }) });
+  });
+	router.get("/workload-summary", requireAuth, requireModule("reports"), (req, res) => {
+		const auth = req.auth!;
+		if (!auth.can("workload.view") && !auth.can("workload.view_department") && !auth.can("workload.view_all"))
+			throw error(403, "لا تملك صلاحية عرض تقرير الأعباء");
+		res.setHeader("Cache-Control", "no-store");
+		res.json({ success: true, complete: true, items: sync.workloadSummary(auth) });
+	});
+	router.get("/episode-summaries", requireAuth, (req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		res.json({ success: true, data: sync.episodeSummaries(req.auth!) });
+	});
+		router.post("/references", requireAuth, (req, res) => {
+		const collection = req.body?.collection;
+		const ids = req.body?.ids;
+		if (!isCollectionName(collection) || !PAGED_BOOTSTRAP_COLLECTIONS.has(collection)) throw error(400, "المجموعة غير متاحة");
+		if (!Array.isArray(ids) || ids.length > 200 || ids.some(id => typeof id !== "string" || id.length > 160)) throw error(400, "قائمة المراجع غير صالحة");
+		const rows = sync.collectionReferences(req.auth!, collection, ids);
+		if (!rows) throw error(403, "لا تملك صلاحية قراءة هذه المجموعة");
+		res.setHeader("Cache-Control", "no-store");
+		res.json({ success: true, rows });
+	});
+		router.post("/context", requireAuth, (req, res) => {
+		const collection = req.body?.collection;
+		const id = req.body?.id;
+		if ((collection !== "episodes" && collection !== "bulletins") || typeof id !== "string" || id.length > 160) throw error(400, "مرجع السياق غير صالح");
+		const context = sync.collectionContext(req.auth!, collection, id);
+		if (!context) throw error(404, "السياق غير متاح");
+		res.setHeader("Cache-Control", "no-store");
+		res.json({ success: true, ...context });
+	});router.get("/collections/:collection", requireAuth, (req, res) => {
+		const name = req.params.collection;
+		if (!isCollectionName(name) || !PAGED_BOOTSTRAP_COLLECTIONS.has(name))
+			throw error(404, "المجموعة غير متاحة");
+		const rawCursor = req.query.cursor;
+		const cursor =
+			rawCursor === undefined
+				? null
+				: typeof rawCursor === "string"
+					? rawCursor
+					: "";
+		const limit = req.query.limit === undefined ? 100 : Number(req.query.limit);
+		const query =
+			typeof req.query.query === "string" ? req.query.query.trim() : "";
+		if (cursor !== null && !isValidCollectionPageCursor(cursor))
+			throw error(400, "مؤشر الصفحة غير صالح");
+		if (!Number.isInteger(limit) || limit < 1 || limit > 200)
+			throw error(400, "حجم الصفحة غير صالح");
+		if (query.length > 120) throw error(400, "عبارة البحث طويلة جداً");
+		const page = sync.collectionPage(req.auth!, name, cursor, limit, query);
+		if (!page) throw error(403, "لا تملك صلاحية قراءة هذه المجموعة");
+		res.setHeader("Cache-Control", "no-store");
+		res.json({ success: true, ...page });
+	});
+	return router;
+}

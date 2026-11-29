@@ -1,10 +1,12 @@
+import { assignmentScope } from '../../shared/assignmentScope';
 import { COLLECTIONS, type EntityRow } from '../../shared/collections';
 import { localDateString } from '../../shared/dates';
 import { newId } from '../../shared/ids';
 import { recalculateRundown } from '../../shared/rundown';
+import { mayHandleDepartmentRequest, requestDestinationStation } from '../../shared/requestScope';
 import { DeptRequest, requestChangeError, requestTypeOf } from '../../shared/production';
 import { handlesSupport, supportRecipient, supportTrack } from '../../shared/trackSupport';
-import { departmentIdOf, findDepartmentId } from '../../shared/departments';
+import { departmentIdOf, departmentHead, departmentsOf, findDepartmentId } from '../../shared/departments';
 import { cardChangeError, cardContextOf, sendBackCard, timeLogMinutes, type CardActor, type CardStep, type ProductionCard } from '../../shared/productionCards';
 import { cardWorkflowAccess, workflowAccess } from '../../shared/workflowAccess';
 import { mayManageTemplate } from '../../shared/workflowPublication';
@@ -33,7 +35,7 @@ import { dataStore } from '../dataStore';
 import { apiFetch } from '../http';
 import { RbacService } from '../rbacService';
 import type { Episode, EpisodeQuestion, Guest, Program, RundownSegment, User } from '../../types';
-import { ApiDomainDeps, getSnapshot, getStored, setStored, STORAGE_KEYS } from './storeContext';
+import { ApiDomainDeps, getReferencedSnapshot, getSnapshot, getStored, setStored, STORAGE_KEYS } from './storeContext';
 
 export interface GuestEpisodeSummary {
   totalAppearances: number;
@@ -60,7 +62,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
 
   // --- PROGRAMS & EPISODES ---
   function getPrograms(): Program[] {
-    const items = getSnapshot<Program[]>(STORAGE_KEYS.PROGRAMS, []);
+    const items = getReferencedSnapshot<Program>('programs');
     // Episode counts are derived from the episodes themselves (never a stale stored counter).
     const counts = new Map<string, number>();
     getSnapshot<Episode[]>(STORAGE_KEYS.EPISODES, []).forEach((e) => {
@@ -563,7 +565,8 @@ export function createProductionApi(deps: ApiDomainDeps) {
       id: data.id || newId('req'),
       type: type.id,
       ...(data.supportCardId ? { supportCardId: data.supportCardId } : {}),
-      departmentId: type.departmentId,
+      departmentId: type.id === 'GENERAL' ? data.departmentId || type.departmentId : type.departmentId,
+      stationId: data.stationId || me.stationId,
       title: data.title.trim(),
       details: data.details?.trim() || '',
       priority: data.priority === 'URGENT' ? 'URGENT' : 'NORMAL',
@@ -572,7 +575,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
       requesterName: me.fullName,
       link: data.link,
       lines: data.lines?.filter((l) => l.trim()),
-      sourceMediaIds: type.id === 'MONTAGE' && data.sourceMediaIds?.length ? data.sourceMediaIds : undefined,
+      sourceMediaIds: (type.id === 'MONTAGE' || !!supportTrack(type.id)) && data.sourceMediaIds?.length ? data.sourceMediaIds : undefined,
       messageOrigin: data.messageOrigin,
       dueAt: data.dueAt,
       ...(data.addressedToId ? { addressedToId: data.addressedToId, addressedToName: data.addressedToName } : {}),
@@ -591,14 +594,17 @@ export function createProductionApi(deps: ApiDomainDeps) {
     if (idx === -1) throw new Error('الطلب غير موجود');
     const before = all[idx];
     const after: DeptRequest = { ...before, ...changes };
+    const settings = deps.getSettings();
+    const departments = departmentsOf(settings);
     if (changes.status === 'ACCEPTED' && before.status === 'OPEN') {
       after.assigneeId = me.id;
       after.assigneeName = me.fullName;
     }
     const err = requestChangeError(before, after, {
       id: me.id,
-      departmentId: departmentIdOf(me),
-      canManage: !supportTrack(before.type) && RbacService.hasPermission(me, 'requests.manage'),
+      departmentId: departmentIdOf(me, departments),
+      canManage: !supportTrack(before.type) && (RbacService.hasPermission(me, 'requests.manage') || departmentHead(before.departmentId, departments) === me.id),
+      handlesRequest: mayHandleDepartmentRequest(before, me, RbacService.hasPermission(me, 'requests.manage') || departmentHead(before.departmentId, departments) === me.id, assignmentScope(me, settings).stations, requestDestinationStation(before, deps.getUsers().find(user => user.id === before.requesterId)), departments),
       handlesSupport: handlesSupport(before, me),
       routesSupport: !!supportTrack(before.type) && supportRecipient(me, supportTrack(before.type)!, true),
     });
