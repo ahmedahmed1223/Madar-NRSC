@@ -177,11 +177,38 @@ describe('Wave 3 — Assignee execution, deliverables protection, and task/card 
     }, updated.v)]);
     expect(spoofFile.body.results[0].ok).toBe(false);
 
+    // Assignee CANNOT rename or change note on manager's deliverable
+    const renameForeign = await sync(execA, [upsert('tasks', {
+      ...updated.d,
+      deliverables: updated.d.deliverables.map((d: any) =>
+        d.id === managerFile.id ? { ...d, name: 'tampered-brief.txt' } : d,
+      ),
+    }, updated.v)]);
+    expect(renameForeign.body.results[0].ok).toBe(false);
+
+    const noteForeign = await sync(execA, [upsert('tasks', {
+      ...updated.d,
+      deliverables: updated.d.deliverables.map((d: any) =>
+        d.id === 'dlv-mgr-link' ? { ...d, note: 'ملاحظة مزوّرة على مرفق الزميل' } : d,
+      ),
+    }, updated.v)]);
+    expect(noteForeign.body.results[0].ok).toBe(false);
+
+    // Assignee CAN edit name and note on their own deliverable
+    const editOwn = await sync(execA, [upsert('tasks', {
+      ...updated.d,
+      deliverables: updated.d.deliverables.map((d: any) =>
+        d.id === 'dlv-exec-link' ? { ...d, name: 'مسودة خارجية محدّثة', note: 'نسخة ثانية' } : d,
+      ),
+    }, updated.v)]);
+    expect(editOwn.body.results[0].ok).toBe(true);
+    const afterOwnEdit = server.db.getRow('tasks', 'tsk-w3-1')!;
+
     // Assignee CAN remove their own deliverable
     const delOwn = await sync(execA, [upsert('tasks', {
-      ...updated.d,
-      deliverables: updated.d.deliverables.filter((d: any) => d.id !== 'dlv-exec-link'),
-    }, updated.v)]);
+      ...afterOwnEdit.d,
+      deliverables: afterOwnEdit.d.deliverables.filter((d: any) => d.id !== 'dlv-exec-link'),
+    }, afterOwnEdit.v)]);
     expect(delOwn.body.results[0].ok).toBe(true);
   });
 
@@ -301,5 +328,33 @@ describe('Wave 3 — Assignee execution, deliverables protection, and task/card 
     expect(attachRes.body.results[0].ok).toBe(true);
     await admin.get(cardUp.body.deliverable.url).expect(200);
     await execB.get(cardUp.body.deliverable.url).expect(404);
+
+    // Admin adds a link deliverable to the card; execA cannot modify its name or note
+    const cardAfterExec = server.db.getRow('productionCards', 'crd-w3-1')!;
+    const adminAddLink = await sync(admin, [upsert('productionCards', {
+      ...cardAfterExec.d,
+      deliverables: [
+        ...cardAfterExec.d.deliverables,
+        { id: 'dlv-card-mgr-link', kind: 'link', name: 'مرجع المدير', url: 'https://example.com/card-ref', note: 'ملاحظة أصلية' },
+      ],
+    }, cardAfterExec.v)]);
+    expect(adminAddLink.body.results[0].ok).toBe(true);
+    const cardWithMgrLink = server.db.getRow('productionCards', 'crd-w3-1')!;
+
+    const cardRenameForeign = await sync(execA, [upsert('productionCards', {
+      ...cardWithMgrLink.d,
+      deliverables: cardWithMgrLink.d.deliverables.map((d: any) =>
+        d.id === 'dlv-card-mgr-link' ? { ...d, name: 'اسم مبدل' } : d,
+      ),
+    }, cardWithMgrLink.v)]);
+    expect(cardRenameForeign.body.results[0].ok).toBe(false);
+
+    const cardNoteForeign = await sync(execA, [upsert('productionCards', {
+      ...cardWithMgrLink.d,
+      deliverables: cardWithMgrLink.d.deliverables.map((d: any) =>
+        d.id === 'dlv-card-mgr-link' ? { ...d, note: 'ملاحظة مبدلة' } : d,
+      ),
+    }, cardWithMgrLink.v)]);
+    expect(cardNoteForeign.body.results[0].ok).toBe(false);
   });
 });
