@@ -164,6 +164,77 @@ function extractWorkUploadId(item: Partial<TaskDeliverable>): string | undefined
   return fromField || fromUrl;
 }
 
+/** Extracts unique `work_uploads` IDs referenced by a task or productionCard's `deliverables`. */
+export function workUploadIdsFromEntity(doc: any): string[] {
+  if (!Array.isArray(doc?.deliverables)) return [];
+  const ids = new Set<string>();
+  for (const item of doc.deliverables) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.uploadId === 'string' && /^[A-Za-z0-9_-]+$/.test(item.uploadId)) {
+      ids.add(item.uploadId);
+    }
+    if (typeof item.url === 'string' && item.url.startsWith(WORK_FILE_URL_PREFIX)) {
+      const id = item.url.slice(WORK_FILE_URL_PREFIX.length).split(/[?#]/, 1)[0];
+      if (/^[A-Za-z0-9_-]+$/.test(id)) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
+function deleteWorkUploadRecordAndFile(db: NewsroomDatabase, dataDir: string, record: WorkUploadRecord): void {
+  db.deleteWorkUpload(record.id);
+  const baseName = record.storedName ? path.basename(record.storedName) : '';
+  if (baseName && baseName === record.storedName && baseName !== '.' && baseName !== '..' && !baseName.includes('\\')) {
+    const filePath = path.join(uploadsDir(dataDir), baseName);
+    try {
+      fs.rmSync(filePath, { force: true });
+    } catch (err) {
+      logger.warn('failed to delete work upload file', { id: record.id, error: String(err) });
+    }
+  }
+}
+
+/** Removes a `work_uploads` record and its file on disk if no active or trashed task/card still references it. */
+export function removeUnreferencedWorkUpload(db: NewsroomDatabase, dataDir: string, uploadId: string): boolean {
+  if (db.isWorkUploadReferenced(uploadId)) return false;
+  const record = db.getWorkUpload(uploadId);
+  if (!record) return false;
+  deleteWorkUploadRecordAndFile(db, dataDir, record);
+  return true;
+}
+
+/**
+ * Purges up to `limit` orphan `work_uploads` older than `cutoffIso` that are no longer referenced
+ * by any active or trashed task/card, paginating past older referenced rows in a single ref pass.
+ */
+export function purgeOrphanWorkUploads(
+  db: NewsroomDatabase,
+  dataDir: string,
+  cutoffIso: string,
+  limit = 1000,
+  batchSize = Math.max(limit, 500),
+): number {
+  if (limit <= 0) return 0;
+  const pageSize = Math.max(1, batchSize);
+  const referenced = db.referencedWorkUploadIds();
+  let removed = 0;
+  let cursor: { createdAt: string; id: string } | undefined;
+  while (removed < limit) {
+    const batch = db.listWorkUploadsBefore(cutoffIso, pageSize, cursor);
+    if (batch.length === 0) break;
+    for (const record of batch) {
+      if (referenced.has(record.id)) continue;
+      deleteWorkUploadRecordAndFile(db, dataDir, record);
+      removed += 1;
+      if (removed >= limit) break;
+    }
+    if (batch.length < pageSize) break;
+    const last = batch[batch.length - 1];
+    cursor = { createdAt: last.createdAt, id: last.id };
+  }
+  return removed;
+}
+
 /**
  * Validates and stamps `deliverables` on `tasks` and `productionCards` during sync,
  * ensuring no user can attach another user's private `work_uploads` record.

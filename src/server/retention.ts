@@ -4,6 +4,7 @@ import { isTaskTrashCollection, TRASH_COLLECTIONS, trashRetentionError, type Tra
 import { logger } from './logger';
 import { changeBus } from './sync';
 import { removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
+import { purgeOrphanWorkUploads, removeUnreferencedWorkUpload, workUploadIdsFromEntity } from './workDeliverables';
 
 export interface RetentionConfig {
   trashDays: number;
@@ -55,10 +56,17 @@ export function runRetention(db: NewsroomDatabase, dataDir: string, cfg: Retenti
   const removed: Record<string, number> = {};
   const purge = (collection: CollectionName, ids: string[]) => {
     for (const id of ids) {
-      const uploadId = collection === 'media' ? uploadIdFromMedia(db.getRow('media', id)?.d) : null;
+      const rowData = collection === 'media' || collection === 'tasks' || collection === 'productionCards'
+        ? db.getRow(collection, id)?.d
+        : null;
+      const uploadId = collection === 'media' ? uploadIdFromMedia(rowData) : null;
+      const workUploadIds = collection === 'tasks' || collection === 'productionCards'
+        ? workUploadIdsFromEntity(rowData)
+        : [];
       if (!db.deleteRow(collection, id, null)) continue;
       removed[collection] = (removed[collection] || 0) + 1;
       if (uploadId) removeUnreferencedMediaUpload(db, dataDir, uploadId);
+      for (const workUploadId of workUploadIds) removeUnreferencedWorkUpload(db, dataDir, workUploadId);
     }
   };
 
@@ -88,7 +96,8 @@ export function runRetention(db: NewsroomDatabase, dataDir: string, cfg: Retenti
     purge('wires', db.retentionCandidates('wires', 'updated', cutoff(cfg.wireDays), 5000));
   }
   const history = db.purgeOrphanHistory();
+  const workUploads = purgeOrphanWorkUploads(db, dataDir, cutoff(1));
   if (Object.keys(removed).length) changeBus.emit('rev', db.currentRev());
-  if (Object.keys(removed).length || history) logger.info('retention cleanup', { removed, history });
-  return { removed, history };
+  if (Object.keys(removed).length || history || workUploads) logger.info('retention cleanup', { removed, history, workUploads });
+  return { removed, history, workUploads };
 }

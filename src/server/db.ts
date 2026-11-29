@@ -992,6 +992,75 @@ export class NewsroomDatabase {
     this.db.prepare('DELETE FROM work_uploads WHERE id = ?').run(id);
   }
 
+  /**
+   * Returns true if any non-permanently-deleted task or productionCard (including trashed/soft-deleted ones
+   * that can still be restored) references this work upload in its `deliverables`.
+   */
+  isWorkUploadReferenced(uploadId: string): boolean {
+    const rows = this.db
+      .prepare(`SELECT data FROM entities WHERE collection IN ('tasks', 'productionCards') AND deleted = 0 AND instr(data, ?) > 0`)
+      .all(uploadId) as { data: string }[];
+    const expectedUrl = `/api/v1/work/files/${uploadId}`;
+    return rows.some(({ data }) => {
+      const parsed = JSON.parse(data);
+      if (!Array.isArray(parsed?.deliverables)) return false;
+      return parsed.deliverables.some((item: any) => item && (
+        item.uploadId === uploadId ||
+        (typeof item.url === 'string' && item.url.split(/[?#]/, 1)[0] === expectedUrl)
+      ));
+    });
+  }
+
+  /**
+   * Returns all `work_uploads` IDs referenced by any non-permanently-deleted task or productionCard
+   * (including trashed/soft-deleted ones that can still be restored) in a single pass.
+   */
+  referencedWorkUploadIds(): Set<string> {
+    const rows = this.db
+      .prepare(`SELECT data FROM entities WHERE collection IN ('tasks', 'productionCards') AND deleted = 0`)
+      .all() as { data: string }[];
+    const prefix = '/api/v1/work/files/';
+    const referenced = new Set<string>();
+    for (const { data } of rows) {
+      const parsed = JSON.parse(data);
+      if (!Array.isArray(parsed?.deliverables)) continue;
+      for (const item of parsed.deliverables) {
+        if (!item || typeof item !== 'object') continue;
+        if (typeof item.uploadId === 'string' && item.uploadId) referenced.add(item.uploadId);
+        if (typeof item.url === 'string' && item.url.startsWith(prefix)) {
+          const id = item.url.slice(prefix.length).split(/[?#]/, 1)[0];
+          if (id) referenced.add(id);
+        }
+      }
+    }
+    return referenced;
+  }
+
+  listWorkUploadsBefore(
+    cutoffIso: string,
+    limit = 1000,
+    after?: { createdAt: string; id: string },
+  ): WorkUploadRecord[] {
+    const rows = after
+      ? (this.db
+          .prepare(
+            'SELECT * FROM work_uploads WHERE created_at < ? AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at ASC, id ASC LIMIT ?',
+          )
+          .all(cutoffIso, after.createdAt, after.createdAt, after.id, limit) as any[])
+      : (this.db
+          .prepare('SELECT * FROM work_uploads WHERE created_at < ? ORDER BY created_at ASC, id ASC LIMIT ?')
+          .all(cutoffIso, limit) as any[]);
+    return rows.map((r) => ({
+      id: r.id,
+      storedName: r.stored_name,
+      originalName: r.original_name,
+      mimeType: r.mime_type,
+      sizeBytes: Number(r.size_bytes),
+      uploadedBy: r.uploaded_by,
+      createdAt: r.created_at,
+    }));
+  }
+
   workEntitiesWithDeliverable(uploadId: string): { c: 'tasks' | 'productionCards'; d: any }[] {
     const rows = this.db
       .prepare(`SELECT collection, data FROM entities WHERE collection IN ('tasks', 'productionCards') AND deleted = 0 AND instr(data, ?) > 0`)

@@ -431,12 +431,20 @@ const foreignDeliverablesTampered = (before: any, after: any, actorId: string) =
   const prev = Array.isArray(before?.deliverables) ? before.deliverables : [];
   const next = Array.isArray(after?.deliverables) ? after.deliverables : [];
   const nextById = new Map<string, any>(next.filter((d: any) => d?.id).map((d: any) => [d.id, d]));
+  const normText = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
   for (const item of prev) {
     if (!item?.id) continue;
     const ownerId = item.addedById || item.uploadedById;
     if (!ownerId || ownerId === actorId) continue;
     const kept = nextById.get(item.id);
-    if (!kept || kept.kind !== item.kind || kept.url !== item.url || (kept.uploadId ?? null) !== (item.uploadId ?? null)) {
+    if (
+      !kept ||
+      kept.kind !== item.kind ||
+      kept.url !== item.url ||
+      (kept.uploadId ?? null) !== (item.uploadId ?? null) ||
+      normText(kept.name) !== normText(item.name) ||
+      normText(kept.note) !== normText(item.note)
+    ) {
       return true;
     }
   }
