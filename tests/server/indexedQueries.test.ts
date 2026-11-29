@@ -5,6 +5,18 @@ let server: Awaited<ReturnType<typeof createTestServer>>;
 
 beforeAll(async () => {
   server = await createTestServer();
+  if (server.db.engine === 'postgresql') {
+    const postgres = (server.db as any).db;
+    // A real selectivity fixture: small seed data can legitimately favor a collection index.
+    postgres.query(`INSERT INTO entities(collection,id,data,position,version,rev,deleted,created_at,updated_at)
+      SELECT (ARRAY['bookings','news','stories','wires','programs'])[1 + (n % 5)],
+        'index-selectivity-' || n,
+        jsonb_build_object('id', 'index-selectivity-' || n, 'resourceId', 'resource-' || n,
+          'categoryId', 'category-' || n, 'sourceId', 'source-' || n, 'typeId', 'type-' || n),
+        n, 1, 0, 0, '2026-11-29', '2026-11-29'
+      FROM generate_series(1, 4000) AS fixture(n)`);
+    postgres.exec('ANALYZE entities');
+  }
 });
 afterAll(() => server.close());
 
