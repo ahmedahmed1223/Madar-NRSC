@@ -1421,6 +1421,9 @@ export class NewsroomDatabase {
   /** Uploads older than `olderThanMs` that no live media record or message points to. */
   findOrphanUploads(olderThanMs: number): UploadRecord[] {
     const cutoff = new Date(Date.now() - olderThanMs).toISOString();
+    const messageReference = this.engine === 'postgresql'
+      ? "e.data @> jsonb_build_object('attachments', jsonb_build_array(jsonb_build_object('id', u.id)))"
+      : "EXISTS (SELECT 1 FROM json_each(e.data, '$.attachments') AS attachment WHERE CASE WHEN attachment.type = 'object' THEN json_extract(attachment.value, '$.id') END = u.id)";
     const rows = this.db
       .prepare(
         `SELECT u.id FROM uploads u
@@ -1431,7 +1434,7 @@ export class NewsroomDatabase {
            )
            AND NOT EXISTS (
              SELECT 1 FROM entities e
-             WHERE e.collection = 'messages' AND e.deleted = 0 AND instr(e.data, '"id":"' || u.id || '"') > 0
+             WHERE e.collection = 'messages' AND e.deleted = 0 AND ${messageReference}
            )`
       )
       .all(cutoff) as { id: string }[];

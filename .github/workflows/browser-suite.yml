@@ -1,0 +1,58 @@
+name: Complete browser suite
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browsers-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: postgres:19.0-trixie
+        env:
+          POSTGRES_DB: madar_browser
+          POSTGRES_USER: madar_browser
+          POSTGRES_PASSWORD: madar_browser
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U madar_browser -d madar_browser"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Complete isolated browser file shard
+        env:
+          E2E_FILE_SHARD: ${{ matrix.shard }}/4
+          E2E_FILE_WORKERS: '2'
+          POSTGRES_URL: postgresql://madar_browser:madar_browser@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_browser
+          DATABASE_ENGINE: sqlite
+        run: node tests/e2e/run-isolated.mjs
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-shard-${{ matrix.shard }}-failures
+          path: test-results/
+          retention-days: 7

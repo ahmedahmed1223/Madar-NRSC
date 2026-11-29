@@ -45,7 +45,7 @@ jobs:
           npm test -- tests/server/postgresDriver.test.ts tests/server/postgresReadPool.test.ts
           tests/server/taskAssigneeIndex.test.ts tests/server/databasePerformanceMigration.test.ts
           tests/server/taskScheduling.test.ts tests/server/requestRouting.test.ts tests/server/chat.test.ts
-          tests/server/announcements.test.ts tests/server/operationalReports.test.ts
+          tests/server/announcements.test.ts tests/server/announcementAudience.test.ts tests/server/settingsIsolation.test.ts tests/server/operationalReports.test.ts
           tests/server/trash.test.ts tests/server/retention.test.ts tests/server/externalIntake.test.ts
           tests/server/primaryMediaStorage.test.ts tests/server/station-binding-retention.test.ts
           tests/server/station-bound-planning.test.ts tests/server/stationHierarchy.test.ts
