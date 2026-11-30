@@ -35,7 +35,7 @@ import {
 
 interface Props {
   currentUser: User;
-  onOpenBulletin: (id: string) => void;
+  onOpenBulletin: (id: string, edit?: boolean) => void;
 }
 
 const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -81,8 +81,8 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
   const [formatDraft, setFormatDraft] = useState<FormatDraft | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => { void dataStore.searchCollection('bulletins', date).catch(() => undefined); }, [date]);
-  const openRundown = (id: string) => {
-    void dataStore.loadCollectionContext('bulletins', id).then(() => onOpenBulletin(id)).catch(error => flash(false, error instanceof Error ? error.message : 'تعذر تحميل سياق النشرة'));
+  const openRundown = (id: string, edit = false) => {
+    void dataStore.loadCollectionContext('bulletins', id).then(() => onOpenBulletin(id, edit)).catch(error => flash(false, error instanceof Error ? error.message : 'تعذر تحميل سياق النشرة'));
   };
 
   const flash = (ok: boolean, text: string) => {
@@ -115,6 +115,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
     });
 
   const [importing, setImporting] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const submitNew = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -306,12 +307,12 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                 const status = isLive ? 'ON_AIR' : b.status;
                 const delta = timingDelta(timing.overUnder);
                 return (
+                  <article key={b.id} className="min-w-0 rounded-xl border border-slate-200 bg-white">
                   <button
-                    key={b.id}
                     type="button"
                     onClick={() => openRundown(b.id)}
                     aria-label={`فتح ${b.title}`}
-                    className="print-text text-right bg-white p-4 rounded-2xl border border-slate-200 hover:border-blue-400 hover:shadow-md transition-all space-y-3"
+                    className="print-text w-full rounded-xl p-4 text-right hover:bg-slate-50 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -346,6 +347,25 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                       <div className="h-full bg-emerald-500" style={{ width: `${live.length ? (approved / live.length) * 100 : 0}%` }} />
                     </div>
                   </button>
+                  {!isLive && (canManage || b.editorId === currentUser.id) && <div className="flex flex-wrap gap-2 border-t border-slate-200 px-4 py-2">
+                    <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50"
+                      onClick={() => openRundown(b.id, true)}><Edit2 size={15} aria-hidden="true" /> تعديل النشرة</button>
+                    {canManage && <button type="button" disabled={deleting !== null}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      onClick={async () => {
+                        if (!(await confirmDialog(`نقل «${b.title}» إلى السلة؟`))) return;
+                        setDeleting(b.id);
+                        try {
+                          apiService.deleteBulletin(b.id);
+                          await confirmSaved('bulletins', b.id, 'نُقلت النشرة إلى السلة');
+                        } catch (error) {
+                          flash(false, error instanceof Error ? error.message : 'تعذّر نقل النشرة إلى السلة');
+                        } finally {
+                          setDeleting(null);
+                        }
+                      }}><Trash2 size={15} aria-hidden="true" /> نقل إلى السلة</button>}
+                  </div>}
+                  </article>
                 );
               })}
             </div>

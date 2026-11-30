@@ -28,7 +28,7 @@ const WORKSPACES: ReadonlyArray<readonly [path: string, heading: string | RegExp
   ['/bookings', 'حجز الموارد'],
   ['/roster', 'جدول المناوبات'],
   ['/roster/handover', 'تسليم الوردية'],
-  ['/workload', 'متابعة الفرق والتكاليف'],
+  ['/workload', 'متابعة الفرق والتكليفات'],
   ['/reports', 'التقارير'],
   ['/audit', 'سجل التدقيق'],
   ['/users', 'المستخدمون والصلاحيات'],

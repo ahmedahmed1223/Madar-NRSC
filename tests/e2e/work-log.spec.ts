@@ -5,8 +5,7 @@ test('an employee records several achievements in one daily batch', async ({ bro
   const staff = await signIn(browser, 'journalist@akhbar.tv');
   try {
     const page = staff.page;
-    await page.goto('/tasks');
-    await page.getByRole('button', { name: 'سجل العمل', exact: true }).click();
+    await page.goto('/work-log');
     await expect(page.getByRole('heading', { name: 'سجل العمل', exact: true })).toBeVisible();
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
     await page.getByLabel('تاريخ العمل').fill(today);

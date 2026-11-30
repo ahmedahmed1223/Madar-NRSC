@@ -19,6 +19,10 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await page.getByLabel('عنوان النشرة', { exact: true }).fill('نشرة Excel للاختبار');
     await page.getByLabel('ملف إعداد النشرة').setInputFiles(file);
     await expect(page.getByLabel('ورقة العمل')).toContainText('الظهيرة');
+    await page.getByRole('button', { name: 'معاينة بيانات الملف' }).click();
+    const workbook = page.getByRole('dialog', { name: 'معاينة ورقة العمل' });
+    await expect(workbook.getByRole('table')).toBeVisible();
+    await workbook.getByRole('button', { name: 'إغلاق' }).click();
     await page.getByRole('button', { name: 'التالي', exact: true }).click();
     await expect(page.getByLabel('أول صف بيانات')).toHaveValue('5');
     await page.getByRole('button', { name: 'التالي', exact: true }).click();
@@ -26,6 +30,21 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await page.getByRole('button', { name: 'حفظ النشرة والتكليفات', exact: true }).click();
     await expect(page).toHaveURL(/\/bulletins\/bul-/);
     await expect(page.getByRole('heading', { name: 'نشرة Excel للاختبار' })).toBeVisible();
+    await page.goto('/bulletins');
+    const bulletinCard = (name: string) => page.getByRole('article').filter({ has: page.getByRole('heading', { name }) });
+    const original = bulletinCard('نشرة Excel للاختبار');
+    await original.getByRole('button', { name: 'تعديل النشرة', exact: true }).click();
+    const edit = page.getByRole('region', { name: 'بيانات النشرة' });
+    const title = edit.getByLabel('العنوان', { exact: true });
+    await expect(title).toHaveValue('نشرة Excel للاختبار');
+    await title.fill('نشرة Excel بعد التعديل');
+    await edit.getByRole('button', { name: 'حفظ', exact: true }).click();
+    await expect(edit).toBeHidden();
+    await page.goto('/bulletins');
+    const card = bulletinCard('نشرة Excel بعد التعديل');
+    await card.getByRole('button', { name: 'نقل إلى السلة', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد', exact: true }).click();
+    await expect(card).toHaveCount(0);
   } finally {
     await account.close();
   }

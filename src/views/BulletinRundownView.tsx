@@ -82,6 +82,8 @@ interface Props {
   bulletinId: string;
   currentUser: User;
   onBack: () => void;
+  editOnOpen?: boolean;
+  onEditOpened?: () => void;
   onOpenOnAir: (id: string) => void;
   onOpenNews?: (id: string) => void;
 }
@@ -95,7 +97,7 @@ const STATUS_TONE: Record<string, string> = {
 const PULLABLE = ['APPROVED', 'SCHEDULED', 'PUBLISHED', 'UNDER_REVIEW'];
 const NEWS_STATUS: Record<string, string> = { APPROVED: 'معتمد', SCHEDULED: 'مجدول', PUBLISHED: 'منشور', UNDER_REVIEW: 'قيد المراجعة' };
 
-export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, onBack, onOpenOnAir, onOpenNews }) => {
+export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, onBack, onOpenOnAir, onOpenNews, editOnOpen, onEditOpened }) => {
   useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media'], 1000);
   const bulletin = apiService.getBulletins().find((b) => b.id === bulletinId);
   const all = apiService.getBulletinStories(bulletinId);
@@ -189,6 +191,14 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   const paces = usePresenterPaces();
   const paceFor = (story: BulletinStory) => paces.get(presenterKey(bulletin ? storyPresenter(bulletin, story) : story.anchorName));
   const timing = bulletin ? bulletinTiming(bulletin, all, story => paceFor(story)?.wpm) : null;
+  useEffect(() => {
+    if (!editOnOpen || !bulletin) return;
+    if (canManage && apiService.getOnAir(bulletin.id)?.status !== 'LIVE') {
+      setMeta({ ...bulletin, minutes: String(bulletin.plannedSeconds / 60), anchorsText: bulletin.anchors.join('، ') });
+    }
+    onEditOpened?.();
+  }, [bulletin, canManage, editOnOpen, onEditOpened]);
+
   if (!bulletin || !timing) {
     return (
       <div className="bg-white p-10 rounded-2xl border border-slate-200 text-center text-sm text-slate-500">
@@ -446,13 +456,13 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
         </div>
         <ReadinessPanel issues={readinessIssues} stories={all} users={users} onOpen={setEditing} airStoryCount={air.length} timingText={`مدة القصص ${mmss(timing.total)} من ${mmss(timing.planned)} · ${delta.text}`} />
           <div className="flex flex-wrap items-center gap-1.5">
-            {canManage && (
+            {canManage && onAir?.status !== 'LIVE' && (
               <button
                 type="button"
                 onClick={() => setMeta({ ...bulletin, minutes: String(Math.round(bulletin.plannedSeconds / 60)), anchorsText: bulletin.anchors.join('، ') })}
                 className="flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
               >
-                <Settings2 className="w-4 h-4" /> بيانات النشرة
+                <Settings2 className="w-4 h-4" /> تعديل النشرة
               </button>
             )}
             <button type="button" onClick={() => setPrompter(true)} className="flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">
@@ -1070,18 +1080,18 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
             />
             {!can('bulletins.manage') && <p className="text-2xs text-slate-500">تغيير مسار الاعتماد لمسؤولي النشرات.</p>}
             <div className="flex flex-wrap justify-between gap-2 pt-3 border-t border-slate-100">
-              {can('bulletins.manage') ? (
+              {can('bulletins.manage') && onAir?.status !== 'LIVE' ? (
                 <button
                   type="button"
                   onClick={async () => {
-                    if (!(await confirmDialog(`حذف «${bulletin.title}»؟`))) return;
+                    if (!(await confirmDialog(`نقل «${bulletin.title}» إلى السلة؟`))) return;
                     if (!await attempt(() => apiService.deleteBulletin(bulletin.id), bulletin.id, 'bulletins')) return;
                     setMeta(null);
                     onBack();
                   }}
                   className="px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-xl"
                 >
-                  حذف النشرة
+                  نقل النشرة إلى السلة
                 </button>
               ) : (
                 <span />

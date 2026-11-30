@@ -133,6 +133,9 @@ export function parsePath(address: string): {
 }
 
 const TITLES: Record<string, string> = {
+  'work-log': 'سجل العمل',
+  'work-log-settings': 'إعدادات سجل العمل',
+  'work-log-reports': 'متابعة سجل العمل',
   announcements: 'التعاميم والإعلانات',
   dashboard: 'الرئيسية',
   wires: 'المصادر',
@@ -157,7 +160,7 @@ const TITLES: Record<string, string> = {
   'personal-notes': 'ملاحظاتي',
   'personal-tasks': 'مهامي الشخصية',
   cards: 'التكليفات',
-  workload: 'متابعة الفرق والتكاليف',
+  workload: 'متابعة الفرق والتكليفات',
   requests: 'طلبات الأقسام',
   tasks: 'المهام',
   bookings: 'حجز الموارد',

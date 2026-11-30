@@ -8,6 +8,7 @@ import {
 } from '../shared/rbac';
 import { workflowAccess } from '../shared/workflowAccess';
 import { WORKFLOW_TRACKS } from '../shared/workflowTracks';
+import { managesWorkLogFamilies, workLogDepartments } from '../shared/workLogScope';
 import { canOpenScreen } from '../shared/screens';
 import { departmentsLedBy, departmentsOf } from '../shared/departments';
 import { assignedWorkOnly } from '../shared/assignedWork';
@@ -130,6 +131,15 @@ export class RbacService {
   static canOpenScreen(user: User | undefined | null, nav: string, includeDepartmentWork = true): boolean {
     if (!user || !this.isScreenModuleAvailable(user, nav)) return false;
     const roles = this.getRoleDefinitions();
+    if (nav === 'work-log' || nav === 'work-log-settings' || nav === 'work-log-reports') {
+      if (!this.hasPermission(user, 'tasks.view')) return false;
+      if (nav === 'work-log') return this.canOpenScreen(user, 'tasks');
+      const settings = dataStore.get<SystemSettings | null>(COLLECTIONS.settings.storageKey, null);
+      const configuration = nav === 'work-log-settings';
+      return (configuration && managesWorkLogFamilies(user)) ||
+        workLogDepartments({ user, can: permission => this.hasPermission(user, permission) },
+          departmentsOf(settings), settings ?? undefined, configuration).length > 0;
+    }
     if (nav === 'trash') return this.availableTrashCollections(user).length > 0;
     if ((nav === 'workload' || nav === 'tasks') && includeDepartmentWork && this.leadsDepartment(user)) return true;
     const can = (permission: string) => this.hasPermission(user, permission);

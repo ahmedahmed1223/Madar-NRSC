@@ -1,3 +1,6 @@
+import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
+import { navigateTo } from '../../services/uiEvents';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { WorkLogDraftEntry, WorkLogFieldValue, WorkLogSource } from '../../shared/workLogBatch';
 import type { WorkLogField, WorkLogTemplate } from '../../shared/workLogTemplates';
@@ -6,20 +9,17 @@ import type { WorkLogReviewStatus, workLogReport } from '../../shared/workLogRep
 
 const input = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const button = 'min-h-10 rounded-lg border border-slate-300 px-3 font-bold disabled:opacity-50';
-const kinds: Record<WorkLogField['kind'], string> = {
-  text: 'نص', number: 'رقم', date: 'تاريخ', choice: 'قائمة منسدلة',
-  multiChoice: 'اختيار متعدد', checkbox: 'مربع تحديد', attachment: 'معرّف مرفق من المكتبة',
-};
 const statuses: Record<WorkLogReviewStatus, string> = {
   recorded: 'مسجّل', pending: 'بانتظار الاعتماد', approved: 'معتمد', returned: 'معاد للتعديل',
 };
-type Config = { departmentId: string; graceDays: number; templates: WorkLogTemplate[] };
+export type Config = { departmentId: string; graceDays: number; templates: WorkLogTemplate[] };
 type RecordEntry = WorkLogDraftEntry & { id: string; employeeName: string; workDate: string;
-  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; note?: string; canReview?: boolean };
-type Data = { canReport: boolean; configuration: Config | null; manageable: (Config & { name: string })[];
+  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; note?: string; own: boolean; canReview?: boolean };
+export type Data = { canReport: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
+  reportEmployees: { employeeId: string; name: string }[];
   entries: RecordEntry[]; completed: CompletedWorkLogItem[]; report: ReturnType<typeof workLogReport> };
 
-async function request<T>(path = '', body?: unknown, method = 'POST'): Promise<T> {
+export async function request<T>(path = '', body?: unknown, method = 'POST'): Promise<T> {
   const response = await fetch('/api/v1/work-log' + path, body === undefined ? undefined : {
     method, headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' }, body: JSON.stringify(body),
   });
@@ -50,15 +50,14 @@ function EntryField({ field, value, onChange }: { field: WorkLogField; value?: W
   </label>;
 }
 
-export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onClose: () => void; onOpenLink?: (path: string) => void; reportOnly?: boolean }) {
+export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onClose?: () => void; onOpenLink?: (path: string) => void; reportOnly?: boolean }) {
   const [data, setData] = useState<Data | null>(null);
   const [date, setDate] = useState('');
   const [entries, setEntries] = useState<WorkLogDraftEntry[]>([]);
-  const [editing, setEditing] = useState<Config | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [reportFilter, setReportFilter] = useState({ from: '', to: '', departmentId: '' });
+  const [reportFilter, setReportFilter] = useState({ from: '', to: '', departmentId: '', employeeId: '' });
   const [notes, setNotes] = useState<Record<string, string>>({});
   const refresh = async () => setData(await request<Data>());
   useEffect(() => { void refresh().catch(err => setError(err.message)); }, []);
@@ -68,6 +67,8 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     catch (err) { setError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.'); }
     finally { setBusy(false); }
   };
+  const visibleEntries = data?.entries.filter(entry => reportOnly ? entry.canReview || entry.own : entry.own) ?? [];
+  const visibleCompletions = data?.completed.filter(entry => reportOnly || entry.employeeId === apiService.getCurrentUser()?.id) ?? [];
   const templates = data?.configuration?.templates ?? [];
   const patchEntry = (index: number, entry: WorkLogDraftEntry) =>
     setEntries(items => items.map((item, i) => i === index ? entry : item));
@@ -81,17 +82,16 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       },
     })) }); setEntries([]); }, 'حُفظت دفعة الإنجازات.');
   };
-  const patchTemplate = (index: number, value: WorkLogTemplate) =>
-    setEditing(current => current && ({ ...current, templates: current.templates.map((item, i) => i === index ? value : item) }));
-  return <section dir="rtl" className="mx-auto grid max-w-5xl gap-6 p-4" aria-labelledby="work-log-title">
+  return <section dir="rtl" className="grid min-w-0 gap-5 text-sm" aria-labelledby="work-log-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h1 id="work-log-title" className="text-xl font-bold">سجل العمل</h1>
-      <button type="button" className={button} onClick={onClose}>{reportOnly ? 'العودة إلى التقارير' : 'العودة إلى المهام'}</button>
+      <h1 id="work-log-title" className="text-xl font-bold">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
+      {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
     </header>
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {message && <p role="status">{message}</p>}
     {!data && !error && <p role="status">جارٍ تحميل سجل العمل…</p>}
-    {!reportOnly && data?.configuration && <form onSubmit={submit} className="grid gap-4 rounded-xl border p-4">
+    {!reportOnly && data && !data.configuration && <p role="status" className="rounded-lg border border-slate-200 p-4">يرتبط التسجيل اليدوي بقسم إداري. يمكنك مراجعة إنجازاتك المسجّلة أدناه.</p>}
+    {!reportOnly && data?.configuration && <form onSubmit={submit} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="font-bold">دفعة الإنجازات اليومية</h2>
       <label className="grid max-w-xs gap-1">تاريخ العمل<input type="date" className={input} required value={date} onChange={event => setDate(event.target.value)} /></label>
       <p>فترة السماح: {data.configuration.graceDays} يوم</p>
@@ -110,64 +110,23 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy || entries.length >= 50 || !templates.length}
           onClick={() => setEntries(items => [...items, { templateId: templates[0].id, values: {} }])}>إضافة إنجاز</button>
-        <button className={button} disabled={busy || !entries.length}>حفظ الدفعة</button>
+        <button className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={busy || !entries.length}>حفظ الدفعة</button>
       </div>
     </form>}
-    {!reportOnly && data?.manageable.length ? <section className="grid gap-3 rounded-xl border p-4">
-      <h2 className="font-bold">نماذج الأقسام</h2>
-      <label>اختر القسم<select className={input} value={editing?.departmentId || ''}
-        onChange={event => setEditing(data.manageable.find(item => item.departmentId === event.target.value) ?? null)}>
-        <option value="">اختر</option>{data.manageable.map(item => <option key={item.departmentId} value={item.departmentId}>{item.name}</option>)}
-      </select></label>
-      {editing && <form className="grid gap-3" onSubmit={event => {
-        event.preventDefault(); void run(() => request('/configuration', editing, 'PUT'), 'حُفظت نماذج القسم.');
-      }}>
-        <label>فترة السماح بالأيام<input className={input} required type="number" min={0} max={90} value={editing.graceDays}
-          onChange={event => setEditing({ ...editing, graceDays: event.target.valueAsNumber })} /></label>
-        {editing.templates.map((template, index) => <fieldset key={template.id} className="grid gap-2 border p-3">
-          <legend>نوع الإنجاز</legend>
-          <label>الاسم<input className={input} required value={template.title} onChange={event => patchTemplate(index, { ...template, title: event.target.value })} /></label>
-          <label><input type="checkbox" checked={template.reviewRequired}
-            onChange={event => patchTemplate(index, { ...template, reviewRequired: event.target.checked })} /> يتطلب اعتماداً</label>
-          {template.fields.map((field, i) => {
-            const patch = (value: Partial<WorkLogField>) => patchTemplate(index, { ...template,
-              fields: template.fields.map((old, j) => j === i ? { ...old, ...value } : old) });
-            return <div key={field.id} className="grid gap-2 border-t pt-2 sm:grid-cols-2">
-              <label>اسم الحقل<input className={input} required value={field.label} onChange={event => patch({ label: event.target.value })} /></label>
-              <label>نوع الحقل<select className={input} value={field.kind} onChange={event => patch({ kind: event.target.value as WorkLogField['kind'] })}>
-                {Object.entries(kinds).map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
-              </select></label>
-              {['choice', 'multiChoice'].includes(field.kind) && <label>الخيارات، مفصولة بفاصلة
-                <input className={input} required value={field.options?.join('،') ?? ''}
-                  onChange={event => patch({ options: event.target.value.split('،') })} />
-              </label>}
-              <label><input type="checkbox" checked={!!field.required} onChange={event => patch({ required: event.target.checked })} /> مطلوب</label>
-              <button type="button" className={button} disabled={template.fields.length <= 1}
-                onClick={() => patchTemplate(index, { ...template, fields: template.fields.filter(item => item.id !== field.id) })}>إزالة الحقل</button>
-            </div>;
-          })}
-          <button type="button" className={button} onClick={() => patchTemplate(index, { ...template,
-            fields: [...template.fields, { id: crypto.randomUUID(), label: '', kind: 'text' }] })}>إضافة حقل</button>
-          <button type="button" className={button} disabled={editing.templates.length <= 1}
-            onClick={() => setEditing({ ...editing, templates: editing.templates.filter(item => item.id !== template.id) })}>إزالة النوع</button>
-        </fieldset>)}
-        <button type="button" className={button} onClick={() => setEditing({ ...editing, templates: [...editing.templates, {
-          id: crypto.randomUUID(), title: '', reviewRequired: false, fields: [{ id: 'summary', label: 'ملخص الإنجاز', kind: 'text', required: true }],
-        }] })}>إضافة نوع إنجاز</button>
-        <button className={button} disabled={busy}>حفظ النماذج</button>
-      </form>}
-    </section> : null}
-    {!reportOnly && data && <section className="grid gap-3 rounded-xl border p-4">
+    {reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && <div className="flex flex-wrap gap-2">
+      <button type="button" className={button} onClick={() => navigateTo.emit('/workload')}>متابعة المهام والتكليفات</button>
+    </div>}
+    {(!reportOnly || data?.canReport) && data && <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="font-bold">الإنجازات المسجّلة</h2>
-      {!data.entries.length && !data.completed.length && <p>لا توجد إنجازات مسجّلة.</p>}
-      {data.completed.map(item => <article key={item.id} className="border-b py-2">
+      {!visibleEntries.length && !visibleCompletions.length && <p>لا توجد إنجازات مسجّلة.</p>}
+      {visibleCompletions.map(item => <article key={item.id} className="border-b py-2">
         <strong>{item.title}</strong> · {new Date(item.completedAt).toLocaleString('ar')} · {item.source.kind === 'task' ? 'مهمة مكتملة' : 'تكليف منجز'}
         {onOpenLink && <button type="button" className={button} onClick={() => {
-          onClose();
+          onClose?.();
           onOpenLink((item.source.kind === 'task' ? '/tasks/' : '/cards/') + encodeURIComponent(item.source.id));
         }}>فتح الأصل</button>}
       </article>)}
-      {data.entries.map(entry => <article key={entry.id} className="grid gap-2 border-b py-2">
+      {visibleEntries.map(entry => <article key={entry.id} className="grid gap-2 border-b py-2">
         <strong>{entry.templateSnapshot.title} · {entry.employeeName}</strong><span>{entry.workDate} · {statuses[entry.status]}</span>
         <dl>{entry.templateSnapshot.fields.map(field => <div key={field.id}><dt>{field.label}</dt>
           <dd>{typeof entry.values[field.id] === 'boolean' ? entry.values[field.id] ? 'نعم' : 'لا' : String(entry.values[field.id] ?? '—')}</dd></div>)}</dl>
@@ -185,7 +144,7 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       </article>)}
     </section>}
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
-    {data?.canReport ? <section className="grid gap-2 rounded-xl border p-4">
+    {reportOnly && data?.canReport ? <section className="grid gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="font-bold">تحليل سجل العمل</h2>
       <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => {
         event.preventDefault();
@@ -200,11 +159,20 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
         <label>القسم<select className={input} value={reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, departmentId: event.target.value })}>
           <option value="">كل الأقسام المتاحة</option>
-          {data.manageable.filter(department => !department.departmentId.startsWith('@family:')).map(department => <option key={department.departmentId} value={department.departmentId}>{department.name}</option>)}
+          {data.reportDepartments.map(department => <option key={department.departmentId} value={department.departmentId}>{department.name}</option>)}
+        </select></label>
+        <label>الموظف<select className={input} value={reportFilter.employeeId}
+          onChange={event => setReportFilter({ ...reportFilter, employeeId: event.target.value })}>
+          <option value="">كل الموظفين المتاحين</option>
+          {data.reportEmployees.map(employee => <option key={employee.employeeId} value={employee.employeeId}>{employee.name}</option>)}
         </select></label>
         <button className={button}>تطبيق التصفية</button>
       </form>
-      <p>المحتسب: {data.report.totals.counted} · قيد الاعتماد: {data.report.totals.pending} · المعاد: {data.report.totals.returned}</p>
+      <dl className="grid grid-cols-2 gap-3 border-y border-slate-200 py-3 sm:grid-cols-3">
+        <div><dt>الإنجازات المحتسبة</dt><dd className="text-xl font-bold tabular-nums">{data.report.totals.counted}</dd></div>
+        <div><dt>قيد الاعتماد</dt><dd className="text-xl font-bold tabular-nums">{data.report.totals.pending}</dd></div>
+        <div><dt>المعادة للتعديل</dt><dd className="text-xl font-bold tabular-nums">{data.report.totals.returned}</dd></div>
+      </dl>
       {data.report.customFields.map((field, i) => <article key={i} className="border-b py-2">
         <strong>{field.label}</strong>
         <p>الإجابات: {field.filled}{field.numeric && ` · المجموع: ${field.numeric.sum} · المتوسط: ${field.numeric.average.toFixed(1)}`}</p>
