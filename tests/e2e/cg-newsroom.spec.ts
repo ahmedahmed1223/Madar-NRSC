@@ -224,11 +224,9 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
 
     await page.goto('/breaking');
     const playback = page.getByRole('region', { name: 'تشغيل العواجل' });
-    await page.locator('article').filter({ has: page.getByRole('heading', { name: 'العاجل الأول', exact: true }) }).getByText('إجراءات الصف', { exact: true }).click();
-    await expect(page.getByRole('button', { name: 'نقل العاجل 1 للأعلى' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'نقل العاجل الأول للأعلى' })).toBeDisabled();
     await expect(page.getByRole('checkbox', { name: 'اختيار عاجل مؤجل' })).toBeDisabled();
-    await page.locator('article').filter({ has: page.getByRole('heading', { name: 'العاجل الثاني', exact: true }) }).getByText('إجراءات الصف', { exact: true }).click();
-    await page.getByRole('button', { name: 'نقل العاجل 2 للأعلى' }).click();
+    await page.getByRole('button', { name: 'نقل العاجل الثاني للأعلى' }).click();
     await expect(page.getByRole('heading', { name: /^العاجل (الأول|الثاني)$/ }).first()).toHaveText('العاجل الثاني');
 
     await playback.getByRole('button', { name: 'تحديث النص', exact: true }).click();
