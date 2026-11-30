@@ -1,9 +1,13 @@
-import { useState } from 'react';
-import { Play, Radio } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { EyeOff, Pause, Play, Radio, RefreshCw, SkipForward, Square } from 'lucide-react';
+import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
 import { CgError, CgReview, CgTitle, cgAir, cgButton, cgPanel, cgPrimary, cgRow } from './CgControls';
-import { CgUrgentExitTimer } from './CgUrgentTiming';
+import { CgUrgentExitTimer } from './CgUrgentExitTimer';
+import { type CgUrgentLive, verifyManualUrgent } from './cgUrgentTimer';
+
+export type { CgUrgentLive } from './cgUrgentTimer';
 
 const modes = [
   { id: '', label: 'حسب التوقيت' },
@@ -20,8 +24,13 @@ interface Playback {
     steps?: { text: string; startSeconds: number; holdSeconds: number }[];
   };
 }
-export type CgUrgentLive = { itemId: string; layer: number; review: string };
-type Review = { plan: NonNullable<Playback['preview']>; ids: string[]; mode: Mode };
+type Run = NonNullable<Playback['run']>;
+type RunAction = 'pause' | 'resume' | 'skip' | 'stop';
+type Review = { plan: NonNullable<Playback['preview']>; ids: string[]; mode: Mode; liveIdentity: string };
+
+const liveIdentity = (live?: CgUrgentLive) => live ? JSON.stringify([live.itemId, live.layer, live.review]) : '';
+const invalidReview = 'تغيّر التحديد أو نمط الدورة أو العرض الجاري. افتح مراجعة جديدة قبل التشغيل.';
+
 type Props = CgPanelProps & {
   selected: string[];
   boardReady: boolean;
@@ -35,31 +44,50 @@ export function CgUrgentPlayback({ station, canAir, canEdit, selected, boardRead
   const playback = useCgQuery<Playback>(bridgePath(station.id, '/urgent/playback'), 4000);
   const command = useCgCommand();
   const [mode, setMode] = useState<Mode>('');
-  const [timerOpen, setTimerOpen] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
+  const [reviewStale, setReviewStale] = useState(false);
   const run = playback.data?.run;
   const live = manual.data?.live;
   const runStateKnown = !playback.pending && !playback.error;
   const statusKnown = runStateKnown && !manual.pending && !manual.error;
   const canPreview = canEdit && boardReady && statusKnown && !run && !command.busy;
-  const refresh = () => Promise.all([playback.refresh(), manual.refresh()]);
+  const refresh = useCallback(() => Promise.all([playback.refresh(), manual.refresh()]), [playback.refresh, manual.refresh]);
+  const validReview = review && !run && statusKnown && mode === review.mode && liveIdentity(live) === review.liveIdentity
+    && (!review.ids.length || JSON.stringify(selected) === JSON.stringify(review.ids));
+  useEffect(() => {
+    if (review && !validReview) {
+      setReview(null);
+      setReviewStale(true);
+    }
+  }, [review, validReview]);
 
   const reviewRun = (ids: string[]) => command.run(async () => {
+    setReviewStale(false);
     const data = await cgCommand<Playback>(station.id, '/urgent/playback', {
       action: ids.length ? 'preview-selected' : 'preview', selectedIds: ids, mode: mode || null,
     });
     if (!data.preview) throw new Error('الجسر لم يعد معاينة صالحة. حدّث حالة التشغيل وحاول مجددًا.');
-    setReview({ plan: data.preview, ids, mode });
+    setReview({ plan: data.preview, ids, mode, liveIdentity: liveIdentity(live) });
   });
-  const send = (path: string, body: object, startedIds?: string[]) => command.run(async () => {
+  const send = (path: string, body: object, startedIds?: string[], verify?: () => Promise<void>) => command.run(async () => {
     setReview(null);
     try {
+      await verify?.();
       const result = await cgCommand<Playback>(station.id, path, body);
       if (startedIds?.length && result.run) onStarted(startedIds);
     } finally {
       await refresh();
     }
   });
+
+  const runCommand = (target: Run, action: RunAction) => send('/urgent/playback',
+    { action, runId: target.id, ...(action === 'skip' && { step: target.step }) }, undefined, async () => {
+      const { run: latest } = await apiFetch<Playback>(bridgePath(station.id, '/urgent/playback'), { cache: 'no-store' });
+      if (!latest || latest.id !== target.id || (action === 'skip' && latest.step !== target.step)
+        || ((action === 'pause' || action === 'resume') && latest.state !== target.state)) {
+        throw new Error('تغيّرت دورة العواجل أو خطوتها. أعد الإجراء بعد تحديث الحالة.');
+      }
+    });
 
   const runStatus = run && (run.state === 'stop_unconfirmed' ? 'الإيقاف غير مؤكّد' : run.state === 'paused' ? 'متوقف مؤقتًا' : 'قيد العرض');
   const status = playback.pending || manual.pending ? 'جارٍ تحميل حالة العرض…'
@@ -70,7 +98,9 @@ export function CgUrgentPlayback({ station, canAir, canEdit, selected, boardRead
     <section aria-label="حالة العواجل على الهواء" className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
       <div className={cgRow + ' justify-between'}>
         <h3 className="text-sm font-bold">على الهواء الآن</h3>
-        <button type="button" className={cgButton} disabled={command.busy || playback.pending || manual.pending} onClick={() => void refresh()}>تحديث حالة العرض</button>
+        <button type="button" className={cgButton} disabled={command.busy || playback.pending || manual.pending} onClick={() => void refresh()}>
+          <span className="inline-flex items-center gap-2"><RefreshCw size={16} aria-hidden="true" />تحديث حالة العرض</span>
+        </button>
       </div>
       <div role="status" className="space-y-2">
         <p className="text-sm">{status}</p>
@@ -86,11 +116,30 @@ export function CgUrgentPlayback({ station, canAir, canEdit, selected, boardRead
         </dl>}
         {statusKnown && live && !run && <p className="text-sm">عنوان العنصر في الجدول · <bdi>{liveTitle || 'غير ظاهر في الصفحة الحالية'}</bdi></p>}
       </div>
+      {live && !run && canEdit && <CgUrgentExitTimer key={JSON.stringify([station.id, live.layer, live.itemId, live.review])}
+        stationId={station.id} live={live} statusKnown={statusKnown} canAir={canAir} blocked={command.busy} refresh={refresh} />}
       {statusKnown && live && !run && onEditLive && <button type="button" className={cgButton} disabled={command.busy}
         onClick={onEditLive}>تعديل العاجل المعروض</button>}
+    {run && <div className={cgRow}>
+      {run.state !== 'stop_unconfirmed' && <>
+        <button type="button" className={cgButton} disabled={!canAir || command.busy || !runStateKnown}
+          onClick={() => void runCommand(run, run.state === 'paused' ? 'resume' : 'pause')}>{run.state === 'paused' ? 'استئناف' : 'إيقاف مؤقت'}</button>
+        <button type="button" className={cgButton} disabled={!canAir || command.busy || !runStateKnown || run.step + 1 >= run.stepCount}
+          onClick={() => void runCommand(run, 'skip')}><span className="inline-flex items-center gap-2"><SkipForward size={16} aria-hidden="true" />العاجل التالي</span></button>
+      </>}
+      <button type="button" className={cgAir} disabled={!canAir || command.busy || !runStateKnown} onClick={async () => {
+        if (await confirmDialog('إيقاف دورة العواجل الجارية؟')) void runCommand(run, 'stop');
+      }}><span className="inline-flex items-center gap-2"><Square size={16} aria-hidden="true" />{run.state === 'stop_unconfirmed' ? 'إعادة محاولة الإيقاف' : 'إيقاف الدورة'}</span></button>
+    </div>}
+    {live && !run && <div className={cgRow}>
+      <button type="button" className={cgAir} disabled={!canAir || command.busy || !statusKnown} onClick={async () => {
+        if (await confirmDialog({ title: 'إخفاء العاجل المعروض؟', message: 'سيُزال العاجل من الطبقة ' + live.layer + '.', confirmLabel: 'تأكيد الإخفاء', danger: true })) void send('/urgent/manual', { action: 'hide', review: live.review }, undefined, () => verifyManualUrgent(station.id, live));
+      }}><span className="inline-flex items-center gap-2"><EyeOff size={16} aria-hidden="true" />إخفاء العاجل</span></button>
+    </div>}
     </section>
     <CgError error={playback.error || manual.error} />
     {!review && <CgError error={command.error} />}
+    {reviewStale && <p role="status" className="text-sm text-amber-800">{invalidReview}</p>}
     {!run && <>
       <div className="space-y-1">
         <p id="cg-playback-mode-label" className="text-sm font-semibold text-slate-700">نمط الدورة</p>
@@ -109,31 +158,19 @@ export function CgUrgentPlayback({ station, canAir, canEdit, selected, boardRead
       </div>
       <p className="text-xs text-slate-600">تُعرض العناصر بالتتابع حسب ترتيب الجدول. راجع المعاينة قبل تأكيد البث.</p>
     </>}
-    {run && <div className={cgRow}>
-      {run.state !== 'stop_unconfirmed' && <>
-        <button type="button" className={cgButton} disabled={!canAir || command.busy || !runStateKnown}
-          onClick={() => void send('/urgent/playback', { action: run.state === 'paused' ? 'resume' : 'pause', runId: run.id })}>{run.state === 'paused' ? 'استئناف' : 'إيقاف مؤقت'}</button>
-        <button type="button" className={cgButton} disabled={!canAir || command.busy || !runStateKnown || run.step + 1 >= run.stepCount}
-          onClick={() => void send('/urgent/playback', { action: 'skip', runId: run.id, step: run.step })}>العاجل التالي</button>
-      </>}
-      <button type="button" className={cgAir} disabled={!canAir || command.busy || !runStateKnown} onClick={async () => {
-        if (await confirmDialog('إيقاف دورة العواجل الجارية؟')) void send('/urgent/playback', { action: 'stop', runId: run.id });
-      }}>{run.state === 'stop_unconfirmed' ? 'إعادة محاولة الإيقاف' : 'إيقاف الدورة'}</button>
-    </div>}
-    {live && <div className={cgRow}>
-      <button type="button" className={cgAir} disabled={!canAir || command.busy || !statusKnown} onClick={async () => {
-        if (await confirmDialog({ title: 'إخفاء العاجل المعروض؟', message: 'سيُزال العاجل من الطبقة ' + live.layer + '.', confirmLabel: 'تأكيد الإخفاء', danger: true })) void send('/urgent/manual', { action: 'hide', review: live.review });
-      }}>إخفاء العاجل</button>
-      {canEdit && statusKnown && <button type="button" className={cgButton} onClick={() => setTimerOpen(true)}>مؤقت خروج العاجل</button>}
-    </div>}
-    {timerOpen && live && statusKnown && <CgUrgentExitTimer key={live.itemId} stationId={station.id} layer={live.layer} canAir={canAir} onClose={() => setTimerOpen(false)} refresh={manual.refresh} />}
-    <CgReview title={review?.ids.length ? 'مراجعة تشغيل المحدد' : 'مراجعة تشغيل الكل'} open={Boolean(review)}
+    <CgReview title={review?.ids.length ? 'مراجعة تشغيل المحدد' : 'مراجعة تشغيل الكل'} open={Boolean(validReview)}
       onClose={() => setReview(null)} busy={command.busy} disabled={!canAir || !statusKnown || Boolean(run)}
       confirm="تشغيل على الهواء" error={command.error} onConfirm={() => {
-        if (!review || !canAir || !statusKnown || run) return;
+        if (!review || !validReview || !canAir) return;
         void send('/urgent/playback', {
           action: review.ids.length ? 'start-selected' : 'start', selectedIds: review.ids, mode: review.mode || null, review: review.plan.review,
-        }, review.ids);
+        }, review.ids, async () => {
+          const [currentPlayback, currentManual] = await Promise.all([
+            apiFetch<Playback>(bridgePath(station.id, '/urgent/playback'), { cache: 'no-store' }),
+            apiFetch<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), { cache: 'no-store' }),
+          ]);
+          if (currentPlayback.run || liveIdentity(currentManual.live) !== review.liveIdentity) throw new Error(invalidReview);
+        });
       }}>
       {review && <>
         <p className="flex flex-wrap items-center gap-2"><Radio size={16} aria-hidden="true" />

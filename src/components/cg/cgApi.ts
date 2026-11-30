@@ -4,7 +4,7 @@ import { apiFetch } from '../../services/http';
 export const cgModules = [
   { id: 'urgent', label: 'العواجل' },
   { id: 'bulletins', label: 'الموجز' },
-  { id: 'ticker', label: 'الشريط' },
+  { id: 'ticker', label: 'شريط الأخبار' },
 ] as const;
 export type CgModule = typeof cgModules[number]['id'];
 export interface CgStation {
@@ -13,6 +13,7 @@ export interface CgStation {
   configured: boolean;
   allowAir: boolean;
   modules: CgModule[];
+  bridgeLiveUrl?: string;
 }
 export interface CgIndex {
   stations: CgStation[];
@@ -38,7 +39,10 @@ export interface CgPanelProps {
   station: CgStation;
   canEdit: boolean;
   canAir: boolean;
+  onConnection?: (status: CgConnection) => void;
 }
+
+export interface CgConnection { url: string; checkedAt?: number; error?: string }
 
 export const bridgePath = (stationId: string, path: string) => '/api/v1/cg/' + encodeURIComponent(stationId) + path;
 
@@ -49,19 +53,21 @@ export function cgCommand<T>(stationId: string, path: string, data?: object | Fo
   });
 }
 
-export function useCgQuery<T>(url: string | null, interval = 0) {
-  const [snapshot, setSnapshot] = useState<{ url: string; data: T }>();
+export function useCgQuery<T>(url: string | null, interval = 0, onConnection?: (status: CgConnection) => void) {
+  const [snapshot, setSnapshot] = useState<{ url: string; data: T; checkedAt: number }>();
   const [problem, setProblem] = useState<{ url: string; message: string }>();
   const request = useRef<AbortController | null>(null);
+  const activeUrl = useRef(url);
+  useEffect(() => { activeUrl.current = url; }, [url]);
   const refresh = useCallback(async () => {
-    if (!url) return false;
+    if (!url || activeUrl.current !== url) return false;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     try {
       const data = await apiFetch<T>(url, { signal: controller.signal, cache: 'no-store' });
       if (controller.signal.aborted) return false;
-      setSnapshot({ url, data });
+      setSnapshot({ url, data, checkedAt: Date.now() });
       setProblem(undefined);
       return true;
     } catch (error) {
@@ -72,13 +78,49 @@ export function useCgQuery<T>(url: string | null, interval = 0) {
     }
   }, [url]);
   useEffect(() => {
-    void refresh();
-    const timer = url && interval ? window.setInterval(() => { if (!request.current) void refresh(); }, interval) : undefined;
-    return () => { window.clearInterval(timer); request.current?.abort(); };
+    if (!url) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let retryDelay = interval;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!cancelled && interval && !document.hidden) timer = window.setTimeout(tick, retryDelay);
+    };
+    const tick = async () => {
+      if (cancelled || document.hidden) return;
+      if (request.current) { schedule(); return; }
+      const ok = await refresh();
+      retryDelay = ok ? interval : Math.min(retryDelay * 2, 30_000);
+      schedule();
+    };
+    const visible = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden) { retryDelay = interval; void tick(); }
+    };
+    void tick();
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visible);
+      request.current?.abort();
+      request.current = null;
+    };
   }, [refresh, interval, url]);
   const data = url === snapshot?.url ? snapshot.data : undefined;
   const error = url === problem?.url ? problem.message : undefined;
-  return { data, error, pending: Boolean(url && !data && !error), refresh };
+  const checkedAt = url === snapshot?.url ? snapshot.checkedAt : undefined;
+  useEffect(() => {
+    if (url && (checkedAt || error)) onConnection?.({ url, checkedAt, error });
+  }, [url, checkedAt, error, onConnection]);
+  const adopt = useCallback((data: T) => {
+    if (!url || activeUrl.current !== url) return;
+    request.current?.abort();
+    request.current = null;
+    setSnapshot({ url, data, checkedAt: Date.now() });
+    setProblem(undefined);
+  }, [url]);
+  return { data, error, checkedAt, pending: Boolean(url && !data && !error), refresh, adopt };
 }
 
 export function useCgCommand() {

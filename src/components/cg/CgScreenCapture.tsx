@@ -1,4 +1,4 @@
-import { Camera, Download } from 'lucide-react';
+import { Camera, Download, ExternalLink } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Modal } from '../common/Modal';
 import { cgButton, CgError, cgPrimary, cgRow } from './CgControls';
@@ -31,7 +31,7 @@ async function captureFrame(stream: MediaStream): Promise<Blob> {
   }
 }
 
-export function CgScreenCapture() {
+export function CgScreenCapture({ bridgeLiveUrl }: { bridgeLiveUrl?: string }) {
   const [capturing, setCapturing] = useState(false);
   const [capture, setCapture] = useState<Capture>();
   const [error, setError] = useState('');
@@ -74,12 +74,16 @@ export function CgScreenCapture() {
     }
   }
 
-  if (!supported) return null;
+  if (!supported && !bridgeLiveUrl) return null;
   return <div className={cgRow}>
-    <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled={capturing}
+    {bridgeLiveUrl && <a className={cgButton + ' inline-flex items-center gap-2'} href={bridgeLiveUrl}
+      target="_blank" rel="noopener noreferrer" title="لقطة من خرج البث عبر حسابك في الجسر">
+      <ExternalLink size={16} aria-hidden="true" /> فتح الالتقاط في الجسر
+    </a>}
+    {supported && <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled={capturing}
       title="التقاط لقطة من نافذة أو شاشة تختارها" onClick={() => void snapshot()}>
       <Camera size={17} aria-hidden="true" /> {capturing ? 'جارٍ التقاط الشاشة…' : 'التقاط شاشة'}
-    </button>
+    </button>}
     <CgError error={error} />
     <Modal isOpen={!!capture} title="معاينة لقطة الشاشة" subtitle="اللقطة من النافذة أو الشاشة التي اخترتها، وتُحفظ على جهازك عند التنزيل."
       onClose={() => setCapture(undefined)} maxWidth="4xl">

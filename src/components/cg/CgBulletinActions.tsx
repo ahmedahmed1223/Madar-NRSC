@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Image } from 'lucide-react';
+import { CgBulletinPhotoPreview } from './CgBulletinPhotoPreview';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, type CgField, useCgCommand, useCgQuery } from './cgApi';
@@ -101,6 +103,7 @@ function CgBulletinPreview({ stationId, bulletin, canStart, refresh, onClose }: 
 }) {
   const [page, setPage] = useState(0);
   const [stamp, setStamp] = useState<string>();
+  const [photo, setPhoto] = useState<{ rowId: string; field: string }>();
   const parameters = new URLSearchParams({ id: bulletin.id, revision: String(bulletin.revision), page: String(page) });
   if (stamp) parameters.set('stamp', stamp);
   const preview = useCgQuery<Preview>(bridgePath(stationId, '/bulletins/preview?' + parameters));
@@ -124,11 +127,19 @@ function CgBulletinPreview({ stationId, bulletin, canStart, refresh, onClose }: 
           <strong className="text-sm">الصف {row.number}{row.skipped && ' · مستبعد من العرض'}</strong>
           {preview.data?.fields.filter(field => field.kind !== 'media').map(field => <p key={field.name} dir="auto" className="break-words">{row.values[field.name]}</p>)}
           {row.imageFields?.map(field => {
-            const query = new URLSearchParams({ id: bulletin.id, revision: String(preview.data!.revision), stamp: preview.data!.stamp, rowId: row.id, field });
-            return <details key={field}><summary>عرض صورة الصف</summary><img src={bridgePath(stationId, '/bulletins/preview-image?' + query)} alt={preview.data?.fields.find(item => item.name === field)?.label || 'صورة الصف'} loading="lazy" className="mt-2 max-h-48 rounded-lg object-contain" /></details>;
+            const selected = photo?.rowId === row.id && photo.field === field;
+            const label = preview.data?.fields.find(item => item.name === field)?.label ?? 'الصورة';
+            return <div className="space-y-2" key={field}>
+              <button type="button" className={cgButton + ' inline-flex items-center gap-2'} aria-expanded={selected}
+                onClick={() => setPhoto(selected ? undefined : { rowId: row.id, field })}>
+                <Image size={16} aria-hidden="true" />{selected ? 'إخفاء ' : 'معاينة '}{label}
+              </button>
+              {selected && preview.data && <CgBulletinPhotoPreview key={preview.data.stamp} stationId={stationId} label={label + ' للصف ' + row.number}
+                photo={{ id: bulletin.id, revision: preview.data.revision, stamp: preview.data.stamp, rowId: row.id, field }} />}
+            </div>;
           })}
         </article>)}
-        <CgPager page={preview.data.page} count={preview.data.pageCount} onPage={next => { setStamp(preview.data?.stamp); setPage(next); }} />
+        <CgPager page={preview.data.page} count={preview.data.pageCount} onPage={next => { setPhoto(undefined); setStamp(preview.data?.stamp); setPage(next); }} />
         {canStart && !review && <button type="button" className={cgButton} disabled={command.busy || Boolean(preview.error)} onClick={() => void command.run(async () => {
           const { revision, stamp: snapshot } = preview.data!;
           const data = await cgCommand<Playback>(stationId, '/bulletins/playback', { action: 'review', id: bulletin.id, revision, stamp: snapshot });
