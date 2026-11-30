@@ -226,10 +226,10 @@ test('standalone WORK_EXECUTOR completes news-linked task with gates, work/uploa
       await executor.page.getByRole('button', { name: 'متابعة مهامي المفتوحة' }).click();
       await expect(executor.page).toHaveURL(/\/tasks$/);
       // A six-hour deadline can fall tomorrow in the station's timezone.
-      await executor.page.getByLabel('موعد التسليم', { exact: true }).selectOption('ALL');
-      const taskTitleLink = executor.page.getByText(taskTitle, { exact: true }).first();
-      await expect(taskTitleLink).toBeVisible();
-      await taskTitleLink.click();
+      await executor.page.getByRole('button', { name: /^الفلاتر/ }).click();
+      await executor.page.locator('#tasks-period').selectOption('ALL', { timeout: 10_000 });
+      await executor.page.getByRole('button', { name: 'عرض النتائج', exact: true }).click();
+      await executor.page.getByRole('button', { name: 'فتح ' + taskTitle, exact: true }).click();
 
       const drawer = executor.page.getByTestId('task-detail-drawer');
       await expect(drawer).toBeVisible();

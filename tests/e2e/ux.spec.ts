@@ -113,6 +113,7 @@ test('a public message opens an editable task and a verified task retains its ex
     await expect(page.locator('#task-title-input')).toHaveValue(text);
     await page.getByRole('button', { name: 'حفظ المهمة', exact: true }).click();
     await expect(page.locator('#task-title-input')).not.toBeVisible();
+    await page.getByRole('group', { name: 'طريقة العرض' }).getByRole('button', { name: 'قائمة', exact: true }).click();
     const row = page.getByRole('row').filter({ hasText: text });
     await row.getByRole('button', { name: 'رسالة: عام' }).click();
     await expect(page).toHaveURL(new RegExp(`/messages/general/entry/${messageId}$`));

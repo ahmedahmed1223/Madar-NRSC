@@ -443,13 +443,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <ul className="space-y-1">
           {task.checklist.slice(0, 4).map((item) => (
             <li key={item.id} className="text-2xs text-slate-700">
-              <label className="flex items-center gap-1.5 cursor-pointer">
+              <label className="flex min-h-11 cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
                   checked={item.done}
                   disabled={!interactive}
                   onChange={() => void handleToggleChecklistItem(task, item.id)}
-                  className="size-3.5 accent-emerald-600"
+                  className="size-6 shrink-0 accent-emerald-600"
                 />
                 <span className={item.done ? 'line-through text-slate-400' : ''}>{item.text}</span>
               </label>
