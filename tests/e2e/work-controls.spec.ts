@@ -104,6 +104,8 @@ test('team tasks intersect every filter and reset restores excluded records', as
       dueDate: '2020-01-01T06:00:00.000Z', creatorId: me, ...overrides as object },
   })));
   await page.goto('/tasks');
+  await page.getByRole('button', { name: 'قائمة', exact: true }).click();
+  await page.getByRole('button', { name: /^الفلاتر/ }).click();
   await page.getByRole('searchbox', { name: 'بحث في المهام', exact: true }).fill(prefix);
   await page.locator('#tasks-status-filter').selectOption('TODO');
   await page.getByRole('combobox', { name: 'الأولوية', exact: true }).selectOption('HIGH');

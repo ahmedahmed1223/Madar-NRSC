@@ -60,6 +60,14 @@ export function taskListPageWithStatuses<T extends Pick<EditorialTask, 'status'>
   return ranked.filter(task => visible.has(task));
 }
 
+export function compareWorkCreatedAt(a?: string, b?: string, newest = false): number {
+  const left = a ? Date.parse(a) : NaN;
+  const right = b ? Date.parse(b) : NaN;
+  if (!Number.isFinite(left)) return Number.isFinite(right) ? 1 : 0;
+  if (!Number.isFinite(right)) return -1;
+  return newest ? right - left : left - right;
+}
+
 export const TASK_PERIOD_OPTIONS = [
   { value: 'ALL', label: 'كل المواعيد' },
   { value: 'TODAY', label: 'اليوم' },
@@ -157,16 +165,17 @@ export function canChangeTaskStatus(task: Pick<EditorialTask, 'assigneeId' | 'as
 }
 
 export type TaskView = 'LIST' | 'KANBAN' | 'TIMELINE' | 'UNIFIED';
-export const TASK_VIEWS: readonly TaskView[] = ['KANBAN', 'LIST', 'TIMELINE', 'UNIFIED'];
+export const TASK_VIEWS: readonly TaskView[] = ['UNIFIED', 'LIST', 'KANBAN', 'TIMELINE'];
+export const DEFAULT_TASK_VIEW: TaskView = 'UNIFIED';
 const VIEW_KEY = 'madar-tasks-view';
 
-/** The list is the default; a colleague's own choice is remembered on this device. */
+/** The unified inbox is the default; a colleague's own choice is remembered on this device. */
 export function savedTaskView(): TaskView {
   try {
     const raw = localStorage.getItem(VIEW_KEY) as TaskView | null;
-    return raw && TASK_VIEWS.includes(raw) ? raw : 'LIST';
+    return raw && TASK_VIEWS.includes(raw) ? raw : DEFAULT_TASK_VIEW;
   } catch {
-    return 'LIST';
+    return DEFAULT_TASK_VIEW;
   }
 }
 

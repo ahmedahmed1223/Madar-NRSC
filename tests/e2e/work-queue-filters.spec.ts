@@ -20,8 +20,9 @@ test('tasks preserve exact dates and order across list and board, including norm
     await page.getByRole('button', { name: 'قائمة', exact: true }).click();
     const search = page.getByRole('searchbox', { name: 'بحث في المهام', exact: true });
     await search.fill('مهام الفلاتر');
+    await page.getByRole('button', { name: /^الفلاتر/ }).click();
     await page.getByRole('combobox', { name: 'الأولوية', exact: true }).selectOption('NORMAL');
-    await page.getByLabel('موعد التسليم', { exact: true }).selectOption('CUSTOM');
+    await page.getByRole('combobox', { name: 'موعد التسليم', exact: true }).selectOption('CUSTOM');
     await page.getByLabel('من تاريخ', { exact: true }).fill('2036-06-16');
     await page.getByLabel('إلى تاريخ', { exact: true }).fill('2036-06-18');
     const sort = page.getByRole('combobox', { name: 'ترتيب المهام', exact: true });

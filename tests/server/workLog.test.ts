@@ -377,3 +377,64 @@ it('credits photography work once, validates delivery and scopes crew, equipment
     server.close();
   }
 });
+
+it('pages scoped rows on the server and computes personal and manager totals before paging', async () => {
+  const server = await createTestServer();
+  try {
+    const { db, app } = server;
+    const employee = db.getRow('users', 'usr-3')!;
+    const peer = db.getRow('users', 'usr-4')!;
+    const admin = db.listCollection('users').find(row => ['ADMIN', 'SUPER_ADMIN'].includes(row.d.role))!;
+    const zone = stationTimeZone(db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC';
+    const now = new Date().toISOString();
+    const date = stationWall(Date.parse(now), zone).date;
+    const template = { id: 'pagination-check', title: 'قالب الترقيم', reviewRequired: false,
+      fields: [{ id: 'subject', label: 'الموضوع', kind: 'text' }, { id: 'minutes', label: 'مدة العمل', kind: 'number' }] };
+    for (let index = 1; index <= 57; index++) {
+      const own = index <= 55;
+      const entryId = 'page-check-' + String(index).padStart(2, '0');
+      const subject = 'قياس التصفية ' + String(index).padStart(2, '0');
+      db.writeRow('workLogEntries', entryId, {
+        id: entryId, workDate: date, createdAt: now, employeeId: own ? employee.id : peer.id,
+        departmentId: own ? 'newsroom' : 'montage', stationId: own ? 'gaza' : 'beirut',
+        employeeName: own ? employee.d.fullName : peer.d.fullName, status: index === 55 ? 'pending' : 'recorded',
+        templateId: template.id, templateSnapshot: template, values: { subject, minutes: 2 },
+      }, 0, null);
+    }
+    const staff = await loginAgent(app, employee.d.email);
+    const manager = await loginAgent(app, admin.d.email);
+    const api = '/api/v1/work-log';
+    const range = { q: 'قياس التصفية', from: date, to: date, sort: 'title' };
+    const first = (await staff.get(api + '/rows').query({ ...range, pageSize: '25' }).expect(200)).body;
+    expect(first.pagination).toEqual({ page: 1, pageSize: 25, total: 55, totalPages: 3 });
+    expect(first.items).toHaveLength(25);
+    const next = (await staff.get(api + '/rows').query({ ...range, page: '2', pageSize: '25' }).expect(200)).body;
+    expect(next.items).toHaveLength(25);
+    expect(next.items[0].key).not.toBe(first.items[0].key);
+    const last = (await staff.get(api + '/rows').query({ ...range, page: '10', pageSize: '50' }).expect(200)).body;
+    expect(last.pagination).toEqual({ page: 2, pageSize: 50, total: 55, totalPages: 2 });
+    expect(last.items.every((item: { employeeId: string }) => item.employeeId === employee.id)).toBe(true);
+    await staff.get(api + '/rows').query({ ...range, employeeId: peer.id }).expect(404);
+    await staff.get(api + '/rows').query({ ...range, pageSize: '51' }).expect(400);
+    const managed = (await manager.get(api + '/rows').query({ ...range, view: 'reports', departmentId: 'montage', stationId: 'beirut' }).expect(200)).body;
+    expect(managed.pagination.total).toBe(2);
+    expect(managed.items.every((item: { employeeId: string }) => item.employeeId === peer.id)).toBe(true);
+    const reviewQueue = (await manager.get(api + '/rows').query({ view: 'reports', review: '1', status: 'pending' }).expect(200)).body;
+    expect(reviewQueue.items).toEqual([expect.objectContaining({ key: 'entry:page-check-55', status: 'pending' })]);
+    const personal = (await staff.get(api + '/mine').query({ ...range, pageSize: '25', page: '2', source: 'manual' }).expect(200)).body;
+    expect(personal.items).toHaveLength(25);
+    expect(personal.totals).toMatchObject({ total: 55, pending: 1, counted: 54 });
+    const ownPending = (await staff.get(api + '/mine').query({ ...range, pageSize: '25', status: 'pending' }).expect(200)).body;
+    expect(ownPending.pagination.total).toBe(1);
+    const report = (await manager.get(api).query({ ...range, includeRows: '0', departmentId: 'newsroom', page: '2' }).expect(200)).body;
+    expect(report.entries).toEqual([]);
+    expect(report.completed).toEqual([]);
+    expect(report.report.totals).toMatchObject({ total: 55, pending: 1, counted: 54 });
+    expect(report.report.customFields.find((field: { fieldId: string }) => field.fieldId === 'minutes').numeric.sum).toBe(108);
+    const legacy = (await staff.get(api + '/mine').query({ ...range, source: 'manual' }).expect(200)).body;
+    expect(legacy.items).toHaveLength(55);
+    expect(legacy.pagination).toBeUndefined();
+  } finally {
+    server.close();
+  }
+});

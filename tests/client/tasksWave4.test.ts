@@ -6,7 +6,7 @@ import {
   savedTaskView,
   saveTaskView,
 } from '../../src/services/taskBoard';
-import { buildUnifiedWorkItems } from '../../src/services/unifiedWorkInbox';
+import { buildUnifiedWorkItems, orderUnifiedWork } from '../../src/services/unifiedWorkInbox';
 import {
   createSavedTaskFilter,
   definitionsEqual,
@@ -106,8 +106,10 @@ describe('Unified Work Inbox (buildUnifiedWorkItems)', () => {
       ],
     },
   ];
-  const sampleRequests = [
-    { id: 'r1', title: 'طلب جرافيك عاجل', type: 'graphics', status: 'PENDING', priority: 'URGENT', assigneeId: 'u1', dueAt: '2026-11-18T11:00:00Z' },
+  const sampleRequests: Parameters<typeof buildUnifiedWorkItems>[0]['requests'] = [
+    { id: 'r1', title: 'طلب جرافيك عاجل', type: 'GRAPHICS', status: 'OPEN', priority: 'URGENT', assigneeId: 'u1',
+      departmentId: 'graphics', requesterId: 'u2', requesterName: 'صاحب الطلب', dueAt: '2026-11-18T11:00:00Z',
+      createdAt: '2026-11-18T08:00:00Z', updatedAt: '2026-11-18T09:00:00Z' },
   ];
   const samplePersonal = [
     { id: 'p1', ownerId: 'u1', title: 'مراجعة قائمة الملاحظات', notes: '', dueAt: null, reminderAt: null, reminderSentFor: null, completed: false, createdAt: '2026-11-18T08:00:00Z', updatedAt: '2026-11-18T08:00:00Z' },
@@ -143,6 +145,8 @@ describe('Unified Work Inbox (buildUnifiedWorkItems)', () => {
       requests: sampleRequests,
       personalTasks: samplePersonal,
     });
+    expect(all.find(item => item.source === 'REQUEST')).toMatchObject({ status: 'TODO', priority: 'URGENT', assigneeId: 'u1' });
+    expect(orderUnifiedWork(all, 'DUE').map(item => item.key)).toEqual(['request:r1', 'task:t-mine', 'card:c1:s1', 'card:c1:s2', 'personal:p1']);
     expect(all.map((i) => i.key)).toEqual([
       'request:r1', // urgent + overdue
       'task:t-mine', // urgent

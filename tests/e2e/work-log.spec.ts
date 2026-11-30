@@ -11,15 +11,19 @@ test('an employee records several achievements in one daily batch', async ({ bro
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     // The entry path below uses the real API. Add a completed task to the listing response
     // so the browser contract also covers an automatic row alongside manual entries.
-    await page.route('**/api/v1/work-log', async route => {
+    await page.route('**/api/v1/work-log/rows?*', async route => {
       if (route.request().method() !== 'GET') return route.continue();
       const response = await route.fetch();
       if (!response.ok()) return route.fulfill({ response });
       const data = await response.json();
-      data.completed.push({
-        id: 'completed-test-task', employeeId: user.id, title: 'مهمة مكتملة في الجدول', workDate: today,
-        completedAt: today + 'T12:00:00Z', source: { kind: 'task', id: 'test-task' },
-      });
+      const params = new URL(route.request().url()).searchParams;
+      if ((!params.has('kind') || params.get('kind') === 'task') && !params.get('q')) {
+        data.items.push({
+          key: 'automatic:completed-test-task', employeeId: user.id, title: 'مهمة مكتملة في الجدول', workDate: today,
+          activityAt: today + 'T12:00:00Z', kind: 'task', status: 'completed',
+        });
+        data.pagination.total++;
+      }
       await route.fulfill({ response, json: data });
     });
     await page.getByLabel('تاريخ العمل').fill(today);
@@ -58,6 +62,7 @@ test('an employee records several achievements in one daily batch', async ({ bro
     await expect(listing.getByText('الإنجاز التجريبي الثاني', { exact: true })).toBeVisible();
     await expect(listing.getByText('الإنجاز التجريبي الأول', { exact: true })).toHaveCount(0);
     await listing.getByRole('combobox', { name: 'ترتيب السجل', exact: true }).selectOption('title');
+    await listing.getByText('تصفية إضافية', { exact: true }).click();
     await listing.getByText('وقت التسجيل أو الإنجاز', { exact: true }).click();
     await listing.getByLabel('من وقت', { exact: true }).fill('00:00');
     await listing.getByLabel('إلى وقت', { exact: true }).fill('23:59');
@@ -116,5 +121,50 @@ test('a manager records an achievement using the employee department form', asyn
   } finally {
     await employee.close();
     await manager.close();
+  }
+});
+
+test('work log requests real pages and keeps personal totals across page sizes', async ({ browser }) => {
+  const staff = await signIn(browser, 'journalist@akhbar.tv');
+  try {
+    const page = staff.page;
+    const filters = { headers: { 'X-NRCS-Client': 'web' } };
+    const setup = await page.request.get('/api/v1/work-log?metadataOnly=1');
+    expect(setup.ok()).toBe(true);
+    const { configuration } = await setup.json();
+    const template = configuration.templates[0];
+    const title = 'اختبار ترقيم سجل العمل ' + Date.now();
+    const workDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const submitted = await page.request.post('/api/v1/work-log/entries', {
+      ...filters, data: { workDate, entries: Array.from({ length: 26 }, (_, index) => ({
+        templateId: template.id, values: { subject: title + ' ' + String(index + 1).padStart(2, '0'), result: title },
+      })) },
+    });
+    expect(submitted.status(), await submitted.text()).toBe(201);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/work-log');
+    const listing = page.getByRole('region', { name: 'الإنجازات المسجّلة' });
+    await listing.getByRole('searchbox', { name: 'البحث في سجل العمل' }).fill(title);
+    await expect(listing.getByRole('rowheader')).toHaveCount(25);
+    const nextPage = listing.getByRole('button', { name: 'الصفحة التالية' });
+    await nextPage.click();
+    await expect(listing.getByRole('rowheader')).toHaveCount(1);
+    await expect(nextPage).toBeDisabled();
+    await listing.getByRole('combobox', { name: 'نتائج في الصفحة' }).selectOption('50');
+    await expect(listing.getByRole('rowheader')).toHaveCount(26);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+    await page.getByRole('button', { name: 'تقرير إنجازي', exact: true }).click();
+    await page.getByRole('combobox', { name: 'مصدر الإنجاز' }).selectOption('manual');
+    await page.getByRole('searchbox', { name: 'بحث تقرير الإنجاز' }).fill(title);
+    await page.getByRole('button', { name: 'عرض التقرير' }).click();
+    const details = page.getByRole('region', { name: 'تفاصيل الإنجازات' });
+    await expect(details.getByRole('listitem')).toHaveCount(25);
+    await expect(details.getByRole('definition').filter({ hasText: /^(26|٢٦)$/ })).toBeVisible();
+    await details.getByRole('button', { name: 'الصفحة التالية' }).click();
+    await expect(details.getByRole('listitem')).toHaveCount(1);
+    await expect(details.getByRole('definition').filter({ hasText: /^(26|٢٦)$/ })).toBeVisible();
+  } finally {
+    await staff.close();
   }
 });

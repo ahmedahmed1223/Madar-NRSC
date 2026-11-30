@@ -1,3 +1,4 @@
+import type { WorkLogPage } from './workLogListFilters';
 import type { WorkLogReviewStatus, workLogReport } from './workLogReport';
 
 export interface PersonalWorkLogItem {
@@ -15,4 +16,5 @@ export interface PersonalWorkLog {
   items: PersonalWorkLogItem[];
   totals: ReturnType<typeof workLogReport>['totals'];
   cgCount: number;
+  pagination?: WorkLogPage;
 }
