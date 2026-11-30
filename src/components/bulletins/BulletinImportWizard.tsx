@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BULLETIN_KINDS, STORY_TYPES, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
-import { bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
-  type BulletinColumnMap, type BulletinImportField, type BulletinSheetRow } from '../../shared/bulletinImport';
+import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
+  type BulletinColumnMap, type BulletinImportField, type BulletinImportStatus, type BulletinSheetRow } from '../../shared/bulletinImport';
 import { Modal } from '../common/Modal';
 import { readBulletinWorkbook } from '../../services/bulletinWorkbook';
 
@@ -46,6 +46,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
   const [firstRow, setFirstRow] = useState(5);
   const [choices, setChoices] = useState<Record<number, PreviewChoice>>({});
   const [target, setTarget] = useState({ title: '', date: defaultDate, time: '12:00', minutes: 30, kind: 'MAIN' as BulletinKind, programmeId: '' });
+  const [bulletinStatus, setBulletinStatus] = useState<BulletinImportStatus>('PLANNING');
   const [mode, setMode] = useState<TaskMode>('none');
   const [includeVideoDurations, setIncludeVideoDurations] = useState(false);
   const [step, setStep] = useState(1);
@@ -93,7 +94,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         montageId: matched(row, 'montage') || undefined };
     });
     const result = await importRequest<Result>('', { ...target, programmeId: target.programmeId || undefined,
-      key, taskMode: mode, includeVideoDurations, rows: rowsToImport });
+      key, taskMode: mode, bulletinStatus, includeVideoDurations, rows: rowsToImport });
     await onImported(result);
   });
   return <div className="grid gap-4 text-sm" dir="rtl">
@@ -149,6 +150,13 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         <option value="TODO" disabled={!options?.tasksEnabled}>إنشاء تكليفات مفتوحة</option>
         <option value="COMPLETED" disabled={!options?.tasksEnabled}>توثيقها كتكليفات منجزة</option>
       </select></label>
+      <label className="grid max-w-xs gap-1">حالة النشرة عند الحفظ
+        <select className={input} value={bulletinStatus} disabled={busy}
+          onChange={event => setBulletinStatus(event.target.value as BulletinImportStatus)}>
+          {BULLETIN_IMPORT_STATUSES.map(status => <option key={status.id} value={status.id}>{status.label}</option>)}
+        </select>
+        <span className="text-slate-600">اختر «تم البث» لتوثيق نشرة أُذيعت سابقًا.</span>
+      </label>
       <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
         <label className="flex min-h-11 items-center gap-2 font-semibold">
           <input type="checkbox" checked={includeVideoDurations} disabled={!mapping.duration || busy}

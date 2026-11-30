@@ -18,6 +18,12 @@ export interface BulletinImportRow {
   durationSeconds?: number;
 }
 
+export const BULLETIN_IMPORT_STATUSES = [
+  { id: 'PLANNING', label: 'قيد الإعداد' },
+  { id: 'DONE', label: 'تم البث (أُذيعت)' },
+] as const;
+export type BulletinImportStatus = (typeof BULLETIN_IMPORT_STATUSES)[number]['id'];
+
 export const MAX_BULLETIN_DURATION_SECONDS = 6 * 3600;
 
 export function parseBulletinDuration(value: string): number | undefined {

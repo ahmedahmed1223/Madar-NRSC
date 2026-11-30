@@ -18,6 +18,8 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await page.goto('/bulletins');
     await page.getByRole('button', { name: 'استيراد من Excel', exact: true }).click();
     await page.getByLabel('عنوان النشرة', { exact: true }).fill('نشرة Excel للاختبار');
+    const importDay = '2025-10-01';
+    await page.getByLabel('اليوم', { exact: true }).fill(importDay);
     await page.getByLabel('ملف إعداد النشرة').setInputFiles(file);
     await expect(page.getByLabel('ورقة العمل')).toContainText('الظهيرة');
     await page.getByRole('button', { name: 'معاينة بيانات الملف' }).click();
@@ -38,10 +40,15 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
       await includeVideo.check();
       await expect(page.getByText('المدة من الملف · 75 ث')).toBeVisible();
     }
+    const broadcastStatus = page.getByRole('combobox', { name: /حالة النشرة عند الحفظ/ });
+    await expect(broadcastStatus).toHaveValue('PLANNING');
+    await broadcastStatus.selectOption('DONE');
     await page.getByRole('button', { name: 'حفظ النشرة والتكليفات', exact: true }).click();
     await expect(page).toHaveURL(/\/bulletins\/bul-/);
     await expect(page.getByRole('heading', { name: 'نشرة Excel للاختبار' })).toBeVisible();
+    await expect(page.getByText('أُذيعت', { exact: true })).toBeVisible();
     await page.goto('/bulletins');
+    await page.getByLabel('التاريخ', { exact: true }).fill(importDay);
     const bulletinCard = (name: string) => page.getByRole('article').filter({ has: page.getByRole('heading', { name }) });
     const original = bulletinCard('نشرة Excel للاختبار');
     await original.getByRole('button', { name: 'تعديل النشرة', exact: true }).click();
@@ -52,6 +59,7 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await edit.getByRole('button', { name: 'حفظ', exact: true }).click();
     await expect(edit).toBeHidden();
     await page.goto('/bulletins');
+    await page.getByLabel('التاريخ', { exact: true }).fill(importDay);
     const card = bulletinCard('نشرة Excel بعد التعديل');
     await card.getByRole('button', { name: 'نقل إلى السلة', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد', exact: true }).click();

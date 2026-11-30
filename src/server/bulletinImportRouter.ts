@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { importedStoryDuration, MAX_BULLETIN_DURATION_SECONDS } from '../shared/bulletinImport';
+import { BULLETIN_IMPORT_STATUSES, importedStoryDuration, MAX_BULLETIN_DURATION_SECONDS } from '../shared/bulletinImport';
 import { BULLETIN_KINDS, STORY_TYPES, bulletinError, storyError } from '../shared/bulletins';
 import { departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { fromLocalInputValue, stationTimeZone } from '../shared/dates';
@@ -33,6 +33,7 @@ const importSchema = z.object({
   minutes: z.number().int().min(1).max(360),
   kind: z.enum(BULLETIN_KINDS.map(kind => kind.id)),
   programmeId: memberId.optional(),
+  bulletinStatus: z.enum(BULLETIN_IMPORT_STATUSES.map(status => status.id)).default('PLANNING'),
   includeVideoDurations: z.boolean().default(false),
   taskMode: z.enum(['none', 'TODO', 'COMPLETED']),
   rows: z.array(rowSchema).min(1).max(150),
@@ -88,7 +89,11 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
       res.status(403).json({ error: 'أحد الموظفين المحددين خارج نطاق القسم.' }); return;
     }
     const date = fromLocalInputValue(payload.date + 'T' + payload.time, stationTimeZone(scope.settings?.defaultTimezone));
-    if (payload.taskMode === 'COMPLETED' && Date.parse(date) > Date.now()) {
+    const isFuture = Date.parse(date) > Date.now();
+    if (payload.bulletinStatus === 'DONE' && isFuture) {
+      res.status(400).json({ error: 'موعد النشرة لم يحن بعد. عدّل اليوم والوقت أو اختر «قيد الإعداد».' }); return;
+    }
+    if (payload.taskMode === 'COMPLETED' && isFuture) {
       res.status(400).json({ error: 'لا يمكن توثيق تكليف منجز بتاريخ مستقبلي.' }); return;
     }
     const receipt = 'bulletin_import:' + createHash('sha256').update(JSON.stringify([auth.user.id, payload.key])).digest('hex');
@@ -101,7 +106,7 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
         const bulletin = {
           id, title: payload.title, kind: payload.kind, date: payload.date, startTime: payload.time,
           plannedSeconds: payload.minutes * 60, editorId: auth.user.id, editorName: auth.user.fullName,
-          anchors: [], status: 'PLANNING', createdAt: now, updatedAt: now,
+          anchors: [], status: payload.bulletinStatus, createdAt: now, updatedAt: now,
           programmeId: payload.programmeId, stationId: auth.user.stationId,
         };
         const invalidBulletin = bulletinError(bulletin);
