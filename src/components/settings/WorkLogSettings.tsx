@@ -5,7 +5,8 @@ import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { moveInArray } from '../dnd/Sortable';
 import { request, type Data } from '../tasks/WorkLogPanel';
-import { WORK_LOG_REFERENCE_KINDS, type WorkLogConfig as Config, type WorkLogField, type WorkLogTemplate } from '../../shared/workLogTemplates';
+import { WORK_LOG_MAX_FIELDS } from '../../shared/workLogBatch';
+import { WORK_LOG_REFERENCE_KINDS, WORK_LOG_STARTER_FAMILIES, workLogStarter, type WorkLogStarterFamily, type WorkLogConfig as Config, type WorkLogField, type WorkLogTemplate } from '../../shared/workLogTemplates';
 import { WorkLogFieldLibrary } from './WorkLogFieldLibrary';
 import { WorkLogReuseDialog, type WorkLogConfigScope, type WorkLogReuseMode } from './WorkLogReuseDialog';
 import { GENERAL_INPUT as input } from './SettingsNav';
@@ -17,7 +18,7 @@ const primary = 'min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover
 
 function validateField(field: WorkLogField) {
   if (!field.label.trim()) return 'أدخل اسم الحقل.';
-  if (field.kind === 'reference' && (!field.referenceKind || !WORK_LOG_REFERENCE_KINDS.includes(field.referenceKind))) {
+  if ((field.kind === 'reference' || field.kind === 'referenceList') && (!field.referenceKind || !WORK_LOG_REFERENCE_KINDS.includes(field.referenceKind))) {
     return 'اختر نوع السجل للحقل «' + field.label + '».';
   }
   if (hasOptions(field)) {
@@ -25,6 +26,9 @@ function validateField(field: WorkLogField) {
     if (!options.length || options.length > workLogLimit || new Set(options).size !== options.length || options.some(value => value.length > 120)) {
       return 'اكتب خيارات مختلفة للحقل «' + field.label + '». الحد 30 خيارًا و120 حرفًا لكل خيار.';
     }
+  }
+  if (field.kind === 'duration' && (!field.durationFrom || !field.durationTo || field.durationFrom === field.durationTo)) {
+    return 'اختر حقلين مختلفين لبدء وانتهاء «' + field.label + '».';
   }
   return null;
 }
@@ -35,6 +39,18 @@ function validate(config: Config) {
     for (const field of template.fields) {
       const error = validateField(field);
       if (error) return { templateId: template.id, error };
+      const lookup = (id?: string) => template.fields.find(item => item.id === id);
+      if (field.kind === 'duration' && [lookup(field.durationFrom), lookup(field.durationTo)]
+        .some(item => item?.kind !== 'time' || Boolean(item.managerOnly) !== Boolean(field.managerOnly))) {
+        return { templateId: template.id, error: 'حقل مدة «' + field.label + '» يحتاج إلى وقتَي بدء وانتهاء ضمن نطاق التعبئة نفسه.' };
+      }
+      if (field.visibleWhen) {
+        const controlling = lookup(field.visibleWhen.fieldId);
+        if (!controlling || !hasOptions(controlling) || controlling.visibleWhen || (controlling.managerOnly && !field.managerOnly) ||
+          !field.visibleWhen.values.length || field.visibleWhen.values.some(value => !cleanOptions(controlling).includes(value))) {
+          return { templateId: template.id, error: 'راجع شرط ظهور الحقل «' + field.label + '» واختر إجابة صالحة.' };
+        }
+      }
     }
   }
   return null;
@@ -43,7 +59,14 @@ function validate(config: Config) {
 function normalizedField(field: WorkLogField, id = field.id): WorkLogField {
   return { id, label: field.label.trim(), kind: field.kind, required: Boolean(field.required),
     ...(hasOptions(field) && { options: cleanOptions(field) }),
-    ...(field.kind === 'reference' && { referenceKind: field.referenceKind }) };
+    ...((field.kind === 'reference' || field.kind === 'referenceList') && { referenceKind: field.referenceKind }),
+    ...(field.section?.trim() && { section: field.section.trim() }),
+    ...(field.visibleWhen && { visibleWhen: field.visibleWhen }),
+    ...(field.managerOnly && { managerOnly: true }),
+    ...(field.kind === 'duration' && { durationFrom: field.durationFrom, durationTo: field.durationTo }),
+    ...(field.kind === 'number' && Number.isFinite(field.min) && { min: field.min }),
+    ...(field.kind === 'number' && field.whole && { whole: true }),
+  };
 }
 
 function normalize(config: Config): Config {
@@ -67,6 +90,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
   const [reuse, setReuse] = useState<WorkLogReuseMode | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [busy, setBusy] = useState(false);
+  const [starter, setStarter] = useState<WorkLogStarterFamily | ''>('');
   const preset = presets?.find(item => item.departmentId === scope);
   const draft = drafts[scope];
   const editing = draft?.config ?? preset;
@@ -93,7 +117,8 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
   }
 
   function saveFieldPreset(field: WorkLogField) {
-    if (!editing || library.length >= workLogLimit) return;
+    if (!editing || library.length >= workLogLimit || field.kind === 'duration') return;
+    field = { ...field, visibleWhen: undefined };
     const issue = validateField(field);
     if (issue) { setError(issue); return; }
     const existing = library.some(item => JSON.stringify(normalizedField(item, '')) === JSON.stringify(normalizedField(field, '')));
@@ -106,7 +131,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
   }
 
   function useSavedField(field: WorkLogField) {
-    if (!editing || !template || template.fields.length >= workLogLimit) return;
+    if (!editing || !template || template.fields.length >= WORK_LOG_MAX_FIELDS) return;
     const id = crypto.randomUUID();
     patch({ ...editing, templates: editing.templates.map(item => item.id === template.id
       ? { ...item, fields: [...item.fields, normalizedField(field, id)] } : item) });
@@ -115,16 +140,24 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
     requestAnimationFrame(() => document.getElementById('work-log-field-' + id)?.focus());
   }
 
-  function cloneSavedTemplate(source: WorkLogTemplate) {
+  function addTemplate(source: WorkLogTemplate, title: string) {
     if (!editing || editing.templates.length >= workLogLimit) return;
     const id = crypto.randomUUID();
-    const title = source.title.slice(0, 113).trim() + ' — نسخة';
-    patch({ ...editing, templates: [...editing.templates, {
-      ...source, id, title, fields: source.fields.map(field => normalizedField(field, crypto.randomUUID())),
-    }] }, id);
+    const fieldIds = new Map(source.fields.map(field => [field.id, source.profile ? field.id : crypto.randomUUID()]));
+    const fields = source.fields.map(field => normalizedField({
+      ...field, ...(field.visibleWhen && { visibleWhen: { ...field.visibleWhen, fieldId: fieldIds.get(field.visibleWhen.fieldId)! } }),
+      durationFrom: field.durationFrom && fieldIds.get(field.durationFrom),
+      durationTo: field.durationTo && fieldIds.get(field.durationTo),
+    }, fieldIds.get(field.id)!));
+    patch({ ...editing, templates: [...editing.templates, { ...source, id, title, fields }] }, id);
     setReuse(null);
+    setStarter('');
     setAnnouncement('أُضيفت مسودة «' + title + '» في النطاق المحدد.');
     requestAnimationFrame(() => document.getElementById('work-log-template-title')?.focus());
+  }
+
+  function cloneSavedTemplate(source: WorkLogTemplate) {
+    addTemplate(source, source.title.slice(0, 113).trim() + ' — نسخة');
   }
 
   async function save(configuration: Config) {
@@ -192,6 +225,18 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
             <button type="button" className={formButton + ' mb-1'} disabled={editing.templates.length >= workLogLimit} onClick={() => setReuse('template')}>
               <CopyPlus size={16} aria-hidden="true" />نسخ نموذج محفوظ
             </button>
+            <div className="grid gap-2 border-b border-slate-200 py-3">
+              <label className={formLabel}>نموذج جاهز
+                <select className={input} value={starter} onChange={event => setStarter(event.target.value as WorkLogStarterFamily | '')}>
+                  <option value="">اختر نموذجًا</option>
+                  {WORK_LOG_STARTER_FAMILIES.map(family => <option value={family} key={family}>{workLogStarter(family).title}</option>)}
+                </select>
+              </label>
+              <button type="button" className={formButton} disabled={!starter || editing.templates.length >= workLogLimit}
+                onClick={() => { if (starter) { const source = workLogStarter(starter); addTemplate(source, source.title); } }}>
+                <Plus size={16} aria-hidden="true" />إضافة النموذج الجاهز
+              </button>
+            </div>
             <ol className="divide-y divide-slate-200" aria-label="النماذج بالترتيب">
               {editing.templates.map((item, index) => {
                 const title = editCaption(item.title, 'نموذج جديد');

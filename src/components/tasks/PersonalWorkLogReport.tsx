@@ -180,8 +180,9 @@ function ReportResults({ report, applied, limit, onMore, onClearSource }: {
           return <li key={item.kind + ':' + item.id} className="grid min-w-0 items-center gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
             <div className="min-w-0 space-y-1">
               <p className="break-words font-semibold leading-relaxed" dir="auto">{item.title}</p>
-              <p className="flex items-center gap-1.5 text-xs text-slate-600">
-                <source.icon size={14} aria-hidden="true" className="shrink-0" />{source.label}
+              <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                <source.icon size={14} aria-hidden="true" className="shrink-0" />{item.profile === 'photography' ? 'تصوير' : source.label}
+                {typeof item.minutes === 'number' && <span>{number.format(item.minutes)} دقيقة</span>}
                 {!day && <time dateTime={item.workDate}>{arabicDate(item.workDate)}</time>}
                 {time && <bdi>{time}</bdi>}
               </p>

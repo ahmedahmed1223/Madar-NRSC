@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, BookmarkPlus, CopyPlus, Plus, Trash2 } from 'lucide-react';
+import { WORK_LOG_MAX_FIELDS } from '../../shared/workLogBatch';
 import { WORK_LOG_REFERENCE_LABELS, type WorkLogField, type WorkLogTemplate } from '../../shared/workLogTemplates';
 import { GENERAL_INPUT as input } from './SettingsNav';
 import { confirmDialog } from '../../services/dialogs';
@@ -11,7 +12,8 @@ const toolButton = formButton + ' w-11 shrink-0 p-0';
 export const workLogFieldLabels: Record<WorkLogField['kind'], string> = {
   text: 'نص قصير', longText: 'نص طويل', number: 'رقم', date: 'تاريخ', choice: 'قائمة منسدلة',
   multiChoice: 'اختيار متعدد', checkbox: 'مربع تحديد', attachment: 'مرفق من مكتبة الوسائط',
-  reference: 'ربط بسجل في مدار', tags: 'وسوم متعددة',
+  reference: 'ربط بسجل في مدار', referenceList: 'ربط بعدة سجلات', tags: 'وسوم متعددة',
+  time: 'وقت', dateTime: 'تاريخ ووقت', duration: 'مدة محسوبة',
 };
 
 export const hasOptions = (field: WorkLogField) => field.kind === 'choice' || field.kind === 'multiChoice';
@@ -47,7 +49,7 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseF
   return <section className="min-w-0 bg-white p-4 sm:p-5" aria-labelledby="work-log-editor-title">
     <header className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
       <h2 id="work-log-editor-title" className="text-lg font-bold">تحرير النموذج</h2>
-      <span className="text-sm tabular-nums text-slate-600">{template.fields.length} من {workLogLimit} حقلًا</span>
+      <span className="text-sm tabular-nums text-slate-600">{template.fields.length} من {WORK_LOG_MAX_FIELDS} حقلًا</span>
     </header>
     <label className={formLabel}>اسم النموذج
       <input id="work-log-template-title" className={input} required maxLength={120} value={template.title} onChange={event => onChange({ ...template, title: event.target.value })} />
@@ -58,10 +60,10 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseF
     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
       <h3 className="font-bold">حقول النموذج</h3>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={formButton} disabled={template.fields.length >= workLogLimit} onClick={addField}>
+        <button type="button" className={formButton} disabled={template.fields.length >= WORK_LOG_MAX_FIELDS} onClick={addField}>
           <Plus size={16} aria-hidden="true" />إضافة حقل
         </button>
-        <button type="button" className={formButton} disabled={template.fields.length >= workLogLimit} onClick={onReuseField}>
+        <button type="button" className={formButton} disabled={template.fields.length >= WORK_LOG_MAX_FIELDS} onClick={onReuseField}>
           <CopyPlus size={16} aria-hidden="true" />إعادة استخدام حقل
         </button>
       </div>
@@ -92,25 +94,32 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseF
                 {Object.entries(workLogFieldLabels).map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
               </select>
             </label>
-            {field.kind === 'reference' && <label className={formLabel + ' sm:col-span-2'}>نوع السجل المرتبط
+            {(field.kind === 'reference' || field.kind === 'referenceList') && <label className={formLabel + ' sm:col-span-2'}>نوع السجل المرتبط
               <select className={input} required value={field.referenceKind ?? ''}
                 onChange={event => patchField(field.id, { referenceKind: event.target.value as WorkLogField['referenceKind'] })}>
                 <option value="">اختر نوع السجل</option>
                 {Object.entries(WORK_LOG_REFERENCE_LABELS).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
               </select>
             </label>}
-            {hasOptions(field) && <label className={formLabel + ' sm:col-span-2'}>الخيارات
+            {hasOptions(field) && <div className="grid min-w-0 gap-2 sm:col-span-2">
+              <label className={formLabel}>الخيارات
               <span className="font-normal text-slate-600">خيار واحد في كل سطر. الحد الأقصى {workLogLimit} خيارًا.</span>
               <textarea className={input} rows={3} maxLength={3630} required
                 value={(field.options ?? []).join('\n')} onChange={event => patchField(field.id, { options: event.target.value.split(/\r?\n/) })} />
-            </label>}
+              </label>
+              {field.kind === 'choice' && !cleanOptions(field).length && <button type="button" className={formButton + ' justify-self-start'}
+                onClick={() => patchField(field.id, { label: field.label.trim() || 'الحالة', options: ['لم يبدأ', 'قيد التنفيذ', 'متوقف', 'مكتمل'] })}>
+                إضافة خيارات حالة جاهزة
+              </button>}
+            </div>}
           </div>
+          <WorkLogFieldAdvanced field={field} fields={template.fields} patch={value => patchField(field.id, value)} />
           <div className="flex flex-wrap items-center justify-between gap-x-3">
             <label className="flex min-h-11 items-center gap-2 text-sm">
               <input type="checkbox" checked={Boolean(field.required)} onChange={event => patchField(field.id, { required: event.target.checked })} />إجابة إلزامية
             </label>
             <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-blue-600 disabled:opacity-50"
-              aria-label={'حفظ ' + label + ' في مكتبة الحقول'} disabled={libraryFull} onClick={() => onSaveField(field)}>
+              aria-label={'حفظ ' + label + ' في مكتبة الحقول'} disabled={libraryFull || field.kind === 'duration'} onClick={() => onSaveField(field)}>
               <BookmarkPlus size={16} aria-hidden="true" />حفظ في مكتبة الحقول
             </button>
           </div>
@@ -118,4 +127,56 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseF
       })}
     </ol>
   </section>;
+}
+
+function WorkLogFieldAdvanced({ field, fields, patch }: {
+  field: WorkLogField; fields: WorkLogField[]; patch: (value: Partial<WorkLogField>) => void;
+}) {
+  const controls = fields.filter(item => item.id !== field.id && !item.visibleWhen && hasOptions(item) && (!item.managerOnly || field.managerOnly));
+  const controlling = controls.find(item => item.id === field.visibleWhen?.fieldId);
+  const timeFields = fields.filter(item => item.kind === 'time' && Boolean(item.managerOnly) === Boolean(field.managerOnly));
+  return <details className="min-w-0">
+    <summary className="min-h-11 cursor-pointer py-2 font-semibold text-blue-800 focus-visible:outline-2 focus-visible:outline-blue-600">عرض إعدادات الحقل المتقدمة</summary>
+    <div className="grid min-w-0 gap-3 border-s border-slate-200 ps-3 sm:grid-cols-2">
+      <label className={formLabel}>مجموعة الحقل
+        <input className={input} value={field.section ?? ''} maxLength={80} onChange={event => patch({ section: event.target.value })} />
+      </label>
+      <label className="flex min-h-11 items-center gap-2">
+        <input type="checkbox" checked={Boolean(field.managerOnly)} onChange={event => patch({ managerOnly: event.target.checked })} />يعبّئه المشرف عند المراجعة
+      </label>
+      {field.kind === 'number' && <>
+        <label className={formLabel}>الحد الأدنى<input className={input} type="number" step="any" value={field.min ?? ''}
+          onChange={event => patch({ min: event.target.value === '' ? undefined : event.target.valueAsNumber })} /></label>
+        <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={Boolean(field.whole)}
+          onChange={event => patch({ whole: event.target.checked })} />أعداد صحيحة فقط</label>
+      </>}
+      {field.kind === 'duration' && <>
+        <label className={formLabel}>حقل وقت البدء<select className={input} value={field.durationFrom ?? ''}
+          onChange={event => patch({ durationFrom: event.target.value || undefined })}>
+          <option value="">اختر وقت البدء</option>{timeFields.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select></label>
+        <label className={formLabel}>حقل وقت الانتهاء<select className={input} value={field.durationTo ?? ''}
+          onChange={event => patch({ durationTo: event.target.value || undefined })}>
+          <option value="">اختر وقت الانتهاء</option>{timeFields.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select></label>
+      </>}
+      {(controls.length > 0 || field.visibleWhen) && <label className={formLabel + ' sm:col-span-2'}>إظهار الحقل حسب إجابة
+        <select className={input} value={field.visibleWhen?.fieldId ?? ''} onChange={event => patch({
+          visibleWhen: event.target.value ? { fieldId: event.target.value, values: [] } : undefined,
+        })}>
+          <option value="">يظهر دائمًا</option>{field.visibleWhen && !controlling && <option value={field.visibleWhen.fieldId}>الحقل السابق غير متاح</option>}
+          {controls.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+      </label>}
+      {controlling && field.visibleWhen && <fieldset className="sm:col-span-2">
+        <legend className="font-semibold">الإجابات التي تُظهر الحقل</legend>
+        {cleanOptions(controlling).map((value, index) => <label key={value + '/' + index} className="flex min-h-11 items-center gap-2">
+          <input type="checkbox" checked={field.visibleWhen?.values.includes(value)} onChange={event => {
+            const selected = field.visibleWhen!.values;
+            patch({ visibleWhen: { fieldId: controlling.id, values: event.target.checked ? [...selected, value] : selected.filter(item => item !== value) } });
+          }} />{value}
+        </label>)}
+      </fieldset>}
+    </div>
+  </details>;
 }

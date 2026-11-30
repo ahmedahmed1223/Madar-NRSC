@@ -5,6 +5,8 @@ export interface PersonalWorkLogItem {
   title: string;
   workDate: string;
   activityAt?: string;
+  profile?: 'photography';
+  minutes?: number;
   status: WorkLogReviewStatus;
   kind: 'manual' | 'task' | 'productionCard' | 'cgBulletin' | 'cgDaily';
 }

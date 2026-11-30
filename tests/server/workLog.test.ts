@@ -286,3 +286,94 @@ it('validates reusable fields and stores only authorized reference snapshots wit
     server.close();
   }
 });
+
+
+it('credits photography work once, validates delivery and scopes crew, equipment and review data', async () => {
+  const server = await createTestServer();
+  try {
+    const { db, app } = server;
+    const settings = db.getRow('settings', 'singleton')!;
+    const employee = db.getRow('users', 'usr-3')!;
+    const teammate = db.getRow('users', 'usr-4')!;
+    const manager = db.listCollection('users').find(row => ['ADMIN', 'SUPER_ADMIN'].includes(row.d.role))!;
+    const departments = [
+      { id: 'camera-gaza', name: 'الإنتاج الميداني', stationIds: ['gaza'], workLogType: 'photography', headUserId: manager.id },
+      { id: 'camera-istanbul', name: 'التصوير', stationIds: ['istanbul'] },
+    ];
+    db.writeRow('settings', 'singleton', { ...settings.d, departments }, settings.p, null);
+    for (const member of [employee, teammate]) {
+      db.writeRow('users', member.id, { ...member.d, departmentId: 'camera-gaza', stationId: 'gaza', isActive: true }, member.p, null);
+    }
+    db.writeRow('users', 'outside-camera', { ...teammate.d, id: 'outside-camera', fullName: 'طاقم آخر',
+      stationId: 'istanbul', departmentId: 'camera-istanbul' }, 0, null);
+    const now = new Date().toISOString();
+    const workDate = stationWall(Date.parse(now), stationTimeZone(settings.d.defaultTimezone) || 'UTC').date;
+    db.writeRow('tasks', 'photo-job', { id: 'photo-job', title: 'تصوير تقرير', description: 'تصوير لقاء قصير',
+      priority: 'HIGH', status: 'COMPLETED', assigneeId: employee.id, departmentId: 'camera-gaza', stationId: 'gaza',
+      createdById: manager.id, completedAt: now, updatedAt: now }, 0, null);
+    for (const [asset, stationId] of [['camera-local', 'gaza'], ['camera-outside', 'istanbul']]) {
+      db.writeRow('resources', asset, { id: asset, name: asset, kind: 'CAMERA', isActive: true, stationId }, 0, null);
+    }
+    const staff = await loginAgent(app, employee.d.email);
+    const review = await loginAgent(app, manager.d.email);
+    const headers = { 'X-NRCS-Client': 'web' };
+    const api = '/api/v1/work-log';
+    const initial = (await staff.get(api).expect(200)).body;
+    const form = initial.configuration.templates[0];
+    expect(form.profile).toBe('photography');
+    await review.put(api + '/configuration').set(headers).send(initial.configuration).expect(200);
+    const crew = (await staff.get(api + '/sources').query({ kind: 'employee' }).expect(200)).body;
+    expect(crew.rows.map((row: { id: string }) => row.id)).toEqual([teammate.id]);
+    const resources = (await review.get(api + '/sources').query({ kind: 'resource', context: 'photography', employeeId: employee.id }).expect(200)).body;
+    expect(resources.rows.map((row: { id: string }) => row.id)).toContain('camera-local');
+    expect(resources.rows.map((row: { id: string }) => row.id)).not.toContain('camera-outside');
+    const departmentsResponse = (await staff.get(api + '/sources').query({ kind: 'department' }).expect(200)).body;
+    expect(departmentsResponse.rows).toEqual([{ id: 'camera-gaza', title: 'الإنتاج الميداني' }]);
+    const taskSources = (await staff.get(api + '/sources').query({ kind: 'task', q: 'تصوير تقرير', context: 'photography' }).expect(200)).body;
+    expect(taskSources.rows).toContainEqual({ id: 'photo-job', title: 'تصوير تقرير', prefill: {
+      title: 'تصوير تقرير', description: 'تصوير لقاء قصير', priority: 'عالية',
+    } });
+
+    const values = { shift: 'ليلية', type: 'تقرير', subject: 'تصوير تقرير', crew: [teammate.id],
+      started: '23:50', finished: '00:30', duration: 99, shootingStatus: 'مكتمل',
+      deliveryStatus: 'سُلّمت', deliveryRecipient: 'قسم التحرير', deliveredAt: workDate + 'T00:45',
+      incompleteReason: 'قيمة لحقل مخفي', equipment: ['camera-local'], materialCount: 3 };
+    const entry = { templateId: form.id, source: { kind: 'task', id: 'photo-job' } };
+    const submit = (edits = {}, status = 201) => staff.post(api + '/entries').set(headers).send({
+      workDate, entries: [{ ...entry, values: { ...values, ...edits } }],
+    }).expect(status);
+    await submit({ deliveredAt: '' }, 400);
+    await submit({ shootingStatus: 'تعذّر الإنجاز', incompleteReason: '' }, 400);
+    await submit({ crew: ['outside-camera'] }, 403);
+    await submit({ equipment: ['camera-outside'] }, 403);
+    await submit({ quality: 'ممتازة' }, 403);
+    await submit();
+    await submit({}, 409);
+    expect(db.listCollection('tasks').filter(row => row.id === 'photo-job')).toHaveLength(1);
+
+    const stored = db.listCollection('workLogEntries')[0].d;
+    expect(stored).toMatchObject({ supervisorId: manager.id, status: 'pending', values: { duration: 40 },
+      referenceListLabels: { crew: { [teammate.id]: teammate.d.fullName }, equipment: { 'camera-local': 'camera-local' } } });
+    expect(stored.values).not.toHaveProperty('incompleteReason');
+    const reviewPath = api + '/entries/' + stored.id + '/review';
+    await staff.post(reviewPath).set(headers).send({ status: 'approved' }).expect(404);
+    await review.post(reviewPath).set(headers).send({ status: 'approved', values: { duration: 500 } }).expect(403);
+    await review.post(reviewPath).set(headers).send({ status: 'approved',
+      values: { quality: 'جيدة', managerNotes: 'ملاحظات جودة خاصة' } }).expect(200);
+    const own = (await staff.get(api).expect(200)).body;
+    expect(own.entries[0].values).not.toHaveProperty('quality');
+    expect(own.entries[0].values).not.toHaveProperty('managerNotes');
+    const privateSearch = (await staff.get(api + '/mine').query({ q: 'ملاحظات جودة خاصة' }).expect(200)).body;
+    expect(privateSearch.items).toEqual([]);
+    const personal = (await staff.get(api + '/mine').expect(200)).body;
+    expect(personal.items).toEqual([expect.objectContaining({ profile: 'photography', minutes: 40, kind: 'manual' })]);
+    const managerReport = (await review.get(api).query({ departmentId: 'camera-gaza' }).expect(200)).body;
+    expect(managerReport.entries[0].values).toMatchObject({ quality: 'جيدة' });
+    expect(managerReport.report.customFields.find((field: { fieldId: string }) => field.fieldId === 'duration')?.numeric)
+      .toEqual({ count: 1, sum: 40, average: 40 });
+    expect(managerReport.report.weeks).toHaveLength(1);
+    expect(managerReport.report.months).toMatchObject([{ id: workDate.slice(0, 7), counted: 1 }]);
+  } finally {
+    server.close();
+  }
+});

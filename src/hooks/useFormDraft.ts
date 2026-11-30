@@ -79,9 +79,9 @@ export function useFormDraft<T>(
 
   useUnsavedChangesGuard(active && dirty && error);
 
-  const clearDraft = () => {
+  const clearDraft = (resetValue?: T) => {
     const current = session.current;
-    if (current) current.baseline = serialized;
+    if (current) current.baseline = resetValue === undefined ? serialized : JSON.stringify(resetValue);
     const stillDirty = !!current && current.snapshot !== serialized;
     try {
       if (stillDirty) localStorage.setItem(storageKey, JSON.stringify({ version: 1, value: current!.value, savedAt: new Date().toISOString() }));

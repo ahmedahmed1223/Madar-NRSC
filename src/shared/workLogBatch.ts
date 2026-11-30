@@ -1,6 +1,6 @@
 import { ENTITY_ID_PATTERN } from './collections';
 import { normalizeArabic } from './search';
-import type { WorkLogTemplate } from './workLogTemplates';
+import type { WorkLogField, WorkLogTemplate } from './workLogTemplates';
 
 export type WorkLogSource = {
   kind: 'task' | 'news' | 'episode' | 'bulletin' | 'media' | 'productionCard' | 'departmentRequest' | 'cgBulletin' | 'cgDaily';
@@ -23,6 +23,8 @@ export interface WorkLogBatchDraft {
 export const WORK_LOG_LONG_TEXT_MAX = 16_000;
 export const WORK_LOG_TAGS_MAX = 20;
 export const WORK_LOG_TAG_MAX = 80;
+export const WORK_LOG_REFERENCE_LIST_MAX = 20;
+export const WORK_LOG_MAX_FIELDS = 60;
 
 export function normalizeWorkLogTags(tags: readonly string[]) {
   const seen = new Set<string>();
@@ -32,6 +34,25 @@ export function normalizeWorkLogTags(tags: readonly string[]) {
     seen.add(key);
     return true;
   });
+}
+
+export function workLogFieldVisible(field: WorkLogField, values: Readonly<Record<string, WorkLogFieldValue>>) {
+  const condition = field.visibleWhen;
+  if (!condition) return true;
+  const value = values[condition.fieldId];
+  return typeof value === 'string' ? condition.values.includes(value)
+    : Array.isArray(value) && value.some(item => condition.values.includes(item));
+}
+
+function workLogClockMinutes(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value)) return undefined;
+  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+}
+
+export function workLogDurationValue(field: WorkLogField, values: Readonly<Record<string, WorkLogFieldValue>>) {
+  const start = field.durationFrom && workLogClockMinutes(values[field.durationFrom]);
+  const end = field.durationTo && workLogClockMinutes(values[field.durationTo]);
+  return typeof start === 'number' && typeof end === 'number' ? (end - start + 1440) % 1440 : undefined;
 }
 
 const DAY_MS = 86_400_000;
@@ -61,13 +82,14 @@ export function workLogDateError(workDate: string, graceDays: number, timeZone: 
 }
 
 /** Linked records and attachment IDs must be checked against the submitter's access separately. */
-export function workLogEntriesError(entries: readonly WorkLogDraftEntry[], templates: readonly WorkLogTemplate[]): string | null {
+export function workLogEntriesError(entries: readonly WorkLogDraftEntry[], templates: readonly WorkLogTemplate[], mode: 'submit' | 'review' = 'submit'): string | null {
   if (!entries.length || entries.length > 50) return 'أضف من إنجاز واحد إلى 50 إنجازاً في الدفعة.';
   const available = new Map(templates.map(template => [template.id, template]));
   for (const [index, entry] of entries.entries()) {
     const template = available.get(entry.templateId);
     if (!template) return `نوع الإنجاز في البند ${index + 1} غير متاح.`;
     for (const field of template.fields) {
+      if (!!field.managerOnly !== (mode === 'review') || field.kind === 'duration' || !workLogFieldVisible(field, entry.values)) continue;
       const rawValue = entry.values[field.id];
       if (typeof rawValue === 'string' && rawValue.length > (field.kind === 'longText' ? WORK_LOG_LONG_TEXT_MAX : 4_000)) {
         return `تحقق من حقل «${field.label}» في البند ${index + 1}.`;
@@ -82,6 +104,17 @@ export function workLogEntriesError(entries: readonly WorkLogDraftEntry[], templ
         case 'longText':
           valid = typeof value === 'string' && value.length <= WORK_LOG_LONG_TEXT_MAX;
           break;
+        case 'time':
+          valid = workLogClockMinutes(value) !== undefined;
+          break;
+        case 'dateTime':
+          valid = typeof value === 'string' && value.length === 16 && value[10] === 'T' &&
+            Number.isFinite(dateOrdinal(value.slice(0, 10))) && workLogClockMinutes(value.slice(11)) !== undefined;
+          break;
+        case 'referenceList':
+          valid = Array.isArray(value) && value.length <= WORK_LOG_REFERENCE_LIST_MAX && new Set(value).size === value.length &&
+            value.every(item => ENTITY_ID_PATTERN.test(item));
+          break;
         case 'reference':
           valid = typeof value === 'string' && value.length <= 160 && ENTITY_ID_PATTERN.test(value);
           break;
@@ -90,7 +123,8 @@ export function workLogEntriesError(entries: readonly WorkLogDraftEntry[], templ
             Array.isArray(rawValue) && rawValue.every(tag => tag.trim().length <= WORK_LOG_TAG_MAX);
           break;
         case 'number':
-          valid = typeof value === 'number' && Number.isFinite(value);
+          valid = typeof value === 'number' && Number.isFinite(value) &&
+            (field.min === undefined || value >= field.min) && (!field.whole || Number.isInteger(value));
           break;
         case 'checkbox':
           valid = typeof value === 'boolean';
