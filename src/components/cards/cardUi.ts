@@ -1,3 +1,6 @@
+import { useLiveData } from '../../hooks/useLiveData';
+import { rosterAvailability } from '../../shared/roster';
+import { stationTimeZone } from '../../shared/dates';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import type { CardState, StepStatus } from '../../shared/productionCards';
 import { openStepLoad, type Candidate } from '../../shared/workflowTemplates';
@@ -50,3 +53,8 @@ export function cardCandidates(allowed: (user: User) => boolean = () => true): C
 
 /** «الاسم — المحطة — 3 مهام مفتوحة» for a picker option. */
 export const candidateLabel = (c: Candidate, stations: Station[]) => `${c.name} — ${stationName(stations, c.stationId)} — ${c.load ? `${countLabel(c.load, AR.task)} مفتوحة` : 'بلا مهام مفتوحة'}`;
+
+export function useCardAssigneeDuty(active = true) {
+  useLiveData(active ? ['roster', 'settings'] : [], active ? 60_000 : 0);
+  return rosterAvailability(apiService.getRoster(), stationTimeZone(apiService.getSettings().defaultTimezone));
+}

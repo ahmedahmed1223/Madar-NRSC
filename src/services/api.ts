@@ -1,3 +1,4 @@
+import { departmentsOf } from '../shared/departments';
 import { databaseApi } from './domains/databaseApi';
 import { createChatApi } from './domains/chatApi';
 import { createTasksApi } from './domains/tasksApi';
@@ -40,6 +41,7 @@ import { apiFetch } from './http';
 import { newId } from '../shared/ids';
 import { addDaysIso } from '../shared/dates';
 import { RosterEntry, rosterEntryError, rosterEntryId } from '../shared/roster';
+import { rosterScope } from '../shared/rosterScope';
 import type { DeptRequest } from '../shared/production';
 import { type ChatAttachment, type ChatReads, type ChatRef, type Conversation } from '../shared/chat';
 import type { CardActor, CardStep, ProductionCard } from '../shared/productionCards';
@@ -340,11 +342,18 @@ export class ApiService {
     return getStored<RosterEntry[]>(COLLECTIONS.roster.storageKey, []).filter((e: any) => !e.deletedAt);
   }
 
+  private static rosterWriteAllowed(entry: Pick<RosterEntry, 'departmentId' | 'userId'>, adding = true): boolean {
+    const actor = this.getCurrentUser();
+    const user = this.getUsers().find(item => item.id === entry.userId);
+    return !!actor && rosterScope(actor, permission => RbacService.hasPermission(actor, permission),
+      this.getSettings()).canManageMember(entry.departmentId, user, adding);
+  }
+
   static addRosterEntry(entry: Omit<RosterEntry, 'id' | 'userName'> & { userName?: string }): RosterEntry {
-    if (!RbacService.hasPermission(this.getCurrentUser(), 'roster.manage')) throw new Error('صلاحياتك لا تسمح بتعديل جدول المناوبات');
+    if (!this.rosterWriteAllowed(entry)) throw new Error('صلاحياتك لا تسمح بإدارة مناوبات هذا الموظف في القسم');
     const user = this.getUsers().find((u) => u.id === entry.userId);
     const row: RosterEntry = { ...entry, userName: user?.fullName || entry.userName || '', id: rosterEntryId(entry) };
-    const err = rosterEntryError(row);
+    const err = rosterEntryError(row, departmentsOf(this.getSettings()));
     if (err) throw new Error(err);
     const all = getStored<RosterEntry[]>(COLLECTIONS.roster.storageKey, []);
     if (all.some((e) => e.id === row.id)) return row;
@@ -353,26 +362,27 @@ export class ApiService {
   }
 
   static updateRosterEntry(id: string, changes: Partial<Pick<RosterEntry, 'isLead' | 'notes'>>): void {
-    if (!RbacService.hasPermission(this.getCurrentUser(), 'roster.manage')) throw new Error('صلاحياتك لا تسمح بتعديل جدول المناوبات');
     const all = getStored<RosterEntry[]>(COLLECTIONS.roster.storageKey, []);
+    const entry = all.find(item => item.id === id);
+    if (!entry || !this.rosterWriteAllowed(entry)) throw new Error('المناوبة الحالية خارج نطاق إدارتك');
     setStored(COLLECTIONS.roster.storageKey, all.map((e) => (e.id === id ? { ...e, ...changes } : e)));
   }
 
   static removeRosterEntry(id: string): void {
-    if (!RbacService.hasPermission(this.getCurrentUser(), 'roster.manage')) throw new Error('صلاحياتك لا تسمح بتعديل جدول المناوبات');
     const all = getStored<RosterEntry[]>(COLLECTIONS.roster.storageKey, []);
+    const entry = all.find(item => item.id === id);
+    if (!entry || !this.rosterWriteAllowed(entry, false)) throw new Error('المناوبة الحالية خارج نطاق إدارتك');
     setStored(COLLECTIONS.roster.storageKey, all.filter((e) => e.id !== id));
   }
 
-  /** Copies every entry of the 7 days starting `fromWeekStart` one week later (existing entries are kept). */
-  static copyRosterWeek(fromWeekStart: string): number {
-    if (!RbacService.hasPermission(this.getCurrentUser(), 'roster.manage')) throw new Error('صلاحياتك لا تسمح بتعديل جدول المناوبات');
+  /** Copies visible, manageable entries of the 7 days starting `fromWeekStart` one week later (existing entries are kept). */
+  static copyRosterWeek(fromWeekStart: string, departmentId?: string): number {
     const shift = addDaysIso;
     const end = shift(fromWeekStart, 7);
     const all = getStored<RosterEntry[]>(COLLECTIONS.roster.storageKey, []);
     const existing = new Set(all.map((e) => e.id));
     const copies = all
-      .filter((e) => !(e as any).deletedAt && e.date >= fromWeekStart && e.date < end)
+      .filter((e) => !(e as any).deletedAt && (!departmentId || e.departmentId === departmentId) && this.rosterWriteAllowed(e) && e.date >= fromWeekStart && e.date < end)
       .map((e) => {
         const date = shift(e.date, 7);
         const { createdBy: _c, ...rest } = e;

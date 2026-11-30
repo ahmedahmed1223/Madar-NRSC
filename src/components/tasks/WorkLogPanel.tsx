@@ -1,6 +1,8 @@
+import { PersonalWorkLogReport } from './PersonalWorkLogReport';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
+import { CgWorkReview } from './CgWorkReview';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { WorkLogDraftEntry, WorkLogFieldValue, WorkLogSource } from '../../shared/workLogBatch';
 import type { WorkLogField, WorkLogTemplate } from '../../shared/workLogTemplates';
@@ -51,6 +53,7 @@ function EntryField({ field, value, onChange }: { field: WorkLogField; value?: W
 }
 
 export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onClose?: () => void; onOpenLink?: (path: string) => void; reportOnly?: boolean }) {
+  const [personalReport, setPersonalReport] = useState(false);
   const [data, setData] = useState<Data | null>(null);
   const [date, setDate] = useState('');
   const [entries, setEntries] = useState<WorkLogDraftEntry[]>([]);
@@ -84,9 +87,13 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
   };
   return <section dir="rtl" className="grid min-w-0 gap-5 text-sm" aria-labelledby="work-log-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h1 id="work-log-title" className="text-xl font-bold">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
+      <h1 id="work-log-title" className="text-xl font-bold">{personalReport ? 'تقرير إنجازي' : reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
+      {!reportOnly && <button type="button" className={button} onClick={() => setPersonalReport(value => !value)}>
+        {personalReport ? 'العودة إلى سجل العمل' : 'تقرير إنجازي'}
+      </button>}
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
     </header>
+    {personalReport ? <PersonalWorkLogReport /> : <>
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {message && <p role="status">{message}</p>}
     {!data && !error && <p role="status">جارٍ تحميل سجل العمل…</p>}
@@ -116,12 +123,13 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     {reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && <div className="flex flex-wrap gap-2">
       <button type="button" className={button} onClick={() => navigateTo.emit('/workload')}>متابعة المهام والتكليفات</button>
     </div>}
+    {reportOnly && data?.canReport && <CgWorkReview onApproved={refresh} />}
     {(!reportOnly || data?.canReport) && data && <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="font-bold">الإنجازات المسجّلة</h2>
       {!visibleEntries.length && !visibleCompletions.length && <p>لا توجد إنجازات مسجّلة.</p>}
       {visibleCompletions.map(item => <article key={item.id} className="border-b py-2">
-        <strong>{item.title}</strong> · {new Date(item.completedAt).toLocaleString('ar')} · {item.source.kind === 'task' ? 'مهمة مكتملة' : 'تكليف منجز'}
-        {onOpenLink && <button type="button" className={button} onClick={() => {
+        <strong>{item.title}</strong> · {new Date(item.completedAt).toLocaleString('ar')} · {completedSourceLabel(item.source.kind)}
+        {onOpenLink && (item.source.kind === 'task' || item.source.kind === 'productionCard') && <button type="button" className={button} onClick={() => {
           onClose?.();
           onOpenLink((item.source.kind === 'task' ? '/tasks/' : '/cards/') + encodeURIComponent(item.source.id));
         }}>فتح الأصل</button>}
@@ -179,14 +187,21 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
         {field.breakdown.map(item => <p key={item.value}>{item.value}: {item.count}</p>)}
       </article>)}
     </section> : null}
+    </>}
   </section>;
 }
 
 
-const sourceTitles: Record<WorkLogSource['kind'], string> = {
+const sourceTitles = {
   task: 'مهمة', news: 'خبر', episode: 'حلقة', bulletin: 'نشرة', media: 'مادة وسائط',
   productionCard: 'بطاقة إنتاج', departmentRequest: 'طلب قسم',
 };
+
+function completedSourceLabel(kind: string) {
+  if (kind === 'cgBulletin') return 'إعداد موجز';
+  if (kind === 'cgDaily') return 'متابعة العواجل والشريط';
+  return kind === 'task' ? 'مهمة مكتملة' : 'تكليف منجز';
+}
 
 function SourcePicker({ value, onChange }: { value?: WorkLogSource; onChange: (source?: WorkLogSource) => void }) {
   const [kind, setKind] = useState<WorkLogSource['kind'] | ''>(value?.kind ?? '');

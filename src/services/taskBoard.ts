@@ -240,6 +240,7 @@ export function bucketTasksForTimeline<T extends Pick<EditorialTask, 'dueDate' |
 
 export interface AssigneeLoadInfo {
   onDuty: boolean;
+  rostered?: boolean;
   openTasks: number;
   openCardSteps: number;
   totalOpen: number;
@@ -251,11 +252,13 @@ export function buildAssigneeLoadMap(
   cards: Pick<ProductionCard, 'status' | 'deletedAt' | 'steps'>[],
   roster: RosterEntry[],
   now: number,
+  zone?: string,
 ): Map<string, AssigneeLoadInfo> {
-  const onDutyIds = new Set(onDutyAt(roster, now).map((e) => e.userId));
+  const onDutyIds = new Set(onDutyAt(roster, now, undefined, zone).map((e) => e.userId));
   const openTasksByUser = new Map<string, number>();
   const openStepsByUser = new Map<string, number>();
-  const seen = new Set<string>(onDutyIds);
+  const enrolled = new Set(roster.map(entry => entry.userId));
+  const seen = new Set<string>(enrolled);
 
   for (const task of tasks) {
     if (task.deletedAt) continue;
@@ -282,6 +285,7 @@ export function buildAssigneeLoadMap(
     const openCardSteps = openStepsByUser.get(uid) || 0;
     result.set(uid, {
       onDuty: onDutyIds.has(uid),
+      rostered: enrolled.has(uid),
       openTasks,
       openCardSteps,
       totalOpen: openTasks + openCardSteps,
@@ -297,9 +301,9 @@ export function formatAssigneeOptionLabel(
 ): string {
   const base = user.jobTitle ? `${user.fullName} — ${user.jobTitle}` : user.fullName;
   const parts = [base];
-  if (load?.onDuty) parts.push('مناوب الآن');
+  parts.push(load?.onDuty ? 'على الدوام' : load?.rostered ? 'خارج الدوام' : 'الدوام غير محدد');
   const open = load?.totalOpen ?? 0;
-  parts.push(open > 0 ? `${open} قيد العمل` : 'متاح');
+  parts.push(open > 0 ? `${open} قيد العمل` : 'بلا عمل مفتوح');
   return parts.join(' · ');
 }
 

@@ -1,3 +1,4 @@
+import { stationTimeZone } from '../shared/dates';
 import { taskAssigneeId, taskAssigneeName } from '../shared/assignedWork';
 import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
@@ -373,6 +374,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     unifiedEnabledModules.assignments ? apiService.getCards() : [],
     apiService.getRoster(),
     now,
+    stationTimeZone(settings.defaultTimezone),
   );
   const safeCardActor = (forStep = true) => {
     try {

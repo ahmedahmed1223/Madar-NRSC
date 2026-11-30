@@ -9,7 +9,9 @@ import { DEFAULT_DEPARTMENTS, type Department } from '../shared/departments';
 import { workLogDateError, workLogEntriesError } from '../shared/workLogBatch';
 import { workLogReport, type WorkLogReviewStatus } from '../shared/workLogReport';
 import type { CollectionName } from '../shared/collections';
-import { completedTaskWorkLog, completedCardStepWorkLog } from '../shared/workLogCompletedWork';
+import { completedTaskWorkLog, completedCardStepWorkLog, type CompletedWorkLogItem } from '../shared/workLogCompletedWork';
+import type { AuthContext } from './auth';
+import type { PersonalWorkLogItem } from '../shared/personalWorkLog';
 import type { NewsroomDatabase } from './db';
 import { canRead } from './policy';
 import { moduleAllowed } from './moduleAccess';
@@ -65,6 +67,26 @@ export function workLogRouter(db: NewsroomDatabase): Router {
   const canManage = (auth: Parameters<typeof canManageWorkLogScope>[0],
     scope: Parameters<typeof canManageWorkLogScope>[1], list: ReturnType<typeof departments>) =>
     canManageWorkLogScope(auth, scope, list, settingsForWork());
+  const zone = () => stationTimeZone(settingsForWork()?.defaultTimezone) || 'UTC';
+  const completionDate = (entry: CompletedWorkLogItem & { workDate?: string }, timeZone: string) =>
+    entry.workDate || stationWall(Date.parse(entry.completedAt), timeZone).date;
+  const completions = (auth: AuthContext, allows: (item: CompletedWorkLogItem) => boolean) => {
+    const durable = db.listCollection('workLogCompletions').map(row => row.d as CompletedWorkLogItem);
+    const archived = new Set(durable.map(item => item.id));
+    const current = [
+      ...db.listCollection('tasks').flatMap(row => completedTaskWorkLog(row.d) ?? []),
+      ...db.listCollection('productionCards').flatMap(row =>
+        (row.d.steps ?? []).flatMap((step: Parameters<typeof completedCardStepWorkLog>[1]) => completedCardStepWorkLog(row.d, step) ?? [])),
+    ].filter(entry => !archived.has(workLogCompletionKey(entry)));
+    return [...durable, ...current].filter(allows).filter(entry => {
+      const kind = sourceKind.safeParse(entry.source.kind);
+      // Bridge completions have no corresponding local entity. Only durable, server-written rows qualify.
+      if (!kind.success) return archived.has(entry.id) && ['cgBulletin', 'cgDaily'].includes(entry.source.kind);
+      const collection = sourceCollections[kind.data];
+      const record = lookup(collection, entry.source.id);
+      return record ? canRead(auth, collection, record, lookup) : archived.has(entry.id);
+    });
+  };
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.auth || !moduleAllowed(req.auth, 'tasks') || !req.auth.can('tasks.view')) {
@@ -89,6 +111,57 @@ export function workLogRouter(db: NewsroomDatabase): Router {
     }
     res.json({ rows });
   });
+  router.get('/mine', (req, res) => {
+    const auth = req.auth!;
+    const filters = z.object({
+      from: z.iso.date().optional(), to: z.iso.date().optional(),
+      source: z.enum(['manual', 'assignments', 'cg']).optional(),
+    }).safeParse(req.query);
+    if (!filters.success || (filters.data.from && filters.data.to && filters.data.from > filters.data.to)) {
+      res.status(400).json({ error: 'اختر فترة صالحة للتقرير.' });
+      return;
+    }
+    const { from, to, source } = filters.data;
+    const allowsDate = (date: string) => (!from || date >= from) && (!to || date <= to);
+    const items: PersonalWorkLogItem[] = [];
+    if (!source || source === 'manual') {
+      for (const { d: entry } of db.listCollection('workLogEntries')) {
+        if (entry.employeeId === auth.user.id && allowsDate(entry.workDate)) items.push({
+          id: entry.id, title: [entry.values?.summary, entry.values?.result, entry.values?.subject]
+            .find(text => typeof text === 'string' && text.trim()) as string || entry.templateSnapshot.title,
+          workDate: entry.workDate, status: entry.status, kind: 'manual',
+        });
+      }
+    }
+    if (source !== 'manual') {
+      const timeZone = zone();
+      const mine = completions(auth, entry => entry.employeeId === auth.user.id);
+      for (const entry of mine) {
+        const kind: string = entry.source.kind;
+        const isCg = kind === 'cgBulletin' || kind === 'cgDaily';
+        if (source && (source === 'cg') !== isCg) continue;
+        const workDate = completionDate(entry, timeZone);
+        if (allowsDate(workDate)) items.push({
+          id: entry.id, title: entry.title, workDate, status: 'recorded',
+          kind: isCg ? kind : kind === 'task' ? 'task' : 'productionCard',
+        });
+      }
+    }
+    if (!source || source === 'cg') {
+      for (const { d: task } of db.listCollection('tasks')) {
+        const workDate = task.cgEvidence?.date;
+        if (task.assigneeId === auth.user.id && task.status === 'IN_REVIEW' && task.cgEvidence?.manual
+          && (task.cgOrigin === 'cgBulletin' || task.cgOrigin === 'cgDaily') && workDate && allowsDate(workDate)) {
+          items.push({ id: task.id, title: task.title, workDate, status: 'pending', kind: task.cgOrigin });
+        }
+      }
+    }
+    items.sort((a, b) => b.workDate.localeCompare(a.workDate) || a.title.localeCompare(b.title, 'ar'));
+    const totals = workLogReport(items.map(item => ({
+      ...item, employeeId: auth.user.id, departmentId: '', templateId: item.kind,
+    })), {}).totals;
+    res.json({ items, totals, cgCount: items.filter(item => item.status !== 'pending' && (item.kind === 'cgBulletin' || item.kind === 'cgDaily')).length });
+  });
   router.get('/', (req, res) => {
     const auth = req.auth!;
     const list = departments();
@@ -98,25 +171,14 @@ export function workLogRouter(db: NewsroomDatabase): Router {
     const allowed = (entry: { employeeId: string; departmentId: string; stationId?: string }) =>
       entry.employeeId === auth.user.id || canManage(auth, entry, list);
     const entries = db.listCollection('workLogEntries').map(row => row.d).filter(allowed);
-    const durable = db.listCollection('workLogCompletions').map(row => row.d);
-    const archived = new Set(durable.map(item => item.id));
-    const current = [
-      ...db.listCollection('tasks').flatMap(row => completedTaskWorkLog(row.d) ?? []),
-      ...db.listCollection('productionCards').flatMap(row =>
-        (row.d.steps ?? []).flatMap((step: Parameters<typeof completedCardStepWorkLog>[1]) => completedCardStepWorkLog(row.d, step) ?? [])),
-    ].filter(entry => !archived.has(workLogCompletionKey(entry)));
-    const completed = [...durable, ...current].filter(entry => entry.employeeId === auth.user.id || (
+    const completed = completions(auth, entry => entry.employeeId === auth.user.id || (
       !!entry.departmentId && canManage(auth, { departmentId: entry.departmentId, stationId: entry.stationId }, list)
-    )).filter(entry => {
-      const collection = sourceCollections[entry.source.kind];
-      const record = lookup(collection, entry.source.id);
-      return record ? canRead(auth, collection, record, lookup) : archived.has(entry.id);
-    });
-    const zone = stationTimeZone(lookup('settings', 'singleton')?.defaultTimezone) || 'UTC';
+    ));
+    const timeZone = zone();
     const automaticReportRows = completed.filter(entry => entry.departmentId && canManage(auth,
       { departmentId: entry.departmentId, stationId: entry.stationId }, list)).map(entry => ({
       ...entry, departmentId: entry.departmentId!, status: 'recorded' as const,
-      templateId: entry.source.kind, workDate: stationWall(Date.parse(entry.completedAt), zone).date,
+      templateId: entry.source.kind, workDate: completionDate(entry, timeZone),
     }));
     const families = managesWorkLogFamilies(auth.user) ? [...DEFAULT_DEPARTMENTS, { id: 'general', name: 'عام' }].map(department => {
       const departmentId = familyPrefix + department.id;

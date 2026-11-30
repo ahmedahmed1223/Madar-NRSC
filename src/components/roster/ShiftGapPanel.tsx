@@ -9,7 +9,7 @@ import { shiftCoverageGaps, shiftGapSupervisors } from '../../shared/shiftGaps';
 import { stationGroupsOf, stationName, stationsOf } from '../../shared/stations';
 import { stationWall } from '../../shared/stationTime';
 
-export function ShiftGapPanel({ currentUser, users, roster, canManage }: { currentUser: User; users: User[]; roster: RosterEntry[]; canManage: boolean }) {
+export function ShiftGapPanel({ currentUser, users, roster, canManage, canManageDepartment }: { currentUser: User; users: User[]; roster: RosterEntry[]; canManage: boolean; canManageDepartment: (departmentId: string) => boolean }) {
   useLiveData(['settings', 'episodes', 'bulletins', 'bulletinFormats', 'tasks', 'productionCards'], 60_000);
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
@@ -21,7 +21,7 @@ export function ShiftGapPanel({ currentUser, users, roster, canManage }: { curre
 
   const gaps = shiftCoverageGaps({ date, stations, departments: departmentsOf(settings), roster, users,
     episodes: apiService.getEpisodes(), bulletins: apiService.getBulletins(), bulletinFormats: apiService.getBulletinFormats(), tasks: apiService.getTasks(), cards: apiService.getCards(),
-  }).filter(gap => isCentral || (canManage && currentUser.stationId === gap.stationId) ||
+  }).filter(gap => isCentral || (canManageDepartment(gap.departmentId) && currentUser.stationId === gap.stationId) ||
     shiftGapSupervisors(gap.stationId, users, stations, groups).some(user => user.id === currentUser.id));
 
   return <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="roster-shift-gaps">

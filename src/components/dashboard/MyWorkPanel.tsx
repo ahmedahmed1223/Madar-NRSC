@@ -16,7 +16,7 @@ import { commentLink } from '../../shared/comments';
 import { isApprover } from '../../shared/bulletins';
 import { selectReviewDeadlines, reviewDeadlineLabel, reviewBroadcastVisibility } from '../../shared/reviewDeadlines';
 import { IncomingHandovers } from '../roster/ShiftHandovers';
-import { addDaysIso, arabicDate } from '../../shared/dates';
+import { addDaysIso, arabicDate, stationTimeZone } from '../../shared/dates';
 import { isStepOwnLate, isStepOpen, stepTypeName, stepTypesOf } from '../../shared/productionCards';
 import { isManagerRole, reviewableNews } from '../../shared/managerToday';
 import { stationName, stationsOf } from '../../shared/stations';
@@ -322,7 +322,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
     + (canOpen('cards') ? cardRows.filter(row => row.overdue).length : 0)
     + (canOpen('personal-tasks') ? personalTaskRows.filter(row => row.overdue).length : 0);
 
-  const myDuty = onDutyAt(apiService.getRoster().filter((e) => e.userId === me), now)[0];
+  const myDuty = onDutyAt(apiService.getRoster().filter((e) => e.userId === me), now, undefined, stationTimeZone(apiService.getSettings().defaultTimezone))[0];
 
   const sections: (Omit<CardProps, 'testId'> & { key: WorkSectionKey; enabled: boolean; mandatory?: boolean })[] = [
     { key: 'my-news', title: 'أخباري قيد العمل', icon: FileEdit, rows: myNews, empty: 'لا توجد مسودات أو أخبار معادة إليك', more: () => onNavigate('news'), enabled: canOpen('news') && RbacService.hasPermission(currentUser, 'news.create') },

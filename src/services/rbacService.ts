@@ -141,7 +141,7 @@ export class RbacService {
           departmentsOf(settings), settings ?? undefined, configuration).length > 0;
     }
     if (nav === 'trash') return this.availableTrashCollections(user).length > 0;
-    if ((nav === 'workload' || nav === 'tasks') && includeDepartmentWork && this.leadsDepartment(user)) return true;
+    if ((nav === 'workload' || nav === 'tasks' || nav === 'roster') && includeDepartmentWork && this.leadsDepartment(user)) return true;
     const can = (permission: string) => this.hasPermission(user, permission);
     const workflow = nav === 'cards' && WORKFLOW_TRACKS.some(track => workflowAccess(user, track, { view: can('cards.view'), work: can('cards.work'), manage: can('cards.manage') }).view);
     return canOpenScreen(nav, findUserRole(user, roles), permission => permission === 'cards.view' && nav === 'cards' ? workflow : can(permission), user.role === 'SUPER_ADMIN');

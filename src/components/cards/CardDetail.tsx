@@ -53,7 +53,7 @@ import { stationName, stationScope, stationsOf } from '../../shared/stations';
 import { assignmentScope } from '../../shared/assignmentScope';
 import { minutesLabel } from '../../shared/workload';
 import { AR, countLabel } from '../../shared/arabicPlural';
-import { CARD_STATE_STYLE, INPUT, LABEL, STEP_STATUS_STYLE, candidateLabel, cardCandidates, when } from './cardUi';
+import { CARD_STATE_STYLE, INPUT, LABEL, STEP_STATUS_STYLE, candidateLabel, cardCandidates, when, useCardAssigneeDuty } from './cardUi';
 import { buildCardWorkflowGraph, type WorkflowGraphNode } from '../../shared/workflowGraph';
 import { WorkflowFlowchart } from '../workflow/WorkflowFlowchart';
 
@@ -76,6 +76,7 @@ type Panel = { stepId: string; kind: 'done' | 'block' | 'back' | 'reviewBack' | 
 
 /** One production card: its steps and handoffs, the script, the material and the documented trail. */
 export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, onOpenTarget, onSaveAsTemplate, now = Date.now() }) => {
+  const duty = useCardAssigneeDuty();
   const settings = apiService.getSettings();
   const labelDepartment = useMemo(createDepartmentLabeler, [settings]);
   const stations = stationsOf(settings);
@@ -156,7 +157,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     // The list is rebuilt when the card changes; colleagues and settings rarely change meanwhile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [card, open, actor.stationId]);
-  const personLabel = (p: (typeof people)[number]) => candidateLabel(p, stations);
+  const personLabel = (p: (typeof people)[number]) => [candidateLabel(p, stations), duty(p.id)].join(' · ');
   const eligibility = assignmentScope(apiService.getCurrentUser(), settings);
   const eligiblePeople = new Set(apiService.getUsers().filter(user => !eligibility.errorFor(user)).map(user => user.id));
 

@@ -40,7 +40,7 @@ import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
 import { DashboardView, WiresView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
-import { WorkLogSettings, WorkLogView } from './components/layout/appViews';
+import { CgNewsroomView, WorkLogSettings, WorkLogView } from './components/layout/appViews';
 import type { SettingsSection } from './views/SettingsView';
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
@@ -843,6 +843,24 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     return <ViewErrorBoundary key={activeNav}><Suspense fallback={<p role="status">جارٍ تحميل شاشة غرفة الأخبار…</p>}><WallboardView /></Suspense></ViewErrorBoundary>;
   }
 
+  const renderNewsDesk = (initialTab: 'ALL' | 'BREAKING') => currentUser && (
+    <NewsListView
+      newsList={newsList}
+      categories={categories}
+      sources={sources}
+      currentUser={currentUser}
+      onCreateNews={handleCreateNewNewsClick}
+      onEditNews={handleEditNewsClick}
+      onDeleteNews={handleDeleteNews}
+      onUpdateStatus={handleUpdateNewsStatus}
+      onBulkAction={handleBulkAction}
+      onReviewNews={(id, queue) => { setReviewQueueIds(queue); handleEditNewsClick(id, true); }}
+      onToggleBreaking={handleToggleBreaking}
+      initialTab={initialTab}
+      key={initialTab}
+    />
+  );
+
   return (
     <div className="app-shell h-dvh overflow-hidden bg-slate-100 flex flex-col font-sans" dir="rtl">
       <a
@@ -970,23 +988,8 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                 onCreateNewsForStory={handleCreateNewsForStory}
               />
             )}
-            {(activeNav === 'news' || activeNav === 'breaking') && (
-              <NewsListView
-                newsList={newsList}
-                categories={categories}
-                sources={sources}
-                currentUser={currentUser}
-                onCreateNews={handleCreateNewNewsClick}
-                onEditNews={handleEditNewsClick}
-                onDeleteNews={handleDeleteNews}
-                onUpdateStatus={handleUpdateNewsStatus}
-                onBulkAction={handleBulkAction}
-                onReviewNews={(id, queue) => { setReviewQueueIds(queue); handleEditNewsClick(id, true); }}
-                onToggleBreaking={handleToggleBreaking}
-                initialTab={activeNav === 'breaking' ? 'BREAKING' : 'ALL'}
-                key={activeNav}
-              />
-            )}
+            {activeNav === 'news' && renderNewsDesk('ALL')}
+            {activeNav === 'breaking' && <CgNewsroomView legacy={renderNewsDesk('BREAKING')} />}
 
             {activeNav === 'wires' && (
               <WiresView

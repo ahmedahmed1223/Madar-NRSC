@@ -46,3 +46,39 @@ it('saves a department batch, protects its records, and reports reviewed custom 
     server.close();
   }
 });
+
+it('reports only the signed-in employee and filters by date and completion source', async () => {
+  const server = await createTestServer();
+  try {
+    const employee = server.db.getRow('users', 'usr-3')!;
+    const admin = server.db.listCollection('users').find(row => ['ADMIN', 'SUPER_ADMIN'].includes(row.d.role))!;
+    const staff = await loginAgent(server.app, employee.d.email);
+    const manager = await loginAgent(server.app, admin.d.email);
+    const manualDate = '2026-11-30';
+    server.db.writeRow('workLogEntries', 'own-form', {
+      id: 'own-form', employeeId: employee.id, workDate: manualDate, status: 'pending',
+      departmentId: 'editorial', templateId: 'manual', templateSnapshot: { title: 'عمل يدوي' },
+    }, 0, employee.id);
+    for (const [recordId, userId] of [['own-cg', employee.id], ['other-cg', admin.id]]) {
+      server.db.writeRow('workLogCompletions', recordId, {
+        id: recordId, employeeId: userId, title: 'إعداد الموجز', completedAt: '2026-11-30T12:00:00Z',
+        departmentId: 'editorial', source: { kind: 'cgBulletin', id: 'remote-cg' },
+      }, 0, userId);
+    }
+    const api = '/api/v1/work-log/mine';
+    const report = (await staff.get(api + '?employeeId=' + admin.id).expect(200)).body;
+    expect(report.items.map((item: { id: string }) => item.id).sort()).toEqual(['own-cg', 'own-form']);
+    expect(report.totals).toMatchObject({ total: 2, counted: 1, pending: 1 });
+    const manual = (await staff.get(api + '?source=manual').expect(200)).body;
+    expect(manual.items.map((item: { id: string }) => item.id)).toEqual(['own-form']);
+    const cg = (await staff.get(api + '?source=cg&from=2026-11-30&to=2026-11-30').expect(200)).body;
+    expect(cg.items.map((item: { id: string }) => item.id)).toEqual(['own-cg']);
+    const empty = (await staff.get(api + '?from=2026-12-01').expect(200)).body;
+    expect(empty.items).toEqual([]);
+    const managementRoleReport = (await manager.get(api + '?employeeId=' + employee.id).expect(200)).body;
+    expect(managementRoleReport.items.map((item: { id: string }) => item.id)).toEqual(['other-cg']);
+    await staff.get(api + '?from=2026-12-01&to=2026-11-30').expect(400);
+  } finally {
+    server.close();
+  }
+});

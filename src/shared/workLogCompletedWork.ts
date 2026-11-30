@@ -8,6 +8,7 @@ export interface CompletedWorkLogItem {
   employeeId: string;
   title: string;
   completedAt: string;
+  workDate?: string;
   departmentId?: string;
   stationId?: string;
   source: WorkLogSource;
@@ -22,9 +23,10 @@ export function completedTaskWorkLog(task: EditorialTask): CompletedWorkLogItem 
     employeeId,
     title: task.title,
     completedAt: task.completedAt,
+    workDate: task.cgEvidence?.date,
     departmentId: task.departmentId,
     stationId: task.stationId,
-    source: { kind: 'task', id: task.id },
+    source: { kind: task.cgOrigin === 'cgBulletin' || task.cgOrigin === 'cgDaily' ? task.cgOrigin : 'task', id: task.id },
   };
 }
 

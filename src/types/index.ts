@@ -500,6 +500,8 @@ export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'IN_REVIEW' | 'BLOCKED' | 'DON
 export type TaskPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'URGENT' | 'NORMAL';
 
 export interface EditorialTask {
+  cgOrigin?: 'cgBulletin' | 'cgDaily';
+  cgEvidence?: { date: string; area?: 'urgent' | 'ticker' | 'bulletin'; urgentIds: string[]; tickerPublished: boolean; manual: boolean };
   recurrence?: import('../shared/taskScheduling').TaskRecurrence;
   dependsOnTaskIds?: string[];
   recurrenceSourceId?: string;

@@ -21,6 +21,7 @@ import { DEFAULT_ROLE_DEFINITIONS, findUserRole } from '../shared/rbac';
 import { canControlOnAir, isCueForUser, isPresenterAccount, PRESENTER_INSTRUCTION_MS } from '../shared/onair';
 import { bulletinError, findShow, formatError, isApprover, nextApprovalStep, canActOnStep, approvalStepName, plainText, storyError, storyStatusError } from '../shared/bulletins';
 import { rosterEntryError } from '../shared/roster';
+import { rosterScope } from '../shared/rosterScope';
 import type { CollectionName } from '../shared/collections';
 import { messageWorkMediaIds, type PrivateMessageMedia } from '../shared/messageActions';
 import type { AuthContext } from './auth';
@@ -458,6 +459,11 @@ const foreignDeliverablesTampered = (before: any, after: any, actorId: string) =
 };
 
 const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
+  if (after && (after.cgOrigin !== before?.cgOrigin || changed(before, after, 'cgEvidence'))) return 'مصدر مهمة الجرافيك يحدده الجسر';
+  if (before?.cgOrigin && after && !isSoftDelete(before, after)
+      && ['status', 'assigneeId', 'departmentId', 'stationId'].some(key => changed(before, after, key))) {
+    return 'تُستكمل مهمة الجرافيك من الجسر أو من مراجعة سجل العمل';
+  }
   const settings = list?.('settings')[0];
   const rules = settings?.taskWorkflow;
   const departments = departmentsOf(settings);
@@ -1027,11 +1033,21 @@ export const POLICIES: Record<CollectionName, Policy> = {
     }
     return null;
   },
-  roster: ({ auth, kind, after }) => {
-    if (!auth.can('roster.manage')) return 'صلاحياتك لا تسمح بتعديل جدول المناوبات';
-    if (kind === 'delete') return null;
-    if (after?.deletedAt) return null;
-    return rosterEntryError(after);
+  roster: ({ auth, kind, before, after, list }) => {
+    const settings = list?.('settings')[0];
+    const scope = rosterScope(auth.user, auth.can, settings);
+    const users = list?.('users') ?? [];
+    const allowed = (entry: any, adding: boolean) => {
+      const member = users.find(user => user.id === entry.userId);
+      return moduleAllowed(auth, 'planning', member?.stationId ?? undefined) &&
+        scope.canManageMember(entry.departmentId, member, adding);
+    };
+    if (before && !allowed(before, false)) return 'المناوبة الحالية خارج نطاق إدارتك';
+    if (kind === 'delete' || after?.deletedAt) return null;
+    const error = rosterEntryError(after, departmentsOf(settings));
+    if (error) return error;
+    if (!allowed(after, true)) return 'صلاحياتك لا تسمح بإدارة مناوبات هذا الموظف في القسم';
+    return null;
   },
   // Agency items come from the feeds; the desk adds manual observations and marks what it followed up.
   wires: ({ auth, kind, before, after }) => {
