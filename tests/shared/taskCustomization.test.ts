@@ -60,6 +60,23 @@ describe('taskCustomization defaults and helpers', () => {
     expect(taskTemplatesError(tooMany)).toBeTruthy();
   });
 
+  it('validates configurable dates, local times, long text and multi-selection on completion', () => {
+    const fields = [
+      { id: 'day', label: 'اليوم', kind: 'date' },
+      { id: 'shift', label: 'الوردية', kind: 'time' },
+      { id: 'delivery', label: 'التسليم', kind: 'dateTime' },
+      { id: 'notes', label: 'ملاحظات', kind: 'longText' },
+      { id: 'formats', label: 'الصيغ', kind: 'multiSelect', options: ['صوت', 'صورة'], requiredOnComplete: true },
+    ] as const;
+    const definitions = fields.map(field => ({ ...field, ...('options' in field && { options: [...field.options] }) }));
+    const values = { day: '2026-11-30', shift: '23:05', delivery: '2026-12-01T02:30', notes: 'أ'.repeat(4000), formats: ['صوت', 'صورة'] };
+    expect(taskCustomFieldsError(definitions)).toBeNull();
+    expect(customFieldsValueError(definitions, values, 'complete')).toBeNull();
+    expect(customFieldsValueError(definitions, { ...values, day: '2026-02-30' }, 'complete')).toContain('صالح');
+    expect(customFieldsValueError(definitions, { ...values, formats: [] }, 'complete')).toContain('مطلوب');
+    expect(customFieldsValueError(definitions, { ...values, formats: ['فيديو'] }, 'complete')).toContain('الخيارات');
+  });
+
   it('validates custom field definitions and enforces max limit', () => {
     const validDefs: TaskCustomFieldDef[] = [
       { id: 'location', label: 'الموقع', kind: 'text', requiredOnCreate: true },
@@ -70,7 +87,7 @@ describe('taskCustomization defaults and helpers', () => {
     ];
     expect(taskCustomFieldsError(validDefs)).toBeNull();
     expect(taskCustomFieldsError([{ id: 'sel', label: 'قائمة', kind: 'select', options: [] }])).toBeTruthy();
-    expect(taskCustomFieldsError([{ id: 'bad', label: 'خطأ', kind: 'date' }])).toBeTruthy();
+    expect(taskCustomFieldsError([{ id: 'bad', label: 'خطأ', kind: 'unknown' }])).toBeTruthy();
     const tooMany = Array.from({ length: MAX_TASK_CUSTOM_FIELDS + 1 }, (_, i) => ({
       id: `f-${i}`,
       label: `حقل ${i}`,

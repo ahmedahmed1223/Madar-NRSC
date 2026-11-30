@@ -6,6 +6,8 @@ import { TaskScheduleFields } from './TaskScheduleFields';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import { BLOCKED_REASON_LIMIT, INITIAL_STATUS_OPTIONS } from './taskUiHelpers';
 import { useFormDraft } from '../../hooks/useFormDraft';
+import { TaskCustomFieldInput } from './TaskCustomFieldInput';
+import { TaskTemplatePicker } from './TaskTemplatePicker';
 import { confirmDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import type { MessageTaskOrigin } from '../../services/messageWorkspace';
@@ -19,6 +21,7 @@ import {
   type TaskCategoryDef,
   type TaskChecklistItem,
   type TaskCustomFieldDef,
+  type TaskCustomFieldValue,
   type TaskTemplateDef,
 } from '../../shared/taskCustomization';
 import { isTaskClosed, normalizeTaskStatus, type TaskWorkflowRules } from '../../shared/taskWorkflow';
@@ -99,7 +102,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [deliveryNote, setDeliveryNote] = useState(() => editingTask?.deliveryNote || '');
   const [checklist, setChecklist] = useState<TaskChecklistItem[]>(() => (Array.isArray(editingTask?.checklist) ? editingTask.checklist : []));
   const [newChecklistText, setNewChecklistText] = useState('');
-  const [customFieldValues, setCustomFieldValues] = useState<Record<string, string | number | boolean>>(() => editingTask?.customFieldValues || {});
+  const [customFieldValues, setCustomFieldValues] = useState<Record<string, TaskCustomFieldValue>>(() => editingTask?.customFieldValues || {});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const newTaskId = useRef<string | null>(null);
@@ -127,10 +130,14 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     },
   );
 
-  const applyTemplate = (tmpl: TaskTemplateDef) => {
+  const matchingTemplates = templates.filter(template => !template.departmentId || template.departmentId === departmentId);
+  const applyTemplate = async (tmpl: TaskTemplateDef) => {
+    if ((title.trim() || description.trim() || checklist.length) && !await confirmDialog({
+      title: 'استخدام قالب مهمة', message: 'سيضع هذا القالب بياناته الافتراضية في الحقول المشتركة مع المسودة.', confirmLabel: 'استخدام القالب',
+    })) return;
     setTitle(tmpl.title);
     if (tmpl.description) setDescription(tmpl.description);
-    if (tmpl.categoryId) setCategoryId(tmpl.categoryId);
+    if (tmpl.categoryId && activeCategories.some(category => category.id === tmpl.categoryId)) setCategoryId(tmpl.categoryId);
     if (tmpl.priority) setPriority(tmpl.priority);
     if (tmpl.dueHours) {
       setDueDate(toLocalInputValue(new Date(Date.now() + tmpl.dueHours * 3600 * 1000)));
@@ -280,22 +287,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               placeholder="مثال: تجهيز التقرير أو متابعة طلب القسم"
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:ring-2 focus:ring-blue-500"
             />
-            {/* Quick Task Templates */}
-            {templates.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                <span className="text-2xs text-slate-500 font-bold">قوالب سريعة:</span>
-                {templates.map((tmpl) => (
-                  <button
-                    key={tmpl.id}
-                    type="button"
-                    onClick={() => applyTemplate(tmpl)}
-                    className="min-h-11 text-xs bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 px-2.5 rounded-lg transition-colors"
-                  >
-                    {tmpl.name}
-                  </button>
-                ))}
-              </div>
-            )}
+            {!editingTask && matchingTemplates.length > 0 && <TaskTemplatePicker templates={matchingTemplates} categories={activeCategories}
+              onApply={applyTemplate} />}
           </div>
 
           <div>
@@ -482,64 +475,10 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           {applicableCustomFields(customFields, categoryId || undefined).length > 0 && (
             <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
               <div className="text-xs font-bold text-slate-700">حقول مخصصة</div>
-              {applicableCustomFields(customFields, categoryId || undefined).map((field) => {
-                const rawVal = customFieldValues[field.id];
-                const isReq = (!editingTask && field.requiredOnCreate) ||
-                  ((status === 'IN_REVIEW' || status === 'COMPLETED') && field.requiredOnComplete);
-                return (
-                  <div key={field.id}>
-                    {field.kind === 'checkbox' ? (
-                      <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={rawVal === true}
-                          onChange={(e) => setCustomFieldValues((prev) => ({ ...prev, [field.id]: e.target.checked }))}
-                          className="size-4 accent-blue-600"
-                        />
-                        {field.label}{isReq ? ' *' : ''}
-                      </label>
-                    ) : (
-                      <>
-                        <label htmlFor={`task-cf-${field.id}`} className="block text-xs font-bold text-slate-700 mb-1">
-                          {field.label}{isReq ? ' *' : ''}
-                        </label>
-                        {field.kind === 'select' ? (
-                          <select
-                            id={`task-cf-${field.id}`}
-                            value={typeof rawVal === 'string' ? rawVal : ''}
-                            required={isReq}
-                            onChange={(e) => setCustomFieldValues((prev) => ({ ...prev, [field.id]: e.target.value }))}
-                            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white"
-                          >
-                            <option value="">اختر...</option>
-                            {(field.options || []).map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-                          </select>
-                        ) : (
-                          <input
-                            id={`task-cf-${field.id}`}
-                            type={field.kind === 'number' ? 'number' : field.kind === 'url' ? 'url' : 'text'}
-                            required={isReq}
-                            value={rawVal === undefined || rawVal === null ? '' : String(rawVal)}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              setCustomFieldValues((prev) => {
-                                const next = { ...prev };
-                                if (v === '') {
-                                  delete next[field.id];
-                                } else {
-                                  next[field.id] = field.kind === 'number' ? Number(v) : v;
-                                }
-                                return next;
-                              });
-                            }}
-                            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white"
-                          />
-                        )}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
+              {applicableCustomFields(customFields, categoryId || undefined).map(field => <TaskCustomFieldInput
+                key={field.id} field={field} value={customFieldValues[field.id]}
+                required={(!editingTask && field.requiredOnCreate) || ((status === 'IN_REVIEW' || status === 'COMPLETED') && field.requiredOnComplete)}
+                onChange={value => setCustomFieldValues(previous => ({ ...previous, [field.id]: value }))} />)}
             </div>
           )}
 

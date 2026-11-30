@@ -29,6 +29,7 @@ import { departmentIdOf, departmentName, departmentsOf } from '../shared/departm
 import { buildAuthContext, generatePassword, hashPassword, validatePasswordStrength, verifyPassword } from './auth';
 import { browserSetupAvailable, closeBrowserSetup, prepareBrowserSetup } from './loginSetup';
 import { BUILT_IN_TEMPLATES } from '../shared/workflowTemplates';
+import { ADDITIONAL_WORKFLOW_TEMPLATES } from '../shared/workflowTemplateLibrary';
 import { logger } from './logger';
 
 /** Reference data every installation needs. */
@@ -266,11 +267,19 @@ function applyDefaultScreens(db: NewsroomDatabase) {
 
 /** Starter workflow templates («نشرة أخبار»، «تقرير ميداني»…), added once; administrators then edit or archive them. */
 function seedWorkflowTemplates(db: NewsroomDatabase) {
-  if (db.getMeta('workflow_templates_seeded') === '1') return;
+  const firstInstall = db.getMeta('workflow_templates_seeded') !== '1';
+  const expanded = db.getMeta('workflow_templates_catalog_2') !== '1';
+  if (!firstInstall && !expanded) return;
   db.transaction(() => {
     const now = new Date().toISOString();
-    seedList(db, 'workflowTemplates', BUILT_IN_TEMPLATES.map((t) => ({ ...t, createdAt: now, updatedAt: now })));
+    const catalogue = firstInstall && db.countCollection('workflowTemplates') === 0 ? BUILT_IN_TEMPLATES : ADDITIONAL_WORKFLOW_TEMPLATES;
+    let position = db.positionBounds('workflowTemplates').max + 1;
+    for (const template of catalogue) {
+      if (db.getRow('workflowTemplates', template.id)) continue;
+      db.writeRow('workflowTemplates', template.id, { ...template, createdAt: now, updatedAt: now }, position++, null);
+    }
     db.setMeta('workflow_templates_seeded', '1');
+    db.setMeta('workflow_templates_catalog_2', '1');
   });
 }
 
