@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { cgEndpointOrigin } from '../shared/cgEndpoint';
 import { CgError, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from '../components/cg/CgControls';
 import { bridgePath, cgCommand, cgModules, defaultCgWorkCounting, type CgIndex, type CgSettings, useCgCommand, useCgQuery } from '../components/cg/cgApi';
 
@@ -32,6 +33,7 @@ function CgStationSettings({ stationId }: { stationId: string }) {
 function CgStationSettingsForm({ stationId, initial }: { stationId: string; initial: CgSettings }) {
   const [settings, setSettings] = useState(initial);
   const [savedOrigin, setSavedOrigin] = useState(initial.url);
+  const originChanged = cgEndpointOrigin(settings.url) !== savedOrigin;
   const [savedThreshold, setSavedThreshold] = useState((initial.workCounting ?? defaultCgWorkCounting).urgentThreshold);
   const [token, setToken] = useState('');
   const counting = settings.workCounting ?? defaultCgWorkCounting;
@@ -57,9 +59,10 @@ function CgStationSettingsForm({ stationId, initial }: { stationId: string; init
     <div className="grid gap-3 md:grid-cols-2">
       <label className="grid gap-1 text-sm font-semibold">عنوان الجسر عبر HTTPS
         <input className={cgInput} type="url" dir="ltr" required placeholder="https://bridge.example.com" value={settings.url} onChange={event => setSettings({ ...settings, url: event.target.value })} />
+        <span className="text-xs font-normal text-slate-600">يمكن لصق عنوان الموقع أو رابط API الأساسي للتكامل.</span>
       </label>
       <label className="grid gap-1 text-sm font-semibold">رمز API
-        <input className={cgInput} type="password" dir="ltr" autoComplete="new-password" minLength={64} maxLength={64} pattern="[a-fA-F0-9]{64}" value={token} required={!settings.hasToken || settings.url.trim().replace(/\/$/, '') !== savedOrigin.replace(/\/$/, '')} placeholder={settings.hasToken ? 'محفوظ، اتركه فارغًا للإبقاء عليه' : 'أدخل رمز الربط'} onChange={event => setToken(event.target.value)} />
+        <input className={cgInput} type="password" dir="ltr" autoComplete="new-password" minLength={64} maxLength={64} pattern="[a-fA-F0-9]{64}" value={token} required={!settings.hasToken || originChanged} placeholder={settings.hasToken ? 'محفوظ، اتركه فارغًا للإبقاء عليه' : 'أدخل رمز الربط'} onChange={event => setToken(event.target.value)} />
       </label>
     </div>
     <fieldset className="space-y-2">
@@ -98,7 +101,7 @@ function CgStationSettingsForm({ stationId, initial }: { stationId: string; init
     {message && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{message}</p>}
     <div className={cgRow}>
       <button type="submit" className={cgPrimary} disabled={command.busy}>حفظ الإعدادات</button>
-      <button type="button" className={cgButton} disabled={command.busy || !initial.hasToken && !settings.hasToken} onClick={() => void test()}>اختبار الاتصال المحفوظ</button>
+      <button type="button" className={cgButton} disabled={command.busy || !settings.hasToken} onClick={() => void test()}>اختبار الاتصال المحفوظ</button>
     </div>
   </form>;
 }

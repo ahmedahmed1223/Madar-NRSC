@@ -41,7 +41,7 @@ import { canRestoreTrashRecord, trashScope } from './trash';
 import { SyncReject, isPlainObject, stampRequest, stampOnAir, stampBulletinStory, stampCue, stamp, stampMessage, stampTaskContextSnapshot, stampCardContextSnapshot } from './syncStampers';
 import { notifyUser, cardPeopleContext, settleCardNotifications, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
 
-const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions']);
+const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions', 'rosterPlans']);
 const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'comments', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
 export const MAX_ENTITY_BYTES = 512 * 1024;
 
@@ -153,6 +153,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (!current) return { ok: true, row: { c: collection, id, v: 0, p: 0, deleted: true } } as SyncOpResult;
           const denied = POLICIES[collection]({ auth, collection, kind: 'delete', before, after: null, list: context.listData });
           if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
+          if (collection === 'rosterPlans' && (typeof op.baseV !== 'number' || op.baseV !== current.v)) {
+            return { ok: false, code: 'CONFLICT', message: 'تغيّر سجل الدوام؛ حدّثه قبل الحذف', current } as SyncOpResult;
+          }
           if (taskTrash) {
             if (!before.deletedAt && op.baseV !== undefined && op.baseV !== current.v) {
               return { ok: false, code: 'CONFLICT', message: 'تغيّر السجل؛ راجع النسخة الحالية قبل حذفه', current } as SyncOpResult;

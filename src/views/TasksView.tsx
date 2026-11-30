@@ -39,12 +39,13 @@ import {
 import { dataStore } from '../services/dataStore';
 import { useLiveData } from '../hooks/useLiveData';
 import { useQueueFilter } from '../hooks/useQueueFilter';
+import { QueueDateRange } from '../components/common/QueueDateRange';
 import { TaskKanbanBoard } from '../components/tasks/TaskKanbanBoard';
 import { TaskListTable } from '../components/tasks/TaskListTable';
 import { TaskTimelineView } from '../components/tasks/TaskTimelineView';
 import { UnifiedWorkInboxView } from '../components/tasks/UnifiedWorkInboxView';
 import { TaskFormPage } from '../components/tasks/TaskFormPage';
-import { BLOCKED_REASON_LIMIT, TaskCategoryBadge } from '../components/tasks/taskUiHelpers';
+import { BLOCKED_REASON_LIMIT, TaskCategoryBadge, TASK_SORT_OPTIONS, type TaskSort } from '../components/tasks/taskUiHelpers';
 import { RelatedWorkChip } from '../components/tasks/RelatedWorkChip';
 import { Badge } from '../components/common/Badge';
 import { notify } from '../services/notify';
@@ -74,7 +75,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   openNewRequest,
   onOpenNewHandled,
 }) => {
-  useLiveData(['settings', 'tasks', 'users', 'roster', 'productionCards', 'requests', 'personalTasks'], 60_000);
+  useLiveData(['settings', 'tasks', 'users', 'roster', 'rosterPlans', 'productionCards', 'requests', 'personalTasks'], 60_000);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -136,6 +137,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
     return tasks.some(task => isMyTask(task, currentUser.id) && dueToday(task)) ? 'TODAY' : 'ALL';
   }, TASK_PERIOD_OPTIONS.map(option => option.value));
   // Colleagues who only carry out tasks start on their own; task managers see the whole team.
+  const [periodFrom, setPeriodFrom] = useQueueFilter(currentUser.id, 'tasks', 'periodFrom', '');
+  const [periodTo, setPeriodTo] = useQueueFilter(currentUser.id, 'tasks', 'periodTo', '');
+  const [sort, setSort] = useQueueFilter<TaskSort>(currentUser.id, 'tasks', 'sort', 'FOLLOW_UP', TASK_SORT_OPTIONS.map(option => option.value));
   const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', !canAssign);
   const [showCancelled, setShowCancelled] = useQueueFilter(currentUser.id, 'tasks', 'showCancelled', false);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -317,7 +321,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   // One status vocabulary for the board and the table (older tasks use DONE for completed).
   const assigneeOf = (t: EditorialTask) =>
     taskAssigneeName(t) || apiService.getUsers().find((u) => u.id === (taskAssigneeId(t)))?.fullName || 'غير مسندة';
-  const dueInPeriod = taskPeriodMatcher(period, now, settings.defaultTimezone);
+  const dueInPeriod = taskPeriodMatcher(period, now, settings.defaultTimezone, { from: periodFrom, to: periodTo });
   const assigneeIds = [...new Set((tasks || []).map(task => taskAssigneeId(task)).filter((id): id is string => !!id))];
   const assigneeOptions = assigneeIds.map(id => ({
     id,
@@ -337,8 +341,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
     if (focusedTask) return t.id === focusedTask.id;
     if (selectedStatus !== 'ALL' && t.status !== selectedStatus) return false;
     if ((assignedOnly || mineOnly) && !isMyTask(t, currentUser.id)) return false;
-    if (!focusedTask && !dueInPeriod(t)) return false;
-    if (priorityFilter !== 'ALL' && !(priorityFilter === 'URGENT' ? t.priority === 'URGENT' || t.priority === 'CRITICAL' : t.priority === priorityFilter)) return false;
+    if (!dueInPeriod(t)) return false;
+    const priority = t.priority === 'CRITICAL' ? 'URGENT' : t.priority === 'MEDIUM' ? 'NORMAL' : t.priority;
+    if (priorityFilter !== 'ALL' && priority !== priorityFilter) return false;
     if (categoryFilter !== 'ALL' && t.categoryId !== categoryFilter) return false;
     if (assigneeFilter !== 'ALL' && (taskAssigneeId(t)) !== assigneeFilter) return false;
     if (overdueOnly && !taskOverdueMs(t, now)) return false;
@@ -372,9 +377,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const assigneeLoadMap = buildAssigneeLoadMap(
     tasks,
     unifiedEnabledModules.assignments ? apiService.getCards() : [],
-    apiService.getRoster(),
+    apiService.getDutyRoster(now),
     now,
-    stationTimeZone(settings.defaultTimezone),
+    stationTimeZone(settings.defaultTimezone) ?? 'UTC',
+    apiService.getRosterScheduledUserIds(),
   );
   const safeCardActor = (forStep = true) => {
     try {
@@ -546,7 +552,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={activeTab === 'UNIFIED' ? 'بحث في المهام والتكليفات والطلبات...' : 'بحث بالاسم أو الشخص المسؤول...'}
-            className="w-full pr-9 pl-4 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+            className="min-h-11 w-full ps-9 pe-4 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
           />
         </div>
 
@@ -557,7 +563,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             id="tasks-status-filter"
             value={selectedStatus}
             onChange={(e) => setSelectedStatus(e.target.value)}
-            className="px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-medium transition-all"
+            className="min-h-11 px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-medium transition-all"
           >
             <option value="ALL">جميع الحالات</option>
             {TASK_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -590,6 +596,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
               {TASK_PERIOD_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select>
           </div>
+          {(activeTab === 'LIST' || activeTab === 'KANBAN') && <label className="inline-flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700">
+            ترتيب المهام
+            <select value={sort} onChange={event => setSort(event.target.value as TaskSort)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800">
+              {TASK_SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>}
           {!assignedOnly && <label htmlFor="tasks-mine-only" className="inline-flex items-center gap-2 min-h-11 px-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 cursor-pointer has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50 has-[:checked]:text-blue-700">
             <input
               id="tasks-mine-only"
@@ -600,25 +612,33 @@ export const TasksView: React.FC<TasksViewProps> = ({
             />
             مهامي فقط
           </label>}
-          <button type="button" onClick={() => { setSearchQuery(''); setSelectedStatus('ALL'); setPriorityFilter('ALL'); setCategoryFilter('ALL'); setAssigneeFilter('ALL'); setOverdueOnly(false); setPeriod('ALL'); setMineOnly(false); }} className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          <button type="button" onClick={() => { setSearchQuery(''); setSelectedStatus('ALL'); setPriorityFilter('ALL'); setCategoryFilter('ALL'); setAssigneeFilter('ALL'); setOverdueOnly(false); setPeriod('ALL'); setPeriodFrom(''); setPeriodTo(''); setSort('FOLLOW_UP'); setMineOnly(false); }} className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
             إعادة ضبط الفلاتر
           </button>
         </div>
         )}
         </div>
         {activeTab !== 'UNIFIED' && (
+          <div className="space-y-2">
+          {period === 'CUSTOM' && <QueueDateRange from={periodFrom} to={periodTo} onFrom={setPeriodFrom} onTo={setPeriodTo} />}
+          {['TODAY', 'WEEK', 'MONTH'].includes(period) && (
+            <p className="text-xs text-slate-600">تشمل هذه الفترة المهام المتأخرة المفتوحة.</p>
+          )}
           <SavedTaskFilters
             userId={currentUser.id}
-            current={{ selectedStatus, priorityFilter, categoryFilter, period, overdueOnly, mineOnly }}
+            current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly, mineOnly }}
             onApply={(def) => {
               setSelectedStatus(def.selectedStatus);
               setPriorityFilter(def.priorityFilter);
               setCategoryFilter(def.categoryFilter);
               setPeriod(def.period);
+              setPeriodFrom(def.from ?? '');
+              setPeriodTo(def.to ?? '');
               setOverdueOnly(def.overdueOnly);
               if (!assignedOnly) setMineOnly(def.mineOnly);
             }}
           />
+          </div>
         )}
       </div>
       <dl aria-label="مؤشرات المهام" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -642,6 +662,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           focusId={focusId}
           now={now}
           searchQuery={searchQuery}
+          sort={sort}
           showCancelled={showCancelled}
           onToggleShowCancelled={() => setShowCancelled((v) => !v)}
           canMove={canMove}
@@ -687,7 +708,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
           filteredTasks={filteredTasks}
           focusId={focusId}
           now={now}
-          resetKey={`${searchQuery}|${selectedStatus}|${priorityFilter}|${categoryFilter}|${assigneeFilter}|${overdueOnly}|${period}|${mineOnly}|${assignedOnly}`}
+          sort={sort}
+          resetKey={`${searchQuery}|${selectedStatus}|${priorityFilter}|${categoryFilter}|${assigneeFilter}|${overdueOnly}|${period}|${mineOnly}|${assignedOnly}|${periodFrom}|${periodTo}|${sort}`}
           searchQuery={searchQuery}
           selectedStatus={selectedStatus}
           period={period}

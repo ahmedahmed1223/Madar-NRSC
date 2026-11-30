@@ -22,6 +22,7 @@ import { canControlOnAir, isCueForUser, isPresenterAccount, PRESENTER_INSTRUCTIO
 import { bulletinError, findShow, formatError, isApprover, nextApprovalStep, canActOnStep, approvalStepName, plainText, storyError, storyStatusError } from '../shared/bulletins';
 import { rosterEntryError } from '../shared/roster';
 import { rosterScope } from '../shared/rosterScope';
+import { canReadRosterPlan, rosterPlanPolicy } from './rosterPlanPolicy';
 import type { CollectionName } from '../shared/collections';
 import { messageWorkMediaIds, type PrivateMessageMedia } from '../shared/messageActions';
 import type { AuthContext } from './auth';
@@ -771,6 +772,7 @@ const settingsPolicy: Policy = (input) => {
   const usage = (id: string) =>
     users.filter((u: any) => departmentIdOf(u, departmentsOf(before)) === id).length +
     (list?.('roster') || []).filter((r: any) => r && !r.deletedAt && r.departmentId === id).length +
+    (list?.('rosterPlans') || []).filter((r: any) => r && !r.deletedAt && r.departmentId === id).length +
     (list?.('requests') || []).filter((r: any) => r && !r.deletedAt && r.departmentId === id).length +
     (list?.('productionCards') || []).filter((card: any) => !card.deletedAt && card.steps?.some((step: any) => step.departmentId === id)).length;
   const inUse = removedDepartmentsInUse(departmentsOf(before), departmentsOf(after), usage)[0];
@@ -1033,6 +1035,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     }
     return null;
   },
+  rosterPlans: rosterPlanPolicy,
   roster: ({ auth, kind, before, after, list }) => {
     const settings = list?.('settings')[0];
     const scope = rosterScope(auth.user, auth.can, settings);
@@ -1281,6 +1284,8 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       return auth.can('news.view');
     case 'stories':
       return auth.can('news.view') && stationBindingVisible(auth, data?.stationId, lookup?.('settings', 'singleton'));
+    case 'rosterPlans':
+      return canReadRosterPlan(auth, data, lookup?.('settings', 'singleton'));
     case 'resources':
       return stationBindingVisible(auth, data?.stationId, lookup?.('settings', 'singleton'));
     case 'bookings': {

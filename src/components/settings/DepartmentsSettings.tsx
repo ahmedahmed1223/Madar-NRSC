@@ -15,7 +15,8 @@ function departmentUsage(): Map<string, number> {
   const counts = new Map<string, number>();
   const add = (id: string) => counts.set(id, (counts.get(id) || 0) + 1);
   apiService.getUsers().filter((u) => !u.deletedAt).forEach((u) => add(departmentIdOf(u)));
-  apiService.getRoster().forEach(r => add(r.departmentId));
+  apiService.getManualRoster().forEach(r => add(r.departmentId));
+  apiService.getRosterPlans().forEach(record => add(record.departmentId));
   apiService.getRequests().forEach(r => !r.deletedAt && r.departmentId && add(r.departmentId));
   for (const card of apiService.getCards()) {
     if (!card.deletedAt) {

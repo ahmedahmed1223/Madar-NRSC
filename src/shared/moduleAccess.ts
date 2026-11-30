@@ -122,7 +122,7 @@ const COLLECTION_MODULES: Partial<Record<CollectionName, ModuleId>> = {
   bulletins: 'bulletins', bulletinStories: 'bulletins', bulletinFormats: 'bulletins',
   tasks: 'tasks', requests: 'requests', personalTasks: 'personalTasks', media: 'media', mediaFolders: 'media',
   messages: 'messaging', chatPins: 'messaging', conversations: 'messaging', chatReads: 'messaging',
-  diary: 'planning', bookings: 'planning', resources: 'planning', roster: 'planning',
+  diary: 'planning', bookings: 'planning', resources: 'planning', roster: 'planning', rosterPlans: 'planning',
   shiftHandovers: 'planning', handoverReceipts: 'planning',
 };
 

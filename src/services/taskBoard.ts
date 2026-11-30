@@ -1,3 +1,4 @@
+import { workDayMatchesRange, type WorkDateRange } from '../shared/workDateRange';
 import { taskAssigneeId } from '../shared/assignedWork';
 import type { EditorialTask, TaskStatus, User } from '../types';
 import { messageEntryPath, splitMessageFocus } from '../shared/chat';
@@ -64,16 +65,21 @@ export const TASK_PERIOD_OPTIONS = [
   { value: 'TODAY', label: 'اليوم' },
   { value: 'WEEK', label: 'هذا الأسبوع' },
   { value: 'MONTH', label: 'هذا الشهر' },
+  { value: 'CUSTOM', label: 'فترة مخصصة' },
+  { value: 'UNDATED', label: 'بلا موعد' },
 ] as const;
 export type TaskPeriod = typeof TASK_PERIOD_OPTIONS[number]['value'];
 
-export function taskPeriodMatcher(period: TaskPeriod, now: number, timezone?: string) {
+export function taskPeriodMatcher(period: TaskPeriod, now: number, timezone?: string, range: WorkDateRange = {}) {
   if (period === 'ALL') return () => true;
   const today = stationWorkDay(new Date(now), timezone);
   const week = period === 'WEEK' ? new Set(weekDays(today)) : undefined;
   return (task: Pick<EditorialTask, 'dueDate' | 'status'>) => {
-    if (!task.dueDate || !Number.isFinite(Date.parse(task.dueDate))) return false;
+    const hasDate = !!task.dueDate && Number.isFinite(Date.parse(task.dueDate));
+    if (period === 'UNDATED') return !hasDate;
+    if (!task.dueDate || !hasDate) return period === 'CUSTOM' && !range.from && !range.to;
     const dueDay = /^\d{4}-\d{2}-\d{2}$/.test(task.dueDate) ? task.dueDate : stationWorkDay(new Date(task.dueDate), timezone);
+    if (period === 'CUSTOM') return workDayMatchesRange(dueDay, range);
     const status = normalizeTaskStatus(task.status);
     if (dueDay < today && status !== 'COMPLETED' && status !== 'CANCELLED') return true;
     if (period === 'TODAY') return dueDay === today;
@@ -253,11 +259,12 @@ export function buildAssigneeLoadMap(
   roster: RosterEntry[],
   now: number,
   zone?: string,
+  scheduledUserIds?: ReadonlySet<string>,
 ): Map<string, AssigneeLoadInfo> {
   const onDutyIds = new Set(onDutyAt(roster, now, undefined, zone).map((e) => e.userId));
   const openTasksByUser = new Map<string, number>();
   const openStepsByUser = new Map<string, number>();
-  const enrolled = new Set(roster.map(entry => entry.userId));
+  const enrolled = new Set([...roster.map(entry => entry.userId), ...(scheduledUserIds ?? [])]);
   const seen = new Set<string>(enrolled);
 
   for (const task of tasks) {

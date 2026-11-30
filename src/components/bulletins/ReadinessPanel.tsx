@@ -42,7 +42,8 @@ export function ReadinessPanel({ issues, stories, users, onOpen, airStoryCount, 
       </li>;
   };
 
-  return <section aria-label="جاهزية النشرة" className="border-y border-slate-200 py-2 space-y-1">
+  return <section id="bulletin-readiness" tabIndex={-1} aria-label="جاهزية النشرة"
+    className="space-y-1 border-y border-slate-200 py-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600">
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <h2 className="font-bold flex gap-2 items-center">{ready ? <CheckCircle2 aria-hidden className="w-4 h-4 shrink-0 text-emerald-700" /> : <AlertTriangle aria-hidden className="w-4 h-4 shrink-0 text-rose-700" />}جاهزية النشرة</h2>
       <span className="text-xs font-semibold text-slate-700">{timingText}</span>

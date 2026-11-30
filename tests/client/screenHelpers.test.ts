@@ -47,6 +47,10 @@ describe('task board helpers', () => {
     expect(month({ dueDate: '2026-11-30', status: 'TODO' })).toBe(true);
     expect(month({ status: 'TODO' })).toBe(false);
     expect(taskPeriodMatcher('ALL', now)({ status: 'TODO' })).toBe(true);
+    expect(taskPeriodMatcher('UNDATED', now)({ status: 'TODO' })).toBe(true);
+    const custom = taskPeriodMatcher('CUSTOM', now, 'Asia/Hebron', { from: '2026-11-21', to: '2026-11-21' });
+    expect(custom({ dueDate: '2026-11-20T22:01:00Z', status: 'IN_PROGRESS' })).toBe(true);
+    expect(custom({ dueDate: '2026-11-19', status: 'BLOCKED' })).toBe(false);
   });
 
   it('links a task to the record it came from', () => {

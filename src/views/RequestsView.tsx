@@ -7,6 +7,8 @@ import { confirmDialog, promptDialog } from '../services/dialogs';
 import { navigateTo } from '../services/uiEvents';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { CollectionPager } from '../components/common/CollectionPager';
+import { QueueDateRange } from '../components/common/QueueDateRange';
+import { inDayRange } from '../services/logFilters';
 import { matchesQuery } from '../shared/search';
 import { REQUEST_TYPES } from '../shared/production';
 import { isMediaDeliveryRequest, mediaDeliveryQueue } from '../shared/productionWorkQueues';
@@ -49,6 +51,18 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+const requestOrders = ['recommended', 'newest', 'oldest', 'due'] as const;
+type RequestOrder = (typeof requestOrders)[number];
+
+function requestOrder(order: RequestOrder, a: DeptRequest, b: DeptRequest): number {
+  const recent = b.createdAt.localeCompare(a.createdAt);
+  if (order === 'newest') return recent;
+  if (order === 'oldest') return -recent;
+  if (order === 'due') return Number(!a.dueAt) - Number(!b.dueAt) ||
+    (a.dueAt || '').localeCompare(b.dueAt || '') || recent;
+  return Number(b.priority === 'URGENT') - Number(a.priority === 'URGENT') || recent;
+}
+
 type RequestTab = 'INBOX' | 'SENT' | 'ALL' | 'DELIVERY';
 
 /** Requests between departments: what my department has to do, and what I asked others for. */
@@ -81,6 +95,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
   const [typeFilter, setTypeFilter] = useQueueFilter(currentUser.id, 'requests', 'type', 'ALL', REQUEST_TYPES.filter(type => tab !== 'DELIVERY' || (isMediaDeliveryRequest(type.id) && (canManage || type.departmentId === myDept))).map(type => type.id));
   const [urgentOnly, setUrgentOnly] = useQueueFilter(currentUser.id, 'requests', 'urgentOnly', false);
   const [overdueOnly, setOverdueOnly] = useQueueFilter(currentUser.id, 'requests', 'overdueOnly', false);
+  const [from, setFrom] = useQueueFilter(currentUser.id, 'requests', 'createdFrom', '');
+  const [to, setTo] = useQueueFilter(currentUser.id, 'requests', 'createdTo', '');
+  const [order, setOrder] = useQueueFilter<RequestOrder>(currentUser.id, 'requests', 'order', 'recommended', requestOrders);
   useLiveData(['requests', 'productionCards', 'media'], 60_000);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<DeptRequest | null>(null);
@@ -199,19 +216,25 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
   const matchesFilters = (r: DeptRequest) => (stationFilter === 'ALL' || r.stationId === stationFilter)
     && (statusFilter === 'ALL' || r.status === statusFilter)
     && (typeFilter === 'ALL' || r.type === typeFilter)
+    && inDayRange(r.createdAt, from, to)
     && (!urgentOnly || r.priority === 'URGENT')
     && (!overdueOnly || (!isRequestClosed(r.status) && !!r.dueAt && Date.parse(r.dueAt) < Date.now()))
     && matchesQuery(query, r.title, r.details, r.requesterName, r.assigneeName, r.addressedToName, r.link?.title, r.lines || []);
-  const list = focusedRequest ? [focusedRequest] : listTab === 'DELIVERY' ? delivery.filter(matchesFilters) : requests
+  const deliveryList = delivery.filter(matchesFilters);
+  if (order !== 'recommended') deliveryList.sort((a, b) => requestOrder(order, a, b));
+  const list = focusedRequest ? [focusedRequest] : listTab === 'DELIVERY' ? deliveryList : requests
       .filter(r => !focusSegmentId || r.link?.segmentId === focusSegmentId)
       .filter(r => listTab === 'ALL' || (listTab === 'INBOX' ? (supportTrack(r.type) ? handlesSupport(r, currentUser) : r.departmentId === (canBrowseTeams ? dept : myDept)) : r.requesterId === currentUser.id))
       .filter((r) => !!focusSegmentId || showClosed || pendingIds.has(r.id) || !isRequestClosed(r.status))
       .filter(r => !!focusSegmentId || matchesFilters(r))
-      .sort((a, b) => Number(b.priority === 'URGENT') - Number(a.priority === 'URGENT') || b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => requestOrder(order, a, b));
 
   const newsById = new Map(canSeeNews && list.some(request => request.link?.kind === 'news') ? apiService.getNews().map(item => [item.id, item] as const) : []);
   const episodesById = new Map(canSeeEpisodes && list.some(request => request.link?.episodeId) ? apiService.getEpisodes().map(item => [item.id, item] as const) : []);
   const mediaById = new Map(canSeeMedia && list.some(request => request.resultMediaId || request.sourceMediaIds?.length) ? apiService.getMedia().map(item => [item.id, item] as const) : []);
+  const hasMoreRequests = query.trim()
+    ? dataStore.collectionSearchHasMore('requests', query.trim())
+    : dataStore.collectionHasMore('requests');
   const inboxCount = requests.filter(r => (supportTrack(r.type) ? handlesSupport(r, currentUser) : r.departmentId === myDept) && (pendingIds.has(r.id) || !isRequestClosed(r.status))).length;
 
   return (
@@ -305,9 +328,20 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
       <div className="flex flex-wrap gap-2">
         <select aria-label="محطة الطلبات" value={stationFilter} onChange={event => setStationFilter(event.target.value)} className="min-h-11 max-w-full rounded-lg border bg-white px-3 text-sm"><option value="ALL">كل المحطات المتاحة</option>{stations.filter(station => stationScope.has(station.id)).map(station => <option key={station.id} value={station.id}>{station.name}</option>)}</select>
         <select aria-label="حالة الطلبات" value={statusFilter} onChange={event => { setStatusFilter(event.target.value); if (['DONE', 'REJECTED', 'CANCELLED'].includes(event.target.value)) setShowClosed(true); }} className="min-h-11 max-w-full rounded-lg border bg-white px-3 text-sm"><option value="ALL">كل الحالات</option>{['OPEN', 'ACCEPTED', 'DONE', 'REJECTED', 'CANCELLED'].map(status => <option key={status} value={status}>{requestStatusName(status)}</option>)}</select>
-        <button type="button" className="min-h-11 rounded-lg border px-3 text-sm" onClick={() => { setQuery(''); setTypeFilter('ALL'); setUrgentOnly(false); setOverdueOnly(false); setStatusFilter('ALL'); setStationFilter('ALL'); }}>مسح فلاتر الطلبات</button>
+        <label className="grid gap-1 text-xs font-semibold text-slate-700">ترتيب الطلبات
+          <select value={order} onChange={event => setOrder(event.target.value as RequestOrder)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm">
+            <option value="recommended">الترتيب المقترح</option><option value="newest">الأحدث طلبًا</option>
+            <option value="oldest">الأقدم طلبًا</option><option value="due">أقرب موعد تسليم</option>
+          </select>
+        </label>
+        <QueueDateRange label="تاريخ إنشاء الطلب" from={from} to={to} onFrom={setFrom} onTo={setTo} />
+        <button type="button" className="min-h-11 self-end rounded-lg border px-3 text-sm" onClick={() => {
+          setQuery(''); setTypeFilter('ALL'); setUrgentOnly(false); setOverdueOnly(false); setStatusFilter('ALL'); setStationFilter('ALL');
+          setFrom(''); setTo(''); setOrder('recommended');
+        }}>مسح فلاتر الطلبات</button>
         <span role="status" className="self-center text-xs text-slate-600">{list.length} طلب مطابق</span>
       </div>
+      {hasMoreRequests && (from || to || order !== 'recommended') && <p className="text-xs text-slate-700">تُحدَّث النتيجة عند تحميل المزيد من الطلبات.</p>}
       {!dataStore.isReady() && <p role="status" className="text-sm text-slate-500">جارٍ تحديث الطلبات…</p>}
       {!isOnline && <p role="status" className="text-sm text-amber-800">لا اتصال بالخادم؛ يمكن مراجعة الطلبات وتحتاج إجراءاتها إلى الاتصال.</p>}
 

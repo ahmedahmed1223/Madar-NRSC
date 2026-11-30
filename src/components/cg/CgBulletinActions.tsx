@@ -6,7 +6,7 @@ import { CgError, CgPager, CgReview, cgAir, cgButton, cgInput, cgPrimary, cgRow 
 import type { Bulletin, BulletinRow } from './CgBulletins';
 
 interface Playback {
-  canStart: boolean; busy: boolean; run?: { id: string; state: string }; review?: string;
+  canStart: boolean; busy: boolean; run?: { id: string; state: string; row?: number; rowCount?: number; current?: string; next?: string }; review?: string;
   layer?: number; replacing?: boolean; pausesTicker?: boolean; canQueueAfterUrgent?: boolean;
 }
 interface Preview {
@@ -17,6 +17,9 @@ interface ActionReview {
   review: string; name: string; rowCount: number; pendingCount?: number; urgentLayer?: number;
 }
 type Operation = 'clear' | 'delete' | 'queue';
+const bulletinStates: Record<string, string> = {
+  playing: 'قيد العرض', scene_unconfirmed: 'العرض غير مؤكّد', fields_blocked: 'تحديث الحقول متوقف', stop_unconfirmed: 'الإيقاف غير مؤكّد',
+};
 const options = { clear: 'إفراغ صفوف الموجز', delete: 'حذف الموجز', queue: 'جدولة بعد العاجل' };
 const paths = { clear: '/bulletins/management', delete: '/bulletins/management', queue: '/bulletins/after-urgent' };
 
@@ -41,7 +44,23 @@ export function CgBulletinActions({ stationId, bulletin, canAir, canEdit, refres
     const plan = await cgCommand<ActionReview>(stationId, paths[operation] + '/review', { id, revision, ...(operation === 'queue' ? {} : { operation }) });
     if (plan.review) setReview({ operation, plan });
   });
+  const run = current.error ? undefined : current.data?.run;
   return <div className="space-y-2">
+    <section aria-label="حالة عرض الموجز المحدد" role="status" className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+      <h3 className="font-bold">حالة عرض الموجز المحدد</h3>
+      <p>{current.pending ? 'جارٍ تحميل الحالة…' : current.error ? 'تعذّر التحقق من العرض'
+        : run ? bulletinStates[run.state] || 'حالة العرض غير معروفة' : 'لا يوجد عرض جارٍ لهذا الموجز'}</p>
+      {run && <dl className="grid gap-2 sm:grid-cols-2">
+        <div className="min-w-0">
+          <dt className="font-semibold">{run.row && run.rowCount ? 'الصف ' + run.row + ' من ' + run.rowCount : 'الصف الحالي'}</dt>
+          <dd dir="auto" className="break-words">{run.current || 'لم يبلغ الجسر عن نص الصف الحالي.'}</dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="font-semibold">الصف التالي</dt>
+          <dd dir="auto" className="break-words">{run.next || 'لا يوجد صف تالٍ معلن.'}</dd>
+        </div>
+      </dl>}
+    </section>
     <div className={cgRow}>
       <button type="button" className={cgButton} onClick={() => setPreviewOpen(true)}>معاينة الموجز</button>
       <button type="button" className={cgButton} onClick={() => setSchedule(true)}>المواعيد</button>

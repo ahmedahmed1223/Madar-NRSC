@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Modal } from '../common/Modal';
 import type { CgField } from './cgApi';
@@ -6,8 +7,24 @@ export const cgPanel = 'min-w-0 space-y-3 rounded-xl border border-slate-200 bg-
 export const cgRow = 'flex flex-wrap items-center gap-2';
 export const cgInput = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900';
 export const cgButton = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
+export const cgRemove = 'min-h-11 rounded-lg px-3 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50';
 export const cgPrimary = 'min-h-11 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50';
 export const cgAir = 'min-h-11 rounded-lg bg-red-700 px-3 text-sm font-bold text-white hover:bg-red-800 disabled:opacity-50';
+
+export function CgReorderButtons({ label, canUp, canDown, disabled, onMove }: {
+  label: string; canUp: boolean; canDown: boolean; disabled?: boolean; onMove: (direction: 'up' | 'down') => void;
+}) {
+  return <>
+    <button type="button" className={cgButton + ' inline-flex items-center gap-1.5'} disabled={disabled || !canUp}
+      aria-label={'نقل ' + label + ' للأعلى'} onClick={() => onMove('up')}>
+      <ArrowUp size={16} aria-hidden="true" />للأعلى
+    </button>
+    <button type="button" className={cgButton + ' inline-flex items-center gap-1.5'} disabled={disabled || !canDown}
+      aria-label={'نقل ' + label + ' للأسفل'} onClick={() => onMove('down')}>
+      <ArrowDown size={16} aria-hidden="true" />للأسفل
+    </button>
+  </>;
+}
 
 export function CgError({ error }: { error?: string }) {
   return error ? <p role="alert" className="break-words rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error}</p> : null;

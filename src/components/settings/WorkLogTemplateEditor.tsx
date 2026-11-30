@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import type { WorkLogField, WorkLogTemplate } from '../../shared/workLogTemplates';
+import { ArrowDown, ArrowUp, BookmarkPlus, CopyPlus, Plus, Trash2 } from 'lucide-react';
+import { WORK_LOG_REFERENCE_LABELS, type WorkLogField, type WorkLogTemplate } from '../../shared/workLogTemplates';
 import { GENERAL_INPUT as input } from './SettingsNav';
 import { confirmDialog } from '../../services/dialogs';
 import { moveInArray } from '../dnd/Sortable';
@@ -8,9 +8,10 @@ export const workLogLimit = 30;
 export const formButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
 export const formLabel = 'grid min-w-0 gap-1 text-sm font-semibold text-slate-800';
 const toolButton = formButton + ' w-11 shrink-0 p-0';
-const fieldKinds: Record<WorkLogField['kind'], string> = {
-  text: 'نص', number: 'رقم', date: 'تاريخ', choice: 'قائمة منسدلة',
+export const workLogFieldLabels: Record<WorkLogField['kind'], string> = {
+  text: 'نص قصير', longText: 'نص طويل', number: 'رقم', date: 'تاريخ', choice: 'قائمة منسدلة',
   multiChoice: 'اختيار متعدد', checkbox: 'مربع تحديد', attachment: 'مرفق من مكتبة الوسائط',
+  reference: 'ربط بسجل في مدار', tags: 'وسوم متعددة',
 };
 
 export const hasOptions = (field: WorkLogField) => field.kind === 'choice' || field.kind === 'multiChoice';
@@ -28,8 +29,13 @@ export function OrderButtons({ label, position, total, onMove }: {
   </div>;
 }
 
-export function WorkLogTemplateEditor({ template, onChange, onAnnounce }: {
-  template: WorkLogTemplate; onChange: (value: WorkLogTemplate) => void; onAnnounce: (message: string) => void;
+export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseField, onSaveField, libraryFull }: {
+  template: WorkLogTemplate;
+  onChange: (value: WorkLogTemplate) => void;
+  onAnnounce: (message: string) => void;
+  onReuseField: () => void;
+  onSaveField: (field: WorkLogField) => void;
+  libraryFull: boolean;
 }) {
   const patchField = (id: string, value: Partial<WorkLogField>) =>
     onChange({ ...template, fields: template.fields.map(field => field.id === id ? { ...field, ...value } : field) });
@@ -51,9 +57,14 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce }: {
     </label>
     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
       <h3 className="font-bold">حقول النموذج</h3>
-      <button type="button" className={formButton} disabled={template.fields.length >= workLogLimit} onClick={addField}>
-        <Plus size={16} aria-hidden="true" />إضافة حقل
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={formButton} disabled={template.fields.length >= workLogLimit} onClick={addField}>
+          <Plus size={16} aria-hidden="true" />إضافة حقل
+        </button>
+        <button type="button" className={formButton} disabled={template.fields.length >= workLogLimit} onClick={onReuseField}>
+          <CopyPlus size={16} aria-hidden="true" />إعادة استخدام حقل
+        </button>
+      </div>
     </div>
     <ol aria-label="حقول النموذج بالترتيب" className="mt-2 divide-y divide-slate-200">
       {template.fields.map((field, index) => {
@@ -78,18 +89,31 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce }: {
             </label>
             <label className={formLabel}>نوع الحقل
               <select className={input} value={field.kind} onChange={event => patchField(field.id, { kind: event.target.value as WorkLogField['kind'] })}>
-                {Object.entries(fieldKinds).map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
+                {Object.entries(workLogFieldLabels).map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
               </select>
             </label>
+            {field.kind === 'reference' && <label className={formLabel + ' sm:col-span-2'}>نوع السجل المرتبط
+              <select className={input} required value={field.referenceKind ?? ''}
+                onChange={event => patchField(field.id, { referenceKind: event.target.value as WorkLogField['referenceKind'] })}>
+                <option value="">اختر نوع السجل</option>
+                {Object.entries(WORK_LOG_REFERENCE_LABELS).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+              </select>
+            </label>}
             {hasOptions(field) && <label className={formLabel + ' sm:col-span-2'}>الخيارات
               <span className="font-normal text-slate-600">خيار واحد في كل سطر. الحد الأقصى {workLogLimit} خيارًا.</span>
               <textarea className={input} rows={3} maxLength={3630} required
                 value={(field.options ?? []).join('\n')} onChange={event => patchField(field.id, { options: event.target.value.split(/\r?\n/) })} />
             </label>}
           </div>
-          <label className="flex min-h-11 items-center gap-2 text-sm">
-            <input type="checkbox" checked={Boolean(field.required)} onChange={event => patchField(field.id, { required: event.target.checked })} />إجابة إلزامية
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-x-3">
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" checked={Boolean(field.required)} onChange={event => patchField(field.id, { required: event.target.checked })} />إجابة إلزامية
+            </label>
+            <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-blue-600 disabled:opacity-50"
+              aria-label={'حفظ ' + label + ' في مكتبة الحقول'} disabled={libraryFull} onClick={() => onSaveField(field)}>
+              <BookmarkPlus size={16} aria-hidden="true" />حفظ في مكتبة الحقول
+            </button>
+          </div>
         </li>;
       })}
     </ol>

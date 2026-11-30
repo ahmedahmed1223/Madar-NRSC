@@ -48,6 +48,23 @@ test('an employee records several achievements in one daily batch', async ({ bro
     await expect(table.getByRole('row').filter({ hasText: 'الإنجاز التجريبي الثاني' })).toBeVisible();
     expect(await table.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
 
+    await page.setViewportSize({ width: 390, height: 844 });
+    const listing = page.getByRole('region', { name: 'الإنجازات المسجّلة' });
+    await listing.getByRole('combobox', { name: 'عرض سجل العمل', exact: true }).selectOption('custom');
+    await listing.getByLabel('بداية الفترة', { exact: true }).fill(today);
+    await listing.getByLabel('نهاية الفترة', { exact: true }).fill(today);
+    const search = listing.getByLabel('البحث في سجل العمل', { exact: true });
+    await search.fill('الانجاز التجريبي الثاني');
+    await expect(listing.getByText('الإنجاز التجريبي الثاني', { exact: true })).toBeVisible();
+    await expect(listing.getByText('الإنجاز التجريبي الأول', { exact: true })).toHaveCount(0);
+    await listing.getByRole('combobox', { name: 'ترتيب السجل', exact: true }).selectOption('title');
+    await listing.getByText('وقت التسجيل أو الإنجاز', { exact: true }).click();
+    await listing.getByLabel('من وقت', { exact: true }).fill('00:00');
+    await listing.getByLabel('إلى وقت', { exact: true }).fill('23:59');
+    await expect(listing.getByRole('rowheader').getByText(/^\d{2}:\d{2}$/)).toBeVisible();
+    await listing.getByRole('button', { name: 'مسح التصفية', exact: true }).click();
+    await expect(search).toHaveValue('');
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.getByRole('button', { name: 'تقرير إنجازي', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'تقرير إنجازي', exact: true })).toBeVisible();
     await page.getByRole('combobox', { name: 'الفترة', exact: true }).selectOption('custom');
@@ -58,6 +75,13 @@ test('an employee records several achievements in one daily batch', async ({ bro
     const report = page.getByRole('region', { name: 'تفاصيل الإنجازات' });
     await expect(report.getByText('الإنجاز التجريبي الأول', { exact: true })).toBeVisible();
     await expect(report.getByText('الإنجاز التجريبي الثاني', { exact: true })).toBeVisible();
+    const reportSearch = page.getByLabel('بحث تقرير الإنجاز', { exact: true });
+    await reportSearch.fill('الانجاز التجريبي الاول');
+    await page.getByRole('combobox', { name: 'ترتيب نتائج التقرير', exact: true }).selectOption('title');
+    await page.getByRole('button', { name: 'عرض التقرير', exact: true }).click();
+    await expect(report.getByText('الإنجاز التجريبي الأول', { exact: true })).toBeVisible();
+    await expect(report.getByText('الإنجاز التجريبي الثاني', { exact: true })).toHaveCount(0);
+    await reportSearch.clear();
     await page.getByRole('combobox', { name: 'مصدر الإنجاز', exact: true }).selectOption('cg');
     await page.getByRole('button', { name: 'عرض التقرير', exact: true }).click();
     await expect(report.getByText('لا توجد إنجازات تطابق الفترة والمصدر المحددين.')).toBeVisible();

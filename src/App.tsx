@@ -40,7 +40,7 @@ import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
 import { DashboardView, WiresView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
-import { CgNewsroomView, WorkLogSettings, WorkLogView } from './components/layout/appViews';
+import { CgNewsroomView, WorkLogView } from './components/layout/appViews';
 import type { SettingsSection } from './views/SettingsView';
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
@@ -1191,7 +1191,6 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
             {activeNav === 'work-calendar' && <WorkCalendarView currentUser={currentUser} onNavigate={openLink} />}
             {activeNav === 'work-log' && <WorkLogView key={currentUser.id} onOpenLink={openLink} />}
             {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} reportOnly />}
-            {activeNav === 'work-log-settings' && <WorkLogSettings key={currentUser.id} />}
             {activeNav === 'announcements' && <AnnouncementsView currentUser={currentUser} />}
             {activeNav === 'calendar' && (
               <CalendarView
@@ -1229,7 +1228,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
               <UsersView currentUser={currentUser} onPermissionDirtyChange={dirty => { permissionDirty.current = dirty; }} />
             )}
 
-            {['settings', 'database'].includes(activeNav) && (
+            {['settings', 'work-log-settings', 'database'].includes(activeNav) && (
               <div className="space-y-5">
                 {(currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && (
                   <div className="grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-1.5 sm:flex sm:flex-wrap" role="tablist" aria-label="أقسام الإعدادات">
@@ -1243,10 +1242,10 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                           key={t.id}
                           type="button"
                           role="tab"
-                          aria-selected={activeNav === t.id}
+                          aria-selected={activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings')}
                           onClick={() => setActiveNav(t.id)}
                           className={`min-h-11 px-2 py-2 sm:px-4 rounded-lg text-xs font-bold leading-tight border transition-colors ${
-                            activeNav === t.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                            (activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings')) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                           }`}
                         >
                           {t.label}
@@ -1254,7 +1253,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                       ))}
                   </div>
                 )}
-            {activeNav === 'settings' && (
+            {(activeNav === 'settings' || activeNav === 'work-log-settings') && (
               <SettingsView
                 categories={categories}
                 sources={sources}
@@ -1265,9 +1264,12 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                 onSaveSource={handleSaveSource}
                 onDeleteSource={handleDeleteSource}
                 onOpenUsers={() => setActiveNav('users')}
-                initialSection={focusId === 'monitor' ? 'monitor' : settingsTarget?.section}
+                initialSection={activeNav === 'work-log-settings' || focusId === 'workLog' ? 'workLog' :
+                  focusId === 'monitor' ? 'monitor' : settingsTarget?.section}
+                workLogOnly={!RbacService.canOpenScreen(currentUser, 'settings')}
                 onSectionChange={section => {
-                  setFocusId(section === 'monitor' ? 'monitor' : null);
+                  if (activeNav === 'work-log-settings' && section !== 'workLog') setActiveNav('settings');
+                  setFocusId(section === 'monitor' || section === 'workLog' ? section : null);
                   setSettingsTarget(null);
                 }}
                 focusSourceId={settingsTarget?.sourceId}

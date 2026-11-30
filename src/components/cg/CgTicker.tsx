@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgPager, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
+import { CgError, CgPager, CgReorderButtons, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
 import { CgTickerTools } from './CgTickerTools';
 
 export interface Draft {
@@ -16,6 +16,7 @@ export interface TickerState {
   conflict?: { review: string; items: string[] }; canRestore: boolean; canPullSheet: boolean;
 }
 type Edit = { index?: number; text: string; revision: string; review?: string };
+type Move = { revision: string; index: number; position: string; text: string };
 type Publication = { revision: string; items: string[]; conflict?: TickerState['conflict']; scheduledAt?: string };
 const draftState: Record<string, string> = { open: 'مسودة متاحة للتسليم', locked: 'المسودة قيد التحرير', shared: 'مسودة مشتركة', available: 'لا توجد مسودة نشطة' };
 
@@ -25,15 +26,20 @@ export function CgTicker({ station, canEdit, canAir }: CgPanelProps) {
   const [term, setTerm] = useState('');
   const [pausedPage, setPausedPage] = useState(0);
   const [edit, setEdit] = useState<Edit | null>(null);
+  const [move, setMove] = useState<Move | null>(null);
   const [schedule, setSchedule] = useState(false);
   const [review, setReview] = useState<Publication | null>(null);
-  const ticker = useCgQuery<TickerState>(bridgePath(station.id, '/ticker?pausedPage=' + pausedPage), edit || review ? 0 : 7000);
+  const ticker = useCgQuery<TickerState>(bridgePath(station.id, '/ticker?pausedPage=' + pausedPage), edit || move || review ? 0 : 7000);
   const published = useCgQuery<CgPage>(bridgePath(station.id, cgPagePath('/ticker/published', publishedPage, search)));
   const command = useCgCommand();
   const data = ticker.data;
   const draft = data?.draft;
   const manageable = Boolean(canEdit && draft && draft.canManage !== false);
   const editable = Boolean(canEdit && draft && (draft.canManage !== false || !draft.scheduledAt));
+  const actionsDisabled = command.busy || Boolean(ticker.error || edit || move);
+  const destination = move && move.position !== '' ? Number(move.position) - 1 : -1;
+  const canMove = !!move && !!draft && manageable && !ticker.error && draft.revision === move.revision &&
+    Number.isInteger(destination) && destination >= 0 && destination < draft.items.length && destination !== move.index;
   const readBack = () => Promise.all([ticker.refresh(), published.refresh()]);
   const perform = (body: object, done?: () => void) => command.run(async () => {
     try {
@@ -91,13 +97,17 @@ export function CgTicker({ station, canEdit, canAir }: CgPanelProps) {
         <ol className="divide-y divide-slate-200">{draft.items.map((item, index) => <li key={draft.rowKeys?.[index] ?? index} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <p className="min-w-0 flex-1 break-words"><span className="me-2 font-mono text-xs">{index + 1}</span><bdi>{item}</bdi></p>
           {editable && <button type="button" className={cgButton} disabled={command.busy || Boolean(ticker.error) || Boolean(draft.sharedDraftKey && !draft.rowKeys?.[index])} aria-label={'تعديل الخبر ' + (index + 1)} onClick={() => setEdit({ text: item, revision: draft.revision, index, review: draft.rowKeys?.[index] ?? draft.sharedDraftKey })}>تعديل</button>}
-          {manageable && <select aria-label={'إجراءات الخبر ' + (index + 1)} className={cgInput + ' max-w-36'} value="" disabled={command.busy || Boolean(ticker.error)} onChange={async event => {
-            const action = event.target.value;
-            if (action && (action !== 'remove' || await confirmDialog('إزالة هذا العنوان من المسودة؟'))) void perform({ action, index, revision: draft.revision });
-          }}>
-            <option value="">إجراءات</option><option value="up" disabled={!index}>نقل للأعلى</option><option value="down" disabled={index + 1 >= draft.items.length}>نقل للأسفل</option><option value="pause">إيقاف مؤقت</option>
-            {draft.canRemove && <option value="remove">إزالة</option>}
-          </select>}
+          {manageable && <div className={cgRow} role="group" aria-label={'إجراءات الخبر ' + (index + 1)}>
+            <CgReorderButtons label={'الخبر ' + (index + 1)} canUp={index > 0} canDown={index + 1 < draft.items.length} disabled={actionsDisabled}
+              onMove={action => void perform({ action, index, revision: draft.revision })} />
+            <button type="button" className={cgButton} disabled={actionsDisabled || draft.items.length < 2}
+              onClick={() => { command.clearError(); setMove({ index, position: String(index + 1), text: item, revision: draft.revision }); }}>نقل إلى موضع</button>
+            <button type="button" className={cgButton} disabled={actionsDisabled}
+              onClick={() => void perform({ action: 'pause', index, revision: draft.revision })}>إيقاف الخبر مؤقتًا</button>
+            {draft.canRemove && <button type="button" className={cgRemove} disabled={actionsDisabled} onClick={async () => {
+              if (await confirmDialog('إزالة هذا العنوان من المسودة؟')) void perform({ action: 'remove', index, revision: draft.revision });
+            }}>إزالة</button>}
+          </div>}
         </li>)}</ol>
         {draft.paused?.total ? <details className="space-y-2 border-t border-slate-200 pt-2">
           <summary className="cursor-pointer font-semibold">الأخبار الموقوفة مؤقتًا ({draft.paused.total})</summary>
@@ -110,13 +120,16 @@ export function CgTicker({ station, canEdit, canAir }: CgPanelProps) {
         {manageable && <div className={cgRow + ' border-t border-slate-200 pt-3'}>
           <button className={cgButton} type="button" disabled={command.busy || Boolean(ticker.error)} onClick={() => setSchedule(true)}>جدولة النشر</button>
           <button className={cgAir} type="button" disabled={command.busy || Boolean(ticker.error)} onClick={startReview}>مراجعة النشر</button>
-          <select aria-label="خيارات المسودة" className={cgInput + ' max-w-48'} value="" disabled={command.busy || Boolean(ticker.error)} onChange={async event => {
-            const action = event.target.value;
-            if (action && await confirmDialog('تنفيذ هذا الإجراء على مسودة الشريط؟')) void perform({ action, revision: draft.revision });
-          }}>
-            <option value="">خيارات المسودة</option><option value="share">مشاركة المسودة</option><option value="handover">تسليم المسودة</option>
-            {draft.canClear && <option value="clear">إفراغ المسودة</option>}<option value="discard">حذف المسودة</option>
-          </select>
+          {([
+            { action: 'share', label: 'مشاركة المسودة', ask: 'مشاركة المسودة مع المحررين؟' },
+            { action: 'handover', label: 'تسليم المسودة', ask: 'تسليم المسودة وإتاحة استلامها لمحرر آخر؟' },
+            ...(draft.canClear ? [{ action: 'clear', label: 'إفراغ المسودة', ask: 'إزالة كل العناوين من المسودة؟' }] : []),
+            { action: 'discard', label: 'حذف المسودة', ask: 'حذف مسودة الشريط؟' },
+          ]).map(option => <button key={option.action} type="button"
+            className={option.action === 'clear' || option.action === 'discard' ? cgRemove : cgButton}
+            disabled={actionsDisabled} onClick={async () => {
+              if (await confirmDialog(option.ask)) void perform({ action: option.action, revision: draft.revision });
+            }}>{option.label}</button>)}
         </div>}
         {manageable && data && <CgTickerTools stationId={station.id} draft={draft} canAir={canAir} canRestore={data.canRestore} canPullSheet={data.canPullSheet} onSaved={readBack} />}
       </>}
@@ -135,6 +148,23 @@ export function CgTicker({ station, canEdit, canAir }: CgPanelProps) {
       <ol className="list-inside list-decimal divide-y divide-slate-200" start={publishedPage * 20 + 1}>{published.data?.items.map((item, index) => <li className="break-words py-2" key={item.id ?? index}><bdi>{item.title}</bdi></li>)}</ol>
       {published.data && <CgPager page={published.data.page} count={published.data.pageCount} onPage={setPublishedPage} />}
     </section>
+    <Modal isOpen={Boolean(move)} title="نقل خبر في ترتيب الشريط" onClose={() => { if (!command.busy) setMove(null); }}>
+      {move && draft && <form className="space-y-3" onSubmit={event => {
+        event.preventDefault();
+        if (canMove) void perform({ action: 'move', revision: move.revision, index: move.index, destination }, () => setMove(null));
+      }}>
+        <p dir="auto" className="break-words text-slate-700">{move.text}</p>
+        <label className="grid gap-1">الموضع الجديد
+          <input type="number" min={1} max={draft.items.length} step={1} required className={cgInput} value={move.position}
+            disabled={command.busy} onChange={event => setMove({ ...move, position: event.target.value })} />
+        </label>
+        <CgError error={command.error || (draft.revision !== move.revision ? 'تغيّرت نسخة المسودة. أغلق النافذة ثم اختر الخبر مجددًا.' : undefined)} />
+        <div className={cgRow}>
+          <button type="submit" className={cgPrimary} disabled={!canMove || command.busy}>نقل الخبر</button>
+          <button type="button" className={cgButton} disabled={command.busy} onClick={() => setMove(null)}>إلغاء</button>
+        </div>
+      </form>}
+    </Modal>
     <Modal isOpen={Boolean(edit)} onClose={() => { if (!command.busy) setEdit(null); }} title={edit?.index === undefined ? 'إضافة خبر للشريط' : 'تعديل خبر الشريط'}>
       {edit && <form className="space-y-3" onSubmit={event => {
         event.preventDefault();

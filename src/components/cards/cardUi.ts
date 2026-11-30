@@ -55,6 +55,8 @@ export function cardCandidates(allowed: (user: User) => boolean = () => true): C
 export const candidateLabel = (c: Candidate, stations: Station[]) => `${c.name} — ${stationName(stations, c.stationId)} — ${c.load ? `${countLabel(c.load, AR.task)} مفتوحة` : 'بلا مهام مفتوحة'}`;
 
 export function useCardAssigneeDuty(active = true) {
-  useLiveData(active ? ['roster', 'settings'] : [], active ? 60_000 : 0);
-  return rosterAvailability(apiService.getRoster(), stationTimeZone(apiService.getSettings().defaultTimezone));
+  useLiveData(active ? ['roster', 'rosterPlans', 'settings', 'users'] : [], active ? 60_000 : 0);
+  const now = Date.now();
+  return rosterAvailability(apiService.getDutyRoster(now), stationTimeZone(apiService.getSettings().defaultTimezone) ?? 'UTC',
+    now, apiService.getRosterScheduledUserIds());
 }

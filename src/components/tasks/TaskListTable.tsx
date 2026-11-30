@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { Edit2, PanelLeftOpen, Paperclip, Trash2 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { ShowMore, useIncremental } from '../common/ShowMore';
-import { OverdueBadge, TaskExecution, cmp, compareForBoard, dueTime, priorityVariant } from './taskUiHelpers';
+import { OverdueBadge, TaskExecution, cmp, compareForBoard, dueTime, explicitTaskOrder, priorityVariant, type TaskSort } from './taskUiHelpers';
 import { dataStore } from '../../services/dataStore';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
@@ -26,6 +26,7 @@ interface TaskListTableProps {
   focusId?: string | null;
   now: number;
   resetKey: string;
+  sort: TaskSort;
   searchQuery: string;
   selectedStatus: string;
   period: TaskPeriod;
@@ -57,6 +58,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   focusId,
   now,
   resetKey,
+  sort,
   searchQuery,
   selectedStatus,
   period,
@@ -93,12 +95,14 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
     return needsReview || task.status === 'BLOCKED' || taskOverdueMs(task, now) > 0 ? 0 : 1;
   };
   const listTasks = [...filteredTasks].sort((a, b) => {
+    const explicit = explicitTaskOrder(sort, a, b);
+    if (explicit) return explicit;
     const aRank = followUpRank(a);
     const bRank = followUpRank(b);
     return aRank - bRank || (aRank === 2 ? compareForBoard(a, b, true) : cmp(dueTime(a), dueTime(b)) || compareForBoard(a, b, false));
   });
   const taskListPage = useIncremental(listTasks, 50, resetKey);
-  const visibleListTasks = taskListPageWithStatuses(listTasks, taskListPage.visible.length);
+  const visibleListTasks = sort === 'FOLLOW_UP' ? taskListPageWithStatuses(listTasks, taskListPage.visible.length) : taskListPage.visible;
   const selectableVisibleTasks = canAssign ? visibleListTasks.filter((t) => canManage(t)) : [];
   const allVisibleSelected = selectableVisibleTasks.length > 0 && selectableVisibleTasks.every((t) => selectedBulkIds.has(t.id));
 

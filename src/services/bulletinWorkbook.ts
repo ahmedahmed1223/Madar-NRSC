@@ -18,6 +18,26 @@ function xml(text: string): XMLDocument {
 const elements = (parent: Document | Element, name: string) => Array.from(parent.getElementsByTagNameNS('*', name));
 const cellText = (parent: Element) => elements(parent, 't').map(text => text.textContent ?? '').join('');
 
+function durationStyles(document: XMLDocument): boolean[] {
+  const custom = new Map(elements(document, 'numFmt').map(format =>
+    [Number(format.getAttribute('numFmtId')), format.getAttribute('formatCode') ?? '']));
+  const cellFormats = elements(document, 'cellXfs')[0];
+  return cellFormats ? elements(cellFormats, 'xf').map(style => {
+    const id = Number(style.getAttribute('numFmtId'));
+    if ([20, 21, 45, 46, 47].includes(id)) return true;
+    const format = custom.get(id)?.split(';')[0].trim();
+    return !!format && /^(?:\[h\]|hh?|\[m\]|mm?|\[s\])(?::(?:hh?|mm?|ss?)){0,2}(?:\.0+)?$/i.test(format)
+      && (format.includes(':') || format.startsWith('['));
+  }) : [];
+}
+
+function formattedDuration(raw: string): string {
+  const seconds = Math.round(Number(raw) * 86_400);
+  if (!raw.trim() || !Number.isSafeInteger(seconds) || seconds < 0) return raw;
+  const part = (value: number) => String(value).padStart(2, '0');
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(part).join(':');
+}
+
 export async function readBulletinWorkbook(file: File) {
   if (!/\.xlsx$/i.test(file.name) || file.size > 8 * 1024 * 1024) {
     throw new Error('اختر ملف Excel بصيغة XLSX وحجم لا يتجاوز 8 ميغابايت.');
@@ -52,6 +72,7 @@ export async function readBulletinWorkbook(file: File) {
   const shared = zip.file('xl/sharedStrings.xml')
     ? elements(await readXml('xl/sharedStrings.xml'), 'si').map(cellText)
     : [];
+  const timeStyles = zip.file('xl/styles.xml') ? durationStyles(await readXml('xl/styles.xml')) : [];
   const sheets = elements(workbook, 'sheet').map(sheet => {
     const relation = Array.from(sheet.attributes).find(attr => attr.localName === 'id')?.value;
     const target = relation && targets.get(relation);
@@ -75,7 +96,8 @@ export async function readBulletinWorkbook(file: File) {
           const data = elements(cell, 'v')[0]?.textContent ?? '';
           const type = cell.getAttribute('t');
           const value = type === 's' ? shared[Number(data)] ?? '' : type === 'inlineStr' ? cellText(cell) : data;
-          if (value.trim()) cells[column] = value;
+          const isDuration = (!type || type === 'n') && timeStyles[Number(cell.getAttribute('s') ?? 0)];
+          if (value.trim()) cells[column] = isDuration ? formattedDuration(value) : value;
         }
         if (Object.keys(cells).length) rows.push({ row: number, cells });
         if (rows.length > 2_000) throw new Error('قسّم الورقة إلى ملفات لا تتجاوز 2000 صف غير فارغ.');

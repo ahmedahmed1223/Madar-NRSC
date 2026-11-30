@@ -3,11 +3,14 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
 import { appLocale } from '../../shared/dateFormat';
 import { stationWall } from '../../shared/stationTime';
-import type { CompletedWorkLogItem } from '../../shared/workLogCompletedWork';
+import type { CompletedWorkLogItem, PendingCgWorkLogItem } from '../../shared/workLogCompletedWork';
 import type { RecordEntry } from './WorkLogPanel';
+import { WORK_LOG_SEARCH_LIMIT, compareWorkLogRows, workLogClock, workLogListMatches, type WorkLogSort } from '../../shared/workLogListFilters';
+import { workLogEntryTitle } from '../../shared/workLogEntryTitle';
+import { WorkLogTimeFields } from './WorkLogTimeFields';
 import { FilterTabs } from '../common/FilterTabs';
 
-type Period = 'day' | 'week' | 'month' | 'all';
+type Period = 'day' | 'week' | 'month' | 'custom' | 'all';
 type Kind = 'manual' | 'task' | 'productionCard' | 'cgBulletin' | 'cgDaily';
 type Status = RecordEntry['status'] | 'completed';
 
@@ -15,10 +18,11 @@ type Row = {
   key: string;
   title: string;
   subtitle?: string;
-  date: string;
+  workDate: string;
+  activityAt?: string;
   kind: Kind;
   status: Status;
-} & ({ entry: RecordEntry; completion?: never } | { entry?: never; completion: CompletedWorkLogItem });
+} & ({ entry: RecordEntry; completion?: never } | { entry?: never; completion: CompletedWorkLogItem } | { entry?: never; completion?: never });
 
 const labels: Record<Kind, { label: string; tone: string }> = {
   manual: { label: 'سجل يدوي', tone: 'bg-slate-100 text-slate-700' },
@@ -35,7 +39,7 @@ const statuses: Record<Status, { label: string; tone: string }> = {
   completed: { label: 'منجز', tone: 'bg-emerald-50 text-emerald-800' },
 };
 const periods = [{ id: 'day', label: 'اليوم' }, { id: 'week', label: 'الأسبوع' },
-  { id: 'month', label: 'الشهر' }, { id: 'all', label: 'الكل' }] satisfies { id: Period; label: string }[];
+  { id: 'month', label: 'الشهر' }, { id: 'custom', label: 'فترة مخصصة' }, { id: 'all', label: 'الكل' }] satisfies { id: Period; label: string }[];
 const pageSize = 25;
 const control = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
@@ -48,7 +52,7 @@ function moveMonth(date: string, shift: number): string {
 }
 
 function periodRange(date: string, period: Period) {
-  if (period === 'all') return null;
+  if (period === 'all' || period === 'custom') return null;
   if (period === 'day') return { from: date, to: date };
   if (period === 'month') return { from: moveMonth(date, 0), to: addDaysIso(moveMonth(date, 1), -1) };
   const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
@@ -61,16 +65,11 @@ function completionKind(item: CompletedWorkLogItem): Kind {
   return kind === 'task' || kind === 'cgBulletin' || kind === 'cgDaily' ? kind : 'productionCard';
 }
 
-function manualTitle(entry: RecordEntry): string {
-  for (const value of [entry.values.summary, entry.values.result, entry.values.subject]) {
-    if (typeof value === 'string' && value.trim()) return value;
-  }
-  return entry.templateSnapshot.title;
-}
-
-export function WorkLogEntriesTable({ entries, completed, date, onDateChange, zone, originalPath, onOpenLink, renderDetails, actions, describeEmployee }: {
+export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewFilter, date, onDateChange, zone, originalPath, onOpenLink, renderDetails, actions, describeEmployee }: {
   entries: RecordEntry[];
   completed: CompletedWorkLogItem[];
+  pendingCg: PendingCgWorkLogItem[];
+  showReviewFilter: boolean;
   date: string;
   zone: string;
   onDateChange: (date: string) => void;
@@ -83,28 +82,48 @@ export function WorkLogEntriesTable({ entries, completed, date, onDateChange, zo
   const [period, setPeriod] = useState<Period>('week');
   const [source, setSource] = useState<Kind | ''>('');
   const [status, setStatus] = useState<Status | ''>('');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<WorkLogSort>('recent');
+  const [custom, setCustom] = useState({ from: '', to: '' });
+  const [time, setTime] = useState({ timeFrom: '', timeTo: '' });
   const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState<string | null>(null);
   const bounds = periodRange(date, period);
+  const range = period === 'custom' ? custom : bounds;
+  const invalidRange = (range?.from && range.to && range.from > range.to) ||
+    (time.timeFrom && time.timeTo && time.timeFrom > time.timeTo);
   const rows: Row[] = [
     ...entries.map((entry): Row => ({
-      key: 'entry:' + entry.id, title: manualTitle(entry), subtitle: entry.employeeName,
-      date: entry.workDate, kind: 'manual', status: entry.status, entry,
+      key: 'entry:' + entry.id, title: workLogEntryTitle(entry), subtitle: entry.employeeName,
+      workDate: entry.workDate, activityAt: entry.createdAt, kind: 'manual', status: entry.status, entry,
     })),
     ...completed.map((completion): Row => ({
       key: 'automatic:' + completion.id, title: completion.title, subtitle: describeEmployee(completion.employeeId),
-      date: completion.workDate || stationWall(Date.parse(completion.completedAt), zone).date,
-      kind: completionKind(completion), status: 'completed', completion,
+      workDate: completion.workDate || stationWall(Date.parse(completion.completedAt), zone).date,
+      activityAt: completion.completedAt,
+      kind: completionKind(completion), status: completion.reviewStatus ?? 'completed', completion,
+    })),
+    ...pendingCg.map((item): Row => ({
+      key: 'cg-review:' + item.id, title: item.title, subtitle: describeEmployee(item.employeeId),
+      workDate: item.workDate, activityAt: item.activityAt, kind: item.kind, status: 'pending',
     })),
   ];
-  const visible = rows.filter(row => (!bounds || (row.date >= bounds.from && row.date <= bounds.to)) &&
-      (!source || row.kind === source) && (!status || row.status === status))
-    .sort((left, right) => right.date.localeCompare(left.date) || left.title.localeCompare(right.title, 'ar'));
+  const pending = entries.filter(entry => entry.status === 'pending' && entry.canReview).length;
+  const visible = invalidRange ? [] : rows.filter(row =>
+    (!source || row.kind === source) && (!status || row.status === status) &&
+    workLogListMatches(row, { ...range, ...time, q: query }, zone, row.title, row.subtitle, row.entry?.recordedByName,
+      row.entry?.templateSnapshot.title, labels[row.kind].label, Object.values(row.entry?.values || {}), Object.values(row.entry?.referenceLabels || {})))
+    .sort((left, right) => compareWorkLogRows(sort, left, right));
   const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const offset = (currentPage - 1) * pageSize;
   const pageRows = visible.slice(offset, offset + pageSize);
   const count = new Intl.NumberFormat(appLocale());
+  const resetFilters = () => {
+    setSource(''); setStatus(''); setQuery(''); setSort('recent');
+    setTime({ timeFrom: '', timeTo: '' }); setCustom({ from: '', to: '' });
+    setPeriod('week'); onDateChange(stationWall(Date.now(), zone).date); setPage(1);
+  };
   const shiftPeriod = (direction: -1 | 1) => {
     onDateChange(period === 'month' ? moveMonth(date, direction) : addDaysIso(date, direction * (period === 'week' ? 7 : 1)));
     setPage(1);
@@ -115,10 +134,37 @@ export function WorkLogEntriesTable({ entries, completed, date, onDateChange, zo
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="work-log-entries-title" className="text-base font-bold">الإنجازات المسجّلة</h2>
         {actions}
+        {showReviewFilter && pending > 0 && <button type="button" className={button}
+          onClick={() => { resetFilters(); setPeriod('all'); setSource('manual'); setStatus('pending'); }}>
+          بانتظار اعتمادك · {count.format(pending)}
+        </button>}
       </div>
-      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))]">
-        <div className="grid min-w-0 gap-2">
+      <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)]">
+        <label className="grid min-w-0 gap-1 text-xs font-semibold">البحث في سجل العمل
+          <input type="search" className={control} value={query} maxLength={WORK_LOG_SEARCH_LIMIT} placeholder="عنوان أو موظف أو محتوى"
+            onChange={event => { setQuery(event.target.value); setPage(1); }} />
+        </label>
+        <label className="grid min-w-0 gap-1 text-xs font-semibold">ترتيب السجل
+          <select className={control} value={sort} onChange={event => { setSort(event.target.value as WorkLogSort); setPage(1); }}>
+            <option value="recent">الأحدث أولًا</option>
+            <option value="oldest">الأقدم أولًا</option>
+            <option value="title">حسب العنوان</option>
+          </select>
+        </label>
+      </div>
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))]">
+        <div className="grid min-w-0 gap-2 sm:col-span-2 lg:col-span-1">
           <FilterTabs label="عرض سجل العمل" tabs={periods} active={period} onChange={next => { setPeriod(next); setPage(1); }} />
+          {period === 'custom' && <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+            <label className="grid min-w-0 gap-1 text-xs font-semibold">بداية الفترة
+              <input type="date" className={control} value={custom.from} max={custom.to || undefined}
+                onChange={event => { setCustom({ ...custom, from: event.target.value }); setPage(1); }} />
+            </label>
+            <label className="grid min-w-0 gap-1 text-xs font-semibold">نهاية الفترة
+              <input type="date" className={control} value={custom.to} min={custom.from || undefined}
+                onChange={event => { setCustom({ ...custom, to: event.target.value }); setPage(1); }} />
+            </label>
+          </div>}
           {bounds && <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <button type="button" className={button + ' flex min-w-11 items-center justify-center px-0'} aria-label="الفترة السابقة" onClick={() => shiftPeriod(-1)}>
               <ChevronRight size={17} aria-hidden="true" />
@@ -146,6 +192,12 @@ export function WorkLogEntriesTable({ entries, completed, date, onDateChange, zo
           </select>
         </label>
       </div>
+      <div className="grid gap-1 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+        <WorkLogTimeFields control={control} values={time} onChange={next => { setTime(next); setPage(1); }} />
+        {(query || sort !== 'recent' || period !== 'week' || source || status || time.timeFrom || time.timeTo) &&
+          <button type="button" className={button + ' justify-self-start'} onClick={resetFilters}>مسح التصفية</button>}
+      </div>
+      {invalidRange && <p role="alert" className="text-xs font-semibold text-rose-700">يجب أن تسبق البداية نهاية النطاق.</p>}
     </header>
     {pageRows.length > 0 ? <table className="w-full table-fixed text-start">
       <caption className="sr-only">سجل الإنجازات والأعمال المنجزة</caption>
@@ -163,6 +215,9 @@ export function WorkLogEntriesTable({ entries, completed, date, onDateChange, zo
         const statusStyle = statuses[row.status];
         const path = row.completion && originalPath(row.completion);
         const isExpanded = expanded === row.key;
+        const activityClock = (time.timeFrom || time.timeTo) && workLogClock(row.activityAt, zone);
+        const timestamp = <><time dateTime={row.workDate}>{arabicDate(row.workDate)}</time>
+          {activityClock && <span className="block" dir="ltr">{activityClock}</span>}</>;
         return <tbody key={row.key} className="border-b border-slate-200 last:border-b-0">
           <tr className="align-top">
             <th scope="row" className="px-3 py-3 text-start font-normal sm:px-5">
@@ -172,11 +227,11 @@ export function WorkLogEntriesTable({ entries, completed, date, onDateChange, zo
                 <span className={pill + ' ' + sourceStyle.tone}>{sourceStyle.label}</span>
                 <span className={pill + ' ' + statusStyle.tone}>{statusStyle.label}</span>
               </div>
-              <time dateTime={row.date} className="mt-1 block text-xs text-slate-600 lg:hidden">{arabicDate(row.date)}</time>
+              <div className="mt-1 text-xs text-slate-600 lg:hidden">{timestamp}</div>
             </th>
             <td className={wide}><span className={pill + ' ' + sourceStyle.tone}>{sourceStyle.label}</span></td>
             <td className={wide}><span className={pill + ' ' + statusStyle.tone}>{statusStyle.label}</span></td>
-            <td className={wide}><time dateTime={row.date} className="text-xs text-slate-600">{arabicDate(row.date)}</time></td>
+            <td className={wide + " text-xs text-slate-600"}>{timestamp}</td>
             <td className="px-1 py-2">
               {row.entry ? <button type="button" aria-expanded={isExpanded} className="min-h-11 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
                 onClick={() => setExpanded(current => current === row.key ? null : row.key)}>

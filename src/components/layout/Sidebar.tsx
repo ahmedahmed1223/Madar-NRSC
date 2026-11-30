@@ -211,7 +211,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Hide administration screens the signed-in user cannot use (the server enforces this too).
   const canSeeNav = (id: string) => {
-    return !currentUser || RbacService.canOpenScreen(currentUser, id);
+    if (!currentUser) return true;
+    if (id === 'work-log-settings' && RbacService.canOpenScreen(currentUser, 'settings')) return false;
+    return RbacService.canOpenScreen(currentUser, id);
   };
 
   // Open requests waiting on my department.
@@ -277,7 +279,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     bookings: { id: 'bookings', label: 'حجز الموارد', icon: CalendarRange, badge: null },
     roster: { id: 'roster', label: 'المناوبات', icon: CalendarClock, badge: null },
     'work-log': { id: 'work-log', label: 'سجل العمل', icon: NotebookPen, badge: null },
-    'work-log-settings': { id: 'work-log-settings', label: 'إعدادات سجل العمل', icon: NotebookPen, badge: null },
+    'work-log-settings': { id: 'work-log-settings', label: 'الإعدادات', icon: NotebookPen, badge: null },
     'work-log-reports': { id: 'work-log-reports', label: 'متابعة سجل العمل', icon: NotebookPen, badge: null },
     announcements: { id: 'announcements', label: 'التعاميم والإعلانات', icon: Megaphone, badge: null },
     workload: { id: 'workload', label: 'متابعة الفرق والتكليفات', icon: Scale, badge: null },
@@ -332,7 +334,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       (item.id === 'news' && ['news_list', 'news_create', 'news_edit', 'news-editor'].includes(activeIdentifier)) ||
       (item.id === 'episodes' && activeIdentifier === 'episode-workspace') ||
       (item.id === 'programs' && ['program-detail', 'program_detail'].includes(activeIdentifier)) ||
-      (item.id === 'settings' && ['database', 'alerts'].includes(activeIdentifier));
+      (item.id === 'settings' && ['database', 'alerts', 'work-log-settings'].includes(activeIdentifier));
     return (
       <button
         key={item.id}

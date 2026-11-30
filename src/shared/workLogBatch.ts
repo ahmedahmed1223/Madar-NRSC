@@ -1,3 +1,5 @@
+import { ENTITY_ID_PATTERN } from './collections';
+import { normalizeArabic } from './search';
 import type { WorkLogTemplate } from './workLogTemplates';
 
 export type WorkLogSource = {
@@ -16,6 +18,20 @@ export interface WorkLogDraftEntry {
 export interface WorkLogBatchDraft {
   workDate: string;
   entries: WorkLogDraftEntry[];
+}
+
+export const WORK_LOG_LONG_TEXT_MAX = 16_000;
+export const WORK_LOG_TAGS_MAX = 20;
+export const WORK_LOG_TAG_MAX = 80;
+
+export function normalizeWorkLogTags(tags: readonly string[]) {
+  const seen = new Set<string>();
+  return tags.map(tag => tag.trim()).filter(tag => {
+    const key = normalizeArabic(tag);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 const DAY_MS = 86_400_000;
@@ -52,13 +68,27 @@ export function workLogEntriesError(entries: readonly WorkLogDraftEntry[], templ
     const template = available.get(entry.templateId);
     if (!template) return `نوع الإنجاز في البند ${index + 1} غير متاح.`;
     for (const field of template.fields) {
-      const value = entry.values[field.id];
+      const rawValue = entry.values[field.id];
+      if (typeof rawValue === 'string' && rawValue.length > (field.kind === 'longText' ? WORK_LOG_LONG_TEXT_MAX : 4_000)) {
+        return `تحقق من حقل «${field.label}» في البند ${index + 1}.`;
+      }
+      const value = field.kind === 'tags' && Array.isArray(rawValue) ? normalizeWorkLogTags(rawValue) : rawValue;
       if (value === undefined || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length)) {
         if (field.required) return `أكمل حقل «${field.label}» في البند ${index + 1}.`;
         continue;
       }
       let valid: boolean;
       switch (field.kind) {
+        case 'longText':
+          valid = typeof value === 'string' && value.length <= WORK_LOG_LONG_TEXT_MAX;
+          break;
+        case 'reference':
+          valid = typeof value === 'string' && value.length <= 160 && ENTITY_ID_PATTERN.test(value);
+          break;
+        case 'tags':
+          valid = Array.isArray(value) && value.length <= WORK_LOG_TAGS_MAX &&
+            Array.isArray(rawValue) && rawValue.every(tag => tag.trim().length <= WORK_LOG_TAG_MAX);
+          break;
         case 'number':
           valid = typeof value === 'number' && Number.isFinite(value);
           break;

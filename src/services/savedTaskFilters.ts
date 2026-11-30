@@ -7,6 +7,8 @@ export interface SavedTaskFilterDefinition {
   priorityFilter: 'ALL' | NewsPriority;
   categoryFilter: string;
   period: TaskPeriod;
+  from?: string;
+  to?: string;
   overdueOnly: boolean;
   mineOnly: boolean;
 }
@@ -33,6 +35,8 @@ function isValidDefinition(value: unknown): value is SavedTaskFilterDefinition {
     typeof d.priorityFilter === 'string' &&
     typeof d.categoryFilter === 'string' &&
     typeof d.period === 'string' &&
+    (d.from === undefined || typeof d.from === 'string') &&
+    (d.to === undefined || typeof d.to === 'string') &&
     typeof d.overdueOnly === 'boolean' &&
     typeof d.mineOnly === 'boolean'
   );
@@ -97,6 +101,7 @@ export function definitionsEqual(a: SavedTaskFilterDefinition, b: SavedTaskFilte
     a.priorityFilter === b.priorityFilter &&
     a.categoryFilter === b.categoryFilter &&
     a.period === b.period &&
+    (a.period !== 'CUSTOM' || ((a.from ?? '') === (b.from ?? '') && (a.to ?? '') === (b.to ?? ''))) &&
     a.overdueOnly === b.overdueOnly &&
     a.mineOnly === b.mineOnly
   );

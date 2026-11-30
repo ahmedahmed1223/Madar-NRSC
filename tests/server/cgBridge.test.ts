@@ -19,6 +19,11 @@ it('classifies sensitive commands from the bridge contract and accepts only publ
     expect(cgOrigin(url)).toBeUndefined();
   }
   expect(cgOrigin('https://bridge.example.net/')).toBe('https://bridge.example.net');
+  expect(cgOrigin('https://bridge.example.net/api/integrations/newsroom/v1')).toBe('https://bridge.example.net');
+  expect(cgOrigin('https://bridge.example.net/api/integrations/newsroom/v1/')).toBe('https://bridge.example.net');
+  expect(cgOrigin('https://bridge.example.net/api/integrations/newsroom/v1/urgent')).toBeUndefined();
+  expect(cgOrigin('https://bridge.example.net/api/integrations/newsroom/v1?token=example')).toBeUndefined();
+  expect(cgOrigin('https://127.0.0.1/api/integrations/newsroom/v1')).toBeUndefined();
 });
 
 it('keeps tokens server-side, gates playout, audits writes and documents confirmed work once', async () => {
@@ -41,10 +46,13 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     });
     app.use('/api/v1/cg', cgBridgeRouter(fixture.db, audit, transport));
     const client = supertest(app);
-    const config = { url: 'https://bridge.example.net', token, allowAir: false, modules: ['urgent', 'bulletins', 'ticker'] };
+    const config = { url: 'https://bridge.example.net/api/integrations/newsroom/v1', token, allowAir: false, modules: ['urgent', 'bulletins', 'ticker'] };
     await client.put(base + '/settings').set('X-Employee', '1').send(config).expect(403);
     const saved = await client.put(base + '/settings').send(config).expect(200);
-    expect(saved.body).toMatchObject({ hasToken: true, allowAir: false });
+    expect(saved.body).toMatchObject({ url: 'https://bridge.example.net', hasToken: true, allowAir: false });
+    const { token: _token, ...keepKey } = config;
+    await client.put(base + '/settings').send({ ...keepKey }).expect(200);
+    await client.put(base + '/settings').send({ ...keepKey, url: 'https://different.example.net/api/integrations/newsroom/v1' }).expect(400);
     expect(JSON.stringify(saved.body)).not.toContain(token);
     await client.post(base + '/urgent/manual').send({ action: 'show', itemId: 'a' }).expect(403);
     expect(transport).not.toHaveBeenCalled();
@@ -102,6 +110,12 @@ it('requires distinct confirmed urgents and allows only a scoped manager to appr
 
     recordCgWork(fixture.db, employee, 'gaza', '/urgent/manual', 'show',
       { itemId: 'manual' }, { sceneConfirmed: true }, new Date('2026-11-30T12:00:00Z'), { ...automatic, mode: 'manual' });
+    recordCgWork(fixture.db, employee, 'gaza', '/urgent/manual', 'show',
+      { itemId: 'same-day-second' }, { sceneConfirmed: true }, new Date('2026-11-30T13:00:00Z'), { ...automatic, urgentThreshold: 1 });
+    expect(fixture.db.listCollection('workLogCompletions')).toHaveLength(1);
+    const reviewNotices = () => fixture.db.listCollection('notifications').map(row => row.d).filter(item =>
+      item.userId === actor.id && item.linkUrl === '/work-log');
+    expect(reviewNotices()).toEqual([expect.objectContaining({ title: 'إنجازك بانتظار اعتماد القسم' })]);
     const app = express();
     app.use((req, _res, next) => {
       req.auth = buildAuthContext(fixture.db, req.get('X-Employee') ? employee : manager, 'cg-review-test');
@@ -110,11 +124,14 @@ it('requires distinct confirmed urgents and allows only a scoped manager to appr
     app.use('/api/v1/cg', cgBridgeRouter(fixture.db, vi.fn()));
     const client = supertest(app);
     const list = await client.get('/api/v1/cg/work-review').expect(200);
-    expect(list.body.rows).toEqual([expect.objectContaining({ date: '2026-11-30', urgentCount: 1 })]);
+    expect(list.body.rows).toEqual([expect.objectContaining({ date: '2026-11-30', urgentCount: 2 })]);
     const approval = '/api/v1/cg/work-review/' + list.body.rows[0].id + '/approve';
     await client.post(approval).set('X-Employee', '1').expect(404);
     await client.post(approval).expect(200);
     await client.post(approval).expect(200);
+    expect(reviewNotices()).toHaveLength(2);
+    expect(reviewNotices()).toEqual(expect.arrayContaining([expect.objectContaining({ title: 'اعتُمد إنجازك' })]));
+    expect(fixture.db.listCollection('workLogCompletions').find(row => row.d.workDate === '2026-11-30')?.d.reviewStatus).toBe('approved');
     expect(fixture.db.listCollection('workLogCompletions').map(row => row.d.workDate).sort()).toEqual(['2026-11-29', '2026-11-30']);
   } finally {
     fixture.close();

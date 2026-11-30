@@ -5,6 +5,7 @@ import { confirmDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
 import { FormPage } from '../components/common/FormPage';
 import { CgSettingsView } from './CgSettingsView';
+import { WorkLogSettings } from '../components/layout/appViews';
 import { SettingsNav, GENERAL_LABEL, GENERAL_INPUT, isSettingsSection, SETTINGS_SECTION_KEY, SETTINGS_SECTION_SCOPE, type SettingsSection } from '../components/settings/SettingsNav';
 export type { SettingsSection } from '../components/settings/SettingsNav';
 import { matchesQuery } from '../shared/search';
@@ -93,6 +94,7 @@ interface SettingsViewProps {
   /** Section to open with (e.g. 'sources' from the wires screen); wins over the remembered one. */
   initialSection?: SettingsSection;
   onSectionChange?: (section: SettingsSection) => void;
+  workLogOnly?: boolean;
   /** Source row to highlight, scroll to and open the feed editor of (with initialSection 'sources'). */
   focusSourceId?: string | null;
 }
@@ -131,15 +133,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenUsers,
   initialSection,
   onSectionChange,
+  workLogOnly = false,
   focusSourceId,
 }) => {
+  const canManageWorkLog = RbacService.canOpenScreen(apiService.getCurrentUser(), 'work-log-settings');
+  const [workLogDirty, setWorkLogDirty] = useState(false);
   const [section, setSection] = useState<SettingsSection>(() => {
+    if (workLogOnly) return 'workLog';
     if (isSettingsSection(initialSection)) return initialSection;
     // Back from a cloud provider's consent page (see StorageSettings).
     if (new URLSearchParams(window.location.search).has('storage')) return 'storage';
     try {
       const saved = localStorage.getItem(SETTINGS_SECTION_KEY);
-      return isSettingsSection(saved) ? saved : 'system';
+      return isSettingsSection(saved) && (saved !== 'workLog' || canManageWorkLog) ? saved : 'system';
     } catch {
       return 'system';
     }
@@ -155,8 +161,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }, [initialSection]);
   const chooseSection = async (next: SettingsSection) => {
-    if (saving || next === section) return;
-    if (dirty && !await confirmDialog({ title: 'تغييرات غير محفوظة', message: 'الانتقال دون حفظ التغييرات؟', confirmLabel: 'تجاهل التغييرات' })) return;
+    if (saving || next === section || workLogOnly || (next === 'workLog' && !canManageWorkLog)) return;
+    if ((dirty || (section === 'workLog' && workLogDirty)) && !await confirmDialog({ title: 'تغييرات غير محفوظة', message: 'الانتقال دون حفظ التغييرات؟', confirmLabel: 'تجاهل التغييرات' })) return;
     if (dirty) resetGeneral();
     setSection(next);
     onSectionChange?.(next);
@@ -588,7 +594,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           الإعدادات
         </h1>
         <p className="text-xs sm:text-sm text-slate-500 mt-1">
-          إعدادات المحطة مشتركة بين الزملاء. تفضيلات الجهاز خاصة بهذا المتصفح.
+          {workLogOnly ? 'إعدادات نماذج العمل للأقسام التي تديرها.' : 'إعدادات المحطة مشتركة بين الزملاء. تفضيلات الجهاز خاصة بهذا المتصفح.'}
         </p>
       </div>
 
@@ -596,6 +602,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <SettingsNav
         section={section}
         onChange={(next) => { setSettingsSearch(''); void chooseSection(next); }}
+        canManageWorkLog={canManageWorkLog}
+        workLogOnly={workLogOnly}
         counts={{ categories: categories.length, sources: sources.length }}
         query={settingsSearch}
         onQuery={setSettingsSearch}
@@ -622,6 +630,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'system' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && (
         <button type="button" className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" onClick={() => void chooseSection('modules')}>إدارة إتاحة الوحدات</button>
       )}
+      {section === 'workLog' && canManageWorkLog && <WorkLogSettings embedded onDirtyChange={setWorkLogDirty} />}
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
       {section === 'system' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-system-title">

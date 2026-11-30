@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { createHash } from 'crypto';
 import type { AuthContext } from './auth';
 import { requireAuth, buildAuthContext } from './auth';
+import { projectDatabaseRoster } from './rosterProjection';
 import { writeNotification } from './notifications';
 import type { NewsroomDatabase } from './db';
 import type { EntityRow } from '../shared/collections';
@@ -23,7 +24,7 @@ export function handoverRosterMembers(db: NewsroomDatabase, handover: HandoverDr
   if (!source && handover.recipientUserId) return [handover.recipientUserId];
   const date = source ? handover.sourceDate : handover.recipientDate;
   const shift = source ? handover.sourceShift : handover.recipientShift;
-  return [...new Set(db.listCollection('roster').map(row => row.d).filter(entry => !entry.deletedAt && entry.departmentId === handover.departmentId && entry.date === date && entry.shift === shift).map(entry => entry.userId as string))];
+  return [...new Set(projectDatabaseRoster(db, date, date).filter(entry => entry.departmentId === handover.departmentId && entry.shift === shift).map(entry => entry.userId))];
 }
 export function handoverVisible(db: NewsroomDatabase, auth: AuthContext, handover: ShiftHandover): boolean {
   if (!auth.can('handover.view')) return false;

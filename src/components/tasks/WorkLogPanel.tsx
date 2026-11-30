@@ -2,6 +2,9 @@ import { Plus } from 'lucide-react';
 import { stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
 import { assignedWorkOnly } from '../../shared/assignedWork';
+import { WorkLogTimeFields } from './WorkLogTimeFields';
+import { WorkLogEntryField, WorkLogFieldDisplay, WorkLogSourcePicker } from './WorkLogFields';
+import { WORK_LOG_SEARCH_LIMIT } from '../../shared/workLogListFilters';
 import { WorkLogEntriesTable } from './WorkLogEntriesTable';
 import { confirmDialog } from '../../services/dialogs';
 import { WorkLogRecipientPicker, type WorkLogRecipient } from './WorkLogRecipientPicker';
@@ -10,46 +13,27 @@ import { apiFetch } from '../../services/http';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
+import { dataStore } from '../../services/dataStore';
 import { CgWorkReview } from './CgWorkReview';
-import { useEffect, useState, type FormEvent } from 'react';
-import type { WorkLogDraftEntry, WorkLogFieldValue, WorkLogSource } from '../../shared/workLogBatch';
-import type { WorkLogField, WorkLogTemplate } from '../../shared/workLogTemplates';
-import type { CompletedWorkLogItem } from '../../shared/workLogCompletedWork';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { workLogEntriesError, type WorkLogDraftEntry } from '../../shared/workLogBatch';
+import type { WorkLogConfig, WorkLogTemplate } from '../../shared/workLogTemplates';
+import type { CompletedWorkLogItem, PendingCgWorkLogItem } from '../../shared/workLogCompletedWork';
 import type { WorkLogReviewStatus, workLogReport } from '../../shared/workLogReport';
 
 const input = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
+const initialReportFilter = { from: '', to: '', departmentId: '', employeeId: '', q: '', timeFrom: '', timeTo: '' };
 const button = 'min-h-10 rounded-lg border border-slate-300 px-3 font-bold disabled:opacity-50';
-export type Config = { departmentId: string; graceDays: number; templates: WorkLogTemplate[] };
-export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; workDate: string; recordedByName?: string; recordedById?: string;
-  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; note?: string; own: boolean; canReview?: boolean };
+export type Config = WorkLogConfig;
+type EditableEntry = WorkLogDraftEntry & { key: number };
+export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
+  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; note?: string; own: boolean; canReview?: boolean };
 export type Data = { canReport: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
   reportEmployees: { employeeId: string; name: string }[];
-  entries: RecordEntry[]; completed: CompletedWorkLogItem[]; report: ReturnType<typeof workLogReport> };
+  entries: RecordEntry[]; completed: CompletedWorkLogItem[]; pendingCg?: PendingCgWorkLogItem[]; report: ReturnType<typeof workLogReport> };
 
 export function request<T>(path = '', body?: unknown, method = 'POST') {
   return apiFetch<T>('/api/v1/work-log' + path, body === undefined ? { cache: 'no-store' } : { method, json: body });
-}
-
-function EntryField({ field, value, onChange }: { field: WorkLogField; value?: WorkLogFieldValue;
-  onChange: (value: WorkLogFieldValue) => void }) {
-  const label = field.label + (field.required ? ' *' : '');
-  if (field.kind === 'multiChoice') {
-    const selected = Array.isArray(value) ? value : [];
-    return <fieldset><legend>{label}</legend>{field.options?.map(option =>
-      <label key={option} className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={selected.includes(option)}
-        onChange={event => onChange(event.target.checked ? [...selected, option] : selected.filter(item => item !== option))} />{option}</label>)}</fieldset>;
-  }
-  return <label className="grid gap-1">{label}
-    {field.kind === 'checkbox' ? <input className="size-5" type="checkbox" checked={value === true}
-      onChange={event => onChange(event.target.checked)} /> : field.kind === 'choice' ?
-      <select className={input} required={field.required} value={String(value ?? '')}
-        onChange={event => onChange(event.target.value)}>
-        <option value="">اختر</option>{field.options?.map(option => <option key={option}>{option}</option>)}
-      </select> :
-      <input className={input} required={field.required} type={field.kind === 'number' ? 'number' : field.kind === 'date' ? 'date' : 'text'}
-        value={String(value ?? '')} onChange={event => onChange(field.kind === 'number' && event.target.value !== ''
-          ? event.target.valueAsNumber : event.target.value)} />}
-  </label>;
 }
 
 export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onClose?: () => void; onOpenLink?: (path: string) => void; reportOnly?: boolean }) {
@@ -68,17 +52,32 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
   const [recipient, setRecipient] = useState<{ employee: WorkLogRecipient; config: Config } | null>(null);
   const [switching, setSwitching] = useState(false);
   const [date, setDate] = useState('');
-  const [entries, setEntries] = useState<WorkLogDraftEntry[]>([]);
+  const [entries, setEntries] = useState<EditableEntry[]>([]);
+  const entryKey = useRef(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [reportFilter, setReportFilter] = useState({ from: '', to: '', departmentId: '', employeeId: '' });
+  const [reportFilter, setReportFilter] = useState(initialReportFilter);
+  const [appliedReport, setAppliedReport] = useState('');
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const refresh = async () => setData(await request<Data>());
-  useEffect(() => { void refresh().catch(err => setError(err.message)); }, []);
+  const refresh = async () => setData(await request<Data>(appliedReport));
+  useEffect(() => {
+    let active = true;
+    let timer = 0;
+    const update = () => void request<Data>(appliedReport)
+      .then(value => { if (active) setData(value); })
+      .catch(err => { if (active) setError(err.message); });
+    update();
+    const unsubscribe = dataStore.subscribe(event => {
+      if (event.type !== 'data-changed' || !event.collections.includes('notifications')) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(update, 250);
+    });
+    return () => { active = false; unsubscribe(); window.clearTimeout(timer); };
+  }, [appliedReport]);
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true); setMessage(''); setError('');
-    try { await action(); setMessage(success); await refresh(); }
+    try { const result = await action(); setMessage(typeof result === 'string' ? result : success); await refresh(); }
     catch (err) { setError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.'); }
     finally { setBusy(false); }
   };
@@ -109,20 +108,32 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       setSwitching(false);
     }
   }
-  const patchEntry = (index: number, entry: WorkLogDraftEntry) =>
+  const patchEntry = (index: number, entry: EditableEntry) =>
     setEntries(items => items.map((item, i) => i === index ? entry : item));
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (busy || switching || (delegated && !recipient)) return;
-    void run(async () => { await request('/entries', { workDate: date,
-      ...(delegated && recipient && { employeeId: recipient.employee.id }),
-      entries: entries.map(entry => ({
-      ...entry, values: {
-        ...Object.fromEntries((templates.find(template => template.id === entry.templateId)?.fields ?? [])
+    const draft = entries.map(({ templateId, source, values }) => ({
+      templateId, source, values: {
+        ...Object.fromEntries((templates.find(template => template.id === templateId)?.fields ?? [])
           .filter(field => field.kind === 'checkbox').map(field => [field.id, false])),
-        ...entry.values,
+        ...values,
       },
-    })) }); setEntries([]); setListingDate(date); }, delegated && recipient ? 'حُفظت دفعة الإنجازات للموظف ' + recipient.employee.name + '.' : 'حُفظت دفعة الإنجازات.');
+    }));
+    const validationError = workLogEntriesError(draft, templates);
+    if (validationError) {
+      setMessage('');
+      setError(validationError);
+      return;
+    }
+    void run(async () => { const result = await request<{ pendingCount?: number }>('/entries', { workDate: date,
+      ...(delegated && recipient && { employeeId: recipient.employee.id }),
+      entries: draft,
+    });
+      setEntries([]);
+      setListingDate(date);
+      return result.pendingCount ? 'حُفظت الدفعة. بانتظار اعتماد مدير القسم: ' + result.pendingCount + '.' : undefined;
+    }, delegated && recipient ? 'حُفظت دفعة الإنجازات للموظف ' + recipient.employee.name + '.' : 'حُفظت دفعة الإنجازات.');
   };
   const employees = new Map(apiService.getUsers().map(user => [user.id, user.fullName]));
   const cardScreen = RbacService.canOpenScreen(account, 'cards');
@@ -143,10 +154,9 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {entry.templateSnapshot.fields.map(field => {
         const value = entry.values[field.id];
-        return <div key={field.id} className="min-w-0">
+        return <div key={field.id} className={'min-w-0' + (field.kind === 'longText' ? ' col-span-full' : '')}>
           <dt className="text-xs font-semibold text-slate-600">{field.label}</dt>
-          <dd dir="auto" className="mt-1 whitespace-pre-wrap break-words">{typeof value === 'boolean'
-            ? value ? 'نعم' : 'لا' : Array.isArray(value) ? value.join('، ') : String(value ?? '—')}</dd>
+          <dd className="mt-1"><WorkLogFieldDisplay field={field} value={value} referenceLabel={entry.referenceLabels?.[field.id]} /></dd>
         </div>;
       })}
     </dl>
@@ -155,7 +165,7 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     {entry.note && <p className="whitespace-pre-wrap break-words text-slate-800">{entry.note}</p>}
     {entry.status === 'pending' && entry.canReview && <div className="grid gap-2 border-t border-slate-200 pt-3">
       <label className="grid min-w-0 gap-1 text-sm font-semibold">سبب الإرجاع
-        <input className={input} value={notes[entry.id] || ''} onChange={event => setNotes({ ...notes, [entry.id]: event.target.value })} />
+        <input className={input} value={notes[entry.id] || ''} maxLength={2000} onChange={event => setNotes({ ...notes, [entry.id]: event.target.value })} />
       </label>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
@@ -178,7 +188,8 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     {message && <p role="status">{message}</p>}
     {!data && !error && <p role="status">جارٍ تحميل سجل العمل…</p>}
     {data && (!reportOnly || data.canReport) && <WorkLogEntriesTable entries={visibleEntries} completed={visibleCompletions}
-      date={listingDate} onDateChange={setListingDate} zone={zone} originalPath={originalPath} onOpenLink={open}
+      pendingCg={(data.pendingCg ?? []).filter(item => reportOnly || item.employeeId === (delegated ? recipient?.employee.id : account?.id))}
+      showReviewFilter={reportOnly} date={listingDate} onDateChange={setListingDate} zone={zone} originalPath={originalPath} onOpenLink={open}
       renderDetails={renderDetails} describeEmployee={id => employees.get(id)}
       actions={!reportOnly && (canAddTask || canDelegate || configuration) ? <div className="flex flex-wrap gap-2">
         {(canDelegate || configuration) && <a href="#work-log-record-form" className={button + ' inline-flex min-h-11 items-center'}>
@@ -212,40 +223,48 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       </div>
       <label className="grid max-w-xs gap-1">تاريخ العمل<input type="date" className={input} required value={date} onChange={event => setDate(event.target.value)} /></label>
       <p className="text-slate-600">فترة السماح: {configuration.graceDays} يوم</p>
-      {entries.map((entry, index) => <fieldset key={index} className="grid gap-3 rounded-lg border p-3">
+      {entries.map((entry, index) => <fieldset key={entry.key} className="grid min-w-0 gap-3 rounded-lg border p-3">
         <legend>إنجاز {index + 1}</legend>
         <label>نوع الإنجاز<select className={input} value={entry.templateId}
           onChange={event => patchEntry(index, { ...entry, templateId: event.target.value, values: {} })}>
-          {templates.map(template => <option key={template.id} value={template.id}>{template.title}</option>)}
+          {templates.map(template => <option key={template.id} value={template.id}>{template.title}{(configuration.requireApproval || template.reviewRequired) && ' · يتطلب اعتمادًا'}</option>)}
         </select></label>
         {templates.find(template => template.id === entry.templateId)?.fields.map(field =>
-          <EntryField key={field.id} field={field} value={entry.values[field.id] ?? (field.kind === 'checkbox' ? false : undefined)}
+          <WorkLogEntryField key={entry.templateId + '/' + field.id} field={field} employeeId={recipient?.employee.id}
+            value={entry.values[field.id] ?? (field.kind === 'checkbox' ? false : undefined)}
             onChange={value => patchEntry(index, { ...entry, values: { ...entry.values, [field.id]: value } })} />)}
-        <SourcePicker value={entry.source} onChange={source => patchEntry(index, { ...entry, source })} />
+        <WorkLogSourcePicker value={entry.source} employeeId={recipient?.employee.id} onChange={source => patchEntry(index, { ...entry, source })} />
         <button type="button" className={button} onClick={() => setEntries(items => items.filter((_, i) => i !== index))}>إزالة البند</button>
       </fieldset>)}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy || switching || entries.length >= 50 || !templates.length}
-          onClick={() => setEntries(items => [...items, { templateId: templates[0].id, values: {} }])}>إضافة إنجاز</button>
+          onClick={() => {
+            const key = ++entryKey.current;
+            setEntries(items => [...items, { key, templateId: templates[0].id, values: {} }]);
+          }}>إضافة إنجاز</button>
         <button className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={busy || switching || !entries.length}>حفظ الدفعة</button>
       </div>
     </form>}
     {reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && <div className="flex flex-wrap gap-2">
       <button type="button" className={button} onClick={() => navigateTo.emit('/workload')}>متابعة المهام والتكليفات</button>
     </div>}
-    {reportOnly && data?.canReport && <CgWorkReview onApproved={refresh} />}
+    {reportOnly && data?.canReport && <CgWorkReview key={(data.pendingCg ?? []).map(item => item.id).sort().join('/')} onApproved={refresh} />}
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
     {reportOnly && data?.canReport ? <section className="grid gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="font-bold">تحليل سجل العمل</h2>
-      <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => {
+      <form aria-label="تصفية تحليل سجل العمل" className="grid min-w-0 gap-3 sm:grid-cols-2" onSubmit={event => {
         event.preventDefault();
         const params = new URLSearchParams(Object.entries(reportFilter).filter(([, value]) => !!value));
         setError('');
-        void request<Data>('?' + params).then(setData).catch(err => setError(err.message));
+        setAppliedReport('?' + params);
       }}>
-        <label>من تاريخ<input className={input} type="date" value={reportFilter.from}
+        <label className="grid min-w-0 gap-1 sm:col-span-2">بحث تحليل السجل
+          <input type="search" className={input} value={reportFilter.q} maxLength={WORK_LOG_SEARCH_LIMIT}
+            placeholder="عنوان أو موظف أو محتوى" onChange={event => setReportFilter({ ...reportFilter, q: event.target.value })} />
+        </label>
+        <label className="min-w-0">من تاريخ<input className={input} type="date" max={reportFilter.to || undefined} value={reportFilter.from}
           onChange={event => setReportFilter({ ...reportFilter, from: event.target.value })} /></label>
-        <label>إلى تاريخ<input className={input} type="date" value={reportFilter.to}
+        <label className="min-w-0">إلى تاريخ<input className={input} type="date" min={reportFilter.from || undefined} value={reportFilter.to}
           onChange={event => setReportFilter({ ...reportFilter, to: event.target.value })} /></label>
         <label>القسم<select className={input} value={reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, departmentId: event.target.value })}>
@@ -257,7 +276,14 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
           <option value="">كل الموظفين المتاحين</option>
           {data.reportEmployees.map(employee => <option key={employee.employeeId} value={employee.employeeId}>{employee.name}</option>)}
         </select></label>
-        <button className={button}>تطبيق التصفية</button>
+        <WorkLogTimeFields className="sm:col-span-2" control={input}
+          values={{ timeFrom: reportFilter.timeFrom, timeTo: reportFilter.timeTo }}
+          onChange={time => setReportFilter(current => ({ ...current, ...time }))} />
+        <div className="flex flex-wrap gap-2 sm:col-span-2">
+          <button className={button}>تطبيق التصفية</button>
+          {Object.values(reportFilter).some(Boolean) && <button type="button" className={button}
+            onClick={() => { setReportFilter(initialReportFilter); setAppliedReport(''); setError(''); }}>مسح تصفية التحليل</button>}
+        </div>
       </form>
       <dl className="grid grid-cols-2 gap-3 border-y border-slate-200 py-3 sm:grid-cols-3">
         <div><dt>الإنجازات المحتسبة</dt><dd className="text-xl font-bold tabular-nums">{data.report.totals.counted}</dd></div>
@@ -272,42 +298,4 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     </section> : null}
     </>}
   </section>;
-}
-
-
-const sourceTitles = {
-  task: 'مهمة', news: 'خبر', episode: 'حلقة', bulletin: 'نشرة', media: 'مادة وسائط',
-  productionCard: 'بطاقة إنتاج', departmentRequest: 'طلب قسم',
-};
-
-function SourcePicker({ value, onChange }: { value?: WorkLogSource; onChange: (source?: WorkLogSource) => void }) {
-  const [kind, setKind] = useState<WorkLogSource['kind'] | ''>(value?.kind ?? '');
-  const [term, setTerm] = useState('');
-  const [results, setResults] = useState<{ id: string; title: string }[]>([]);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    if (!kind) return;
-    let current = true;
-    const timer = window.setTimeout(() => {
-      setError(false);
-      void request<{ rows: { id: string; title: string }[] }>('/sources?' + new URLSearchParams({ kind, q: term }))
-        .then(result => { if (current) setResults(result.rows); })
-        .catch(() => { if (current) setError(true); });
-    }, 250);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [kind, term]);
-  return <div className="grid gap-2">
-    <label>ربط بسجل في مدار<select className={input} value={kind}
-      onChange={event => { setKind(event.target.value as typeof kind); setResults([]); setTerm(''); onChange(); }}>
-      <option value="">بدون مرجع</option>{Object.entries(sourceTitles).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-    </select></label>
-    {kind && <>
-      <label>البحث عن السجل<input className={input} value={term} onChange={event => setTerm(event.target.value)} /></label>
-      <label>السجل<select className={input} value={value?.id ?? ''} onChange={event => onChange(event.target.value ? { kind, id: event.target.value } : undefined)}>
-        <option value="">اختر سجلاً</option>{results.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}
-        {value && !results.some(row => row.id === value.id) && <option value={value.id}>السجل المحدد</option>}
-      </select></label>
-      {error && <p role="alert">تعذّر تحميل السجلات.</p>}
-    </>}
-  </div>;
 }

@@ -39,8 +39,10 @@ import { dataStore } from './dataStore';
 import { authClient } from './authClient';
 import { apiFetch } from './http';
 import { newId } from '../shared/ids';
-import { addDaysIso } from '../shared/dates';
+import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { RosterEntry, rosterEntryError, rosterEntryId } from '../shared/roster';
+import { projectRoster, rosterPlanRecordError, scheduledPlanUserIds, type RosterPlanRecord } from '../shared/rosterPlans';
+import { stationWall } from '../shared/stationTime';
 import { rosterScope } from '../shared/rosterScope';
 import type { DeptRequest } from '../shared/production';
 import { type ChatAttachment, type ChatReads, type ChatRef, type Conversation } from '../shared/chat';
@@ -338,8 +340,57 @@ export class ApiService {
   static deleteGuest(id: string, user?: User): void { return productionApi.deleteGuest(id, user); }
 
   // --- DUTY ROSTER ---
-  static getRoster(): RosterEntry[] {
-    return getStored<RosterEntry[]>(COLLECTIONS.roster.storageKey, []).filter((e: any) => !e.deletedAt);
+  static getManualRoster(): RosterEntry[] {
+    return getStored<RosterEntry[]>(COLLECTIONS.roster.storageKey, []).filter(entry => !entry.deletedAt);
+  }
+
+  static getRosterPlans(): RosterPlanRecord[] {
+    return getStored<(RosterPlanRecord & { deletedAt?: string })[]>(COLLECTIONS.rosterPlans.storageKey, [])
+      .filter(record => !record.deletedAt);
+  }
+
+  static getRoster(from?: string, to?: string): RosterEntry[] {
+    const settings = this.getSettings();
+    const today = stationWall(Date.now(), stationTimeZone(settings.defaultTimezone) ?? 'UTC').date;
+    return projectRoster(this.getManualRoster(), this.getRosterPlans(), this.getUsers(),
+      from ?? to ?? addDaysIso(today, -31), to ?? from ?? addDaysIso(today, 30), departmentsOf(settings));
+  }
+
+  static getDutyRoster(now = Date.now()): RosterEntry[] {
+    const today = stationWall(now, stationTimeZone(this.getSettings().defaultTimezone) ?? 'UTC').date;
+    return this.getRoster(addDaysIso(today, -1), today);
+  }
+
+  static getRosterScheduledUserIds(date?: string): Set<string> {
+    const settings = this.getSettings();
+    const today = date ?? stationWall(Date.now(), stationTimeZone(settings.defaultTimezone) ?? 'UTC').date;
+    const ids = scheduledPlanUserIds(this.getRosterPlans(), this.getUsers(), today, departmentsOf(settings));
+    for (const entry of this.getManualRoster()) ids.add(entry.userId);
+    return ids;
+  }
+
+  static saveRosterPlan(record: RosterPlanRecord): RosterPlanRecord {
+    const error = rosterPlanRecordError(record);
+    if (error) throw new Error(error);
+    const all = this.getRosterPlans();
+    const settings = this.getSettings();
+    const actor = this.getCurrentUser();
+    const scope = actor && rosterScope(actor, permission => RbacService.hasPermission(actor, permission), settings);
+    if (!scope?.canManageDepartment(record.departmentId)) throw new Error('خطة الدوام خارج نطاق إدارتك');
+    const existing = all.find(item => item.id === record.id);
+    if (existing && !scope.canManageDepartment(existing.departmentId)) throw new Error('خطة الدوام خارج نطاق إدارتك');
+    const next = existing ? all.map(item => item.id === record.id ? record : item) : [...all, record];
+    setStored(COLLECTIONS.rosterPlans.storageKey, next);
+    return record;
+  }
+
+  static removeRosterPlan(id: string): void {
+    const all = this.getRosterPlans();
+    const existing = all.find(item => item.id === id);
+    const actor = this.getCurrentUser();
+    const scope = actor && rosterScope(actor, permission => RbacService.hasPermission(actor, permission), this.getSettings());
+    if (!existing || !scope?.canManageDepartment(existing.departmentId)) throw new Error('خطة الدوام خارج نطاق إدارتك');
+    setStored(COLLECTIONS.rosterPlans.storageKey, all.filter(item => item.id !== id));
   }
 
   private static rosterWriteAllowed(entry: Pick<RosterEntry, 'departmentId' | 'userId'>, adding = true): boolean {

@@ -13,9 +13,9 @@ it('saves a department batch, protects its records, and reports reviewed custom 
     const manager = await loginAgent(server.app, admin.d.email);
     const headers = { 'X-NRCS-Client': 'web' };
     const api = '/api/v1/work-log';
-    const form = { id: 'edit', title: 'مونتاج', reviewRequired: true,
+    const form = { id: 'edit', title: 'مونتاج', reviewRequired: false,
       fields: [{ id: 'minutes', label: 'الدقائق', kind: 'number', required: true }] };
-    const setup = { departmentId: 'montage', graceDays: 2, templates: [form] };
+    const setup = { departmentId: 'montage', graceDays: 2, requireApproval: true, templates: [form] };
     await staff.put(api + '/configuration').set(headers).send(setup).expect(403);
     await manager.put(api + '/configuration').set(headers).send(setup).expect(200);
     const date = stationWall(Date.now(), stationTimeZone(server.db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC').date;
@@ -23,9 +23,12 @@ it('saves a department batch, protects its records, and reports reviewed custom 
       workDate: date, entries: [{ templateId: 'edit', values: { minutes: 3 } }, { templateId: 'edit', values: {} }],
     }).expect(400);
     expect(server.db.listCollection('workLogEntries')).toHaveLength(0);
-    await staff.post(api + '/entries').set(headers).send({
+    const submitted = await staff.post(api + '/entries').set(headers).send({
       workDate: date, entries: [{ templateId: 'edit', values: { minutes: 3 } }, { templateId: 'edit', values: { minutes: 5 } }],
     }).expect(201);
+    expect(submitted.body.pendingCount).toBe(2);
+    expect(server.db.listCollection('notifications').map(row => row.d).filter(item => item.userId === admin.id &&
+      item.title === 'إنجازات بانتظار اعتماد القسم')).toHaveLength(1);
     const own = (await staff.get(api).expect(200)).body;
     expect(own.entries).toHaveLength(2);
     expect(own.reportEmployees).toEqual([]);
@@ -38,8 +41,24 @@ it('saves a department batch, protects its records, and reports reviewed custom 
     expect(managerData.reportDepartments).toEqual(expect.arrayContaining([expect.objectContaining({ departmentId: 'montage' })]));
     expect(managerData.reportEmployees).toEqual(expect.arrayContaining([expect.objectContaining({ employeeId: employee.id })]));
     const { report } = managerData;
-    expect(report.totals).toMatchObject({ approved: 1, pending: 1 });
+    expect(report.totals).toMatchObject({ approved: 1, pending: 1, counted: 1 });
     expect(report.customFields[0].numeric.sum).toBe(own.entries[0].values.minutes);
+    const noMatches = (await manager.get(api).query({ departmentId: 'montage', q: 'بلا نتيجة' }).expect(200)).body;
+    expect(noMatches.report.totals.total).toBe(0);
+    const reportClock = stationWall(Date.parse(own.entries[0].createdAt), stationTimeZone(server.db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC').clock.slice(0, 5);
+    const filtered = (await manager.get(api).query({ q: 'مونتاج', timeFrom: reportClock, timeTo: reportClock }).expect(200)).body;
+    expect(filtered.report.totals.approved).toBe(1);
+    const returnPath = api + '/entries/' + own.entries[1].id + '/review';
+    await manager.post(returnPath).set(headers).send({ status: 'returned' }).expect(400);
+    await manager.post(returnPath).set(headers).send({ status: 'returned', note: 'يرجى إرفاق المصدر' }).expect(200);
+    await manager.post(returnPath).set(headers).send({ status: 'returned', note: 'تكرار' }).expect(409);
+    const employeeAlerts = server.db.listCollection('notifications').map(row => row.d).filter(item =>
+      item.userId === employee.id && item.linkUrl === '/work-log');
+    expect(employeeAlerts).toHaveLength(2);
+    expect(employeeAlerts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: 'اعتُمد إنجازك', senderId: admin.id }),
+      expect.objectContaining({ title: 'أُعيد إنجازك للتعديل', message: expect.stringContaining('يرجى إرفاق المصدر') }),
+    ]));
     const bootstrap = (await staff.get('/api/v1/data').expect(200)).body;
     expect(bootstrap.collections.workLogEntries ?? []).toEqual([]);
   } finally {
@@ -78,6 +97,18 @@ it('reports only the signed-in employee and filters by date and completion sourc
     const managementRoleReport = (await manager.get(api + '?employeeId=' + employee.id).expect(200)).body;
     expect(managementRoleReport.items.map((item: { id: string }) => item.id)).toEqual(['other-cg']);
     await staff.get(api + '?from=2026-12-01&to=2026-11-30').expect(400);
+    const searched = (await staff.get(api).query({ q: 'اعداد الموجز' }).expect(200)).body;
+    expect(searched.items.map((item: { id: string }) => item.id)).toEqual(['own-cg']);
+    const timeZone = stationTimeZone(server.db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC';
+    const cgClock = stationWall(Date.parse('2026-11-30T12:00:00Z'), timeZone).clock.slice(0, 5);
+    const filteredTime = (await staff.get(api).query({ timeFrom: cgClock, timeTo: cgClock }).expect(200)).body;
+    expect(filteredTime.items.map((item: { id: string }) => item.id)).toEqual(['own-cg']);
+    await staff.get(api).query({ timeFrom: '26:90' }).expect(400);
+    await staff.get(api).query({ timeFrom: '18:00', timeTo: '08:00' }).expect(400);
+    const oldest = server.db.getRow('workLogEntries', 'own-form')!;
+    server.db.writeRow('workLogEntries', oldest.id, { ...oldest.d, workDate: '2026-11-29' }, oldest.p, employee.id);
+    const sorted = (await staff.get(api).query({ sort: 'oldest' }).expect(200)).body;
+    expect(sorted.items.map((item: { id: string }) => item.id)).toEqual(['own-form', 'own-cg']);
   } finally {
     server.close();
   }
@@ -112,7 +143,8 @@ it('records for a scoped recipient using their template and preserves recorder i
     const headers = { 'X-NRCS-Client': 'web' };
     const form = { id: 'montage-form', title: 'مونتاج', reviewRequired: true,
       fields: [{ id: 'minutes', label: 'الدقائق', kind: 'number', required: true },
-        { id: 'evidence', label: 'المرفق', kind: 'attachment' }] };
+        { id: 'evidence', label: 'المرفق', kind: 'attachment' },
+        { id: 'linkedNews', label: 'خبر الإنجاز', kind: 'reference', referenceKind: 'news' }] };
     const configuration = { departmentId: 'montage-gaza', graceDays: 0, templates: [form] };
     await administrator.put(api + '/configuration').set(headers).send(configuration).expect(200);
     const lookup = (agent: typeof manager, recipient: string) => agent.get(api + '/recipients/' + recipient);
@@ -138,6 +170,11 @@ it('records for a scoped recipient using their template and preserves recorder i
       expect.arrayContaining([expect.objectContaining({ id: 'head-news' })]));
     expect((await manager.get(api + '/sources?kind=media').expect(200)).body.rows).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: 'head-media' })]));
+    expect((await manager.get(api + '/sources').query({ kind: 'news', employeeId: employee.id }).expect(200)).body.rows).toEqual([]);
+    await manager.get(api + '/sources').query({ kind: 'news', employeeId: 'foreign-recipient' }).expect(404);
+    await manager.post(api + '/entries').set(headers).send({ ...payload, entries: [
+      { templateId: form.id, values: { minutes: 12, linkedNews: 'head-news' } },
+    ] }).expect(403);
     await manager.post(api + '/entries').set(headers).send({ ...payload, entries: [
       { ...payload.entries[0], source: { kind: 'news', id: 'head-news' } },
     ] }).expect(403);
@@ -153,6 +190,9 @@ it('records for a scoped recipient using their template and preserves recorder i
     await staff.post(api + '/entries/' + entries[0].id + '/review').set(headers).send({ status: 'approved' }).expect(404);
     await manager.post(api + '/entries/' + entries[0].id + '/review').set(headers).send({ status: 'approved' }).expect(200);
     expect(server.db.getRow('workLogEntries', entries[0].id)?.d.reviewedBy).toBe(head.id);
+    const notices = server.db.listCollection('notifications').map(row => row.d);
+    expect(notices.filter(item => item.linkUrl === '/work-log-reports').map(item => item.userId)).toEqual([head.id]);
+    expect(notices.filter(item => item.linkUrl === '/work-log' && item.userId === employee.id)).toHaveLength(2);
 
     const stored = server.db.getRow('settings', 'singleton')!;
     server.db.writeRow('settings', 'singleton', { ...stored.d, moduleAccess: { tasks: {
@@ -161,6 +201,87 @@ it('records for a scoped recipient using their template and preserves recorder i
     await lookup(manager, employee.id).expect(403);
     await lookup(administrator, employee.id).expect(404);
     await administrator.post(api + '/entries').set(headers).send(payload).expect(404);
+  } finally {
+    server.close();
+  }
+});
+
+it('validates reusable fields and stores only authorized reference snapshots with normalized tags', async () => {
+  const server = await createTestServer();
+  const { db, app } = server;
+  try {
+    const employee = db.getRow('users', 'usr-3')!;
+    const originalPermissions = employee.d.customPermissions ?? [];
+    db.writeRow('users', employee.id, {
+      ...employee.d, departmentId: 'montage',
+      customPermissions: [...originalPermissions, 'guests.view', 'programs.view'],
+    }, employee.p, null);
+    const staff = await loginAgent(app, employee.d.email);
+    const manager = await loginAgent(app, 'admin@akhbar.tv');
+    const api = '/api/v1/work-log';
+    const headers = { 'X-NRCS-Client': 'web' };
+    const guests = { id: 'guest', label: 'الضيف', kind: 'reference', referenceKind: 'guest', required: true };
+    const programs = { id: 'program', label: 'البرنامج', kind: 'reference', referenceKind: 'program', required: true };
+    const tags = { id: 'tags', label: 'الوسوم', kind: 'tags', required: true };
+    const notes = { id: 'notes', label: 'ملاحظات مفصلة', kind: 'longText' };
+    const form = { id: 'new-kind-form', title: 'تقرير المونتاج', reviewRequired: false,
+      fields: [guests, programs, tags, notes, { id: 'short', label: 'تعليق مختصر', kind: 'text' }] };
+    const config = { departmentId: 'montage', graceDays: 2, templates: [form], fieldPresets: [guests, tags] };
+    const configure = (data: object) => manager.put(api + '/configuration').set(headers).send(data);
+    await configure({ ...config, fieldPresets: [guests, guests] }).expect(400);
+    await configure({ ...config, fieldPresets: [{ ...guests, referenceKind: undefined }] }).expect(400);
+    await configure(config).expect(200);
+    expect((await staff.get(api).expect(200)).body.configuration).toMatchObject(config);
+    const guest = { id: 'guest-snapshot', fullName: 'أحمد الاختبار', email: 'hidden@example.com', phone: '1234', notes: 'سر خاص' };
+    const program = { id: 'program-snapshot', title: 'برنامج الاختبار', synopsis: 'ملخص خاص' };
+    db.writeRow('guests', guest.id, guest, 0, null);
+    db.writeRow('programs', program.id, program, 0, null);
+    db.writeRow('guests', 'guest-deleted', { ...guest, id: 'guest-deleted', deletedAt: new Date().toISOString() }, 0, null);
+    expect((await staff.get(api + '/sources').query({ kind: 'guest', q: 'احمد الاختبار' }).expect(200)).body.rows).toEqual([
+      { id: guest.id, title: guest.fullName },
+    ]);
+    expect((await staff.get(api + '/sources').query({ kind: 'program', q: 'برنامج الاختبار' }).expect(200)).body.rows).toEqual([
+      { id: program.id, title: program.title },
+    ]);
+    const workDate = stationWall(Date.now(), stationTimeZone(db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC').date;
+    const longText = 'تفاصيلٌ موثقة. '.repeat(380);
+    const values = { guest: guest.id, program: program.id, tags: [' تحرير ', 'تحرير', ' إخراج ', ' '], notes: longText };
+    const save = (patch: Record<string, unknown>) => staff.post(api + '/entries').set(headers).send({
+      workDate, entries: [{ templateId: form.id, values: { ...values, ...patch }, referenceLabels: { guest: 'اسم مزور' } }],
+    });
+    await save({ guest: 'guest-deleted' }).expect(403);
+    await save({ guest: 'invalid id' }).expect(400);
+    await save({ notes: 'س'.repeat(16_001) }).expect(400);
+    await save({ short: 'س'.repeat(4_001) }).expect(400);
+    await save({ short: ' '.repeat(4_001) }).expect(400);
+    await save({ tags: Array.from({ length: 21 }, (_, index) => 'وسم ' + index) }).expect(400);
+    await save({ tags: [' '] }).expect(400);
+    await save({ tags: ['س'.repeat(81)] }).expect(400);
+    expect(db.listCollection('workLogEntries')).toHaveLength(0);
+    await save({}).expect(201);
+    const recorded = db.listCollection('workLogEntries')[0].d;
+    expect(recorded.values).toEqual({ ...values, tags: ['تحرير', 'إخراج'] });
+    expect(recorded.referenceLabels).toEqual({ guest: guest.fullName, program: program.title });
+    const initial = (await manager.get(api).expect(200)).body;
+    expect(initial.report.customFields.find((field: { fieldId: string }) => field.fieldId === 'tags').breakdown).toEqual([
+      { value: 'تحرير', count: 1 }, { value: 'إخراج', count: 1 },
+    ]);
+    expect(initial.report.customFields.find((field: { fieldId: string }) => field.fieldId === 'guest').breakdown).toEqual([
+      { value: guest.fullName, count: 1 },
+    ]);
+
+    const now = db.getRow('users', employee.id)!;
+    db.writeRow('users', employee.id, { ...now.d, customPermissions: ['!guests.view', '!guests.manage', 'programs.view'] }, now.p, null);
+    const restricted = (await staff.get(api).expect(200)).body.entries[0];
+    expect(restricted.values.guest).toBeUndefined();
+    expect(restricted.referenceLabels).toEqual({ program: program.title });
+    const hiddenSearch = (await staff.get(api + '/mine').query({ q: guest.fullName }).expect(200)).body;
+    expect(hiddenSearch.items).toEqual([]);
+    db.deleteRow('guests', guest.id, null);
+    expect((await staff.get(api).expect(200)).body.entries[0].referenceLabels.guest).toBe(guest.fullName);
+    const historical = (await manager.get(api).query({ q: guest.fullName }).expect(200)).body;
+    expect(historical.entries[0].values.guest).toBeUndefined();
+    expect(historical.report.totals.total).toBe(0);
   } finally {
     server.close();
   }

@@ -1,4 +1,4 @@
-import { stationTimeZone } from '../shared/dates';
+import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { CollectionName, SINGLETON_ID } from '../shared/collections';
 import { buildAuthContext, type AuthContext } from './auth';
 import { canRead } from './policy';
@@ -6,7 +6,9 @@ import type { NewsroomDatabase } from './db';
 import { DeptRequest, requestStatusName, requestTypeOf } from '../shared/production';
 import { supportTrack } from '../shared/trackSupport';
 import { departmentHead, departmentIdOf, departmentsOf, findDepartmentId } from '../shared/departments';
-import { onDutyAt, RosterEntry } from '../shared/roster';
+import { onDutyAt } from '../shared/roster';
+import { stationWall } from '../shared/stationTime';
+import { projectDatabaseRoster } from './rosterProjection';
 import { commentLink, TeamComment } from '../shared/comments';
 import { approvalStepName, nextApprovalStep, type ApprovalStep } from '../shared/bulletins';
 import { evaluatePermission, type RoleDefinition } from '../shared/rbac';
@@ -193,9 +195,13 @@ export function notifyRequest(db: NewsroomDatabase, before: any, after: DeptRequ
     title = `أُعيد توجيه الطلب إلى ${after.addressedToName}`;
   } else if (!before) {
     const atDestination = (id: string) => { const member = db.getRow('users', id)?.d; return !after.stationId || !member?.stationId || member.stationId === after.stationId; };
-    const onDuty = onDutyAt(listData(db, 'roster') as RosterEntry[], Date.now(), after.departmentId, stationTimeZone(settings?.defaultTimezone)).map((e) => e.userId).filter(atDestination);
-    const members = listData(db, 'users')
-      .filter((u: any) => u.isActive !== false && departmentIdOf(u, departments) === after.departmentId && atDestination(u.id))
+    const now = Date.now();
+    const zone = stationTimeZone(settings?.defaultTimezone) || 'UTC';
+    const today = stationWall(now, zone).date;
+    const users = listData(db, 'users');
+    const roster = projectDatabaseRoster(db, addDaysIso(today, -1), today, users);
+    const onDuty = onDutyAt(roster, now, after.departmentId, zone).map(entry => entry.userId).filter(atDestination);
+    const members = users.filter((u: any) => u.isActive !== false && departmentIdOf(u, departments) === after.departmentId && atDestination(u.id))
       .map((u: any) => u.id);
     (onDuty.length ? onDuty : members).forEach((id) => recipients.add(id));
     // The head of the department (or of the department above it) always hears about new requests.
