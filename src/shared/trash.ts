@@ -85,6 +85,8 @@ export interface TrashItem {
   retentionDays: number;
 }
 
+export type TrashFilters = { q?: string; from?: string; to?: string; order?: 'newest' | 'oldest'; limit?: 25 | 50 };
+
 export interface TrashPage {
   items: TrashItem[];
   nextCursor: string | null;

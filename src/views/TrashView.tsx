@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArchiveRestore, RefreshCw, Trash2 } from 'lucide-react';
+import { ArchiveRestore, ChevronLeft, ChevronRight, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { QueueDateRange } from '../components/common/QueueDateRange';
 import { TrashLink } from '../components/layout/SectionTrashLink';
 import { formatDay } from '../shared/dateFormat';
-import { isTrashCollection, isTrashScreen, TRASH_SCREEN_LABELS, TRASH_SECTIONS, type TrashItem, type TrashPage, type TrashScreen } from '../shared/trash';
+import { isTrashCollection, isTrashScreen, TRASH_SCREEN_LABELS, TRASH_SECTIONS, type TrashFilters, type TrashItem, type TrashPage, type TrashScreen } from '../shared/trash';
 import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
 import { listTrash, restoreTrashItem } from '../services/trashClient';
@@ -31,8 +32,17 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
   );
 }
 
+const initialFilters = { q: '', from: '', to: '', order: 'newest', limit: 25 } satisfies TrashFilters;
+const filterInput = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-sm focus-visible:ring-2 focus-visible:ring-blue-600';
+const filterButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 disabled:opacity-50';
+
 function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (path: string) => void }) {
-  const [cursor, setCursor] = useState<string | null>(null);
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const cursor = cursors[cursors.length - 1];
+  const [draft, setDraft] = useState<TrashFilters>(initialFilters);
+  const [filters, setFilters] = useState<TrashFilters>(initialFilters);
+  const rangeInvalid = !!draft.from && !!draft.to && draft.from > draft.to;
+  const filtered = !!(filters.q || filters.from || filters.to);
   const [request, setRequest] = useState(0);
   const [page, setPage] = useState<TrashPage | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,21 +54,20 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
     const controller = new AbortController();
     setLoading(true);
     setListError('');
-    void listTrash(section, cursor, controller.signal).then(result => {
-      if (!controller.signal.aborted) setPage(previous => ({
-        ...result,
-        items: cursor ? [...(previous?.items ?? []), ...result.items] : result.items,
-      }));
+    void listTrash(section, cursor, controller.signal, filters).then(result => {
+      if (controller.signal.aborted) return;
+      if (cursor && result.items.length === 0) setCursors(previous => previous.slice(0, -1));
+      else setPage(result);
     }).catch(error => {
       if (!controller.signal.aborted) setListError(messageOf(error, 'تعذّر تحميل السلة. تحقق من الاتصال ثم أعد المحاولة.'));
     }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [section, cursor, request]);
+  }, [section, cursor, request, filters]);
 
   const refresh = () => {
-    setCursor(null);
+    setCursors([null]);
     setPage(previous => previous && { ...previous, items: [], nextCursor: null });
     setFeedback(null);
     setRequest(previous => previous + 1);
@@ -71,10 +80,8 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
     try {
       await restoreTrashItem(item);
       void dataStore.pull();
-      setPage(previous => previous && {
-        ...previous,
-        items: previous.items.filter(row => row.collection !== item.collection || row.id !== item.id),
-      });
+      setPage(null);
+      setRequest(previous => previous + 1);
       setFeedback({ ok: true, message: `أُعيد «${item.title}» إلى قسمه.` });
     } catch (error) {
       setFeedback({ ok: false, message: messageOf(error, 'تعذّرت استعادة السجل. تحقق من الاتصال ثم أعد المحاولة.') });
@@ -97,11 +104,45 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
         </button>
       </div>
 
+      <form className="grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto] md:items-end"
+        aria-label="تصفية سلة المحذوفات" onSubmit={event => {
+          event.preventDefault();
+          if (rangeInvalid || restoring) return;
+          setFilters({ ...draft, q: draft.q?.trim() });
+          refresh();
+        }}>
+        <label className="grid gap-1 text-xs font-semibold">بحث في المحذوفات
+          <span className="relative">
+            <Search size={16} className="pointer-events-none absolute start-2.5 top-3.5 text-slate-500" aria-hidden="true" />
+            <input type="search" maxLength={120} className={filterInput + ' ps-8'} value={draft.q ?? ''}
+              onChange={event => setDraft(previous => ({ ...previous, q: event.target.value }))} placeholder="عنوان السجل" />
+          </span>
+        </label>
+        <QueueDateRange label="تاريخ الحذف" from={draft.from ?? ''} to={draft.to ?? ''}
+          onFrom={from => setDraft(previous => ({ ...previous, from }))} onTo={to => setDraft(previous => ({ ...previous, to }))} />
+        <label className="grid gap-1 text-xs font-semibold">الترتيب
+          <select className={filterInput} value={draft.order} onChange={event => {
+            const order = event.target.value === 'oldest' ? 'oldest' : 'newest';
+            setDraft(previous => ({ ...previous, order }));
+          }}>
+            <option value="newest">الأحدث حذفًا</option>
+            <option value="oldest">الأقدم حذفًا</option>
+          </select>
+        </label>
+        <div className="flex flex-wrap gap-2 md:col-span-3">
+          <button type="submit" className={filterButton} disabled={rangeInvalid || !!restoring}>تطبيق التصفية</button>
+          <button type="button" className={filterButton} disabled={!!restoring} onClick={() => {
+            setDraft(initialFilters);
+            setFilters(initialFilters);
+            refresh();
+          }}>مسح الفلاتر</button>
+        </div>
+      </form>
       <div className="rounded-2xl border border-slate-200 bg-white" aria-busy={loading}>
         {feedback && <p role={feedback.ok ? 'status' : 'alert'} className={`mx-4 mt-3 rounded-lg px-3 py-2 text-sm ${feedback.ok ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-800'}`}>{feedback.message}</p>}
         {listError && <p role="alert" className="m-4 text-sm text-rose-800">{listError}</p>}
         {loading && <p role="status" className="px-4 py-5 text-sm text-slate-600">جارٍ تحميل السجلات المحذوفة…</p>}
-        {!loading && !listError && page?.items.length === 0 && <p className="px-4 py-8 text-sm font-semibold text-slate-700">لا توجد سجلات في هذا القسم من السلة.</p>}
+        {!loading && !listError && page?.items.length === 0 && <p className="px-4 py-8 text-sm font-semibold text-slate-700">{filtered ? 'لا توجد سجلات تطابق البحث والفترة المحددين.' : 'لا توجد سجلات في هذا القسم من السلة.'}</p>}
 
         {!!page?.items.length && (
           <ul aria-label="السجلات المحذوفة" className="divide-y divide-slate-200">
@@ -128,9 +169,34 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
             })}
           </ul>
         )}
-        {page?.nextCursor && <div className="border-t border-slate-200 px-4 py-3">
-          <button type="button" disabled={loading || !!restoring} onClick={() => setCursor(page.nextCursor)} className="min-h-11 rounded-lg px-3 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-60">عرض سجلات أقدم</button>
-        </div>}
+        {(page || cursors.length > 1) && <nav aria-label="صفحات المحذوفات" className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-3">
+          <p aria-live="polite" className="text-sm text-slate-700">صفحة {cursors.length}{page ? ' · ' + page.items.length + ' سجلًا' : ''}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs font-semibold">سجلات في الصفحة
+              <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm" disabled={!!restoring}
+                value={filters.limit} onChange={event => {
+                  const limit = event.target.value === '50' ? 50 : 25;
+                  setDraft(previous => ({ ...previous, limit }));
+                  setFilters(previous => ({ ...previous, limit }));
+                  refresh();
+                }}>
+                <option value={25}>25</option><option value={50}>50</option>
+              </select>
+            </label>
+            <button type="button" className={filterButton} disabled={loading || !!restoring || cursors.length === 1}
+              onClick={() => { setPage(null); setCursors(previous => previous.slice(0, -1)); }}>
+              <ChevronRight size={16} aria-hidden="true" /> السابق
+            </button>
+            <button type="button" className={filterButton} disabled={loading || !!restoring || !page?.nextCursor}
+              onClick={() => {
+                if (!page?.nextCursor) return;
+                setPage(null);
+                setCursors(previous => [...previous, page.nextCursor]);
+              }}>
+              التالي <ChevronLeft size={16} aria-hidden="true" />
+            </button>
+          </div>
+        </nav>}
       </div>
     </section>
   );

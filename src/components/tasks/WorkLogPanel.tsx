@@ -1,10 +1,10 @@
 import { Plus } from 'lucide-react';
-import { addDaysIso, stationTimeZone } from '../../shared/dates';
+import { stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
 import { assignedWorkOnly } from '../../shared/assignedWork';
 import { WorkLogTimeFields } from './WorkLogTimeFields';
 import { WorkLogFieldDisplay, WorkLogSourcePicker } from './WorkLogFields';
-import { WORK_LOG_SEARCH_LIMIT } from '../../shared/workLogListFilters';
+import { WORK_LOG_SEARCH_LIMIT, workLogPeriodBounds } from '../../shared/workLogListFilters';
 import { WorkLogFormFields, prefillWorkLogFields } from './WorkLogFormFields';
 import { departmentsOf } from '../../shared/departments';
 import { WorkLogEntriesTable } from './WorkLogEntriesTable';
@@ -34,6 +34,7 @@ export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; 
   status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; referenceListLabels?: Record<string, Record<string, string>>; supervisorName?: string; note?: string; own: boolean; canReview?: boolean };
 export type Data = { canReport: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
   reportEmployees: { employeeId: string; name: string }[];
+  reportStations?: { id: string; name: string }[];
   entries: RecordEntry[]; completed: CompletedWorkLogItem[]; pendingCg?: PendingCgWorkLogItem[]; report: ReturnType<typeof workLogReport> };
 
 export function request<T>(path = '', body?: unknown, method = 'POST') {
@@ -65,29 +66,32 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
   const [appliedReport, setAppliedReport] = useState('');
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [reviewFields, setReviewFields] = useState<Record<string, Record<string, WorkLogFieldValue>>>({});
-  const refresh = async () => setData(await request<Data>(appliedReport));
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const dataQuery = reportOnly ? '?includeRows=0' + (appliedReport ? '&' + appliedReport : '') : '?metadataOnly=1';
+  const refresh = async () => {
+    setRefreshVersion(value => value + 1);
+    setData(await request<Data>(dataQuery));
+  };
   useEffect(() => {
     let active = true;
     let timer = 0;
-    const update = () => void request<Data>(appliedReport)
+    const update = () => void request<Data>(dataQuery)
       .then(value => { if (active) setData(value); })
       .catch(err => { if (active) setError(err.message); });
     update();
     const unsubscribe = dataStore.subscribe(event => {
       if (event.type !== 'data-changed' || !event.collections.includes('notifications')) return;
       window.clearTimeout(timer);
-      timer = window.setTimeout(update, 250);
+      timer = window.setTimeout(() => { setRefreshVersion(value => value + 1); update(); }, 250);
     });
     return () => { active = false; unsubscribe(); window.clearTimeout(timer); };
-  }, [appliedReport]);
+  }, [dataQuery]);
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true); setMessage(''); setError('');
     try { const result = await action(); setMessage(typeof result === 'string' ? result : success); await refresh(); }
     catch (err) { setError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.'); }
     finally { setBusy(false); }
   };
-  const visibleEntries = data?.entries.filter(entry => reportOnly ? entry.canReview || entry.own : delegated ? entry.employeeId === recipient?.employee.id : entry.own) ?? [];
-  const visibleCompletions = data?.completed.filter(entry => reportOnly || entry.employeeId === (delegated ? recipient?.employee.id : apiService.getCurrentUser()?.id)) ?? [];
   const configuration = delegated ? recipient?.config : data?.configuration;
   const templates = configuration?.templates ?? [];
   const canDelegate = data?.canRecordForOthers ?? data?.canReport;
@@ -155,7 +159,6 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       return result.pendingCount ? 'حُفظت الدفعة. بانتظار اعتماد مدير القسم: ' + result.pendingCount + '.' : undefined;
     }, delegated && recipient ? 'حُفظت دفعة الإنجازات للموظف ' + recipient.employee.name + '.' : 'حُفظت دفعة الإنجازات.');
   };
-  const employees = new Map(apiService.getUsers().map(user => [user.id, user.fullName]));
   const cardScreen = RbacService.canOpenScreen(account, 'cards');
   const originalPath = (item: CompletedWorkLogItem) => {
     if (item.source.kind === 'task' && taskScreen) return '/tasks/' + encodeURIComponent(item.source.id);
@@ -171,20 +174,19 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
   };
   const linkedWork = (entry: RecordEntry) => {
     const source = entry.source;
-    if (source?.kind === 'task' && taskScreen && apiService.getTasks().some(task => task.id === source.id)) {
+    if (source?.kind === 'task' && taskScreen) {
       return { path: '/tasks/' + encodeURIComponent(source.id), label: 'فتح المهمة المرتبطة' };
     }
-    if (source?.kind === 'productionCard' && cardScreen && apiService.getCards().some(card => card.id === source.id)) {
+    if (source?.kind === 'productionCard' && cardScreen) {
       return { path: '/cards/' + encodeURIComponent(source.id), label: 'فتح التكليف المرتبط' };
     }
     return undefined;
   };
   const renderDetails = (entry: RecordEntry) => {
-    const linked = linkedWork(entry);
     return <div className="grid min-w-0 gap-3">
-    <p className="font-semibold">{entry.templateSnapshot.title}</p>
+    <p className="font-semibold">{entry.templateSnapshot?.title}</p>
     <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {entry.templateSnapshot.fields.filter(field => workLogFieldVisible(field, entry.values) && (!field.managerOnly || entry.values[field.id] !== undefined)).map(field => {
+      {(entry.templateSnapshot?.fields ?? []).filter(field => workLogFieldVisible(field, entry.values) && (!field.managerOnly || entry.values[field.id] !== undefined)).map(field => {
         const value = entry.values[field.id];
         return <div key={field.id} className={'min-w-0' + (field.kind === 'longText' ? ' col-span-full' : '')}>
           <dt className="text-xs font-semibold text-slate-600">{field.label}</dt>
@@ -193,13 +195,12 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
         </div>;
       })}
     </dl>
-    {linked && <button type="button" className={button + ' justify-self-start'} onClick={() => open(linked.path)}>{linked.label}</button>}
     {entry.supervisorName && <p className="text-xs text-slate-600">المشرف <bdi>{entry.supervisorName}</bdi></p>}
     {entry.recordedByName && entry.recordedById !== entry.employeeId &&
       <p className="text-xs text-slate-600">وثّقه {entry.recordedByName}</p>}
     {entry.note && <p className="whitespace-pre-wrap break-words text-slate-800">{entry.note}</p>}
     {entry.status === 'pending' && entry.canReview && <div className="grid gap-2 border-t border-slate-200 pt-3">
-      {entry.templateSnapshot.fields.some(field => field.managerOnly) && <WorkLogFormFields template={entry.templateSnapshot}
+      {entry.templateSnapshot?.fields?.some(field => field.managerOnly) && <WorkLogFormFields template={entry.templateSnapshot}
         values={{ ...entry.values, ...reviewFields[entry.id] }} employeeId={entry.employeeId} manager
         onChange={(id, value) => setReviewFields(current => ({ ...current, [entry.id]: { ...current[entry.id], [id]: value } }))} />}
       <label className="grid min-w-0 gap-1 text-sm font-semibold">سبب الإرجاع
@@ -216,12 +217,12 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
   };
   const applyReportPeriod = (period: 'day' | 'week' | 'month') => {
     const today = stationWall(Date.now(), zone).date;
-    const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
-    const from = period === 'day' ? today : period === 'week' ? addDaysIso(today, -((weekday + 1) % 7)) : today.slice(0, 8) + '01';
-    const next = { ...reportFilter, from, to: today };
+    const next = { ...reportFilter, ...workLogPeriodBounds(today, period) };
     setReportFilter(next);
-    setAppliedReport('?' + new URLSearchParams(Object.entries(next).filter(([, value]) => Boolean(value))));
+    setError('');
+    setAppliedReport(new URLSearchParams(Object.entries(next).filter(([, value]) => !!value)).toString());
   };
+
   return <section dir="rtl" className="grid min-w-0 gap-5 text-sm" aria-labelledby="work-log-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h1 id="work-log-title" className="text-xl font-bold">{personalReport ? 'تقرير إنجازي' : reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
@@ -234,10 +235,14 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {message && <p role="status">{message}</p>}
     {!data && !error && <p role="status">جارٍ تحميل سجل العمل…</p>}
-    {data && (!reportOnly || data.canReport) && <WorkLogEntriesTable entries={visibleEntries} completed={visibleCompletions}
-      pendingCg={(data.pendingCg ?? []).filter(item => reportOnly || item.employeeId === (delegated ? recipient?.employee.id : account?.id))}
-      showReviewFilter={reportOnly} date={listingDate} onDateChange={setListingDate} zone={zone} originalPath={originalPath} onOpenLink={open}
-      renderDetails={renderDetails} describeEmployee={id => employees.get(id)}
+    {data && (!reportOnly || data.canReport) && <WorkLogEntriesTable employeeId={beneficiary} refreshVersion={refreshVersion}
+      groups={reportOnly ? {
+        departments: data.reportDepartments.map(department => ({ id: department.departmentId, name: department.name })),
+        employees: data.reportEmployees.map(employee => ({ id: employee.employeeId, name: employee.name })),
+        stations: data.reportStations ?? [],
+      } : undefined}
+      showReviewFilter={reportOnly} date={listingDate} onDateChange={setListingDate} zone={zone} originalPath={originalPath}
+      onOpenLink={open} linkedWork={linkedWork} renderDetails={renderDetails}
       actions={!reportOnly && (canAddTask || canDelegate || configuration) ? <div className="flex flex-wrap gap-2">
         {(canDelegate || configuration) && <a href="#work-log-record-form" className={button + ' inline-flex min-h-11 items-center'}>
           تسجيل إنجاز
@@ -317,7 +322,7 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
         event.preventDefault();
         const params = new URLSearchParams(Object.entries(reportFilter).filter(([, value]) => !!value));
         setError('');
-        setAppliedReport('?' + params);
+        setAppliedReport(params.toString());
       }}>
         <label className="grid min-w-0 gap-1 sm:col-span-2">بحث تحليل السجل
           <input type="search" className={input} value={reportFilter.q} maxLength={WORK_LOG_SEARCH_LIMIT}

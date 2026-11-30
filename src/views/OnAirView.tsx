@@ -1,6 +1,8 @@
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import { arabicDate } from '../shared/dates';
 import { airDisplayDefault, type AirDisplayMode } from '../shared/airDisplay';
+import { AirBroadcastCapture } from '../components/onair/AirBroadcastCapture';
+import { matchesQuery } from '../shared/search';
 import { AirDisplayControls } from '../components/onair/AirDisplayControls';
 import { OfflineAirPreparation } from '../components/onair/OfflineAirPreparation';
 import { AirScriptPanel } from '../components/onair/AirScriptPanel';
@@ -18,7 +20,7 @@ import { navigateTo } from '../services/uiEvents';
 import { AsRunPanel } from '../components/onair/AsRunPanel';
 import { segmentGuests } from '../shared/episodePlan';
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Megaphone, MonitorPlay, Play, Square } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Megaphone, MonitorPlay, Play, Search, Square } from 'lucide-react';
 import type { Episode, User } from '../types';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
@@ -102,6 +104,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const episodeId = selectedShowId ?? defaultShowId;
   const [error, setError] = useState<string | null>(null);
   const [commandPending, setCommandPending] = useState(false);
+  const [rundownQuery, setRundownQuery] = useState('');
   const [cueText, setCueText] = useState('');
   const [cueTargets, setCueTargets] = useState<string[]>([]);
   const [instructionText, setInstructionText] = useState('');
@@ -113,6 +116,8 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const live = state?.status === 'LIVE';
   const pastShow = !!episode && episode.broadcastDate < today && !live;
   const timing = liveTiming(state, episode);
+  const rundownRows = rundown.map((segment, position) => ({ segment, position })).filter(({ segment, position }) =>
+    (live && position === timing?.index) || matchesQuery(rundownQuery, segment.title, segment.presenterName));
   const untilStart = episode && !live && state?.status !== 'ENDED' ? secondsUntilStart(episode.broadcastDate, episode.startTime, nowMs, stationZone) : null;
   const isBulletin = (episode as any)?.kind === 'bulletin';
   const bulletin = isBulletin && episode ? apiService.getBulletins().find(b => b.id === episode.id) : undefined;
@@ -337,7 +342,10 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
               <p className="text-sm text-slate-300">{state?.status === 'ENDED' ? 'انتهى البث.' : bulletinBlocked ? 'بانتظار معالجة موانع النشرة.' : rundown.length ? 'بانتظار بدء البث من الفقرة الأولى.' : 'أضف فقرة إلى الرانداون قبل بدء البث.'}</p>
             )}
 
-            <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
+              {canControl && <AirBroadcastCapture stationId={currentUser.stationId} />}
+            </div>
             {displayMode === 'TEXT' && state?.status !== 'ENDED' && <AirScriptPanel segmentId={timing?.current?.id || rundown[0]?.id} script={timing?.current ? timing.current.scriptText : rundown[0]?.scriptText} live={live} />}
             {liveStory && (liveStory.killed || liveStory.floated) && <p role="status" className="text-sm font-semibold text-amber-200">تغيّر ترتيب البث. يبقى النص الحالي حتى الانتقال.</p>}
             {mediaIssue && <p role="status" className="text-sm font-semibold text-amber-200">{mediaIssue.storyId === liveStory?.id ? 'المادة الحالية' : 'المادة التالية'} · {mediaIssue.message}</p>}
@@ -356,7 +364,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                   </button>
                 ) : (
                   <>
-                    <button type="button" onClick={() => goTo((timing?.index ?? -1) + 1)} disabled={!timing?.next} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-white font-bold text-sm disabled:opacity-40">
+                    <button type="button" onClick={() => goTo((timing?.index ?? -1) + 1)} disabled={!timing?.next} className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm disabled:opacity-40">
                       الفقرة التالية
                       <ChevronLeft className="w-4 h-4" />
                     </button>
@@ -369,7 +377,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                     <button
                       type="button"
                       onClick={async () => (await confirmDialog('إنهاء البث؟ ستُسجَّل الحلقة كمذاعة.')) && run(() => apiService.setOnAir(episode.id, 'ENDED', state!.currentSegmentId))}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-600 hover:bg-slate-800 text-white font-bold text-sm mr-auto"
+                      className="ms-auto min-h-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-red-200/70 hover:bg-slate-800 text-red-200 font-bold text-sm"
                     >
                       <Square className="w-4 h-4" />
                       إنهاء البث
@@ -385,8 +393,18 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Rundown with live states */}
             <section className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl overflow-hidden" aria-label="الرانداون">
+              {rundown.length > 0 && <div className="flex flex-wrap items-end justify-between gap-2 border-b border-slate-200 p-3">
+                <label className="grid min-w-[11rem] flex-1 gap-1 text-xs font-semibold text-slate-700">بحث فقرات الرانداون
+                  <span className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3">
+                    <Search size={16} aria-hidden="true" />
+                    <input type="search" className="w-full min-w-0 focus-visible:outline-blue-700" value={rundownQuery}
+                      onChange={event => setRundownQuery(event.target.value)} />
+                  </span>
+                </label>
+                {rundownQuery.trim() && <p className="text-xs text-slate-700">يُعرض {rundownRows.length} من {rundown.length} فقرات</p>}
+              </div>}
               <ol>
-                {rundown.map((seg, i) => {
+                {rundownRows.map(({ segment: seg, position: i }) => {
                   const logged = state?.log?.filter((l) => l.segmentId === seg.id).pop();
                   const bulletinRow = bulletinForecast?.get(seg.id);
                   const programmeRow = programmeForecast?.get(seg.id);
@@ -412,14 +430,17 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                         {actual !== null && <span className={actual > (seg.durationSeconds || 0) ? ' text-red-600' : ' text-emerald-700'}> / {formatClock(actual)}</span>}
                       </span>
                       {canControl && live && !isCurrent && (
-                        <button type="button" onClick={async () => (await confirmDialog(`الانتقال إلى «${seg.title}»؟`)) && goTo(i)} className="px-2 py-1 rounded-lg border border-slate-200 text-2xs font-bold hover:bg-slate-50">
-                          انتقال
+                        <button type="button" onClick={async () => (await confirmDialog(`الانتقال إلى «${seg.title}»؟`)) && goTo(i)} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg border border-slate-200 px-2 text-2xs font-bold hover:bg-slate-50"
+                          title={'انتقال إلى ' + seg.title}>
+                          <ArrowUpRight size={16} aria-hidden="true" /> انتقال
                         </button>
                       )}
                     </li>
                   );
                 })}
               </ol>
+              {rundown.length > 0 && rundownRows.length === 0 &&
+                <p className="p-4 text-sm text-slate-600" role="status">لا توجد فقرات مطابقة للبحث.</p>}
               {rundown.length === 0 && (
                 <div className="p-8 text-center space-y-1">
                   <p className="text-sm font-bold text-slate-700">لا فقرات في هذا الرانداون بعد</p>

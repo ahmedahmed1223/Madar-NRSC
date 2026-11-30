@@ -1,5 +1,5 @@
 import React from 'react';
-import { TASK_STATUS_OPTIONS } from '../../services/taskBoard';
+import { compareWorkCreatedAt, TASK_STATUS_OPTIONS } from '../../services/taskBoard';
 import { taskCategoryById, type TaskCategoryColor, type TaskCategoryDef } from '../../shared/taskCustomization';
 import { taskDurationLabel, taskOverdueLabel, taskOverdueMs, taskTiming } from '../../shared/taskWorkflow';
 import type { EditorialTask } from '../../types';
@@ -69,6 +69,8 @@ export function compareForBoard(a: EditorialTask, b: EditorialTask, finished: bo
 
 export const TASK_SORT_OPTIONS = [
   { value: 'FOLLOW_UP', label: 'ترتيب المتابعة' },
+  { value: 'NEWEST', label: 'الأحدث أولًا' },
+  { value: 'OLDEST', label: 'الأقدم أولًا' },
   { value: 'DUE', label: 'أقرب موعد تسليم' },
   { value: 'PRIORITY', label: 'الأولوية الأعلى' },
   { value: 'TITLE', label: 'العنوان أبجديًا' },
@@ -77,6 +79,7 @@ export const TASK_SORT_OPTIONS = [
 export type TaskSort = (typeof TASK_SORT_OPTIONS)[number]['value'];
 
 export function explicitTaskOrder(sort: TaskSort, a: EditorialTask, b: EditorialTask): number {
+  if (sort === 'NEWEST' || sort === 'OLDEST') return compareWorkCreatedAt(a.createdAt, b.createdAt, sort === 'NEWEST');
   if (sort === 'DUE') return cmp(dueTime(a), dueTime(b));
   if (sort === 'PRIORITY') return cmp(PRIORITY_RANK[a.priority] ?? 2, PRIORITY_RANK[b.priority] ?? 2);
   if (sort === 'TITLE') return a.title.localeCompare(b.title, 'ar');

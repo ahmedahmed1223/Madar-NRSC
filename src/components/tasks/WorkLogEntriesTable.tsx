@@ -1,16 +1,18 @@
-import { useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Eye, Link2, Search, SlidersHorizontal } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
 import { appLocale } from '../../shared/dateFormat';
 import { stationWall } from '../../shared/stationTime';
-import type { CompletedWorkLogItem, PendingCgWorkLogItem } from '../../shared/workLogCompletedWork';
+import type { CompletedWorkLogItem } from '../../shared/workLogCompletedWork';
 import type { RecordEntry } from './WorkLogPanel';
-import { WORK_LOG_SEARCH_LIMIT, compareWorkLogRows, workLogClock, workLogListMatches, type WorkLogSort } from '../../shared/workLogListFilters';
-import { workLogEntryTitle } from '../../shared/workLogEntryTitle';
+import { WORK_LOG_ROW_LABELS, WORK_LOG_SEARCH_LIMIT, moveWorkLogMonth, workLogClock, workLogPeriodBounds,
+  type WorkLogPage, type WorkLogPageSize, type WorkLogPeriod, type WorkLogSort } from '../../shared/workLogListFilters';
+import { apiFetch } from '../../services/http';
+import { WorkLogPagination } from './WorkLogPagination';
 import { WorkLogTimeFields } from './WorkLogTimeFields';
 import { FilterTabs } from '../common/FilterTabs';
 
-type Period = 'day' | 'week' | 'month' | 'custom' | 'all';
+type Period = WorkLogPeriod;
 type Kind = 'manual' | 'task' | 'productionCard' | 'cgBulletin' | 'cgDaily';
 type Status = RecordEntry['status'] | 'completed';
 
@@ -22,14 +24,12 @@ type Row = {
   activityAt?: string;
   kind: Kind;
   status: Status;
+  linkable?: boolean;
 } & ({ entry: RecordEntry; completion?: never } | { entry?: never; completion: CompletedWorkLogItem } | { entry?: never; completion?: never });
 
-const labels: Record<Kind, { label: string; tone: string }> = {
-  manual: { label: 'سجل يدوي', tone: 'bg-slate-100 text-slate-700' },
-  task: { label: 'مهمة', tone: 'bg-blue-50 text-blue-800' },
-  productionCard: { label: 'تكليف', tone: 'bg-violet-50 text-violet-800' },
-  cgBulletin: { label: 'إعداد موجز', tone: 'bg-sky-50 text-sky-800' },
-  cgDaily: { label: 'متابعة العواجل والشريط', tone: 'bg-sky-50 text-sky-800' },
+const sourceTones: Record<Kind, string> = {
+  manual: 'bg-slate-100 text-slate-700', task: 'bg-blue-50 text-blue-800',
+  productionCard: 'bg-violet-50 text-violet-800', cgBulletin: 'bg-sky-50 text-sky-800', cgDaily: 'bg-sky-50 text-sky-800',
 };
 const statuses: Record<Status, { label: string; tone: string }> = {
   recorded: { label: 'مسجّل', tone: 'bg-slate-100 text-slate-700' },
@@ -40,112 +40,107 @@ const statuses: Record<Status, { label: string; tone: string }> = {
 };
 const periods = [{ id: 'day', label: 'اليوم' }, { id: 'week', label: 'الأسبوع' },
   { id: 'month', label: 'الشهر' }, { id: 'custom', label: 'فترة مخصصة' }, { id: 'all', label: 'الكل' }] satisfies { id: Period; label: string }[];
-const pageSize = 25;
 const control = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
+const iconAction = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-blue-800 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600';
 const wide = 'hidden px-3 py-3 lg:table-cell';
 const pill = 'inline-block rounded-lg px-2 py-1 text-xs font-semibold';
 
-function moveMonth(date: string, shift: number): string {
-  const [year, month] = date.split('-').map(Number);
-  return new Date(Date.UTC(year, month - 1 + shift, 1)).toISOString().slice(0, 10);
-}
+type WorkLogRows = { items: Row[]; pagination: WorkLogPage; pending: number; hasPhotography: boolean };
+type GroupOptions = { departments: { id: string; name: string }[]; employees: { id: string; name: string }[];
+  stations: { id: string; name: string }[] };
+const emptyGroups = { departmentId: '', employeeId: '', stationId: '' };
 
-function periodRange(date: string, period: Period) {
-  if (period === 'all' || period === 'custom') return null;
-  if (period === 'day') return { from: date, to: date };
-  if (period === 'month') return { from: moveMonth(date, 0), to: addDaysIso(moveMonth(date, 1), -1) };
-  const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
-  const from = addDaysIso(date, -((weekday + 1) % 7));
-  return { from, to: addDaysIso(from, 6) };
-}
-
-function completionKind(item: CompletedWorkLogItem): Kind {
-  const kind = item.source.kind;
-  return kind === 'task' || kind === 'cgBulletin' || kind === 'cgDaily' ? kind : 'productionCard';
-}
-
-export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewFilter, date, onDateChange, zone, originalPath, onOpenLink, renderDetails, actions, describeEmployee }: {
-  entries: RecordEntry[];
-  completed: CompletedWorkLogItem[];
-  pendingCg: PendingCgWorkLogItem[];
+export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone,
+  originalPath, linkedWork, onOpenLink, renderDetails, actions }: {
+  employeeId?: string;
+  groups?: GroupOptions;
+  refreshVersion: number;
   showReviewFilter: boolean;
   date: string;
   zone: string;
   onDateChange: (date: string) => void;
   originalPath: (item: CompletedWorkLogItem) => string | undefined;
-  onOpenLink?: (path: string) => void;
+  linkedWork: (entry: RecordEntry) => { path: string; label: string } | undefined;
+  onOpenLink: (path: string) => void;
   renderDetails: (entry: RecordEntry) => ReactNode;
   actions?: ReactNode;
-  describeEmployee: (id: string) => string | undefined;
 }) {
   const [period, setPeriod] = useState<Period>('week');
   const [source, setSource] = useState<Kind | ''>('');
   const [status, setStatus] = useState<Status | ''>('');
   const [photographyOnly, setPhotographyOnly] = useState(false);
-  const hasPhotography = entries.some(entry => entry.templateSnapshot.profile === 'photography');
+  const [ownReview, setOwnReview] = useState(false);
+  const [groupsFilter, setGroupsFilter] = useState(emptyGroups);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<WorkLogSort>('recent');
   const [custom, setCustom] = useState({ from: '', to: '' });
   const [time, setTime] = useState({ timeFrom: '', timeTo: '' });
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<WorkLogPageSize>(25);
+  const [retry, setRetry] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const bounds = periodRange(date, period);
+  const bounds = workLogPeriodBounds(date, period);
   const range = period === 'custom' ? custom : bounds;
   const invalidRange = (range?.from && range.to && range.from > range.to) ||
     (time.timeFrom && time.timeTo && time.timeFrom > time.timeTo);
-  const rows: Row[] = [
-    ...entries.map((entry): Row => ({
-      key: 'entry:' + entry.id, title: workLogEntryTitle(entry), subtitle: entry.employeeName,
-      workDate: entry.workDate, activityAt: entry.createdAt, kind: 'manual', status: entry.status, entry,
-    })),
-    ...completed.map((completion): Row => ({
-      key: 'automatic:' + completion.id, title: completion.title, subtitle: describeEmployee(completion.employeeId),
-      workDate: completion.workDate || stationWall(Date.parse(completion.completedAt), zone).date,
-      activityAt: completion.completedAt,
-      kind: completionKind(completion), status: completion.reviewStatus ?? 'completed', completion,
-    })),
-    ...pendingCg.map((item): Row => ({
-      key: 'cg-review:' + item.id, title: item.title, subtitle: describeEmployee(item.employeeId),
-      workDate: item.workDate, activityAt: item.activityAt, kind: item.kind, status: 'pending',
-    })),
-  ];
-  const pending = entries.filter(entry => entry.status === 'pending' && entry.canReview).length;
-  const visible = invalidRange ? [] : rows.filter(row =>
-    (!source || row.kind === source) && (!status || row.status === status) &&
-    (!photographyOnly || row.entry?.templateSnapshot.profile === 'photography') &&
-    workLogListMatches(row, { ...range, ...time, q: query }, zone, row.title, row.subtitle, row.entry?.recordedByName,
-      row.entry?.templateSnapshot.title, labels[row.kind].label, Object.values(row.entry?.values || {}), Object.values(row.entry?.referenceLabels || {})))
-    .sort((left, right) => compareWorkLogRows(sort, left, right));
-  const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
-  const currentPage = Math.min(page, totalPages);
-  const offset = (currentPage - 1) * pageSize;
-  const pageRows = visible.slice(offset, offset + pageSize);
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize), sort,
+    view: showReviewFilter ? 'reports' : 'personal' });
+  for (const [key, value] of Object.entries({ ...range, ...time, kind: source, status, q: query.trim(),
+    photography: photographyOnly ? '1' : '', review: ownReview ? '1' : '', ...groupsFilter,
+    employeeId: showReviewFilter ? groupsFilter.employeeId : employeeId })) {
+    if (value) params.set(key, value);
+  }
+  const request = params.toString();
+  const listKey = new URLSearchParams(request);
+  listKey.delete('page'); listKey.delete('pageSize');
+  const filterKey = listKey.toString();
+  const [result, setResult] = useState<{ request: string; filterKey: string; data?: WorkLogRows; error?: string }>();
+  useEffect(() => {
+    if (invalidRange || (!showReviewFilter && !employeeId)) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void apiFetch<WorkLogRows>('/api/v1/work-log/rows?' + request, { signal: controller.signal })
+        .then(data => { if (!controller.signal.aborted) setResult({ request, filterKey, data }); })
+        .catch(error => { if (!controller.signal.aborted) setResult({ request, filterKey, error: error instanceof Error ? error.message : 'تعذّر تحميل سجل العمل.' }); });
+    }, 160);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [request, filterKey, refreshVersion, retry, invalidRange, employeeId, showReviewFilter]);
+  const canQuery = Boolean(showReviewFilter || employeeId);
+  const current = !invalidRange && canQuery && result?.request === request ? result : undefined;
+  const pageData = !invalidRange && canQuery && result?.filterKey === filterKey ? result?.data : undefined;
+  const pageRows = pageData?.items ?? [];
+  const pending = result?.data?.pending ?? 0;
+  const hasPhotography = result?.data?.hasPhotography ?? photographyOnly;
   const count = new Intl.NumberFormat(appLocale());
   const resetFilters = () => {
-    setSource(''); setStatus(''); setQuery(''); setSort('recent'); setPhotographyOnly(false);
+    setSource(''); setStatus(''); setQuery(''); setSort('recent'); setPhotographyOnly(false); setOwnReview(false); setGroupsFilter(emptyGroups);
     setTime({ timeFrom: '', timeTo: '' }); setCustom({ from: '', to: '' });
     setPeriod('week'); onDateChange(stationWall(Date.now(), zone).date); setPage(1);
   };
   const shiftPeriod = (direction: -1 | 1) => {
-    onDateChange(period === 'month' ? moveMonth(date, direction) : addDaysIso(date, direction * (period === 'week' ? 7 : 1)));
+    onDateChange(period === 'month' ? moveWorkLogMonth(date, direction) : addDaysIso(date, direction * (period === 'week' ? 7 : 1)));
     setPage(1);
   };
 
-  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-labelledby="work-log-entries-title">
+  const changePage = (next: number, size: WorkLogPageSize) => { setExpanded(null); setPage(next); setPageSize(size); };
+  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-labelledby="work-log-entries-title" aria-busy={canQuery && !invalidRange && !current}>
     <header className="grid gap-3 px-3 py-4 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="work-log-entries-title" className="text-base font-bold">الإنجازات المسجّلة</h2>
         {actions}
         {showReviewFilter && pending > 0 && <button type="button" className={button}
-          onClick={() => { resetFilters(); setPeriod('all'); setSource('manual'); setStatus('pending'); }}>
+          onClick={() => { resetFilters(); setPeriod('all'); setSource('manual'); setStatus('pending'); setOwnReview(true); }}>
           بانتظار اعتمادك · {count.format(pending)}
         </button>}
       </div>
       <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)]">
         <label className="grid min-w-0 gap-1 text-xs font-semibold">البحث في سجل العمل
-          <input type="search" className={control} value={query} maxLength={WORK_LOG_SEARCH_LIMIT} placeholder="عنوان أو موظف أو محتوى"
-            onChange={event => { setQuery(event.target.value); setPage(1); }} />
+          <span className="relative block min-w-0">
+            <Search size={16} aria-hidden="true" className="pointer-events-none absolute start-3 top-3.5 text-slate-500" />
+            <input type="search" className={control + ' ps-9'} value={query} maxLength={WORK_LOG_SEARCH_LIMIT} placeholder="عنوان أو موظف أو مرجع"
+              onChange={event => { setQuery(event.target.value); setPage(1); }} />
+          </span>
         </label>
         <label className="grid min-w-0 gap-1 text-xs font-semibold">ترتيب السجل
           <select className={control} value={sort} onChange={event => { setSort(event.target.value as WorkLogSort); setPage(1); }}>
@@ -183,30 +178,51 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
           </div>}
         </div>
         <label className="grid min-w-0 content-start gap-1 text-xs font-semibold">نوع العمل
-          <select className={control} value={source} onChange={event => { setSource(event.target.value as Kind | ''); setPhotographyOnly(false); setPage(1); }}>
+          <select className={control} value={source} onChange={event => { setSource(event.target.value as Kind | ''); setPhotographyOnly(false); setOwnReview(false); setPage(1); }}>
             <option value="">كل الأنواع</option>
-            {Object.entries(labels).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+            {Object.entries(WORK_LOG_ROW_LABELS).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
           </select>
         </label>
         <label className="grid min-w-0 content-start gap-1 text-xs font-semibold">حالة الإنجاز
-          <select className={control} value={status} onChange={event => { setStatus(event.target.value as Status | ''); setPage(1); }}>
+          <select className={control} value={status} onChange={event => { setStatus(event.target.value as Status | ''); setOwnReview(false); setPage(1); }}>
             <option value="">كل الحالات</option>
             {Object.entries(statuses).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
           </select>
         </label>
       </div>
-      <div className="grid gap-1 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-        <WorkLogTimeFields control={control} values={time} onChange={next => { setTime(next); setPage(1); }} />
-        {hasPhotography && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold sm:col-span-2">
-          <input type="checkbox" checked={photographyOnly} onChange={event => {
-            setPhotographyOnly(event.target.checked);
-            if (event.target.checked) setSource('');
-            setPage(1);
-          }} />سجل التصوير فقط
-        </label>}
-        {(query || sort !== 'recent' || period !== 'week' || source || status || photographyOnly || time.timeFrom || time.timeTo) &&
-          <button type="button" className={button + ' justify-self-start'} onClick={resetFilters}>مسح التصفية</button>}
-      </div>
+      <details className="min-w-0 rounded-lg border border-slate-200 bg-slate-50">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-sm font-semibold text-slate-800">
+          <SlidersHorizontal size={16} aria-hidden="true" />تصفية إضافية
+          {!!Object.values(groupsFilter).filter(Boolean).length && <span>· {count.format(Object.values(groupsFilter).filter(Boolean).length)}</span>}
+          <ChevronDown size={16} aria-hidden="true" className="ms-auto" />
+        </summary>
+        <div className="grid gap-3 border-t border-slate-200 p-3">
+          {groups && <div className="grid min-w-0 gap-3 sm:grid-cols-3">
+            {([
+              ['departmentId', 'القسم', 'كل الأقسام', groups.departments],
+              ['employeeId', 'الموظف', 'كل الموظفين', groups.employees],
+              ['stationId', 'المحطة', 'كل المحطات', groups.stations],
+            ] as const).map(([key, label, placeholder, options]) => <label key={key} className="grid min-w-0 gap-1 text-xs font-semibold">
+              {label}<select className={control} value={groupsFilter[key]}
+                onChange={event => { setGroupsFilter(current => ({ ...current, [key]: event.target.value })); setPage(1); }}>
+                <option value="">{placeholder}</option>
+                {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+              </select>
+            </label>)}
+          </div>}
+          <WorkLogTimeFields control={control} values={time} onChange={next => { setTime(next); setPage(1); }} />
+          {hasPhotography && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={photographyOnly} onChange={event => {
+              setPhotographyOnly(event.target.checked);
+              if (event.target.checked) setSource('');
+              setOwnReview(false); setPage(1);
+            }} />سجل التصوير فقط
+          </label>}
+        </div>
+      </details>
+      {(query || sort !== 'recent' || period !== 'week' || source || status || photographyOnly || time.timeFrom || time.timeTo ||
+        Object.values(groupsFilter).some(Boolean)) &&
+        <button type="button" className={button + ' justify-self-start'} onClick={resetFilters}>مسح التصفية</button>}
       {invalidRange && <p role="alert" className="text-xs font-semibold text-rose-700">يجب أن تسبق البداية نهاية النطاق.</p>}
     </header>
     {pageRows.length > 0 ? <table className="w-full table-fixed text-start">
@@ -217,16 +233,19 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
           <th scope="col" className={wide + ' w-32 text-start'}>النوع</th>
           <th scope="col" className={wide + ' w-32 text-start'}>الحالة</th>
           <th scope="col" className={wide + ' w-32 text-start'}>تاريخ العمل</th>
-          <th scope="col" className="w-20 px-2 py-3 text-start lg:w-28">الإجراء</th>
+          <th scope="col" className="w-28 px-2 py-3 text-start">الإجراء</th>
         </tr>
       </thead>
       {pageRows.map(row => {
-        const photo = row.entry?.templateSnapshot.profile === 'photography' ? row.entry.values : undefined;
-        const sourceStyle = photo ? { label: 'تصوير', tone: 'bg-blue-50 text-blue-800' } : labels[row.kind];
+        const photo = row.entry?.templateSnapshot?.profile === 'photography' ? row.entry.values : undefined;
+        const sourceStyle = { label: photo ? 'تصوير' : WORK_LOG_ROW_LABELS[row.kind], tone: sourceTones[row.kind] };
         const statusStyle = statuses[row.status];
-        const path = row.completion && originalPath(row.completion);
+        const linked = row.linkable && row.entry ? linkedWork(row.entry) : undefined;
+        const path = linked?.path ?? (row.linkable && row.completion && originalPath(row.completion));
+        const needsReview = row.entry?.canReview && row.status === 'pending';
+        const actionLabel = needsReview ? 'مراجعة' : 'التفاصيل';
         const isExpanded = expanded === row.key;
-        const activityClock = (time.timeFrom || time.timeTo) && workLogClock(row.activityAt, zone);
+        const activityClock = workLogClock(row.activityAt, zone);
         const timestamp = <><time dateTime={row.workDate}>{arabicDate(row.workDate)}</time>
           {activityClock && <span className="block" dir="ltr">{activityClock}</span>}</>;
         return <tbody key={row.key} className="border-b border-slate-200 last:border-b-0">
@@ -249,11 +268,15 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
             <td className={wide}><span className={pill + ' ' + statusStyle.tone}>{statusStyle.label}</span></td>
             <td className={wide + " text-xs text-slate-600"}>{timestamp}</td>
             <td className="px-1 py-2">
-              {row.entry ? <button type="button" aria-expanded={isExpanded} className="min-h-11 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                onClick={() => setExpanded(current => current === row.key ? null : row.key)}>
-                {isExpanded ? 'طيّ التفاصيل' : row.entry.canReview && row.status === 'pending' ? 'مراجعة' : 'التفاصيل'}
-              </button> : path && onOpenLink ? <button type="button" className="min-h-11 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                onClick={() => onOpenLink(path)}>فتح الأصل</button> : null}
+              <div className="flex flex-wrap">
+                {row.entry && <button type="button" aria-expanded={isExpanded} aria-label={isExpanded ? 'طيّ التفاصيل' : actionLabel}
+                  title={isExpanded ? 'طيّ التفاصيل' : actionLabel} className={iconAction}
+                  onClick={() => setExpanded(current => current === row.key ? null : row.key)}>
+                  {needsReview ? <ClipboardCheck size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+                </button>}
+                {path && <button type="button" className={iconAction} aria-label={linked?.label ?? 'فتح الأصل'} title={linked?.label ?? 'فتح الأصل'}
+                  onClick={() => onOpenLink(path)}><Link2 size={18} aria-hidden="true" /></button>}
+              </div>
             </td>
           </tr>
           {isExpanded && row.entry && <tr>
@@ -261,17 +284,12 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
           </tr>}
         </tbody>;
       })}
-    </table> : <p role="status" className="border-t border-slate-200 px-4 py-6 text-sm text-slate-700">
-      {rows.length ? 'لا توجد أعمال تطابق الفترة أو عوامل التصفية المحددة.' : 'لا توجد إنجازات مسجّلة.'}
+    </table> : current?.error ? <div className="grid justify-items-start gap-2 border-t border-slate-200 px-4 py-5">
+      <p role="alert" className="text-sm text-rose-700">{current.error}</p>
+      <button type="button" className={button} onClick={() => { setResult(undefined); setRetry(value => value + 1); }}>إعادة المحاولة</button>
+    </div> : !invalidRange && <p role="status" className="border-t border-slate-200 px-4 py-6 text-sm text-slate-700">
+      {!canQuery ? 'اختر موظفًا لعرض سجل إنجازاته.' : current ? 'لا توجد أعمال تطابق الفترة أو عوامل التصفية المحددة.' : 'جارٍ تحميل سجل العمل…'}
     </p>}
-    {totalPages > 1 && <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-3 sm:px-5">
-      <p aria-live="polite" className="text-xs text-slate-600">
-        {count.format(offset + 1)}–{count.format(offset + pageRows.length)} من {count.format(visible.length)}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>الصفحة السابقة</button>
-        <button type="button" className={button} disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>الصفحة التالية</button>
-      </div>
-    </footer>}
+    {pageData && <WorkLogPagination pagination={pageData.pagination} busy={!current} onChange={changePage} />}
   </section>;
 }

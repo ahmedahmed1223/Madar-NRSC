@@ -2,7 +2,7 @@ import { taskAssigneeId } from '../../shared/assignedWork';
 import React, { useState } from 'react';
 import { Edit2, PanelLeftOpen, Paperclip, Trash2 } from 'lucide-react';
 import { Badge } from '../common/Badge';
-import { ShowMore, useIncremental } from '../common/ShowMore';
+import { TaskResultsPager, useTaskResultsPage, type TaskPageSize } from './TaskResultsPager';
 import { OverdueBadge, TaskExecution, cmp, compareForBoard, dueTime, explicitTaskOrder, priorityVariant, type TaskSort } from './taskUiHelpers';
 import { dataStore } from '../../services/dataStore';
 import { confirmDialog } from '../../services/dialogs';
@@ -26,6 +26,8 @@ interface TaskListTableProps {
   focusId?: string | null;
   now: number;
   resetKey: string;
+  pageSize: TaskPageSize;
+  onPageSize: (value: TaskPageSize) => void;
   sort: TaskSort;
   searchQuery: string;
   selectedStatus: string;
@@ -58,6 +60,8 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   focusId,
   now,
   resetKey,
+  pageSize,
+  onPageSize,
   sort,
   searchQuery,
   selectedStatus,
@@ -101,8 +105,14 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
     const bRank = followUpRank(b);
     return aRank - bRank || (aRank === 2 ? compareForBoard(a, b, true) : cmp(dueTime(a), dueTime(b)) || compareForBoard(a, b, false));
   });
-  const taskListPage = useIncremental(listTasks, 50, resetKey);
-  const visibleListTasks = sort === 'FOLLOW_UP' ? taskListPageWithStatuses(listTasks, taskListPage.visible.length) : taskListPage.visible;
+  const first = sort === 'FOLLOW_UP' ? taskListPageWithStatuses(listTasks, Number(pageSize)) : [];
+  const firstIds = new Set(first.map(task => task.id));
+  const ranked = first.length ? [...first, ...listTasks.filter(task => !firstIds.has(task.id))] : listTasks;
+  const taskListPage = useTaskResultsPage(ranked, pageSize, resetKey);
+  const visibleListTasks = taskListPage.items;
+  const canLoadMore = !focusId && (searchQuery.trim()
+    ? dataStore.collectionSearchHasMore('tasks', searchQuery)
+    : dataStore.collectionHasMore('tasks'));
   const selectableVisibleTasks = canAssign ? visibleListTasks.filter((t) => canManage(t)) : [];
   const allVisibleSelected = selectableVisibleTasks.length > 0 && selectableVisibleTasks.every((t) => selectedBulkIds.has(t.id));
 
@@ -412,18 +422,8 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
           ))}
         </tbody>
       </table>
-      <ShowMore
-        remaining={taskListPage.remaining + (searchQuery.trim()
-          ? Number(dataStore.collectionSearchHasMore('tasks', searchQuery))
-          : Number(dataStore.collectionHasMore('tasks')))}
-        onMore={() => {
-          taskListPage.showMore();
-          if (searchQuery.trim()) void dataStore.loadMoreSearchCollection('tasks', searchQuery);
-          else void dataStore.loadMoreCollection('tasks');
-        }}
-        noun="مهمة"
-        className="border-t border-slate-100"
-      />
+      {!focusId && <TaskResultsPager {...taskListPage} pageSize={pageSize} onPageSize={onPageSize} canLoadMore={canLoadMore}
+        onLoadMore={() => searchQuery.trim() ? dataStore.loadMoreSearchCollection('tasks', searchQuery) : dataStore.loadMoreCollection('tasks')} />}
     </div>
   );
 };

@@ -97,7 +97,7 @@ test('administrator checks Dropbox and restores a media upload from trash', asyn
     await page.getByRole('link', { name: 'محذوفات مكتبة الوسائط' }).click();
     const trash = page.getByRole('region', { name: 'محذوفات مكتبة الوسائط' });
     await trash.getByRole('button', { name: `استعادة ${title}` }).click();
-    await expect(trash.getByRole('status')).toContainText(title);
+    await expect(trash.getByRole('status').filter({ hasText: title })).toBeVisible();
     const restored = await page.request.get(fileUrl);
     expect(restored.ok()).toBe(true);
     expect(await restored.body()).toEqual(image);

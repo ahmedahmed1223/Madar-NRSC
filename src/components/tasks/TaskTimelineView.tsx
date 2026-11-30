@@ -1,7 +1,7 @@
 import React from 'react';
 import { Clock, PanelLeftOpen, User as UserIcon } from 'lucide-react';
 import { Badge } from '../common/Badge';
-import { OverdueBadge, priorityVariant } from './taskUiHelpers';
+import { explicitTaskOrder, OverdueBadge, priorityVariant, type TaskSort } from './taskUiHelpers';
 import { bucketTasksForTimeline } from '../../services/taskBoard';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { priorityLabel } from '../../shared/labels';
@@ -10,6 +10,7 @@ import type { EditorialTask } from '../../types';
 interface TaskTimelineViewProps {
   filteredTasks: EditorialTask[];
   now: number;
+  sort: TaskSort;
   defaultTimezone?: string;
   assigneeOf: (task: EditorialTask) => string;
   categoryBadge: (task: EditorialTask) => React.ReactNode;
@@ -20,6 +21,7 @@ interface TaskTimelineViewProps {
 export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
   filteredTasks,
   now,
+  sort,
   defaultTimezone,
   assigneeOf,
   categoryBadge,
@@ -27,6 +29,7 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
   onSelectTask,
 }) => {
   const timelineBuckets = bucketTasksForTimeline(filteredTasks, now, defaultTimezone);
+  if (sort !== 'FOLLOW_UP') for (const bucket of timelineBuckets) bucket.tasks.sort((left, right) => explicitTaskOrder(sort, left, right));
 
   return (
     <div role="region" aria-label="الجدول الزمني للمهام" className="space-y-4">

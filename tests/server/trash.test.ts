@@ -165,6 +165,23 @@ describe('shared recycle bin', () => {
     await admin.get('/api/v1/trash').query({ section: 'programs', cursor: first.nextCursor }).expect(400);
   });
 
+  it('filters the entire trash collection before slicing and can page in oldest order', async () => {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const older = '2025-12-03T12:00:00.000Z';
+    for (let index = 0; index < 27; index++) {
+      const id = 'trash-order-' + index.toString().padStart(2, '0');
+      server.db.writeRow('guests', id, { id, fullName: 'أرشيف مصوّر ' + index, deletedAt: older }, 0, null);
+    }
+    const params = { section: 'guests', q: 'ارشيف مصور', from: '2025-12-03', to: '2025-12-03', order: 'oldest', limit: '25' };
+    const first = (await admin.get('/api/v1/trash').query(params).expect(200)).body.data;
+    expect(first.items).toHaveLength(25);
+    expect(first.items[0].id).toBe('trash-order-00');
+    const second = (await admin.get('/api/v1/trash').query({ ...params, cursor: first.nextCursor }).expect(200)).body.data;
+    expect(second.items.map((item: { id: string }) => item.id)).toEqual(['trash-order-25', 'trash-order-26']);
+    expect(second.nextCursor).toBeNull();
+    await admin.get('/api/v1/trash').query({ ...params, to: '2025-12-01' }).expect(400);
+  });
+
   it('requires access to the original screen and its module', async () => {
     const producer = await loginAgent(server.app, 'producer@akhbar.tv');
     const episode = server.db.listCollection('episodes')[0];

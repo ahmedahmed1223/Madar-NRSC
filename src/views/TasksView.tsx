@@ -6,13 +6,14 @@ import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import React, { useEffect, useRef, useState } from 'react';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
-import { Plus, Search, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox } from 'lucide-react';
+import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List } from 'lucide-react';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
 import { SavedTaskFilters } from '../components/tasks/SavedTaskFilters';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
 import { buildPromotionDraftFromTask, queueTaskPromotion } from '../services/taskPromotion';
 import {
+  DEFAULT_TASK_VIEW,
   TASK_PERIOD_OPTIONS,
   TASK_STATUS_OPTIONS,
   TASK_VIEWS,
@@ -45,10 +46,21 @@ import { TaskListTable } from '../components/tasks/TaskListTable';
 import { TaskTimelineView } from '../components/tasks/TaskTimelineView';
 import { UnifiedWorkInboxView } from '../components/tasks/UnifiedWorkInboxView';
 import { TaskFormPage } from '../components/tasks/TaskFormPage';
+import { TaskFilterToolbar, taskFilterInput, type TaskFilterChip } from '../components/tasks/TaskFilterToolbar';
+import type { TaskPageSize } from '../components/tasks/TaskResultsPager';
+import type { UnifiedWorkItem, UnifiedWorkSource } from '../services/unifiedWorkInbox';
 import { BLOCKED_REASON_LIMIT, TaskCategoryBadge, TASK_SORT_OPTIONS, type TaskSort } from '../components/tasks/taskUiHelpers';
 import { RelatedWorkChip } from '../components/tasks/RelatedWorkChip';
 import { Badge } from '../components/common/Badge';
 import { notify } from '../services/notify';
+
+const viewLabels = {
+  UNIFIED: { label: 'الموحّد', accessible: 'عملي الموحّد', icon: Inbox },
+  LIST: { label: 'القائمة', accessible: 'قائمة', icon: List },
+  KANBAN: { label: 'اللوحة', accessible: 'لوحة', icon: LayoutGrid },
+  TIMELINE: { label: 'الخط الزمني', accessible: 'الجدول الزمني', icon: CalendarClock },
+} satisfies Record<TaskView, { label: string; accessible: string; icon: typeof Inbox }>;
+const priorityOptions = [['URGENT', 'عاجل'], ['HIGH', 'عالية'], ['NORMAL', 'عادية'], ['LOW', 'منخفضة']] as const;
 
 interface TasksViewProps {
   focusId?: string | null;
@@ -113,7 +125,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     !(taskAssigneeId(task)) &&
     (!task.departmentId || task.departmentId === actorDeptId) &&
     (!task.stationId || !currentUser.stationId || task.stationId === currentUser.stationId);
-  const [savedTab, setActiveTabState] = useQueueFilter<TaskView>(currentUser.id, 'tasks', 'view', 'LIST', [...TASK_VIEWS]);
+  const [savedTab, setActiveTabState] = useQueueFilter<TaskView>(currentUser.id, 'tasks', 'view', DEFAULT_TASK_VIEW, TASK_VIEWS);
   const activeTab = focusId ? 'LIST' : savedTab;
   const setActiveTab = (view: TaskView) => {
     if (focusId) onClearFocus?.();
@@ -138,6 +150,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [periodFrom, setPeriodFrom] = useQueueFilter(currentUser.id, 'tasks', 'periodFrom', '');
   const [periodTo, setPeriodTo] = useQueueFilter(currentUser.id, 'tasks', 'periodTo', '');
   const [sort, setSort] = useQueueFilter<TaskSort>(currentUser.id, 'tasks', 'sort', 'FOLLOW_UP', TASK_SORT_OPTIONS.map(option => option.value));
+  const [pageSize, setPageSize] = useQueueFilter<TaskPageSize>(currentUser.id, 'tasks', 'pageSize', '25', ['25', '50']);
+  const [unifiedSource, setUnifiedSource] = useQueueFilter<'ALL' | UnifiedWorkSource>(currentUser.id, 'tasks', 'unifiedSource', 'ALL',
+    ['TASK', 'CARD_STEP', 'REQUEST', 'PERSONAL_TASK']);
   const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', !canAssign);
   const [showCancelled, setShowCancelled] = useQueueFilter(currentUser.id, 'tasks', 'showCancelled', false);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -317,8 +332,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [focusId, !!focusedTask]);
 
   // One status vocabulary for the board and the table (older tasks use DONE for completed).
-  const assigneeOf = (t: EditorialTask) =>
-    taskAssigneeName(t) || apiService.getUsers().find((u) => u.id === (taskAssigneeId(t)))?.fullName || 'غير مسندة';
+  const userNames = new Map(allUsers.map(user => [user.id, user.fullName]));
+  const assigneeOf = (t: EditorialTask) => taskAssigneeName(t) || userNames.get(taskAssigneeId(t) || '') || 'غير مسندة';
   const dueInPeriod = taskPeriodMatcher(period, now, settings.defaultTimezone, { from: periodFrom, to: periodTo });
   const assigneeIds = [...new Set((tasks || []).map(task => taskAssigneeId(task)).filter((id): id is string => !!id))];
   const assigneeOptions = assigneeIds.map(id => ({
@@ -336,6 +351,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [searchQuery]);
   const filteredTasks = (tasks || []).map((t) => ({ ...t, status: normalizeTaskStatus(t.status) as TaskStatus })).filter((t) => {
+    if ((t as EditorialTask & { deletedAt?: string }).deletedAt) return false;
     if (focusedTask) return t.id === focusedTask.id;
     if (selectedStatus !== 'ALL' && t.status !== selectedStatus) return false;
     if ((assignedOnly || mineOnly) && !isMyTask(t, currentUser.id)) return false;
@@ -345,11 +361,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
     if (categoryFilter !== 'ALL' && t.categoryId !== categoryFilter) return false;
     if (assigneeFilter !== 'ALL' && (taskAssigneeId(t)) !== assigneeFilter) return false;
     if (overdueOnly && !taskOverdueMs(t, now)) return false;
-    return !searchQuery.trim() || matchesQuery(searchQuery, t.title, t.description, assigneeOf(t), t.relatedEntityTitle);
+    return !searchQuery.trim() || matchesQuery(searchQuery, t.id, t.title, t.description, assigneeOf(t), t.relatedEntityTitle, t.relatedEntityId);
   });
 
+  const unified = activeTab === 'UNIFIED';
+  const activeStatus = unified && (selectedStatus === 'COMPLETED' || selectedStatus === 'CANCELLED') ? 'ALL' : selectedStatus;
   const taskCounts = {
-    visible: filteredTasks.length,
+    visible: activeTab === 'KANBAN' && !showCancelled && activeStatus !== 'CANCELLED'
+      ? filteredTasks.filter(task => task.status !== 'CANCELLED').length : filteredTasks.length,
     open: filteredTasks.filter(task => !isTaskClosed(task.status)).length,
     overdue: filteredTasks.filter(task => taskOverdueMs(task, now) > 0).length,
     blocked: filteredTasks.filter(task => task.status === 'BLOCKED').length,
@@ -372,6 +391,31 @@ export const TasksView: React.FC<TasksViewProps> = ({
       RbacService.canUseModule(currentUser, 'personalTasks') &&
       RbacService.canOpenScreen(currentUser, 'personal-tasks'),
   };
+  const resetKey = JSON.stringify([currentUser.id, focusId, searchQuery, activeStatus, priorityFilter, categoryFilter, assigneeFilter,
+    overdueOnly, period, mineOnly, assignedOnly, periodFrom, periodTo, sort]);
+  const unifiedFilter = (item: UnifiedWorkItem) =>
+    (activeStatus === 'ALL' || item.status === activeStatus) &&
+    (priorityFilter === 'ALL' || item.priority === priorityFilter) &&
+    (categoryFilter === 'ALL' || item.categoryId === categoryFilter) &&
+    (!overdueOnly || item.overdue) &&
+    dueInPeriod({ dueDate: item.dueAt, status: item.status });
+  const clearPeriod = () => { setPeriod('ALL'); setPeriodFrom(''); setPeriodTo(''); };
+  const clearFilters = () => {
+    setSearchQuery(''); setSelectedStatus('ALL'); setPriorityFilter('ALL'); setCategoryFilter('ALL'); setOverdueOnly(false);
+    clearPeriod(); setSort('FOLLOW_UP');
+    if (unified) setUnifiedSource('ALL');
+    else { setAssigneeFilter('ALL'); setMineOnly(false); }
+  };
+  const chips: TaskFilterChip[] = [];
+  const statusOptions = unified ? TASK_STATUS_OPTIONS.filter(option => !isTaskClosed(option.value)) : TASK_STATUS_OPTIONS;
+  const addChip = (label: string | undefined, clear: () => void) => { if (label) chips.push({ label, clear }); };
+  addChip(statusOptions.find(option => option.value === activeStatus)?.label, () => setSelectedStatus('ALL'));
+  addChip(priorityOptions.find(([value]) => value === priorityFilter)?.[1], () => setPriorityFilter('ALL'));
+  if (categoryFilter !== 'ALL') addChip(categories.find(category => category.id === categoryFilter)?.name, () => setCategoryFilter('ALL'));
+  if (!unified && assigneeFilter !== 'ALL') addChip(assigneeOptions.find(person => person.id === assigneeFilter)?.name, () => setAssigneeFilter('ALL'));
+  if (overdueOnly) addChip('متأخرة فقط', () => setOverdueOnly(false));
+  if (!unified && mineOnly && !assignedOnly) addChip('مهامي فقط', () => setMineOnly(false));
+  if (period !== 'ALL') addChip(TASK_PERIOD_OPTIONS.find(option => option.value === period)?.label, clearPeriod);
   const assigneeLoadMap = buildAssigneeLoadMap(
     tasks,
     unifiedEnabledModules.assignments ? apiService.getCards() : [],
@@ -399,13 +443,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <ul className="space-y-1">
           {task.checklist.slice(0, 4).map((item) => (
             <li key={item.id} className="text-2xs text-slate-700">
-              <label className="flex items-center gap-1.5 cursor-pointer">
+              <label className="flex min-h-11 cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
                   checked={item.done}
                   disabled={!interactive}
                   onChange={() => void handleToggleChecklistItem(task, item.id)}
-                  className="size-3.5 accent-emerald-600"
+                  className="size-6 shrink-0 accent-emerald-600"
                 />
                 <span className={item.done ? 'line-through text-slate-400' : ''}>{item.text}</span>
               </label>
@@ -475,55 +519,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
             المهام
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            {assignedOnly ? 'تابع المهام المسندة إليك وحدّث حالتها أثناء العمل.' : 'المهام المسندة إلى الزملاء ومواعيد تسليمها وحالة تنفيذها.'}
+            {assignedOnly ? 'تابع المهام المسندة إليك وحدّث حالتها أثناء العمل.' : 'راجع المهام المسندة إليك والتكليفات والطلبات في العرض الموحّد، أو اعرض قائمة المهام ضمن صلاحياتك.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="طريقة العرض" className="bg-slate-100 p-1 rounded-xl flex flex-wrap items-center gap-1 text-xs font-bold">
-            <button
-              type="button"
-              aria-pressed={activeTab === 'KANBAN'}
-              onClick={() => setActiveTab('KANBAN')}
-              className={`min-h-9 px-3 py-1.5 rounded-lg transition-colors ${
-                activeTab === 'KANBAN' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              لوحة
-            </button>
-            <button
-              type="button"
-              aria-pressed={activeTab === 'LIST'}
-              onClick={() => setActiveTab('LIST')}
-              className={`min-h-9 px-3 py-1.5 rounded-lg transition-colors ${
-                activeTab === 'LIST' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              قائمة
-            </button>
-            <button
-              type="button"
-              aria-pressed={activeTab === 'TIMELINE'}
-              onClick={() => setActiveTab('TIMELINE')}
-              className={`min-h-9 px-3 py-1.5 rounded-lg inline-flex items-center gap-1 transition-colors ${
-                activeTab === 'TIMELINE' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
-              الجدول الزمني
-            </button>
-            <button
-              type="button"
-              aria-pressed={activeTab === 'UNIFIED'}
-              onClick={() => setActiveTab('UNIFIED')}
-              className={`min-h-9 px-3 py-1.5 rounded-lg inline-flex items-center gap-1 transition-colors ${
-                activeTab === 'UNIFIED' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              <Inbox className="w-3.5 h-3.5" aria-hidden="true" />
-              عملي الموحّد
-            </button>
-          </div>
 
           {canCreateTask && (
           <button
@@ -538,110 +538,71 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       </div>
 
-      {/* Filter Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            id="tasks-search-input"
-            type="search"
-            aria-label={activeTab === 'UNIFIED' ? 'بحث في عملي الموحّد' : 'بحث في المهام'}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={activeTab === 'UNIFIED' ? 'بحث في المهام والتكليفات والطلبات...' : 'بحث بالاسم أو الشخص المسؤول...'}
-            className="min-h-11 w-full ps-9 pe-4 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-          />
-        </div>
-
-        {activeTab !== 'UNIFIED' && (
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="tasks-status-filter" className="text-xs text-slate-600 font-medium">الحالة:</label>
-          <select
-            id="tasks-status-filter"
-            value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value)}
-            className="min-h-11 px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-medium transition-all"
-          >
-            <option value="ALL">جميع الحالات</option>
-            {TASK_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-          <label htmlFor="tasks-priority-filter" className="sr-only">الأولوية</label>
-          <select id="tasks-priority-filter" aria-label="الأولوية" value={priorityFilter} onChange={event => setPriorityFilter(event.target.value as 'ALL' | NewsPriority)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800">
-            <option value="ALL">كل الأولويات</option>
-            <option value="URGENT">عاجل</option>
-            <option value="HIGH">عالية</option>
-            <option value="NORMAL">عادية</option>
-            <option value="LOW">منخفضة</option>
-          </select>
-          <label htmlFor="tasks-category-filter" className="sr-only">التصنيف</label>
-          <select id="tasks-category-filter" aria-label="التصنيف" value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800">
-            <option value="ALL">كل التصنيفات</option>
-            {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
-          </select>
-          <label htmlFor="tasks-assignee-filter" className="sr-only">المسؤول</label>
-          <select id="tasks-assignee-filter" aria-label="المسؤول" value={assigneeFilter} onChange={event => setAssigneeFilter(event.target.value)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800">
-            <option value="ALL">كل المسؤولين</option>
-            {assigneeOptions.map(user => <option key={user.id} value={user.id}>{user.name}</option>)}
-          </select>
-          <label htmlFor="tasks-overdue-only" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">
-            <input id="tasks-overdue-only" type="checkbox" checked={overdueOnly} onChange={event => setOverdueOnly(event.target.checked)} className="size-4 accent-amber-600" />
-            متأخرة فقط
+      <div role="group" aria-label="طريقة العرض" className="grid min-w-0 grid-cols-4 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:inline-grid">
+        {TASK_VIEWS.map(view => {
+          const { label, accessible, icon: Icon } = viewLabels[view];
+          return <button key={view} type="button" aria-label={accessible} aria-pressed={activeTab === view} onClick={() => setActiveTab(view)}
+            className={'flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-center text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 sm:gap-2 sm:px-3 sm:text-sm ' +
+              (activeTab === view ? 'bg-white text-blue-800' : 'text-slate-700 hover:bg-slate-50')}>
+            <Icon size={15} aria-hidden="true" className="hidden shrink-0 min-[390px]:block" />{label}
+          </button>;
+        })}
+      </div>
+      <TaskFilterToolbar searchQuery={searchQuery} onSearch={setSearchQuery} unified={unified} sort={sort} onSort={setSort} chips={chips} onReset={clearFilters}>
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-status-filter">الحالة
+            <select id="tasks-status-filter" className={taskFilterInput} value={activeStatus} onChange={event => setSelectedStatus(event.target.value)}>
+              <option value="ALL">جميع الحالات</option>
+              {statusOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
           </label>
-          <div className="inline-flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600">
-            <label htmlFor="tasks-period">موعد التسليم</label>
-            <select id="tasks-period" value={period} onChange={(event) => setPeriod(event.target.value as TaskPeriod)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800">
+          <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-priority-filter">الأولوية
+            <select id="tasks-priority-filter" className={taskFilterInput} value={priorityFilter} onChange={event => setPriorityFilter(event.target.value as 'ALL' | NewsPriority)}>
+              <option value="ALL">كل الأولويات</option>
+              {priorityOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-category-filter">{unified ? 'تصنيف المهام' : 'التصنيف'}
+            <select id="tasks-category-filter" className={taskFilterInput} value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}>
+              <option value="ALL">كل التصنيفات</option>
+              {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-period">موعد التسليم
+            <select id="tasks-period" className={taskFilterInput} value={period} onChange={event => setPeriod(event.target.value as TaskPeriod)}>
               {TASK_PERIOD_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select>
-          </div>
-          {(activeTab === 'LIST' || activeTab === 'KANBAN') && <label className="inline-flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700">
-            ترتيب المهام
-            <select value={sort} onChange={event => setSort(event.target.value as TaskSort)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800">
-              {TASK_SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </label>
+          {!unified && !assignedOnly && <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-assignee-filter">المسؤول
+            <select id="tasks-assignee-filter" className={taskFilterInput} value={assigneeFilter} onChange={event => setAssigneeFilter(event.target.value)}>
+              <option value="ALL">كل المسؤولين</option>
+              {assigneeOptions.map(user => <option key={user.id} value={user.id}>{user.name}</option>)}
             </select>
           </label>}
-          {!assignedOnly && <label htmlFor="tasks-mine-only" className="inline-flex items-center gap-2 min-h-11 px-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 cursor-pointer has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50 has-[:checked]:text-blue-700">
-            <input
-              id="tasks-mine-only"
-              type="checkbox"
-              checked={mineOnly}
-              onChange={(e) => setMineOnly(e.target.checked)}
-              className="w-4 h-4 accent-blue-600"
-            />
-            مهامي فقط
+        </div>
+        {period === 'CUSTOM' && <div className="mt-3"><QueueDateRange from={periodFrom} to={periodTo} onFrom={setPeriodFrom} onTo={setPeriodTo} /></div>}
+        {['TODAY', 'WEEK', 'MONTH'].includes(period) && <p className="mt-2 text-xs text-slate-600">تشمل هذه الفترة الأعمال المتأخرة المفتوحة.</p>}
+        {unified && categoryFilter !== 'ALL' && <p className="mt-2 text-xs text-slate-600">يعرض التصنيف المهام المطابقة؛ بقية أنواع العمل لا تحمل تصنيف المهام.</p>}
+        <div className="mt-2 flex flex-wrap gap-x-4">
+          <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={overdueOnly} onChange={event => setOverdueOnly(event.target.checked)} className="size-4 accent-blue-700" />متأخرة فقط
+          </label>
+          {!unified && !assignedOnly && <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={mineOnly} onChange={event => setMineOnly(event.target.checked)} className="size-4 accent-blue-700" />مهامي فقط
           </label>}
-          <button type="button" onClick={() => { setSearchQuery(''); setSelectedStatus('ALL'); setPriorityFilter('ALL'); setCategoryFilter('ALL'); setAssigneeFilter('ALL'); setOverdueOnly(false); setPeriod('ALL'); setPeriodFrom(''); setPeriodTo(''); setSort('FOLLOW_UP'); setMineOnly(false); }} className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-            إعادة ضبط الفلاتر
-          </button>
         </div>
-        )}
-        </div>
-        {activeTab !== 'UNIFIED' && (
-          <div className="space-y-2">
-          {period === 'CUSTOM' && <QueueDateRange from={periodFrom} to={periodTo} onFrom={setPeriodFrom} onTo={setPeriodTo} />}
-          {['TODAY', 'WEEK', 'MONTH'].includes(period) && (
-            <p className="text-xs text-slate-600">تشمل هذه الفترة المهام المتأخرة المفتوحة.</p>
-          )}
-          <SavedTaskFilters
-            userId={currentUser.id}
-            current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly, mineOnly }}
-            onApply={(def) => {
-              setSelectedStatus(def.selectedStatus);
-              setPriorityFilter(def.priorityFilter);
-              setCategoryFilter(def.categoryFilter);
-              setPeriod(def.period);
-              setPeriodFrom(def.from ?? '');
-              setPeriodTo(def.to ?? '');
-              setOverdueOnly(def.overdueOnly);
-              if (!assignedOnly) setMineOnly(def.mineOnly);
-            }}
-          />
-          </div>
-        )}
-      </div>
-      <dl aria-label="مؤشرات المهام" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {!unified && <SavedTaskFilters userId={currentUser.id}
+          current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly, mineOnly }}
+          onApply={definition => {
+            setSelectedStatus(definition.selectedStatus); setPriorityFilter(definition.priorityFilter); setCategoryFilter(definition.categoryFilter);
+            setPeriod(definition.period); setPeriodFrom(definition.from ?? ''); setPeriodTo(definition.to ?? '');
+            setOverdueOnly(definition.overdueOnly);
+            if (!assignedOnly) setMineOnly(definition.mineOnly);
+          }} />}
+      </TaskFilterToolbar>
+      {!unified && <dl aria-label="مؤشرات المهام" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[
-          { label: 'الظاهرة', value: taskCounts.visible },
+          { label: 'النتائج المطابقة', value: taskCounts.visible },
           { label: 'مفتوحة', value: taskCounts.open },
           { label: 'متأخرة', value: taskCounts.overdue },
           { label: 'متعطلة', value: taskCounts.blocked },
@@ -650,8 +611,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <dt className="text-xs text-slate-600">{item.label}</dt>
           <dd className="font-mono text-xl font-bold tabular-nums text-slate-900">{item.value}</dd>
         </div>)}
-      </dl>
-
+      </dl>}
 
       {activeTab === 'KANBAN' ? (
         <TaskKanbanBoard
@@ -682,6 +642,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           filteredTasks={filteredTasks}
           now={now}
           defaultTimezone={settings.defaultTimezone}
+          sort={sort}
           assigneeOf={assigneeOf}
           categoryBadge={categoryBadge}
           movementControl={movementControl}
@@ -697,6 +658,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
           assignedOnly={assignedOnly}
           tasks={tasks}
           searchQuery={searchQuery}
+          sort={sort}
+          filter={unifiedFilter}
+          filterKey={resetKey}
+          source={unifiedSource}
+          onSource={setUnifiedSource}
+          taskContext={relatedChip}
+          pageSize={pageSize}
+          onPageSize={setPageSize}
           onSelectTask={setSelectedTaskId}
           onOpenLink={onOpenLink}
         />
@@ -707,7 +676,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
           focusId={focusId}
           now={now}
           sort={sort}
-          resetKey={`${searchQuery}|${selectedStatus}|${priorityFilter}|${categoryFilter}|${assigneeFilter}|${overdueOnly}|${period}|${mineOnly}|${assignedOnly}|${periodFrom}|${periodTo}|${sort}`}
+          resetKey={resetKey}
+          pageSize={pageSize}
+          onPageSize={setPageSize}
           searchQuery={searchQuery}
           selectedStatus={selectedStatus}
           period={period}

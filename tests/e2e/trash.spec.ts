@@ -45,7 +45,7 @@ test('administrator opens distinct program and guest bins and restores their rec
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await page.setViewportSize({ width: 1440, height: 900 });
       await trash.getByRole('button', { name: `استعادة ${fixture.title}` }).click();
-      await expect(trash.getByRole('status')).toContainText(fixture.title);
+      await expect(trash.getByRole('status').filter({ hasText: fixture.title })).toBeVisible();
       await expect(trash.getByRole('button', { name: `استعادة ${fixture.title}` })).toHaveCount(0);
       const updated = (await readCollections())[fixture.collection].find((row: { id: string }) => row.id === fixture.id);
       expect(updated.d.deletedAt).toBeNull();

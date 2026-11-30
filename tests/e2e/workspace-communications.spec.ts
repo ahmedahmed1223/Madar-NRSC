@@ -239,9 +239,13 @@ test("task and card drop links upload publicly once and voice permission failure
 			},
 		]) {
 			await openNav(admin.page, target.nav);
-			if (target.collection === "productionCards")
+			if (target.collection === "tasks") {
+				await admin.page.getByRole("region", { name: "صندوق العمل الموحّد" })
+					.getByRole("button", { name: "فتح " + target.title, exact: true }).click();
+			} else {
 				await admin.page.getByRole("tab", { name: /^كل التكليفات/ }).click();
-			await admin.page.getByText(target.title, { exact: true }).first().click();
+				await admin.page.getByText(target.title, { exact: true }).first().click();
+			}
 			const url = await createWorkLink(admin.page);
 			await external.goto(url);
 			await expect(

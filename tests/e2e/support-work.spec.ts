@@ -38,6 +38,7 @@ test('support staff see and progress their assigned work across periods on a pho
     await expect(staff.page.getByText(ownTitle, { exact: true })).toBeVisible();
     await expect(staff.page.getByText(anotherTitle, { exact: true })).toHaveCount(0);
     await expect(staff.page.getByRole('button', { name: /المحادثة الداخلية/ })).toHaveCount(0);
+    await staff.page.getByRole('button', { name: /^الفلاتر/ }).click();
     const period = staff.page.getByRole('combobox', { name: 'موعد التسليم', exact: true });
     for (const value of ['TODAY', 'WEEK', 'MONTH']) {
       await period.selectOption(value);

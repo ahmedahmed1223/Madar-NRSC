@@ -100,6 +100,7 @@ test('a team prepares a program and a bulletin in parallel, supervises a handoff
     await editor.page.getByTestId('story-editor').getByRole('button', { name: /اعتمادي|حفظ واعتماد للهواء/ }).click();
     await expect(editor.page.getByTestId('story-editor')).not.toBeVisible();
     await openNav(editor.page, 'المهام');
+    await editor.page.getByRole('button', { name: 'قائمة', exact: true }).click();
     await editor.page.getByRole('button', { name: 'تعديل المهمة: تدقيق تجهيز القصة', exact: true }).first().click();
     await editor.page.locator('#task-status-select').selectOption('COMPLETED');
     await editor.page.getByRole('button', { name: 'حفظ المهمة', exact: true }).click();

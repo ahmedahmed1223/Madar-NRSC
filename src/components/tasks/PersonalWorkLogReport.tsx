@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
 import { ClipboardList, FileText, Radio, Video } from 'lucide-react';
-import { addDaysIso, arabicDate, stationTimeZone } from '../../shared/dates';
+import { arabicDate, stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
 import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
-import { WORK_LOG_SEARCH_LIMIT, workLogClock, type WorkLogSort } from '../../shared/workLogListFilters';
+import { WORK_LOG_SEARCH_LIMIT, workLogClock, workLogPeriodBounds, type WorkLogPageSize, type WorkLogSort } from '../../shared/workLogListFilters';
+import { WorkLogPagination } from './WorkLogPagination';
 import { WorkLogTimeFields } from './WorkLogTimeFields';
 import type { PersonalWorkLog, PersonalWorkLogItem } from '../../shared/personalWorkLog';
 
 type Period = 'today' | 'week' | 'month' | 'custom';
 type Source = '' | 'assignments' | 'cg' | 'manual';
-type Filters = { period: Period; from: string; to: string; source: Source; q: string; sort: WorkLogSort; timeFrom: string; timeTo: string };
-type ReportState = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; report: PersonalWorkLog };
-const initialFilters: Filters = { period: 'week', from: '', to: '', source: '', q: '', sort: 'recent', timeFrom: '', timeTo: '' };
+type Status = '' | PersonalWorkLogItem['status'];
+type Filters = { period: Period; from: string; to: string; source: Source; status: Status; q: string; sort: WorkLogSort; timeFrom: string; timeTo: string };
+type ReportState = { kind: 'loading'; previous?: PersonalWorkLog } | { kind: 'error'; message: string } | { kind: 'ready'; report: PersonalWorkLog };
+const initialFilters: Filters = { period: 'week', from: '', to: '', source: '', status: '', q: '', sort: 'recent', timeFrom: '', timeTo: '' };
 const control = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const secondary = 'min-h-11 rounded-lg border border-slate-300 px-3 font-semibold text-blue-700 hover:bg-blue-50';
 const periods: Record<Period, string> = { today: 'اليوم', week: 'هذا الأسبوع', month: 'هذا الشهر', custom: 'فترة مخصصة' };
@@ -35,28 +37,28 @@ const number = new Intl.NumberFormat('ar');
 function reportRequest(filters: Filters) {
   const zone = stationTimeZone(apiService.getSettings().defaultTimezone) ?? 'UTC';
   const today = stationWall(Date.now(), zone).date;
-  const weekStart = addDaysIso(today, -((new Date(today + 'T00:00:00Z').getUTCDay() + 1) % 7));
-  const from = { today, week: weekStart, month: today.slice(0, 8) + '01', custom: filters.from }[filters.period];
+  const from = workLogPeriodBounds(today, filters.period === 'today' ? 'day' : filters.period)?.from ?? filters.from;
   const to = filters.period === 'custom' ? filters.to : today;
-  const { source, sort, timeFrom, timeTo } = filters;
+  const { source, sort, timeFrom, timeTo, status } = filters;
   const q = filters.q.trim();
   const params = new URLSearchParams({ from, to, sort });
-  for (const [key, value] of Object.entries({ source, q, timeFrom, timeTo })) {
+  for (const [key, value] of Object.entries({ source, q, timeFrom, timeTo, status })) {
     if (value) params.set(key, value);
   }
-  return { query: params.toString(), from, to, source, sort, q, timeFrom, timeTo, zone };
+  return { query: params.toString(), from, to, source, sort, status, q, timeFrom, timeTo, zone };
 }
 
 export function PersonalWorkLogReport() {
   const [filters, setFilters] = useState(initialFilters);
   const [applied, setApplied] = useState(() => reportRequest(initialFilters));
   const [state, setState] = useState<ReportState>({ kind: 'loading' });
-  const [limit, setLimit] = useState(25);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<WorkLogPageSize>(25);
   const loading = state.kind === 'loading';
 
   useEffect(() => {
     const controller = new AbortController();
-    void apiFetch<PersonalWorkLog>('/api/v1/work-log/mine?' + applied.query, { signal: controller.signal })
+    void apiFetch<PersonalWorkLog>('/api/v1/work-log/mine?' + applied.query + '&page=' + page + '&pageSize=' + pageSize, { signal: controller.signal })
       .then(report => { if (!controller.signal.aborted) setState({ kind: 'ready', report }); })
       .catch(error => {
         if (controller.signal.aborted) return;
@@ -65,13 +67,21 @@ export function PersonalWorkLogReport() {
         setState({ kind: 'error', message });
       });
     return () => controller.abort();
-  }, [applied]);
+  }, [applied, page, pageSize]);
 
   const load = (request: ReturnType<typeof reportRequest>) => {
-    setLimit(25);
+    setPage(1);
     setState({ kind: 'loading' });
     setApplied({ ...request });
   };
+  const changePage = (next: number, size: WorkLogPageSize) => {
+    if (state.kind !== 'ready') return;
+    setState({ kind: 'loading', previous: state.report });
+    setPage(next);
+    setPageSize(size);
+  };
+  const report = state.kind === 'ready' ? state.report : state.kind === 'loading' ? state.previous : undefined;
+  const invalidTime = Boolean(filters.timeFrom && filters.timeTo && filters.timeFrom > filters.timeTo);
   const clearSource = () => {
     setFilters(current => ({ ...current, source: '' }));
     const params = new URLSearchParams(applied.query);
@@ -80,7 +90,7 @@ export function PersonalWorkLogReport() {
   };
   return <div className="grid min-w-0 gap-4">
     <form aria-label="تصفية تقرير الإنجاز" className="grid min-w-0 items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 sm:p-5"
-      onSubmit={event => { event.preventDefault(); if (!loading) load(reportRequest(filters)); }}>
+      onSubmit={event => { event.preventDefault(); if (!loading && !invalidTime) load(reportRequest(filters)); }}>
       <label className="grid min-w-0 gap-1 font-semibold">الفترة
         <select className={control} value={filters.period} onChange={event => setFilters({ ...filters, period: event.target.value as Period })}>
           {Object.entries(periods).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
@@ -110,32 +120,39 @@ export function PersonalWorkLogReport() {
           <option value="recent">الأحدث أولًا</option><option value="oldest">الأقدم أولًا</option><option value="title">حسب العنوان</option>
         </select>
       </label>
+      <label className="grid min-w-0 gap-1 font-semibold">حالة الإنجاز
+        <select className={control} value={filters.status} onChange={event => setFilters({ ...filters, status: event.target.value as Status })}>
+          <option value="">كل الحالات</option>
+          {Object.entries(statuses).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+        </select>
+      </label>
       <WorkLogTimeFields className="sm:col-span-2" control={control} values={{ timeFrom: filters.timeFrom, timeTo: filters.timeTo }}
         onChange={time => setFilters(current => ({ ...current, ...time }))} />
+      {invalidTime && <p role="alert" className="text-sm text-rose-700 sm:col-span-2">يجب أن يسبق وقت البداية وقت النهاية.</p>}
       <div className="flex flex-wrap gap-2 sm:col-span-2">
-        <button type="submit" disabled={loading} className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-60">
+        <button type="submit" disabled={loading || invalidTime} className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-60">
           عرض التقرير
         </button>
-        {(filters.period !== 'week' || filters.source || filters.q || filters.sort !== 'recent' || filters.timeFrom || filters.timeTo) &&
+        {(filters.period !== 'week' || filters.source || filters.status || filters.q || filters.sort !== 'recent' || filters.timeFrom || filters.timeTo) &&
           <button type="button" disabled={loading} className={secondary} onClick={() => { setFilters(initialFilters); load(reportRequest(initialFilters)); }}>مسح تصفية التقرير</button>}
       </div>
     </form>
 
-    {loading && <p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-slate-700">جارٍ تحميل تقرير الإنجاز…</p>}
+    {loading && !report && <p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-slate-700">جارٍ تحميل تقرير الإنجاز…</p>}
     {state.kind === 'error' && <div className="grid justify-items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-800">
       <p role="alert">{state.message}</p>
       <button type="button" onClick={() => load(applied)} className="min-h-11 rounded-lg border border-rose-200 bg-white px-3 font-semibold text-rose-800 hover:border-rose-400">إعادة المحاولة</button>
     </div>}
-    {state.kind === 'ready' && <ReportResults report={state.report} applied={applied} limit={limit}
-      onMore={() => setLimit(value => value + 25)} onClearSource={clearSource} />}
+    {report && <ReportResults report={report} applied={applied} busy={loading}
+      onPageChange={changePage} onClearSource={clearSource} />}
   </div>;
 }
 
-function ReportResults({ report, applied, limit, onMore, onClearSource }: {
-  report: PersonalWorkLog; applied: ReturnType<typeof reportRequest>; limit: number;
-  onMore: () => void; onClearSource: () => void;
+function ReportResults({ report, applied, busy, onPageChange, onClearSource }: {
+  report: PersonalWorkLog; applied: ReturnType<typeof reportRequest>; busy: boolean;
+  onPageChange: (page: number, size: WorkLogPageSize) => void; onClearSource: () => void;
 }) {
-  const shown = report.items.slice(0, limit);
+  const shown = report.items;
   const groups = new Map<string, PersonalWorkLogItem[]>();
   for (const item of shown) {
     const group = applied.sort === 'title' ? '' : item.workDate;
@@ -144,13 +161,14 @@ function ReportResults({ report, applied, limit, onMore, onClearSource }: {
     else groups.set(group, [item]);
   }
 
-  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-labelledby="personal-work-details">
+  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-labelledby="personal-work-details" aria-busy={busy}>
     <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-4 sm:px-5">
       <h2 id="personal-work-details" className="text-base font-bold">تفاصيل الإنجازات</h2>
       <p className="text-xs text-slate-600">
         <time dateTime={applied.from}>{arabicDate(applied.from)}</time>
         {applied.to !== applied.from && <> إلى <time dateTime={applied.to}>{arabicDate(applied.to)}</time></>}
         {' · '}{sourceFilters[applied.source]}
+        {applied.status && <> · {statuses[applied.status].label}</>}
         {applied.q && <> · بحث: <bdi className="break-all">{applied.q}</bdi></>}
         {(applied.timeFrom || applied.timeTo) && <> · <bdi>{applied.timeFrom || '00:00'} – {applied.timeTo || '23:59'}</bdi></>}
       </p>
@@ -192,9 +210,6 @@ function ReportResults({ report, applied, limit, onMore, onClearSource }: {
         })}
       </ul>
     </div>)}
-    {limit < report.items.length && <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
-      <p className="text-xs text-slate-600">يُعرض {number.format(shown.length)} من {number.format(report.items.length)}</p>
-      <button type="button" onClick={onMore} className={secondary}>عرض المزيد</button>
-    </div>}
+    {report.pagination && <WorkLogPagination pagination={report.pagination} busy={busy} onChange={onPageChange} />}
   </section>;
 }

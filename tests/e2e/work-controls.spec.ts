@@ -90,6 +90,8 @@ test('team tasks intersect every filter and reset restores excluded records', as
   const me = data.users.find((row: any) => row.d.email === 'admin@akhbar.tv').id;
   const other = data.users.find((row: any) => row.d.email === 'editor@akhbar.tv').id;
   const prefix = `team-${test.info().project.name}`;
+  // Search includes identifiers, so the control row must match neither the title nor the ID.
+  const excludedId = 'unrelated-' + test.info().project.name;
   const sample = data.tasks[0].d;
   await sync(page, [
     ['match', { assigneeId: me }],
@@ -99,11 +101,13 @@ test('team tasks intersect every filter and reset restores excluded records', as
     ['future', { assigneeId: me, dueDate: '2099-01-01T06:00:00.000Z' }],
     ['query', { assigneeId: me, title: 'مهمة خارج البحث', description: '' }],
   ].map(([id, overrides]) => ({
-    c: 'tasks', op: 'upsert', id: `${prefix}-${id}`,
-    d: { ...sample, id: `${prefix}-${id}`, title: `${prefix} ${id}`, status: 'TODO', priority: 'HIGH',
+    c: 'tasks', op: 'upsert', id: id === 'query' ? excludedId : prefix + '-' + id,
+    d: { ...sample, id: id === 'query' ? excludedId : prefix + '-' + id, title: `${prefix} ${id}`, status: 'TODO', priority: 'HIGH',
       dueDate: '2020-01-01T06:00:00.000Z', creatorId: me, ...overrides as object },
   })));
   await page.goto('/tasks');
+  await page.getByRole('button', { name: 'قائمة', exact: true }).click();
+  await page.getByRole('button', { name: /^الفلاتر/ }).click();
   await page.getByRole('searchbox', { name: 'بحث في المهام', exact: true }).fill(prefix);
   await page.locator('#tasks-status-filter').selectOption('TODO');
   await page.getByRole('combobox', { name: 'الأولوية', exact: true }).selectOption('HIGH');
@@ -115,8 +119,10 @@ test('team tasks intersect every filter and reset restores excluded records', as
   for (const id of ['priority', 'status', 'assignee', 'future']) {
     await expect(page.getByRole('button', { name: `تعديل المهمة: ${prefix} ${id}`, exact: true })).toHaveCount(0);
   }
-  await expect(page.getByRole('button', { name: 'تعديل المهمة: مهمة خارج البحث', exact: true })).toHaveCount(0);
+  const excluded = page.locator('[data-task-id="' + excludedId + '"]');
+  await expect(excluded).toHaveCount(0);
   await page.getByRole('button', { name: 'إعادة ضبط الفلاتر', exact: true }).click();
+  await page.getByRole('combobox', { name: 'عدد العناصر في الصفحة' }).selectOption('50');
   await expect(page.getByRole('searchbox', { name: 'بحث في المهام', exact: true })).toHaveValue('');
   for (const id of ['tasks-status-filter', 'tasks-priority-filter', 'tasks-assignee-filter', 'tasks-period']) {
     await expect(page.locator(`#${id}`)).toHaveValue('ALL');
@@ -126,6 +132,10 @@ test('team tasks intersect every filter and reset restores excluded records', as
   for (const id of ['priority', 'assignee', 'future']) {
     await expect(page.getByRole('button', { name: `تعديل المهمة: ${prefix} ${id}`, exact: true })).toBeVisible();
   }
+  await expect(excluded.getByRole('button', { name: 'تعديل المهمة: مهمة خارج البحث', exact: true })).toBeVisible();
+  await page.getByRole('searchbox', { name: 'بحث في المهام', exact: true }).fill(excludedId);
+  await expect(excluded).toBeVisible();
+  await expect(page.getByRole('button', { name: 'تعديل المهمة: ' + prefix + ' match', exact: true })).toHaveCount(0);
   await fitsViewport(page);
 });
 

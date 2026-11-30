@@ -449,15 +449,17 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
-  listTrashPageAfter(collections: readonly CollectionName[], after: TrashPagePosition | null, limit: number) {
+  listTrashPageAfter(collections: readonly CollectionName[], after: TrashPagePosition | null, limit: number,
+    order: 'newest' | 'oldest' = 'newest') {
     if (collections.length === 0) return [];
     const date = "deleted_at";
     const scope = collections.map(() => '?').join(', ');
-    const cursor = after ? `AND (${date} < ? OR (${date} = ? AND (collection > ? OR (collection = ? AND id > ?))))` : '';
+    const comparison = order === 'oldest' ? '>' : '<';
+    const cursor = after ? `AND (${date} ${comparison} ? OR (${date} = ? AND (collection > ? OR (collection = ? AND id > ?))))` : '';
     const values = after ? [after.deletedAt, after.deletedAt, after.collection, after.collection, after.id] : [];
     const rows = this.db.prepare(`SELECT *, ${date} AS trashed_at FROM entities
       WHERE collection IN (${scope}) AND deleted = 0 AND ${date} <> '' ${cursor}
-      ORDER BY trashed_at DESC, collection ASC, id ASC LIMIT ?`)
+      ORDER BY trashed_at ${order === 'oldest' ? 'ASC' : 'DESC'}, collection ASC, id ASC LIMIT ?`)
       .all(...collections, ...values, limit) as (RawEntityRow & { trashed_at: string })[];
     return rows.map(row => ({ row: this.decodeEntityRow(row), deletedAt: row.trashed_at }));
   }

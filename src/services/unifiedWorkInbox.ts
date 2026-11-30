@@ -1,11 +1,12 @@
-import type { EditorialTask } from '../types';
+import type { EditorialTask, NewsPriority, TaskStatus } from '../types';
+import { taskAssigneeId, taskAssigneeName } from '../shared/assignedWork';
 import { isTaskClosed, normalizeTaskStatus, taskOverdueMs } from '../shared/taskWorkflow';
 import { statusLabel } from '../shared/labels';
 import { isStepOpen, isStepOwnLate, stepStatusName, stepTypeName, type CardStep, type ProductionCard, type StepType } from '../shared/productionCards';
-import { isRequestClosed, requestStatusName, requestTypeOf } from '../shared/production';
+import { isRequestClosed, requestStatusName, requestTypeOf, type DeptRequest } from '../shared/production';
 import type { PersonalTask } from '../shared/personalTasks';
 import { matchesQuery } from '../shared/search';
-import { isMyTask } from './taskBoard';
+import { compareWorkCreatedAt, isMyTask } from './taskBoard';
 
 export type UnifiedWorkSource = 'TASK' | 'CARD_STEP' | 'REQUEST' | 'PERSONAL_TASK';
 
@@ -24,11 +25,18 @@ export interface UnifiedWorkItem {
   title: string;
   subtitle?: string;
   statusLabel: string;
+  status: TaskStatus;
+  priority: 'URGENT' | 'HIGH' | 'NORMAL' | 'LOW';
+  assigneeId?: string;
+  assigneeName?: string;
+  categoryId?: string;
+  searchTerms?: string[];
   urgent: boolean;
   overdue: boolean;
   blocked: boolean;
   claimable?: boolean;
   dueAt?: string;
+  createdAt?: string;
   path: string;
   /** Present when source === 'TASK' so TasksView can open the drawer directly. */
   taskId?: string;
@@ -43,6 +51,8 @@ export interface UnifiedWorkEnabledModules {
 
 export interface UnifiedWorkInput {
   userId: string;
+  userName?: string;
+  assigneeNames?: ReadonlyMap<string, string>;
   departmentId?: string;
   now: number;
   /** Strictly controls which modules are included — disabled modules are never emitted. */
@@ -52,9 +62,15 @@ export interface UnifiedWorkInput {
   cards: ProductionCard[];
   stepTypes: StepType[];
   canClaimStepFn?: (step: CardStep) => boolean;
-  requests: any[];
+  requests: DeptRequest[];
   personalTasks: PersonalTask[];
   searchQuery?: string;
+}
+
+function normalizedPriority(priority?: NewsPriority): UnifiedWorkItem['priority'] {
+  if (priority === 'CRITICAL') return 'URGENT';
+  if (priority === 'URGENT' || priority === 'HIGH' || priority === 'LOW') return priority;
+  return 'NORMAL';
 }
 
 const isPastIso = (iso: string | undefined, now: number) => {
@@ -76,6 +92,8 @@ const deadlineTs = (iso?: string) => {
 export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[] {
   const {
     userId,
+    userName,
+    assigneeNames,
     departmentId,
     now,
     enabledModules,
@@ -108,10 +126,17 @@ export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[
         title: task.title,
         subtitle: task.description?.trim() || undefined,
         statusLabel: statusLabel(status, 'task'),
+        status,
+        priority: normalizedPriority(task.priority),
+        assigneeId: taskAssigneeId(task),
+        assigneeName: taskAssigneeName(task) || assigneeNames?.get(userId) || userName,
+        categoryId: task.categoryId,
+        searchTerms: [task.relatedEntityTitle || '', task.relatedEntityId || ''],
         urgent,
         overdue,
         blocked: status === 'BLOCKED',
         dueAt: task.dueDate,
+        createdAt: task.createdAt,
         path: `/tasks/${encodeURIComponent(task.id)}`,
       });
     }
@@ -134,11 +159,17 @@ export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[
           title: step.title ? `${card.title} — ${step.title}` : card.title,
           subtitle: stepTypeName(stepTypes, step.type),
           statusLabel: stepStatusName(step.status),
+          status: normalizeTaskStatus(step.status),
+          priority: normalizedPriority(card.priority),
+          assigneeId: step.assigneeId,
+          assigneeName: step.assigneeName || (step.assigneeId ? assigneeNames?.get(step.assigneeId) : undefined),
+          searchTerms: [step.id],
           urgent: card.priority === 'URGENT',
           overdue: isStepOwnLate(card, step, now),
           blocked: step.status === 'BLOCKED',
           claimable,
           dueAt,
+          createdAt: step.receiptAssignedAt || card.createdAt,
           path: `/cards/${encodeURIComponent(card.id)}`,
         });
       }
@@ -158,13 +189,19 @@ export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[
         sourceLabel: UNIFIED_SOURCE_LABELS.REQUEST,
         id: req.id,
         title: typeName ? `${typeName}: ${req.title}` : req.title,
-        subtitle: req.description?.trim() || undefined,
+        subtitle: req.details?.trim() || (req as DeptRequest & { description?: string }).description?.trim() || undefined,
         statusLabel: requestStatusName(req.status),
+        status: req.status === 'ACCEPTED' ? 'IN_PROGRESS' : 'TODO',
+        priority: normalizedPriority(req.priority),
+        assigneeId: req.assigneeId || req.addressedToId,
+        assigneeName: req.assigneeName || req.addressedToName || (direct ? userName : undefined),
+        searchTerms: [req.requesterName, req.link?.title || ''],
         urgent: req.priority === 'URGENT',
         overdue: isPastIso(req.dueAt, now),
         blocked: false,
         claimable: !direct && deptQueue,
         dueAt: req.dueAt,
+        createdAt: req.createdAt,
         path: `/requests/${encodeURIComponent(req.id)}`,
       });
     }
@@ -181,20 +218,28 @@ export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[
         title: pt.title,
         subtitle: pt.notes?.trim() || undefined,
         statusLabel: 'مفتوحة',
+        status: 'TODO',
+        priority: 'NORMAL',
+        assigneeId: userId,
+        assigneeName: userName,
         urgent: false,
         overdue: isPastIso(pt.dueAt, now),
         blocked: false,
         dueAt: pt.dueAt,
+        createdAt: pt.createdAt,
         path: `/personal-tasks/${encodeURIComponent(pt.id)}`,
       });
     }
   }
 
   const filtered = searchQuery.trim()
-    ? items.filter((item) => matchesQuery(searchQuery, item.title, item.subtitle, item.sourceLabel, item.statusLabel))
+    ? items.filter((item) => matchesQuery(searchQuery, item.id, item.title, item.subtitle, item.sourceLabel, item.statusLabel, item.assigneeName, item.searchTerms))
     : items;
 
-  return filtered.sort((a, b) => {
+  return filtered.sort(compareUnifiedFollowUp);
+}
+
+function compareUnifiedFollowUp(a: UnifiedWorkItem, b: UnifiedWorkItem): number {
     const claimCmp = Number(!!a.claimable) - Number(!!b.claimable);
     if (claimCmp !== 0) return claimCmp;
     const hotA = a.urgent || a.overdue || a.blocked ? 0 : 1;
@@ -209,6 +254,17 @@ export function buildUnifiedWorkItems(input: UnifiedWorkInput): UnifiedWorkItem[
     const dA = deadlineTs(a.dueAt);
     const dB = deadlineTs(b.dueAt);
     if (dA !== dB) return dA < dB ? -1 : 1;
-    return a.title.localeCompare(b.title, 'ar');
+    return a.title.localeCompare(b.title, 'ar') || a.key.localeCompare(b.key);
+}
+
+export function orderUnifiedWork(items: readonly UnifiedWorkItem[], sort: 'FOLLOW_UP' | 'DUE' | 'PRIORITY' | 'TITLE' | 'NEWEST' | 'OLDEST') {
+  if (sort === 'FOLLOW_UP') return items;
+  const rank = { URGENT: 0, HIGH: 1, NORMAL: 2, LOW: 3 };
+  return [...items].sort((a, b) => {
+    const order = sort === 'TITLE' ? a.title.localeCompare(b.title, 'ar')
+      : sort === 'PRIORITY' ? rank[a.priority] - rank[b.priority]
+      : sort === 'NEWEST' || sort === 'OLDEST' ? compareWorkCreatedAt(a.createdAt, b.createdAt, sort === 'NEWEST')
+      : deadlineTs(a.dueAt) === deadlineTs(b.dueAt) ? 0 : deadlineTs(a.dueAt) < deadlineTs(b.dueAt) ? -1 : 1;
+    return order || compareUnifiedFollowUp(a, b);
   });
 }

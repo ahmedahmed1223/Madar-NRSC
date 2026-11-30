@@ -8,7 +8,7 @@ describe('task status buttons', () => {
     expect(canChangeTaskStatus({ assigneeId: undefined }, 'u1', false)).toBe(false);
     expect(canChangeTaskStatus({ assigneeId: 'u2' }, 'u1', true)).toBe(true);
   });
-  it('open on the list unless this device chose the board', () => {
-    expect(savedTaskView()).toBe('LIST');
+  it('opens on the unified inbox when no display choice is stored', () => {
+    expect(savedTaskView()).toBe('UNIFIED');
   });
 });

@@ -31,6 +31,17 @@ async function captureFrame(stream: MediaStream): Promise<Blob> {
   }
 }
 
+export function CgBroadcastCaptureLink({ bridgeLiveUrl, className = cgButton, stationName }: {
+  bridgeLiveUrl: string; className?: string; stationName?: string;
+}) {
+  return <a className={className + ' inline-flex min-h-11 items-center justify-center gap-2'} href={bridgeLiveUrl}
+    target="_blank" rel="noopener noreferrer" title="يفتح صفحة الالتقاط في الجسر في تبويب جديد">
+    <Camera size={17} aria-hidden="true" />
+    <span>التقاط صورة من البث{stationName ? ' · ' + stationName : ''}</span>
+    <ExternalLink size={13} aria-hidden="true" />
+  </a>;
+}
+
 export function CgScreenCapture({ bridgeLiveUrl }: { bridgeLiveUrl?: string }) {
   const [capturing, setCapturing] = useState(false);
   const [capture, setCapture] = useState<Capture>();
@@ -76,10 +87,7 @@ export function CgScreenCapture({ bridgeLiveUrl }: { bridgeLiveUrl?: string }) {
 
   if (!supported && !bridgeLiveUrl) return null;
   return <div className={cgRow}>
-    {bridgeLiveUrl && <a className={cgButton + ' inline-flex items-center gap-2'} href={bridgeLiveUrl}
-      target="_blank" rel="noopener noreferrer" title="لقطة من خرج البث عبر حسابك في الجسر">
-      <ExternalLink size={16} aria-hidden="true" /> فتح الالتقاط في الجسر
-    </a>}
+    {bridgeLiveUrl && <CgBroadcastCaptureLink bridgeLiveUrl={bridgeLiveUrl} />}
     {supported && <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled={capturing}
       title="التقاط لقطة من نافذة أو شاشة تختارها" onClick={() => void snapshot()}>
       <Camera size={17} aria-hidden="true" /> {capturing ? 'جارٍ التقاط الشاشة…' : 'التقاط شاشة'}

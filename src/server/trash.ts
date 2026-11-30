@@ -1,15 +1,25 @@
+import { z } from 'zod';
+import { matchesQuery } from '../shared/search';
+import { stationWall } from '../shared/stationTime';
+import { stationTimeZone } from '../shared/dates';
 import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
 import { moduleForCollection } from '../shared/moduleAccess';
 import { findUserRole } from '../shared/rbac';
 import { canOpenScreen } from '../shared/screens';
-import { isTrashCollection, mayManageTrashCollection, TRASH_COLLECTIONS, TRASH_SECTIONS, type TrashCollection, type TrashItem, type TrashPage, type TrashScreen } from '../shared/trash';
+import { isTrashCollection, mayManageTrashCollection, TRASH_COLLECTIONS, TRASH_SECTIONS, type TrashCollection, type TrashFilters, type TrashItem, type TrashPage, type TrashScreen } from '../shared/trash';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase, TrashPagePosition } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { canRead, POLICIES, type PolicyInput } from './policy';
 import type { TrashRetentionPolicy } from './retention';
 
-const PAGE_SIZE = 50;
+export const trashFiltersSchema = z.object({
+  q: z.string().trim().max(120).optional(),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  order: z.enum(['newest', 'oldest']).optional(),
+  limit: z.enum(['25', '50']).transform(value => value === '25' ? 25 as const : 50 as const).optional(),
+}).refine(value => !value.from || !value.to || value.from <= value.to);
 const SCAN_SIZE = 100;
 
 export function trashScope(auth: AuthContext): TrashCollection[] {
@@ -39,7 +49,7 @@ export function decodeTrashCursor(value: unknown): (TrashPagePosition & { collec
 }
 
 export function readTrashPage(db: NewsroomDatabase, auth: AuthContext, scope: { collection?: TrashCollection; section?: TrashScreen },
-  after: TrashPagePosition | null, retention: TrashRetentionPolicy): TrashPage {
+  after: TrashPagePosition | null, retention: TrashRetentionPolicy, filters: TrashFilters = {}): TrashPage {
   const collections = trashScope(auth);
   const { section, collection } = scope;
   if (!section && !collection) return { items: [], collections, nextCursor: null, retentionDays: retention.defaultDays };
@@ -55,23 +65,31 @@ export function readTrashPage(db: NewsroomDatabase, auth: AuthContext, scope: { 
     return records;
   };
   const lookup = (target: CollectionName, id: string) => db.getRow(target, id)?.d;
+  const { q = '', from, to, order, limit = 50 } = filters;
+  const zone = stationTimeZone(db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC';
   let cursor = after;
-  while (items.length <= PAGE_SIZE) {
-    const rows = db.listTrashPageAfter(selected, cursor, SCAN_SIZE);
+  while (items.length <= limit) {
+    const rows = db.listTrashPageAfter(selected, cursor, SCAN_SIZE, order);
     for (const { row, deletedAt } of rows) {
       cursor = { collection: row.c, id: row.id, deletedAt };
-      if (!isTrashCollection(row.c) || !Number.isFinite(Date.parse(deletedAt)) || !canRestoreTrashRecord(auth, row.c, row.d, lookup, list)) continue;
+      const deletedAtMs = Date.parse(deletedAt);
+      if (!isTrashCollection(row.c) || !Number.isFinite(deletedAtMs)) continue;
+      if (from || to) {
+        const day = stationWall(deletedAtMs, zone).date;
+        if ((from && day < from) || (to && day > to)) continue;
+      }
       const title = [row.d.title, row.d.name, row.d.fullName, row.d.originalName, row.d.fileName].find(value => typeof value === 'string' && value.trim());
+      if (!matchesQuery(q, title || row.id) || !canRestoreTrashRecord(auth, row.c, row.d, lookup, list)) continue;
       const { days, activeSince } = retention.byCollection[row.c];
       const retentionDays = activeSince && deletedAt < activeSince ? 0 : days;
       items.push({ collection: row.c, id: row.id, title: title?.trim() || row.id,
         deletedAt, version: row.v, retentionDays });
-      if (items.length > PAGE_SIZE) break;
+      if (items.length > limit) break;
     }
     if (rows.length < SCAN_SIZE) break;
   }
   let nextCursor: string | null = null;
-  if (items.length > PAGE_SIZE) {
+  if (items.length > limit) {
     items.pop();
     const last = items[items.length - 1];
     nextCursor = Buffer.from(`${last.deletedAt}~${last.collection}~${last.id}`).toString('base64url');

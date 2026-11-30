@@ -130,6 +130,7 @@ test('task creation preserves the draft on refusal and a later status move waits
     const blocked = (await bootstrap()).collections.tasks.find((row: any) => row.id === proposedId).d;
     expect(blocked.blockedReason).toBe('بانتظار تأكيد المصدر');
     expect(blocked.execution.runningSince).toBeUndefined();
+    await page.getByRole('button', { name: /^الفلاتر/ }).click();
     const period = page.getByRole('combobox', { name: 'موعد التسليم', exact: true });
     await period.selectOption('TODAY');
     await expect(task).toHaveCount(0);
