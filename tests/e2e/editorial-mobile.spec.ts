@@ -33,7 +33,13 @@ for (const width of [390, 768, 1440]) {
     await page.getByRole('button', { name: 'العودة للنشرات', exact: true }).click();
     if (width < 640) await page.getByRole('combobox', { name: 'أقسام النشرات', exact: true }).selectOption('WORK');
     else await page.getByRole('tab', { name: 'مساحة العمل', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'مساحة عمل مدير النشرة' })).toBeVisible();
+    const workspace = page.getByRole('region', { name: 'مساحة عمل مدير النشرة' });
+    await expect(workspace.getByRole('heading', { name: 'متابعة إعداد النشرات' })).toBeVisible();
+    await expect(workspace.getByRole('button', { name: /^نواقص الجاهزية/ })).toBeVisible();
+    await workspace.getByRole('button', { name: 'عمل الفريق', exact: true }).click();
+    await expect(workspace.getByRole('heading', { name: 'القمة الاقتصادية', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: 'test-results/bulletin-workspace-' + width + '.png', fullPage: true });
     expect(errors).toEqual([]);
     await close();
   });
@@ -93,5 +99,29 @@ test('a mobile approver can take over an existing review from additional actions
     await admin.close();
     await reviewer.close();
     await writer.close();
+  }
+});
+
+test('the bulletin workspace opens review and readiness in the existing rundown', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  try {
+    const workspace = page.getByRole('region', { name: 'مساحة عمل مدير النشرة' });
+    const tab = page.getByRole('tab', { name: 'مساحة العمل', exact: true });
+    await page.goto('/bulletins');
+    await tab.click();
+    await workspace.getByRole('button', { name: /^بانتظار اعتمادي/ }).click();
+    const awaiting = workspace.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'القمة الاقتصادية', exact: true }) });
+    await awaiting.getByRole('button', { name: 'فتح للمراجعة: القمة الاقتصادية', exact: true }).click();
+    await expect(page).toHaveURL(/\/bulletins\/bul-demo-main$/);
+    await expect(page.getByTestId('story-editor').locator('#story-slug')).toHaveValue('القمة الاقتصادية');
+    await page.getByTestId('story-editor').getByRole('button', { name: 'إغلاق', exact: true }).click();
+    await page.getByRole('button', { name: 'العودة للنشرات', exact: true }).click();
+    await tab.click();
+    await workspace.getByRole('button', { name: 'عمل الفريق', exact: true }).click();
+    await workspace.getByRole('button', { name: /^نواقص الجاهزية/ }).click();
+    await workspace.getByRole('button', { name: /^عرض النواقص:/ }).first().click();
+    await expect(page.getByRole('region', { name: 'جاهزية النشرة' })).toBeFocused();
+  } finally {
+    await close();
   }
 });

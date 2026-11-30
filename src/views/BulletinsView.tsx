@@ -1,6 +1,6 @@
 import { BulletinImportWizard } from '../components/bulletins/BulletinImportWizard';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
-import { ManagerWorkQueue } from '../components/bulletins/ManagerWorkQueue';
+import { ManagerWorkQueue, type WorkspaceDestination } from '../components/bulletins/ManagerWorkQueue';
 import { confirmDialog } from '../services/dialogs';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { ApprovalChainEditor } from '../components/bulletins/ApprovalChainEditor';
@@ -81,8 +81,19 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
   const [formatDraft, setFormatDraft] = useState<FormatDraft | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => { void dataStore.searchCollection('bulletins', date).catch(() => undefined); }, [date]);
-  const openRundown = (id: string, edit = false) => {
-    void dataStore.loadCollectionContext('bulletins', id).then(() => onOpenBulletin(id, edit)).catch(error => flash(false, error instanceof Error ? error.message : 'تعذر تحميل سياق النشرة'));
+  const openRundown = async (id: string, edit = false, destination?: WorkspaceDestination) => {
+    try {
+      await dataStore.loadCollectionContext('bulletins', id);
+      try {
+        if (destination?.kind === 'story') sessionStorage.setItem('madar-open-bulletin-story', destination.storyId);
+        if (destination?.kind === 'readiness') sessionStorage.setItem('madar-focus-bulletin-readiness', id);
+      } catch {
+        // Opening the rundown still works if browser storage is unavailable.
+      }
+      onOpenBulletin(id, edit);
+    } catch (error) {
+      flash(false, error instanceof Error ? error.message : 'تعذر تحميل سياق النشرة');
+    }
   };
 
   const flash = (ok: boolean, text: string) => {
@@ -219,7 +230,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
           <h1 className="text-xl sm:text-2xl font-bold text-slate-800 flex items-center gap-2">
             النشرات
           </h1>
-          <p className="text-xs text-slate-500 mt-1">رانداون النشرة، قصصها وتوقيتها واعتمادها قبل الهواء.</p>
+          <p className="mt-1 text-sm text-slate-700">خطّط للنشرات من الجدول والقوالب، ورتّب القصص في الرانداون وتابع اعتمادها قبل البث.</p>
         </div>
         {canManage && tab === 'DAY' && (
           <div className="flex flex-wrap gap-2">
@@ -255,7 +266,9 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
         </p>
       )}
 
-      {tab === 'WORK' && <ManagerWorkQueue currentUser={currentUser} onOpen={onOpenBulletin} />}
+      {tab === 'WORK' && <ManagerWorkQueue currentUser={currentUser}
+        onOpen={(id, destination) => openRundown(id, false, destination)}
+        onShowSchedule={() => setTab('DAY')} onCreate={canManage ? openNew : undefined} />}
       {tab === 'DAY' && (
         <>
           <div role="group" aria-label="تاريخ عرض النشرات" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">

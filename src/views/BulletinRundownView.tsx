@@ -107,6 +107,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   const [editing, setEditing] = useState<Partial<BulletinStory> | null>(null);
   useEffect(() => {
     try {
+      if (sessionStorage.getItem('madar-focus-bulletin-readiness') === bulletinId) {
+        sessionStorage.removeItem('madar-focus-bulletin-readiness');
+        document.getElementById('bulletin-readiness')?.focus();
+        return;
+      }
       const requested = sessionStorage.getItem('madar-open-bulletin-story');
       if (!requested) return;
       const selected = apiService.getBulletinStories(bulletinId).find(s => s.id === requested);
