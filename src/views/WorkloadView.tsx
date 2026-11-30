@@ -1,3 +1,4 @@
+import { stationTimeZone } from '../shared/dates';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Copy, Download, Printer, Scale, Send, X } from 'lucide-react';
 import type { User } from '../types';
@@ -257,7 +258,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const comparedStations = groupedStations ? visibleStations.filter((s) => inStation(s.id)) : visibleStations;
   const stationRows = useMemo(() => loadByStation(teamItems, teamUsers, comparedStations, period), [teamItems, teamUsers, comparedStations, period]);
   const now = Date.now();
-  const roster = apiService.getRoster();
+  const onDuty = new Set(onDutyAt(apiService.getRoster(), now, undefined, stationTimeZone(settings.defaultTimezone)).map(entry => entry.userId));
   const userById = new Map(visibleUsers.map((u) => [u.id, u]));
   const peopleRows = loadByPerson(filteredItems, peopleUsers, period).map((r) => {
     const u = userById.get(r.id);
@@ -267,7 +268,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
       jobTitle: u?.jobTitle,
       departmentId: u ? departmentIdOf(u) : '',
       roleName: u ? roleOf(u) : '',
-      onDuty: onDutyAt(roster.filter((e) => e.userId === r.id), now).length > 0,
+      onDuty: onDuty.has(r.id),
     };
   });
   const heavy = heavyThreshold(peopleRows);

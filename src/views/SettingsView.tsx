@@ -4,6 +4,7 @@ import { RbacService } from '../services/rbacService';
 import { confirmDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
 import { FormPage } from '../components/common/FormPage';
+import { CgSettingsView } from './CgSettingsView';
 import { SettingsNav, GENERAL_LABEL, GENERAL_INPUT, isSettingsSection, SETTINGS_SECTION_KEY, SETTINGS_SECTION_SCOPE, type SettingsSection } from '../components/settings/SettingsNav';
 export type { SettingsSection } from '../components/settings/SettingsNav';
 import { matchesQuery } from '../shared/search';
@@ -621,6 +622,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'system' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && (
         <button type="button" className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" onClick={() => void chooseSection('modules')}>إدارة إتاحة الوحدات</button>
       )}
+      {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
       {section === 'system' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-system-title">
         <div>

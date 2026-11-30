@@ -1,7 +1,7 @@
 import type { WorkLogTemplate } from './workLogTemplates';
 
 export type WorkLogSource = {
-  kind: 'task' | 'news' | 'episode' | 'bulletin' | 'media' | 'productionCard' | 'departmentRequest';
+  kind: 'task' | 'news' | 'episode' | 'bulletin' | 'media' | 'productionCard' | 'departmentRequest' | 'cgBulletin' | 'cgDaily';
   id: string;
 };
 

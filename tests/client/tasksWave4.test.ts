@@ -191,14 +191,14 @@ describe('Assignee on-duty and open-load indicators', () => {
     const localMidday = new Date(2026, 10, 18, 10, 0, 0).getTime();
     const map = buildAssigneeLoadMap(tasks, cards, roster, localMidday);
 
-    expect(map.get('u1')).toEqual({ onDuty: true, openTasks: 1, openCardSteps: 1, totalOpen: 2 });
-    expect(map.get('u2')).toEqual({ onDuty: false, openTasks: 1, openCardSteps: 0, totalOpen: 1 });
+    expect(map.get('u1')).toEqual({ onDuty: true, rostered: true, openTasks: 1, openCardSteps: 1, totalOpen: 2 });
+    expect(map.get('u2')).toEqual({ onDuty: false, rostered: false, openTasks: 1, openCardSteps: 0, totalOpen: 1 });
 
     expect(formatAssigneeOptionLabel({ id: 'u1', fullName: 'أحمد محمود', jobTitle: 'مصور' }, map.get('u1'))).toBe(
-      'أحمد محمود — مصور · مناوب الآن · 2 قيد العمل',
+      'أحمد محمود — مصور · على الدوام · 2 قيد العمل',
     );
     expect(formatAssigneeOptionLabel({ id: 'u3', fullName: 'سارة علي', jobTitle: 'محررة' }, map.get('u3'))).toBe(
-      'سارة علي — محررة · متاح',
+      'سارة علي — محررة · الدوام غير محدد · بلا عمل مفتوح',
     );
   });
 });

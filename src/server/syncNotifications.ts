@@ -1,3 +1,4 @@
+import { stationTimeZone } from '../shared/dates';
 import { CollectionName, SINGLETON_ID } from '../shared/collections';
 import { buildAuthContext, type AuthContext } from './auth';
 import { canRead } from './policy';
@@ -178,7 +179,8 @@ export function notifyComment(db: NewsroomDatabase, c: TeamComment, auth: AuthCo
 
 /** Tells the right people about a request: the target department's on-duty staff, or the requester. */
 export function notifyRequest(db: NewsroomDatabase, before: any, after: DeptRequest, auth: AuthContext): void {
-  const departments = departmentsOf(db.getRow('settings', SINGLETON_ID)?.d);
+  const settings = db.getRow('settings', SINGLETON_ID)?.d;
+  const departments = departmentsOf(settings);
   const type = requestTypeOf(after.type);
   const recipients = new Set<string>();
   let title = '';
@@ -191,7 +193,7 @@ export function notifyRequest(db: NewsroomDatabase, before: any, after: DeptRequ
     title = `أُعيد توجيه الطلب إلى ${after.addressedToName}`;
   } else if (!before) {
     const atDestination = (id: string) => { const member = db.getRow('users', id)?.d; return !after.stationId || !member?.stationId || member.stationId === after.stationId; };
-    const onDuty = onDutyAt(listData(db, 'roster') as RosterEntry[], Date.now(), after.departmentId).map((e) => e.userId).filter(atDestination);
+    const onDuty = onDutyAt(listData(db, 'roster') as RosterEntry[], Date.now(), after.departmentId, stationTimeZone(settings?.defaultTimezone)).map((e) => e.userId).filter(atDestination);
     const members = listData(db, 'users')
       .filter((u: any) => u.isActive !== false && departmentIdOf(u, departments) === after.departmentId && atDestination(u.id))
       .map((u: any) => u.id);

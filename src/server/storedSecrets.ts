@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { TransferStore } from './databaseTransfer';
 
 export const storedSecretKeyFormat = /^[a-f0-9]{64}$/i;
-const protectedMetaKeys = ['storage.dropbox.credentials', 'storage.gdrive.credentials', 'vapid_keys'];
+const protectedMetaKeys = ['storage.dropbox.credentials', 'storage.gdrive.credentials', 'vapid_keys', 'integrations.cg.credentials'];
 const prefix = 'enc:v1:';
 
 export interface StoredSecretsOptions {
@@ -72,7 +72,7 @@ export class StoredSecrets {
   migrate(database: TransferStore, verifyOnly = false) {
     return database.transaction(() => {
       let changed = false;
-      const meta = database.prepare('SELECT key, value FROM meta WHERE key IN (?, ?, ?)')
+      const meta = database.prepare('SELECT key, value FROM meta WHERE key IN (' + protectedMetaKeys.map(() => '?').join(', ') + ')')
         .all(...protectedMetaKeys) as { key: string; value: string }[];
       const setMeta = database.prepare('UPDATE meta SET value = ? WHERE key = ?');
       for (const { key, value } of meta) {

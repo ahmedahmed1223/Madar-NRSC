@@ -13,7 +13,7 @@ import { assignmentScope } from '../../shared/assignmentScope';
 import type { WorkReminderOptions } from '../../shared/workReminders';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import type { User } from '../../types';
-import { INPUT, LABEL, candidateLabel, cardCandidates, when } from './cardUi';
+import { INPUT, LABEL, candidateLabel, cardCandidates, when, useCardAssigneeDuty } from './cardUi';
 import { useConfirmedCardSave } from './useConfirmedCardSave';
 
 interface AssignFromTemplatePageProps {
@@ -29,6 +29,7 @@ const fromInput = (value: string) => (value ? fromLocalInputValue(value) : undef
 
 /** «تكليف من قالب»: pick a workflow, fill in the details, resolve who does each step, preview, create. */
 export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ isOpen, onClose, templateId, currentUser, onCreated }) => {
+  const duty = useCardAssigneeDuty(isOpen);
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
   const departments = departmentsOf(settings);
@@ -198,7 +199,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
                           {candidates.length > 0 && (
                             <optgroup label="المطابقون للقاعدة">
                               {candidates.map((c) => (
-                                <option key={c.id} value={c.id}>{candidateLabel(c, stations)}</option>
+                                <option key={c.id} value={c.id}>{candidateLabel(c, stations)} · {duty(c.id)}</option>
                               ))}
                             </optgroup>
                           )}
@@ -211,7 +212,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
                           {others.length > 0 && (
                             <optgroup label="زملاء آخرون">
                               {others.map((c) => (
-                                <option key={c.id} value={c.id}>{candidateLabel(c, stations)}</option>
+                                <option key={c.id} value={c.id}>{candidateLabel(c, stations)} · {duty(c.id)}</option>
                               ))}
                             </optgroup>
                           )}

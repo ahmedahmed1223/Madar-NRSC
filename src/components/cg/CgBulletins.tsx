@@ -1,0 +1,147 @@
+import { useState } from 'react';
+import { Modal } from '../common/Modal';
+import { confirmDialog } from '../../services/dialogs';
+import { bridgePath, cgCommand, cgPagePath, type CgField, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
+import { CgError, CgFields, CgPager, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
+import { CgBulletinActions } from './CgBulletinActions';
+import { CgBulletinMedia } from './CgBulletinMedia';
+
+export interface BulletinRow { id: string; values: Record<string, string>; media: string[]; skipped: boolean }
+export interface Bulletin {
+  id: string; name: string; design: string; revision: number; page: number; pageCount: number; total: number; onAir: boolean;
+  fields: CgField[]; rows: BulletinRow[]; playbackSupported: boolean; headlinePaste: boolean; canUploadPhoto: boolean; photoFields?: string[];
+  timing?: { delayFrames: number; introExtraFrames: number; lastRowFrames: number; syncToLoop: boolean };
+}
+type Designs = { designs: { key: string; label: string }[] };
+type RowEdit = { revision: number; rowId?: string; values: Record<string, string> };
+type NameMode = 'create' | 'copy' | 'rename' | 'design';
+
+export function CgBulletins(props: CgPanelProps) {
+  const { station, canEdit } = props;
+  const [term, setTerm] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const [id, setId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const list = useCgQuery<CgPage>(id ? null : bridgePath(station.id, cgPagePath('/bulletins', page, search)));
+  const open = (next: Bulletin) => { setCreating(false); setId(next.id); };
+  if (id) return <CgBulletinEditor key={id} {...props} id={id} onSelect={setId} />;
+  return <section className={cgPanel}>
+    <CgTitle title="مكتبة الموجز" note={list.data && list.data.total + ' موجز في القائمة'}>
+      <button type="button" className={cgButton} onClick={() => void list.refresh()}>تحديث</button>
+      {canEdit && <button type="button" className={cgPrimary} onClick={() => setCreating(true)}>إنشاء موجز</button>}
+    </CgTitle>
+    <form className={cgRow} onSubmit={event => { event.preventDefault(); setSearch(term); setPage(0); }}>
+      <input aria-label="بحث الموجز" type="search" className={cgInput + ' sm:max-w-sm'} value={term} onChange={event => setTerm(event.target.value)} />
+      <button className={cgButton}>بحث</button>
+    </form>
+    <CgError error={list.error} />
+    {list.pending && <p role="status">جارٍ تحميل الموجزات…</p>}
+    {list.data?.items.length === 0 && <p>لا توجد موجزات محفوظة.</p>}
+    <ul className="divide-y divide-slate-200">{list.data?.items.map((item, index) => <li key={item.id ?? index} className={cgRow + ' justify-between py-2'}>
+      <div className="min-w-0"><p dir="auto" className="break-words font-semibold">{item.title}</p><p className="text-xs text-slate-600">{item.rows ?? 0} صف · {item.state === 'on_air' ? 'على الهواء' : 'محفوظ'}</p></div>
+      {item.id && <button type="button" className={cgButton} aria-label={'فتح ' + item.title} onClick={() => setId(item.id!)}>فتح</button>}
+    </li>)}</ul>
+    {list.data && <CgPager page={list.data.page} count={list.data.pageCount} onPage={setPage} />}
+    {creating && <CgBulletinName stationId={station.id} mode="create" onClose={() => setCreating(false)} onSaved={open} />}
+  </section>;
+}
+
+function CgBulletinEditor({ station, canEdit, canAir, id, onSelect }: CgPanelProps & { id: string; onSelect: (id: string | null) => void }) {
+  const [page, setPage] = useState(0);
+  const record = useCgQuery<Bulletin>(bridgePath(station.id, cgPagePath('/bulletins/' + encodeURIComponent(id) + '/editor', page)));
+  const [rowEdit, setRowEdit] = useState<RowEdit | null>(null);
+  const [nameMode, setNameMode] = useState<NameMode | null>(null);
+  const command = useCgCommand();
+  const bulletin = record.data;
+  const edit = (body: object, after?: () => void) => command.run(async () => {
+    try { await cgCommand(station.id, '/bulletins/editor', { id, page, ...body }); after?.(); }
+    finally { await record.refresh(); }
+  });
+  const pendingEdit = Boolean(rowEdit || nameMode);
+  return <div className="space-y-3">
+    <section className={cgPanel}>
+      <CgTitle title={bulletin?.name ?? 'محرر الموجز'} note={bulletin && [bulletin.design, bulletin.total + ' صف', 'النسخة ' + bulletin.revision, bulletin.onAir ? 'على الهواء' : 'محفوظ'].join(' · ')}>
+        <button type="button" className={cgButton} disabled={command.busy} onClick={() => onSelect(null)}>مكتبة الموجز</button>
+        <button type="button" className={cgButton} onClick={() => void record.refresh()}>تحديث</button>
+      </CgTitle>
+      <CgError error={record.error} />
+      {record.pending && <p role="status">جارٍ تحميل الموجز…</p>}
+      {bulletin && <CgBulletinActions stationId={station.id} bulletin={bulletin} canAir={canAir && !record.error}
+        canEdit={canEdit && !record.error} refresh={record.refresh} onDeleted={() => onSelect(null)} />}
+      {bulletin && canEdit && <div className={cgRow}>
+        {([['rename', 'إعادة تسمية'], ['copy', 'نسخ'], ['design', 'تغيير التصميم']] as const).map(([mode, label]) => <button type="button" key={mode} className={cgButton} disabled={pendingEdit || command.busy || Boolean(record.error) || mode === 'design' && bulletin.onAir} onClick={() => setNameMode(mode)}>{label}</button>)}
+      </div>}
+    </section>
+    {bulletin && <section className={cgPanel}>
+      <CgTitle title="صفوف الموجز">
+        {canEdit && <button type="button" className={cgPrimary} disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onClick={() => setRowEdit({ revision: bulletin.revision, values: {} })}>إضافة صف</button>}
+      </CgTitle>
+      {!rowEdit && <CgError error={command.error} />}
+      {bulletin.rows.length === 0 && <p>لا توجد صفوف في الموجز.</p>}
+      {bulletin.rows.map((row, index) => <article key={row.id} className="space-y-2 border-t border-slate-200 pt-3">
+        <div className={cgRow + ' justify-between'}>
+          <h3 className="font-bold">الصف {(bulletin.page * 20) + index + 1} · {row.skipped ? 'مستبعد من العرض' : 'ضمن العرض'}</h3>
+          {canEdit && <div className={cgRow}>
+            <button type="button" className={cgButton} disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onClick={() => setRowEdit({ revision: bulletin.revision, rowId: row.id, values: row.values })}>تعديل الصف</button>
+            <select aria-label={'إجراءات الصف ' + (index + 1)} className={cgInput + ' max-w-44'} value="" disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onChange={async event => {
+              const action = event.target.value;
+              if (action && (action !== 'remove' || await confirmDialog('حذف الصف من الموجز؟'))) {
+                await edit({ action, rowId: row.id, revision: bulletin.revision });
+              }
+            }}>
+              <option value="">إجراءات</option><option value="up">نقل للأعلى</option><option value="down">نقل للأسفل</option><option value="skip">{row.skipped ? 'إعادة للعرض' : 'تخطّي الصف'}</option><option value="remove">إزالة الصف</option>
+            </select>
+            {bulletin.photoFields?.length ? <CgBulletinMedia stationId={station.id} bulletin={bulletin} row={row} disabled={pendingEdit || command.busy || bulletin.onAir} refresh={record.refresh} /> : null}
+          </div>}
+        </div>
+        <dl className="grid gap-2 sm:grid-cols-2">{bulletin.fields.map(field => <div className="min-w-0 break-words text-sm" key={field.name}>
+          <dt className="font-semibold">{field.label}</dt><dd dir="auto">{field.kind === 'media' ? (row.media.includes(field.name) ? 'مرفق' : '—') : row.values[field.name] || '—'}</dd>
+        </div>)}</dl>
+      </article>)}
+      <CgPager page={bulletin.page} count={bulletin.pageCount} onPage={setPage} />
+    </section>}
+    <Modal isOpen={Boolean(bulletin && rowEdit)} onClose={() => { if (!command.busy) setRowEdit(null); }} title={rowEdit?.rowId ? 'تعديل صف الموجز' : 'إضافة صف للموجز'}>
+      {bulletin && rowEdit && <form className="space-y-3" onSubmit={event => {
+        event.preventDefault();
+        void edit({ action: rowEdit.rowId ? 'update' : 'add', rowId: rowEdit.rowId, values: rowEdit.values, revision: rowEdit.revision }, () => setRowEdit(null));
+      }}>
+        <CgFields fields={bulletin.fields.filter(field => field.kind !== 'media')} values={rowEdit.values} onChange={values => setRowEdit({ ...rowEdit, values })} />
+        <CgError error={command.error} />
+        {rowEdit.revision !== bulletin.revision && <p role="alert">تغيّر الموجز. راجع صفوفه قبل الحفظ.</p>}
+        <button className={cgPrimary} disabled={command.busy || rowEdit.revision !== bulletin.revision}>حفظ الصف</button>
+      </form>}
+    </Modal>
+    {bulletin && nameMode && <CgBulletinName stationId={station.id} mode={nameMode} bulletin={bulletin} onClose={() => setNameMode(null)} onSaved={saved => {
+      setNameMode(null);
+      if (saved.id !== id) onSelect(saved.id);
+      else void record.refresh();
+    }} />}
+  </div>;
+}
+
+function CgBulletinName({ stationId, mode, bulletin, onClose, onSaved }: {
+  stationId: string; mode: NameMode; bulletin?: Bulletin; onClose: () => void; onSaved: (bulletin: Bulletin) => void;
+}) {
+  const titles = { create: 'إنشاء موجز', copy: 'نسخ الموجز', rename: 'تسمية الموجز', design: 'تغيير تصميم الموجز' };
+  const [name, setName] = useState(mode === 'copy' ? 'نسخة من ' + (bulletin?.name ?? '') : bulletin?.name ?? '');
+  const [design, setDesign] = useState('');
+  const designs = useCgQuery<Designs>(mode === 'create' || mode === 'design' ? bridgePath(stationId, '/bulletins/designs') : null);
+  const command = useCgCommand();
+  return <Modal isOpen onClose={() => { if (!command.busy) onClose(); }} title={titles[mode]}>
+    <form className="space-y-3" onSubmit={event => {
+      event.preventDefault();
+      void command.run(async () => {
+        const result = await cgCommand<Bulletin>(stationId, '/bulletins/editor', { action: mode, id: bulletin?.id, revision: bulletin?.revision, page: bulletin?.page, name: name.trim(), design: design || designs.data?.designs[0]?.key });
+        onSaved(result);
+      });
+    }}>
+      {mode !== 'design' && <label className="grid gap-1">الاسم<input className={cgInput} value={name} required maxLength={120} onChange={event => setName(event.target.value)} /></label>}
+      {designs.data && <label className="grid gap-1">التصميم<select className={cgInput} value={design || designs.data.designs[0]?.key || ''} onChange={event => setDesign(event.target.value)}>
+        {designs.data.designs.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
+      </select></label>}
+      <CgError error={command.error || designs.error} />
+      <button className={cgPrimary} disabled={command.busy || designs.pending || Boolean(designs.error) || mode === 'design' && !designs.data?.designs.length}>{titles[mode]}</button>
+    </form>
+  </Modal>;
+}

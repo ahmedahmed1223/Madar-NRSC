@@ -14,7 +14,7 @@ import { assignmentScope } from '../../shared/assignmentScope';
 import type { WorkReminderOptions } from '../../shared/workReminders';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import type { User } from '../../types';
-import { INPUT, LABEL } from './cardUi';
+import { INPUT, LABEL, useCardAssigneeDuty } from './cardUi';
 import { useConfirmedCardSave } from './useConfirmedCardSave';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -47,6 +47,7 @@ const targetOf = (step: CardStep) => {
 
 /** Creates a production card or edits its details, deadlines and steps (supervisors only). */
 export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, card, draft, users, currentUser, onSaved }) => {
+  const duty = useCardAssigneeDuty(isOpen);
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
   const departments = departmentsOf(settings);
@@ -337,18 +338,20 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
                               <option key={`dept-${d.id}`} value={`d:${d.id}:${station.id}`}>قسم {d.label}</option>
                             ))}
                             {members.map((u) => (
-                              <option key={u.id} value={`u:${u.id}`}>{u.fullName} — {u.jobTitle}</option>
+                              <option key={u.id} value={`u:${u.id}`}>{u.fullName} — {u.jobTitle} · {duty(u.id)}</option>
                             ))}
                           </optgroup>
                         ) : members.length ? (
                           <optgroup key="none" label="بدون محطة">
                             {members.map((u) => (
-                              <option key={u.id} value={`u:${u.id}`}>{u.fullName} — {u.jobTitle}</option>
+                              <option key={u.id} value={`u:${u.id}`}>{u.fullName} — {u.jobTitle} · {duty(u.id)}</option>
                             ))}
                           </optgroup>
                         ) : null
                       )}
                     </select>
+                    {step.assigneeId && duty(step.assigneeId) === 'خارج الدوام' &&
+                      <p className="mt-1 text-xs text-amber-800">هذا الموظف خارج الدوام حاليًا. يمكنك إسناد التكليف إليه.</p>}
                   </div>
                   <div>
                     <label htmlFor={`step-due-${step.id}`} className={LABEL}>التسليم</label>
