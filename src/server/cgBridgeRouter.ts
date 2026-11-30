@@ -47,6 +47,10 @@ const controlStatus = /^\/bulletins\/[a-zA-Z0-9_-]+\/(playback|schedule)$/;
 const queryFields = new Set(['page', 'search', 'pausedPage', 'id', 'rowId', 'field', 'revision', 'from', 'to', 'actor', 'limit', 'stamp', 'createRow', 'period', 'scope', 'action', 'review']);
 const errorMessages: Record<string, string> = {
   integration_air_disabled: 'أوامر البث معطّلة في الجسر.',
+  integration_key_scope: 'مفتاح الجسر لا يملك صلاحية هذا الإجراء.',
+  live_timer_unverified: 'تعذّر التحقق من هوية المشهد الحالي لضبط المؤقّت.',
+  live_timer_stale: 'تغيّر المشهد أو انتهت المراجعة. اقرأ الحالة وراجع المؤقّت من جديد.',
+  live_timer_exit_capped: 'تتجاوز المدة موعد الإخفاء المسموح للمشهد الحالي.',
   integration_expired: 'انتهت مهلة أمر البث قبل تنفيذه. حدّث الحالة وأعد المراجعة.',
   integration_expiry_invalid: 'تعذّر اعتماد مهلة الأمر. تحقق من تزامن وقت الخادمين.',
 };
@@ -77,10 +81,13 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     const access = capabilities(auth);
     if (!access.canView) { res.json({ ...access, stations: [] }); return; }
     const saved = configs();
-    res.json({ ...access, stations: allowedStations(auth).map(station => ({
-      id: station.id, name: station.name, configured: !!saved[station.id]?.token,
-      allowAir: saved[station.id]?.allowAir ?? false, modules: saved[station.id]?.modules ?? [],
-    })) });
+    res.json({ ...access, stations: allowedStations(auth).map(station => {
+      const config = saved[station.id];
+      const origin = config?.token && access.canAir ? cgOrigin(config.url) : undefined;
+      return { id: station.id, name: station.name, configured: !!config?.token,
+        allowAir: config?.allowAir ?? false, modules: config?.modules ?? [],
+        ...(origin && { bridgeLiveUrl: new URL('/live', origin).href }) };
+    }) });
   });
   router.get('/:stationId/settings', (req, res) => {
     const auth = req.auth!;
@@ -188,7 +195,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         res.sendStatus(204); return;
       }
       const successful = reply.status >= 200 && reply.status < 300;
-      if (successful && /^image\/(png|jpeg|webp|gif)(?:;|$)/i.test(reply.contentType) && route === '/bulletins/preview-image') {
+      if (successful && /^image\/(png|jpeg|webp|gif|bmp)(?:;|$)/i.test(reply.contentType) && route === '/bulletins/preview-image') {
         res.setHeader('Content-Type', reply.contentType);
         res.send(reply.body); return;
       }

@@ -5,11 +5,12 @@ import { bridgePath, cgCommand, cgPagePath, type CgField, type CgPage, type CgPa
 import { CgError, CgFields, CgPager, CgReorderButtons, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
 import { CgBulletinActions } from './CgBulletinActions';
 import { CgBulletinMedia } from './CgBulletinMedia';
+import { bulletinMediaError, bulletinPhotoAccept, checkBulletinPhoto } from './cgBulletinPhoto';
 
 export interface BulletinRow { id: string; values: Record<string, string>; media: string[]; skipped: boolean }
 export interface Bulletin {
   id: string; name: string; design: string; revision: number; page: number; pageCount: number; total: number; onAir: boolean;
-  fields: CgField[]; rows: BulletinRow[]; playbackSupported: boolean; headlinePaste: boolean; canUploadPhoto: boolean; photoFields?: string[];
+  fields: CgField[]; rows: BulletinRow[]; playbackSupported: boolean; headlinePaste: boolean; canUploadPhoto: boolean; photoFields?: string[]; imageField?: string | null;
   timing?: { delayFrames: number; introExtraFrames: number; lastRowFrames: number; syncToLoop: boolean };
 }
 type Designs = { designs: { key: string; label: string }[] };
@@ -23,7 +24,7 @@ export function CgBulletins(props: CgPanelProps) {
   const [page, setPage] = useState(0);
   const [id, setId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const list = useCgQuery<CgPage>(id ? null : bridgePath(station.id, cgPagePath('/bulletins', page, search)));
+  const list = useCgQuery<CgPage>(id ? null : bridgePath(station.id, cgPagePath('/bulletins', page, search)), 0, props.onConnection);
   const open = (next: Bulletin) => { setCreating(false); setId(next.id); };
   if (id) return <CgBulletinEditor key={id} {...props} id={id} onSelect={setId} />;
   return <section className={cgPanel}>
@@ -47,10 +48,11 @@ export function CgBulletins(props: CgPanelProps) {
   </section>;
 }
 
-function CgBulletinEditor({ station, canEdit, canAir, id, onSelect }: CgPanelProps & { id: string; onSelect: (id: string | null) => void }) {
+function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect }: CgPanelProps & { id: string; onSelect: (id: string | null) => void }) {
   const [page, setPage] = useState(0);
-  const record = useCgQuery<Bulletin>(bridgePath(station.id, cgPagePath('/bulletins/' + encodeURIComponent(id) + '/editor', page)));
+  const record = useCgQuery<Bulletin>(bridgePath(station.id, cgPagePath('/bulletins/' + encodeURIComponent(id) + '/editor', page)), 0, onConnection);
   const [rowEdit, setRowEdit] = useState<RowEdit | null>(null);
+  const [photoField, setPhotoField] = useState('');
   const [nameMode, setNameMode] = useState<NameMode | null>(null);
   const command = useCgCommand();
   const bulletin = record.data;
@@ -58,6 +60,13 @@ function CgBulletinEditor({ station, canEdit, canAir, id, onSelect }: CgPanelPro
     try { await cgCommand(station.id, '/bulletins/editor', { id, page, ...body }); after?.(); }
     finally { await record.refresh(); }
   });
+  const adoptBulletin = (saved: Bulletin) => {
+    if (saved?.id !== id || !Array.isArray(saved.rows) || !Number.isInteger(saved.revision)) {
+      throw new Error('تعذّر تأكيد حفظ الصورة. حدّث الموجز للتحقق من صفوفه.');
+    }
+    record.adopt(saved);
+    if (saved.page !== page) setPage(saved.page);
+  };
   const pendingEdit = Boolean(rowEdit || nameMode);
   return <div className="space-y-3">
     <section className={cgPanel}>
@@ -75,7 +84,7 @@ function CgBulletinEditor({ station, canEdit, canAir, id, onSelect }: CgPanelPro
     </section>
     {bulletin && <section className={cgPanel}>
       <CgTitle title="صفوف الموجز">
-        {canEdit && <button type="button" className={cgPrimary} disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onClick={() => setRowEdit({ revision: bulletin.revision, values: {} })}>إضافة صف</button>}
+        {canEdit && <button type="button" className={cgPrimary} disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onClick={() => { setPhotoField(bulletin.photoFields?.[0] ?? ''); command.clearError(); setRowEdit({ revision: bulletin.revision, values: {} }); }}>إضافة صف</button>}
       </CgTitle>
       {!rowEdit && <CgError error={command.error} />}
       {bulletin.rows.length === 0 && <p>لا توجد صفوف في الموجز.</p>}
@@ -94,11 +103,13 @@ function CgBulletinEditor({ station, canEdit, canAir, id, onSelect }: CgPanelPro
             </button>
             <button type="button" className={cgRemove} disabled={disabled}
               onClick={async () => { if (await confirmDialog('حذف الصف من الموجز؟')) write('remove'); }}>إزالة الصف</button>
-            {bulletin.photoFields?.length ? <CgBulletinMedia stationId={station.id} bulletin={bulletin} row={row} disabled={disabled} refresh={record.refresh} /> : null}
           </div>}
         </div>
         <dl className="grid gap-2 sm:grid-cols-2">{bulletin.fields.map(field => <div className="min-w-0 break-words text-sm" key={field.name}>
-          <dt className="font-semibold">{field.label}</dt><dd dir="auto">{field.kind === 'media' ? (row.media.includes(field.name) ? 'مرفق' : '—') : row.values[field.name] || '—'}</dd>
+          <dt className="font-semibold">{field.label}</dt>
+          <dd dir="auto">{field.kind === 'media' ? (row.media?.includes(field.name) ? 'مرفق' : '—') : row.values[field.name] || '—'}</dd>
+          {field.kind === 'media' && <dd><CgBulletinMedia stationId={station.id} bulletin={bulletin} row={row} field={field}
+            disabled={disabled} canEdit={canEdit} refresh={record.refresh} onSaved={adoptBulletin} /></dd>}
         </div>)}</dl>
       </article>;
       })}
@@ -107,11 +118,47 @@ function CgBulletinEditor({ station, canEdit, canAir, id, onSelect }: CgPanelPro
     <Modal isOpen={Boolean(bulletin && rowEdit)} onClose={() => { if (!command.busy) setRowEdit(null); }} title={rowEdit?.rowId ? 'تعديل صف الموجز' : 'إضافة صف للموجز'}>
       {bulletin && rowEdit && <form className="space-y-3" onSubmit={event => {
         event.preventDefault();
-        void edit({ action: rowEdit.rowId ? 'update' : 'add', rowId: rowEdit.rowId, values: rowEdit.values, revision: rowEdit.revision }, () => setRowEdit(null));
+        if (rowEdit.revision !== bulletin.revision || command.busy) return;
+        const image = new FormData(event.currentTarget).get('bulletin-image');
+        if (!rowEdit.rowId && image instanceof File && image.name) {
+          void command.run(async () => {
+            try {
+              if (!photoField || !bulletin.photoFields?.includes(photoField)) throw new Error('اختر حقل الصورة في الصف.');
+              await checkBulletinPhoto(image);
+              const body = new FormData();
+              body.set('image', image);
+              body.set('values', JSON.stringify(rowEdit.values));
+              const query = new URLSearchParams({ id, revision: String(rowEdit.revision), field: photoField });
+              const saved = await cgCommand<Bulletin>(station.id, '/bulletins/photo-row?' + query, body);
+              adoptBulletin(saved);
+              setRowEdit(null);
+            } catch (error) {
+              await record.refresh();
+              throw new Error(bulletinMediaError(error));
+            }
+          });
+        } else {
+          void edit({ action: rowEdit.rowId ? 'update' : 'add', rowId: rowEdit.rowId, values: rowEdit.values, revision: rowEdit.revision }, () => setRowEdit(null));
+        }
       }}>
         <CgFields fields={bulletin.fields.filter(field => field.kind !== 'media')} values={rowEdit.values} onChange={values => setRowEdit({ ...rowEdit, values })} />
+        {!rowEdit.rowId && bulletin.canUploadPhoto && !!bulletin.photoFields?.length && <fieldset className="grid gap-2 border-t border-slate-200 pt-3" disabled={command.busy}>
+          <label className="grid gap-1">الصورة (اختياري)<input type="file" className={cgInput} name="bulletin-image" accept={bulletinPhotoAccept} /></label>
+          {bulletin.photoFields.length > 1 && <label className="grid gap-1">حقل الصورة
+            <select className={cgInput} value={photoField} onChange={event => setPhotoField(event.target.value)}>
+              {bulletin.photoFields.map(name => <option value={name} key={name}>{bulletin.fields.find(field => field.name === name)?.label ?? name}</option>)}
+            </select>
+          </label>}
+        </fieldset>}
         <CgError error={command.error} />
-        {rowEdit.revision !== bulletin.revision && <p role="alert">تغيّر الموجز. راجع صفوفه قبل الحفظ.</p>}
+        {rowEdit.revision !== bulletin.revision && <div className="space-y-2">
+          <p role="alert">تغيّر الموجز. راجع نسخته الحالية قبل الحفظ.</p>
+          {!rowEdit.rowId && <button type="button" className={cgButton} disabled={command.busy} onClick={() => {
+            command.clearError();
+            setRowEdit({ ...rowEdit, revision: bulletin.revision });
+          }}>استخدام النسخة الأحدث مع الاحتفاظ بالنص</button>}
+        </div>}
+        {command.busy && <p role="status">جارٍ حفظ الصف…</p>}
         <button className={cgPrimary} disabled={command.busy || rowEdit.revision !== bulletin.revision}>حفظ الصف</button>
       </form>}
     </Modal>

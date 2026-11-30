@@ -538,7 +538,7 @@ export interface EditorialTask {
   stationId?: string;
   checklist?: import('../shared/taskCustomization').TaskChecklistItem[];
   deliveryNote?: string;
-  customFieldValues?: Record<string, string | number | boolean>;
+  customFieldValues?: Record<string, import('../shared/taskCustomization').TaskCustomFieldValue>;
   execution?: import('../shared/taskWorkflow').TaskExecution;
   statusHistory?: import('../shared/taskWorkflow').TaskStatusRecord[];
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Modal } from '../common/Modal';
 import { bridgePath, cgCommand, type CgStation, type CgUrgentTimingValue, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
+import { CgError, cgButton, cgInput, cgPanel, cgPrimary } from './CgControls';
 
 interface Timing {
   revision: string;
@@ -90,49 +90,5 @@ export function CgUrgentRowTiming({ title, initial, busy, stale, error, onClose,
       <CgError error={error || (stale ? 'تغيّر جدول العواجل. افتح توقيت العاجل مجددًا.' : '')} />
       <button className={cgPrimary} disabled={busy || stale}>حفظ توقيت العاجل</button>
     </form>
-  </Modal>;
-}
-
-interface TimerResult { plan?: { choices: number[]; currentHideAt?: number; review?: string }; hideAt?: number }
-
-export function CgUrgentExitTimer({ stationId, layer, canAir, onClose, refresh }: {
-  stationId: string; layer: number; canAir: boolean; onClose: () => void; refresh: () => Promise<boolean>;
-}) {
-  const [seconds, setSeconds] = useState(15);
-  const [inspection, setInspection] = useState<TimerResult['plan']>();
-  const [plan, setPlan] = useState<{ review: string; seconds: number }>();
-  const command = useCgCommand();
-  const path = '/urgent/layers/' + layer + '/exit-timer';
-  return <Modal isOpen onClose={() => { if (!command.busy) onClose(); }} title="مؤقت خروج العاجل" subtitle={'الطبقة ' + layer}>
-    <div className="space-y-3">
-      {!inspection && <button type="button" className={cgButton} disabled={command.busy} onClick={() => void command.run(async () => {
-        const result = await cgCommand<TimerResult>(stationId, path, { action: 'inspectExit' });
-        setInspection(result.plan);
-      })}>تحميل خيارات المؤقّت</button>}
-      {inspection && <form className="space-y-3" onSubmit={event => {
-        event.preventDefault();
-        void command.run(async () => {
-          const result = await cgCommand<TimerResult>(stationId, path, { action: 'previewExit', seconds });
-          if (result.plan?.review) setPlan({ seconds, review: result.plan.review });
-        });
-      }}>
-        <label className="grid gap-1">المدة بالثواني<input className={cgInput} type="number" min={1} max={86400} required
-          value={Number.isFinite(seconds) ? seconds : ''} onChange={event => { setSeconds(event.target.valueAsNumber); setPlan(undefined); }} /></label>
-        <div className={cgRow}>{inspection.choices.map(choice => <button key={choice} type="button" className={cgButton}
-          onClick={() => { setSeconds(choice); setPlan(undefined); }}>{choice} ثانية</button>)}</div>
-        <button className={cgPrimary} disabled={command.busy}>مراجعة المؤقّت</button>
-      </form>}
-      {plan && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
-        <p>يخرج العاجل بعد {plan.seconds} ثانية من التأكيد.{inspection?.currentHideAt ? ' يحل هذا المؤقّت محل الموعد الحالي.' : ''}</p>
-        <button type="button" className={cgAir} disabled={!canAir || command.busy} onClick={() => void command.run(async () => {
-          setPlan(undefined);
-          try {
-            await cgCommand<TimerResult>(stationId, path, { action: 'applyExit', ...plan });
-            onClose();
-          } finally { await refresh(); }
-        })}>تأكيد المؤقّت</button>
-      </div>}
-      <CgError error={command.error} />
-    </div>
   </Modal>;
 }

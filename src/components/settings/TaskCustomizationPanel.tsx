@@ -6,6 +6,7 @@ import { SINGLETON_ID } from '../../shared/collections';
 import { departmentsOf } from '../../shared/departments';
 import { newId } from '../../shared/ids';
 import {
+  DEFAULT_TASK_TEMPLATES,
   MAX_TASK_CATEGORIES,
   MAX_TASK_CUSTOM_FIELDS,
   MAX_TASK_TEMPLATES,
@@ -46,7 +47,12 @@ const COLOR_DOT: Record<TaskCategoryColor, string> = {
 };
 
 const FIELD_KIND_LABELS: Record<TaskCustomFieldKind, string> = {
-  text: 'نص',
+  text: 'نص قصير',
+  longText: 'نص طويل',
+  date: 'تاريخ',
+  time: 'وقت',
+  dateTime: 'تاريخ ووقت',
+  multiSelect: 'اختيار متعدد',
   number: 'رقم',
   url: 'رابط',
   select: 'قائمة اختيار',
@@ -89,6 +95,7 @@ export function TaskCustomizationPanel() {
   const [tplDueHours, setTplDueHours] = useState('24');
   const [tplChecklistText, setTplChecklistText] = useState('');
   const [tplDepartmentId, setTplDepartmentId] = useState('');
+  const [libraryId, setLibraryId] = useState('');
 
   // New custom field inputs
   const [fldLabel, setFldLabel] = useState('');
@@ -208,6 +215,18 @@ export function TaskCustomizationPanel() {
     setStatusMessage('');
   };
 
+  const defaultsToAdd = DEFAULT_TASK_TEMPLATES.filter(template => !templates.some(existing =>
+    existing.id === template.id || existing.name.trim().toLocaleLowerCase() === template.name.toLocaleLowerCase()));
+  const addLibraryTemplate = () => {
+    const template = defaultsToAdd.find(item => item.id === libraryId);
+    if (!template || templates.length >= MAX_TASK_TEMPLATES) return;
+    const categoryId = categories.find(category => category.id === template.categoryId && !category.archived)?.id;
+    setTemplatesDraft([...templates, { ...template, categoryId }]);
+    setLibraryId('');
+    setErrorMessage('');
+    setStatusMessage('أُضيف القالب إلى المسودة. احفظ القوالب لتطبيقه.');
+  };
+
   const templatesForSave = templates.map(tpl => ({ ...tpl, checklist: tpl.checklist?.map(line => line.trim()).filter(Boolean) }));
   const fieldsForSave = fields.map(field => ({ ...field, options: field.options?.map(option => option.trim()).filter(Boolean) }));
 
@@ -222,7 +241,7 @@ export function TaskCustomizationPanel() {
     event.preventDefault();
     const label = fldLabel.trim();
     if (!label) return;
-    const options = fldKind === 'select'
+    const options = (fldKind === 'select' || fldKind === 'multiSelect')
       ? fldOptionsText.split(/[,،\n]/).map((s) => s.trim()).filter(Boolean)
       : undefined;
     const next: TaskCustomFieldDef[] = [
@@ -409,6 +428,19 @@ export function TaskCustomizationPanel() {
 
       {tab === 'templates' && (
         <div className="space-y-3">
+          {defaultsToAdd.length > 0 && templates.length < MAX_TASK_TEMPLATES && <div className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 p-3">
+            <label className="grid min-w-0 flex-1 gap-1 text-sm font-semibold">مكتبة القوالب الجاهزة
+              <select className="min-h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-2" value={libraryId}
+                onChange={event => setLibraryId(event.target.value)}>
+                <option value="">اختر قالبًا لإضافته</option>
+                {defaultsToAdd.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}
+              </select>
+            </label>
+            <button type="button" onClick={addLibraryTemplate} disabled={!libraryId || saving}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-bold disabled:opacity-50">
+              <Plus size={16} aria-hidden="true" /> إضافة إلى المسودة
+            </button>
+          </div>}
           <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
             {templates.length === 0 && <p className="p-4 text-center text-xs text-slate-500">لا توجد قوالب سريعة حالياً.</p>}
             {templates.map((tpl) => (
@@ -584,7 +616,7 @@ export function TaskCustomizationPanel() {
                   {TASK_CUSTOM_FIELD_KINDS.map((kind) => <option key={kind} value={kind}>{FIELD_KIND_LABELS[kind]}</option>)}
                 </select>
               </div>
-              {fldKind === 'select' && (
+              {(fldKind === 'select' || fldKind === 'multiSelect') && (
                 <input
                   type="text"
                   value={fldOptionsText}
@@ -606,7 +638,7 @@ export function TaskCustomizationPanel() {
               {categoryPicker(fldCategoryIds, setFldCategoryIds, 'تصنيفات الحقل الجديد')}
               <button
                 type="submit"
-                disabled={!fldLabel.trim() || (fldKind === 'select' && !fldOptionsText.trim())}
+                disabled={!fldLabel.trim() || ((fldKind === 'select' || fldKind === 'multiSelect') && !fldOptionsText.trim())}
                 className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-slate-800 px-3 text-xs font-bold text-white disabled:opacity-40"
               >
                 <Plus className="size-3.5" aria-hidden="true" /> إضافة حقل مخصص

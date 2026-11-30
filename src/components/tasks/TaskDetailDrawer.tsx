@@ -1,3 +1,5 @@
+import { TaskCustomFieldInput } from './TaskCustomFieldInput';
+import type { TaskCustomFieldValue } from '../../shared/taskCustomization';
 import { taskAssigneeId, taskAssigneeName } from '../../shared/assignedWork';
 import { apiService } from '../../services/api';
 import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
@@ -142,7 +144,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   }, [task?.id, task?.execution?.runningSince]);
 
   const [deliveryNote, setDeliveryNote] = useState('');
-  const [cfValues, setCfValues] = useState<Record<string, string | number | boolean>>({});
+  const [cfValues, setCfValues] = useState<Record<string, TaskCustomFieldValue>>({});
   const [blockFormOpen, setBlockFormOpen] = useState(false);
   const [blockReason, setBlockReason] = useState('');
   const [linkFormOpen, setLinkFormOpen] = useState(false);
@@ -684,61 +686,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {fields.map((field) => {
-                  const val = cfValues[field.id];
-                  const inputId = `drawer-cf-${field.id}`;
-                  return (
-                    <div key={field.id} className="space-y-1">
-                      <label htmlFor={inputId} className="flex items-center gap-1 text-2xs font-bold text-slate-700">
-                        <span>{field.label}</span>
-                        {field.requiredOnComplete && (
-                          <span className="text-amber-700 font-semibold">(مطلوب عند الإكمال)</span>
-                        )}
-                      </label>
-                      {field.kind === 'checkbox' ? (
-                        <label className="inline-flex items-center gap-2 min-h-11 text-xs text-slate-700 cursor-pointer">
-                          <input
-                            id={inputId}
-                            type="checkbox"
-                            disabled={!canEditExecution || disabled}
-                            checked={val === true}
-                            onChange={(e) => setCfValues((prev) => ({ ...prev, [field.id]: e.target.checked }))}
-                            className="size-4 accent-blue-600"
-                          />
-                          <span>{val === true ? 'نعم' : 'لا'}</span>
-                        </label>
-                      ) : field.kind === 'select' ? (
-                        <select
-                          id={inputId}
-                          disabled={!canEditExecution || disabled}
-                          value={typeof val === 'string' ? val : ''}
-                          onChange={(e) => setCfValues((prev) => ({ ...prev, [field.id]: e.target.value }))}
-                          className="w-full min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 disabled:bg-slate-50"
-                        >
-                          <option value="">اختر…</option>
-                          {(field.options || []).map((opt) => (
-                            <option key={opt} value={opt}>{opt}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          id={inputId}
-                          type={field.kind === 'number' ? 'number' : field.kind === 'url' ? 'url' : 'text'}
-                          disabled={!canEditExecution || disabled}
-                          value={val === undefined || val === null ? '' : String(val)}
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            setCfValues((prev) => ({
-                              ...prev,
-                              [field.id]: field.kind === 'number' && raw !== '' ? Number(raw) : raw,
-                            }));
-                          }}
-                          className="w-full min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 disabled:bg-slate-50"
-                        />
-                      )}
-                    </div>
-                  );
-                })}
+                {fields.map(field => <TaskCustomFieldInput key={field.id} field={field} value={cfValues[field.id]}
+                  disabled={!canEditExecution || disabled}
+                  onChange={value => setCfValues(previous => ({ ...previous, [field.id]: value }))} />)}
               </div>
             </section>
           )}

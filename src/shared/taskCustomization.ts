@@ -1,5 +1,6 @@
 import type { WorkflowTrack } from './workflowTracks';
 import { WORKFLOW_TRACKS } from './workflowTracks';
+import { ADDITIONAL_TASK_TEMPLATES } from './taskTemplateLibrary';
 
 export const TASK_CATEGORY_COLORS = ['blue', 'emerald', 'amber', 'violet', 'sky', 'slate'] as const;
 export type TaskCategoryColor = (typeof TASK_CATEGORY_COLORS)[number];
@@ -22,8 +23,10 @@ export const DEFAULT_TASK_CATEGORIES: TaskCategoryDef[] = [
   { id: 'admin', name: 'تنسيق وإدارة', color: 'amber', weight: 1 },
 ];
 
-export const TASK_CUSTOM_FIELD_KINDS = ['text', 'number', 'url', 'select', 'checkbox'] as const;
+export const TASK_CUSTOM_FIELD_KINDS = ['text', 'longText', 'number', 'url', 'date', 'time', 'dateTime', 'select', 'multiSelect', 'checkbox'] as const;
 export type TaskCustomFieldKind = (typeof TASK_CUSTOM_FIELD_KINDS)[number];
+
+export type TaskCustomFieldValue = string | number | boolean | string[];
 
 export interface TaskCustomFieldDef {
   id: string;
@@ -101,6 +104,7 @@ export const DEFAULT_TASK_TEMPLATES: TaskTemplateDef[] = [
     dueHours: 24,
     checklist: ['تأكيد الموعد مع الأطراف', 'توثيق التفاصيل النهائية'],
   },
+  ...ADDITIONAL_TASK_TEMPLATES,
 ];
 
 export interface TaskChecklistItem {
@@ -270,11 +274,11 @@ export function taskCustomFieldsError(value: unknown): string | null {
     if (typeof field.kind !== 'string' || !(TASK_CUSTOM_FIELD_KINDS as readonly string[]).includes(field.kind)) {
       return 'نوع الحقل المخصص غير صالح';
     }
-    if (field.kind === 'select') {
+    if (field.kind === 'select' || field.kind === 'multiSelect') {
       if (!Array.isArray(field.options) || field.options.length < 1 || field.options.length > 30) {
         return 'حقل القائمة المنسدلة يتطلب خياراً واحداً على الأقل وبحد أقصى 30 خياراً';
       }
-      if (field.options.some((opt) => typeof opt !== 'string' || !opt.trim() || opt.length > 80)) {
+      if (new Set(field.options).size !== field.options.length || field.options.some((opt) => typeof opt !== 'string' || !opt.trim() || opt.length > 80)) {
         return 'خيارات القائمة المنسدلة يجب أن تكون نصوصاً غير فارغة حتى 80 حرفاً';
       }
     } else if (field.options !== undefined) {
@@ -359,6 +363,15 @@ export function applicableCustomFields(
   );
 }
 
+function validTaskFieldDate(kind: 'date' | 'time' | 'dateTime', value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  if (kind === 'time') return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  const [day, time] = value.split('T');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) ||
+    new Date(day).toISOString().slice(0, 10) !== day) return false;
+  return kind === 'date' ? value === day : value === day + 'T' + time && validTaskFieldDate('time', time);
+}
+
 export function customFieldsValueError(
   defs: readonly TaskCustomFieldDef[],
   values: unknown,
@@ -374,10 +387,15 @@ export function customFieldsValueError(
   const entries = Object.entries(record);
   if (entries.length > 50) return 'عدد قيم الحقول المخصصة يتجاوز الحد المسموح';
   for (const [, raw] of entries) {
+    if (Array.isArray(raw)) {
+      if (raw.length > 30 || new Set(raw).size !== raw.length ||
+        raw.some(item => typeof item !== 'string' || !item.trim() || item.length > 80)) return 'خيارات الحقل المخصص غير صالحة';
+      continue;
+    }
     if (raw !== undefined && raw !== null && typeof raw !== 'string' && typeof raw !== 'number' && typeof raw !== 'boolean') {
       return 'قيمة أحد الحقول المخصصة غير صالحة';
     }
-    if (typeof raw === 'string' && raw.length > 2000) return 'قيمة أحد الحقول المخصصة أطول من المسموح';
+    if (typeof raw === 'string' && raw.length > 4000) return 'قيمة أحد الحقول المخصصة أطول من المسموح';
     if (typeof raw === 'number' && !Number.isFinite(raw)) return 'القيمة الرقمية للحقل المخصص غير صالحة';
   }
 
@@ -386,9 +404,16 @@ export function customFieldsValueError(
     const hasValue =
       raw !== undefined &&
       raw !== null &&
-      (typeof raw === 'string' ? raw.trim().length > 0 : true);
+      (typeof raw === 'string' ? raw.trim().length > 0 : !Array.isArray(raw) || raw.length > 0);
 
     if (hasValue) {
+      if (def.kind === 'longText' && typeof raw !== 'string') return `قيمة الحقل «${def.label}» يجب أن تكون نصاً`;
+      if (def.kind === 'multiSelect' && (!Array.isArray(raw) || raw.some(item => !def.options?.includes(item)))) {
+        return `قيمة الحقل «${def.label}» ليست ضمن الخيارات المتاحة`;
+      }
+      if ((def.kind === 'date' || def.kind === 'time' || def.kind === 'dateTime') && !validTaskFieldDate(def.kind, raw)) {
+        return `أدخل تاريخاً أو وقتاً صالحاً في الحقل «${def.label}»`;
+      }
       if (def.kind === 'text' && (typeof raw !== 'string' || raw.length > 1000)) {
         return `قيمة الحقل «${def.label}» يجب أن تكون نصاً بحد أقصى 1000 حرف`;
       }
@@ -413,7 +438,7 @@ export function customFieldsValueError(
           ? raw === true
           : def.kind === 'number'
             ? typeof raw === 'number' && Number.isFinite(raw)
-            : typeof raw === 'string' && raw.trim().length > 0;
+            : def.kind === 'multiSelect' ? Array.isArray(raw) && raw.length > 0 : typeof raw === 'string' && raw.trim().length > 0;
       if (!satisfied) {
         return phase === 'create'
           ? `الحقل «${def.label}» مطلوب عند إنشاء المهمة`

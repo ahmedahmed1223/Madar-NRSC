@@ -66,7 +66,19 @@ describe('workflow templates', () => {
     expect(templateChangeError(null, template, false)).toContain('مسؤولي التكليف');
     expect(templateChangeError(null, { ...template, builtIn: true }, true)).toContain('الجاهزة');
     for (const t of BUILT_IN_TEMPLATES) expect(templateError(t)).toBeNull();
-    expect(BUILT_IN_TEMPLATES.map((t) => t.name)).toEqual(['نشرة أخبار', 'تقرير ميداني', 'مقابلة', 'حلقة برنامج', 'رصد وتغطية عاجلة']);
+    expect(BUILT_IN_TEMPLATES.map(t => t.name)).toEqual(expect.arrayContaining(['نشرة أخبار', 'تقرير ميداني', 'مقابلة', 'حلقة برنامج', 'رصد وتغطية عاجلة', 'إعداد موجز إخباري', 'تصوير برنامج في الاستديو', 'تسليم مادة للأرشيف']));
+  });
+
+  it('preserves parallel dependencies when copying templates or an assignment', () => {
+    const studio = BUILT_IN_TEMPLATES.find(item => item.id === 'wft-studio-recording')!;
+    const copy = duplicateTemplate(studio);
+    const card = cardFromTemplate(studio, { title: studio.name }, []);
+    const fromCard = templateFromCard(card, studio.name);
+    for (const result of [copy, fromCard]) {
+      expect(templateError(result)).toBeNull();
+      expect(result.steps[2].dependencies).toEqual(result.steps.slice(0, 2).map(item => ({ stepId: item.id, threshold: 'DONE' })));
+      expect(result.steps[2].id).not.toBe(studio.steps[2].id);
+    }
   });
 
   it('lists the colleagues a rule points at, the station first and the least loaded first', () => {

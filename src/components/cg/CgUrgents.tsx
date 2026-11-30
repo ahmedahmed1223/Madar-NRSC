@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Pencil, Play, Timer, Trash2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgItem, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
@@ -24,7 +25,7 @@ type ManualReview = { itemId: string; duration: number; rehearsal: boolean; plan
 const selectionLimit = 40;
 const states: Record<string, string> = { on_air: 'على الهواء', disabled: 'معطّل', selected: 'محدّد', ready: 'جاهز', saved: 'محفوظ' };
 
-export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
+export function CgUrgents({ station, canEdit, canAir, onConnection }: CgPanelProps) {
   const [page, setPage] = useState(0);
   const [term, setTerm] = useState('');
   const [search, setSearch] = useState('');
@@ -32,7 +33,7 @@ export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
   const [rowTiming, setRowTiming] = useState<{ item: CgItem; revision: number } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [manualItem, setManualItem] = useState<{ item: CgItem; liveReview?: string } | null>(null);
-  const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 4000);
+  const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 3000, onConnection);
   const board = useCgQuery<CgPage>(bridgePath(station.id, cgPagePath('/urgent', page, search)), edit || rowTiming ? 0 : 5000);
   const command = useCgCommand();
   const editable = canEdit && board.data?.revision != null;
@@ -90,8 +91,10 @@ export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
         const rank = item.position ?? board.data!.page * 20 + index + 1;
         const total = board.data!.collectionTotal ?? (!search ? board.data!.total : undefined);
         const disabled = command.busy || Boolean(board.error);
+        const chosen = !!id && selected.includes(id);
+        const onAir = !!id && currentLive?.itemId === id;
         const selectable = id && availableIds.includes(id);
-        return <article key={id ?? index} className="grid min-w-0 gap-2 border-t border-slate-200 py-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
+        return <article key={id ?? index} className={'grid min-w-0 gap-2 border-t border-slate-200 px-2 py-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]' + (chosen ? ' bg-blue-50/60' : '')}>
           <div className="min-w-0">
             <div className={cgRow}>
               {id && canEdit && <label className="inline-flex min-h-11 items-center gap-2">
@@ -102,6 +105,7 @@ export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
                 <span className="tabular-nums">{rank}</span>
               </label>}
               <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold">{states[item.state] ?? item.state}</span>
+              {onAir && <span className="rounded-md bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-900">المعروض المرصود</span>}
             </div>
             <h3 dir="auto" className="break-words font-bold">{item.title}</h3>
             {editFields.length > 0 && item.values && <dl className="mt-2 grid gap-x-3 gap-y-1 text-xs sm:grid-cols-2">
@@ -109,18 +113,27 @@ export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
             </dl>}
           </div>
           {id && <div role="group" aria-label={'إجراءات ' + item.title} className={cgRow + ' min-w-0 self-start'}>
-            <button type="button" className={cgButton} disabled={!canEdit || disabled || !selectable} onClick={() => setManualItem({ item })}>معاينة العرض</button>
+            <button type="button" className={cgButton + ' inline-flex items-center gap-2'} title="معاينة العرض"
+              disabled={!canEdit || disabled || !selectable} onClick={() => setManualItem({ item })}>
+              <Play size={16} aria-hidden="true" /> معاينة العرض
+            </button>
             {editable && <>
-              <button type="button" className={cgButton} disabled={disabled} onClick={() => openEdit(item)}>تعديل</button>
+              <details className="min-w-0">
+                <summary className={cgButton + ' inline-flex cursor-pointer items-center'}>إجراءات الصف</summary>
+                <div className={cgRow + ' mt-2'}>
+              <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled={disabled}
+                onClick={() => openEdit(item)}><Pencil size={16} aria-hidden="true" /> تعديل</button>
               <CgReorderButtons label={'العاجل ' + rank} canUp={rank > 1} canDown={total === undefined || rank < total} disabled={disabled}
                 onMove={action => void write({ action, revision: board.data!.revision, id })} />
               <button type="button" className={cgButton} disabled={disabled} onClick={() => {
                 if (board.data?.revision != null) { command.clearError(); setRowTiming({ item, revision: board.data.revision }); }
-              }}>توقيت العاجل</button>
+              }}><Timer size={16} className="me-1 inline" aria-hidden="true" />توقيت العاجل</button>
               <button type="button" className={cgRemove} disabled={disabled} onClick={async () => {
                 if (await confirmDialog('إزالة العاجل «' + item.title + '»؟')) await write({ action: 'remove', revision: board.data!.revision, id },
                   () => setSelected(values => values.filter(value => value !== id)));
-              }}>إزالة العاجل</button>
+              }}><Trash2 size={16} className="me-1 inline" aria-hidden="true" />إزالة العاجل</button>
+                </div>
+              </details>
             </>}
           </div>}
         </article>;

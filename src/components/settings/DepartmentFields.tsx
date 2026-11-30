@@ -63,10 +63,11 @@ export function DepartmentFields({ department: d, parents, stations, people, com
     </div>
     <div className="max-w-sm">
       <label htmlFor={`dept-work-type-${d.id}`} className="block text-xs font-bold text-slate-700 mb-1">نوع القسم لقوالب سجل العمل</label>
-      <select id={`dept-work-type-${d.id}`} value={d.workLogType ?? (isWorkLogStarterFamily(d.id) ? d.id : 'general')} onChange={(e) => {
+      <select id={`dept-work-type-${d.id}`} value={d.workLogType ?? (d.id !== 'photography' && isWorkLogStarterFamily(d.id) ? d.id : 'general')} onChange={(e) => {
         if (isWorkLogStarterFamily(e.target.value)) patch(d.id, { workLogType: e.target.value });
       }} className={INPUT}>
         <option value="general">عام</option>
+        <option value="photography">التصوير</option>
         {DEFAULT_DEPARTMENTS.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
       </select>
     </div>

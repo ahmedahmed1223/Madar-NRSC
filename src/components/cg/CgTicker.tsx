@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ListChecks, Pencil, Timer, Trash2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
@@ -20,7 +21,7 @@ type Move = { revision: string; index: number; position: string; text: string };
 type Publication = { revision: string; items: string[]; conflict?: TickerState['conflict']; scheduledAt?: string };
 const draftState: Record<string, string> = { open: 'مسودة متاحة للتسليم', locked: 'المسودة قيد التحرير', shared: 'مسودة مشتركة', available: 'لا توجد مسودة نشطة' };
 
-export function CgTicker({ station, canEdit, canAir }: CgPanelProps) {
+export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProps) {
   const [publishedPage, setPublishedPage] = useState(0);
   const [search, setSearch] = useState('');
   const [term, setTerm] = useState('');
@@ -29,7 +30,7 @@ export function CgTicker({ station, canEdit, canAir }: CgPanelProps) {
   const [move, setMove] = useState<Move | null>(null);
   const [schedule, setSchedule] = useState(false);
   const [review, setReview] = useState<Publication | null>(null);
-  const ticker = useCgQuery<TickerState>(bridgePath(station.id, '/ticker?pausedPage=' + pausedPage), edit || move || review ? 0 : 7000);
+  const ticker = useCgQuery<TickerState>(bridgePath(station.id, '/ticker?pausedPage=' + pausedPage), edit || move || review ? 0 : 5000, onConnection);
   const published = useCgQuery<CgPage>(bridgePath(station.id, cgPagePath('/ticker/published', publishedPage, search)));
   const command = useCgCommand();
   const data = ticker.data;
@@ -96,7 +97,7 @@ export function CgTicker({ station, canEdit, canAir }: CgPanelProps) {
         {draft.items.length === 0 && <p className="text-sm text-slate-600">المسودة خالية من الأخبار.</p>}
         <ol className="divide-y divide-slate-200">{draft.items.map((item, index) => <li key={draft.rowKeys?.[index] ?? index} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <p className="min-w-0 flex-1 break-words"><span className="me-2 font-mono text-xs">{index + 1}</span><bdi>{item}</bdi></p>
-          {editable && <button type="button" className={cgButton} disabled={command.busy || Boolean(ticker.error) || Boolean(draft.sharedDraftKey && !draft.rowKeys?.[index])} aria-label={'تعديل الخبر ' + (index + 1)} onClick={() => setEdit({ text: item, revision: draft.revision, index, review: draft.rowKeys?.[index] ?? draft.sharedDraftKey })}>تعديل</button>}
+          {editable && <button type="button" className={cgButton} disabled={command.busy || Boolean(ticker.error) || Boolean(draft.sharedDraftKey && !draft.rowKeys?.[index])} aria-label={'تعديل الخبر ' + (index + 1)} onClick={() => setEdit({ text: item, revision: draft.revision, index, review: draft.rowKeys?.[index] ?? draft.sharedDraftKey })}><Pencil size={16} className="me-1 inline" aria-hidden="true" />تعديل</button>}
           {manageable && <div className={cgRow} role="group" aria-label={'إجراءات الخبر ' + (index + 1)}>
             <CgReorderButtons label={'الخبر ' + (index + 1)} canUp={index > 0} canDown={index + 1 < draft.items.length} disabled={actionsDisabled}
               onMove={action => void perform({ action, index, revision: draft.revision })} />
@@ -106,7 +107,7 @@ export function CgTicker({ station, canEdit, canAir }: CgPanelProps) {
               onClick={() => void perform({ action: 'pause', index, revision: draft.revision })}>إيقاف الخبر مؤقتًا</button>
             {draft.canRemove && <button type="button" className={cgRemove} disabled={actionsDisabled} onClick={async () => {
               if (await confirmDialog('إزالة هذا العنوان من المسودة؟')) void perform({ action: 'remove', index, revision: draft.revision });
-            }}>إزالة</button>}
+            }}><Trash2 size={16} className="me-1 inline" aria-hidden="true" />إزالة</button>}
           </div>}
         </li>)}</ol>
         {draft.paused?.total ? <details className="space-y-2 border-t border-slate-200 pt-2">
@@ -118,8 +119,8 @@ export function CgTicker({ station, canEdit, canAir }: CgPanelProps) {
           <CgPager page={draft.paused.page} count={draft.paused.pageCount} onPage={setPausedPage} />
         </details> : null}
         {manageable && <div className={cgRow + ' border-t border-slate-200 pt-3'}>
-          <button className={cgButton} type="button" disabled={command.busy || Boolean(ticker.error)} onClick={() => setSchedule(true)}>جدولة النشر</button>
-          <button className={cgAir} type="button" disabled={command.busy || Boolean(ticker.error)} onClick={startReview}>مراجعة النشر</button>
+          <button className={cgButton} type="button" disabled={command.busy || Boolean(ticker.error)} onClick={() => setSchedule(true)}><Timer size={16} className="me-1 inline" aria-hidden="true" />جدولة النشر</button>
+          <button className={cgAir} type="button" disabled={command.busy || Boolean(ticker.error)} onClick={startReview}><ListChecks size={16} className="me-1 inline" aria-hidden="true" />مراجعة النشر</button>
           {([
             { action: 'share', label: 'مشاركة المسودة', ask: 'مشاركة المسودة مع المحررين؟' },
             { action: 'handover', label: 'تسليم المسودة', ask: 'تسليم المسودة وإتاحة استلامها لمحرر آخر؟' },

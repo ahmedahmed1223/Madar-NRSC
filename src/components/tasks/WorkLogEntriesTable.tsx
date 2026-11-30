@@ -82,6 +82,8 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
   const [period, setPeriod] = useState<Period>('week');
   const [source, setSource] = useState<Kind | ''>('');
   const [status, setStatus] = useState<Status | ''>('');
+  const [photographyOnly, setPhotographyOnly] = useState(false);
+  const hasPhotography = entries.some(entry => entry.templateSnapshot.profile === 'photography');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<WorkLogSort>('recent');
   const [custom, setCustom] = useState({ from: '', to: '' });
@@ -111,6 +113,7 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
   const pending = entries.filter(entry => entry.status === 'pending' && entry.canReview).length;
   const visible = invalidRange ? [] : rows.filter(row =>
     (!source || row.kind === source) && (!status || row.status === status) &&
+    (!photographyOnly || row.entry?.templateSnapshot.profile === 'photography') &&
     workLogListMatches(row, { ...range, ...time, q: query }, zone, row.title, row.subtitle, row.entry?.recordedByName,
       row.entry?.templateSnapshot.title, labels[row.kind].label, Object.values(row.entry?.values || {}), Object.values(row.entry?.referenceLabels || {})))
     .sort((left, right) => compareWorkLogRows(sort, left, right));
@@ -120,7 +123,7 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
   const pageRows = visible.slice(offset, offset + pageSize);
   const count = new Intl.NumberFormat(appLocale());
   const resetFilters = () => {
-    setSource(''); setStatus(''); setQuery(''); setSort('recent');
+    setSource(''); setStatus(''); setQuery(''); setSort('recent'); setPhotographyOnly(false);
     setTime({ timeFrom: '', timeTo: '' }); setCustom({ from: '', to: '' });
     setPeriod('week'); onDateChange(stationWall(Date.now(), zone).date); setPage(1);
   };
@@ -180,7 +183,7 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
           </div>}
         </div>
         <label className="grid min-w-0 content-start gap-1 text-xs font-semibold">نوع العمل
-          <select className={control} value={source} onChange={event => { setSource(event.target.value as Kind | ''); setPage(1); }}>
+          <select className={control} value={source} onChange={event => { setSource(event.target.value as Kind | ''); setPhotographyOnly(false); setPage(1); }}>
             <option value="">كل الأنواع</option>
             {Object.entries(labels).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
           </select>
@@ -194,7 +197,14 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
       </div>
       <div className="grid gap-1 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
         <WorkLogTimeFields control={control} values={time} onChange={next => { setTime(next); setPage(1); }} />
-        {(query || sort !== 'recent' || period !== 'week' || source || status || time.timeFrom || time.timeTo) &&
+        {hasPhotography && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold sm:col-span-2">
+          <input type="checkbox" checked={photographyOnly} onChange={event => {
+            setPhotographyOnly(event.target.checked);
+            if (event.target.checked) setSource('');
+            setPage(1);
+          }} />سجل التصوير فقط
+        </label>}
+        {(query || sort !== 'recent' || period !== 'week' || source || status || photographyOnly || time.timeFrom || time.timeTo) &&
           <button type="button" className={button + ' justify-self-start'} onClick={resetFilters}>مسح التصفية</button>}
       </div>
       {invalidRange && <p role="alert" className="text-xs font-semibold text-rose-700">يجب أن تسبق البداية نهاية النطاق.</p>}
@@ -211,7 +221,8 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
         </tr>
       </thead>
       {pageRows.map(row => {
-        const sourceStyle = labels[row.kind];
+        const photo = row.entry?.templateSnapshot.profile === 'photography' ? row.entry.values : undefined;
+        const sourceStyle = photo ? { label: 'تصوير', tone: 'bg-blue-50 text-blue-800' } : labels[row.kind];
         const statusStyle = statuses[row.status];
         const path = row.completion && originalPath(row.completion);
         const isExpanded = expanded === row.key;
@@ -223,6 +234,11 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
             <th scope="row" className="px-3 py-3 text-start font-normal sm:px-5">
               <p dir="auto" className="break-words font-semibold leading-relaxed">{row.title}</p>
               {row.subtitle && <p dir="auto" className="mt-0.5 break-words text-xs text-slate-600">{row.subtitle}</p>}
+              {photo && <p className="mt-1 flex flex-wrap gap-x-2 text-xs text-slate-700">
+                {typeof photo.type === 'string' && <span>{photo.type}</span>}
+                {typeof photo.shootingStatus === 'string' && <span>{photo.shootingStatus}</span>}
+                {typeof photo.duration === 'number' && <span>{photo.duration} دقيقة</span>}
+              </p>}
               <div className="mt-2 flex flex-wrap items-center gap-1 lg:hidden">
                 <span className={pill + ' ' + sourceStyle.tone}>{sourceStyle.label}</span>
                 <span className={pill + ' ' + statusStyle.tone}>{statusStyle.label}</span>

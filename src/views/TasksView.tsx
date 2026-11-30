@@ -88,9 +88,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const categories = taskCategoriesOf(settings);
   const activeCategories = categories.filter((c) => !c.archived);
   const actorDeptId = findDepartmentId(currentUser, departments) || currentUser.departmentId;
-  const templates = taskTemplatesOf(settings).filter(
-    (tpl) => !tpl.departmentId || !actorDeptId || tpl.departmentId === actorDeptId,
-  );
+  const templates = taskTemplatesOf(settings);
   const customFields = taskCustomFieldsOf(settings);
   const assignedOnly = assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission));
   const scope = departmentWorkScope(currentUser.id, departments);

@@ -11,6 +11,7 @@
 import { type PublishedWorkflow, type TemplateScope, templateScope } from './workflowPublication';
 import { stepExecutionRulesError, type StepExecutionRules } from './cardExecution';
 import { newId } from './ids';
+import { ADDITIONAL_WORKFLOW_TEMPLATES } from './workflowTemplateLibrary';
 import {
   CARD_KINDS,
   MAX_CARD_STEPS,
@@ -272,6 +273,7 @@ export function templateFromCard(card: ProductionCard, name: string, options: { 
   const stepId = options.newStepId || (() => newId('tst'));
   const deadline = card.dueAt || card.airAt;
   const base = deadline ? new Date(deadline).getTime() : NaN;
+  const ids = new Map(card.steps.map(step => [step.id, stepId()]));
   return {
     id: options.id || newId('wft'),
     name: name.trim(),
@@ -282,8 +284,12 @@ export function templateFromCard(card: ProductionCard, name: string, options: { 
       const rule: AssigneeRule = s.assigneeId ? { kind: 'PERSON', userId: s.assigneeId } : s.departmentId ? { kind: 'DEPARTMENT', departmentId: s.departmentId } : s.stationId ? { kind: 'STATION', stationId: s.stationId } : { kind: 'ASK' };
       const offset = Number.isFinite(base) && s.dueAt ? Math.round((base - new Date(s.dueAt).getTime()) / 60_000) : undefined;
       return {
-        id: stepId(),
+        id: ids.get(s.id)!,
         type: s.type,
+        dependencies: s.dependencies?.map(dep => ({ ...dep, stepId: ids.get(dep.stepId)! })),
+        optional: s.optional,
+        receiptMinutes: s.receiptMinutes,
+        executionTrack: s.executionTrack,
         title: s.title,
         rule,
         reviewerId: s.reviewerId,
@@ -299,6 +305,7 @@ export function templateFromCard(card: ProductionCard, name: string, options: { 
 /** A copy to edit separately («نسخ القالب»). */
 export function duplicateTemplate(t: WorkflowTemplate, options: { id?: string; newStepId?: () => string } = {}): WorkflowTemplate {
   const stepId = options.newStepId || (() => newId('tst'));
+  const ids = new Map(t.steps.map(step => [step.id, stepId()]));
   return {
     ...(t.track ? { track: t.track } : {}),
     id: options.id || newId('wft'),
@@ -306,7 +313,9 @@ export function duplicateTemplate(t: WorkflowTemplate, options: { id?: string; n
     kind: t.kind,
     description: t.description,
     priority: t.priority,
-    steps: t.steps.map((s) => ({ ...s, id: stepId(), rule: { ...s.rule } as AssigneeRule, checklist: s.checklist ? [...s.checklist] : undefined })),
+    steps: t.steps.map((s) => ({ ...s, id: ids.get(s.id)!, rule: { ...s.rule },
+      dependencies: s.dependencies?.map(dep => ({ ...dep, stepId: ids.get(dep.stepId)! })),
+      checklist: s.checklist ? [...s.checklist] : undefined })),
   };
 }
 
@@ -398,4 +407,5 @@ export const BUILT_IN_TEMPLATES: WorkflowTemplate[] = [
       { id: 'r5', type: 'publish', rule: ask, dueOffsetMinutes: 0, complexity: 1 },
     ],
   },
+  ...ADDITIONAL_WORKFLOW_TEMPLATES,
 ];

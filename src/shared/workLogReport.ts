@@ -1,3 +1,4 @@
+import { addDaysIso } from './dates';
 import type { WorkLogFieldValue, WorkLogSource } from './workLogBatch';
 import type { WorkLogTemplate } from './workLogTemplates';
 
@@ -14,6 +15,7 @@ export interface WorkLogReportEntry {
   templateSnapshot?: WorkLogTemplate;
   values?: Readonly<Record<string, WorkLogFieldValue>>;
   referenceLabels?: Readonly<Record<string, string>>;
+  referenceListLabels?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
 export interface WorkLogReportFilter {
@@ -47,10 +49,10 @@ export function workLogReport(entries: readonly WorkLogReportEntry[], filter: Wo
     (!filter.templateId || entry.templateId === filter.templateId) &&
     (!filter.sourceKind || entry.source?.kind === filter.sourceKind),
   );
-  const group = (key: 'employeeId' | 'departmentId' | 'stationId' | 'templateId' | 'workDate') => {
+  const group = (key: (row: WorkLogReportEntry) => string | undefined) => {
     const groups = new Map<string, WorkLogReportEntry[]>();
     for (const row of rows) {
-      const id = row[key] ?? '';
+      const id = key(row) ?? '';
       const existing = groups.get(id);
       if (existing) existing.push(row);
       else groups.set(id, [row]);
@@ -59,11 +61,16 @@ export function workLogReport(entries: readonly WorkLogReportEntry[], filter: Wo
   };
   return {
     totals: summarize(rows),
-    employees: group('employeeId'),
-    departments: group('departmentId'),
-    stations: group('stationId'),
-    types: group('templateId'),
-    days: group('workDate'),
+    employees: group(row => row.employeeId),
+    departments: group(row => row.departmentId),
+    stations: group(row => row.stationId),
+    types: group(row => row.templateId),
+    days: group(row => row.workDate),
+    weeks: group(row => {
+      const day = new Date(row.workDate + 'T00:00:00Z').getUTCDay();
+      return Number.isFinite(day) ? addDaysIso(row.workDate, -((day + 1) % 7)) : undefined;
+    }),
+    months: group(row => row.workDate.slice(0, 7)),
     sources: summarizeSources(rows),
     customFields: summarizeCustomFields(rows),
   };
@@ -107,14 +114,15 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
       if (value === undefined || (typeof value === 'string' && !value.trim()) ||
           (Array.isArray(value) && !value.length)) continue;
       group.filled++;
-      if (field.kind === 'number' && typeof value === 'number' && Number.isFinite(value)) {
+      if ((field.kind === 'number' || field.kind === 'duration') && typeof value === 'number' && Number.isFinite(value)) {
         group.numbers.push(value);
       }
       const options = field.kind === 'checkbox' && typeof value === 'boolean'
         ? [value ? 'نعم' : 'لا']
         : field.kind === 'choice' || field.kind === 'multiChoice' || field.kind === 'date' || field.kind === 'tags'
           ? Array.isArray(value) ? [...new Set(value)] : typeof value === 'string' ? [value] : []
-          : field.kind === 'reference' && row.referenceLabels?.[field.id] ? [row.referenceLabels[field.id]] : [];
+          : field.kind === 'reference' && row.referenceLabels?.[field.id] ? [row.referenceLabels[field.id]]
+            : field.kind === 'referenceList' ? [...new Set(Object.values(row.referenceListLabels?.[field.id] ?? {}))] : [];
       for (const option of options) group.choices.set(option, (group.choices.get(option) ?? 0) + 1);
     }
   }
