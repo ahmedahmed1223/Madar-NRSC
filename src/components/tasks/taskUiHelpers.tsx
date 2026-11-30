@@ -66,3 +66,19 @@ export function compareForBoard(a: EditorialTask, b: EditorialTask, finished: bo
   if (finished) return cmp(Number.isFinite(dueTime(b)) ? dueTime(b) : 0, Number.isFinite(dueTime(a)) ? dueTime(a) : 0);
   return cmp(PRIORITY_RANK[a.priority as string] ?? 2, PRIORITY_RANK[b.priority as string] ?? 2) || cmp(dueTime(a), dueTime(b));
 }
+
+export const TASK_SORT_OPTIONS = [
+  { value: 'FOLLOW_UP', label: 'ترتيب المتابعة' },
+  { value: 'DUE', label: 'أقرب موعد تسليم' },
+  { value: 'PRIORITY', label: 'الأولوية الأعلى' },
+  { value: 'TITLE', label: 'العنوان أبجديًا' },
+] as const;
+
+export type TaskSort = (typeof TASK_SORT_OPTIONS)[number]['value'];
+
+export function explicitTaskOrder(sort: TaskSort, a: EditorialTask, b: EditorialTask): number {
+  if (sort === 'DUE') return cmp(dueTime(a), dueTime(b));
+  if (sort === 'PRIORITY') return cmp(PRIORITY_RANK[a.priority] ?? 2, PRIORITY_RANK[b.priority] ?? 2);
+  if (sort === 'TITLE') return a.title.localeCompare(b.title, 'ar');
+  return 0;
+}

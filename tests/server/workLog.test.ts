@@ -43,6 +43,11 @@ it('saves a department batch, protects its records, and reports reviewed custom 
     const { report } = managerData;
     expect(report.totals).toMatchObject({ approved: 1, pending: 1, counted: 1 });
     expect(report.customFields[0].numeric.sum).toBe(own.entries[0].values.minutes);
+    const noMatches = (await manager.get(api).query({ departmentId: 'montage', q: 'بلا نتيجة' }).expect(200)).body;
+    expect(noMatches.report.totals.total).toBe(0);
+    const reportClock = stationWall(Date.parse(own.entries[0].createdAt), stationTimeZone(server.db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC').clock.slice(0, 5);
+    const filtered = (await manager.get(api).query({ q: 'مونتاج', timeFrom: reportClock, timeTo: reportClock }).expect(200)).body;
+    expect(filtered.report.totals.approved).toBe(1);
     const returnPath = api + '/entries/' + own.entries[1].id + '/review';
     await manager.post(returnPath).set(headers).send({ status: 'returned' }).expect(400);
     await manager.post(returnPath).set(headers).send({ status: 'returned', note: 'يرجى إرفاق المصدر' }).expect(200);
@@ -92,6 +97,18 @@ it('reports only the signed-in employee and filters by date and completion sourc
     const managementRoleReport = (await manager.get(api + '?employeeId=' + employee.id).expect(200)).body;
     expect(managementRoleReport.items.map((item: { id: string }) => item.id)).toEqual(['other-cg']);
     await staff.get(api + '?from=2026-12-01&to=2026-11-30').expect(400);
+    const searched = (await staff.get(api).query({ q: 'اعداد الموجز' }).expect(200)).body;
+    expect(searched.items.map((item: { id: string }) => item.id)).toEqual(['own-cg']);
+    const timeZone = stationTimeZone(server.db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC';
+    const cgClock = stationWall(Date.parse('2026-11-30T12:00:00Z'), timeZone).clock.slice(0, 5);
+    const filteredTime = (await staff.get(api).query({ timeFrom: cgClock, timeTo: cgClock }).expect(200)).body;
+    expect(filteredTime.items.map((item: { id: string }) => item.id)).toEqual(['own-cg']);
+    await staff.get(api).query({ timeFrom: '26:90' }).expect(400);
+    await staff.get(api).query({ timeFrom: '18:00', timeTo: '08:00' }).expect(400);
+    const oldest = server.db.getRow('workLogEntries', 'own-form')!;
+    server.db.writeRow('workLogEntries', oldest.id, { ...oldest.d, workDate: '2026-11-29' }, oldest.p, employee.id);
+    const sorted = (await staff.get(api).query({ sort: 'oldest' }).expect(200)).body;
+    expect(sorted.items.map((item: { id: string }) => item.id)).toEqual(['own-form', 'own-cg']);
   } finally {
     server.close();
   }

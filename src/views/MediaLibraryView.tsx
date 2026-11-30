@@ -1,5 +1,7 @@
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { CollectionPager } from '../components/common/CollectionPager';
+import { QueueDateRange } from '../components/common/QueueDateRange';
+import { inDayRange } from '../services/logFilters';
 import { confirmDialog } from '../services/dialogs';
 import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
@@ -57,6 +59,13 @@ const MEDIA_FILTERS = [
   { id: 'DOCUMENT', label: 'الوثائق' },
 ] as const;
 type MediaFilter = (typeof MEDIA_FILTERS)[number]['id'];
+type MediaOrder = 'library' | 'newest' | 'oldest' | 'name';
+
+function mediaOrder(order: Exclude<MediaOrder, 'library'>, a: MediaAsset, b: MediaAsset): number {
+  if (order === 'name') return (a.title || a.fileName).localeCompare(b.title || b.fileName, 'ar', { numeric: true });
+  return Number(!a.createdAt) - Number(!b.createdAt) ||
+    (order === 'oldest' ? 1 : -1) * (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
+}
 const mediaFilterType = (asset: MediaAsset) => asset.mediaType === 'PDF' ? 'DOCUMENT' : asset.mediaType;
 
 const TAG_SUGGESTIONS = [
@@ -111,6 +120,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     (RbacService.hasPermission(currentUser, 'media.delete') || (canUpload && [a.ownerId, a.uploadedById].includes(currentUser.id)));
   const [selectedType, setSelectedType] = useState<MediaFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [uploadedFrom, setUploadedFrom] = useState('');
+  const [uploadedTo, setUploadedTo] = useState('');
+  const [order, setOrder] = useState<MediaOrder>('library');
   const sourceFilter = useMediaStorageFilter(mediaAssets);
   const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
   const [destination, setDestination] = useState<UploadDestination>('default');
@@ -372,16 +384,23 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   };
 
   const filteredAssets = (mediaAssets || []).filter((a) => {
-    if (!folders.accepts(a) || !sourceFilter.accepts(a) || (selectedType !== 'ALL' && mediaFilterType(a) !== selectedType)) return false;
+    if (!inDayRange(a.createdAt, uploadedFrom, uploadedTo) || !folders.accepts(a) || !sourceFilter.accepts(a) || (selectedType !== 'ALL' && mediaFilterType(a) !== selectedType)) return false;
     if (searchQuery.trim()) {
       return matchesQuery(searchQuery, a.title, a.fileName, (a as any).originalName, a.description, a.tags || []);
     }
     return true;
   });
-  const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}|${sourceFilter.source}|${folders.folder?.id ?? ''}|${folders.searchEverywhere}`);
+  if (order !== 'library') filteredAssets.sort((a, b) => mediaOrder(order, a, b));
+  const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}|${sourceFilter.source}|${folders.folder?.id ?? ''}|${folders.searchEverywhere}|${uploadedFrom}|${uploadedTo}|${order}`);
   const typeCounts = { ALL: mediaAssets.length, IMAGE: 0, VIDEO: 0, AUDIO: 0, DOCUMENT: 0 };
   for (const asset of mediaAssets) typeCounts[mediaFilterType(asset)]++;
-  const resetFilters = () => { setSearchQuery(''); setSelectedType('ALL'); sourceFilter.setSource('all'); };
+  const resetFilters = () => {
+    setSearchQuery(''); setSelectedType('ALL'); sourceFilter.setSource('all');
+    setUploadedFrom(''); setUploadedTo(''); setOrder('library');
+  };
+  const hasMoreMedia = searchQuery.trim()
+    ? dataStore.collectionSearchHasMore('media', searchQuery.trim())
+    : dataStore.collectionHasMore('media');
 
   const getMediaIcon = (type: MediaType) => {
     switch (type) {
@@ -463,6 +482,21 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       <div className="flex flex-wrap items-center gap-3">
         {!!searchQuery.trim() && <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={folders.searchEverywhere} onChange={event => folders.setSearchEverywhere(event.target.checked)} /> البحث في كل المجلدات</label>}
         <MediaSourceFilter value={sourceFilter.source} onChange={sourceFilter.setSource} />
+        <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">ترتيب المواد
+          <select value={order} onChange={event => setOrder(event.target.value as MediaOrder)}
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm">
+            <option value="library">ترتيب المكتبة</option><option value="newest">آخر المرفوعات</option>
+            <option value="oldest">الأقدم رفعًا</option><option value="name">اسم المادة</option>
+          </select>
+        </label>
+        <QueueDateRange label="تاريخ الرفع" from={uploadedFrom} to={uploadedTo}
+          onFrom={setUploadedFrom} onTo={setUploadedTo} />
+        {(uploadedFrom || uploadedTo || order !== 'library') && <button type="button"
+          className="min-h-11 self-end rounded-lg border border-slate-300 px-3 text-sm"
+          onClick={() => { setUploadedFrom(''); setUploadedTo(''); setOrder('library'); }}>إعادة ضبط الفترة والترتيب</button>}
+        {hasMoreMedia && (uploadedFrom || uploadedTo || order !== 'library') && <p className="basis-full text-xs text-slate-700">
+          تُحدَّث النتيجة عند تحميل المزيد من المواد.
+        </p>}
         {sourceFilter.loading && <p role="status" className="text-sm text-slate-600">جارٍ التحقق من أماكن التخزين…</p>}
         {sourceFilter.error && <div className="flex items-center gap-2 text-sm"><p role="alert" className="text-rose-800">{sourceFilter.error}</p><button type="button" onClick={sourceFilter.retry} className="min-h-11 rounded-lg px-2 font-bold text-blue-800">إعادة المحاولة</button></div>}
       </div>
@@ -593,7 +627,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         {filteredAssets.length === 0 && !sourceFilter.loading && !sourceFilter.error && (
           <div className="col-span-full py-16 flex flex-col items-center justify-center text-slate-500 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
             <HardDrive className="w-10 h-10 mb-3 text-slate-400" aria-hidden="true" />
-            <p role="status" className="font-semibold text-sm">{mediaAssets.length === 0 ? 'المكتبة فارغة.' : 'لا مواد تطابق البحث أو النوع المختار.'}</p>
+            <p role="status" className="font-semibold text-sm">{mediaAssets.length === 0 ? 'المكتبة فارغة.' : 'لا مواد تطابق الفلاتر الحالية.'}</p>
             {mediaAssets.length > 0 ? (
               <button type="button" onClick={resetFilters} className="min-h-11 px-3 text-sm font-semibold text-blue-700 hover:underline">مسح الفلاتر</button>
             ) : canUpload && <p className="text-xs text-slate-500 mt-1">ارفع ملفاً من «رفع مادة وسائط جديدة».</p>}

@@ -7,6 +7,9 @@ import { apiService } from '../services/api';
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
+import { QueueDateRange } from '../components/common/QueueDateRange';
+import { CARD_SORT_OPTIONS, compareCardOrder, firstScheduleInstant, type CardSort } from '../components/cards/cardQueueOrder';
+import { type WorkDateRange } from '../shared/workDateRange';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { CollectionPager } from '../components/common/CollectionPager';
@@ -66,8 +69,8 @@ type Tab = 'MINE' | 'TODAY' | 'ALL' | 'TEMPLATES' | 'REPORTS';
 const OPEN_STATES: CardState[] = ['BLOCKED', 'LATE', 'IN_PROGRESS', 'NEW', 'READY'];
 
 const SELECT = 'min-h-11 min-w-0 px-3 border border-slate-300 rounded-lg text-sm bg-white';
-const isWithinPeriod = (period: CardWorkPeriod, today: string, dates: (string | undefined)[]) => period === 'ALL'
-  || matchesCardWorkPeriod(period, today, dates.flatMap(date => date && Number.isFinite(Date.parse(date)) ? [stationDay(date)] : []));
+const isWithinPeriod = (period: CardWorkPeriod, today: string, dates: (string | undefined)[], range: WorkDateRange) => period === 'ALL'
+  || matchesCardWorkPeriod(period, today, dates.flatMap(date => date && Number.isFinite(Date.parse(date)) ? [stationDay(date)] : []), range);
 
 /**
  * Assignments («التكليفات», stored as production cards) shared between stations: my steps, the
@@ -89,12 +92,15 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   const stationGroups = useMemo(() => stationGroupsOf(settings), [settings]);
   const [tab, setTab] = useQueueFilter<Tab>(currentUser.id, 'cards', 'tab', assignedOnly ? 'ALL' : canManage ? 'TODAY' : 'MINE', ['MINE', 'ALL', ...(!assignedOnly ? ['TODAY', 'TEMPLATES'] : []), ...(canManage ? ['REPORTS'] : [])]);
   const [period, setPeriod] = useQueueFilter<CardWorkPeriod>(currentUser.id, 'cards', 'period', assignedOnly ? 'TODAY' : 'ALL', CARD_WORK_PERIODS.map(item => item.id));
+  const [periodFrom, setPeriodFrom] = useQueueFilter(currentUser.id, 'cards', 'periodFrom', '');
+  const [periodTo, setPeriodTo] = useQueueFilter(currentUser.id, 'cards', 'periodTo', '');
+  const [sort, setSort] = useQueueFilter<CardSort>(currentUser.id, 'cards', 'sort', 'FOLLOW_UP', CARD_SORT_OPTIONS.map(option => option.id));
   const [query, setQuery] = useQueueFilter(currentUser.id, 'cards', 'query', '');
   const [mineQuery, setMineQuery] = useQueueFilter(currentUser.id, 'cards', 'mineQuery', '');
   const [mineUrgentOnly, setMineUrgentOnly] = useQueueFilter(currentUser.id, 'cards', 'mineUrgentOnly', false);
   const [station, setStation] = useQueueFilter(currentUser.id, 'cards', 'station', 'ALL', [...stations.map(item => item.id), ...stationGroups.map(group => `group:${group.id}`)]);
   const inStation = useMemo(() => stationFilterMatcher(station, stationGroups), [station, stationGroups]);
-  const [stateFilter, setStateFilter] = useQueueFilter<'OPEN' | CardState>(currentUser.id, 'cards', 'state', 'OPEN', Object.keys(CARD_STATE_NAMES));
+  const [stateFilter, setStateFilter] = useQueueFilter<'ALL' | 'OPEN' | CardState>(currentUser.id, 'cards', 'state', 'OPEN', ['ALL', ...Object.keys(CARD_STATE_NAMES)]);
   const [kind, setKind] = useQueueFilter(currentUser.id, 'cards', 'kind', 'ALL', CARD_KINDS.map(item => item.id));
   const [unassignedOnly, setUnassignedOnly] = useQueueFilter(currentUser.id, 'cards', 'unassignedOnly', false);
   const [formOpen, setFormOpen] = useState(false);
@@ -149,7 +155,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
     for (const card of openCards) {
       for (const step of card.steps) {
         if (!isStepOpen(step)) continue;
-        if (!isWithinPeriod(period, today, [step.dueAt, card.dueAt, card.airAt])) continue;
+        if (!isWithinPeriod(period, today, [step.dueAt, card.dueAt, card.airAt], { from: periodFrom, to: periodTo })) continue;
         if (step.assigneeId === currentUser.id) rows.push({ card, step, claimable: false });
         // Only steps that are this colleague's kind of work are offered (the server applies the same rule).
         else if (!assignedOnly && (step.stationId || step.departmentId) && canClaimStep(step, actor)) rows.push({ card, step, claimable: true });
@@ -162,7 +168,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
     return rows.sort((a, b) => rank(a) - rank(b) || deadline(a) - deadline(b) || Number(b.card.priority === 'URGENT') - Number(a.card.priority === 'URGENT'));
     // actor is rebuilt on every render from the same user and permissions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openCards, currentUser.id, currentUser.stationId, now, period, today, assignedOnly]);
+  }, [openCards, currentUser.id, currentUser.stationId, now, period, periodFrom, periodTo, today, assignedOnly]);
   const mineFilteredSteps = useMemo(() => mySteps.filter(({ card, step }) =>
     (!mineUrgentOnly || card.priority === 'URGENT')
       && matchesQuery(mineQuery, card.title, card.brief, card.target?.title, step.title, step.assigneeName, stepTypeName(stepTypes, step.type))
@@ -195,19 +201,27 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
     return { airing, needDecision, ready: count('READY'), late, blocked: count('BLOCKED'), working: count('IN_PROGRESS') + count('NEW') };
   }, [openCards, today, now]);
 
-  const filtered = useMemo(
-    () =>
-      cards
-        .filter((c) => (stateFilter === 'OPEN' ? c.status === 'OPEN' : cardStates(c, now).includes(stateFilter)))
-        .filter((c) => kind === 'ALL' || c.kind === kind)
-        .filter((c) => !canManage || !unassignedOnly || (c.status === 'OPEN' && c.steps.some(s => isStepOpen(s) && !s.assigneeId && !s.stationId && !s.departmentId)))
-        .filter((c) => isWithinPeriod(period, today, [c.dueAt, c.airAt, ...c.steps.filter(step => step.status !== 'SKIPPED' && (!assignedOnly || step.assigneeId === currentUser.id)).map(step => step.dueAt)]))
-        .filter((c) => station === 'ALL' || inStation(c.ownerStationId) || c.steps.some((s) => inStation(s.stationId)))
-        .filter((c) => matchesQuery(query, c.title, c.brief, c.ownerName, c.target?.title, c.templateName, c.steps.map((s) => s.assigneeName || '')))
-        .sort((a, b) => OPEN_STATES.indexOf(cardState(a, now)) - OPEN_STATES.indexOf(cardState(b, now)) || (b.updatedAt || '').localeCompare(a.updatedAt || '')),
-    [cards, stateFilter, kind, station, query, now, inStation, period, today, assignedOnly, currentUser.id, canManage, unassignedOnly]
-  );
-  const page = useIncremental(filtered, 40, `${stateFilter}|${kind}|${station}|${period}|${query}|${unassignedOnly}`);
+  const filtered = useMemo(() => {
+    const dueDates = (card: ProductionCard) => [card.dueAt, ...card.steps
+      .filter(step => step.status !== 'SKIPPED' && (!assignedOnly || step.assigneeId === currentUser.id))
+      .map(step => step.dueAt)];
+    const priority = (card: ProductionCard) => {
+      const index = OPEN_STATES.indexOf(cardState(card, now));
+      return index < 0 ? OPEN_STATES.length : index;
+    };
+    return cards
+      .filter(card => stateFilter === 'ALL' || (stateFilter === 'OPEN' ? card.status === 'OPEN' : cardStates(card, now).includes(stateFilter)))
+      .filter(card => kind === 'ALL' || card.kind === kind)
+      .filter(card => !canManage || !unassignedOnly || (card.status === 'OPEN' && card.steps.some(step => isStepOpen(step) && !step.assigneeId && !step.stationId && !step.departmentId)))
+      .filter(card => isWithinPeriod(period, today, [...dueDates(card), card.airAt], { from: periodFrom, to: periodTo }))
+      .filter(card => station === 'ALL' || inStation(card.ownerStationId) || card.steps.some(step => inStation(step.stationId)))
+      .filter(card => matchesQuery(query, card.title, card.brief, card.ownerName, card.target?.title, card.templateName, card.steps.map(step => step.assigneeName || '')))
+      .map(card => ({ card, due: sort === 'DUE' ? firstScheduleInstant(dueDates(card)) : Infinity, priority: priority(card) }))
+      .sort((a, b) => compareCardOrder(sort, a.card, b.card, a.due, b.due) || a.priority - b.priority
+        || (b.card.updatedAt || '').localeCompare(a.card.updatedAt || ''))
+      .map(({ card }) => card);
+  }, [cards, stateFilter, kind, canManage, unassignedOnly, period, periodFrom, periodTo, today, assignedOnly, currentUser.id, station, inStation, query, sort, now]);
+  const page = useIncremental(filtered, 40, `${stateFilter}|${kind}|${station}|${period}|${query}|${unassignedOnly}|${sort}|${periodFrom}|${periodTo}`);
 
   const openTarget = (card: ProductionCard) => {
     const path = cardTargetPath(card);
@@ -408,6 +422,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
         <select id="card-work-period" value={period} onChange={event => setPeriod(event.target.value as CardWorkPeriod)} className={SELECT}>
           {CARD_WORK_PERIODS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
+        {period === 'CUSTOM' && <QueueDateRange from={periodFrom} to={periodTo} onFrom={setPeriodFrom} onTo={setPeriodTo} />}
       </div>}
 
       {tab === 'MINE' && (
@@ -419,7 +434,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
                 <input type="checkbox" checked={mineUrgentOnly} onChange={event => setMineUrgentOnly(event.target.checked)} className="size-4 accent-red-600" />
                 عاجل فقط
               </label>
-              <button type="button" onClick={() => { setMineQuery(''); setMineUrgentOnly(false); setPeriod('ALL'); }} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              <button type="button" onClick={() => { setMineQuery(''); setMineUrgentOnly(false); setPeriod('ALL'); setPeriodFrom(''); setPeriodTo(''); }} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
                 إعادة ضبط الفلاتر
               </button>
             </div>
@@ -565,8 +580,9 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
         <section className="space-y-3" aria-label="كل التكليفات">
           <div role="group" aria-label="تصفية التكليفات" className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
             <input type="search" aria-label="بحث في التكليفات" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث بالعنوان أو الشخص…" className={`${SELECT} col-span-full w-full sm:w-56`} />
-            <select aria-label="الحالة" value={stateFilter} onChange={(e) => setStateFilter(e.target.value as 'OPEN' | CardState)} className={SELECT}>
+            <select aria-label="الحالة" value={stateFilter} onChange={(e) => setStateFilter(e.target.value as 'ALL' | 'OPEN' | CardState)} className={SELECT}>
               <option value="OPEN">كل الجارية</option>
+              <option value="ALL">كل الحالات</option>
               {(Object.keys(CARD_STATE_NAMES) as CardState[]).map((s) => (
                 <option key={s} value={s}>{CARD_STATE_NAMES[s]}</option>
               ))}
@@ -588,10 +604,19 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
                 <option key={k.id} value={k.id}>{k.name}</option>
               ))}
             </select>
+            <select aria-label="ترتيب التكليفات" value={sort} onChange={event => setSort(event.target.value as CardSort)} className={SELECT}>
+              {CARD_SORT_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+            </select>
             {canManage && <label className="col-span-full flex min-h-11 items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={unassignedOnly} onChange={e => setUnassignedOnly(e.target.checked)} />
               فيها مهام بلا إسناد
             </label>}
+            <button type="button" onClick={() => {
+              setQuery(''); setStateFilter('OPEN'); setStation('ALL'); setKind('ALL'); setUnassignedOnly(false);
+              setSort('FOLLOW_UP'); setPeriod('ALL'); setPeriodFrom(''); setPeriodTo('');
+            }} className="col-span-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
+              إعادة ضبط الفلاتر
+            </button>
           </div>
           {filtered.length === 0 && empty(cards.length === 0 ? 'لا تكليفات بعد. يبدأ التكليف من «تكليف من قالب» ويرافق المادة حتى البث.' : 'لا تكليفات تطابق التصفية.')}
           <ul className="space-y-2">{page.visible.map((card) => cardRow(card))}</ul>

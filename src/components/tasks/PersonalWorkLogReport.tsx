@@ -4,13 +4,15 @@ import { addDaysIso, arabicDate, stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
 import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
+import { WORK_LOG_SEARCH_LIMIT, workLogClock, type WorkLogSort } from '../../shared/workLogListFilters';
+import { WorkLogTimeFields } from './WorkLogTimeFields';
 import type { PersonalWorkLog, PersonalWorkLogItem } from '../../shared/personalWorkLog';
 
 type Period = 'today' | 'week' | 'month' | 'custom';
 type Source = '' | 'assignments' | 'cg' | 'manual';
-type Filters = { period: Period; from: string; to: string; source: Source };
+type Filters = { period: Period; from: string; to: string; source: Source; q: string; sort: WorkLogSort; timeFrom: string; timeTo: string };
 type ReportState = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; report: PersonalWorkLog };
-const initialFilters: Filters = { period: 'week', from: '', to: '', source: '' };
+const initialFilters: Filters = { period: 'week', from: '', to: '', source: '', q: '', sort: 'recent', timeFrom: '', timeTo: '' };
 const control = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const secondary = 'min-h-11 rounded-lg border border-slate-300 px-3 font-semibold text-blue-700 hover:bg-blue-50';
 const periods: Record<Period, string> = { today: 'اليوم', week: 'هذا الأسبوع', month: 'هذا الشهر', custom: 'فترة مخصصة' };
@@ -36,9 +38,13 @@ function reportRequest(filters: Filters) {
   const weekStart = addDaysIso(today, -((new Date(today + 'T00:00:00Z').getUTCDay() + 1) % 7));
   const from = { today, week: weekStart, month: today.slice(0, 8) + '01', custom: filters.from }[filters.period];
   const to = filters.period === 'custom' ? filters.to : today;
-  const params = new URLSearchParams({ from, to });
-  if (filters.source) params.set('source', filters.source);
-  return { query: params.toString(), from, to, source: filters.source };
+  const { source, sort, timeFrom, timeTo } = filters;
+  const q = filters.q.trim();
+  const params = new URLSearchParams({ from, to, sort });
+  for (const [key, value] of Object.entries({ source, q, timeFrom, timeTo })) {
+    if (value) params.set(key, value);
+  }
+  return { query: params.toString(), from, to, source, sort, q, timeFrom, timeTo, zone };
 }
 
 export function PersonalWorkLogReport() {
@@ -73,7 +79,7 @@ export function PersonalWorkLogReport() {
     load({ ...applied, query: params.toString(), source: '' });
   };
   return <div className="grid min-w-0 gap-4">
-    <form aria-label="تصفية تقرير الإنجاز" className="grid min-w-0 items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+    <form aria-label="تصفية تقرير الإنجاز" className="grid min-w-0 items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 sm:p-5"
       onSubmit={event => { event.preventDefault(); if (!loading) load(reportRequest(filters)); }}>
       <label className="grid min-w-0 gap-1 font-semibold">الفترة
         <select className={control} value={filters.period} onChange={event => setFilters({ ...filters, period: event.target.value as Period })}>
@@ -85,7 +91,7 @@ export function PersonalWorkLogReport() {
           {Object.entries(sourceFilters).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
         </select>
       </label>
-      {filters.period === 'custom' && <div className="grid min-w-0 gap-3 sm:col-span-2 sm:grid-cols-2 lg:row-start-2">
+      {filters.period === 'custom' && <div className="grid min-w-0 gap-3 sm:col-span-2 sm:grid-cols-2">
         <label className="grid min-w-0 gap-1 font-semibold">من تاريخ
           <input type="date" className={control} value={filters.from} max={filters.to || undefined} required
             onChange={event => setFilters({ ...filters, from: event.target.value })} />
@@ -95,9 +101,24 @@ export function PersonalWorkLogReport() {
             onChange={event => setFilters({ ...filters, to: event.target.value })} />
         </label>
       </div>}
-      <button type="submit" disabled={loading} className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-60 sm:justify-self-start lg:col-start-3 lg:row-start-1">
-        عرض التقرير
-      </button>
+      <label className="grid min-w-0 gap-1 font-semibold">بحث تقرير الإنجاز
+        <input type="search" className={control} maxLength={WORK_LOG_SEARCH_LIMIT} value={filters.q} placeholder="عنوان أو محتوى"
+          onChange={event => setFilters({ ...filters, q: event.target.value })} />
+      </label>
+      <label className="grid min-w-0 gap-1 font-semibold">ترتيب نتائج التقرير
+        <select className={control} value={filters.sort} onChange={event => setFilters({ ...filters, sort: event.target.value as WorkLogSort })}>
+          <option value="recent">الأحدث أولًا</option><option value="oldest">الأقدم أولًا</option><option value="title">حسب العنوان</option>
+        </select>
+      </label>
+      <WorkLogTimeFields className="sm:col-span-2" control={control} values={{ timeFrom: filters.timeFrom, timeTo: filters.timeTo }}
+        onChange={time => setFilters(current => ({ ...current, ...time }))} />
+      <div className="flex flex-wrap gap-2 sm:col-span-2">
+        <button type="submit" disabled={loading} className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-60">
+          عرض التقرير
+        </button>
+        {(filters.period !== 'week' || filters.source || filters.q || filters.sort !== 'recent' || filters.timeFrom || filters.timeTo) &&
+          <button type="button" disabled={loading} className={secondary} onClick={() => { setFilters(initialFilters); load(reportRequest(initialFilters)); }}>مسح تصفية التقرير</button>}
+      </div>
     </form>
 
     {loading && <p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-slate-700">جارٍ تحميل تقرير الإنجاز…</p>}
@@ -117,9 +138,10 @@ function ReportResults({ report, applied, limit, onMore, onClearSource }: {
   const shown = report.items.slice(0, limit);
   const groups = new Map<string, PersonalWorkLogItem[]>();
   for (const item of shown) {
-    const entries = groups.get(item.workDate);
+    const group = applied.sort === 'title' ? '' : item.workDate;
+    const entries = groups.get(group);
     if (entries) entries.push(item);
-    else groups.set(item.workDate, [item]);
+    else groups.set(group, [item]);
   }
 
   return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-labelledby="personal-work-details">
@@ -129,6 +151,8 @@ function ReportResults({ report, applied, limit, onMore, onClearSource }: {
         <time dateTime={applied.from}>{arabicDate(applied.from)}</time>
         {applied.to !== applied.from && <> إلى <time dateTime={applied.to}>{arabicDate(applied.to)}</time></>}
         {' · '}{sourceFilters[applied.source]}
+        {applied.q && <> · بحث: <bdi className="break-all">{applied.q}</bdi></>}
+        {(applied.timeFrom || applied.timeTo) && <> · <bdi>{applied.timeFrom || '00:00'} – {applied.timeTo || '23:59'}</bdi></>}
       </p>
     </header>
     <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-y border-slate-200 bg-slate-50 px-4 py-3 sm:grid-cols-4 sm:px-5">
@@ -147,16 +171,19 @@ function ReportResults({ report, applied, limit, onMore, onClearSource }: {
       {applied.source && <button type="button" className={secondary} onClick={onClearSource}>عرض كل المصادر</button>}
     </div>}
     {Array.from(groups, ([day, items]) => <div key={day} className="border-b border-slate-200 last:border-b-0">
-      <h3 className="px-4 pt-3 text-xs font-semibold text-slate-600 sm:px-5"><time dateTime={day}>{arabicDate(day)}</time></h3>
+      {day && <h3 className="px-4 pt-3 text-xs font-semibold text-slate-600 sm:px-5"><time dateTime={day}>{arabicDate(day)}</time></h3>}
       <ul className="divide-y divide-slate-200 px-4 sm:px-5">
         {items.map(item => {
           const source = sources[item.kind];
           const status = statuses[item.status];
+          const time = (applied.timeFrom || applied.timeTo) && workLogClock(item.activityAt, applied.zone);
           return <li key={item.kind + ':' + item.id} className="grid min-w-0 items-center gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
             <div className="min-w-0 space-y-1">
               <p className="break-words font-semibold leading-relaxed" dir="auto">{item.title}</p>
               <p className="flex items-center gap-1.5 text-xs text-slate-600">
                 <source.icon size={14} aria-hidden="true" className="shrink-0" />{source.label}
+                {!day && <time dateTime={item.workDate}>{arabicDate(item.workDate)}</time>}
+                {time && <bdi>{time}</bdi>}
               </p>
             </div>
             <span className={'w-fit rounded-lg px-2 py-1 text-xs font-semibold ' + status.tone}>{status.label}</span>

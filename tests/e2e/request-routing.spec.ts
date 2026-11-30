@@ -108,6 +108,13 @@ test("named department request is routed, claimed, returned with a review note a
 			.getByRole("article")
 			.filter({ hasText: title });
 		await expect(received).toBeVisible();
+		const requestRange = receiver.page.getByRole("group", { name: "تاريخ إنشاء الطلب", exact: true });
+		await requestRange.getByLabel("من تاريخ", { exact: true }).fill("2099-01-01");
+		await expect(received).toHaveCount(0);
+		await receiver.page.getByRole("combobox", { name: "ترتيب الطلبات" }).selectOption("due");
+		await receiver.page.getByRole("button", { name: "مسح فلاتر الطلبات" }).click();
+		await expect(receiver.page.getByRole("combobox", { name: "ترتيب الطلبات" })).toHaveValue("recommended");
+		await expect(received).toBeVisible();
 		await received
 			.getByRole("button", { name: "استلام الطلب", exact: true })
 			.click();

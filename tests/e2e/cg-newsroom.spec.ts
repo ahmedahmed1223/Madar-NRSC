@@ -36,7 +36,7 @@ test('configured CG newsroom renders all three desks on mobile with playout disa
 });
 
 test('CG reviews a manual urgent and reconciles a ticker publication conflict', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const { page } = account;
     const commandActions: string[] = [];
@@ -44,6 +44,8 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     const urgent = { id: 'urgent-1', title: 'خبر عاجل للاختبار', state: 'ready', enabled: true, values: { Title: 'خبر عاجل للاختبار' } };
     const draft = { revision: 'draft-1', items: ['خبر المسودة'], canManage: true, canRemove: true, canClear: true };
     let live = false;
+    let revision = 3;
+    let displayedTitle = '';
     let published = false;
     await page.route(/\/api\/v1\/cg(?:\/|$)/, async route => {
       const path = new URL(route.request().url()).pathname;
@@ -53,20 +55,34 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
       if (path === '/api/v1/cg') return route.fulfill({ json: { canConfigure: true, canEdit: true, canAir: true,
         stations: [{ id: 'gaza', name: 'غزة', configured: true, allowAir: true, modules: ['urgent', 'ticker'] }],
       } });
-      if (path.endsWith('/urgent')) return route.fulfill({ json: { ...empty, total: 1, revision: 3,
-        fields: [{ name: 'Title', label: 'العنوان' }], items: [urgent],
-      } });
+      if (path.endsWith('/urgent')) {
+        if (action === 'update') {
+          expect(body).toMatchObject({ id: urgent.id, revision: 3, row: { values: { Title: 'عاجل مصحح' }, enabled: true } });
+          urgent.title = urgent.values.Title = 'عاجل مصحح';
+          revision++;
+          return route.fulfill({ json: {} });
+        }
+        return route.fulfill({ json: { ...empty, total: 1, revision,
+          fields: [{ name: 'Title', label: 'العنوان' }], items: [urgent],
+        } });
+      }
       if (path.endsWith('/urgent/manual')) {
         if (action === 'options') return route.fulfill({ json: { durations: [15] } });
         if (action === 'preview') return route.fulfill({ json: { preview: {
-          layer: 7, values: urgent.values, autoHideSeconds: 15, review: 'display-1',
+          layer: 7, values: urgent.values, autoHideSeconds: 15, review: 'display-' + revision, replacesGraphic: live,
         } } });
         if (action === 'show') {
-          expect(body).toMatchObject({ itemId: 'urgent-1', autoHideSeconds: 15, review: 'display-1' });
+          expect(body).toMatchObject({ itemId: 'urgent-1', autoHideSeconds: 15, review: 'display-' + revision });
+          displayedTitle = urgent.title;
           live = true;
           return route.fulfill({ json: { sceneConfirmed: true } });
         }
-        return route.fulfill({ json: live ? { live: { itemId: 'urgent-1', layer: 7, review: 'hide-1' } } : {} });
+        if (action === 'hide') {
+          expect(body).toMatchObject({ review: 'hide-4' });
+          live = false;
+          return route.fulfill({ json: {} });
+        }
+        return route.fulfill({ json: live ? { live: { itemId: 'urgent-1', layer: 7, review: 'hide-' + (displayedTitle === 'عاجل مصحح' ? '4' : '3') } } : {} });
       }
       if (path.endsWith('/ticker/published')) return route.fulfill({ json: { ...empty, total: 1, items: [
         { id: 'ticker-1', title: published ? 'الشريط بعد النشر' : 'الشريط قبل النشر', state: 'saved' },
@@ -93,14 +109,36 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await manual.getByRole('button', { name: 'تأكيد العرض على الهواء' }).click();
     await expect(manual.getByRole('status').filter({ hasText: 'أكد الجسر عرض العاجل' })).toBeVisible();
     await manual.getByRole('button', { name: 'إغلاق' }).click();
-    await page.getByRole('tab', { name: 'الشريط', exact: true }).click();
+    const liveStatus = page.getByRole('region', { name: 'حالة العواجل على الهواء' });
+    await expect(liveStatus.getByText('عرض يدوي مؤكّد · الطبقة 7')).toBeVisible();
+    await expect(liveStatus.getByText('خبر عاجل للاختبار')).toBeVisible();
+    await liveStatus.getByRole('button', { name: 'تعديل العاجل المعروض' }).click();
+    const edit = page.getByRole('dialog', { name: 'تعديل العاجل المعروض' });
+    await edit.getByLabel('العنوان').fill('عاجل مصحح');
+    await edit.getByRole('button', { name: 'حفظ ومراجعة الاستبدال' }).click();
+    const replace = page.getByRole('dialog', { name: 'مراجعة استبدال الرسم المعروض' });
+    await expect(replace.getByText(/حُفظ النص في الجدول/)).toBeVisible();
+    expect(displayedTitle).toBe('خبر عاجل للاختبار');
+    await replace.getByRole('button', { name: 'تحميل خيارات العرض' }).click();
+    await replace.getByRole('button', { name: 'مراجعة العرض' }).click();
+    await expect(replace.getByText('عاجل مصحح')).toBeVisible();
+    expect(displayedTitle).toBe('خبر عاجل للاختبار');
+    await replace.getByRole('button', { name: 'تأكيد استبدال الرسم على الهواء' }).click();
+    await expect(replace.getByRole('status').filter({ hasText: 'أكد الجسر عرض العاجل' })).toBeVisible();
+    expect(displayedTitle).toBe('عاجل مصحح');
+    await replace.getByRole('button', { name: 'إغلاق' }).click();
+    await expect(liveStatus.getByText('عاجل مصحح')).toBeVisible();
+    await page.getByRole('button', { name: 'إخفاء العاجل', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد الإخفاء', exact: true }).click();
+    await expect(liveStatus.getByText('لا يبلغ الجسر عن عرض عواجل قابل للمتابعة')).toBeVisible();
+    await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('ticker');
     await page.getByRole('button', { name: 'مراجعة النشر' }).click();
     const publication = page.getByRole('dialog', { name: 'مراجعة نشر الشريط' });
     await publication.getByRole('button', { name: 'نشر الشريط الآن' }).click();
     await expect(publication.getByText('هذا هو المنشور الحالي')).toBeVisible();
     await publication.getByRole('button', { name: 'إلحاق بالمنشور' }).click();
     await expect(page.getByText('الشريط بعد النشر')).toBeVisible();
-    expect(commandActions).toEqual(['options', 'preview', 'show', 'publish', 'review_conflict', 'append']);
+    expect(commandActions).toEqual(['options', 'preview', 'show', 'update', 'options', 'preview', 'show', 'hide', 'publish', 'review_conflict', 'append']);
   } finally {
     await account.close();
   }
@@ -123,7 +161,7 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
     ];
     let tickerItems = ['العنوان الأول', 'العنوان الثاني'];
     let revision = 9;
-    let run: { id: string; state: string; step: number; stepCount: number } | undefined;
+    let run: { id: string; state: string; step: number; stepCount: number; current: string; next: string } | undefined;
     await page.route(/\/api\/v1\/cg(?:\/|$)/, async route => {
       const path = new URL(route.request().url()).pathname;
       const body = route.request().postDataJSON() as Record<string, unknown> | null;
@@ -151,12 +189,15 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
           } } });
         }
         if (body?.action === 'start' || body?.action === 'start-selected') {
-          run = { id: 'run-1', state: 'playing', step: 0, stepCount: 2 };
+          run = { id: 'run-1', state: 'playing', step: 0, stepCount: 2, current: 'نص العاجل الحالي', next: 'نص العاجل التالي' };
         } else if (body?.action === 'stop') { run = undefined; }
         return route.fulfill({ json: { run } });
       }
       if (path.endsWith('/bulletins')) return route.fulfill({ json: { ...empty, total: 1,
         items: [{ id: 'b1', title: 'موجز الترتيب', rows: 2, state: 'saved' }],
+      } });
+      if (path.endsWith('/bulletins/b1/playback')) return route.fulfill({ json: {
+        busy: true, run: { id: 'b-run', state: 'playing', row: 1, rowCount: 2, current: 'عنوان الموجز الحالي', next: 'عنوان الموجز التالي' },
       } });
       if (path.endsWith('/bulletins/b1/editor') || path.endsWith('/bulletins/editor')) {
         if (body?.action === 'up') {
@@ -195,10 +236,12 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
     expect(commands.some(command => command.action === 'start')).toBe(false);
     await all.getByRole('button', { name: 'تشغيل على الهواء' }).click();
     await expect(playback.getByRole('status')).toContainText('الخطوة 1 من 2');
+    await expect(playback.getByRole('status')).toContainText('نص العاجل الحالي');
+    await expect(playback.getByRole('status')).toContainText('نص العاجل التالي');
     expect(commands).toContainEqual({ action: 'start', selectedIds: [], mode: 'text', review: 'entire-board' });
     await playback.getByRole('button', { name: 'إيقاف الدورة', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد', exact: true }).click();
-    await expect(playback.getByRole('status')).toContainText('لا يوجد تشغيل حالي');
+    await expect(playback.getByRole('status')).toContainText('لا يبلغ الجسر عن عرض عواجل قابل للمتابعة');
 
     await page.getByRole('checkbox', { name: 'اختيار العاجل الثاني' }).check();
     await playback.getByRole('button', { name: 'إخفاء بعد الخبر', exact: true }).click();
@@ -212,6 +255,9 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
     const desks = page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' });
     await desks.selectOption('bulletins');
     await page.getByRole('button', { name: 'فتح موجز الترتيب' }).click();
+    const bulletinStatus = page.getByRole('status', { name: 'حالة عرض الموجز المحدد' });
+    await expect(bulletinStatus.getByText('عنوان الموجز الحالي')).toBeVisible();
+    await expect(bulletinStatus.getByText('عنوان الموجز التالي')).toBeVisible();
     await page.getByRole('button', { name: 'نقل الصف 2 للأعلى' }).click();
     await expect(page.getByText(/^صف الموجز (الأول|الثاني)$/).first()).toHaveText('صف الموجز الثاني');
 

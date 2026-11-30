@@ -63,6 +63,7 @@ export function completedCardStepWorkLog(
 
 export interface PendingCgWorkLogItem {
   id: string;
+  activityAt?: string;
   employeeId: string;
   title: string;
   workDate: string;
@@ -74,6 +75,6 @@ export interface PendingCgWorkLogItem {
 export function pendingCgWorkLog(task: EditorialTask & { deletedAt?: string }): PendingCgWorkLogItem | null {
   const employeeId = taskAssigneeId(task);
   if (task.deletedAt || !employeeId || task.status !== 'IN_REVIEW' || !task.cgEvidence?.manual || !task.cgOrigin) return null;
-  return { id: task.id, employeeId, title: task.title, workDate: task.cgEvidence.date,
+  return { id: task.id, employeeId, title: task.title, workDate: task.cgEvidence.date, activityAt: task.createdAt,
     departmentId: task.departmentId, stationId: task.stationId, kind: task.cgOrigin };
 }

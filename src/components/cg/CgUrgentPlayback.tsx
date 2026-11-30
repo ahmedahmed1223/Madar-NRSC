@@ -20,17 +20,19 @@ interface Playback {
     steps?: { text: string; startSeconds: number; holdSeconds: number }[];
   };
 }
-type Live = { itemId: string; layer: number; review: string };
+export type CgUrgentLive = { itemId: string; layer: number; review: string };
 type Review = { plan: NonNullable<Playback['preview']>; ids: string[]; mode: Mode };
 type Props = CgPanelProps & {
   selected: string[];
   boardReady: boolean;
   onStarted: (ids: string[]) => void;
+  manual: ReturnType<typeof useCgQuery<{ live?: CgUrgentLive }>>;
+  liveTitle?: string;
+  onEditLive?: () => void;
 };
 
-export function CgUrgentPlayback({ station, canAir, canEdit, selected, boardReady, onStarted }: Props) {
+export function CgUrgentPlayback({ station, canAir, canEdit, selected, boardReady, onStarted, manual, liveTitle, onEditLive }: Props) {
   const playback = useCgQuery<Playback>(bridgePath(station.id, '/urgent/playback'), 4000);
-  const manual = useCgQuery<{ live?: Live }>(bridgePath(station.id, '/urgent/manual'), 4000);
   const command = useCgCommand();
   const [mode, setMode] = useState<Mode>('');
   const [timerOpen, setTimerOpen] = useState(false);
@@ -61,14 +63,32 @@ export function CgUrgentPlayback({ station, canAir, canEdit, selected, boardRead
 
   const runStatus = run && (run.state === 'stop_unconfirmed' ? 'الإيقاف غير مؤكّد' : run.state === 'paused' ? 'متوقف مؤقتًا' : 'قيد العرض');
   const status = playback.pending || manual.pending ? 'جارٍ تحميل حالة العرض…'
-    : !statusKnown ? 'تعذّر التحقق من حالة العرض' : run
-      ? [runStatus, 'الخطوة ' + (run.step + 1) + ' من ' + run.stepCount, run.current, run.next && 'التالي ' + run.next].filter(Boolean).join(' · ')
-      : live ? 'عاجل معروض على الطبقة ' + live.layer : 'لا يوجد تشغيل حالي';
+    : !statusKnown ? 'تعذّر التحقق من حالة العرض' : run ? runStatus
+      : live ? 'عرض يدوي مؤكّد · الطبقة ' + live.layer : 'لا يبلغ الجسر عن عرض عواجل قابل للمتابعة';
   return <section className={cgPanel} aria-label="تشغيل العواجل">
-    <CgTitle title="تشغيل العواجل" note={<span role="status">{status}</span>}>
-      {!statusKnown && !playback.pending && !manual.pending &&
-        <button type="button" className={cgButton} disabled={command.busy} onClick={() => void refresh()}>إعادة قراءة حالة العرض</button>}
-    </CgTitle>
+    <CgTitle title="تشغيل العواجل" />
+    <section aria-label="حالة العواجل على الهواء" className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <div className={cgRow + ' justify-between'}>
+        <h3 className="text-sm font-bold">على الهواء الآن</h3>
+        <button type="button" className={cgButton} disabled={command.busy || playback.pending || manual.pending} onClick={() => void refresh()}>تحديث حالة العرض</button>
+      </div>
+      <div role="status" className="space-y-2">
+        <p className="text-sm">{status}</p>
+        {statusKnown && run && <dl className="grid gap-2 text-sm sm:grid-cols-2">
+          <div className="min-w-0">
+            <dt className="font-semibold">الخطوة {run.step + 1} من {run.stepCount}</dt>
+            <dd dir="auto" className="break-words">{run.current || 'لم يبلغ الجسر عن نص الخطوة الحالية.'}</dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="font-semibold">التالي في الدورة</dt>
+            <dd dir="auto" className="break-words">{run.next || 'لا توجد خطوة تالية معلنة.'}</dd>
+          </div>
+        </dl>}
+        {statusKnown && live && !run && <p className="text-sm">عنوان العنصر في الجدول · <bdi>{liveTitle || 'غير ظاهر في الصفحة الحالية'}</bdi></p>}
+      </div>
+      {statusKnown && live && !run && onEditLive && <button type="button" className={cgButton} disabled={command.busy}
+        onClick={onEditLive}>تعديل العاجل المعروض</button>}
+    </section>
     <CgError error={playback.error || manual.error} />
     {!review && <CgError error={command.error} />}
     {!run && <>
@@ -101,12 +121,12 @@ export function CgUrgentPlayback({ station, canAir, canEdit, selected, boardRead
       }}>{run.state === 'stop_unconfirmed' ? 'إعادة محاولة الإيقاف' : 'إيقاف الدورة'}</button>
     </div>}
     {live && <div className={cgRow}>
-      <button type="button" className={cgAir} disabled={!canAir || command.busy || Boolean(manual.error)} onClick={async () => {
-        if (await confirmDialog('إخفاء العاجل المعروض؟')) void send('/urgent/manual', { action: 'hide', review: live.review });
+      <button type="button" className={cgAir} disabled={!canAir || command.busy || !statusKnown} onClick={async () => {
+        if (await confirmDialog({ title: 'إخفاء العاجل المعروض؟', message: 'سيُزال العاجل من الطبقة ' + live.layer + '.', confirmLabel: 'تأكيد الإخفاء', danger: true })) void send('/urgent/manual', { action: 'hide', review: live.review });
       }}>إخفاء العاجل</button>
-      {canEdit && !manual.error && <button type="button" className={cgButton} onClick={() => setTimerOpen(true)}>مؤقت خروج العاجل</button>}
+      {canEdit && statusKnown && <button type="button" className={cgButton} onClick={() => setTimerOpen(true)}>مؤقت خروج العاجل</button>}
     </div>}
-    {timerOpen && live && <CgUrgentExitTimer key={live.itemId} stationId={station.id} layer={live.layer} canAir={canAir} onClose={() => setTimerOpen(false)} refresh={manual.refresh} />}
+    {timerOpen && live && statusKnown && <CgUrgentExitTimer key={live.itemId} stationId={station.id} layer={live.layer} canAir={canAir} onClose={() => setTimerOpen(false)} refresh={manual.refresh} />}
     <CgReview title={review?.ids.length ? 'مراجعة تشغيل المحدد' : 'مراجعة تشغيل الكل'} open={Boolean(review)}
       onClose={() => setReview(null)} busy={command.busy} disabled={!canAir || !statusKnown || Boolean(run)}
       confirm="تشغيل على الهواء" error={command.error} onConfirm={() => {

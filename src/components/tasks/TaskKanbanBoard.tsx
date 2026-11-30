@@ -3,7 +3,7 @@ import { ChevronDown, Clock, Edit2, PanelLeftOpen, Paperclip, Trash2, User as Us
 import { Badge } from '../common/Badge';
 import { ShowMore } from '../common/ShowMore';
 import { SortableItem, SortableList, SortableScope } from '../dnd/Sortable';
-import { OverdueBadge, TaskExecution, compareForBoard, priorityVariant } from './taskUiHelpers';
+import { OverdueBadge, TaskExecution, compareForBoard, explicitTaskOrder, type TaskSort, priorityVariant } from './taskUiHelpers';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { notify } from '../../services/notify';
@@ -20,6 +20,7 @@ interface TaskKanbanBoardProps {
   now: number;
   searchQuery: string;
   showCancelled: boolean;
+  sort: TaskSort;
   onToggleShowCancelled: () => void;
   canMove: (task: EditorialTask) => boolean;
   canManage: (task: EditorialTask) => boolean;
@@ -43,6 +44,7 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
   now,
   searchQuery,
   showCancelled,
+  sort,
   onToggleShowCancelled,
   canMove,
   canManage,
@@ -190,7 +192,7 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-4">
         {columns.filter((col) => !col.collapsible).map((col) => {
           // Open columns lead with what is urgent and due first; finished work shows the latest first.
-          const colTasks = filteredTasks.filter((t) => t.status === col.status).sort((a, b) => compareForBoard(a, b, isFinished(col.status)));
+          const colTasks = filteredTasks.filter((t) => t.status === col.status).sort((a, b) => explicitTaskOrder(sort, a, b) || compareForBoard(a, b, isFinished(col.status)));
 
           return (
             <SortableList
@@ -226,7 +228,7 @@ export const TaskKanbanBoard: React.FC<TaskKanbanBoardProps> = ({
         })}
       </div>
       {columns.filter((col) => col.collapsible).map((col) => {
-        const colTasks = filteredTasks.filter((t) => t.status === col.status).sort((a, b) => compareForBoard(a, b, true));
+        const colTasks = filteredTasks.filter((t) => t.status === col.status).sort((a, b) => explicitTaskOrder(sort, a, b) || compareForBoard(a, b, true));
         return (
           <section key={col.status} className="mt-4 bg-slate-50/80 rounded-2xl border border-slate-200">
             <button

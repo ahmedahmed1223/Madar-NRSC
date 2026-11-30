@@ -14,6 +14,7 @@ import { buildAuthContext, type AuthContext } from './auth';
 import type { User } from '../types';
 import { stationsOf } from '../shared/stations';
 import { matchesQuery } from '../shared/search';
+import { compareWorkLogRows, workLogListMatches, WORK_LOG_SEARCH_LIMIT, WORK_LOG_SORT_OPTIONS, type WorkLogListFilters } from '../shared/workLogListFilters';
 import type { PersonalWorkLogItem } from '../shared/personalWorkLog';
 import type { NewsroomDatabase } from './db';
 import { canRead } from './policy';
@@ -52,8 +53,17 @@ const batch = z.object({
     source: z.object({ kind: sourceKind, id }).optional(),
   })).min(1).max(50),
 });
-const query = z.object({ from: z.string().optional(), to: z.string().optional(),
-  departmentId: id.optional(), stationId: id.optional(), employeeId: id.optional(), templateId: id.optional() });
+const clock = z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/);
+const datesAndSearch = {
+  from: z.iso.date().optional(), to: z.iso.date().optional(),
+  timeFrom: clock.optional(), timeTo: clock.optional(), q: z.string().trim().max(WORK_LOG_SEARCH_LIMIT).optional(),
+};
+const appliesInOrder = ({ from, to, timeFrom, timeTo }: WorkLogListFilters) =>
+  !(from && to && from > to) && !(timeFrom && timeTo && timeFrom > timeTo);
+const query = z.object({ ...datesAndSearch, departmentId: id.optional(), stationId: id.optional(),
+  employeeId: id.optional(), templateId: id.optional() }).refine(appliesInOrder);
+const personalQuery = z.object({ ...datesAndSearch, source: z.enum(['manual', 'assignments', 'cg']).optional(),
+  sort: z.enum(WORK_LOG_SORT_OPTIONS).optional() }).refine(appliesInOrder);
 
 export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => {}): Router {
   const router = Router();
@@ -155,47 +165,46 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   });
   router.get('/mine', (req, res) => {
     const auth = req.auth!;
-    const filters = z.object({
-      from: z.iso.date().optional(), to: z.iso.date().optional(),
-      source: z.enum(['manual', 'assignments', 'cg']).optional(),
-    }).safeParse(req.query);
-    if (!filters.success || (filters.data.from && filters.data.to && filters.data.from > filters.data.to)) {
-      res.status(400).json({ error: 'اختر فترة صالحة للتقرير.' });
+    const filters = personalQuery.safeParse(req.query);
+    if (!filters.success) {
+      res.status(400).json({ error: 'اختر نطاقًا صالحًا للتاريخ أو الوقت في التقرير.' });
       return;
     }
-    const { from, to, source } = filters.data;
-    const allowsDate = (date: string) => (!from || date >= from) && (!to || date <= to);
+    const { source, sort = 'recent' } = filters.data;
+    const timeZone = zone();
     const items: PersonalWorkLogItem[] = [];
     if (!source || source === 'manual') {
       for (const { d: entry } of db.listCollection('workLogEntries')) {
-        if (entry.employeeId === auth.user.id && allowsDate(entry.workDate)) items.push({
+        if (entry.employeeId !== auth.user.id) continue;
+        const item: PersonalWorkLogItem = {
           id: entry.id, title: [entry.values?.summary, entry.values?.result, entry.values?.subject]
             .find(text => typeof text === 'string' && text.trim()) as string || entry.templateSnapshot.title,
-          workDate: entry.workDate, status: entry.status, kind: 'manual',
-        });
+          workDate: entry.workDate, activityAt: entry.createdAt, status: entry.status, kind: 'manual',
+        };
+        if (workLogListMatches(item, filters.data, timeZone, item.title, entry.templateSnapshot.title,
+          Object.values(entry.values || {}))) items.push(item);
       }
     }
     if (source !== 'manual') {
-      const timeZone = zone();
       const mine = completions(auth, entry => entry.employeeId === auth.user.id);
       for (const entry of mine) {
         const kind: string = entry.source.kind;
         const isCg = kind === 'cgBulletin' || kind === 'cgDaily';
         if (source && (source === 'cg') !== isCg) continue;
-        const workDate = completionDate(entry, timeZone);
-        if (allowsDate(workDate)) items.push({
-          id: entry.id, title: entry.title, workDate, status: entry.reviewStatus ?? 'recorded',
-          kind: isCg ? kind : kind === 'task' ? 'task' : 'productionCard',
-        });
+        const item: PersonalWorkLogItem = {
+          id: entry.id, title: entry.title, workDate: completionDate(entry, timeZone), activityAt: entry.completedAt,
+          status: entry.reviewStatus ?? 'recorded', kind: isCg ? kind : kind === 'task' ? 'task' : 'productionCard',
+        };
+        if (workLogListMatches(item, filters.data, timeZone, item.title)) items.push(item);
       }
     }
     if (!source || source === 'cg') {
       for (const { d: task } of db.listCollection('tasks')) {
         const item = pendingCgWorkLog(task);
-        if (item?.employeeId === auth.user.id && allowsDate(item.workDate)) items.push({ ...item, status: 'pending' });
+        if (item?.employeeId === auth.user.id && workLogListMatches(item, filters.data, timeZone, item.title)) items.push({ ...item, status: 'pending' });
       }
     }
-    items.sort((a, b) => b.workDate.localeCompare(a.workDate) || a.title.localeCompare(b.title, 'ar'));
+    items.sort((a, b) => compareWorkLogRows(sort, a, b));
     const totals = workLogReport(items.map(item => ({
       ...item, employeeId: auth.user.id, departmentId: '', templateId: item.kind,
     })), {}).totals;
@@ -219,7 +228,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const automaticReportRows = completed.filter(entry => entry.departmentId && canManage(auth,
       { departmentId: entry.departmentId, stationId: entry.stationId }, list)).map(entry => ({
       ...entry, departmentId: entry.departmentId!, status: entry.reviewStatus ?? 'recorded' as const,
-      templateId: entry.source.kind, workDate: completionDate(entry, timeZone),
+      templateId: entry.source.kind, workDate: completionDate(entry, timeZone), activityAt: entry.completedAt,
     }));
     const families = managesWorkLogFamilies(auth.user) ? [...DEFAULT_DEPARTMENTS, { id: 'general', name: 'عام' }].map(department => {
       const departmentId = familyPrefix + department.id;
@@ -241,6 +250,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const reportRows = [...entries.filter(entry => canManage(auth, entry, list)), ...automaticReportRows, ...pendingReportRows];
     const reportEmployees = [...new Set<string>(reportRows.map(entry => entry.employeeId))]
       .map(employeeId => ({ employeeId, name: lookup('users', employeeId)?.fullName || employeeId }));
+    const employeeNameById = new Map(reportEmployees.map(employee => [employee.employeeId, employee.name]));
     res.json({
       configuration: own ? configFor(own) : null,
       canRecordForOthers,
@@ -250,7 +260,10 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       entries: entries.map(entry => ({ ...entry, own: entry.employeeId === auth.user.id, canReview: entry.employeeId !== auth.user.id &&
         canManage(auth, entry, list) && moduleAllowed(auth, 'tasks', entry.stationId) })), completed, pendingCg,
       reportEmployees,
-      report: workLogReport(reportRows, filters.data),
+      report: workLogReport(reportRows.filter(entry => workLogListMatches({
+        workDate: entry.workDate, activityAt: entry.activityAt ?? entry.createdAt,
+      }, filters.data, timeZone, entry.title, entry.employeeName || employeeNameById.get(entry.employeeId),
+        entry.templateSnapshot?.title, Object.values(entry.values || {}))), filters.data),
     });
   });
   router.put('/configuration', (req, res) => {

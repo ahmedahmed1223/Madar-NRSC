@@ -2,6 +2,8 @@ import { Plus } from 'lucide-react';
 import { stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
 import { assignedWorkOnly } from '../../shared/assignedWork';
+import { WorkLogTimeFields } from './WorkLogTimeFields';
+import { WORK_LOG_SEARCH_LIMIT } from '../../shared/workLogListFilters';
 import { WorkLogEntriesTable } from './WorkLogEntriesTable';
 import { confirmDialog } from '../../services/dialogs';
 import { WorkLogRecipientPicker, type WorkLogRecipient } from './WorkLogRecipientPicker';
@@ -19,9 +21,10 @@ import type { CompletedWorkLogItem, PendingCgWorkLogItem } from '../../shared/wo
 import type { WorkLogReviewStatus, workLogReport } from '../../shared/workLogReport';
 
 const input = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
+const initialReportFilter = { from: '', to: '', departmentId: '', employeeId: '', q: '', timeFrom: '', timeTo: '' };
 const button = 'min-h-10 rounded-lg border border-slate-300 px-3 font-bold disabled:opacity-50';
 export type Config = { departmentId: string; graceDays: number; requireApproval?: boolean; templates: WorkLogTemplate[] };
-export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; workDate: string; recordedByName?: string; recordedById?: string;
+export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
   status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; note?: string; own: boolean; canReview?: boolean };
 export type Data = { canReport: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
   reportEmployees: { employeeId: string; name: string }[];
@@ -73,7 +76,7 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [reportFilter, setReportFilter] = useState({ from: '', to: '', departmentId: '', employeeId: '' });
+  const [reportFilter, setReportFilter] = useState(initialReportFilter);
   const [appliedReport, setAppliedReport] = useState('');
   const [notes, setNotes] = useState<Record<string, string>>({});
   const refresh = async () => setData(await request<Data>(appliedReport));
@@ -257,15 +260,19 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
     {reportOnly && data?.canReport ? <section className="grid gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="font-bold">تحليل سجل العمل</h2>
-      <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => {
+      <form aria-label="تصفية تحليل سجل العمل" className="grid min-w-0 gap-3 sm:grid-cols-2" onSubmit={event => {
         event.preventDefault();
         const params = new URLSearchParams(Object.entries(reportFilter).filter(([, value]) => !!value));
         setError('');
         setAppliedReport('?' + params);
       }}>
-        <label>من تاريخ<input className={input} type="date" value={reportFilter.from}
+        <label className="grid min-w-0 gap-1 sm:col-span-2">بحث تحليل السجل
+          <input type="search" className={input} value={reportFilter.q} maxLength={WORK_LOG_SEARCH_LIMIT}
+            placeholder="عنوان أو موظف أو محتوى" onChange={event => setReportFilter({ ...reportFilter, q: event.target.value })} />
+        </label>
+        <label className="min-w-0">من تاريخ<input className={input} type="date" max={reportFilter.to || undefined} value={reportFilter.from}
           onChange={event => setReportFilter({ ...reportFilter, from: event.target.value })} /></label>
-        <label>إلى تاريخ<input className={input} type="date" value={reportFilter.to}
+        <label className="min-w-0">إلى تاريخ<input className={input} type="date" min={reportFilter.from || undefined} value={reportFilter.to}
           onChange={event => setReportFilter({ ...reportFilter, to: event.target.value })} /></label>
         <label>القسم<select className={input} value={reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, departmentId: event.target.value })}>
@@ -277,7 +284,14 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
           <option value="">كل الموظفين المتاحين</option>
           {data.reportEmployees.map(employee => <option key={employee.employeeId} value={employee.employeeId}>{employee.name}</option>)}
         </select></label>
-        <button className={button}>تطبيق التصفية</button>
+        <WorkLogTimeFields className="sm:col-span-2" control={input}
+          values={{ timeFrom: reportFilter.timeFrom, timeTo: reportFilter.timeTo }}
+          onChange={time => setReportFilter(current => ({ ...current, ...time }))} />
+        <div className="flex flex-wrap gap-2 sm:col-span-2">
+          <button className={button}>تطبيق التصفية</button>
+          {Object.values(reportFilter).some(Boolean) && <button type="button" className={button}
+            onClick={() => { setReportFilter(initialReportFilter); setAppliedReport(''); setError(''); }}>مسح تصفية التحليل</button>}
+        </div>
       </form>
       <dl className="grid grid-cols-2 gap-3 border-y border-slate-200 py-3 sm:grid-cols-3">
         <div><dt>الإنجازات المحتسبة</dt><dd className="text-xl font-bold tabular-nums">{data.report.totals.counted}</dd></div>
