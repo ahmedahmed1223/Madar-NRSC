@@ -1,92 +1,158 @@
 import { useEffect, useState } from 'react';
-import type { WorkLogField, WorkLogTemplate } from '../../shared/workLogTemplates';
+import { Plus, Trash2 } from 'lucide-react';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { confirmDialog } from '../../services/dialogs';
+import { notify } from '../../services/notify';
+import { moveInArray } from '../dnd/Sortable';
 import { request, type Config, type Data } from '../tasks/WorkLogPanel';
 import { GENERAL_INPUT as input } from './SettingsNav';
-import { notify } from '../../services/notify';
+import { cleanOptions, editCaption, formButton, formLabel, hasOptions, OrderButtons, workLogLimit, WorkLogTemplateEditor } from './WorkLogTemplateEditor';
 
-const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 font-semibold hover:bg-slate-50 disabled:opacity-50';
-const kinds: Record<WorkLogField['kind'], string> = {
-  text: 'نص', number: 'رقم', date: 'تاريخ', choice: 'قائمة منسدلة',
-  multiChoice: 'اختيار متعدد', checkbox: 'مربع تحديد', attachment: 'معرّف مرفق من المكتبة',
-};
+type Preset = Config & { name: string };
+type Draft = { config: Config; templateId?: string };
+const shell = 'min-w-0 rounded-xl border border-slate-200 bg-white';
+const primary = 'min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
+
+function validate(config: Config) {
+  for (const template of config.templates) {
+    if (!template.title.trim()) return { templateId: template.id, error: 'أدخل اسم النموذج.' };
+    for (const field of template.fields) {
+      if (!field.label.trim()) return { templateId: template.id, error: 'أدخل اسمًا لكل حقل في «' + template.title + '».' };
+      if (!hasOptions(field)) continue;
+      const options = cleanOptions(field);
+      if (!options.length || options.length > workLogLimit || new Set(options).size !== options.length || options.some(value => value.length > 120)) {
+        return { templateId: template.id, error: 'اكتب خيارات مختلفة للحقل «' + field.label + '». الحد 30 خيارًا و120 حرفًا لكل خيار.' };
+      }
+    }
+  }
+  return null;
+}
+
+function normalize(config: Config): Config {
+  return { departmentId: config.departmentId, graceDays: config.graceDays, templates: config.templates.map(template => ({
+    ...template, title: template.title.trim(), fields: template.fields.map(({ options: _options, ...field }, index) => ({
+      ...field, label: field.label.trim(), ...(hasOptions(field) ? { options: cleanOptions(template.fields[index]) } : {}),
+    })),
+  })) };
+}
 
 export function WorkLogSettings() {
-  const [data, setData] = useState<Data | null>(null);
-  const [editing, setEditing] = useState<Config | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [presets, setPresets] = useState<Preset[] | null>(null);
+  const [scope, setScope] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [attempt, retry] = useState(0);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
+  const [announcement, setAnnouncement] = useState('');
+  const [busy, setBusy] = useState(false);
+  const preset = presets?.find(item => item.departmentId === scope);
+  const draft = drafts[scope];
+  const editing = draft?.config ?? preset;
+  const template = editing?.templates.find(item => item.id === draft?.templateId) ?? editing?.templates[0];
+  const dirty = Object.entries(drafts).some(([id, item]) => {
+    const saved = presets?.find(value => value.departmentId === id);
+    return saved && JSON.stringify(item.config) !== JSON.stringify({ departmentId: saved.departmentId, graceDays: saved.graceDays, templates: saved.templates });
+  });
+  const scopeDirty = Boolean(draft && preset && JSON.stringify(draft.config) !== JSON.stringify({ departmentId: preset.departmentId, graceDays: preset.graceDays, templates: preset.templates }));
+  useUnsavedChangesGuard(dirty);
+
   useEffect(() => {
     let active = true;
-    void request<Data>().then(value => { if (active) setData(value); }).catch(err => { if (active) setError(err.message); });
+    void request<Data>().then(value => { if (active) setPresets(value.manageable); })
+      .catch(err => { if (active) setLoadError(err instanceof Error ? err.message : 'تعذّر تحميل النماذج.'); });
     return () => { active = false; };
-  }, []);
+  }, [attempt]);
+
+  function patch(config: Config, templateId = template?.id) {
+    const { departmentId, graceDays, templates } = config;
+    setDrafts(previous => ({ ...previous, [departmentId]: { config: { departmentId, graceDays, templates }, templateId } }));
+    setError('');
+  }
+
   async function save(configuration: Config) {
+    const issue = validate(configuration);
+    if (issue) {
+      patch(configuration, issue.templateId);
+      setError(issue.error);
+      return;
+    }
+    const saved = normalize(configuration);
     setBusy(true);
     setError('');
     try {
-      await request('/configuration', configuration, 'PUT');
-      setData(await request<Data>());
+      await request('/configuration', saved, 'PUT');
+      setPresets(items => items?.map(item => item.departmentId === saved.departmentId ? { ...saved, name: item.name } : item) ?? null);
+      patch(saved);
       notify({ type: 'success', message: 'حُفظت إعدادات سجل العمل.' });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'تعذّر حفظ إعدادات سجل العمل.';
-      setError(message);
+      setError(err instanceof Error ? err.message : 'تعذّر حفظ إعدادات سجل العمل.');
     } finally {
       setBusy(false);
     }
   }
-  const patchTemplate = (index: number, value: WorkLogTemplate) =>
-    setEditing(current => current && ({ ...current, templates: current.templates.map((item, i) => i === index ? value : item) }));
-  return <div className="grid gap-4 text-sm">
-    <header>
-      <h1 className="text-xl font-bold">إعدادات سجل العمل</h1>
-      <p className="mt-2 text-slate-600">اضبط مهلة التسجيل وصمّم أنواع الإنجازات والحقول وقواعد الاعتماد لكل قسم متاح.</p>
-    </header>
-    {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-rose-800">{error}</p>}
-    {!data && !error && <p role="status">جارٍ تحميل الإعدادات…</p>}
-    {data?.manageable.length ? <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-      <h2 className="font-bold">نماذج الأقسام</h2>
-      <label>اختر القسم<select className={input} value={editing?.departmentId || ''}
-        onChange={event => setEditing(data.manageable.find(item => item.departmentId === event.target.value) ?? null)}>
-        <option value="">اختر</option>{data.manageable.map(item => <option key={item.departmentId} value={item.departmentId}>{item.name}</option>)}
-      </select></label>
-      {editing && <form className="grid gap-3" onSubmit={event => {
-        event.preventDefault(); void save(editing);
-      }}>
-        <label className="max-w-xs">فترة السماح بالأيام<input className={input} required type="number" min={0} max={90} value={Number.isNaN(editing.graceDays) ? '' : editing.graceDays}
-          onChange={event => setEditing({ ...editing, graceDays: event.target.valueAsNumber })} /></label>
-        <p className="text-slate-600">صفر يعني أن التسجيل متاح في يوم العمل نفسه فقط.</p>
-        {editing.templates.map((template, index) => <fieldset key={template.id} className="grid gap-3 rounded-lg border border-slate-200 p-3">
-          <legend>نوع الإنجاز</legend>
-          <label>الاسم<input className={input} required value={template.title} onChange={event => patchTemplate(index, { ...template, title: event.target.value })} /></label>
-          <label><input type="checkbox" checked={template.reviewRequired}
-            onChange={event => patchTemplate(index, { ...template, reviewRequired: event.target.checked })} /> يتطلب اعتماداً</label>
-          {template.fields.map((field, i) => {
-            const patch = (value: Partial<WorkLogField>) => patchTemplate(index, { ...template,
-              fields: template.fields.map((old, j) => j === i ? { ...old, ...value } : old) });
-            return <div key={field.id} className="grid gap-2 border-t pt-2 sm:grid-cols-2">
-              <label>اسم الحقل<input className={input} required value={field.label} onChange={event => patch({ label: event.target.value })} /></label>
-              <label>نوع الحقل<select className={input} value={field.kind} onChange={event => patch({ kind: event.target.value as WorkLogField['kind'] })}>
-                {Object.entries(kinds).map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
-              </select></label>
-              {['choice', 'multiChoice'].includes(field.kind) && <label>الخيارات، مفصولة بفاصلة
-                <input className={input} required value={field.options?.join('،') ?? ''}
-                  onChange={event => patch({ options: event.target.value.split('،') })} />
-              </label>}
-              <label><input type="checkbox" checked={!!field.required} onChange={event => patch({ required: event.target.checked })} /> مطلوب</label>
-              <button type="button" className={button} disabled={template.fields.length <= 1}
-                onClick={() => patchTemplate(index, { ...template, fields: template.fields.filter(item => item.id !== field.id) })}>إزالة الحقل</button>
-            </div>;
-          })}
-          <button type="button" className={button} onClick={() => patchTemplate(index, { ...template,
-            fields: [...template.fields, { id: crypto.randomUUID(), label: '', kind: 'text' }] })}>إضافة حقل</button>
-          <button type="button" className={button} disabled={editing.templates.length <= 1}
-            onClick={() => setEditing({ ...editing, templates: editing.templates.filter(item => item.id !== template.id) })}>إزالة النوع</button>
-        </fieldset>)}
-        <button type="button" className={button} onClick={() => setEditing({ ...editing, templates: [...editing.templates, {
-          id: crypto.randomUUID(), title: '', reviewRequired: false, fields: [{ id: 'summary', label: 'ملخص الإنجاز', kind: 'text', required: true }],
-        }] })}>إضافة نوع إنجاز</button>
-        <button className="min-h-11 justify-self-start rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={busy}>حفظ الإعدادات</button>
-      </form>}
-    </section> : data && <p role="status">لا توجد أقسام متاحة لإدارة النماذج.</p>}
+
+  return <div dir="rtl" className="grid min-w-0 gap-4 text-sm">
+    <header><h1 className="text-xl font-bold">إعدادات سجل العمل</h1></header>
+    {loadError && <div role="alert" className={shell + ' flex flex-wrap items-center gap-3 p-4'}>
+      <p className="text-rose-800">{loadError}</p><button type="button" className={formButton} onClick={() => { setLoadError(''); retry(attempt + 1); }}>إعادة المحاولة</button>
+    </div>}
+    {!presets && !loadError && <p role="status" className={shell + ' p-4 text-slate-600'}>جارٍ تحميل الأقسام والنماذج…</p>}
+    {presets?.length === 0 && <p role="status" className={shell + ' p-4 text-slate-600'}>لا توجد أقسام متاحة لإدارة النماذج.</p>}
+    {presets && presets.length > 0 && <form className="grid gap-4" onSubmit={event => { event.preventDefault(); if (editing && scopeDirty && !busy) void save(editing); }}>
+      <fieldset disabled={busy} className="grid min-w-0 gap-4">
+        <div className={shell + ' grid gap-4 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,18rem)] sm:p-5'}>
+          <label className={formLabel}>اختر القسم أو قالب المؤسسة
+            <select className={input} value={scope} onChange={event => { setScope(event.target.value); setError(''); }}>
+              <option value="">اختر</option>
+              {presets.map(item => <option key={item.departmentId} value={item.departmentId}>{item.name}{drafts[item.departmentId] && JSON.stringify(drafts[item.departmentId].config) !== JSON.stringify({ departmentId: item.departmentId, graceDays: item.graceDays, templates: item.templates }) ? ' · غير محفوظ' : ''}</option>)}
+            </select>
+          </label>
+          {editing && <label className={formLabel}>مهلة التسجيل بالأيام
+            <input className={input} required type="number" min={0} max={90} step={1} value={Number.isFinite(editing.graceDays) ? editing.graceDays : ''}
+              onChange={event => patch({ ...editing, graceDays: event.target.valueAsNumber })} />
+            <span className="font-normal text-slate-600">صفر يتيح التسجيل في يوم العمل نفسه.</span>
+          </label>}
+          {!editing && <p className="self-center text-slate-600">اختر النطاق لعرض نماذجه ومهلة التسجيل.</p>}
+        </div>
+        {editing && template && <div className={shell + ' grid min-w-0 divide-y divide-slate-200 overflow-hidden lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] lg:divide-y-0'}>
+          <aside className="min-w-0 bg-slate-50 p-4 sm:p-5 lg:border-e lg:border-slate-200" aria-labelledby="work-log-template-list">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 id="work-log-template-list" className="font-bold">النماذج</h2>
+              <button type="button" className={formButton} disabled={editing.templates.length >= workLogLimit} onClick={() => {
+                const id = crypto.randomUUID();
+                patch({ ...editing, templates: [...editing.templates, { id, title: '', reviewRequired: false,
+                  fields: [{ id: crypto.randomUUID(), label: 'ملخص الإنجاز', kind: 'text', required: true }] }] }, id);
+                requestAnimationFrame(() => document.getElementById('work-log-template-title')?.focus());
+              }}><Plus size={16} aria-hidden="true" />إضافة نموذج</button>
+            </div>
+            <ol className="divide-y divide-slate-200" aria-label="النماذج بالترتيب">
+              {editing.templates.map((item, index) => {
+                const title = editCaption(item.title, 'نموذج جديد');
+                return <li key={item.id} className="flex min-w-0 flex-wrap items-center gap-1 py-2">
+                  <button type="button" aria-current={item.id === template.id ? 'true' : undefined} className={'min-h-11 min-w-0 flex-1 rounded-lg px-2 text-start font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' + (item.id === template.id ? 'bg-blue-50 text-blue-900' : 'hover:bg-white')}
+                    onClick={() => patch(editing, item.id)}><span className="me-2 tabular-nums">{index + 1}</span><span className="break-words">{title}</span></button>
+                  <OrderButtons label={title} position={index} total={editing.templates.length} onMove={position => {
+                    patch({ ...editing, templates: moveInArray(editing.templates, index, position) });
+                    setAnnouncement('انتقل نموذج «' + title + '» إلى الموضع ' + (position + 1));
+                  }} />
+                </li>;
+              })}
+            </ol>
+            <button type="button" className={formButton + ' mt-3 text-rose-700'} disabled={editing.templates.length <= 1} onClick={async () => {
+              if (!await confirmDialog({ title: 'حذف نموذج', message: 'سيُحذف نموذج «' + editCaption(template.title, 'نموذج جديد') + '» عند حفظ الإعدادات. تبقى الإنجازات المسجّلة محفوظة.', confirmLabel: 'حذف النموذج', danger: true })) return;
+              patch({ ...editing, templates: editing.templates.filter(item => item.id !== template.id) });
+            }}><Trash2 size={16} aria-hidden="true" />حذف النموذج المحدد</button>
+          </aside>
+          <WorkLogTemplateEditor key={template.id} template={template} onAnnounce={setAnnouncement}
+            onChange={value => patch({ ...editing, templates: editing.templates.map(item => item.id === value.id ? value : item) })} />
+        </div>}
+      </fieldset>
+      {editing && <div className={shell + ' flex flex-wrap items-center justify-between gap-3 p-3 sm:px-5'}>
+        <div className="min-w-0"><p role="status" className="text-slate-600">{scopeDirty ? 'لديك تعديلات غير محفوظة في هذا النطاق.' : 'الإعدادات مطابقة للنسخة المحفوظة.'}</p>
+          {error && <p role="alert" className="mt-1 text-rose-800">{error}</p>}</div>
+        <button type="submit" className={primary} disabled={busy || !scopeDirty}>{busy ? 'جارٍ الحفظ…' : 'حفظ الإعدادات'}</button>
+      </div>}
+      <p role="status" className="sr-only">{announcement}</p>
+    </form>}
   </div>;
 }

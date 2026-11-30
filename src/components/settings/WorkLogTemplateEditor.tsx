@@ -1,0 +1,97 @@
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import type { WorkLogField, WorkLogTemplate } from '../../shared/workLogTemplates';
+import { GENERAL_INPUT as input } from './SettingsNav';
+import { confirmDialog } from '../../services/dialogs';
+import { moveInArray } from '../dnd/Sortable';
+
+export const workLogLimit = 30;
+export const formButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
+export const formLabel = 'grid min-w-0 gap-1 text-sm font-semibold text-slate-800';
+const toolButton = formButton + ' w-11 shrink-0 p-0';
+const fieldKinds: Record<WorkLogField['kind'], string> = {
+  text: 'نص', number: 'رقم', date: 'تاريخ', choice: 'قائمة منسدلة',
+  multiChoice: 'اختيار متعدد', checkbox: 'مربع تحديد', attachment: 'مرفق من مكتبة الوسائط',
+};
+
+export const hasOptions = (field: WorkLogField) => field.kind === 'choice' || field.kind === 'multiChoice';
+export const cleanOptions = (field: WorkLogField) => (field.options ?? []).map(value => value.trim()).filter(Boolean);
+export const editCaption = (text: string, fallback: string) => text.trim() || fallback;
+
+export function OrderButtons({ label, position, total, onMove }: {
+  label: string; position: number; total: number; onMove: (position: number) => void;
+}) {
+  return <div className="flex shrink-0 gap-1" role="group" aria-label={'ترتيب ' + label}>
+    <button type="button" className={toolButton} aria-label={'نقل ' + label + ' لأعلى'} title="نقل لأعلى"
+      disabled={position === 0} onClick={() => onMove(position - 1)}><ArrowUp size={16} aria-hidden="true" /></button>
+    <button type="button" className={toolButton} aria-label={'نقل ' + label + ' لأسفل'} title="نقل لأسفل"
+      disabled={position >= total - 1} onClick={() => onMove(position + 1)}><ArrowDown size={16} aria-hidden="true" /></button>
+  </div>;
+}
+
+export function WorkLogTemplateEditor({ template, onChange, onAnnounce }: {
+  template: WorkLogTemplate; onChange: (value: WorkLogTemplate) => void; onAnnounce: (message: string) => void;
+}) {
+  const patchField = (id: string, value: Partial<WorkLogField>) =>
+    onChange({ ...template, fields: template.fields.map(field => field.id === id ? { ...field, ...value } : field) });
+  const addField = () => {
+    const id = crypto.randomUUID();
+    onChange({ ...template, fields: [...template.fields, { id, kind: 'text', label: '' }] });
+    requestAnimationFrame(() => document.getElementById('work-log-field-' + id)?.focus());
+  };
+  return <section className="min-w-0 bg-white p-4 sm:p-5" aria-labelledby="work-log-editor-title">
+    <header className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+      <h2 id="work-log-editor-title" className="text-lg font-bold">تحرير النموذج</h2>
+      <span className="text-sm tabular-nums text-slate-600">{template.fields.length} من {workLogLimit} حقلًا</span>
+    </header>
+    <label className={formLabel}>اسم النموذج
+      <input id="work-log-template-title" className={input} required maxLength={120} value={template.title} onChange={event => onChange({ ...template, title: event.target.value })} />
+    </label>
+    <label className="mt-1 flex min-h-11 items-center gap-2 text-sm font-semibold">
+      <input type="checkbox" checked={template.reviewRequired} onChange={event => onChange({ ...template, reviewRequired: event.target.checked })} />يتطلب اعتماد الإنجاز
+    </label>
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
+      <h3 className="font-bold">حقول النموذج</h3>
+      <button type="button" className={formButton} disabled={template.fields.length >= workLogLimit} onClick={addField}>
+        <Plus size={16} aria-hidden="true" />إضافة حقل
+      </button>
+    </div>
+    <ol aria-label="حقول النموذج بالترتيب" className="mt-2 divide-y divide-slate-200">
+      {template.fields.map((field, index) => {
+        const label = editCaption(field.label, 'الحقل ' + (index + 1));
+        return <li key={field.id} className="grid min-w-0 gap-2 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="min-w-0 break-words text-sm font-semibold"><span className="me-2 tabular-nums text-slate-600">{index + 1}</span>{label}</h4>
+            <div className="flex flex-wrap gap-1">
+              <OrderButtons label={label} position={index} total={template.fields.length} onMove={position => {
+                onChange({ ...template, fields: moveInArray(template.fields, index, position) });
+                onAnnounce('انتقل «' + label + '» إلى الموضع ' + (position + 1));
+              }} />
+              <button type="button" className={toolButton + ' text-rose-700'} aria-label={'حذف ' + label} title="حذف الحقل" disabled={template.fields.length <= 1} onClick={async () => {
+                if (!await confirmDialog({ title: 'حذف حقل', message: 'سيُحذف «' + label + '» من النموذج عند حفظ الإعدادات. تبقى الإنجازات المسجّلة محفوظة.', confirmLabel: 'حذف الحقل', danger: true })) return;
+                onChange({ ...template, fields: template.fields.filter(item => item.id !== field.id) });
+              }}><Trash2 size={16} aria-hidden="true" /></button>
+            </div>
+          </div>
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <label className={formLabel}>اسم الحقل
+              <input id={'work-log-field-' + field.id} className={input} required maxLength={120} value={field.label} onChange={event => patchField(field.id, { label: event.target.value })} />
+            </label>
+            <label className={formLabel}>نوع الحقل
+              <select className={input} value={field.kind} onChange={event => patchField(field.id, { kind: event.target.value as WorkLogField['kind'] })}>
+                {Object.entries(fieldKinds).map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
+              </select>
+            </label>
+            {hasOptions(field) && <label className={formLabel + ' sm:col-span-2'}>الخيارات
+              <span className="font-normal text-slate-600">خيار واحد في كل سطر. الحد الأقصى {workLogLimit} خيارًا.</span>
+              <textarea className={input} rows={3} maxLength={3630} required
+                value={(field.options ?? []).join('\n')} onChange={event => patchField(field.id, { options: event.target.value.split(/\r?\n/) })} />
+            </label>}
+          </div>
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(field.required)} onChange={event => patchField(field.id, { required: event.target.checked })} />إجابة إلزامية
+          </label>
+        </li>;
+      })}
+    </ol>
+  </section>;
+}

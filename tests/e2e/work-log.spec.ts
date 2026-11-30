@@ -39,3 +39,32 @@ test('an employee records several achievements in one daily batch', async ({ bro
     await staff.close();
   }
 });
+
+test('a manager records an achievement using the employee department form', async ({ browser }) => {
+  const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const employee = await signIn(browser, 'journalist@akhbar.tv');
+  try {
+    const { user } = await (await employee.page.request.get('/api/v1/auth/me')).json();
+    await employee.page.goto('/work-log');
+    await expect(employee.page.getByRole('heading', { name: 'سجل العمل', exact: true })).toBeVisible();
+    await expect(employee.page.getByRole('button', { name: 'إنجاز لموظف', exact: true })).toHaveCount(0);
+    await manager.page.goto('/work-log');
+    await manager.page.getByRole('button', { name: 'إنجاز لموظف', exact: true }).click();
+    await manager.page.getByRole('searchbox', { name: 'ابحث عن موظف' }).fill(user.fullName);
+    await manager.page.getByRole('combobox', { name: 'الموظف', exact: true }).selectOption(user.id);
+    await expect(manager.page.getByText('تُسجّل لـ ' + user.fullName, { exact: true })).toBeVisible();
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    await manager.page.getByLabel('تاريخ العمل').fill(today);
+    await manager.page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();
+    const row = manager.page.getByRole('group', { name: 'إنجاز 1', exact: true });
+    await row.locator('input[required]').first().fill('مادة موثّقة بالنيابة');
+    await row.getByLabel('ملخص الإنجاز *', { exact: true }).fill('إنجاز وثّقه مدير القسم');
+    await manager.page.getByRole('button', { name: 'حفظ الدفعة', exact: true }).click();
+    await expect(manager.page.getByRole('status').filter({ hasText: 'حُفظت دفعة الإنجازات للموظف' })).toBeVisible();
+    await employee.page.reload();
+    await expect(employee.page.getByText('إنجاز وثّقه مدير القسم', { exact: true })).toBeVisible();
+  } finally {
+    await employee.close();
+    await manager.close();
+  }
+});

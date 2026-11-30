@@ -1,99 +1,172 @@
 import { useEffect, useState } from 'react';
-import { addDaysIso, arabicDate, localDateString } from '../../shared/dates';
-import { apiFetch } from '../../services/http';
+import { ClipboardList, FileText, Radio, Video } from 'lucide-react';
+import { addDaysIso, arabicDate, stationTimeZone } from '../../shared/dates';
+import { stationWall } from '../../shared/stationTime';
+import { apiService } from '../../services/api';
+import { ApiError, apiFetch } from '../../services/http';
 import type { PersonalWorkLog, PersonalWorkLogItem } from '../../shared/personalWorkLog';
 
 type Period = 'today' | 'week' | 'month' | 'custom';
-type Filters = { period: Period; from: string; to: string; source: string };
+type Source = '' | 'assignments' | 'cg' | 'manual';
+type Filters = { period: Period; from: string; to: string; source: Source };
+type ReportState = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; report: PersonalWorkLog };
 const initialFilters: Filters = { period: 'week', from: '', to: '', source: '' };
 const control = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
-const card = 'grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5';
-const sources: Record<PersonalWorkLogItem['kind'], string> = {
-  manual: 'إدخال يدوي', task: 'مهمة مكتملة', productionCard: 'تكليف منجز',
-  cgBulletin: 'إعداد موجز', cgDaily: 'متابعة العواجل والشريط',
+const secondary = 'min-h-11 rounded-lg border border-slate-300 px-3 font-semibold text-blue-700 hover:bg-blue-50';
+const periods: Record<Period, string> = { today: 'اليوم', week: 'هذا الأسبوع', month: 'هذا الشهر', custom: 'فترة مخصصة' };
+const sourceFilters: Record<Source, string> = { '': 'كل الأعمال', assignments: 'المهام والتكليفات', cg: 'الموجز والعواجل والشريط', manual: 'إدخال يدوي' };
+const sources = {
+  manual: { label: 'إدخال يدوي', icon: FileText },
+  task: { label: 'مهمة مكتملة', icon: ClipboardList },
+  productionCard: { label: 'تكليف منجز', icon: ClipboardList },
+  cgBulletin: { label: 'إعداد موجز', icon: Video },
+  cgDaily: { label: 'متابعة العواجل والشريط', icon: Radio },
+} satisfies Record<PersonalWorkLogItem['kind'], { label: string; icon: typeof FileText }>;
+const statuses: Record<PersonalWorkLogItem['status'], { label: string; tone: string }> = {
+  recorded: { label: 'مسجّل', tone: 'bg-slate-100 text-slate-700' },
+  pending: { label: 'بانتظار الاعتماد', tone: 'bg-amber-50 text-amber-800' },
+  approved: { label: 'معتمد', tone: 'bg-emerald-50 text-emerald-800' },
+  returned: { label: 'معاد للتعديل', tone: 'bg-rose-50 text-rose-800' },
 };
-const statuses: Record<PersonalWorkLogItem['status'], string> = {
-  recorded: 'مسجّل', pending: 'بانتظار الاعتماد', approved: 'معتمد', returned: 'معاد للتعديل',
-};
+const number = new Intl.NumberFormat('ar');
 
-function reportParams(filters: Filters) {
-  const today = localDateString();
+function reportRequest(filters: Filters) {
+  const zone = stationTimeZone(apiService.getSettings().defaultTimezone) ?? 'UTC';
+  const today = stationWall(Date.now(), zone).date;
   const weekStart = addDaysIso(today, -((new Date(today + 'T00:00:00Z').getUTCDay() + 1) % 7));
   const from = { today, week: weekStart, month: today.slice(0, 8) + '01', custom: filters.from }[filters.period];
   const to = filters.period === 'custom' ? filters.to : today;
-  const params = new URLSearchParams();
-  if (from) params.set('from', from);
-  if (to) params.set('to', to);
+  const params = new URLSearchParams({ from, to });
   if (filters.source) params.set('source', filters.source);
-  return params.toString();
+  return { query: params.toString(), from, to, source: filters.source };
 }
 
 export function PersonalWorkLogReport() {
   const [filters, setFilters] = useState(initialFilters);
-  const [applied, setApplied] = useState(() => ({ query: reportParams(initialFilters) }));
-  const [report, setReport] = useState<PersonalWorkLog | null>(null);
-  const [error, setError] = useState('');
+  const [applied, setApplied] = useState(() => reportRequest(initialFilters));
+  const [state, setState] = useState<ReportState>({ kind: 'loading' });
   const [limit, setLimit] = useState(25);
+  const loading = state.kind === 'loading';
 
   useEffect(() => {
     const controller = new AbortController();
     void apiFetch<PersonalWorkLog>('/api/v1/work-log/mine?' + applied.query, { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) setReport(result); })
-      .catch(err => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'تعذّر تحميل التقرير.'); });
+      .then(report => { if (!controller.signal.aborted) setState({ kind: 'ready', report }); })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        const message = error instanceof ApiError && error.status < 500
+          ? error.message : 'تعذّر تحميل تقرير الإنجاز. تحقق من الاتصال ثم أعد المحاولة.';
+        setState({ kind: 'error', message });
+      });
     return () => controller.abort();
   }, [applied]);
 
-  const load = () => {
+  const load = (request: ReturnType<typeof reportRequest>) => {
     setLimit(25);
-    setReport(null);
-    setError('');
-    setApplied({ query: reportParams(filters) });
+    setState({ kind: 'loading' });
+    setApplied({ ...request });
+  };
+  const clearSource = () => {
+    setFilters(current => ({ ...current, source: '' }));
+    const params = new URLSearchParams(applied.query);
+    params.delete('source');
+    load({ ...applied, query: params.toString(), source: '' });
   };
   return <div className="grid min-w-0 gap-4">
-    <form className={card} onSubmit={event => { event.preventDefault(); load(); }}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 font-semibold">الفترة
-          <select className={control} value={filters.period} onChange={event => setFilters({ ...filters, period: event.target.value as Period })}>
-            <option value="today">اليوم</option><option value="week">هذا الأسبوع</option><option value="month">هذا الشهر</option>
-            <option value="custom">فترة مخصصة</option>
-          </select>
+    <form aria-label="تصفية تقرير الإنجاز" className="grid min-w-0 items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+      onSubmit={event => { event.preventDefault(); if (!loading) load(reportRequest(filters)); }}>
+      <label className="grid min-w-0 gap-1 font-semibold">الفترة
+        <select className={control} value={filters.period} onChange={event => setFilters({ ...filters, period: event.target.value as Period })}>
+          {Object.entries(periods).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+        </select>
+      </label>
+      <label className="grid min-w-0 gap-1 font-semibold">مصدر الإنجاز
+        <select className={control} value={filters.source} onChange={event => setFilters({ ...filters, source: event.target.value as Source })}>
+          {Object.entries(sourceFilters).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+        </select>
+      </label>
+      {filters.period === 'custom' && <div className="grid min-w-0 gap-3 sm:col-span-2 sm:grid-cols-2 lg:row-start-2">
+        <label className="grid min-w-0 gap-1 font-semibold">من تاريخ
+          <input type="date" className={control} value={filters.from} max={filters.to || undefined} required
+            onChange={event => setFilters({ ...filters, from: event.target.value })} />
         </label>
-        <label className="grid gap-1 font-semibold">مصدر الإنجاز
-          <select className={control} value={filters.source} onChange={event => setFilters({ ...filters, source: event.target.value })}>
-            <option value="">كل الأعمال</option><option value="assignments">المهام والتكليفات</option>
-            <option value="cg">الموجز والعواجل والشريط</option><option value="manual">إدخال يدوي</option>
-          </select>
+        <label className="grid min-w-0 gap-1 font-semibold">إلى تاريخ
+          <input type="date" className={control} value={filters.to} min={filters.from || undefined} required
+            onChange={event => setFilters({ ...filters, to: event.target.value })} />
         </label>
-        {filters.period === 'custom' && <>
-          <label className="grid gap-1 font-semibold">من تاريخ<input type="date" className={control} value={filters.from} max={filters.to || undefined} required
-            onChange={event => setFilters({ ...filters, from: event.target.value })} /></label>
-          <label className="grid gap-1 font-semibold">إلى تاريخ<input type="date" className={control} value={filters.to} min={filters.from || undefined} required
-            onChange={event => setFilters({ ...filters, to: event.target.value })} /></label>
-        </>}
-      </div>
-      <button type="submit" className="min-h-11 justify-self-start rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700">عرض التقرير</button>
+      </div>}
+      <button type="submit" disabled={loading} className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-60 sm:justify-self-start lg:col-start-3 lg:row-start-1">
+        عرض التقرير
+      </button>
     </form>
-    {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-800">{error}</p>}
-    {!report && !error && <p role="status">جارٍ تحميل تقرير الإنجاز…</p>}
-    {report && <>
-      <dl className={card + ' grid-cols-1 sm:grid-cols-3'}>
-        <div><dt className="text-slate-600">الإنجازات المحتسبة</dt><dd className="text-xl font-bold tabular-nums">{report.totals.counted}</dd></div>
-        <div><dt className="text-slate-600">بانتظار الاعتماد</dt><dd className="text-xl font-bold tabular-nums">{report.totals.pending}</dd></div>
-        <div><dt className="text-slate-600">أعمال موثّقة من الجسر</dt><dd className="text-xl font-bold tabular-nums">{report.cgCount}</dd></div>
-      </dl>
-      <section className={card} aria-labelledby="personal-work-details">
-        <h2 id="personal-work-details" className="font-bold">تفاصيل الإنجازات</h2>
-        {!report.items.length && <p className="text-slate-600">لا توجد إنجازات تطابق الفترة والمصدر المحددين.</p>}
-        {report.items.length > 0 && <ul className="divide-y divide-slate-200">
-          {report.items.slice(0, limit).map(item => <li key={item.kind + ':' + item.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-3">
-            <div className="min-w-0 break-words"><div className="font-semibold" dir="auto">{item.title}</div>
-              <p className="text-slate-600">{arabicDate(item.workDate)} · {sources[item.kind]}</p></div>
-            <span className="rounded-lg bg-slate-100 px-2 py-1 text-xs text-slate-700">{statuses[item.status]}</span>
-          </li>)}
-        </ul>}
-        {limit < report.items.length && <button type="button" onClick={() => setLimit(value => value + 25)}
-          className="min-h-11 justify-self-start rounded-lg border border-slate-300 px-3 font-semibold hover:bg-slate-50">عرض المزيد</button>}
-      </section>
-    </>}
+
+    {loading && <p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-slate-700">جارٍ تحميل تقرير الإنجاز…</p>}
+    {state.kind === 'error' && <div className="grid justify-items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-800">
+      <p role="alert">{state.message}</p>
+      <button type="button" onClick={() => load(applied)} className="min-h-11 rounded-lg border border-rose-200 bg-white px-3 font-semibold text-rose-800 hover:border-rose-400">إعادة المحاولة</button>
+    </div>}
+    {state.kind === 'ready' && <ReportResults report={state.report} applied={applied} limit={limit}
+      onMore={() => setLimit(value => value + 25)} onClearSource={clearSource} />}
   </div>;
+}
+
+function ReportResults({ report, applied, limit, onMore, onClearSource }: {
+  report: PersonalWorkLog; applied: ReturnType<typeof reportRequest>; limit: number;
+  onMore: () => void; onClearSource: () => void;
+}) {
+  const shown = report.items.slice(0, limit);
+  const groups = new Map<string, PersonalWorkLogItem[]>();
+  for (const item of shown) {
+    const entries = groups.get(item.workDate);
+    if (entries) entries.push(item);
+    else groups.set(item.workDate, [item]);
+  }
+
+  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-labelledby="personal-work-details">
+    <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-4 sm:px-5">
+      <h2 id="personal-work-details" className="text-base font-bold">تفاصيل الإنجازات</h2>
+      <p className="text-xs text-slate-600">
+        <time dateTime={applied.from}>{arabicDate(applied.from)}</time>
+        {applied.to !== applied.from && <> إلى <time dateTime={applied.to}>{arabicDate(applied.to)}</time></>}
+        {' · '}{sourceFilters[applied.source]}
+      </p>
+    </header>
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-y border-slate-200 bg-slate-50 px-4 py-3 sm:grid-cols-4 sm:px-5">
+      {[
+        ['الإنجازات المحتسبة', report.totals.counted],
+        ['بانتظار الاعتماد', report.totals.pending],
+        ['معادة للتعديل', report.totals.returned],
+        ['أعمال موثّقة من الجسر', report.cgCount],
+      ].map(([label, value]) => <div key={label}>
+        <dt className="text-xs text-slate-700">{label}</dt>
+        <dd className="text-lg font-bold tabular-nums">{number.format(Number(value))}</dd>
+      </div>)}
+    </dl>
+    {!shown.length && <div className="grid justify-items-start gap-3 px-4 py-5 text-slate-700 sm:px-5">
+      <p role="status">لا توجد إنجازات تطابق الفترة والمصدر المحددين.</p>
+      {applied.source && <button type="button" className={secondary} onClick={onClearSource}>عرض كل المصادر</button>}
+    </div>}
+    {Array.from(groups, ([day, items]) => <div key={day} className="border-b border-slate-200 last:border-b-0">
+      <h3 className="px-4 pt-3 text-xs font-semibold text-slate-600 sm:px-5"><time dateTime={day}>{arabicDate(day)}</time></h3>
+      <ul className="divide-y divide-slate-200 px-4 sm:px-5">
+        {items.map(item => {
+          const source = sources[item.kind];
+          const status = statuses[item.status];
+          return <li key={item.kind + ':' + item.id} className="grid min-w-0 items-center gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <div className="min-w-0 space-y-1">
+              <p className="break-words font-semibold leading-relaxed" dir="auto">{item.title}</p>
+              <p className="flex items-center gap-1.5 text-xs text-slate-600">
+                <source.icon size={14} aria-hidden="true" className="shrink-0" />{source.label}
+              </p>
+            </div>
+            <span className={'w-fit rounded-lg px-2 py-1 text-xs font-semibold ' + status.tone}>{status.label}</span>
+          </li>;
+        })}
+      </ul>
+    </div>)}
+    {limit < report.items.length && <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
+      <p className="text-xs text-slate-600">يُعرض {number.format(shown.length)} من {number.format(report.items.length)}</p>
+      <button type="button" onClick={onMore} className={secondary}>عرض المزيد</button>
+    </div>}
+  </section>;
 }

@@ -82,3 +82,86 @@ it('reports only the signed-in employee and filters by date and completion sourc
     server.close();
   }
 });
+
+it('records for a scoped recipient using their template and preserves recorder identity', async () => {
+  const server = await createTestServer();
+  try {
+    const settings = server.db.getRow('settings', 'singleton')!;
+    const head = server.db.getRow('users', 'usr-3')!;
+    const employee = server.db.getRow('users', 'usr-4')!;
+    const admin = server.db.listCollection('users').find(row => ['ADMIN', 'SUPER_ADMIN'].includes(row.d.role))!;
+    const departments = [
+      { id: 'head-desk', name: 'رئاسة القسم' },
+      { id: 'montage-gaza', name: 'المونتاج', headUserId: head.id, stationIds: ['gaza'] },
+      { id: 'outside', name: 'التحرير', stationIds: ['beirut'] },
+    ];
+    server.db.writeRow('settings', 'singleton', { ...settings.d, departments, moduleAccess: {
+      news: { mode: 'selected', userIds: [head.id] },
+      media: { mode: 'selected', userIds: [head.id] },
+    } }, settings.p, null);
+    server.db.writeRow('users', head.id, { ...head.d, departmentId: 'head-desk', stationId: 'gaza' }, head.p, null);
+    server.db.writeRow('users', employee.id, { ...employee.d, fullName: 'أحمد المونتير', departmentId: 'montage-gaza', stationId: 'gaza' }, employee.p, null);
+    server.db.writeRow('users', 'inactive-recipient', { ...employee.d, id: 'inactive-recipient', isActive: false,
+      fullName: 'أحمد غير نشط', departmentId: 'montage-gaza', stationId: 'gaza' }, employee.p, null);
+    server.db.writeRow('users', 'foreign-recipient', { ...employee.d, id: 'foreign-recipient',
+      fullName: 'أحمد خارج القسم', departmentId: 'outside', stationId: 'beirut' }, employee.p, null);
+    const manager = await loginAgent(server.app, head.d.email);
+    const staff = await loginAgent(server.app, employee.d.email);
+    const administrator = await loginAgent(server.app, admin.d.email);
+    const api = '/api/v1/work-log';
+    const headers = { 'X-NRCS-Client': 'web' };
+    const form = { id: 'montage-form', title: 'مونتاج', reviewRequired: true,
+      fields: [{ id: 'minutes', label: 'الدقائق', kind: 'number', required: true },
+        { id: 'evidence', label: 'المرفق', kind: 'attachment' }] };
+    const configuration = { departmentId: 'montage-gaza', graceDays: 0, templates: [form] };
+    await administrator.put(api + '/configuration').set(headers).send(configuration).expect(200);
+    const lookup = (agent: typeof manager, recipient: string) => agent.get(api + '/recipients/' + recipient);
+    const list = await manager.get(api + '/recipients?q=احمد').expect(200);
+    expect(list.body.rows).toEqual([
+      { id: employee.id, name: 'أحمد المونتير', departmentName: 'المونتاج', stationName: 'غزة' },
+    ]);
+    expect((await manager.get(api).expect(200)).body.canRecordForOthers).toBe(true);
+    expect((await staff.get(api).expect(200)).body.canRecordForOthers).toBe(false);
+    expect((await staff.get(api + '/recipients').expect(200)).body.rows).toEqual([]);
+    expect((await lookup(manager, employee.id).expect(200)).body.configuration).toEqual(configuration);
+    for (const hiddenId of [head.id, 'foreign-recipient', 'inactive-recipient', 'missing-recipient']) await lookup(manager, hiddenId).expect(404);
+    await lookup(staff, head.id).expect(404);
+    const timeZone = stationTimeZone(settings.d.defaultTimezone) || 'UTC';
+    const workDate = stationWall(Date.now(), timeZone).date;
+    const payload = { employeeId: employee.id, workDate, entries: [{ templateId: form.id, values: { minutes: 12 } }] };
+    await manager.post(api + '/entries').set(headers).send({ ...payload, employeeId: 'foreign-recipient' }).expect(404);
+    await staff.post(api + '/entries').set(headers).send({ ...payload, employeeId: head.id }).expect(404);
+    await manager.post(api + '/entries').set(headers).send({ ...payload, workDate: '1900-01-01' }).expect(400);
+    server.db.writeRow('news', 'head-news', { id: 'head-news', title: 'خبر الرئيس' }, 0, head.id);
+    server.db.writeRow('media', 'head-media', { id: 'head-media', title: 'مرفق الرئيس' }, 0, head.id);
+    expect((await manager.get(api + '/sources?kind=news').expect(200)).body.rows).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'head-news' })]));
+    expect((await manager.get(api + '/sources?kind=media').expect(200)).body.rows).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'head-media' })]));
+    await manager.post(api + '/entries').set(headers).send({ ...payload, entries: [
+      { ...payload.entries[0], source: { kind: 'news', id: 'head-news' } },
+    ] }).expect(403);
+    await manager.post(api + '/entries').set(headers).send({ ...payload, entries: [
+      { templateId: form.id, values: { minutes: 12, evidence: 'head-media' } },
+    ] }).expect(403);
+    expect(server.db.listCollection('workLogEntries')).toHaveLength(0);
+    await manager.post(api + '/entries').set(headers).send(payload).expect(201);
+    const entries = (await staff.get(api).expect(200)).body.entries;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ employeeId: employee.id, employeeName: 'أحمد المونتير', own: true,
+      recordedById: head.id, recordedByName: head.d.fullName, departmentId: 'montage-gaza', stationId: 'gaza', status: 'pending' });
+    await staff.post(api + '/entries/' + entries[0].id + '/review').set(headers).send({ status: 'approved' }).expect(404);
+    await manager.post(api + '/entries/' + entries[0].id + '/review').set(headers).send({ status: 'approved' }).expect(200);
+    expect(server.db.getRow('workLogEntries', entries[0].id)?.d.reviewedBy).toBe(head.id);
+
+    const stored = server.db.getRow('settings', 'singleton')!;
+    server.db.writeRow('settings', 'singleton', { ...stored.d, moduleAccess: { tasks: {
+      mode: 'everyone', scopes: [{ stationId: 'gaza', mode: 'disabled' }],
+    } } }, stored.p, null);
+    await lookup(manager, employee.id).expect(403);
+    await lookup(administrator, employee.id).expect(404);
+    await administrator.post(api + '/entries').set(headers).send(payload).expect(404);
+  } finally {
+    server.close();
+  }
+});
