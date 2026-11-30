@@ -8,7 +8,8 @@ import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
 import { intercomCommand } from '../services/uiEvents';
-import { confirmDialog } from '../services/dialogs';
+import { confirmSaved } from '../services/confirmSave';
+import { confirmDialog, confirmNamedChanges } from '../services/dialogs';
 import { Avatar } from '../components/common/Avatar';
 import { FormPage } from '../components/common/FormPage';
 import { ThreadPane, type MessageThread as Thread } from '../components/messages/ThreadPane';
@@ -317,12 +318,17 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [group]);
 
-  const attempt = (fn: () => void) => {
+  const [saving, setSaving] = useState(false);
+  const attempt = async (fn: () => Promise<boolean>) => {
+    if (saving) return;
+    setSaving(true);
+    setError(null);
     try {
-      fn();
-      onClose();
-    } catch (err: any) {
-      setError(err?.message || 'تعذر الحفظ');
+      if (await fn()) onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر الحفظ');
+    } finally {
+      setSaving(false);
     }
   };
   const list = users.filter((u) => matchesQuery(query, u.fullName, u.jobTitle, stationName(stations, u.stationId)));
@@ -332,7 +338,17 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          attempt(() => onSaved(apiService.saveConversation({ id: existing?.id, name, memberIds: members, adminIds: admins, ownerId })));
+          void attempt(async () => {
+            const changes: string[] = [];
+            const transfer = !!existing && ownerId !== existing.ownerId;
+            if (existing && name.trim() && name.trim() !== existing.name) changes.push('إعادة تسمية المجموعة «' + existing.name + '» إلى «' + name.trim() + '».');
+            if (transfer) changes.push('نقل ملكية المجموعة إلى «' + (users.find(user => user.id === ownerId)?.fullName ?? ownerId) + '».');
+            if (!await confirmNamedChanges(changes, transfer)) return false;
+            const saved = apiService.saveConversation({ id: existing?.id, name, memberIds: members, adminIds: admins, ownerId });
+            if (!await confirmSaved('conversations', saved.id, 'حُفظت المجموعة')) return false;
+            onSaved(saved);
+            return true;
+          });
         }}
         className="space-y-4"
       >
@@ -387,7 +403,12 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
           {existing && owner && (
             <button
               type="button"
-              onClick={async () => (await confirmDialog({ title: 'حذف المجموعة', message: `حذف «${existing.name}»؟ تبقى الرسائل السابقة عند من استلمها ولا يمكن الإرسال بعدها.`, confirmLabel: 'حذف المجموعة', cancelLabel: 'تراجع', danger: true })) && attempt(() => (apiService.deleteConversation(existing.id), onGone()))}
+              onClick={async () => (await confirmDialog({ title: 'حذف المجموعة', message: `حذف «${existing.name}»؟ تبقى الرسائل السابقة عند من استلمها ولا يمكن الإرسال بعدها.`, confirmLabel: 'حذف المجموعة', cancelLabel: 'تراجع', danger: true })) && attempt(async () => {
+                apiService.deleteConversation(existing.id);
+                if (!await confirmSaved('conversations', existing.id, 'حُذفت المجموعة')) return false;
+                onGone();
+                return true;
+              })}
               className="min-h-11 px-4 rounded-xl border border-rose-200 text-rose-700 text-sm font-bold ml-auto"
             >
               حذف المجموعة
@@ -396,14 +417,19 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
           {existing && !owner && (
             <button
               type="button"
-              onClick={async () => (await confirmDialog({ title: 'مغادرة المجموعة', message: `مغادرة «${existing.name}»؟ لن تصلك رسائلها الجديدة.`, confirmLabel: 'مغادرة', cancelLabel: 'تراجع' })) && attempt(() => (apiService.leaveConversation(existing.id), onGone()))}
+              onClick={async () => (await confirmDialog({ title: 'مغادرة المجموعة', message: `مغادرة «${existing.name}»؟ لن تصلك رسائلها الجديدة.`, confirmLabel: 'مغادرة', cancelLabel: 'تراجع' })) && attempt(async () => {
+                apiService.leaveConversation(existing.id);
+                if (!await confirmSaved('conversations', existing.id, 'غادرت المجموعة')) return false;
+                onGone();
+                return true;
+              })}
               className="min-h-11 px-4 rounded-xl border border-rose-200 text-rose-700 text-sm font-bold ml-auto"
             >
               مغادرة المجموعة
             </button>
           )}
           <button type="button" onClick={onClose} className="min-h-11 px-4 rounded-xl text-sm text-slate-600 hover:bg-slate-100">{manager ? 'إلغاء' : 'إغلاق'}</button>
-          {manager && <button type="submit" className="min-h-11 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold">{existing ? 'حفظ' : 'إنشاء المجموعة'}</button>}
+          {manager && <button type="submit" disabled={saving} className="min-h-11 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold">{existing ? 'حفظ' : 'إنشاء المجموعة'}</button>}
         </div>
       </form>
     </FormPage>

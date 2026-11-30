@@ -3,6 +3,7 @@ import { StepExecutionFields } from './StepExecutionFields';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { FormPage } from '../common/FormPage';
+import { confirmDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import { newId } from '../../shared/ids';
 import { fromLocalInputValue, toLocalInputValue, tomorrowMorningInput } from '../../shared/dates';
@@ -193,6 +194,15 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (card) {
+      const changes = [];
+      if (title.trim() !== card.title.trim()) changes.push(`تغيير العنوان إلى «${title.trim()}».`);
+      if ((card.ownerId || '') !== ownerId) changes.push('تغيير المسؤول عن التكليف.');
+      if (card.steps.some(previous => steps.some(step => step.id === previous.id && targetOf(step) !== targetOf(previous)))) {
+        changes.push('نقل خطوة أو أكثر إلى وجهة إسناد جديدة.');
+      }
+      if (changes.length && !await confirmDialog({ title: 'تأكيد تعديل التكليف', message: changes.join(' '), confirmLabel: 'حفظ التعديل' })) return;
+    }
     const saved = await save((id) => ({
         ...(card || { id: draft?.id ?? id, status: 'OPEN' as const, log: [] }),
         ...(draft && !card ? { mediaIds: draft.mediaIds, messageOrigin: draft.messageOrigin } : {}),
@@ -319,7 +329,12 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
                   </select>
                   <button type="button" disabled={index === 0} onClick={() => moveStep(index, -1)} aria-label="تقديم المهمة" className="p-2 rounded-lg border border-slate-200 text-slate-600 disabled:opacity-40"><ArrowUp className="w-4 h-4" /></button>
                   <button type="button" disabled={index === steps.length - 1} onClick={() => moveStep(index, 1)} aria-label="تأخير المهمة" className="p-2 rounded-lg border border-slate-200 text-slate-600 disabled:opacity-40"><ArrowDown className="w-4 h-4" /></button>
-                  <button type="button" onClick={() => setSteps((list) => list.filter(s => s.id !== step.id).map(s => ({ ...s, dependencies: s.dependencies?.filter(dep => dep.stepId !== step.id) })))} aria-label="حذف المهمة" className="p-2 rounded-lg border border-rose-200 text-rose-700"><Trash2 className="w-4 h-4" /></button>
+                  <button type="button" onClick={async () => {
+                    if (card?.steps.some(previous => previous.id === step.id) && !await confirmDialog({
+                      title: 'حذف خطوة التكليف', message: 'إزالة الخطوة وعلاقاتها بالخطوات الأخرى عند الحفظ؟', confirmLabel: 'إزالة الخطوة', danger: true,
+                    })) return;
+                    setSteps(list => list.filter(s => s.id !== step.id).map(s => ({ ...s, dependencies: s.dependencies?.filter(dep => dep.stepId !== step.id) })));
+                  }} aria-label="حذف المهمة" className="p-2 rounded-lg border border-rose-200 text-rose-700"><Trash2 className="w-4 h-4" /></button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                   <div className="lg:col-span-2">
@@ -402,7 +417,12 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
             <div key={index} className="grid grid-cols-1 sm:grid-cols-[1fr_2fr_auto] gap-2">
               <input aria-label={`وصف الرابط ${index + 1}`} maxLength={160} value={link.label} onChange={(e) => setLinks((list) => list.map((l, i) => (i === index ? { ...l, label: e.target.value } : l)))} placeholder="الوصف: مقابلة الشاهد" className={INPUT} />
               <input aria-label={`عنوان الرابط ${index + 1}`} type="url" dir="ltr" value={link.url} onChange={(e) => setLinks((list) => list.map((l, i) => (i === index ? { ...l, url: e.target.value } : l)))} placeholder="https://" className={INPUT} />
-              <button type="button" onClick={() => setLinks((list) => list.filter((_, i) => i !== index))} aria-label="حذف الرابط" className="p-2 rounded-lg border border-rose-200 text-rose-700 justify-self-start"><Trash2 className="w-4 h-4" /></button>
+              <button type="button" onClick={async () => {
+                if (card?.links?.some(previous => previous.url === links[index]?.url) && !await confirmDialog({
+                  title: 'إزالة رابط التكليف', message: 'إزالة هذا الرابط من التكليف عند الحفظ؟', confirmLabel: 'إزالة الرابط', danger: true,
+                })) return;
+                setLinks(list => list.filter((_, i) => i !== index));
+              }} aria-label="حذف الرابط" className="p-2 rounded-lg border border-rose-200 text-rose-700 justify-self-start"><Trash2 className="w-4 h-4" /></button>
             </div>
           ))}
           <button type="button" onClick={() => setLinks((list) => [...list, { label: '', url: '' }])} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-slate-300 font-bold text-slate-700 hover:bg-slate-50">

@@ -6,6 +6,7 @@ import { TaskScheduleFields } from './TaskScheduleFields';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import { BLOCKED_REASON_LIMIT, INITIAL_STATUS_OPTIONS } from './taskUiHelpers';
 import { useFormDraft } from '../../hooks/useFormDraft';
+import { confirmDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import type { MessageTaskOrigin } from '../../services/messageWorkspace';
 import { formatAssigneeOptionLabel, type AssigneeLoadInfo } from '../../services/taskBoard';
@@ -197,6 +198,14 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     setSaving(true);
     setSaveError('');
     try {
+      if (editingTask) {
+        const nameChange = title.trim() !== editingTask.title.trim() ? `تغيير العنوان إلى «${title.trim()}».` : '';
+        const moved = originalAssignee !== assignee?.id || (!assignee && (editingTask.departmentId || '') !== departmentId);
+        const move = moved ? `إسناد المهمة إلى ${assignee?.fullName || 'مجموعة مهام القسم'}.` : '';
+        if ((nameChange || move) && !await confirmDialog({
+          title: 'تأكيد تعديل المهمة', message: [nameChange, move].filter(Boolean).join(' '), confirmLabel: 'حفظ التعديل',
+        })) return;
+      }
       const id = editingTask?.id || newTaskId.current || newId('tsk');
       if (!editingTask) newTaskId.current = id;
       const saved = await onSaveTask({
@@ -428,7 +437,12 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                     </label>
                     <button
                       type="button"
-                      onClick={() => setChecklist((prev) => prev.filter((c) => c.id !== item.id))}
+                      onClick={async () => {
+                        if (editingTask?.checklist?.some(saved => saved.id === item.id) && !await confirmDialog({
+                          title: 'حذف بند التحقق', message: `إزالة «${item.text}» من المهمة؟`, confirmLabel: 'إزالة البند', danger: true,
+                        })) return;
+                        setChecklist(prev => prev.filter(c => c.id !== item.id));
+                      }}
                       aria-label={`إزالة البند ${item.text}`}
                       className="p-1 text-slate-400 hover:text-rose-600"
                     >

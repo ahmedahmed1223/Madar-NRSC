@@ -1,3 +1,8 @@
+import { Plus } from 'lucide-react';
+import { stationTimeZone } from '../../shared/dates';
+import { stationWall } from '../../shared/stationTime';
+import { assignedWorkOnly } from '../../shared/assignedWork';
+import { WorkLogEntriesTable } from './WorkLogEntriesTable';
 import { confirmDialog } from '../../services/dialogs';
 import { WorkLogRecipientPicker, type WorkLogRecipient } from './WorkLogRecipientPicker';
 import { PersonalWorkLogReport } from './PersonalWorkLogReport';
@@ -14,11 +19,8 @@ import type { WorkLogReviewStatus, workLogReport } from '../../shared/workLogRep
 
 const input = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const button = 'min-h-10 rounded-lg border border-slate-300 px-3 font-bold disabled:opacity-50';
-const statuses: Record<WorkLogReviewStatus, string> = {
-  recorded: 'مسجّل', pending: 'بانتظار الاعتماد', approved: 'معتمد', returned: 'معاد للتعديل',
-};
 export type Config = { departmentId: string; graceDays: number; templates: WorkLogTemplate[] };
-type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; workDate: string; recordedByName?: string; recordedById?: string;
+export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; workDate: string; recordedByName?: string; recordedById?: string;
   status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; note?: string; own: boolean; canReview?: boolean };
 export type Data = { canReport: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
   reportEmployees: { employeeId: string; name: string }[];
@@ -51,7 +53,16 @@ function EntryField({ field, value, onChange }: { field: WorkLogField; value?: W
 }
 
 export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onClose?: () => void; onOpenLink?: (path: string) => void; reportOnly?: boolean }) {
+  const account = apiService.getCurrentUser();
+  const settings = apiService.getSettings();
+  const zone = stationTimeZone(settings.defaultTimezone) ?? 'UTC';
+  const can = (permission: string) => RbacService.hasPermission(account, permission);
+  const taskScreen = RbacService.canOpenScreen(account, 'tasks');
+  const canAddTask = taskScreen && !!account && (can('tasks.create_assign') ||
+    (account.role !== 'ADMIN' && account.role !== 'SUPER_ADMIN' && RbacService.leadsDepartment(account)) ||
+    (!assignedWorkOnly(can) && settings.taskWorkflow?.allowAssigneeCreateOwn === true && can('tasks.view')));
   const [personalReport, setPersonalReport] = useState(false);
+  const [listingDate, setListingDate] = useState(() => stationWall(Date.now(), zone).date);
   const [data, setData] = useState<Data | null>(null);
   const [delegated, setDelegated] = useState(false);
   const [recipient, setRecipient] = useState<{ employee: WorkLogRecipient; config: Config } | null>(null);
@@ -111,8 +122,49 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
           .filter(field => field.kind === 'checkbox').map(field => [field.id, false])),
         ...entry.values,
       },
-    })) }); setEntries([]); }, delegated && recipient ? 'حُفظت دفعة الإنجازات للموظف ' + recipient.employee.name + '.' : 'حُفظت دفعة الإنجازات.');
+    })) }); setEntries([]); setListingDate(date); }, delegated && recipient ? 'حُفظت دفعة الإنجازات للموظف ' + recipient.employee.name + '.' : 'حُفظت دفعة الإنجازات.');
   };
+  const employees = new Map(apiService.getUsers().map(user => [user.id, user.fullName]));
+  const cardScreen = RbacService.canOpenScreen(account, 'cards');
+  const originalPath = (item: CompletedWorkLogItem) => {
+    if (item.source.kind === 'task' && taskScreen) return '/tasks/' + encodeURIComponent(item.source.id);
+    if (item.source.kind === 'productionCard' && cardScreen) return '/cards/' + encodeURIComponent(item.source.id);
+    if ((item.source.kind === 'cgBulletin' || item.source.kind === 'cgDaily') && taskScreen &&
+      apiService.getTasks().some(task => task.id === item.source.id)) return '/tasks/' + encodeURIComponent(item.source.id);
+    return undefined;
+  };
+  const open = (path: string) => {
+    onClose?.();
+    if (onOpenLink) onOpenLink(path);
+    else navigateTo.emit(path);
+  };
+  const renderDetails = (entry: RecordEntry) => <div className="grid min-w-0 gap-3">
+    <p className="font-semibold">{entry.templateSnapshot.title}</p>
+    <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {entry.templateSnapshot.fields.map(field => {
+        const value = entry.values[field.id];
+        return <div key={field.id} className="min-w-0">
+          <dt className="text-xs font-semibold text-slate-600">{field.label}</dt>
+          <dd dir="auto" className="mt-1 whitespace-pre-wrap break-words">{typeof value === 'boolean'
+            ? value ? 'نعم' : 'لا' : Array.isArray(value) ? value.join('، ') : String(value ?? '—')}</dd>
+        </div>;
+      })}
+    </dl>
+    {entry.recordedByName && entry.recordedById !== entry.employeeId &&
+      <p className="text-xs text-slate-600">وثّقه {entry.recordedByName}</p>}
+    {entry.note && <p className="whitespace-pre-wrap break-words text-slate-800">{entry.note}</p>}
+    {entry.status === 'pending' && entry.canReview && <div className="grid gap-2 border-t border-slate-200 pt-3">
+      <label className="grid min-w-0 gap-1 text-sm font-semibold">سبب الإرجاع
+        <input className={input} value={notes[entry.id] || ''} onChange={event => setNotes({ ...notes, [entry.id]: event.target.value })} />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={busy} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
+          { status: 'approved' }), 'اعتمد الإنجاز.')}>اعتماد</button>
+        <button type="button" className={button} disabled={busy || !notes[entry.id]?.trim()} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
+          { status: 'returned', note: notes[entry.id] }), 'أعيد الإنجاز.')}>إرجاع</button>
+      </div>
+    </div>}
+  </div>;
   return <section dir="rtl" className="grid min-w-0 gap-5 text-sm" aria-labelledby="work-log-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h1 id="work-log-title" className="text-xl font-bold">{personalReport ? 'تقرير إنجازي' : reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
@@ -125,7 +177,19 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {message && <p role="status">{message}</p>}
     {!data && !error && <p role="status">جارٍ تحميل سجل العمل…</p>}
-    {!reportOnly && canDelegate && <section aria-label="صاحب الإنجاز" className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+    {data && (!reportOnly || data.canReport) && <WorkLogEntriesTable entries={visibleEntries} completed={visibleCompletions}
+      date={listingDate} onDateChange={setListingDate} zone={zone} originalPath={originalPath} onOpenLink={open}
+      renderDetails={renderDetails} describeEmployee={id => employees.get(id)}
+      actions={!reportOnly && (canAddTask || canDelegate || configuration) ? <div className="flex flex-wrap gap-2">
+        {(canDelegate || configuration) && <a href="#work-log-record-form" className={button + ' inline-flex min-h-11 items-center'}>
+          تسجيل إنجاز
+        </a>}
+        {canAddTask && <button type="button" onClick={() => open('/tasks/new')}
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 font-semibold text-white hover:bg-blue-700">
+          <Plus size={16} aria-hidden="true" />إضافة مهمة
+        </button>}
+      </div> : undefined} />}
+    {!reportOnly && canDelegate && <section id="work-log-record-form" aria-label="صاحب الإنجاز" className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-bold">تسجيل إنجاز</h2>
         <div role="group" aria-label="صاحب الإنجاز" className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
@@ -141,7 +205,7 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
         onSelect={employee => void changeBeneficiary(employee)} />}
     </section>}
     {!reportOnly && !delegated && data && !configuration && <p role="status" className="rounded-lg border border-slate-200 p-4">يرتبط التسجيل اليدوي بقسم إداري. يمكنك مراجعة إنجازاتك المسجّلة أدناه.</p>}
-    {!reportOnly && configuration && <form onSubmit={submit} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+    {!reportOnly && configuration && <form id={canDelegate ? undefined : "work-log-record-form"} onSubmit={submit} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">دفعة الإنجازات اليومية</h2>
         {recipient && <p className="rounded-lg bg-blue-50 px-3 py-1 font-semibold text-blue-800">تُسجّل لـ {recipient.employee.name}</p>}
@@ -170,34 +234,6 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       <button type="button" className={button} onClick={() => navigateTo.emit('/workload')}>متابعة المهام والتكليفات</button>
     </div>}
     {reportOnly && data?.canReport && <CgWorkReview onApproved={refresh} />}
-    {(!reportOnly || data?.canReport) && data && <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-      <h2 className="font-bold">الإنجازات المسجّلة</h2>
-      {!visibleEntries.length && !visibleCompletions.length && <p>لا توجد إنجازات مسجّلة.</p>}
-      {visibleCompletions.map(item => <article key={item.id} className="border-b py-2">
-        <strong>{item.title}</strong> · {new Date(item.completedAt).toLocaleString('ar')} · {completedSourceLabel(item.source.kind)}
-        {onOpenLink && (item.source.kind === 'task' || item.source.kind === 'productionCard') && <button type="button" className={button} onClick={() => {
-          onClose?.();
-          onOpenLink((item.source.kind === 'task' ? '/tasks/' : '/cards/') + encodeURIComponent(item.source.id));
-        }}>فتح الأصل</button>}
-      </article>)}
-      {visibleEntries.map(entry => <article key={entry.id} className="grid gap-2 border-b py-2">
-        <strong>{entry.templateSnapshot.title} · {entry.employeeName}</strong><span>{entry.workDate} · {statuses[entry.status]}</span>
-        <dl>{entry.templateSnapshot.fields.map(field => <div key={field.id}><dt>{field.label}</dt>
-          <dd>{typeof entry.values[field.id] === 'boolean' ? entry.values[field.id] ? 'نعم' : 'لا' : String(entry.values[field.id] ?? '—')}</dd></div>)}</dl>
-        {entry.recordedByName && entry.recordedById !== entry.employeeId && <p className="text-slate-600">وثّقه {entry.recordedByName}</p>}
-        {entry.note && <p>{entry.note}</p>}
-        {entry.status === 'pending' && entry.canReview && <div className="grid gap-2">
-          <label>سبب الإرجاع<input className={input} value={notes[entry.id] || ''}
-            onChange={event => setNotes({ ...notes, [entry.id]: event.target.value })} /></label>
-          <div className="flex gap-2">
-            <button className={button} disabled={busy} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
-              { status: 'approved' }), 'اعتمد الإنجاز.')}>اعتماد</button>
-            <button className={button} disabled={busy || !notes[entry.id]?.trim()} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
-              { status: 'returned', note: notes[entry.id] }), 'أعيد الإنجاز.')}>إرجاع</button>
-          </div>
-        </div>}
-      </article>)}
-    </section>}
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
     {reportOnly && data?.canReport ? <section className="grid gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="font-bold">تحليل سجل العمل</h2>
@@ -243,12 +279,6 @@ const sourceTitles = {
   task: 'مهمة', news: 'خبر', episode: 'حلقة', bulletin: 'نشرة', media: 'مادة وسائط',
   productionCard: 'بطاقة إنتاج', departmentRequest: 'طلب قسم',
 };
-
-function completedSourceLabel(kind: string) {
-  if (kind === 'cgBulletin') return 'إعداد موجز';
-  if (kind === 'cgDaily') return 'متابعة العواجل والشريط';
-  return kind === 'task' ? 'مهمة مكتملة' : 'تكليف منجز';
-}
 
 function SourcePicker({ value, onChange }: { value?: WorkLogSource; onChange: (source?: WorkLogSource) => void }) {
   const [kind, setKind] = useState<WorkLogSource['kind'] | ''>(value?.kind ?? '');

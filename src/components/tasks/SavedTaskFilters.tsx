@@ -9,6 +9,7 @@ import {
   type SavedTaskFilterDefinition,
   type SavedTaskFilterView,
 } from '../../services/savedTaskFilters';
+import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 
 interface SavedTaskFiltersProps {
@@ -45,8 +46,10 @@ export const SavedTaskFilters: React.FC<SavedTaskFiltersProps> = ({ userId, curr
     notify({ type: 'success', message: `حُفظ العرض «${created.name}»` });
   };
 
-  const handleRemove = (id: string) => {
-    const next = views.filter((v) => v.id !== id);
+  const handleRemove = async (view: SavedTaskFilterView) => {
+    if (!await confirmDialog({ title: 'حذف العرض المحفوظ', message: `حذف «${view.name}» من عروض المهام؟`,
+      confirmLabel: 'حذف العرض', danger: true })) return;
+    const next = views.filter(v => v.id !== view.id);
     setViews(next);
     persistSavedTaskFilters(userId, next);
   };
@@ -78,7 +81,7 @@ export const SavedTaskFilters: React.FC<SavedTaskFiltersProps> = ({ userId, curr
             </button>
             <button
               type="button"
-              onClick={() => handleRemove(view.id)}
+              onClick={() => void handleRemove(view)}
               aria-label={`حذف العرض المحفوظ: ${view.name}`}
               title="حذف العرض المحفوظ"
               className="min-h-8 px-1.5 text-slate-400 hover:text-rose-600"

@@ -5,6 +5,7 @@ import { Badge } from '../common/Badge';
 import { ShowMore, useIncremental } from '../common/ShowMore';
 import { OverdueBadge, TaskExecution, cmp, compareForBoard, dueTime, priorityVariant } from './taskUiHelpers';
 import { dataStore } from '../../services/dataStore';
+import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import {
   TASK_STATUS_OPTIONS,
@@ -173,9 +174,11 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
       task.priority === bulkPriority ? null : { priority: bulkPriority },
     );
 
-  const handleBulkReassign = () => {
+  const handleBulkReassign = async () => {
     const assignee = assignableUsers.find((u) => u.id === bulkAssigneeId);
-    if (!assignee) return;
+    if (!assignee || !await confirmDialog({
+      title: 'إعادة إسناد المهام', message: `إسناد المهام المحددة إلى «${assignee.fullName}»؟`, confirmLabel: 'إعادة الإسناد',
+    })) return;
     void runBulkUpdate('إعادة الإسناد', (task) =>
       (taskAssigneeId(task)) === assignee.id
         ? null

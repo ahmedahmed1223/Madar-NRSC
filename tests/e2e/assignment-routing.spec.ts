@@ -47,6 +47,12 @@ test('a manager keeps explicit template choices and can find a saved assignment 
   await expect(recipient).toHaveValue(poolTarget);
   await recipient.selectOption('');
   await page.getByRole('button', { name: 'حفظ التكليف', exact: true }).click();
+  const confirmation = page.getByRole('alertdialog', { name: 'تأكيد تعديل التكليف' });
+  await expect(confirmation).toContainText('نقل خطوة أو أكثر إلى وجهة إسناد جديدة.');
+  await confirmation.getByRole('button', { name: 'إلغاء', exact: true }).click();
+  await expect(recipient).toHaveValue('');
+  await page.getByRole('button', { name: 'حفظ التكليف', exact: true }).click();
+  await confirmation.getByRole('button', { name: 'حفظ التعديل', exact: true }).click();
   await expect(page.getByText('حُفظ التكليف', { exact: true })).toBeVisible();
   await page.goto('/cards');
   await expect(page.getByRole('button', { name: new RegExp(pooled) })).toBeVisible();

@@ -2,7 +2,7 @@ import { AnnouncementAlertHost } from './components/announcements/AnnouncementAl
 import { useCollection } from './hooks/useCollection';
 import { appLocale, zoneOptions } from './shared/dateFormat';
 import { confirmSaved } from './services/confirmSave';
-import { confirmDialog } from './services/dialogs';
+import { confirmDialog, confirmNamedChanges } from './services/dialogs';
 import { onNotify } from './services/notify';
 import { ViewErrorBoundary } from './components/common/ViewErrorBoundary';
 import { PrintPreviewHost } from './components/common/PrintPreview';
@@ -552,6 +552,9 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
   // --- PROGRAMS & EPISODES ACTIONS ---
   const handleSaveProgram = async (progData: Partial<Program>): Promise<boolean> => {
+    const old = programs.find(program => program.id === progData.id);
+    if (old && progData.name?.trim() && progData.name.trim() !== old.name
+      && !await confirmNamedChanges(['إعادة تسمية البرنامج «' + old.name + '» إلى «' + progData.name.trim() + '».'])) return false;
     let saved: Program | null = null;
     if (!attempt('حفظ البرنامج', () => (saved = apiService.saveProgram(progData, currentUser)))) return false;
     return confirmSaved('programs', saved!.id, 'حُفظ البرنامج');
@@ -567,6 +570,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
       return;
     }
     if (!attempt('حذف البرنامج', () => apiService.deleteProgram(programId, currentUser))) return;
+    void confirmSaved('programs', programId, 'نُقل البرنامج إلى سلة المحذوفات');
   };
 
   const handleSelectProgramEpisodes = (programId: string) => {
@@ -575,6 +579,16 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   };
 
   const handleSaveEpisode = async (epData: Partial<Episode>): Promise<boolean> => {
+    const old = episodes.find(episode => episode.id === epData.id);
+    if (old) {
+      const changes = [];
+      if (epData.title?.trim() && epData.title.trim() !== old.title) changes.push('إعادة تسمية الحلقة «' + old.title + '» إلى «' + epData.title.trim() + '».');
+      if (epData.programId && epData.programId !== old.programId) {
+        const target = programs.find(program => program.id === epData.programId);
+        changes.push('نقل الحلقة «' + old.title + '» إلى برنامج «' + (target?.name ?? epData.programId) + '».');
+      }
+      if (!await confirmNamedChanges(changes)) return false;
+    }
     let saved: Episode | null = null;
     if (!attempt('حفظ الحلقة', () => (saved = apiService.saveEpisode(epData, currentUser)))) return false;
     return confirmSaved('episodes', saved!.id, 'حُفظت الحلقة');
@@ -590,6 +604,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
       return;
     }
     if (!attempt('حذف الحلقة', () => apiService.deleteEpisode(episodeId, currentUser))) return;
+    void confirmSaved('episodes', episodeId, 'نُقلت الحلقة إلى سلة المحذوفات');
     if (selectedEpisodeId === episodeId) {
       setSelectedEpisodeId(null);
       setActiveNav('episodes');
@@ -608,6 +623,9 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
   // --- GUESTS ACTIONS ---
   const handleSaveGuest = async (guestData: Partial<Guest>): Promise<boolean> => {
+    const old = guests.find(guest => guest.id === guestData.id);
+    if (old && guestData.fullName?.trim() && guestData.fullName.trim() !== old.fullName
+      && !await confirmNamedChanges(['تعديل اسم الضيف «' + old.fullName + '» إلى «' + guestData.fullName.trim() + '».'])) return false;
     let saved: Guest | null = null;
     if (!attempt('حفظ الضيف', () => (saved = apiService.saveGuest(guestData, currentUser)))) return false;
     return confirmSaved('guests', saved!.id, 'حُفظ الضيف');
@@ -615,6 +633,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
   const handleDeleteGuest = (guestId: string) => {
     if (!attempt('حذف الضيف', () => apiService.deleteGuest(guestId, currentUser))) return;
+    void confirmSaved('guests', guestId, 'نُقل الضيف إلى سلة المحذوفات');
   };
 
   // --- TASKS ACTIONS ---
@@ -629,6 +648,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
   const handleDeleteTask = (taskId: string) => {
     if (!attempt('حذف المهمة', () => apiService.deleteTask(taskId, currentUser))) return;
+    void confirmSaved('tasks', taskId, 'نُقلت المهمة إلى سلة المحذوفات');
   };
 
   // --- STORIES ACTIONS ---
@@ -670,7 +690,9 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   const handleDeleteMedia = (id: string) => {
     const asset = mediaAssets.find(item => item.id === id);
     if (asset?.privateMessageMedia) {
-      attempt('إزالة مرجع المرفق', () => apiService.deleteMediaAsset(id, currentUser));
+      if (attempt('إزالة مرجع المرفق', () => apiService.deleteMediaAsset(id, currentUser))) {
+        void confirmSaved('media', id, 'أُزيل مرجع المرفق');
+      }
       return;
     }
     if (attempt('نقل الوسائط إلى سلة المحذوفات', () => apiService.trashMediaAsset(id))) {

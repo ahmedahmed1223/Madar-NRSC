@@ -8,6 +8,20 @@ test('an employee records several achievements in one daily batch', async ({ bro
     await page.goto('/work-log');
     await expect(page.getByRole('heading', { name: 'سجل العمل', exact: true })).toBeVisible();
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const { user } = await (await page.request.get('/api/v1/auth/me')).json();
+    // The entry path below uses the real API. Add a completed task to the listing response
+    // so the browser contract also covers an automatic row alongside manual entries.
+    await page.route('**/api/v1/work-log', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const data = await response.json();
+      data.completed.push({
+        id: 'completed-test-task', employeeId: user.id, title: 'مهمة مكتملة في الجدول', workDate: today,
+        completedAt: today + 'T12:00:00Z', source: { kind: 'task', id: 'test-task' },
+      });
+      await route.fulfill({ response, json: data });
+    });
     await page.getByLabel('تاريخ العمل').fill(today);
     await page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();
     await page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();
@@ -22,6 +36,18 @@ test('an employee records several achievements in one daily batch', async ({ bro
     await expect(page.getByRole('status').filter({ hasText: 'حُفظت دفعة الإنجازات' })).toBeVisible();
     await expect(page.getByText('الإنجاز التجريبي الأول', { exact: true })).toBeVisible();
     await expect(page.getByText('الإنجاز التجريبي الثاني', { exact: true })).toBeVisible();
+    const table = page.getByRole('table', { name: 'سجل الإنجازات والأعمال المنجزة' });
+    await expect(table.getByRole('row').filter({ hasText: 'مهمة مكتملة في الجدول' })).toBeVisible();
+    await expect(table.getByRole('row').filter({ hasText: 'الإنجاز التجريبي الثاني' }).getByRole('button', { name: 'التفاصيل' })).toBeVisible();
+    await page.getByRole('combobox', { name: 'نوع العمل', exact: true }).selectOption('task');
+    await expect(table.getByRole('row').filter({ hasText: 'مهمة مكتملة في الجدول' })).toBeVisible();
+    await expect(table.getByRole('row').filter({ hasText: 'الإنجاز التجريبي الثاني' })).toHaveCount(0);
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.getByRole('combobox', { name: 'عرض سجل العمل', exact: true }).selectOption('month');
+    await page.getByRole('combobox', { name: 'نوع العمل', exact: true }).selectOption('manual');
+    await expect(table.getByRole('row').filter({ hasText: 'الإنجاز التجريبي الثاني' })).toBeVisible();
+    expect(await table.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+
     await page.getByRole('button', { name: 'تقرير إنجازي', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'تقرير إنجازي', exact: true })).toBeVisible();
     await page.getByRole('combobox', { name: 'الفترة', exact: true }).selectOption('custom');

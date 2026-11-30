@@ -11,6 +11,7 @@ import { cardWorkflowTrack } from '../../shared/workflowAccess';
 import { supportDestinations } from './supportDestinations';
 import { DeptRequest, REQUEST_TYPES, RequestLink, RequestType, requestTypeOf } from '../../shared/production';
 import { toLocalInputValue, fromLocalInputValue } from '../../shared/dates';
+import { confirmDialog } from '../../services/dialogs';
 import { confirmSaved } from '../../services/confirmSave';
 import { MediaPicker } from '../media/MediaPicker';
 import { MediaEditRanges } from '../media/MediaEditorialPanel';
@@ -96,6 +97,13 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
     if (editing) {
       setSaving(true);
       try {
+        const changes = [];
+        if (title.trim() !== editing.title.trim()) changes.push(`تغيير العنوان إلى «${title.trim()}».`);
+        if (!supportTrack(type) && (editing.addressedToId || '') !== recipientId) {
+          const recipient = apiService.getUsers().find(user => user.id === recipientId);
+          changes.push(recipient ? `توجيه الطلب إلى «${recipient.fullName}».` : 'إتاحة الطلب للقسم دون مستلم محدد.');
+        }
+        if (changes.length && !await confirmDialog({ title: 'تأكيد تعديل الطلب', message: changes.join(' '), confirmLabel: 'حفظ التعديل' })) return;
         // updateRequest applies the same rules as the server (only the sender, only while open).
         apiService.updateRequest(editing.id, {
           ...(!supportTrack(type) ? { addressedToId: recipientId || undefined } : {}),

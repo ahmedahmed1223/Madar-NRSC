@@ -67,6 +67,9 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await expect(form.getByLabel('تابع لقسم')).toHaveValue(rootId);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await form.getByRole('button', { name: 'حفظ الأقسام' }).click();
+    const confirmation = page.getByRole('alertdialog', { name: 'تأكيد التغييرات' });
+    await expect(confirmation).toContainText(destination);
+    await confirmation.getByRole('button', { name: 'تأكيد التغييرات', exact: true }).click();
     await expect(form.getByText('حُفظت الأقسام الإدارية')).toBeVisible();
     await page.reload();
     await expect(branches.getByRole('button', { name: beirut })).toBeVisible();
