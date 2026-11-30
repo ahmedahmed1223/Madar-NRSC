@@ -160,7 +160,7 @@ const TITLES: Record<string, string> = {
   'personal-notes': 'ملاحظاتي',
   'personal-tasks': 'مهامي الشخصية',
   cards: 'التكليفات',
-  workload: 'متابعة الفرق والتكاليف',
+  workload: 'متابعة الفرق والتكليفات',
   requests: 'طلبات الأقسام',
   tasks: 'المهام',
   bookings: 'حجز الموارد',
