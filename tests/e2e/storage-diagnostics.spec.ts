@@ -89,7 +89,8 @@ test('administrator checks Dropbox and restores a media upload from trash', asyn
     await expect(preview).toHaveCount(0);
 
     await page.getByRole('button', { name: `نقل إلى سلة المحذوفات: ${title}` }).click();
-    await page.getByRole('button', { name: 'تأكيد', exact: true }).click();
+    await page.getByRole('alertdialog', { name: 'نقل إلى سلة المحذوفات' })
+      .getByRole('button', { name: 'نقل إلى سلة المحذوفات', exact: true }).click();
     await expect(page.getByRole('button', { name: `معاينة المادة: ${title}` })).toHaveCount(0);
     await expect.poll(async () => (await page.request.get(fileUrl)).status()).toBe(404);
 
