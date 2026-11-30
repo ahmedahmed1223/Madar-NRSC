@@ -336,7 +336,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
     setSendState(null);
     try {
       let text = handoverText(brief, briefHeading, notes);
-      const tail = '\n… (الموجز كاملاً في «متابعة الفرق والتكاليف» ← تسليم المناوبة)';
+      const tail = '\n… (الموجز كاملاً في «متابعة الفرق والتكليفات» ← تسليم المناوبة)';
       if (text.length > MAX_MESSAGE_CHARS) text = text.slice(0, MAX_MESSAGE_CHARS - tail.length) + tail;
       apiService.sendMessage(sendTo, text);
       const sent = apiService.getMessages().at(-1);
@@ -371,7 +371,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
   const exportLoad = () =>
     downloadCsv(`متابعة-الفرق-${stationDay(Date.now())}.csv`, [
-      ['متابعة الفرق والتكاليف', settings.organizationName, filterSummary, printedAt],
+      ['متابعة الفرق والتكليفات', settings.organizationName, filterSummary, printedAt],
       [],
       ['المحطة', 'الأفراد', 'مهام مفتوحة', 'نقاط الحمل', 'الحمل للفرد', 'متأخرة', 'متعطلة', 'لم تُستلم', 'أُنجز في الفترة', 'نقاط منجزة', 'التقييم'],
       ...stationRows.map((r) => [r.name, r.people, r.open, r.openPoints, r.level ? r.perPerson.toFixed(1) : '', r.overdue, r.blocked, r.unassigned, r.done, r.donePoints, r.level ? LEVEL[r.level].name : '']),
@@ -449,7 +449,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   );
 
   const printButton = (
-    <button type="button" onClick={() => previewWorkspacePage('متابعة الفرق والتكاليف')} disabled={completeness.status !== 'ready'} className={TOOL}>
+    <button type="button" onClick={() => previewWorkspacePage('متابعة الفرق والتكليفات')} disabled={completeness.status !== 'ready'} className={TOOL}>
       <Printer className="w-4 h-4" />
       طباعة / حفظ PDF
     </button>
@@ -484,14 +484,14 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Scale className="w-5 h-5 text-blue-600" />
-            متابعة الفرق والتكاليف
+            متابعة الفرق والتكليفات
           </h1>
           <p className="text-xs text-slate-500 mt-1">من يحمل ماذا الآن، وما المتأخر والمتعطل ومن المتفرغ، وما أنجزه كل فرد وكل محطة، محسوباً من العمل الموثّق في المنصة.</p>
         </div>
       </div>
 
       <FilterTabs<Tab>
-        label="متابعة الفرق والتكاليف"
+        label="متابعة الفرق والتكليفات"
         active={tab}
         onChange={(t) => {
           setTab(t);
@@ -506,7 +506,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
       {tab === 'LOAD' && canView && (
         <div className="space-y-5">
-          <PrintHeading title="متابعة الفرق والتكاليف" />
+          <PrintHeading title="متابعة الفرق والتكليفات" />
           <div role="group" aria-label="تصفية عبء العمل وتصديره" className={FILTER_BAR}>
             {periodFilter}
             {stationSelect(station, setStation, seesEverything ? 'كل المحطات' : 'محطاتي', true)}
