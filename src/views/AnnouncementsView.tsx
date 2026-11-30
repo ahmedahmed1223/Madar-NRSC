@@ -231,7 +231,7 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 							placeholder="ابحث في السجل"
 							value={query}
 							onChange={(event) => setQuery(event.target.value)}
-							className="min-h-11 w-full min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm sm:w-56"
+							className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm sm:w-56"
 						/>
 						<button
 							type="button"
@@ -259,9 +259,9 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 						key={row.id}
 						className="space-y-3 rounded-lg border border-slate-200 bg-white p-4"
 					>
-						<div className="flex flex-wrap items-start justify-between gap-3">
+						<div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
 							<div className="min-w-0 flex-1">
-								<h3 className="break-words font-bold text-slate-900 [overflow-wrap:anywhere]">
+								<h3 className="text-base font-bold leading-relaxed text-slate-900 [overflow-wrap:break-word]">
 									{row.title}
 								</h3>
 								<p className="mt-1 text-xs text-slate-600">

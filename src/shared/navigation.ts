@@ -16,14 +16,14 @@ export interface NavSection {
 }
 
 export const NAV_SECTIONS: Record<NavSectionId, NavSection> = {
-  work: { id: 'work', label: 'عملي', items: ['work-calendar', 'messages', 'tasks', 'personal-tasks', 'cards', 'requests', 'personal-notes', 'announcements'] },
+  work: { id: 'work', label: 'عملي', items: ['work-calendar', 'messages', 'tasks', 'work-log', 'personal-tasks', 'cards', 'requests', 'personal-notes', 'announcements'] },
   newsroom: { id: 'newsroom', label: 'غرفة الأخبار', items: ['news', 'wires', 'breaking', 'bulletins', 'stories', 'diary'] },
   programs: { id: 'programs', label: 'البرامج', items: ['episodes', 'programs', 'calendar', 'guests'] },
   air: { id: 'air', label: 'الهواء والاستديو', items: ['on-air', 'studio-screen', 'wallboard'] },
   resources: { id: 'resources', label: 'الوسائط والموارد', items: ['media', 'bookings', 'roster'] },
-  admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['workload', 'reports', 'audit', 'tests'] },
+  admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['work-log-reports', 'workload', 'reports', 'audit', 'tests'] },
   archive: { id: 'archive', label: 'الاستعادة', items: ['trash'] },
-  system: { id: 'system', label: 'إدارة النظام', items: ['settings', 'users'] },
+  system: { id: 'system', label: 'إدارة النظام', items: ['settings', 'work-log-settings', 'users'] },
   help: { id: 'help', label: 'المساعدة', items: ['help', 'guide', 'whats-new'] },
 };
 

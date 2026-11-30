@@ -8,6 +8,7 @@ import { RbacService } from '../services/rbacService';
 import { downloadCsv } from '../services/csvExport';
 import { previewWorkspacePage } from '../services/documents/printPreview';
 import { FilterTabs } from '../components/common/FilterTabs';
+import { navigateTo } from '../services/uiEvents';
 import { ApprovalsPanel } from '../components/workload/ApprovalsPanel';
 import { DepartmentWorkPanel } from '../components/workload/DepartmentWorkPanel';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
@@ -101,6 +102,8 @@ export function WorkloadView(props: WorkloadViewProps) {
   const canViewReport = RbacService.canOpenScreen(currentUser, 'workload', false);
   const [view, setView] = useState<'DEPARTMENT' | 'REPORT' | 'APPROVALS'>('DEPARTMENT');
   return <div className="space-y-4">
+    {RbacService.canOpenScreen(currentUser, 'work-log-reports') &&
+      <button type="button" className={TOOL} onClick={() => navigateTo.emit('/work-log-reports')}>متابعة سجل العمل وتقاريره</button>}
     <button type="button" className={TOOL} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
     {leadsDepartment && canViewReport && <div className="flex flex-wrap gap-2" role="group" aria-label="نطاق المتابعة">
       <button type="button" className={TOOL} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>

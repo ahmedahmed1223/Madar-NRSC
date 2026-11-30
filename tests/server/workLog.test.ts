@@ -28,11 +28,16 @@ it('saves a department batch, protects its records, and reports reviewed custom 
     }).expect(201);
     const own = (await staff.get(api).expect(200)).body;
     expect(own.entries).toHaveLength(2);
+    expect(own.reportEmployees).toEqual([]);
+    expect(own.manageable).toEqual([]);
     expect(own.entries.every((entry: { status: string }) => entry.status === 'pending')).toBe(true);
     const reviewPath = api + '/entries/' + own.entries[0].id + '/review';
     await staff.post(reviewPath).set(headers).send({ status: 'approved' }).expect(404);
     await manager.post(reviewPath).set(headers).send({ status: 'approved' }).expect(200);
-    const report = (await manager.get(api + '?departmentId=montage').expect(200)).body.report;
+    const managerData = (await manager.get(api + '?departmentId=montage').expect(200)).body;
+    expect(managerData.reportDepartments).toEqual(expect.arrayContaining([expect.objectContaining({ departmentId: 'montage' })]));
+    expect(managerData.reportEmployees).toEqual(expect.arrayContaining([expect.objectContaining({ employeeId: employee.id })]));
+    const { report } = managerData;
     expect(report.totals).toMatchObject({ approved: 1, pending: 1 });
     expect(report.customFields[0].numeric.sum).toBe(own.entries[0].values.minutes);
     const bootstrap = (await staff.get('/api/v1/data').expect(200)).body;

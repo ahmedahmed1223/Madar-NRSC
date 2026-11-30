@@ -1,9 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { departmentsOf, findDepartmentId, departmentStationIds } from '../shared/departments';
+import { departmentsOf, findDepartmentId } from '../shared/departments';
 import { newId } from '../shared/ids';
 import { stationTimeZone } from '../shared/dates';
-import { stationsOf } from '../shared/stations';
 import { stationWall } from '../shared/stationTime';
 import { departmentWorkLogStarter, isWorkLogStarterFamily } from '../shared/workLogTemplates';
 import { DEFAULT_DEPARTMENTS, type Department } from '../shared/departments';
@@ -14,7 +13,7 @@ import { completedTaskWorkLog, completedCardStepWorkLog } from '../shared/workLo
 import type { NewsroomDatabase } from './db';
 import { canRead } from './policy';
 import { moduleAllowed } from './moduleAccess';
-import { canManageWorkLogScope } from './workLogScope';
+import { canManageWorkLogScope, managesWorkLogFamilies, workLogDepartments } from '../shared/workLogScope';
 import { workLogCompletionKey } from './workLogCompletions';
 
 const sourceCollections = {
@@ -61,21 +60,11 @@ export function workLogRouter(db: NewsroomDatabase): Router {
       { graceDays: 2, templates: [departmentWorkLogStarter(department)] }),
     departmentId: department.id,
   });
-  const managesFamilies = (auth: Parameters<typeof canManageWorkLogScope>[0]) =>
-    auth.user.role === 'ADMIN' || auth.user.role === 'SUPER_ADMIN' ||
-    (auth.user.role === 'GENERAL_MANAGER' && !auth.user.stationId && !auth.user.managedStationIds?.length && !auth.user.managedGroupIds?.length);
   const settingsForWork = () => lookup('settings', 'singleton');
   const departments = () => departmentsOf(settingsForWork());
   const canManage = (auth: Parameters<typeof canManageWorkLogScope>[0],
     scope: Parameters<typeof canManageWorkLogScope>[1], list: ReturnType<typeof departments>) =>
     canManageWorkLogScope(auth, scope, list, settingsForWork());
-  function configurationAllowed(auth: Parameters<typeof canManage>[0], departmentId: string, list: ReturnType<typeof departments>) {
-    const department = list.find(item => item.id === departmentId && !item.archived);
-    if (!department) return false;
-    if (auth.user.role === 'ADMIN' || auth.user.role === 'SUPER_ADMIN') return true;
-    const stations = departmentStationIds(department, list) ?? stationsOf(settingsForWork()).map(item => item.id);
-    return stations.length > 0 && stations.every(stationId => canManage(auth, { departmentId, stationId }, list));
-  }
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.auth || !moduleAllowed(req.auth, 'tasks') || !req.auth.can('tasks.view')) {
@@ -104,7 +93,8 @@ export function workLogRouter(db: NewsroomDatabase): Router {
     const auth = req.auth!;
     const list = departments();
     const own = list.find(item => item.id === findDepartmentId(auth.user, list) && !item.archived);
-    const manageable = list.filter(department => !department.archived && configurationAllowed(auth, department.id, list));
+    const manageable = workLogDepartments(auth, list, settingsForWork(), true);
+    const reportDepartments = workLogDepartments(auth, list, settingsForWork());
     const allowed = (entry: { employeeId: string; departmentId: string; stationId?: string }) =>
       entry.employeeId === auth.user.id || canManage(auth, entry, list);
     const entries = db.listCollection('workLogEntries').map(row => row.d).filter(allowed);
@@ -128,20 +118,25 @@ export function workLogRouter(db: NewsroomDatabase): Router {
       ...entry, departmentId: entry.departmentId!, status: 'recorded' as const,
       templateId: entry.source.kind, workDate: stationWall(Date.parse(entry.completedAt), zone).date,
     }));
-    const families = managesFamilies(auth) ? [...DEFAULT_DEPARTMENTS, { id: 'general', name: 'عام' }].map(department => {
+    const families = managesWorkLogFamilies(auth.user) ? [...DEFAULT_DEPARTMENTS, { id: 'general', name: 'عام' }].map(department => {
       const departmentId = familyPrefix + department.id;
       return { ...(config(departmentId) ?? { graceDays: 2, templates: [departmentWorkLogStarter(department)] }),
         departmentId, name: 'قالب المؤسسة · ' + department.name };
     }) : [];
     const filters = query.safeParse(req.query);
     if (!filters.success) { res.status(400).json({ error: 'مرشحات السجل غير صالحة.' }); return; }
+    const reportRows = [...entries.filter(entry => canManage(auth, entry, list)), ...automaticReportRows];
+    const reportEmployees = [...new Set<string>(reportRows.map(entry => entry.employeeId))]
+      .map(employeeId => ({ employeeId, name: lookup('users', employeeId)?.fullName || employeeId }));
     res.json({
       configuration: own ? configFor(own) : null,
-      canReport: list.some(department => stationsOf(settingsForWork()).some(station => canManage(auth, { departmentId: department.id, stationId: station.id }, list))),
+      canReport: reportDepartments.length > 0,
+      reportDepartments: reportDepartments.map(department => ({ departmentId: department.id, name: department.name })),
       manageable: [...families, ...manageable.map(department => ({ ...configFor(department), name: department.name }))],
-      entries: entries.map(entry => ({ ...entry, canReview: entry.employeeId !== auth.user.id &&
+      entries: entries.map(entry => ({ ...entry, own: entry.employeeId === auth.user.id, canReview: entry.employeeId !== auth.user.id &&
         canManage(auth, entry, list) })), completed,
-      report: workLogReport([...entries.filter(entry => canManage(auth, entry, list)), ...automaticReportRows], filters.data),
+      reportEmployees,
+      report: workLogReport(reportRows, filters.data),
     });
   });
   router.put('/configuration', (req, res) => {
@@ -151,8 +146,8 @@ export function workLogRouter(db: NewsroomDatabase): Router {
     const value = parsed.data;
     const list = departments();
     const allowed = value.departmentId.startsWith(familyPrefix)
-      ? managesFamilies(auth) && isWorkLogStarterFamily(value.departmentId.slice(familyPrefix.length))
-      : configurationAllowed(auth, value.departmentId, list);
+      ? managesWorkLogFamilies(auth.user) && isWorkLogStarterFamily(value.departmentId.slice(familyPrefix.length))
+      : workLogDepartments(auth, list, settingsForWork(), true).some(department => department.id === value.departmentId);
     if (!allowed) {
       res.status(403).json({ error: 'لا تملك صلاحية إدارة نماذج هذا القسم.' }); return;
     }

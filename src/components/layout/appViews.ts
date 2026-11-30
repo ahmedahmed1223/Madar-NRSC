@@ -154,3 +154,10 @@ export const NotificationSettingsView = lazyWithRetry(() =>
 		default: m.NotificationSettingsView,
 	})),
 );
+
+export const WorkLogView = lazyWithRetry(() =>
+  import('../tasks/WorkLogPanel').then(m => ({ default: m.WorkLogPanel })),
+);
+export const WorkLogSettings = lazyWithRetry(() =>
+  import('../settings/WorkLogSettings').then(m => ({ default: m.WorkLogSettings })),
+);

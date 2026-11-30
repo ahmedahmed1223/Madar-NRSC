@@ -25,6 +25,7 @@ const ALWAYS_OPEN = new Set(['announcements', 'dashboard', 'help', 'guide', 'wha
 
 /** Pages inside another screen follow that screen. */
 const PARENT_SCREEN: Record<string, string> = {
+  'work-log': 'tasks',
   'news-editor': 'news',
   wallboard: 'news',
   'episode-workspace': 'episodes',

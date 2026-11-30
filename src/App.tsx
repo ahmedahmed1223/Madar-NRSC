@@ -40,6 +40,7 @@ import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
 import { DashboardView, WiresView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
+import { WorkLogSettings, WorkLogView } from './components/layout/appViews';
 import type { SettingsSection } from './views/SettingsView';
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
@@ -179,6 +180,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   const sources = useCollection(['sources'], () => apiService.getNewsSources());
   const wires = useCollection(['wires', 'sources'], () => apiService.getWires());
   const [studioEpisodeId, setStudioEpisodeId] = useState<string | null>(null);
+  const [bulletinEditId, setBulletinEditId] = useState<string | null>(null);
   const [activeBulletinId, setActiveBulletinId] = useState<string | null>(null);
   const [onAirShowId, setOnAirShowId] = useState<string | null>(null);
   const openBulletin = (id: string | null) => {
@@ -1162,6 +1164,9 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
             )}
 
             {activeNav === 'work-calendar' && <WorkCalendarView currentUser={currentUser} onNavigate={openLink} />}
+            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} onOpenLink={openLink} />}
+            {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} reportOnly />}
+            {activeNav === 'work-log-settings' && <WorkLogSettings key={currentUser.id} />}
             {activeNav === 'announcements' && <AnnouncementsView currentUser={currentUser} />}
             {activeNav === 'calendar' && (
               <CalendarView
@@ -1258,6 +1263,8 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                 <BulletinRundownView
                   key={activeBulletinId}
                   bulletinId={activeBulletinId}
+                  editOnOpen={bulletinEditId === activeBulletinId}
+                  onEditOpened={() => setBulletinEditId(null)}
                   currentUser={currentUser}
                   onBack={() => setActiveBulletinId(null)}
                   onOpenNews={(id) => handleEditNewsClick(id)}
@@ -1267,7 +1274,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                   }}
                 />
               ) : (
-                <BulletinsView currentUser={currentUser} onOpenBulletin={(id) => setActiveBulletinId(id)} />
+                <BulletinsView currentUser={currentUser} onOpenBulletin={(id, edit) => { setBulletinEditId(edit ? id : null); setActiveBulletinId(id); }} />
               ))}
 
             {activeNav === 'on-air' && (

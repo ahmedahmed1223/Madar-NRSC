@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BULLETIN_KINDS, STORY_TYPES, type BulletinKind, type StoryType } from '../../shared/bulletins';
 import { bulletinImportFields, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
   type BulletinColumnMap, type BulletinImportField, type BulletinSheetRow } from '../../shared/bulletinImport';
+import { Modal } from '../common/Modal';
 import { readBulletinWorkbook } from '../../services/bulletinWorkbook';
 
 const fieldLabels: Record<BulletinImportField, string> = {
@@ -35,6 +36,9 @@ async function importRequest<T>(suffix: string, body?: unknown): Promise<T> {
 export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate: string; onImported: (result: Result) => Promise<void> }) {
   const [options, setOptions] = useState<Options | null>(null);
   const [book, setBook] = useState<Awaited<ReturnType<typeof readBulletinWorkbook>> | null>(null);
+  const [fileName, setFileName] = useState('');
+  const [showSheet, setShowSheet] = useState(false);
+  const [sheetPage, setSheetPage] = useState(0);
   const [sheet, setSheet] = useState(0);
   const [rows, setRows] = useState<BulletinSheetRow[]>([]);
   const [mapping, setMapping] = useState<BulletinColumnMap>(MIDDAY_BULLETIN_MAP);
@@ -60,6 +64,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
   async function openSheet(source: NonNullable<typeof book>, index: number) {
     setRows(await source.readSheet(index));
     setSheet(index);
+    setSheetPage(0);
     setChoices({});
     setKey(crypto.randomUUID());
   }
@@ -99,6 +104,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
           if (!source.names.length) throw new Error('لم نجد أوراق عمل قابلة للقراءة.');
           await openSheet(source, Math.max(first, 0));
           setBook(source);
+          setFileName(file.name);
         });
       }} /></label>
       {book && <label>ورقة العمل<select className={input} value={sheet} disabled={busy}
@@ -117,6 +123,10 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         {BULLETIN_KINDS.map(kind => <option key={kind.id} value={kind.id}>{kind.name}</option>)}
       </select></label>
     </div>}
+    {book && step < 3 && <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <p className="min-w-0 flex-1 break-words text-slate-700">{fileName} · {book.names[sheet]} · {rows.length} صفًا</p>
+      <button type="button" className={button} onClick={() => setShowSheet(true)}>معاينة بيانات الملف</button>
+    </div>}
     {step === 2 && <div className="grid gap-3 sm:grid-cols-2">
       <label>أول صف بيانات<input className={input} type="number" min={1} value={firstRow}
         onChange={event => setFirstRow(Math.max(1, event.target.valueAsNumber || 1))} /></label>
@@ -131,7 +141,11 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         <option value="TODO" disabled={!options?.tasksEnabled}>إنشاء تكليفات مفتوحة</option>
         <option value="COMPLETED" disabled={!options?.tasksEnabled}>توثيقها كتكليفات منجزة</option>
       </select></label>
-      <p>{selected.length} فقرة محددة من {preview.length}</p>
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3" role="status">
+        <strong>{target.title}</strong>
+        <p>{target.date} · {target.time} · {target.minutes} دقيقة</p>
+        <p>{selected.length} فقرة محددة · {preview.length - selected.length} مستبعدة</p>
+      </div>
       <div className="grid max-h-[58vh] gap-2 overflow-auto">
         {preview.map(row => <article key={row.row} className="grid gap-2 rounded-lg border p-3">
           <label className="flex items-center gap-2"><input type="checkbox" checked={selected.some(item => item.row === row.row)}
@@ -161,5 +175,25 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         <button type="button" className={button} disabled={busy || !selected.length || selected.length > 150 || selected.some(row => !row.values.slug && !row.values.headline)}
           onClick={() => void submit()}>{busy ? 'جارٍ الحفظ…' : 'حفظ النشرة والتكليفات'}</button>}
     </div>
+    <Modal isOpen={showSheet} onClose={() => setShowSheet(false)} title="معاينة ورقة العمل" subtitle={book?.names[sheet]} maxWidth="6xl">
+      <p className="mb-3 break-words text-sm text-slate-600">{fileName} · {rows.length} صفًا</p>
+      <div tabIndex={0} role="region" aria-label="بيانات Excel الأصلية" className="max-h-[55dvh] overflow-auto rounded-lg border border-slate-200">
+        <table className="w-full text-start text-sm">
+          <thead className="sticky top-0 bg-slate-100"><tr>
+            <th scope="col" className="p-2 text-start">الصف</th>
+            {columns.map(column => <th scope="col" className="min-w-28 p-2 text-start" key={column}>{column}</th>)}
+          </tr></thead>
+          <tbody>{rows.slice(sheetPage * 15, (sheetPage + 1) * 15).map(row => <tr key={row.row} className="border-t border-slate-200 align-top">
+            <th scope="row" className="p-2 text-start tabular-nums">{row.row}</th>
+            {columns.map(column => <td className="max-w-xs whitespace-pre-wrap break-words p-2" key={column}>{row.cells[column] || '—'}</td>)}
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button className={button} type="button" disabled={sheetPage === 0} onClick={() => setSheetPage(sheetPage - 1)}>الصفوف السابقة</button>
+        <span aria-live="polite">صفحة {sheetPage + 1} من {Math.max(1, Math.ceil(rows.length / 15))}</span>
+        <button className={button} type="button" disabled={(sheetPage + 1) * 15 >= rows.length} onClick={() => setSheetPage(sheetPage + 1)}>الصفوف التالية</button>
+      </div>
+    </Modal>
   </div>;
 }
