@@ -83,6 +83,12 @@ test("group owner delegates rename, members cannot promote themselves, and owner
 		await manager.page
 			.getByRole("button", { name: "حفظ", exact: true })
 			.click();
+		const renameConfirmation = manager.page.getByRole("alertdialog", { name: "تأكيد التغييرات" });
+		await expect(renameConfirmation).toContainText(name + " المعدلة");
+		await renameConfirmation.getByRole("button", { name: "إلغاء", exact: true }).click();
+		await expect(manager.page.getByLabel("اسم المجموعة *")).toHaveValue(name + " المعدلة");
+		await manager.page.getByRole("button", { name: "حفظ", exact: true }).click();
+		await renameConfirmation.getByRole("button", { name: "تأكيد التغييرات", exact: true }).click();
 		await expect
 			.poll(
 				async () =>
@@ -118,6 +124,8 @@ test("group owner delegates rename, members cannot promote themselves, and owner
 			.getByRole("combobox", { name: "مالك المجموعة" })
 			.selectOption("usr-6");
 		await owner.page.getByRole("button", { name: "حفظ", exact: true }).click();
+		await owner.page.getByRole("alertdialog", { name: "تأكيد التغييرات" })
+			.getByRole("button", { name: "تأكيد التغييرات", exact: true }).click();
 		await expect
 			.poll(
 				async () =>

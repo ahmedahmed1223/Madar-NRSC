@@ -48,7 +48,11 @@ test('station settings create and move branches and field points with a distinct
     await row(branchName).getByRole('button', { name: 'حذف محطة ' + branchName }).click();
     await expect(settings.getByRole('alert')).toContainText('انقل الفروع والنقاط الميدانية التابعة');
     await parent(branchName).selectOption('beirut');
-    await save();
+    await settings.getByRole('button', { name: 'حفظ', exact: true }).click();
+    const confirm = page.getByRole('alertdialog', { name: 'تأكيد التغييرات' });
+    await expect(confirm).toContainText('بيروت');
+    await confirm.getByRole('button', { name: 'تأكيد التغييرات', exact: true }).click();
+    await expect(settings.getByRole('status')).toHaveText('حُفظت المحطات والمجموعات وأنواع المهام');
     const moved = await persisted();
     expect(moved.find((station: { id: string }) => station.id === branch.id)).toMatchObject({
       name: branchName, parentStationId: 'beirut', linkedIds: ['istanbul'],

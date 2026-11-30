@@ -398,10 +398,14 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
               </details>}
 
               <fieldset disabled={busyRow || !isOnline} className="flex flex-wrap gap-2 pt-1 min-w-0 disabled:opacity-60">
-                {reroute.length > 0 && <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+                {reroute.length > 0 && <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
                   event.preventDefault();
                   const id = new FormData(event.currentTarget).get('destination');
-                  if (typeof id === 'string' && id) void changeStatus(r, { addressedToId: id }, 'أُعيد توجيه طلب المساندة');
+                  const person = reroute.find(user => user.id === id);
+                  if (person && await confirmDialog({ title: 'نقل طلب المساندة', message: `توجيه «${r.title}» إلى «${person.fullName}»؟`,
+                    confirmLabel: 'نقل الطلب' })) {
+                    void changeStatus(r, { addressedToId: person.id }, 'أُعيد توجيه طلب المساندة');
+                  }
                 }}>
                   <label className="grid gap-1 text-xs font-semibold">إعادة توجيه المساندة
                     <select required name="destination" defaultValue="" className="min-h-11 rounded-lg border px-2">
@@ -410,9 +414,14 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                   </label>
                   <button className="min-h-11 px-2 text-xs font-bold text-blue-700">تأكيد إعادة التوجيه</button>
                 </form>}
-                {recipients.length > 0 && <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
-                  event.preventDefault(); const destination = new FormData(event.currentTarget).get('recipient');
-                  if (typeof destination === 'string' && destination) void changeStatus(r, { addressedToId: destination, status: 'OPEN' }, 'أُعيد إسناد الطلب وأُشعر المستلم');
+                {recipients.length > 0 && <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
+                  event.preventDefault();
+                  const destination = new FormData(event.currentTarget).get('recipient');
+                  const person = recipients.find(user => user.id === destination);
+                  if (person && await confirmDialog({ title: 'إعادة إسناد الطلب', message: `إسناد «${r.title}» إلى «${person.fullName}»؟`,
+                    confirmLabel: 'إعادة الإسناد' })) {
+                    void changeStatus(r, { addressedToId: person.id, status: 'OPEN' }, 'أُعيد إسناد الطلب وأُشعر المستلم');
+                  }
                 }}><label className="grid gap-1 text-xs font-semibold">إعادة إسناد الطلب<select required name="recipient" className="min-h-11 max-w-full rounded-lg border px-2"><option value="">اختر زميلاً بالقسم والمحطة</option>{recipients.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}</select></label><button type="submit" className="min-h-11 px-2 text-xs font-bold text-blue-700">تأكيد الإسناد</button></form>}
                 {r.proposedDueAt && !isRequestClosed(r.status) && <div className="flex flex-wrap items-center gap-2 text-xs" aria-label="الموعد البديل">
                   <span>موعد مقترح <time dateTime={r.proposedDueAt}>{when(r.proposedDueAt)}</time></span>

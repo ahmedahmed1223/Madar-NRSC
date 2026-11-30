@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
-import { confirmDialog } from '../../services/dialogs';
+import { confirmDialog, confirmNamedChanges } from '../../services/dialogs';
 import { SINGLETON_ID } from '../../shared/collections';
 import { newId } from '../../shared/ids';
 import { MAX_STEP_TYPES, stepTypesError, stepTypesOf, type StepType } from '../../shared/productionCards';
@@ -143,6 +143,14 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
     setSaving(true);
     setError('');
     try {
+      const changes: string[] = [];
+      for (const old of savedStations) {
+        const next = cleanStations.find(station => station.id === old.id);
+        if (!next) continue;
+        if (old.name !== next.name) changes.push('إعادة تسمية محطة «' + old.name + '» إلى «' + next.name + '».');
+        if (old.parentStationId !== next.parentStationId) changes.push('نقل محطة «' + next.name + '» إلى «' + (cleanStations.find(station => station.id === next.parentStationId)?.name ?? 'المستوى الرئيسي') + '».');
+      }
+      if (!await confirmNamedChanges(changes)) return;
       apiService.saveSettings({ stations: cleanStations, stationGroups: cleanGroups, cardStepTypes: cleanTypes });
       const result = await dataStore.awaitWrite('settings', SINGLETON_ID);
       if (!result.ok) throw new Error(result.message || 'لم يؤكد الخادم الحفظ');

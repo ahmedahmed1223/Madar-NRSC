@@ -163,6 +163,7 @@ test("counts folder contents and drops native draggable media onto folders and r
 		}, asset.id);
 		await destination.dispatchEvent("dragover", { dataTransfer: transfer });
 		await destination.dispatchEvent("drop", { dataTransfer: transfer });
+		await page.getByRole("alertdialog").getByRole("button", { name: "تأكيد النقل", exact: true }).click();
 		await expect
 			.poll(
 				async () =>
@@ -175,6 +176,7 @@ test("counts folder contents and drops native draggable media onto folders and r
 		await destination.click();
 		const root = folders.getByRole("button", { name: "المكتبة", exact: true });
 		await root.dispatchEvent("drop", { dataTransfer: transfer });
+		await page.getByRole("alertdialog").getByRole("button", { name: "تأكيد النقل", exact: true }).click();
 		await expect
 			.poll(
 				async () =>

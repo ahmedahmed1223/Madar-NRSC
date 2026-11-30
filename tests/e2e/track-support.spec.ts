@@ -39,6 +39,14 @@ test('news requester sends a support request to a programme manager and sees the
     await chief.page.goto(path);
     await chief.page.getByLabel('إعادة توجيه المساندة').selectOption(fixtures[2].row.id);
     await chief.page.getByRole('button', { name: 'تأكيد إعادة التوجيه' }).click();
+    const confirmation = chief.page.getByRole('alertdialog', { name: 'نقل طلب المساندة' });
+    await expect(confirmation).toBeVisible();
+    await confirmation.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await expect(confirmation).toHaveCount(0);
+    const waiting = (await (await owner.page.request.get('/api/v1/data')).json()).collections.requests;
+    expect(waiting.find((row: any) => row.id === requestId).d.addressedToId).toBe(fixtures[1].row.id);
+    await chief.page.getByRole('button', { name: 'تأكيد إعادة التوجيه' }).click();
+    await confirmation.getByRole('button', { name: 'نقل الطلب', exact: true }).click();
     await expect(chief.page.getByText('أُعيد توجيه طلب المساندة', { exact: true })).toBeVisible();
     await preparer.page.goto(path);
     await preparer.page.getByRole('button', { name: 'استلام الطلب' }).click();

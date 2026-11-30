@@ -10,11 +10,14 @@ import { workLogDateError, workLogEntriesError } from '../shared/workLogBatch';
 import { workLogReport, type WorkLogReviewStatus } from '../shared/workLogReport';
 import type { CollectionName } from '../shared/collections';
 import { completedTaskWorkLog, completedCardStepWorkLog, type CompletedWorkLogItem } from '../shared/workLogCompletedWork';
-import type { AuthContext } from './auth';
+import { buildAuthContext, type AuthContext } from './auth';
+import type { User } from '../types';
+import { stationsOf } from '../shared/stations';
+import { matchesQuery } from '../shared/search';
 import type { PersonalWorkLogItem } from '../shared/personalWorkLog';
 import type { NewsroomDatabase } from './db';
 import { canRead } from './policy';
-import { moduleAllowed } from './moduleAccess';
+import { moduleAllowed, moduleAllowedForUser } from './moduleAccess';
 import { canManageWorkLogScope, managesWorkLogFamilies, workLogDepartments } from '../shared/workLogScope';
 import { workLogCompletionKey } from './workLogCompletions';
 
@@ -40,6 +43,7 @@ const configuration = z.object({
   templates: z.array(template).min(1).max(30),
 }).refine(value => new Set(value.templates.map(item => item.id)).size === value.templates.length);
 const batch = z.object({
+  employeeId: id.optional(),
   workDate: z.string().length(10),
   entries: z.array(z.object({
     templateId: id,
@@ -67,6 +71,17 @@ export function workLogRouter(db: NewsroomDatabase): Router {
   const canManage = (auth: Parameters<typeof canManageWorkLogScope>[0],
     scope: Parameters<typeof canManageWorkLogScope>[1], list: ReturnType<typeof departments>) =>
     canManageWorkLogScope(auth, scope, list, settingsForWork());
+  const activeDepartment = (employee: User, list: readonly Department[]) =>
+    list.find(department => !department.archived && department.id === findDepartmentId(employee, list));
+  function recipient(auth: AuthContext, employee: User | undefined, list: readonly Department[],
+    settings: ReturnType<typeof settingsForWork>) {
+    if (!employee || employee.id === auth.user.id || employee.isActive === false || employee.deletedAt) return null;
+    const department = activeDepartment(employee, list);
+    const stationId = employee.stationId;
+    if (!department || !canManageWorkLogScope(auth, { departmentId: department.id, stationId }, list, settings) ||
+      !moduleAllowed(auth, 'tasks', stationId) || !moduleAllowedForUser(db, 'tasks', employee.id, stationId)) return null;
+    return { employee, department };
+  }
   const zone = () => stationTimeZone(settingsForWork()?.defaultTimezone) || 'UTC';
   const completionDate = (entry: CompletedWorkLogItem & { workDate?: string }, timeZone: string) =>
     entry.workDate || stationWall(Date.parse(entry.completedAt), timeZone).date;
@@ -94,6 +109,32 @@ export function workLogRouter(db: NewsroomDatabase): Router {
       return;
     }
     next();
+  });
+  router.get('/recipients', (req, res) => {
+    const auth = req.auth!;
+    const settings = settingsForWork();
+    const list = departmentsOf(settings);
+    const stationNames = new Map(stationsOf(settings).map(station => [station.id, station.name]));
+    const term = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+    const rows = [];
+    for (const { d: employee } of db.listCollection('users')) {
+      const match = recipient(auth, employee as User, list, settings);
+      if (!match) continue;
+      const { department } = match;
+      const stationName = stationNames.get(employee.stationId);
+      if (!matchesQuery(term, employee.fullName, department.name, stationName)) continue;
+      rows.push({ id: employee.id, name: employee.fullName, departmentName: department.name, stationName });
+      if (rows.length === 30) break;
+    }
+    res.json({ rows });
+  });
+  router.get('/recipients/:id', (req, res) => {
+    const employeeId = id.safeParse(req.params.id);
+    const settings = settingsForWork();
+    const match = employeeId.success && recipient(req.auth!, lookup('users', employeeId.data),
+      departmentsOf(settings), settings);
+    if (!match) { res.status(404).json({ error: 'الموظف غير متاح للتسجيل بالنيابة.' }); return; }
+    res.json({ configuration: configFor(match.department) });
   });
   router.get('/sources', (req, res) => {
     const auth = req.auth!;
@@ -164,8 +205,10 @@ export function workLogRouter(db: NewsroomDatabase): Router {
   });
   router.get('/', (req, res) => {
     const auth = req.auth!;
-    const list = departments();
-    const own = list.find(item => item.id === findDepartmentId(auth.user, list) && !item.archived);
+    const settings = settingsForWork();
+    const list = departmentsOf(settings);
+    const own = activeDepartment(auth.user, list);
+    const canRecordForOthers = db.listCollection('users').some(({ d }) => recipient(auth, d as User, list, settings));
     const manageable = workLogDepartments(auth, list, settingsForWork(), true);
     const reportDepartments = workLogDepartments(auth, list, settingsForWork());
     const allowed = (entry: { employeeId: string; departmentId: string; stationId?: string }) =>
@@ -192,6 +235,7 @@ export function workLogRouter(db: NewsroomDatabase): Router {
       .map(employeeId => ({ employeeId, name: lookup('users', employeeId)?.fullName || employeeId }));
     res.json({
       configuration: own ? configFor(own) : null,
+      canRecordForOthers,
       canReport: reportDepartments.length > 0,
       reportDepartments: reportDepartments.map(department => ({ departmentId: department.id, name: department.name })),
       manageable: [...families, ...manageable.map(department => ({ ...configFor(department), name: department.name }))],
@@ -218,23 +262,31 @@ export function workLogRouter(db: NewsroomDatabase): Router {
   });
   router.post('/entries', (req, res) => {
     const auth = req.auth!;
-    const list = departments();
-    const department = list.find(d => !d.archived && d.id === findDepartmentId(auth.user, list));
     const parsed = batch.safeParse(req.body);
-    if (!department || !parsed.success) { res.status(400).json({ error: 'دفعة الإنجازات أو قسم الموظف غير صالح.' }); return; }
-    const { workDate, entries } = parsed.data;
+    if (!parsed.success) { res.status(400).json({ error: 'دفعة الإنجازات غير صالحة.' }); return; }
+    const { workDate, entries, employeeId } = parsed.data;
+    const settings = settingsForWork();
+    const list = departmentsOf(settings);
+    const delegated = employeeId && employeeId !== auth.user.id;
+    const target = delegated ? recipient(auth, lookup('users', employeeId), list, settings)
+      : { employee: auth.user, department: activeDepartment(auth.user, list) };
+    if (!target) { res.status(404).json({ error: 'الموظف غير متاح للتسجيل بالنيابة.' }); return; }
+    const { employee, department } = target;
+    if (!department) { res.status(400).json({ error: 'قسم الموظف غير صالح.' }); return; }
     const current = configFor(department);
     const templates = current.templates;
-    const settings = lookup('settings', 'singleton');
     const zone = stationTimeZone(settings?.defaultTimezone) || 'UTC';
     const error = workLogDateError(workDate, current.graceDays, zone, new Date()) ??
       workLogEntriesError(entries, templates);
     if (error) { res.status(400).json({ error }); return; }
+    const employeeAuth = delegated ? buildAuthContext(db, employee, auth.sessionId) : auth;
+    const canLink = (collection: CollectionName, record: unknown) =>
+      canRead(auth, collection, record, lookup) && (employeeAuth === auth || canRead(employeeAuth, collection, record, lookup));
     for (const entry of entries) {
       if (entry.source) {
         const collection = sourceCollections[entry.source.kind];
         const record = lookup(collection, entry.source.id);
-        if (!record || !canRead(auth, collection, record, lookup)) {
+        if (!record || !canLink(collection, record)) {
           res.status(403).json({ error: 'السجل المرتبط غير متاح.' }); return;
         }
       }
@@ -243,7 +295,7 @@ export function workLogRouter(db: NewsroomDatabase): Router {
         const value = entry.values[field.id];
         if (field.kind !== 'attachment' || !value) continue;
         const media = lookup('media', String(value));
-        if (!media || !canRead(auth, 'media', media, lookup)) {
+        if (!media || !canLink('media', media)) {
           res.status(403).json({ error: 'اختر مرفقاً متاحاً من مكتبة الوسائط.' }); return;
         }
       }
@@ -257,8 +309,9 @@ export function workLogRouter(db: NewsroomDatabase): Router {
         const values = Object.fromEntries(templateSnapshot.fields
           .filter(field => Object.hasOwn(entry.values, field.id)).map(field => [field.id, entry.values[field.id]]));
         db.writeRow('workLogEntries', entryId, { ...entry, values, id: entryId, batchId, status, workDate,
-          stationId: auth.user.stationId, departmentId: department.id, employeeId: auth.user.id,
-          employeeName: auth.user.fullName, createdAt: new Date().toISOString(), templateSnapshot }, 0, auth.user.id);
+          stationId: employee.stationId, departmentId: department.id, employeeId: employee.id,
+          employeeName: employee.fullName, recordedById: auth.user.id, recordedByName: auth.user.fullName,
+          createdAt: new Date().toISOString(), templateSnapshot }, 0, auth.user.id);
       }
     });
     res.status(201).json({ batchId });

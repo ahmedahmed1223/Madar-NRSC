@@ -185,6 +185,10 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
       return false;
     }
   };
+  const removeReference = async (label: string, change: () => void, success: string) => {
+    if (await confirmDialog({ title: 'إزالة من التكليف', message: label, confirmLabel: 'إزالة', danger: true })) act(change, success);
+  };
+
   const setStep = (step: CardStep, changes: Partial<CardStep>, ok: string) => {
     if (changes.status === 'IN_PROGRESS' || changes.status === 'DONE') {
       const blocker = stepStartError(card, { ...step, ...changes });
@@ -294,8 +298,15 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     if (act(() => apiService.sendBackCardStep(card.id, step.id, reason, undefined, due.toISOString()), 'أُعيدت الخطوة للتعديل بالموعد الجديد')) setPanel(null);
   };
 
-  const reassign = (step: CardStep) => {
+  const reassign = async (step: CardStep) => {
     if (!reassignTo) return;
+    const destination = reassignTo.startsWith('s:') ? stationName(stations, reassignTo.slice(2))
+      : people.find(person => person.id === reassignTo)?.name;
+    if (!destination || !await confirmDialog({
+      title: 'إعادة إسناد الخطوة',
+      message: `نقل «${stepTypeName(stepTypes, step.type)}» إلى «${destination}»؟`,
+      confirmLabel: 'نقل الإسناد',
+    })) return;
     let changes: Partial<CardStep>;
     let ok: string;
     if (reassignTo.startsWith('s:')) {
@@ -791,7 +802,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
             {(card.deliverables || []).map(file => <li key={file.id} className="space-y-2 rounded-lg border border-slate-200 p-3">
               <a className="min-h-11 inline-flex items-center gap-2 font-bold text-blue-700" href={file.url} target="_blank" rel="noopener noreferrer"><Paperclip className="h-4 w-4" />{file.name}</a>
               {file.mimeType?.startsWith('audio/') && <audio controls preload="none" src={file.url} aria-label={file.name} className="max-w-full" />}
-              {canEditMaterial && <button type="button" className="min-h-11 px-3 text-rose-700" onClick={() => act(() => apiService.updateCard(card.id, current => ({ ...current, deliverables: (current.deliverables || []).filter(item => item.id !== file.id) })), 'أُزيل المرفق')}>إزالة المرفق</button>}
+              {canEditMaterial && <button type="button" className="min-h-11 px-3 text-rose-700" onClick={() => void removeReference('إزالة مرفق التسليم من التكليف؟', () => apiService.updateCard(card.id, current => ({ ...current, deliverables: (current.deliverables || []).filter(item => item.id !== file.id) })), 'أُزيل المرفق')}>إزالة المرفق</button>}
             </li>)}
           </ul>}
           {canEditMaterial && <VoiceNoteRecorder key={`voice-${card.id}`} disabled={uploadingDeliverable || (card.deliverables || []).length >= 20} onRecorded={uploadVoiceNote} />}
@@ -815,7 +826,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     </button>
                   )}
                   {canEditMaterial && (
-                    <button type="button" aria-label="إزالة الملف من التكليف" onClick={() => act(() => apiService.updateCard(card.id, (c) => ({ ...c, mediaIds: (c.mediaIds || []).filter((m) => m !== id) })), 'أُزيل الملف من التكليف')} className="mr-auto inline-flex items-center justify-center w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100">
+                    <button type="button" aria-label="إزالة الملف من التكليف" onClick={() => void removeReference('إزالة ارتباط الملف بهذا التكليف؟', () => apiService.updateCard(card.id, (c) => ({ ...c, mediaIds: (c.mediaIds || []).filter((m) => m !== id) })), 'أُزيل الملف من التكليف')} className="mr-auto inline-flex items-center justify-center w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100">
                       <X className="w-4 h-4" />
                     </button>
                   )}
@@ -833,7 +844,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     {link.label || link.url}
                   </a>
                   {canEditMaterial && (
-                    <button type="button" aria-label={`إزالة الرابط ${link.label || ''}`} onClick={() => act(() => apiService.updateCard(card.id, (c) => ({ ...c, links: (c.links || []).filter((_, i) => i !== index) })), 'أُزيل الرابط')} className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100">
+                    <button type="button" aria-label={`إزالة الرابط ${link.label || ''}`} onClick={() => void removeReference('إزالة هذا الرابط من التكليف؟', () => apiService.updateCard(card.id, (c) => ({ ...c, links: (c.links || []).filter((item, i) => i !== index || item.url !== link.url || item.label !== link.label) })), 'أُزيل الرابط')} className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100">
                       <X className="w-4 h-4" />
                     </button>
                   )}
@@ -1000,7 +1011,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                   if (!(await confirmDialog({ title: 'حذف التكليف', message: `حذف «${card.title}» مع مهامها وسجلها؟`, confirmLabel: 'حذف', cancelLabel: 'تراجع', danger: true }))) return;
                   try {
                     apiService.deleteCard(card.id);
-                    onClose();
+                    if (await confirmSaved('productionCards', card.id, 'نُقل التكليف إلى المحذوفات')) onClose();
                   } catch (err: any) {
                     setMessage({ ok: false, text: err?.message || 'تعذر الحذف' });
                   }

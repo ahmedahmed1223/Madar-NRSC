@@ -218,15 +218,22 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const handleSaveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!previewAsset || savingEdit) return;
-    if (!editTitle.trim()) {
+    const nextTitle = editTitle.trim();
+    if (!nextTitle) {
       notify({ type: 'error', message: 'عنوان المادة مطلوب' });
       return;
     }
     setSavingEdit(true);
     try {
+      const previousTitle = previewAsset.title || previewAsset.fileName;
+      if (nextTitle !== (previewAsset.title || '') && !await confirmDialog({
+        title: 'إعادة تسمية مادة الوسائط',
+        message: 'تغيير اسم «' + previousTitle + '» إلى «' + nextTitle + '»؟',
+        confirmLabel: 'تأكيد إعادة التسمية',
+      })) return;
       const tags = splitTags(editTags);
       const updated = apiService.updateMedia(previewAsset.id, {
-        title: editTitle.trim(),
+        title: nextTitle,
         description: editDescription.trim(),
         tags: tags.length > 0 ? tags : ['عام'],
       });
@@ -567,7 +574,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                       const message = asset.privateMessageMedia
                         ? `إزالة مرجع المرفق «${name}» من مكتبة الوسائط؟ يبقى الملف في الرسالة.`
                         : `نقل «${name}» إلى سلة المحذوفات؟ يمكنك استعادة المادة وملفها ما دامت في السلة.`;
-                      if (await confirmDialog(message)) onDeleteMedia(asset.id);
+                      const action = asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات';
+                      if (await confirmDialog({ title: action, message, confirmLabel: action, danger: true })) onDeleteMedia(asset.id);
                     }}
                     className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                     title={asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات'}

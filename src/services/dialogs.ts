@@ -64,6 +64,18 @@ export function confirmDialog(options: string | ConfirmOptions): Promise<boolean
   });
 }
 
+/** Confirm named changes together so an edit that renames and moves asks only once. */
+export function confirmNamedChanges(changes: readonly string[], danger = false): Promise<boolean> {
+  if (!changes.length) return Promise.resolve(true);
+  return confirmDialog({
+    title: 'تأكيد التغييرات',
+    message: changes.join('\n'),
+    confirmLabel: 'تأكيد التغييرات',
+    cancelLabel: 'إلغاء',
+    danger,
+  });
+}
+
 /** A message that needs acknowledging (use notify() for ordinary errors). */
 export function alertDialog(options: string | ConfirmOptions): Promise<void> {
   return new Promise((resolve) => {

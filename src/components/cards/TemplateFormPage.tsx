@@ -9,6 +9,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { FormPage } from '../common/FormPage';
 import { apiService } from '../../services/api';
+import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { RbacService } from '../../services/rbacService';
 import { newId } from '../../shared/ids';
@@ -166,6 +167,9 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
     setSaving(true);
     setError(null);
     try {
+      if (editing && template && template.name.trim() !== name.trim() && !await confirmDialog({
+        title: 'إعادة تسمية القالب', message: `تغيير اسم «${template.name}» إلى «${name.trim()}»؟`, confirmLabel: 'تأكيد التسمية',
+      })) return;
       const saved = apiService.saveWorkflowTemplate({
         ...(editing ? template! : { id: template?.id || newId('wft') }),
         name: name.trim(),
@@ -267,7 +271,12 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
                   </select>
                   <button type="button" disabled={index === 0} onClick={() => move(index, -1)} aria-label="تقديم المهمة" className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 disabled:opacity-40"><ArrowUp className="w-4 h-4" /></button>
                   <button type="button" disabled={index === steps.length - 1} onClick={() => move(index, 1)} aria-label="تأخير المهمة" className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 disabled:opacity-40"><ArrowDown className="w-4 h-4" /></button>
-                  <button type="button" disabled={steps.length === 1} onClick={() => setSteps((list) => list.filter(s => s.id !== step.id).map(s => ({ ...s, dependencies: s.dependencies?.filter(dep => dep.stepId !== step.id) })))} aria-label="حذف المهمة" className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-rose-200 text-rose-700 disabled:opacity-40"><Trash2 className="w-4 h-4" /></button>
+                  <button type="button" disabled={steps.length === 1} onClick={async () => {
+                    if (editing && template?.steps.some(previous => previous.id === step.id) && !await confirmDialog({
+                      title: 'حذف خطوة القالب', message: 'إزالة الخطوة وعلاقاتها بالخطوات الأخرى عند الحفظ؟', confirmLabel: 'إزالة الخطوة', danger: true,
+                    })) return;
+                    setSteps(list => list.filter(s => s.id !== step.id).map(s => ({ ...s, dependencies: s.dependencies?.filter(dep => dep.stepId !== step.id) })));
+                  }} aria-label="حذف المهمة" className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-rose-200 text-rose-700 disabled:opacity-40"><Trash2 className="w-4 h-4" /></button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                   <div>

@@ -20,21 +20,53 @@ test('creates nested folders, selects media and moves them without changing the 
     await folders.getByRole('button', { name: 'تحديد الملفات' }).click();
     const selection = page.getByRole('checkbox', { name: /^تحديد / }).first();
     const selectionName = await selection.getAttribute('aria-label');
+    const originalTitle = selectionName!.replace(/^تحديد /, '');
+    const data = await (await page.request.get('/api/v1/data')).json();
+    const asset = data.collections.media.find((row: { d: { title?: string; fileName: string } }) =>
+      (row.d.title || row.d.fileName) === originalTitle);
+    expect(asset?.id).toBeTruthy();
+    await folders.getByRole('button', { name: 'تغطيات مرئية', exact: true }).evaluate((button, id) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.setData('application/x-madar-media-ids', JSON.stringify([id]));
+      button.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+    }, asset.id);
+    const dropConfirm = page.getByRole('alertdialog', { name: 'نقل ملفات الوسائط' });
+    await expect(dropConfirm).toContainText('نقل «' + originalTitle + '» إلى «تغطيات مرئية»؟');
+    await dropConfirm.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await expect(selection).toBeVisible();
     await selection.check();
     await folders.getByRole('button', { name: 'نقل المحدد' }).click();
     const move = page.getByRole('dialog', { name: 'نقل ملفات الوسائط' });
     await move.getByLabel('المجلد الوجهة').selectOption({ label: 'تغطيات مرئية / ملفات الفجر' });
+    await expect(move.getByText('نقل «' + originalTitle + '» إلى «تغطيات مرئية / ملفات الفجر»؟')).toBeVisible();
     await move.getByRole('button', { name: 'تأكيد النقل' }).click();
     await expect(move).toHaveCount(0);
     await folders.getByRole('button', { name: 'تغطيات مرئية', exact: true }).click();
     await folders.getByRole('button', { name: 'ملفات الفجر', exact: true }).click();
     await expect(page.getByRole('checkbox', { name: selectionName!, exact: true })).toBeVisible();
 
+    const preview = page.getByRole('button', { name: 'معاينة المادة: ' + originalTitle, exact: true });
+    await preview.click();
+    const previewDialog = page.getByRole('dialog', { name: /^معاينة المادة:/ });
+    await previewDialog.getByLabel('العنوان *').fill('عنوان الوسائط بعد التعديل');
+    const saveDetails = previewDialog.getByRole('button', { name: 'حفظ التعديلات', exact: true });
+    await saveDetails.click();
+    const confirmRename = page.getByRole('alertdialog', { name: 'إعادة تسمية مادة الوسائط' });
+    await expect(confirmRename).toContainText('تغيير اسم «' + originalTitle + '» إلى «عنوان الوسائط بعد التعديل»؟');
+    await confirmRename.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await expect(previewDialog).toHaveAccessibleName('معاينة المادة: ' + originalTitle);
+    await saveDetails.click();
+    await confirmRename.getByRole('button', { name: 'تأكيد إعادة التسمية', exact: true }).click();
+    await expect(saveDetails).toBeDisabled();
+    await expect(previewDialog).toHaveAccessibleName('معاينة المادة: عنوان الوسائط بعد التعديل');
+    await page.keyboard.press('Escape');
+    await expect(previewDialog).toBeHidden();
+
     // Rename current folder, navigate up to parent, create a sibling destination, and move the renamed folder into it
     await folders.getByRole('button', { name: 'إعادة تسمية', exact: true }).click();
     const renameDialog = page.getByRole('dialog', { name: 'إعادة تسمية المجلد' });
     await renameDialog.getByLabel('اسم المجلد الجديد').fill('ملفات الفجر المعدّلة');
-    await renameDialog.getByRole('button').last().click();
+    await renameDialog.getByRole('button', { name: 'تأكيد إعادة التسمية', exact: true }).click();
     await expect(folders.getByRole('button', { name: 'ملفات الفجر المعدّلة', exact: true })).toBeVisible();
 
     await folders.getByRole('button', { name: 'المجلد الأعلى', exact: true }).click();
@@ -44,6 +76,7 @@ test('creates nested folders, selects media and moves them without changing the 
     await folders.getByRole('button', { name: 'نقل ملفات الفجر المعدّلة', exact: true }).click();
     const moveFolderDialog = page.getByRole('dialog', { name: 'نقل مجلد الوسائط' });
     await moveFolderDialog.getByLabel('المجلد الوجهة').selectOption({ label: 'تغطيات مرئية / أرشيف منقول' });
+    await expect(moveFolderDialog.getByText('نقل «ملفات الفجر المعدّلة» إلى «تغطيات مرئية / أرشيف منقول»؟')).toBeVisible();
     await moveFolderDialog.getByRole('button', { name: 'تأكيد النقل' }).click();
     await expect(moveFolderDialog).toHaveCount(0);
 

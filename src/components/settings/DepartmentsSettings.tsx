@@ -1,3 +1,4 @@
+import { confirmNamedChanges } from '../../services/dialogs';
 import { useEffect, useMemo, useState } from 'react';
 import { GitBranch, List, Plus, Save } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -103,6 +104,16 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
     }
     setSaving(true);
     try {
+      const previous = JSON.parse(baseline) as Department[];
+      const changes: string[] = [];
+      let destructive = false;
+      for (const old of previous) {
+        const next = clean.find(department => department.id === old.id);
+        if (!next) { changes.push('حذف قسم «' + old.name + '».'); destructive = true; continue; }
+        if (old.name !== next.name) changes.push('إعادة تسمية قسم «' + old.name + '» إلى «' + next.name + '».');
+        if (old.parentId !== next.parentId) changes.push('نقل قسم «' + next.name + '» إلى «' + (clean.find(department => department.id === next.parentId)?.name ?? 'المستوى الرئيسي') + '».');
+      }
+      if (!await confirmNamedChanges(changes, destructive)) return;
       apiService.saveSettings({ departments: clean });
       const result = await dataStore.awaitWrite('settings', SINGLETON_ID);
       if (!result.ok) throw new Error(result.message || 'لم يؤكد الخادم الحفظ');

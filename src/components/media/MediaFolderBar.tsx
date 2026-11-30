@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { ArrowUp, ChevronLeft, Folder, FolderInput, FolderPlus, ListChecks, Move, Pencil, Trash2 } from 'lucide-react';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
@@ -32,6 +32,7 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [moving, setMoving] = useState(false);
   const [movingFolder, setMovingFolder] = useState(false);
+  const pendingDrop = useRef(false);
   const ownStations = new Map(apiService.getUsers().map(person => [person.id, person.stationId]));
   const isManager = RbacService.hasPermission(user, 'media.delete');
   const assignedOnly = assignedWorkOnly((permission) => RbacService.hasPermission(user, permission));
@@ -51,6 +52,7 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     }
     return chain;
   };
+  const destinationName = (id: string | null) => path(id).map(row => row.name).join(' / ') || 'جذر المكتبة';
   const open = (id: string | null) => {
     setFolderId(id);
     setSearchEverywhere(false);
@@ -81,7 +83,8 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     if (!mayChangeFolder(target)) return false;
     const nextName = (await promptDialog({
       title: 'إعادة تسمية المجلد',
-      label: 'اسم المجلد الجديد',
+      label: 'اسم المجلد الجديد لـ «' + target.name + '»',
+      confirmLabel: 'تأكيد إعادة التسمية',
       defaultValue: target.name,
       required: true,
     }))?.trim();
@@ -96,7 +99,7 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
       COLLECTIONS.mediaFolders.storageKey,
       latest.map(row => (row.id === target.id ? { ...row, name: nextName } : row)),
     );
-    return confirmSaved('mediaFolders', target.id, 'تغيّر اسم المجلد');
+    return confirmSaved('mediaFolders', target.id, 'تغيّر اسم المجلد إلى «' + nextName + '»');
   };
 
   const isDescendant = (candidateId: string, ancestorId: string): boolean => {
@@ -124,6 +127,7 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     if (movingFolder || !mayChangeFolder(target)) return false;
     const normalizedParent = parentId || null;
     if ((target.parentId ?? null) === normalizedParent) return true;
+    if (normalizedParent && !validFolderDestinations(target).some(folder => folder.id === normalizedParent)) return false;
     setMovingFolder(true);
     try {
       const latest = dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, []);
@@ -131,7 +135,7 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
         COLLECTIONS.mediaFolders.storageKey,
         latest.map(row => (row.id === target.id ? { ...row, parentId: normalizedParent } : row)),
       );
-      return await confirmSaved('mediaFolders', target.id, 'نُقل المجلد');
+      return await confirmSaved('mediaFolders', target.id, 'نُقل «' + target.name + '» إلى «' + destinationName(normalizedParent) + '»');
     } finally {
       setMovingFolder(false);
     }
@@ -186,11 +190,20 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     const ownerStation = ownStations.get(asset.ownerId || asset.uploadedById || '');
     return !target?.stationId || !ownerStation || target.stationId === ownerStation;
   };
+  const movingAssets = (assets: MediaAsset[], targetId: string | null) => assets.filter(asset => (asset.folderId || null) !== targetId);
+  const describeMove = (assets: MediaAsset[], targetId: string | null) => {
+    const files = movingAssets(assets, targetId);
+    const subject = files.length === 1 ? '«' + (files[0].title || files[0].fileName) + '»' : 'الملفات المحددة (' + files.length + ')';
+    return 'نقل ' + subject + ' إلى «' + destinationName(targetId) + '»؟';
+  };
+
   const move = async (targetId: string | null, assets = pickable) => {
     if (moving || !assets.length || assets.some(asset => !mayMove(asset) || !acceptsDestination(asset, targetId))) return false;
+    const files = movingAssets(assets, targetId);
+    if (!files.length) return false;
     setMoving(true);
     try {
-      const results = await Promise.all(assets.map(async asset => {
+      const results = await Promise.all(files.map(async asset => {
         if (dataStore.hasPendingWrite('media', asset.id)) return { id: asset.id, ok: false };
         try {
           apiService.updateMedia(asset.id, { folderId: targetId });
@@ -203,7 +216,7 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
       setSelected(new Set(results.filter(result => !result.ok).map(result => result.id)));
       const count = results.filter(result => result.ok).length;
       if (count === results.length) {
-        notify({ type: 'success', message: 'نُقلت الملفات المحددة' });
+        notify({ type: 'success', message: 'نُقلت الملفات إلى «' + destinationName(targetId) + '»' });
         return true;
       }
       notify({ type: 'warning', message: `تأكد نقل ${count} من ${results.length}. راجع الملفات الباقية قبل إعادة المحاولة.` });
@@ -213,12 +226,30 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     }
   };
 
+  const drop = async (payload: string, targetId: string | null) => {
+    if (moving || pendingDrop.current) return false;
+    const assets = resolveMediaDrop(payload, media, mayMove, asset => acceptsDestination(asset, targetId));
+    if (!movingAssets(assets, targetId).length) return false;
+    pendingDrop.current = true;
+    try {
+      if (!await confirmDialog({
+        title: 'نقل ملفات الوسائط',
+        message: describeMove(assets, targetId),
+        confirmLabel: 'تأكيد النقل',
+      })) return false;
+      return await move(targetId, assets);
+    } finally {
+      pendingDrop.current = false;
+    }
+  };
+
   const recursive = searchEverywhere && !!query.trim();
   const visible = folders.filter(row => (recursive || (row.parentId || null) === (folder?.id ?? null)) &&
     (!query.trim() || matchesQuery(query, row.name)));
   return {
     counts: (id: string) => ({ media: media.filter(asset => asset.folderId === id).length, folders: folders.filter(row => row.parentId === id).length }),
-    drop: (payload: string, id: string | null) => move(id, resolveMediaDrop(payload, media, mayMove, asset => acceptsDestination(asset, id))),
+    drop, destinationName, describeSelectionMove: (targetId: string | null) => describeMove(pickable, targetId),
+    selectionMoveCount: (targetId: string | null) => movingAssets(pickable, targetId).length,
     folder, path, visible, targets, open, create, rename, removeFolder, mayChangeFolder, validFolderDestinations, moveFolder, movingFolder,
     canUpload, searchEverywhere, setSearchEverywhere,
     selecting, toggleSelectionMode, selected, toggle, mayMove, moving, move, selectionCount: pickable.length,
@@ -349,7 +380,10 @@ export function MediaFolderBar({ model, clearSearch }: { model: ReturnType<typeo
             {model.targets.map(folder => <option key={folder.id} value={folder.id}>{model.path(folder.id).map(row => row.name).join(' / ')}</option>)}
           </select>
         </label>
-        <button type="button" disabled={model.moving || !model.selectionCount} className={button + ' mt-3'}
+        <p className="mt-3 break-words text-sm text-slate-700" aria-live="polite">{model.selectionMoveCount(destination || null)
+          ? model.describeSelectionMove(destination || null)
+          : 'الملفات المحددة موجودة في هذه الوجهة.'}</p>
+        <button type="button" disabled={model.moving || !model.selectionMoveCount(destination || null)} className={button + ' mt-3'}
           onClick={async () => { if (await model.move(destination || null)) setDialog(false); }}>{model.moving ? 'جارٍ النقل…' : 'تأكيد النقل'}</button>
       </Modal>
       <Modal isOpen={!!folderToMove} onClose={() => { if (!model.movingFolder) setFolderToMove(null); }} title="نقل مجلد الوسائط">
@@ -369,9 +403,12 @@ export function MediaFolderBar({ model, clearSearch }: { model: ReturnType<typeo
             ))}
           </select>
         </label>
+        {folderToMove && <p className="mt-3 break-words text-sm text-slate-700" aria-live="polite">
+          نقل «{folderToMove.name}» إلى «{model.destinationName(folderDestination || null)}»؟
+        </p>}
         <button
           type="button"
-          disabled={model.movingFolder || !folderToMove}
+          disabled={model.movingFolder || !folderToMove || (folderToMove.parentId || '') === folderDestination}
           className={button + ' mt-3'}
           onClick={async () => {
             if (!folderToMove) return;
