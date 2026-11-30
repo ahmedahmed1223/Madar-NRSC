@@ -1,57 +1,76 @@
 import { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { CopyPlus, Plus, Trash2 } from 'lucide-react';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { moveInArray } from '../dnd/Sortable';
-import { request, type Config, type Data } from '../tasks/WorkLogPanel';
+import { request, type Data } from '../tasks/WorkLogPanel';
+import { WORK_LOG_REFERENCE_KINDS, type WorkLogConfig as Config, type WorkLogField, type WorkLogTemplate } from '../../shared/workLogTemplates';
+import { WorkLogFieldLibrary } from './WorkLogFieldLibrary';
+import { WorkLogReuseDialog, type WorkLogConfigScope, type WorkLogReuseMode } from './WorkLogReuseDialog';
 import { GENERAL_INPUT as input } from './SettingsNav';
 import { cleanOptions, editCaption, formButton, formLabel, hasOptions, OrderButtons, workLogLimit, WorkLogTemplateEditor } from './WorkLogTemplateEditor';
 
-type Preset = Config & { name: string };
 type Draft = { config: Config; templateId?: string };
 const shell = 'min-w-0 rounded-xl border border-slate-200 bg-white';
 const primary = 'min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
 
-function validate(config: Config) {
-  for (const template of config.templates) {
-    if (!template.title.trim()) return { templateId: template.id, error: 'أدخل اسم النموذج.' };
-    for (const field of template.fields) {
-      if (!field.label.trim()) return { templateId: template.id, error: 'أدخل اسمًا لكل حقل في «' + template.title + '».' };
-      if (!hasOptions(field)) continue;
-      const options = cleanOptions(field);
-      if (!options.length || options.length > workLogLimit || new Set(options).size !== options.length || options.some(value => value.length > 120)) {
-        return { templateId: template.id, error: 'اكتب خيارات مختلفة للحقل «' + field.label + '». الحد 30 خيارًا و120 حرفًا لكل خيار.' };
-      }
+function validateField(field: WorkLogField) {
+  if (!field.label.trim()) return 'أدخل اسم الحقل.';
+  if (field.kind === 'reference' && (!field.referenceKind || !WORK_LOG_REFERENCE_KINDS.includes(field.referenceKind))) {
+    return 'اختر نوع السجل للحقل «' + field.label + '».';
+  }
+  if (hasOptions(field)) {
+    const options = cleanOptions(field);
+    if (!options.length || options.length > workLogLimit || new Set(options).size !== options.length || options.some(value => value.length > 120)) {
+      return 'اكتب خيارات مختلفة للحقل «' + field.label + '». الحد 30 خيارًا و120 حرفًا لكل خيار.';
     }
   }
   return null;
 }
 
-function normalize(config: Config): Config {
-  return { ...configValue(config), templates: config.templates.map(template => ({
-    ...template, title: template.title.trim(), fields: template.fields.map(({ options: _options, ...field }, index) => ({
-      ...field, label: field.label.trim(), ...(hasOptions(field) ? { options: cleanOptions(template.fields[index]) } : {}),
-    })),
-  })) };
+function validate(config: Config) {
+  for (const template of config.templates) {
+    if (!template.title.trim()) return { templateId: template.id, error: 'أدخل اسم النموذج.' };
+    for (const field of template.fields) {
+      const error = validateField(field);
+      if (error) return { templateId: template.id, error };
+    }
+  }
+  return null;
 }
 
-function configValue({ departmentId, graceDays, templates, requireApproval }: Config): Config {
-  return { departmentId, graceDays, templates, ...(requireApproval !== undefined && { requireApproval }) };
+function normalizedField(field: WorkLogField, id = field.id): WorkLogField {
+  return { id, label: field.label.trim(), kind: field.kind, required: Boolean(field.required),
+    ...(hasOptions(field) && { options: cleanOptions(field) }),
+    ...(field.kind === 'reference' && { referenceKind: field.referenceKind }) };
+}
+
+function normalize(config: Config): Config {
+  return { ...configValue(config), templates: config.templates.map(template => ({
+    ...template, title: template.title.trim(), fields: template.fields.map(field => normalizedField(field)),
+  })), ...(config.fieldPresets && { fieldPresets: config.fieldPresets.map(field => normalizedField(field)) }) };
+}
+
+function configValue({ departmentId, graceDays, templates, requireApproval, fieldPresets }: Config): Config {
+  return { departmentId, graceDays, templates, ...(requireApproval !== undefined && { requireApproval }),
+    ...(fieldPresets !== undefined && { fieldPresets }) };
 }
 
 export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?: boolean; onDirtyChange?: (dirty: boolean) => void } = {}) {
-  const [presets, setPresets] = useState<Preset[] | null>(null);
+  const [presets, setPresets] = useState<WorkLogConfigScope[] | null>(null);
   const [scope, setScope] = useState('');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [attempt, retry] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
+  const [reuse, setReuse] = useState<WorkLogReuseMode | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [busy, setBusy] = useState(false);
   const preset = presets?.find(item => item.departmentId === scope);
   const draft = drafts[scope];
   const editing = draft?.config ?? preset;
+  const library = editing?.fieldPresets ?? [];
   const template = editing?.templates.find(item => item.id === draft?.templateId) ?? editing?.templates[0];
   const dirty = Object.entries(drafts).some(([id, item]) => {
     const saved = presets?.find(value => value.departmentId === id);
@@ -71,6 +90,41 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
   function patch(config: Config, templateId = template?.id) {
     setDrafts(previous => ({ ...previous, [config.departmentId]: { config: configValue(config), templateId } }));
     setError('');
+  }
+
+  function saveFieldPreset(field: WorkLogField) {
+    if (!editing || library.length >= workLogLimit) return;
+    const issue = validateField(field);
+    if (issue) { setError(issue); return; }
+    const existing = library.some(item => JSON.stringify(normalizedField(item, '')) === JSON.stringify(normalizedField(field, '')));
+    if (existing) {
+      notify({ type: 'info', message: 'هذه الصيغة موجودة بالفعل في مكتبة الحقول.' });
+      return;
+    }
+    patch({ ...editing, fieldPresets: [...library, normalizedField(field, crypto.randomUUID())] });
+    notify({ type: 'info', message: 'أُضيف «' + field.label.trim() + '» إلى مسودة المكتبة. احفظ الإعدادات لإتاحته.' });
+  }
+
+  function useSavedField(field: WorkLogField) {
+    if (!editing || !template || template.fields.length >= workLogLimit) return;
+    const id = crypto.randomUUID();
+    patch({ ...editing, templates: editing.templates.map(item => item.id === template.id
+      ? { ...item, fields: [...item.fields, normalizedField(field, id)] } : item) });
+    setReuse(null);
+    setAnnouncement('أُضيفت نسخة من الحقل «' + field.label + '» إلى النموذج.');
+    requestAnimationFrame(() => document.getElementById('work-log-field-' + id)?.focus());
+  }
+
+  function cloneSavedTemplate(source: WorkLogTemplate) {
+    if (!editing || editing.templates.length >= workLogLimit) return;
+    const id = crypto.randomUUID();
+    const title = source.title.slice(0, 113).trim() + ' — نسخة';
+    patch({ ...editing, templates: [...editing.templates, {
+      ...source, id, title, fields: source.fields.map(field => normalizedField(field, crypto.randomUUID())),
+    }] }, id);
+    setReuse(null);
+    setAnnouncement('أُضيفت مسودة «' + title + '» في النطاق المحدد.');
+    requestAnimationFrame(() => document.getElementById('work-log-template-title')?.focus());
   }
 
   async function save(configuration: Config) {
@@ -135,6 +189,9 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
                 requestAnimationFrame(() => document.getElementById('work-log-template-title')?.focus());
               }}><Plus size={16} aria-hidden="true" />إضافة نموذج</button>
             </div>
+            <button type="button" className={formButton + ' mb-1'} disabled={editing.templates.length >= workLogLimit} onClick={() => setReuse('template')}>
+              <CopyPlus size={16} aria-hidden="true" />نسخ نموذج محفوظ
+            </button>
             <ol className="divide-y divide-slate-200" aria-label="النماذج بالترتيب">
               {editing.templates.map((item, index) => {
                 const title = editCaption(item.title, 'نموذج جديد');
@@ -153,9 +210,12 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
               patch({ ...editing, templates: editing.templates.filter(item => item.id !== template.id) });
             }}><Trash2 size={16} aria-hidden="true" />حذف النموذج المحدد</button>
           </aside>
-          <WorkLogTemplateEditor key={template.id} template={template} onAnnounce={setAnnouncement}
+          <WorkLogTemplateEditor key={editing.departmentId + '/' + template.id} template={template} onAnnounce={setAnnouncement}
+            libraryFull={library.length >= workLogLimit} onSaveField={saveFieldPreset} onReuseField={() => setReuse('field')}
             onChange={value => patch({ ...editing, templates: editing.templates.map(item => item.id === value.id ? value : item) })} />
         </div>}
+        {editing && <WorkLogFieldLibrary fields={library} onRemove={id =>
+          patch({ ...editing, fieldPresets: library.filter(field => field.id !== id) })} />}
       </fieldset>
       {editing && <div className={shell + ' flex flex-wrap items-center justify-between gap-3 p-3 sm:px-5'}>
         <div className="min-w-0"><p role="status" className="text-slate-600">{scopeDirty ? 'لديك تعديلات غير محفوظة في هذا النطاق.' : 'الإعدادات مطابقة للنسخة المحفوظة.'}</p>
@@ -164,5 +224,8 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
       </div>}
       <p role="status" className="sr-only">{announcement}</p>
     </form>}
+    {reuse && preset && presets && <WorkLogReuseDialog mode={reuse} scopes={presets} currentScope={scope}
+      destination={reuse === 'field' && template ? editCaption(template.title, 'نموذج جديد') + ' · ' + preset.name : preset.name}
+      onClose={() => setReuse(null)} onUseField={useSavedField} onCloneTemplate={cloneSavedTemplate} />}
   </div>;
 }

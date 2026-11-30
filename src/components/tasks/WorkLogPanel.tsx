@@ -3,6 +3,7 @@ import { stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
 import { assignedWorkOnly } from '../../shared/assignedWork';
 import { WorkLogTimeFields } from './WorkLogTimeFields';
+import { WorkLogEntryField, WorkLogFieldDisplay, WorkLogSourcePicker } from './WorkLogFields';
 import { WORK_LOG_SEARCH_LIMIT } from '../../shared/workLogListFilters';
 import { WorkLogEntriesTable } from './WorkLogEntriesTable';
 import { confirmDialog } from '../../services/dialogs';
@@ -14,46 +15,25 @@ import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
 import { dataStore } from '../../services/dataStore';
 import { CgWorkReview } from './CgWorkReview';
-import { useEffect, useState, type FormEvent } from 'react';
-import type { WorkLogDraftEntry, WorkLogFieldValue, WorkLogSource } from '../../shared/workLogBatch';
-import type { WorkLogField, WorkLogTemplate } from '../../shared/workLogTemplates';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { workLogEntriesError, type WorkLogDraftEntry } from '../../shared/workLogBatch';
+import type { WorkLogConfig, WorkLogTemplate } from '../../shared/workLogTemplates';
 import type { CompletedWorkLogItem, PendingCgWorkLogItem } from '../../shared/workLogCompletedWork';
 import type { WorkLogReviewStatus, workLogReport } from '../../shared/workLogReport';
 
 const input = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const initialReportFilter = { from: '', to: '', departmentId: '', employeeId: '', q: '', timeFrom: '', timeTo: '' };
 const button = 'min-h-10 rounded-lg border border-slate-300 px-3 font-bold disabled:opacity-50';
-export type Config = { departmentId: string; graceDays: number; requireApproval?: boolean; templates: WorkLogTemplate[] };
+export type Config = WorkLogConfig;
+type EditableEntry = WorkLogDraftEntry & { key: number };
 export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
-  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; note?: string; own: boolean; canReview?: boolean };
+  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; note?: string; own: boolean; canReview?: boolean };
 export type Data = { canReport: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
   reportEmployees: { employeeId: string; name: string }[];
   entries: RecordEntry[]; completed: CompletedWorkLogItem[]; pendingCg?: PendingCgWorkLogItem[]; report: ReturnType<typeof workLogReport> };
 
 export function request<T>(path = '', body?: unknown, method = 'POST') {
   return apiFetch<T>('/api/v1/work-log' + path, body === undefined ? { cache: 'no-store' } : { method, json: body });
-}
-
-function EntryField({ field, value, onChange }: { field: WorkLogField; value?: WorkLogFieldValue;
-  onChange: (value: WorkLogFieldValue) => void }) {
-  const label = field.label + (field.required ? ' *' : '');
-  if (field.kind === 'multiChoice') {
-    const selected = Array.isArray(value) ? value : [];
-    return <fieldset><legend>{label}</legend>{field.options?.map(option =>
-      <label key={option} className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={selected.includes(option)}
-        onChange={event => onChange(event.target.checked ? [...selected, option] : selected.filter(item => item !== option))} />{option}</label>)}</fieldset>;
-  }
-  return <label className="grid gap-1">{label}
-    {field.kind === 'checkbox' ? <input className="size-5" type="checkbox" checked={value === true}
-      onChange={event => onChange(event.target.checked)} /> : field.kind === 'choice' ?
-      <select className={input} required={field.required} value={String(value ?? '')}
-        onChange={event => onChange(event.target.value)}>
-        <option value="">اختر</option>{field.options?.map(option => <option key={option}>{option}</option>)}
-      </select> :
-      <input className={input} required={field.required} type={field.kind === 'number' ? 'number' : field.kind === 'date' ? 'date' : 'text'}
-        value={String(value ?? '')} onChange={event => onChange(field.kind === 'number' && event.target.value !== ''
-          ? event.target.valueAsNumber : event.target.value)} />}
-  </label>;
 }
 
 export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onClose?: () => void; onOpenLink?: (path: string) => void; reportOnly?: boolean }) {
@@ -72,7 +52,8 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
   const [recipient, setRecipient] = useState<{ employee: WorkLogRecipient; config: Config } | null>(null);
   const [switching, setSwitching] = useState(false);
   const [date, setDate] = useState('');
-  const [entries, setEntries] = useState<WorkLogDraftEntry[]>([]);
+  const [entries, setEntries] = useState<EditableEntry[]>([]);
+  const entryKey = useRef(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -127,20 +108,28 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       setSwitching(false);
     }
   }
-  const patchEntry = (index: number, entry: WorkLogDraftEntry) =>
+  const patchEntry = (index: number, entry: EditableEntry) =>
     setEntries(items => items.map((item, i) => i === index ? entry : item));
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (busy || switching || (delegated && !recipient)) return;
+    const draft = entries.map(({ templateId, source, values }) => ({
+      templateId, source, values: {
+        ...Object.fromEntries((templates.find(template => template.id === templateId)?.fields ?? [])
+          .filter(field => field.kind === 'checkbox').map(field => [field.id, false])),
+        ...values,
+      },
+    }));
+    const validationError = workLogEntriesError(draft, templates);
+    if (validationError) {
+      setMessage('');
+      setError(validationError);
+      return;
+    }
     void run(async () => { const result = await request<{ pendingCount?: number }>('/entries', { workDate: date,
       ...(delegated && recipient && { employeeId: recipient.employee.id }),
-      entries: entries.map(entry => ({
-      ...entry, values: {
-        ...Object.fromEntries((templates.find(template => template.id === entry.templateId)?.fields ?? [])
-          .filter(field => field.kind === 'checkbox').map(field => [field.id, false])),
-        ...entry.values,
-      },
-    })) });
+      entries: draft,
+    });
       setEntries([]);
       setListingDate(date);
       return result.pendingCount ? 'حُفظت الدفعة. بانتظار اعتماد مدير القسم: ' + result.pendingCount + '.' : undefined;
@@ -165,10 +154,9 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {entry.templateSnapshot.fields.map(field => {
         const value = entry.values[field.id];
-        return <div key={field.id} className="min-w-0">
+        return <div key={field.id} className={'min-w-0' + (field.kind === 'longText' ? ' col-span-full' : '')}>
           <dt className="text-xs font-semibold text-slate-600">{field.label}</dt>
-          <dd dir="auto" className="mt-1 whitespace-pre-wrap break-words">{typeof value === 'boolean'
-            ? value ? 'نعم' : 'لا' : Array.isArray(value) ? value.join('، ') : String(value ?? '—')}</dd>
+          <dd className="mt-1"><WorkLogFieldDisplay field={field} value={value} referenceLabel={entry.referenceLabels?.[field.id]} /></dd>
         </div>;
       })}
     </dl>
@@ -235,21 +223,25 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       </div>
       <label className="grid max-w-xs gap-1">تاريخ العمل<input type="date" className={input} required value={date} onChange={event => setDate(event.target.value)} /></label>
       <p className="text-slate-600">فترة السماح: {configuration.graceDays} يوم</p>
-      {entries.map((entry, index) => <fieldset key={index} className="grid gap-3 rounded-lg border p-3">
+      {entries.map((entry, index) => <fieldset key={entry.key} className="grid min-w-0 gap-3 rounded-lg border p-3">
         <legend>إنجاز {index + 1}</legend>
         <label>نوع الإنجاز<select className={input} value={entry.templateId}
           onChange={event => patchEntry(index, { ...entry, templateId: event.target.value, values: {} })}>
           {templates.map(template => <option key={template.id} value={template.id}>{template.title}{(configuration.requireApproval || template.reviewRequired) && ' · يتطلب اعتمادًا'}</option>)}
         </select></label>
         {templates.find(template => template.id === entry.templateId)?.fields.map(field =>
-          <EntryField key={field.id} field={field} value={entry.values[field.id] ?? (field.kind === 'checkbox' ? false : undefined)}
+          <WorkLogEntryField key={entry.templateId + '/' + field.id} field={field} employeeId={recipient?.employee.id}
+            value={entry.values[field.id] ?? (field.kind === 'checkbox' ? false : undefined)}
             onChange={value => patchEntry(index, { ...entry, values: { ...entry.values, [field.id]: value } })} />)}
-        <SourcePicker value={entry.source} onChange={source => patchEntry(index, { ...entry, source })} />
+        <WorkLogSourcePicker value={entry.source} employeeId={recipient?.employee.id} onChange={source => patchEntry(index, { ...entry, source })} />
         <button type="button" className={button} onClick={() => setEntries(items => items.filter((_, i) => i !== index))}>إزالة البند</button>
       </fieldset>)}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy || switching || entries.length >= 50 || !templates.length}
-          onClick={() => setEntries(items => [...items, { templateId: templates[0].id, values: {} }])}>إضافة إنجاز</button>
+          onClick={() => {
+            const key = ++entryKey.current;
+            setEntries(items => [...items, { key, templateId: templates[0].id, values: {} }]);
+          }}>إضافة إنجاز</button>
         <button className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={busy || switching || !entries.length}>حفظ الدفعة</button>
       </div>
     </form>}
@@ -306,42 +298,4 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     </section> : null}
     </>}
   </section>;
-}
-
-
-const sourceTitles = {
-  task: 'مهمة', news: 'خبر', episode: 'حلقة', bulletin: 'نشرة', media: 'مادة وسائط',
-  productionCard: 'بطاقة إنتاج', departmentRequest: 'طلب قسم',
-};
-
-function SourcePicker({ value, onChange }: { value?: WorkLogSource; onChange: (source?: WorkLogSource) => void }) {
-  const [kind, setKind] = useState<WorkLogSource['kind'] | ''>(value?.kind ?? '');
-  const [term, setTerm] = useState('');
-  const [results, setResults] = useState<{ id: string; title: string }[]>([]);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    if (!kind) return;
-    let current = true;
-    const timer = window.setTimeout(() => {
-      setError(false);
-      void request<{ rows: { id: string; title: string }[] }>('/sources?' + new URLSearchParams({ kind, q: term }))
-        .then(result => { if (current) setResults(result.rows); })
-        .catch(() => { if (current) setError(true); });
-    }, 250);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [kind, term]);
-  return <div className="grid gap-2">
-    <label>ربط بسجل في مدار<select className={input} value={kind}
-      onChange={event => { setKind(event.target.value as typeof kind); setResults([]); setTerm(''); onChange(); }}>
-      <option value="">بدون مرجع</option>{Object.entries(sourceTitles).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-    </select></label>
-    {kind && <>
-      <label>البحث عن السجل<input className={input} value={term} onChange={event => setTerm(event.target.value)} /></label>
-      <label>السجل<select className={input} value={value?.id ?? ''} onChange={event => onChange(event.target.value ? { kind, id: event.target.value } : undefined)}>
-        <option value="">اختر سجلاً</option>{results.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}
-        {value && !results.some(row => row.id === value.id) && <option value={value.id}>السجل المحدد</option>}
-      </select></label>
-      {error && <p role="alert">تعذّر تحميل السجلات.</p>}
-    </>}
-  </div>;
 }

@@ -13,6 +13,7 @@ export interface WorkLogReportEntry {
   source?: WorkLogSource;
   templateSnapshot?: WorkLogTemplate;
   values?: Readonly<Record<string, WorkLogFieldValue>>;
+  referenceLabels?: Readonly<Record<string, string>>;
 }
 
 export interface WorkLogReportFilter {
@@ -95,7 +96,7 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
     if (row.status !== 'approved' && row.status !== 'recorded') continue;
     for (const field of row.templateSnapshot?.fields ?? []) {
       // Different departments and changed field definitions can carry different units.
-      const key = JSON.stringify([row.departmentId, row.templateId, field.id, field.label, field.kind, field.options]);
+      const key = JSON.stringify([row.departmentId, row.templateId, field.id, field.label, field.kind, field.options, field.referenceKind]);
       let group = groups.get(key);
       if (!group) {
         group = { departmentId: row.departmentId, templateId: row.templateId, fieldId: field.id,
@@ -111,9 +112,9 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
       }
       const options = field.kind === 'checkbox' && typeof value === 'boolean'
         ? [value ? 'نعم' : 'لا']
-        : field.kind === 'choice' || field.kind === 'multiChoice' || field.kind === 'date'
+        : field.kind === 'choice' || field.kind === 'multiChoice' || field.kind === 'date' || field.kind === 'tags'
           ? Array.isArray(value) ? [...new Set(value)] : typeof value === 'string' ? [value] : []
-          : [];
+          : field.kind === 'reference' && row.referenceLabels?.[field.id] ? [row.referenceLabels[field.id]] : [];
       for (const option of options) group.choices.set(option, (group.choices.get(option) ?? 0) + 1);
     }
   }

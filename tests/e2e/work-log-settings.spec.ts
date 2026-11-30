@@ -93,3 +93,75 @@ test('employee sees pending credit and the decision after a manager approves it'
     await Promise.all([staff.close(), admin.close()]);
   }
 });
+
+test('reuses a saved reference and clones scoped templates with independent IDs', async ({ browser }) => {
+  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    const { page } = account;
+    await page.goto('/settings');
+    await page.getByRole('combobox', { name: 'قسم الإعدادات', exact: true }).selectOption('workLog');
+    const scope = page.getByLabel('اختر القسم أو قالب المؤسسة');
+    await expect.poll(() => scope.getByRole('option').count()).toBeGreaterThan(2);
+    const source = (await scope.getByRole('option').nth(1).getAttribute('value'))!;
+    const destination = (await scope.getByRole('option').nth(2).getAttribute('value'))!;
+    await scope.selectOption(source);
+    await page.getByRole('button', { name: 'إضافة نموذج', exact: true }).click();
+    const title = page.getByLabel('اسم النموذج', { exact: true });
+    await title.fill('توثيق التغطية الميدانية');
+    await page.getByRole('checkbox', { name: 'يتطلب اعتماد الإنجاز' }).check();
+    const fields = page.getByRole('list', { name: 'حقول النموذج بالترتيب' });
+    const rows = fields.getByRole('listitem');
+    await rows.first().getByRole('combobox', { name: 'نوع الحقل', exact: true }).selectOption('longText');
+    await page.getByRole('button', { name: 'إضافة حقل', exact: true }).click();
+    await rows.nth(1).getByLabel('اسم الحقل', { exact: true }).fill('وسوم التغطية');
+    await rows.nth(1).getByRole('combobox', { name: 'نوع الحقل', exact: true }).selectOption('tags');
+    await page.getByRole('button', { name: 'إضافة حقل', exact: true }).click();
+    const reference = rows.nth(2);
+    await reference.getByLabel('اسم الحقل', { exact: true }).fill('الخبر المرتبط');
+    await reference.getByRole('combobox', { name: 'نوع الحقل', exact: true }).selectOption('reference');
+    await reference.getByRole('combobox', { name: 'نوع السجل المرتبط', exact: true }).selectOption('news');
+    await reference.getByRole('checkbox', { name: 'إجابة إلزامية' }).check();
+    await reference.getByRole('button', { name: 'حفظ الخبر المرتبط في مكتبة الحقول', exact: true }).click();
+    await page.getByRole('button', { name: 'حفظ الإعدادات', exact: true }).click();
+    await expect(page.getByText('الإعدادات مطابقة للنسخة المحفوظة.')).toBeVisible();
+
+    await scope.selectOption(destination);
+    await page.getByRole('button', { name: 'نسخ نموذج محفوظ', exact: true }).click();
+    const clone = page.getByRole('dialog', { name: 'نسخ نموذج محفوظ', exact: true });
+    await clone.getByRole('combobox', { name: 'النطاق المصدر', exact: true }).selectOption(source);
+    await clone.getByRole('combobox', { name: 'النموذج المصدر', exact: true }).selectOption({ label: 'توثيق التغطية الميدانية' });
+    await clone.getByRole('button', { name: 'نسخ النموذج إلى النطاق', exact: true }).click();
+    await expect(title).toHaveValue('توثيق التغطية الميدانية — نسخة');
+    await expect(page.getByRole('checkbox', { name: 'يتطلب اعتماد الإنجاز' })).toBeChecked();
+    await expect(rows.nth(0).getByRole('combobox', { name: 'نوع الحقل', exact: true })).toHaveValue('longText');
+    await expect(rows.nth(1).getByRole('combobox', { name: 'نوع الحقل', exact: true })).toHaveValue('tags');
+
+    await page.getByRole('button', { name: 'إعادة استخدام حقل', exact: true }).click();
+    const reuse = page.getByRole('dialog', { name: 'إعادة استخدام حقل', exact: true });
+    await reuse.getByRole('combobox', { name: 'النطاق المصدر', exact: true }).selectOption(source);
+    const library = reuse.getByRole('combobox', { name: 'الحقل المصدر', exact: true });
+    const savedField = await library.locator('optgroup[label="مكتبة الحقول"] > option', { hasText: 'الخبر المرتبط' }).getAttribute('value');
+    await library.selectOption(savedField!);
+    await reuse.getByRole('button', { name: 'إضافة نسخة من الحقل', exact: true }).click();
+    await expect(rows.last().getByRole('combobox', { name: 'نوع السجل المرتبط', exact: true })).toHaveValue('news');
+    await expect(rows.last().getByRole('checkbox', { name: 'إجابة إلزامية' })).toBeChecked();
+    await expect(page.getByText('لديك تعديلات غير محفوظة في هذا النطاق.')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await rows.last().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: 'test-results/work-log-settings-reuse-390.png', fullPage: true });
+    await page.getByRole('button', { name: 'حفظ الإعدادات', exact: true }).click();
+    await expect(page.getByText('الإعدادات مطابقة للنسخة المحفوظة.')).toBeVisible();
+
+    const { manageable } = await (await page.request.get('/api/v1/work-log')).json();
+    const sourceConfig = manageable.find((item: { departmentId: string }) => item.departmentId === source);
+    const targetConfig = manageable.find((item: { departmentId: string }) => item.departmentId === destination);
+    const original = sourceConfig.templates.find((item: { title: string }) => item.title === 'توثيق التغطية الميدانية');
+    const copied = targetConfig.templates.find((item: { title: string }) => item.title === 'توثيق التغطية الميدانية — نسخة');
+    expect(copied.id).not.toBe(original.id);
+    const ids = [...original.fields, ...sourceConfig.fieldPresets, ...copied.fields].map((field: { id: string }) => field.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(copied.fields.map((field: { kind: string }) => field.kind)).toEqual(['longText', 'tags', 'reference', 'reference']);
+  } finally {
+    await account.close();
+  }
+});

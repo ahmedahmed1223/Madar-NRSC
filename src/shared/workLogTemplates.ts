@@ -1,4 +1,13 @@
-export type WorkLogFieldKind = 'text' | 'number' | 'date' | 'choice' | 'multiChoice' | 'checkbox' | 'attachment';
+export type WorkLogFieldKind = 'text' | 'longText' | 'number' | 'date' | 'choice' | 'multiChoice' | 'checkbox' | 'attachment' | 'tags' | 'reference';
+
+export const WORK_LOG_REFERENCE_KINDS = [
+  'task', 'news', 'episode', 'bulletin', 'media', 'productionCard', 'departmentRequest', 'program', 'guest',
+] as const;
+export type WorkLogReferenceKind = (typeof WORK_LOG_REFERENCE_KINDS)[number];
+export const WORK_LOG_REFERENCE_LABELS: Record<WorkLogReferenceKind, string> = {
+  task: 'مهمة', news: 'خبر', episode: 'حلقة', bulletin: 'نشرة', media: 'مادة وسائط',
+  productionCard: 'بطاقة إنتاج', departmentRequest: 'طلب قسم', program: 'برنامج', guest: 'ضيف',
+};
 
 export interface WorkLogField {
   id: string;
@@ -6,6 +15,7 @@ export interface WorkLogField {
   kind: WorkLogFieldKind;
   required?: boolean;
   options?: string[];
+  referenceKind?: WorkLogReferenceKind;
 }
 
 export interface WorkLogTemplate {
@@ -13,6 +23,14 @@ export interface WorkLogTemplate {
   title: string;
   reviewRequired: boolean;
   fields: WorkLogField[];
+}
+
+export interface WorkLogConfig {
+  departmentId: string;
+  graceDays: number;
+  requireApproval?: boolean;
+  templates: WorkLogTemplate[];
+  fieldPresets?: WorkLogField[];
 }
 
 const starters = {

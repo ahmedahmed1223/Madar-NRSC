@@ -6,6 +6,7 @@ import { stationWall } from '../../shared/stationTime';
 import type { CompletedWorkLogItem, PendingCgWorkLogItem } from '../../shared/workLogCompletedWork';
 import type { RecordEntry } from './WorkLogPanel';
 import { WORK_LOG_SEARCH_LIMIT, compareWorkLogRows, workLogClock, workLogListMatches, type WorkLogSort } from '../../shared/workLogListFilters';
+import { workLogEntryTitle } from '../../shared/workLogEntryTitle';
 import { WorkLogTimeFields } from './WorkLogTimeFields';
 import { FilterTabs } from '../common/FilterTabs';
 
@@ -64,13 +65,6 @@ function completionKind(item: CompletedWorkLogItem): Kind {
   return kind === 'task' || kind === 'cgBulletin' || kind === 'cgDaily' ? kind : 'productionCard';
 }
 
-function manualTitle(entry: RecordEntry): string {
-  for (const value of [entry.values.summary, entry.values.result, entry.values.subject]) {
-    if (typeof value === 'string' && value.trim()) return value;
-  }
-  return entry.templateSnapshot.title;
-}
-
 export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewFilter, date, onDateChange, zone, originalPath, onOpenLink, renderDetails, actions, describeEmployee }: {
   entries: RecordEntry[];
   completed: CompletedWorkLogItem[];
@@ -100,7 +94,7 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
     (time.timeFrom && time.timeTo && time.timeFrom > time.timeTo);
   const rows: Row[] = [
     ...entries.map((entry): Row => ({
-      key: 'entry:' + entry.id, title: manualTitle(entry), subtitle: entry.employeeName,
+      key: 'entry:' + entry.id, title: workLogEntryTitle(entry), subtitle: entry.employeeName,
       workDate: entry.workDate, activityAt: entry.createdAt, kind: 'manual', status: entry.status, entry,
     })),
     ...completed.map((completion): Row => ({
@@ -118,7 +112,7 @@ export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewF
   const visible = invalidRange ? [] : rows.filter(row =>
     (!source || row.kind === source) && (!status || row.status === status) &&
     workLogListMatches(row, { ...range, ...time, q: query }, zone, row.title, row.subtitle, row.entry?.recordedByName,
-      row.entry?.templateSnapshot.title, labels[row.kind].label, Object.values(row.entry?.values || {})))
+      row.entry?.templateSnapshot.title, labels[row.kind].label, Object.values(row.entry?.values || {}), Object.values(row.entry?.referenceLabels || {})))
     .sort((left, right) => compareWorkLogRows(sort, left, right));
   const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
   const currentPage = Math.min(page, totalPages);
