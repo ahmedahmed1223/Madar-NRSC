@@ -35,3 +35,35 @@ it('imports the rundown and assigned completions atomically, and makes retries i
     server.close();
   }
 });
+
+it('excludes video timing by default and imports only explicit timings when enabled', async () => {
+  const server = await createTestServer();
+  try {
+    const administrator = server.db.listCollection('users').find(row => ['SUPER_ADMIN', 'ADMIN'].includes(row.d.role))!;
+    const admin = await loginAgent(server.app, administrator.d.email);
+    const payload = {
+      title: 'نشرة لاختبار المدد', kind: 'MAIN', date: '2025-10-01',
+      time: '12:00', minutes: 30, taskMode: 'none',
+      rows: [
+        { row: 5, slug: 'فيديو بمدة', type: 'VO', script: 'النص التجريبي', durationSeconds: 75 },
+        { row: 6, slug: 'فيديو بلا مدة', type: 'PKG', script: '' },
+        { row: 7, slug: 'فاصل', type: 'BREAK', script: '', durationSeconds: 120 },
+        { row: 8, slug: 'قراءة', type: 'READER', script: 'نص يقرأه المذيع', durationSeconds: 90 },
+      ],
+    };
+    for (const includeVideoDurations of [undefined, true]) {
+      const result = await admin.post('/api/v1/bulletin-import').set('X-NRCS-Client', 'web').send({
+        ...payload, key: randomUUID(), includeVideoDurations,
+      }).expect(201);
+      const stories = server.db.listCollection('bulletinStories').filter(row => row.d.bulletinId === result.body.id);
+      const storyByType = (type: string) => stories.find(row => row.d.type === type)!.d;
+      expect(storyByType('VO').clipSeconds).toBe(includeVideoDurations ? 75 : undefined);
+      expect(storyByType('PKG').clipSeconds).toBeUndefined();
+      expect(storyByType('BREAK').manualSeconds).toBe(120);
+      expect(storyByType('READER')).toMatchObject({ script: 'نص يقرأه المذيع' });
+      expect(storyByType('READER').manualSeconds).toBeUndefined();
+    }
+  } finally {
+    server.close();
+  }
+});

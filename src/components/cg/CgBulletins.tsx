@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgField, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgFields, CgPager, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
+import { CgError, CgFields, CgPager, CgReorderButtons, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
 import { CgBulletinActions } from './CgBulletinActions';
 import { CgBulletinMedia } from './CgBulletinMedia';
 
@@ -79,26 +79,29 @@ function CgBulletinEditor({ station, canEdit, canAir, id, onSelect }: CgPanelPro
       </CgTitle>
       {!rowEdit && <CgError error={command.error} />}
       {bulletin.rows.length === 0 && <p>لا توجد صفوف في الموجز.</p>}
-      {bulletin.rows.map((row, index) => <article key={row.id} className="space-y-2 border-t border-slate-200 pt-3">
+      {bulletin.rows.map((row, index) => {
+        const rank = bulletin.page * 20 + index + 1;
+        const disabled = pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir;
+        const write = (action: string) => void edit({ action, rowId: row.id, revision: bulletin.revision });
+        return <article key={row.id} className="space-y-2 border-t border-slate-200 pt-3">
         <div className={cgRow + ' justify-between'}>
-          <h3 className="font-bold">الصف {(bulletin.page * 20) + index + 1} · {row.skipped ? 'مستبعد من العرض' : 'ضمن العرض'}</h3>
-          {canEdit && <div className={cgRow}>
-            <button type="button" className={cgButton} disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onClick={() => setRowEdit({ revision: bulletin.revision, rowId: row.id, values: row.values })}>تعديل الصف</button>
-            <select aria-label={'إجراءات الصف ' + (index + 1)} className={cgInput + ' max-w-44'} value="" disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onChange={async event => {
-              const action = event.target.value;
-              if (action && (action !== 'remove' || await confirmDialog('حذف الصف من الموجز؟'))) {
-                await edit({ action, rowId: row.id, revision: bulletin.revision });
-              }
-            }}>
-              <option value="">إجراءات</option><option value="up">نقل للأعلى</option><option value="down">نقل للأسفل</option><option value="skip">{row.skipped ? 'إعادة للعرض' : 'تخطّي الصف'}</option><option value="remove">إزالة الصف</option>
-            </select>
-            {bulletin.photoFields?.length ? <CgBulletinMedia stationId={station.id} bulletin={bulletin} row={row} disabled={pendingEdit || command.busy || bulletin.onAir} refresh={record.refresh} /> : null}
+          <h3 className="font-bold">الصف {rank} · {row.skipped ? 'مستبعد من العرض' : 'ضمن العرض'}</h3>
+          {canEdit && <div role="group" aria-label={'إجراءات الصف ' + rank} className={cgRow}>
+            <button type="button" className={cgButton} disabled={disabled} onClick={() => setRowEdit({ revision: bulletin.revision, rowId: row.id, values: row.values })}>تعديل الصف</button>
+            <CgReorderButtons label={'الصف ' + rank} canUp={rank > 1} canDown={rank < bulletin.total} disabled={disabled} onMove={write} />
+            <button type="button" className={cgButton} disabled={disabled} onClick={() => write('skip')}>
+              {row.skipped ? 'إعادة للعرض' : 'تخطّي الصف'}
+            </button>
+            <button type="button" className={cgRemove} disabled={disabled}
+              onClick={async () => { if (await confirmDialog('حذف الصف من الموجز؟')) write('remove'); }}>إزالة الصف</button>
+            {bulletin.photoFields?.length ? <CgBulletinMedia stationId={station.id} bulletin={bulletin} row={row} disabled={disabled} refresh={record.refresh} /> : null}
           </div>}
         </div>
         <dl className="grid gap-2 sm:grid-cols-2">{bulletin.fields.map(field => <div className="min-w-0 break-words text-sm" key={field.name}>
           <dt className="font-semibold">{field.label}</dt><dd dir="auto">{field.kind === 'media' ? (row.media.includes(field.name) ? 'مرفق' : '—') : row.values[field.name] || '—'}</dd>
         </div>)}</dl>
-      </article>)}
+      </article>;
+      })}
       <CgPager page={bulletin.page} count={bulletin.pageCount} onPage={setPage} />
     </section>}
     <Modal isOpen={Boolean(bulletin && rowEdit)} onClose={() => { if (!command.busy) setRowEdit(null); }} title={rowEdit?.rowId ? 'تعديل صف الموجز' : 'إضافة صف للموجز'}>

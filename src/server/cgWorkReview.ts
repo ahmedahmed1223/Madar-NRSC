@@ -5,13 +5,15 @@ import type { EditorialTask, User } from '../types';
 import { departmentsOf } from '../shared/departments';
 import { canManageWorkLogScope } from '../shared/workLogScope';
 import { recordWorkLogCompletion } from './workLogCompletions';
+import { moduleAllowed } from './moduleAccess';
+import { notifyWorkLogDecision } from './workLogNotices';
 
 type Audit = (actor: User, action: string, entity: string, id: string, severity: string, details: string, ip?: string) => void;
 
-export function cgWorkReviewRouter(db: NewsroomDatabase, audit: Audit): Router {
+export function cgWorkReviewRouter(db: NewsroomDatabase, audit: Audit, changed: () => void): Router {
   const router = Router();
   function canApprove(auth: AuthContext, task: EditorialTask) {
-    if (!auth.can('tasks.view') || !task.cgOrigin || !task.cgEvidence?.manual
+    if (!auth.can('tasks.view') || !moduleAllowed(auth, 'tasks', task.stationId) || !task.cgOrigin || !task.cgEvidence?.manual
         || !task.assigneeId || task.assigneeId === auth.user.id || !task.departmentId) return false;
     const settings = db.getRow('settings', 'singleton')?.d;
     return canManageWorkLogScope(auth, { departmentId: task.departmentId, stationId: task.stationId },
@@ -31,17 +33,19 @@ export function cgWorkReviewRouter(db: NewsroomDatabase, audit: Audit): Router {
       const row = db.getRow('tasks', id);
       const task = row?.d as EditorialTask | undefined;
       if (!row || !task || !canApprove(auth, task)) return false;
-      if (task.status === 'COMPLETED') return true;
+      if (task.status === 'COMPLETED') return 'unchanged';
       if (task.status !== 'IN_REVIEW') return false;
       const at = new Date().toISOString();
       const completed: EditorialTask = { ...task, status: 'COMPLETED', completedAt: at,
         statusHistory: [...(task.statusHistory ?? []), { status: 'COMPLETED', at, byId: auth.user.id, reason: 'اعتماد مدير القسم لإنجاز الجرافيك' }] };
       db.writeRow('tasks', id, completed, row.p, auth.user.id);
       recordWorkLogCompletion(db, 'tasks', completed);
+      notifyWorkLogDecision(db, completed.assigneeId!, auth.user.id, 'approved', completed.title);
       audit(auth.user, 'CG_WORK_APPROVED', 'TASK', id, 'INFO', 'اعتماد إنجاز الجرافيك اليومي', req.ip);
-      return true;
+      return 'approved';
     });
     if (!approved) { res.status(404).json({ error: 'الإنجاز غير متاح للمراجعة ضمن نطاق حسابك.' }); return; }
+    if (approved === 'approved') changed();
     res.json({ ok: true });
   });
   return router;

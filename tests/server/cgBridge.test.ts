@@ -110,6 +110,12 @@ it('requires distinct confirmed urgents and allows only a scoped manager to appr
 
     recordCgWork(fixture.db, employee, 'gaza', '/urgent/manual', 'show',
       { itemId: 'manual' }, { sceneConfirmed: true }, new Date('2026-11-30T12:00:00Z'), { ...automatic, mode: 'manual' });
+    recordCgWork(fixture.db, employee, 'gaza', '/urgent/manual', 'show',
+      { itemId: 'same-day-second' }, { sceneConfirmed: true }, new Date('2026-11-30T13:00:00Z'), { ...automatic, urgentThreshold: 1 });
+    expect(fixture.db.listCollection('workLogCompletions')).toHaveLength(1);
+    const reviewNotices = () => fixture.db.listCollection('notifications').map(row => row.d).filter(item =>
+      item.userId === actor.id && item.linkUrl === '/work-log');
+    expect(reviewNotices()).toEqual([expect.objectContaining({ title: 'إنجازك بانتظار اعتماد القسم' })]);
     const app = express();
     app.use((req, _res, next) => {
       req.auth = buildAuthContext(fixture.db, req.get('X-Employee') ? employee : manager, 'cg-review-test');
@@ -118,11 +124,14 @@ it('requires distinct confirmed urgents and allows only a scoped manager to appr
     app.use('/api/v1/cg', cgBridgeRouter(fixture.db, vi.fn()));
     const client = supertest(app);
     const list = await client.get('/api/v1/cg/work-review').expect(200);
-    expect(list.body.rows).toEqual([expect.objectContaining({ date: '2026-11-30', urgentCount: 1 })]);
+    expect(list.body.rows).toEqual([expect.objectContaining({ date: '2026-11-30', urgentCount: 2 })]);
     const approval = '/api/v1/cg/work-review/' + list.body.rows[0].id + '/approve';
     await client.post(approval).set('X-Employee', '1').expect(404);
     await client.post(approval).expect(200);
     await client.post(approval).expect(200);
+    expect(reviewNotices()).toHaveLength(2);
+    expect(reviewNotices()).toEqual(expect.arrayContaining([expect.objectContaining({ title: 'اعتُمد إنجازك' })]));
+    expect(fixture.db.listCollection('workLogCompletions').find(row => row.d.workDate === '2026-11-30')?.d.reviewStatus).toBe('approved');
     expect(fixture.db.listCollection('workLogCompletions').map(row => row.d.workDate).sort()).toEqual(['2026-11-29', '2026-11-30']);
   } finally {
     fixture.close();

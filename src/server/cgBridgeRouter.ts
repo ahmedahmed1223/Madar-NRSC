@@ -51,7 +51,7 @@ const errorMessages: Record<string, string> = {
   integration_expiry_invalid: 'تعذّر اعتماد مهلة الأمر. تحقق من تزامن وقت الخادمين.',
 };
 
-export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = cgRequest): Router {
+export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = cgRequest, changed: () => void = () => {}): Router {
   const router = Router();
   const uncertain = new Set<string>();
   const pending = new Set<string>();
@@ -71,7 +71,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
-  router.use('/work-review', cgWorkReviewRouter(db, audit));
+  router.use('/work-review', cgWorkReviewRouter(db, audit, changed));
   router.get('/', (req, res) => {
     const auth = req.auth!;
     const access = capabilities(auth);
@@ -205,7 +205,11 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       }
       if (command === 'read' && !pending.has(commandKey) && (stateReads.has(route) || controlStatus.test(route))) uncertain.delete(commandKey);
       if (command !== 'read') {
-        try { recordCgWork(db, auth.user, stationId, route, action, body, json, new Date(), config.workCounting); }
+        try {
+          const revision = db.currentRev();
+          recordCgWork(db, auth.user, stationId, route, action, body, json, new Date(), config.workCounting);
+          if (db.currentRev() !== revision) changed();
+        }
         catch {
           // The command may already be on air. Never report a failed remote command on a local write failure.
           detail('confirmed; local work record could not be saved');

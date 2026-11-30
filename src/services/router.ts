@@ -80,8 +80,10 @@ export function routeToPath(s: RouteState): string {
       if (ENTITY_ID_PATTERN.test(target)) return shiftHandoverPath(target);
       return s.focusId === 'handover' ? '/roster/handover' : '/roster';
     }
+    case 'work-log-settings':
+      return '/settings/work-log';
     case 'settings':
-      return s.focusId === 'monitor' ? '/settings/monitor' : '/settings';
+      return s.focusId === 'monitor' ? '/settings/monitor' : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
     case 'messages': {
       const { channel, messageId } = splitMessageFocus(s.focusId);
       if (channel && messageId) return messageEntryPath(channel, messageId);
@@ -112,6 +114,7 @@ export function parsePath(address: string): {
   const [view = '', rawId = '', rawTarget = '', rawSegmentId = '', ...rest] = path.replace(/^\/+/, '').split('/');
   const id = decodePathPart(rawId);
   const params = new URLSearchParams(question < 0 ? '' : withoutHash.slice(question + 1));
+  if (view === 'settings' && id === 'work-log' && !rawTarget) return { view: 'work-log-settings', id: null };
   if (view === 'news' && id === 'new' && params.get('breaking') === '1') return { view, id, newsBreaking: true };
   const episodeProgramId = params.get('program');
   if (view === 'episodes' && !id && validId(episodeProgramId)) return { view, id: null, episodeProgramId };

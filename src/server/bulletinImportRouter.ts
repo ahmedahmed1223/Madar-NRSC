@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { importedStoryDuration, MAX_BULLETIN_DURATION_SECONDS } from '../shared/bulletinImport';
 import { BULLETIN_KINDS, STORY_TYPES, bulletinError, storyError } from '../shared/bulletins';
 import { departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { fromLocalInputValue, stationTimeZone } from '../shared/dates';
@@ -22,6 +23,7 @@ const rowSchema = z.object({
   notes: z.string().max(4000).optional(),
   editorId: memberId.optional(),
   montageId: memberId.optional(),
+  durationSeconds: z.number().int().min(0).max(MAX_BULLETIN_DURATION_SECONDS).optional(),
 });
 const importSchema = z.object({
   key: z.uuid(),
@@ -31,6 +33,7 @@ const importSchema = z.object({
   minutes: z.number().int().min(1).max(360),
   kind: z.enum(BULLETIN_KINDS.map(kind => kind.id)),
   programmeId: memberId.optional(),
+  includeVideoDurations: z.boolean().default(false),
   taskMode: z.enum(['none', 'TODO', 'COMPLETED']),
   rows: z.array(rowSchema).min(1).max(150),
 });
@@ -107,6 +110,7 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
           const writer = row.editorId ? people.get(row.editorId) : undefined;
           const story = { id: newId('bst'), bulletinId: id, rank: (index + 1) * 1000,
             slug: row.slug, type: row.type, script: row.script, status: 'DRAFT',
+            ...importedStoryDuration(row.type, row.durationSeconds, payload.includeVideoDurations),
             directorNotes: row.notes, writerId: writer?.id || auth.user.id, writerName: writer?.fullName || auth.user.fullName,
             createdAt: now, updatedAt: now };
           const invalidStory = storyError(story);

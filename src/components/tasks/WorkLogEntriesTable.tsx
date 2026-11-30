@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
 import { appLocale } from '../../shared/dateFormat';
 import { stationWall } from '../../shared/stationTime';
-import type { CompletedWorkLogItem } from '../../shared/workLogCompletedWork';
+import type { CompletedWorkLogItem, PendingCgWorkLogItem } from '../../shared/workLogCompletedWork';
 import type { RecordEntry } from './WorkLogPanel';
 import { FilterTabs } from '../common/FilterTabs';
 
@@ -18,7 +18,7 @@ type Row = {
   date: string;
   kind: Kind;
   status: Status;
-} & ({ entry: RecordEntry; completion?: never } | { entry?: never; completion: CompletedWorkLogItem });
+} & ({ entry: RecordEntry; completion?: never } | { entry?: never; completion: CompletedWorkLogItem } | { entry?: never; completion?: never });
 
 const labels: Record<Kind, { label: string; tone: string }> = {
   manual: { label: 'سجل يدوي', tone: 'bg-slate-100 text-slate-700' },
@@ -68,9 +68,11 @@ function manualTitle(entry: RecordEntry): string {
   return entry.templateSnapshot.title;
 }
 
-export function WorkLogEntriesTable({ entries, completed, date, onDateChange, zone, originalPath, onOpenLink, renderDetails, actions, describeEmployee }: {
+export function WorkLogEntriesTable({ entries, completed, pendingCg, showReviewFilter, date, onDateChange, zone, originalPath, onOpenLink, renderDetails, actions, describeEmployee }: {
   entries: RecordEntry[];
   completed: CompletedWorkLogItem[];
+  pendingCg: PendingCgWorkLogItem[];
+  showReviewFilter: boolean;
   date: string;
   zone: string;
   onDateChange: (date: string) => void;
@@ -94,9 +96,14 @@ export function WorkLogEntriesTable({ entries, completed, date, onDateChange, zo
     ...completed.map((completion): Row => ({
       key: 'automatic:' + completion.id, title: completion.title, subtitle: describeEmployee(completion.employeeId),
       date: completion.workDate || stationWall(Date.parse(completion.completedAt), zone).date,
-      kind: completionKind(completion), status: 'completed', completion,
+      kind: completionKind(completion), status: completion.reviewStatus ?? 'completed', completion,
+    })),
+    ...pendingCg.map((item): Row => ({
+      key: 'cg-review:' + item.id, title: item.title, subtitle: describeEmployee(item.employeeId),
+      date: item.workDate, kind: item.kind, status: 'pending',
     })),
   ];
+  const pending = entries.filter(entry => entry.status === 'pending' && entry.canReview).length;
   const visible = rows.filter(row => (!bounds || (row.date >= bounds.from && row.date <= bounds.to)) &&
       (!source || row.kind === source) && (!status || row.status === status))
     .sort((left, right) => right.date.localeCompare(left.date) || left.title.localeCompare(right.title, 'ar'));
@@ -115,6 +122,10 @@ export function WorkLogEntriesTable({ entries, completed, date, onDateChange, zo
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="work-log-entries-title" className="text-base font-bold">الإنجازات المسجّلة</h2>
         {actions}
+        {showReviewFilter && pending > 0 && <button type="button" className={button}
+          onClick={() => { setPeriod('all'); setSource('manual'); setStatus('pending'); setPage(1); }}>
+          بانتظار اعتمادك · {count.format(pending)}
+        </button>}
       </div>
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))]">
         <div className="grid min-w-0 gap-2">

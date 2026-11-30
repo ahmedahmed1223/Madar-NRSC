@@ -3,8 +3,9 @@ import { apiFetch } from '../../services/http';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgItem, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgFields, CgPager, CgReview, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
-import { CgUrgentExitTimer, CgUrgentRowTiming, CgUrgentTiming } from './CgUrgentTiming';
+import { CgError, CgFields, CgPager, CgReorderButtons, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
+import { CgUrgentPlayback } from './CgUrgentPlayback';
+import { CgUrgentRowTiming, CgUrgentTiming } from './CgUrgentTiming';
 
 type Edit = { id?: string; revision: number; values: Record<string, string>; enabled: boolean };
 type ManualPreview = {
@@ -20,11 +21,8 @@ interface ManualStatus {
   sceneConfirmed?: boolean;
   autoHideFailed?: boolean;
 }
-interface Playback {
-  run?: { id: string; state: string; step: number; stepCount: number; current?: string; next?: string };
-  preview?: { review: string; totalSeconds: number; itemCount: number; stepCount: number; layer: number; replacesGraphic?: boolean; graphicName?: string; headlines?: string[]; notes?: string[] };
-}
 type ManualReview = { itemId: string; duration: number; rehearsal: boolean; plan: ManualPreview };
+const selectionLimit = 40;
 const states: Record<string, string> = { on_air: 'على الهواء', disabled: 'معطّل', selected: 'محدّد', ready: 'جاهز', saved: 'محفوظ' };
 
 export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
@@ -38,6 +36,9 @@ export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
   const board = useCgQuery<CgPage>(bridgePath(station.id, cgPagePath('/urgent', page, search)), edit || rowTiming ? 0 : 5000);
   const command = useCgCommand();
   const editable = canEdit && board.data?.revision != null;
+  const boardReady = Boolean(board.data && !board.error && (board.data.collectionTotal ?? board.data.total) > 0);
+  const availableIds = board.data?.items.flatMap(item => item.id && item.enabled !== false && item.state !== 'disabled' ? [item.id] : []) ?? [];
+  const allVisibleSelected = availableIds.length > 0 && availableIds.every(id => selected.includes(id));
   const editFields = board.data?.fields ?? [];
 
   function openEdit(item?: CgItem) {
@@ -54,11 +55,12 @@ export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
     }
   });
   return <div className="min-w-0 space-y-3">
-    <CgUrgentPlayback station={station} canEdit={canEdit} canAir={canAir} selected={selected} />
+    <CgUrgentPlayback station={station} canEdit={canEdit} canAir={canAir} selected={selected} boardReady={boardReady}
+      onStarted={ids => setSelected(current => current.filter(id => !ids.includes(id)))} />
     <section className={cgPanel}>
       <CgTitle title="إدارة العواجل" note={board.data && board.data.total + ' في القائمة'}>
         <button type="button" className={cgButton} onClick={() => void board.refresh()}>تحديث الجدول</button>
-        {editable && <button type="button" className={cgPrimary} disabled={!editFields.length} onClick={() => openEdit()}>إضافة عاجل</button>}
+        {editable && <button type="button" className={cgPrimary} disabled={!editFields.length || command.busy || Boolean(board.error)} onClick={() => openEdit()}>إضافة عاجل</button>}
       </CgTitle>
       <form className={cgRow} onSubmit={event => { event.preventDefault(); setSearch(term); setPage(0); }}>
         <input aria-label="بحث العواجل" type="search" className={cgInput + ' sm:max-w-sm'} value={term} onChange={event => setTerm(event.target.value)} />
@@ -68,13 +70,31 @@ export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
       {!edit && <CgError error={command.error} />}
       {board.pending && <p role="status">جارٍ تحميل العواجل…</p>}
       {board.data?.items.length === 0 && <p>لا توجد عواجل في الجدول.</p>}
+      {canEdit && (availableIds.length > 0 || selected.length > 0) && <div className={cgRow + ' border-t border-slate-200 pt-3'}>
+        <p className="text-sm text-slate-600" role="status">المحدد للتشغيل: {selected.length} من {selectionLimit}</p>
+        {availableIds.length > 0 && <button type="button" className={cgButton} disabled={Boolean(board.error) || (!allVisibleSelected && selected.length >= selectionLimit)}
+          onClick={() => setSelected(current => allVisibleSelected ? current.filter(id => !availableIds.includes(id))
+            : [...new Set([...current, ...availableIds])].slice(0, selectionLimit))}>
+          {allVisibleSelected ? 'إلغاء تحديد الصفحة' : 'تحديد عناصر الصفحة'}
+        </button>}
+        {selected.length > 0 && <button type="button" className={cgButton} onClick={() => setSelected([])}>مسح التحديد</button>}
+      </div>}
       {board.data?.items.map((item, index) => {
         const id = item.id;
-        return <article key={id ?? index} className="grid min-w-0 gap-2 border-t border-slate-200 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+        const rank = item.position ?? board.data!.page * 20 + index + 1;
+        const total = board.data!.collectionTotal ?? (!search ? board.data!.total : undefined);
+        const disabled = command.busy || Boolean(board.error);
+        const selectable = id && availableIds.includes(id);
+        return <article key={id ?? index} className="grid min-w-0 gap-2 border-t border-slate-200 py-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
           <div className="min-w-0">
             <div className={cgRow}>
-              {id && <label className="inline-flex min-h-11 items-center gap-2"><input type="checkbox" aria-label={'اختيار ' + item.title} checked={selected.includes(id)}
-                onChange={() => setSelected(selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id])} />{item.position ?? board.data!.page * 20 + index + 1}</label>}
+              {id && canEdit && <label className="inline-flex min-h-11 items-center gap-2">
+                <input type="checkbox" className="size-4 accent-blue-700" aria-label={'اختيار ' + item.title} checked={selected.includes(id)}
+                  disabled={disabled || (!selected.includes(id) && (!selectable || selected.length >= selectionLimit))}
+                  onChange={() => setSelected(current => current.includes(id) ? current.filter(value => value !== id)
+                    : current.length < selectionLimit ? [...current, id] : current)} />
+                <span className="tabular-nums">{rank}</span>
+              </label>}
               <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold">{states[item.state] ?? item.state}</span>
             </div>
             <h3 dir="auto" className="break-words font-bold">{item.title}</h3>
@@ -82,23 +102,19 @@ export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
               {editFields.map(field => <div className="min-w-0 break-words" key={field.name}><dt className="inline font-semibold">{field.label} · </dt><dd className="inline" dir="auto">{item.values?.[field.name] || '—'}</dd></div>)}
             </dl>}
           </div>
-          {id && <div className={cgRow + ' self-start'}>
-            <button type="button" className={cgButton} disabled={!canEdit || Boolean(board.error) || item.enabled === false} onClick={() => setManualItem(item)}>معاينة العرض</button>
+          {id && <div role="group" aria-label={'إجراءات ' + item.title} className={cgRow + ' min-w-0 self-start'}>
+            <button type="button" className={cgButton} disabled={!canEdit || disabled || !selectable} onClick={() => setManualItem(item)}>معاينة العرض</button>
             {editable && <>
-              <button type="button" className={cgButton} disabled={command.busy} onClick={() => openEdit(item)}>تعديل</button>
-              <label className="text-sm">
-                <span className="sr-only">إجراءات {item.title}</span>
-                <select className={cgInput} value="" disabled={command.busy || Boolean(board.error)} onChange={async event => {
-                  const action = event.target.value;
-                  if (action === 'timing' && board.data?.revision != null) { command.clearError(); setRowTiming({ item, revision: board.data.revision }); return; }
-                  if (!action || (action === 'remove' && !await confirmDialog('إزالة العاجل «' + item.title + '»؟'))) return;
-                  await write({ action, revision: board.data?.revision, id }, () => {
-                    if (action === 'remove') setSelected(values => values.filter(value => value !== id));
-                  });
-                }}>
-                  <option value="">إجراءات</option><option value="timing">توقيت العاجل</option><option value="up">نقل للأعلى</option><option value="down">نقل للأسفل</option><option value="remove">إزالة العاجل</option>
-                </select>
-              </label>
+              <button type="button" className={cgButton} disabled={disabled} onClick={() => openEdit(item)}>تعديل</button>
+              <CgReorderButtons label={'العاجل ' + rank} canUp={rank > 1} canDown={total === undefined || rank < total} disabled={disabled}
+                onMove={action => void write({ action, revision: board.data!.revision, id })} />
+              <button type="button" className={cgButton} disabled={disabled} onClick={() => {
+                if (board.data?.revision != null) { command.clearError(); setRowTiming({ item, revision: board.data.revision }); }
+              }}>توقيت العاجل</button>
+              <button type="button" className={cgRemove} disabled={disabled} onClick={async () => {
+                if (await confirmDialog('إزالة العاجل «' + item.title + '»؟')) await write({ action: 'remove', revision: board.data!.revision, id },
+                  () => setSelected(values => values.filter(value => value !== id)));
+              }}>إزالة العاجل</button>
             </>}
           </div>}
         </article>;
@@ -123,64 +139,6 @@ export function CgUrgents({ station, canEdit, canAir }: CgPanelProps) {
     </Modal>
     {manualItem?.id && <CgUrgentManual stationId={station.id} itemId={manualItem.id} title={manualItem.title} canAir={canAir} onClose={() => setManualItem(null)} refresh={board.refresh} />}
   </div>;
-}
-
-function CgUrgentPlayback({ station, canAir, canEdit, selected }: CgPanelProps & { selected: string[] }) {
-  const playback = useCgQuery<Playback>(bridgePath(station.id, '/urgent/playback'), 4000);
-  const manual = useCgQuery<ManualStatus>(bridgePath(station.id, '/urgent/manual'), 4000);
-  const command = useCgCommand();
-  const [timerOpen, setTimerOpen] = useState(false);
-  const [review, setReview] = useState<{ plan: NonNullable<Playback['preview']>; ids: string[] } | null>(null);
-  const run = playback.data?.run;
-  const live = manual.data?.live;
-  const refresh = () => Promise.all([playback.refresh(), manual.refresh()]);
-  const send = (path: string, body: object) => command.run(async () => {
-    setReview(null);
-    try {
-      await cgCommand(station.id, path, body);
-    } finally {
-      await refresh();
-    }
-  });
-  const preview = (ids: string[]) => command.run(async () => {
-    const data = await cgCommand<Playback>(station.id, '/urgent/playback', { action: ids.length ? 'preview-selected' : 'preview', selectedIds: ids });
-    if (data.preview) setReview({ plan: data.preview, ids });
-  });
-  return <section className={cgPanel}>
-    <CgTitle title="تشغيل العواجل" note={playback.pending || manual.pending ? 'جارٍ تحميل حالة العرض…' : run ? [run.state === 'stop_unconfirmed' ? 'الإيقاف غير مؤكد' : run.state === 'paused' ? 'متوقف مؤقتًا' : 'قيد العرض', run.current, run.next && 'التالي ' + run.next].filter(Boolean).join(' · ') : live ? 'عاجل معروض على الطبقة ' + live.layer : playback.error || manual.error ? 'تعذّر التحقق من حالة العرض' : 'لا يوجد تشغيل حالي'} />
-    <CgError error={playback.error || manual.error} />
-    {!review && <CgError error={command.error} />}
-    <div className={cgRow}>
-      <button type="button" className={cgButton} disabled={!canEdit || command.busy} onClick={() => void preview([])}>معاينة المجموعة</button>
-      {selected.length > 0 && <button type="button" className={cgButton} disabled={!canEdit || command.busy} onClick={() => void preview([...selected])}>معاينة المحدد ({selected.length})</button>}
-      {run && <>
-        {run.state !== 'stop_unconfirmed' && <>
-          <button type="button" className={cgButton} disabled={!canAir || command.busy || Boolean(playback.error)} onClick={() => void send('/urgent/playback', { action: run.state === 'paused' ? 'resume' : 'pause', runId: run.id })}>{run.state === 'paused' ? 'استئناف' : 'إيقاف مؤقت'}</button>
-          <button type="button" className={cgButton} disabled={!canAir || command.busy || Boolean(playback.error) || run.step + 1 >= run.stepCount} onClick={() => void send('/urgent/playback', { action: 'skip', runId: run.id, step: run.step })}>تخطّي</button>
-        </>}
-        <button type="button" className={cgAir} disabled={!canAir || command.busy || Boolean(playback.error)} onClick={async () => {
-          if (await confirmDialog('إيقاف دورة العواجل الجارية؟')) void send('/urgent/playback', { action: 'stop', runId: run.id });
-        }}>{run.state === 'stop_unconfirmed' ? 'إعادة محاولة الإيقاف' : 'إيقاف الدورة'}</button>
-      </>}
-      {live && <button type="button" className={cgAir} disabled={!canAir || command.busy || Boolean(manual.error)} onClick={async () => {
-        if (await confirmDialog('إخفاء العاجل المعروض؟')) void send('/urgent/manual', { action: 'hide', review: live.review });
-      }}>إخفاء العاجل</button>}
-    </div>
-    {canEdit && live && !manual.error && <button type="button" className={cgButton} onClick={() => setTimerOpen(true)}>مؤقت خروج العاجل</button>}
-    {timerOpen && live && <CgUrgentExitTimer key={live.itemId} stationId={station.id} layer={live.layer} canAir={canAir} onClose={() => setTimerOpen(false)} refresh={manual.refresh} />}
-    <CgReview title="مراجعة تشغيل العواجل" open={Boolean(review)} onClose={() => setReview(null)} busy={command.busy} disabled={!canAir || Boolean(playback.error)} confirm="بدء العرض" error={command.error} onConfirm={() => {
-      if (!review || !canAir) return;
-      void send('/urgent/playback', { action: review.ids.length ? 'start-selected' : 'start', selectedIds: review.ids, review: review.plan.review });
-    }}>
-      {review && <>
-        <p>{review.plan.itemCount} عاجل · {review.plan.stepCount} خطوة · {review.plan.totalSeconds} ثانية · الطبقة {review.plan.layer}</p>
-        {review.plan.replacesGraphic && <p className="text-amber-800">سيستبدل المشهد القائم {review.plan.graphicName}.</p>}
-        <ol className="list-inside list-decimal">{review.plan.headlines?.map((headline, index) => <li key={index} dir="auto">{headline}</li>)}</ol>
-        {review.plan.notes?.map((note, index) => <p key={index}>{note}</p>)}
-        {!canAir && <p>العرض المباشر غير متاح لصلاحياتك أو لهذه المحطة.</p>}
-      </>}
-    </CgReview>
-  </section>;
 }
 
 function CgUrgentManual({ stationId, itemId, title, canAir, onClose, refresh }: {

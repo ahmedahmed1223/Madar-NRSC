@@ -8,7 +8,8 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     const container = new JSZip();
     container.file('xl/workbook.xml', '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="الظهيرة" r:id="rId1"/></sheets></workbook>');
     container.file('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>');
-    container.file('xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="5"><c r="A5" t="inlineStr"><is><t>مادة الاختبار</t></is></c><c r="B5" t="inlineStr"><is><t>OOV</t></is></c><c r="J5" t="inlineStr"><is><t>النص التجريبي المستورد من ملف إعداد النشرة.</t></is></c></row></sheetData></worksheet>');
+    container.file('xl/styles.xml', '<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="21"/></cellXfs></styleSheet>');
+    container.file('xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="5"><c r="A5" t="inlineStr"><is><t>مادة الاختبار</t></is></c><c r="B5" t="inlineStr"><is><t>OOV</t></is></c><c r="J5" t="inlineStr"><is><t>النص التجريبي المستورد من ملف إعداد النشرة.</t></is></c><c r="L5" s="1"><v>0.000868055555555556</v></c></row></sheetData></worksheet>');
     const file = process.env.E2E_BULLETIN_SAMPLE_FILE || {
       name: 'midday.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer: await container.generateAsync({ type: 'nodebuffer' }),
@@ -25,8 +26,18 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await workbook.getByRole('button', { name: 'إغلاق' }).click();
     await page.getByRole('button', { name: 'التالي', exact: true }).click();
     await expect(page.getByLabel('أول صف بيانات')).toHaveValue('5');
+    if (!process.env.E2E_BULLETIN_SAMPLE_FILE) {
+      await page.getByRole('combobox', { name: 'مدة الفقرة أو المقطع (اختياري)' }).selectOption('L');
+    }
     await page.getByRole('button', { name: 'التالي', exact: true }).click();
     await expect(page.getByText(/الصف 5 ·/)).toBeVisible();
+    const includeVideo = page.getByRole('checkbox', { name: 'احتساب مدد الفيديو الموجودة في الملف' });
+    await expect(includeVideo).not.toBeChecked();
+    if (!process.env.E2E_BULLETIN_SAMPLE_FILE) {
+      await expect(page.getByText('مدة الفيديو غير محتسبة')).toBeVisible();
+      await includeVideo.check();
+      await expect(page.getByText('المدة من الملف · 75 ث')).toBeVisible();
+    }
     await page.getByRole('button', { name: 'حفظ النشرة والتكليفات', exact: true }).click();
     await expect(page).toHaveURL(/\/bulletins\/bul-/);
     await expect(page.getByRole('heading', { name: 'نشرة Excel للاختبار' })).toBeVisible();

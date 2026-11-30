@@ -1,8 +1,8 @@
 import React from 'react';
-import { Activity, Building2, CalendarClock, Cloud, FileText, HardDrive, Layers, Network, Palette, Rss, Settings, Tv, Users, Workflow } from 'lucide-react';
+import { Activity, Building2, CalendarClock, Cloud, FileText, HardDrive, Layers, Network, NotebookPen, Palette, Rss, Settings, Tv, Users, Workflow } from 'lucide-react';
 import { matchesQuery } from '../../shared/search';
 
-export type SettingsSection = 'cg' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'monitor' | 'editorial' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
+export type SettingsSection = 'cg' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
 type SectionGroup = 'org' | 'news' | 'system' | 'device';
 
 const GROUPS: { id: SectionGroup; label: string }[] = [
@@ -17,6 +17,7 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'stations', group: 'org', label: 'المحطات والتكليفات', hint: 'المحطة الرئيسية والفروع ومجموعات المحطات وارتباطها وأنواع المهام وأوزانها', icon: Network },
   { id: 'departments', group: 'org', label: 'الأقسام الإدارية', hint: 'أقسام المؤسسة ورؤساؤها ومحطاتها (غرفة التحرير، الإنتاج، المونتاج…)', icon: Building2 },
   { id: 'structure', group: 'org', label: 'الهيكل التنظيمي', hint: 'المحطات والمجموعات والأقسام ورؤساؤها وعدد الزملاء', icon: Workflow },
+  { id: 'workLog', group: 'org', label: 'إعدادات سجل العمل', hint: 'نماذج الإنجاز ومهلة التسجيل واعتماد مدير القسم', icon: NotebookPen },
   { id: 'editorial', group: 'news', label: 'الأخبار والتحرير', hint: 'قوالب الأخبار وأولوية الخبر ومدة العاجل ومدة الفقرة', icon: FileText },
   { id: 'categories', group: 'news', label: 'تصنيفات الأخبار', hint: 'تصنيفات المواد الإخبارية وألوانها (غير الأقسام الإدارية)', icon: Layers },
   { id: 'sources', group: 'news', label: 'الوكالات والمصادر', hint: 'المصادر وخلاصات المصادر', icon: Rss },
@@ -48,16 +49,20 @@ interface SettingsNavProps {
   section: SettingsSection;
   onChange: (section: SettingsSection) => void;
   counts: Record<string, number>;
+  canManageWorkLog?: boolean;
+  workLogOnly?: boolean;
   query: string;
   onQuery: (query: string) => void;
 }
 
 /** Searchable, responsive navigation for the independent settings areas. */
-export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, counts, query, onQuery }) => {
+export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, counts, query, onQuery, canManageWorkLog = false, workLogOnly = false }) => {
   const searching = Boolean(query.trim());
   const groups = GROUPS.map((group) => ({
     ...group,
-    items: SECTIONS.filter((item) => item.group === group.id && (!searching || matchesQuery(query, item.label, item.hint))),
+    items: SECTIONS.filter((item) => item.group === group.id &&
+      (item.id === 'workLog' ? canManageWorkLog : !workLogOnly) &&
+      (!searching || matchesQuery(query, item.label, item.hint))),
   })).filter(({ items }) => items.length);
   return (
     <div className="space-y-3 lg:sticky lg:top-4">

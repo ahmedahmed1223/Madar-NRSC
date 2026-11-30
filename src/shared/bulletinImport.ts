@@ -1,4 +1,6 @@
-export const bulletinImportFields = ['slug', 'format', 'editor', 'montage', 'mediaUrl', 'state', 'programme', 'region', 'headline', 'script', 'graphics'] as const;
+import { storyTypeOf, type StoryType } from './bulletins';
+
+export const bulletinImportFields = ['slug', 'format', 'editor', 'montage', 'mediaUrl', 'state', 'programme', 'region', 'headline', 'script', 'graphics', 'duration'] as const;
 export type BulletinImportField = typeof bulletinImportFields[number];
 export type BulletinColumnMap = Partial<Record<BulletinImportField, string>>;
 export type BulletinSheetRow = { row: number; cells: Record<string, string> };
@@ -13,6 +15,32 @@ export interface BulletinImportRow {
   row: number;
   values: Partial<Record<BulletinImportField, string>>;
   issues: string[];
+  durationSeconds?: number;
+}
+
+export const MAX_BULLETIN_DURATION_SECONDS = 6 * 3600;
+
+export function parseBulletinDuration(value: string): number | undefined {
+  const text = value.trim()
+    .replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15))
+    .replace(/٫/g, '.');
+  let seconds: number;
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    seconds = Number(text);
+  } else if (/^\d{1,3}(?::[0-5]\d){1,2}(?:\.\d+)?$/.test(text)) {
+    seconds = text.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+  } else {
+    return undefined;
+  }
+  return seconds <= MAX_BULLETIN_DURATION_SECONDS ? Math.round(seconds) : undefined;
+}
+
+export function importedStoryDuration(type: StoryType, seconds: number | undefined, includeVideoDurations: boolean) {
+  const timing = storyTypeOf(type);
+  if (seconds === undefined) return {};
+  if (timing.clip && includeVideoDurations) return { clipSeconds: seconds };
+  if (timing.manual) return { manualSeconds: seconds };
+  return {};
 }
 
 export function mapBulletinSheet(rows: readonly BulletinSheetRow[], columns: BulletinColumnMap, firstRow: number): BulletinImportRow[] {
@@ -35,7 +63,9 @@ export function mapBulletinSheet(rows: readonly BulletinSheetRow[], columns: Bul
         issues.push('رابط المادة غير صالح');
       }
     }
-    return [{ row, values, issues }];
+    const durationSeconds = values.duration === undefined ? undefined : parseBulletinDuration(values.duration);
+    if (values.duration && durationSeconds === undefined) issues.push('صيغة المدة غير صالحة؛ سيتم تجاهلها');
+    return [{ row, values, issues, durationSeconds }];
   });
 }
 

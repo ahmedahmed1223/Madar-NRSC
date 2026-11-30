@@ -4,6 +4,7 @@ import { departmentsOf, findDepartmentId } from '../shared/departments';
 import { stationTimeZone } from '../shared/dates';
 import { stationWall } from '../shared/stationTime';
 import { recordWorkLogCompletion } from './workLogCompletions';
+import { notifyWorkLogPending, notifyWorkLogReviewers } from './workLogNotices';
 import type { NewsroomDatabase } from './db';
 
 export interface CgWorkCounting {
@@ -68,7 +69,7 @@ export function recordCgWork(db: NewsroomDatabase, actor: User, stationId: strin
       date, area,
       urgentIds: [...new Set([...(oldEvidence?.urgentIds ?? []), ...(urgent ? [urgent] : [])])].slice(0, 100),
       tickerPublished: Boolean(tickerPublished || oldEvidence?.tickerPublished),
-      manual: counting.mode === 'manual',
+      manual: !!oldEvidence?.manual || counting.mode === 'manual',
     };
     const ready = area === 'urgent' ? evidence.manual || evidence.urgentIds.length >= counting.urgentThreshold : done;
     const status = ready ? evidence.manual ? 'IN_REVIEW' : 'COMPLETED' : area === 'bulletin' ? 'TODO' : 'IN_PROGRESS';
@@ -78,7 +79,7 @@ export function recordCgWork(db: NewsroomDatabase, actor: User, stationId: strin
     const task: EditorialTask = {
       ...previous, id, title, priority: 'MEDIUM', status, stationId,
       assigneeId: actor.id, assigneeName: actor.fullName, creatorId: actor.id, creatorName: actor.fullName,
-      departmentId: findDepartmentId(actor, departmentsOf(settings)),
+      departmentId: previous?.departmentId || findDepartmentId(actor, departmentsOf(settings)),
       createdAt: previous?.createdAt ?? at, completedAt: done ? at : undefined,
       cgOrigin: kind, cgEvidence: evidence,
       statusHistory: previous?.status === status ? previous.statusHistory :
@@ -86,5 +87,10 @@ export function recordCgWork(db: NewsroomDatabase, actor: User, stationId: strin
     };
     db.writeRow('tasks', id, task, 0, actor.id);
     if (done) recordWorkLogCompletion(db, 'tasks', task);
+    if (status === 'IN_REVIEW' && previous?.status !== 'IN_REVIEW' && task.departmentId) {
+      notifyWorkLogReviewers(db, { departmentId: task.departmentId, stationId, employeeId: actor.id,
+        employeeName: actor.fullName }, 'إنجاز جرافيك بانتظار اعتماد القسم', title);
+      notifyWorkLogPending(db, actor.id, title);
+    }
   });
 }

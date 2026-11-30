@@ -395,8 +395,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // --- Isolated task/assignment deliverable uploads -------------------------
   app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
-  app.use('/api/v1/work-log', requireAuth, workLogRouter(db));
-  app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit));
+  app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit, undefined, () => changeBus.emit('rev', db.currentRev())));
   app.use('/api/v1/bulletin-import', requireAuth, bulletinImportRouter(db, () => changeBus.emit('rev', db.currentRev())));
 
   // --- Messaging: files and older history -------------------------------------

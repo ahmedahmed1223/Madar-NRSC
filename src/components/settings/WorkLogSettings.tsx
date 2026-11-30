@@ -29,14 +29,18 @@ function validate(config: Config) {
 }
 
 function normalize(config: Config): Config {
-  return { departmentId: config.departmentId, graceDays: config.graceDays, templates: config.templates.map(template => ({
+  return { ...configValue(config), templates: config.templates.map(template => ({
     ...template, title: template.title.trim(), fields: template.fields.map(({ options: _options, ...field }, index) => ({
       ...field, label: field.label.trim(), ...(hasOptions(field) ? { options: cleanOptions(template.fields[index]) } : {}),
     })),
   })) };
 }
 
-export function WorkLogSettings() {
+function configValue({ departmentId, graceDays, templates, requireApproval }: Config): Config {
+  return { departmentId, graceDays, templates, ...(requireApproval !== undefined && { requireApproval }) };
+}
+
+export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?: boolean; onDirtyChange?: (dirty: boolean) => void } = {}) {
   const [presets, setPresets] = useState<Preset[] | null>(null);
   const [scope, setScope] = useState('');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -51,10 +55,11 @@ export function WorkLogSettings() {
   const template = editing?.templates.find(item => item.id === draft?.templateId) ?? editing?.templates[0];
   const dirty = Object.entries(drafts).some(([id, item]) => {
     const saved = presets?.find(value => value.departmentId === id);
-    return saved && JSON.stringify(item.config) !== JSON.stringify({ departmentId: saved.departmentId, graceDays: saved.graceDays, templates: saved.templates });
+    return saved && JSON.stringify(item.config) !== JSON.stringify(configValue(saved));
   });
-  const scopeDirty = Boolean(draft && preset && JSON.stringify(draft.config) !== JSON.stringify({ departmentId: preset.departmentId, graceDays: preset.graceDays, templates: preset.templates }));
+  const scopeDirty = Boolean(draft && preset && JSON.stringify(draft.config) !== JSON.stringify(configValue(preset)));
   useUnsavedChangesGuard(dirty);
+  useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
 
   useEffect(() => {
     let active = true;
@@ -64,8 +69,7 @@ export function WorkLogSettings() {
   }, [attempt]);
 
   function patch(config: Config, templateId = template?.id) {
-    const { departmentId, graceDays, templates } = config;
-    setDrafts(previous => ({ ...previous, [departmentId]: { config: { departmentId, graceDays, templates }, templateId } }));
+    setDrafts(previous => ({ ...previous, [config.departmentId]: { config: configValue(config), templateId } }));
     setError('');
   }
 
@@ -92,7 +96,7 @@ export function WorkLogSettings() {
   }
 
   return <div dir="rtl" className="grid min-w-0 gap-4 text-sm">
-    <header><h1 className="text-xl font-bold">إعدادات سجل العمل</h1></header>
+    <header>{embedded ? <h2 className="text-xl font-bold">إعدادات سجل العمل</h2> : <h1 className="text-xl font-bold">إعدادات سجل العمل</h1>}</header>
     {loadError && <div role="alert" className={shell + ' flex flex-wrap items-center gap-3 p-4'}>
       <p className="text-rose-800">{loadError}</p><button type="button" className={formButton} onClick={() => { setLoadError(''); retry(attempt + 1); }}>إعادة المحاولة</button>
     </div>}
@@ -104,13 +108,19 @@ export function WorkLogSettings() {
           <label className={formLabel}>اختر القسم أو قالب المؤسسة
             <select className={input} value={scope} onChange={event => { setScope(event.target.value); setError(''); }}>
               <option value="">اختر</option>
-              {presets.map(item => <option key={item.departmentId} value={item.departmentId}>{item.name}{drafts[item.departmentId] && JSON.stringify(drafts[item.departmentId].config) !== JSON.stringify({ departmentId: item.departmentId, graceDays: item.graceDays, templates: item.templates }) ? ' · غير محفوظ' : ''}</option>)}
+              {presets.map(item => <option key={item.departmentId} value={item.departmentId}>{item.name}{drafts[item.departmentId] && JSON.stringify(drafts[item.departmentId].config) !== JSON.stringify(configValue(item)) ? ' · غير محفوظ' : ''}</option>)}
             </select>
           </label>
           {editing && <label className={formLabel}>مهلة التسجيل بالأيام
             <input className={input} required type="number" min={0} max={90} step={1} value={Number.isFinite(editing.graceDays) ? editing.graceDays : ''}
               onChange={event => patch({ ...editing, graceDays: event.target.valueAsNumber })} />
             <span className="font-normal text-slate-600">صفر يتيح التسجيل في يوم العمل نفسه.</span>
+          </label>}
+          {editing && <label className="flex min-h-11 items-start gap-3 border-t border-slate-200 pt-3 sm:col-span-2">
+            <input className="mt-1" type="checkbox" checked={editing.requireApproval === true}
+              onChange={event => patch({ ...editing, requireApproval: event.target.checked })} />
+            <span><strong>اشتراط اعتماد مدير القسم لكل الإنجازات اليدوية</strong><br />
+              <span className="text-slate-600">يسري على البنود الجديدة. عند إيقافه يحدد كل نموذج متى يلزم الاعتماد.</span></span>
           </label>}
           {!editing && <p className="self-center text-slate-600">اختر النطاق لعرض نماذجه ومهلة التسجيل.</p>}
         </div>

@@ -105,3 +105,125 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await account.close();
   }
 });
+
+test('CG orders rows with buttons and reviews complete or selected urgent sequences', async ({ browser }) => {
+  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    const { page } = account;
+    const commands: Record<string, unknown>[] = [];
+    const empty = { items: [], page: 0, pageCount: 1, total: 0 };
+    const urgents = [
+      { id: 'first', title: 'العاجل الأول', state: 'ready', enabled: true },
+      { id: 'second', title: 'العاجل الثاني', state: 'ready', enabled: true },
+      { id: 'disabled', title: 'عاجل مؤجل', state: 'disabled', enabled: false },
+    ];
+    const bulletinRows = [
+      { id: 'br1', values: { Title: 'صف الموجز الأول' }, media: [], skipped: false },
+      { id: 'br2', values: { Title: 'صف الموجز الثاني' }, media: [], skipped: false },
+    ];
+    let tickerItems = ['العنوان الأول', 'العنوان الثاني'];
+    let revision = 9;
+    let run: { id: string; state: string; step: number; stepCount: number } | undefined;
+    await page.route(/\/api\/v1\/cg(?:\/|$)/, async route => {
+      const path = new URL(route.request().url()).pathname;
+      const body = route.request().postDataJSON() as Record<string, unknown> | null;
+      if (body) commands.push(body);
+      if (path === '/api/v1/cg') return route.fulfill({ json: { canConfigure: true, canEdit: true, canAir: true,
+        stations: [{ id: 'gaza', name: 'غزة', configured: true, allowAir: true, modules: ['urgent', 'bulletins', 'ticker'] }],
+      } });
+      if (path.endsWith('/urgent')) {
+        if (body?.action === 'up') {
+          expect(body).toMatchObject({ revision: 9, id: 'second' });
+          urgents.unshift(urgents.splice(1, 1)[0]);
+          revision++;
+        }
+        return route.fulfill({ json: { ...empty, total: urgents.length, collectionTotal: urgents.length, revision,
+          items: urgents.map((row, index) => ({ ...row, position: index + 1 })) } });
+      }
+      if (path.endsWith('/urgent/playback')) {
+        if (body?.action === 'preview' || body?.action === 'preview-selected') {
+          const ordered = urgents.filter(item => item.enabled &&
+            (body.action === 'preview' || (body.selectedIds as string[]).includes(item.id)));
+          return route.fulfill({ json: { preview: {
+            review: body.action === 'preview' ? 'entire-board' : 'selected-board',
+            totalSeconds: 12, itemCount: ordered.length, stepCount: ordered.length, layer: 7,
+            headlines: ordered.map(item => item.title), notes: [],
+          } } });
+        }
+        if (body?.action === 'start' || body?.action === 'start-selected') {
+          run = { id: 'run-1', state: 'playing', step: 0, stepCount: 2 };
+        } else if (body?.action === 'stop') { run = undefined; }
+        return route.fulfill({ json: { run } });
+      }
+      if (path.endsWith('/bulletins')) return route.fulfill({ json: { ...empty, total: 1,
+        items: [{ id: 'b1', title: 'موجز الترتيب', rows: 2, state: 'saved' }],
+      } });
+      if (path.endsWith('/bulletins/b1/editor') || path.endsWith('/bulletins/editor')) {
+        if (body?.action === 'up') {
+          expect(body).toMatchObject({ id: 'b1', rowId: 'br2', page: 0, revision: 10 });
+          bulletinRows.reverse();
+        }
+        return route.fulfill({ json: {
+          id: 'b1', name: 'موجز الترتيب', design: 'mock', page: 0, revision: 10, pageCount: 1, total: 2,
+          rows: bulletinRows, fields: [{ name: 'Title', label: 'العنوان' }], onAir: false, playbackSupported: false,
+        } });
+      }
+      if (path.endsWith('/ticker/published')) return route.fulfill({ json: empty });
+      if (path.endsWith('/ticker')) {
+        if (body?.action === 'move') {
+          expect(body).toMatchObject({ revision: 'draft-test', index: 0, destination: 1 });
+          tickerItems = [...tickerItems].reverse();
+        }
+        return route.fulfill({ json: { state: 'locked', draft: {
+          revision: 'draft-test', items: tickerItems, canManage: true, canRemove: true, canClear: true,
+        } } });
+      }
+      return route.fulfill({ json: {} });
+    });
+
+    await page.goto('/breaking');
+    const playback = page.getByRole('region', { name: 'تشغيل العواجل' });
+    await expect(page.getByRole('button', { name: 'نقل العاجل 1 للأعلى' })).toBeDisabled();
+    await expect(page.getByRole('checkbox', { name: 'اختيار عاجل مؤجل' })).toBeDisabled();
+    await page.getByRole('button', { name: 'نقل العاجل 2 للأعلى' }).click();
+    await expect(page.getByRole('heading', { name: /^العاجل (الأول|الثاني)$/ }).first()).toHaveText('العاجل الثاني');
+
+    await playback.getByRole('button', { name: 'تحديث النص', exact: true }).click();
+    await playback.getByRole('button', { name: 'مراجعة تشغيل الكل', exact: true }).click();
+    const all = page.getByRole('dialog', { name: 'مراجعة تشغيل الكل', exact: true });
+    await expect(all.getByRole('list', { name: 'ترتيب العواجل في الدور' }).getByRole('listitem')).toHaveText(['العاجل الثاني', 'العاجل الأول']);
+    expect(commands.some(command => command.action === 'start')).toBe(false);
+    await all.getByRole('button', { name: 'تشغيل على الهواء' }).click();
+    await expect(playback.getByRole('status')).toContainText('الخطوة 1 من 2');
+    expect(commands).toContainEqual({ action: 'start', selectedIds: [], mode: 'text', review: 'entire-board' });
+    await playback.getByRole('button', { name: 'إيقاف الدورة', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد', exact: true }).click();
+    await expect(playback.getByRole('status')).toContainText('لا يوجد تشغيل حالي');
+
+    await page.getByRole('checkbox', { name: 'اختيار العاجل الثاني' }).check();
+    await playback.getByRole('button', { name: 'إخفاء بعد الخبر', exact: true }).click();
+    await playback.getByRole('button', { name: 'مراجعة تشغيل المحدد (1)', exact: true }).click();
+    const selected = page.getByRole('dialog', { name: 'مراجعة تشغيل المحدد', exact: true });
+    await expect(selected.getByRole('list', { name: 'ترتيب العواجل في الدور' })).toHaveText('العاجل الثاني');
+    await selected.getByRole('button', { name: 'تشغيل على الهواء' }).click();
+    await expect(page.getByRole('checkbox', { name: 'اختيار العاجل الثاني' })).not.toBeChecked();
+    expect(commands).toContainEqual({ action: 'start-selected', selectedIds: ['second'], mode: 'auto_hide', review: 'selected-board' });
+
+    const desks = page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' });
+    await desks.selectOption('bulletins');
+    await page.getByRole('button', { name: 'فتح موجز الترتيب' }).click();
+    await page.getByRole('button', { name: 'نقل الصف 2 للأعلى' }).click();
+    await expect(page.getByText(/^صف الموجز (الأول|الثاني)$/).first()).toHaveText('صف الموجز الثاني');
+
+    await desks.selectOption('ticker');
+    await page.getByRole('group', { name: 'إجراءات الخبر 1' }).getByRole('button', { name: 'نقل إلى موضع' }).click();
+    const move = page.getByRole('dialog', { name: 'نقل خبر في ترتيب الشريط' });
+    await move.getByRole('spinbutton', { name: 'الموضع الجديد' }).fill('2');
+    await move.getByRole('button', { name: 'نقل الخبر', exact: true }).click();
+    await expect(move).toBeHidden();
+    await expect(page.getByText(/^العنوان (الأول|الثاني)$/).first()).toHaveText('العنوان الثاني');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  } finally {
+    await account.close();
+  }
+});

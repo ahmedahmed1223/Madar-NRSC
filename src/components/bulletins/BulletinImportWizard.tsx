@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BULLETIN_KINDS, STORY_TYPES, type BulletinKind, type StoryType } from '../../shared/bulletins';
-import { bulletinImportFields, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
+import { BULLETIN_KINDS, STORY_TYPES, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
+import { bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
   type BulletinColumnMap, type BulletinImportField, type BulletinSheetRow } from '../../shared/bulletinImport';
 import { Modal } from '../common/Modal';
 import { readBulletinWorkbook } from '../../services/bulletinWorkbook';
@@ -8,6 +8,7 @@ import { readBulletinWorkbook } from '../../services/bulletinWorkbook';
 const fieldLabels: Record<BulletinImportField, string> = {
   slug: 'اسم الفقرة', format: 'نوع الفقرة', editor: 'المحرر', montage: 'المونتاج', mediaUrl: 'رابط المادة',
   state: 'الحالة في الملف', programme: 'النشرة في الملف', region: 'المنطقة', headline: 'العنوان', script: 'نص المذيع', graphics: 'الجرافيكس',
+  duration: 'مدة الفقرة أو المقطع (اختياري)',
 };
 const input = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const button = 'min-h-11 rounded-lg border border-slate-300 px-4 font-bold disabled:opacity-50';
@@ -46,6 +47,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
   const [choices, setChoices] = useState<Record<number, PreviewChoice>>({});
   const [target, setTarget] = useState({ title: '', date: defaultDate, time: '12:00', minutes: 30, kind: 'MAIN' as BulletinKind, programmeId: '' });
   const [mode, setMode] = useState<TaskMode>('none');
+  const [includeVideoDurations, setIncludeVideoDurations] = useState(false);
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -66,6 +68,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
     setSheet(index);
     setSheetPage(0);
     setChoices({});
+    setIncludeVideoDurations(false);
     setKey(crypto.randomUUID());
   }
   const perform = async (operation: () => Promise<void>) => {
@@ -77,6 +80,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
     const manual = choices[row.row]?.[role === 'editor' ? 'editorId' : 'montageId'];
     return manual ?? resolveImportedColleague(row.values[role] || '', options?.staff ?? []) ?? '';
   };
+  const typeFor = (row: typeof preview[number]) => choices[row.row]?.type ?? storyType(row.values.format);
   const submit = () => perform(async () => {
     const rowsToImport = selected.map(row => {
       const { values } = row;
@@ -85,11 +89,11 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         values.mediaUrl && !row.issues.includes('رابط المادة غير صالح') && 'رابط المادة: ' + values.mediaUrl]
         .filter(Boolean).join('\n');
       return { row: row.row, slug: values.headline || values.slug, script: values.script || '',
-        type: choices[row.row]?.type || storyType(values.format), notes, editorId: matched(row, 'editor') || undefined,
+        type: typeFor(row), durationSeconds: row.durationSeconds, notes, editorId: matched(row, 'editor') || undefined,
         montageId: matched(row, 'montage') || undefined };
     });
     const result = await importRequest<Result>('', { ...target, programmeId: target.programmeId || undefined,
-      key, taskMode: mode, rows: rowsToImport });
+      key, taskMode: mode, includeVideoDurations, rows: rowsToImport });
     await onImported(result);
   });
   return <div className="grid gap-4 text-sm" dir="rtl">
@@ -131,7 +135,11 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
       <label>أول صف بيانات<input className={input} type="number" min={1} value={firstRow}
         onChange={event => setFirstRow(Math.max(1, event.target.valueAsNumber || 1))} /></label>
       {bulletinImportFields.map(field => <label key={field}>{fieldLabels[field]}<select className={input} value={mapping[field] || ''}
-        onChange={event => setMapping({ ...mapping, [field]: event.target.value || undefined })}>
+        onChange={event => {
+          const column = event.target.value || undefined;
+          if (field === 'duration' && !column) setIncludeVideoDurations(false);
+          setMapping({ ...mapping, [field]: column });
+        }}>
         <option value="">تجاهل الحقل</option>{columns.map(column => <option key={column}>{column}</option>)}
       </select></label>)}
     </div>}
@@ -141,30 +149,54 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         <option value="TODO" disabled={!options?.tasksEnabled}>إنشاء تكليفات مفتوحة</option>
         <option value="COMPLETED" disabled={!options?.tasksEnabled}>توثيقها كتكليفات منجزة</option>
       </select></label>
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <label className="flex min-h-11 items-center gap-2 font-semibold">
+          <input type="checkbox" checked={includeVideoDurations} disabled={!mapping.duration || busy}
+            aria-describedby="bulletin-import-duration-hint"
+            onChange={event => setIncludeVideoDurations(event.target.checked)} />
+          احتساب مدد الفيديو الموجودة في الملف
+        </label>
+        <p id="bulletin-import-duration-hint">
+          {mapping.duration
+            ? 'تُحتسب مدة قراءة المذيع من النص. يمكنك احتساب مدد المقاطع المسجلة في العمود المحدد، وتبقى الخانات الفارغة بلا مدة.'
+            : 'لاحتساب مدد الفيديو، ارجع إلى مطابقة الأعمدة وحدد عمود المدة. تُحتسب مدة قراءة المذيع من النص.'}
+        </p>
+      </div>
       <div className="rounded-lg border border-slate-200 bg-slate-50 p-3" role="status">
         <strong>{target.title}</strong>
         <p>{target.date} · {target.time} · {target.minutes} دقيقة</p>
         <p>{selected.length} فقرة محددة · {preview.length - selected.length} مستبعدة</p>
       </div>
       <div className="grid max-h-[58vh] gap-2 overflow-auto">
-        {preview.map(row => <article key={row.row} className="grid gap-2 rounded-lg border p-3">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={selected.some(item => item.row === row.row)}
-            onChange={event => update(row.row, { skip: !event.target.checked })} />
-            الصف {row.row} · {row.values.headline || row.values.slug || 'بلا عنوان'}</label>
-          <label>نوع الفقرة<select className={input} value={choices[row.row]?.type || storyType(row.values.format)}
-            onChange={event => update(row.row, { type: event.target.value as StoryType })}>
-            {STORY_TYPES.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
-          </select></label>
-          {mode !== 'none' && (['editor', 'montage'] as const).map(role => <label key={role}>
-            {fieldLabels[role]} {row.values[role] && `· الاسم في الملف: ${row.values[role]}`}
-            <select className={input} value={matched(row, role)}
-              onChange={event => update(row.row, { [role === 'editor' ? 'editorId' : 'montageId']: event.target.value })}>
-              <option value="">بدون تكليف لهذا الدور</option>
-              {options?.staff.map(person => <option key={person.id} value={person.id}>{person.fullName}{person.stationId ? ' · ' + person.stationId : ''}</option>)}
-            </select></label>)}
-          {!!row.issues.length && <p className="text-amber-800">{row.issues.join(' · ')}</p>}
-          {row.values.script && <details><summary>معاينة النص</summary><p className="whitespace-pre-wrap">{row.values.script}</p></details>}
-        </article>)}
+        {preview.map(row => {
+          const type = typeFor(row);
+          const timing = importedStoryDuration(type, row.durationSeconds, includeVideoDurations);
+          const effectiveSeconds = timing.clipSeconds ?? timing.manualSeconds;
+          const video = storyTypeOf(type).clip;
+          return <article key={row.row} className="grid gap-2 rounded-lg border p-3">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={selected.some(item => item.row === row.row)}
+              onChange={event => update(row.row, { skip: !event.target.checked })} />
+              الصف {row.row} · {row.values.headline || row.values.slug || 'بلا عنوان'}</label>
+            <label>نوع الفقرة<select className={input} value={type}
+              onChange={event => update(row.row, { type: event.target.value as StoryType })}>
+              {STORY_TYPES.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
+            </select></label>
+            {effectiveSeconds !== undefined
+              ? <p className="text-slate-700">المدة من الملف · {effectiveSeconds} ث</p>
+              : video && <p className="text-slate-700">
+                {includeVideoDurations ? 'مدة الفيديو غير محددة في الملف' : 'مدة الفيديو غير محتسبة'}
+              </p>}
+            {mode !== 'none' && (['editor', 'montage'] as const).map(role => <label key={role}>
+              {fieldLabels[role]} {row.values[role] && `· الاسم في الملف: ${row.values[role]}`}
+              <select className={input} value={matched(row, role)}
+                onChange={event => update(row.row, { [role === 'editor' ? 'editorId' : 'montageId']: event.target.value })}>
+                <option value="">بدون تكليف لهذا الدور</option>
+                {options?.staff.map(person => <option key={person.id} value={person.id}>{person.fullName}{person.stationId ? ' · ' + person.stationId : ''}</option>)}
+              </select></label>)}
+            {!!row.issues.length && <p className="text-amber-800">{row.issues.join(' · ')}</p>}
+            {row.values.script && <details><summary>معاينة النص</summary><p className="whitespace-pre-wrap">{row.values.script}</p></details>}
+          </article>;
+        })}
       </div>
     </>}
     <div className="flex flex-wrap gap-2">

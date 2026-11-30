@@ -13,9 +13,9 @@ it('saves a department batch, protects its records, and reports reviewed custom 
     const manager = await loginAgent(server.app, admin.d.email);
     const headers = { 'X-NRCS-Client': 'web' };
     const api = '/api/v1/work-log';
-    const form = { id: 'edit', title: 'مونتاج', reviewRequired: true,
+    const form = { id: 'edit', title: 'مونتاج', reviewRequired: false,
       fields: [{ id: 'minutes', label: 'الدقائق', kind: 'number', required: true }] };
-    const setup = { departmentId: 'montage', graceDays: 2, templates: [form] };
+    const setup = { departmentId: 'montage', graceDays: 2, requireApproval: true, templates: [form] };
     await staff.put(api + '/configuration').set(headers).send(setup).expect(403);
     await manager.put(api + '/configuration').set(headers).send(setup).expect(200);
     const date = stationWall(Date.now(), stationTimeZone(server.db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC').date;
@@ -23,9 +23,12 @@ it('saves a department batch, protects its records, and reports reviewed custom 
       workDate: date, entries: [{ templateId: 'edit', values: { minutes: 3 } }, { templateId: 'edit', values: {} }],
     }).expect(400);
     expect(server.db.listCollection('workLogEntries')).toHaveLength(0);
-    await staff.post(api + '/entries').set(headers).send({
+    const submitted = await staff.post(api + '/entries').set(headers).send({
       workDate: date, entries: [{ templateId: 'edit', values: { minutes: 3 } }, { templateId: 'edit', values: { minutes: 5 } }],
     }).expect(201);
+    expect(submitted.body.pendingCount).toBe(2);
+    expect(server.db.listCollection('notifications').map(row => row.d).filter(item => item.userId === admin.id &&
+      item.title === 'إنجازات بانتظار اعتماد القسم')).toHaveLength(1);
     const own = (await staff.get(api).expect(200)).body;
     expect(own.entries).toHaveLength(2);
     expect(own.reportEmployees).toEqual([]);
@@ -38,8 +41,19 @@ it('saves a department batch, protects its records, and reports reviewed custom 
     expect(managerData.reportDepartments).toEqual(expect.arrayContaining([expect.objectContaining({ departmentId: 'montage' })]));
     expect(managerData.reportEmployees).toEqual(expect.arrayContaining([expect.objectContaining({ employeeId: employee.id })]));
     const { report } = managerData;
-    expect(report.totals).toMatchObject({ approved: 1, pending: 1 });
+    expect(report.totals).toMatchObject({ approved: 1, pending: 1, counted: 1 });
     expect(report.customFields[0].numeric.sum).toBe(own.entries[0].values.minutes);
+    const returnPath = api + '/entries/' + own.entries[1].id + '/review';
+    await manager.post(returnPath).set(headers).send({ status: 'returned' }).expect(400);
+    await manager.post(returnPath).set(headers).send({ status: 'returned', note: 'يرجى إرفاق المصدر' }).expect(200);
+    await manager.post(returnPath).set(headers).send({ status: 'returned', note: 'تكرار' }).expect(409);
+    const employeeAlerts = server.db.listCollection('notifications').map(row => row.d).filter(item =>
+      item.userId === employee.id && item.linkUrl === '/work-log');
+    expect(employeeAlerts).toHaveLength(2);
+    expect(employeeAlerts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: 'اعتُمد إنجازك', senderId: admin.id }),
+      expect.objectContaining({ title: 'أُعيد إنجازك للتعديل', message: expect.stringContaining('يرجى إرفاق المصدر') }),
+    ]));
     const bootstrap = (await staff.get('/api/v1/data').expect(200)).body;
     expect(bootstrap.collections.workLogEntries ?? []).toEqual([]);
   } finally {
@@ -153,6 +167,9 @@ it('records for a scoped recipient using their template and preserves recorder i
     await staff.post(api + '/entries/' + entries[0].id + '/review').set(headers).send({ status: 'approved' }).expect(404);
     await manager.post(api + '/entries/' + entries[0].id + '/review').set(headers).send({ status: 'approved' }).expect(200);
     expect(server.db.getRow('workLogEntries', entries[0].id)?.d.reviewedBy).toBe(head.id);
+    const notices = server.db.listCollection('notifications').map(row => row.d);
+    expect(notices.filter(item => item.linkUrl === '/work-log-reports').map(item => item.userId)).toEqual([head.id]);
+    expect(notices.filter(item => item.linkUrl === '/work-log' && item.userId === employee.id)).toHaveLength(2);
 
     const stored = server.db.getRow('settings', 'singleton')!;
     server.db.writeRow('settings', 'singleton', { ...stored.d, moduleAccess: { tasks: {
