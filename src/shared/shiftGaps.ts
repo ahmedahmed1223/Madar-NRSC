@@ -4,7 +4,7 @@ import { scheduledBulletinExists } from './bulletinReadiness';
 import { addDaysIso } from './dates';
 import { departmentIdOf, departmentsAtStation, type Department } from './departments';
 import { isStepOpen, type ProductionCard } from './productionCards';
-import { SHIFTS, type RosterEntry, type ShiftId } from './roster';
+import { SHIFTS, rosterHours, type RosterEntry, type ShiftId } from './roster';
 import { bulletinSlot, episodeSlot, episodeWindow, scheduledBulletinSlot } from './schedule';
 import type { Station, StationGroup } from './stations';
 import { taskAssigneeId } from './assignedWork';
@@ -97,7 +97,7 @@ export function shiftCoverageGaps({ date, stations, departments, users, episodes
     const end = minutesOfDay(shift.end);
     return { date: addDaysIso(date, offset), shift: shift.id, start: start + offset * MINUTES_PER_DAY, end: end + (offset + Number(end <= start)) * MINUTES_PER_DAY };
   }));
-  const duty = new Map<string, RosterEntry[]>();
+  const duty: { entry: RosterEntry; start: number; end: number }[] = [];
   const nearbyShifts = new Map<string, number>();
   const workload = new Map<string, number>();
   const tally = (map: Map<string, number>, id: string | undefined) => { if (id) map.set(id, (map.get(id) || 0) + 1); };
@@ -105,10 +105,13 @@ export function shiftCoverageGaps({ date, stations, departments, users, episodes
   const weekEnd = addDaysIso(date, 1);
   for (const entry of roster) {
     if (!staff.has(entry.userId) || (entry as RosterEntry & { deletedAt?: string }).deletedAt) continue;
-    const label = `${entry.date}:${entry.shift}`;
-    const current = duty.get(label) || [];
-    current.push(entry);
-    duty.set(label, current);
+    const hours = rosterHours(entry);
+    if (hours) {
+      const offset = Date.parse(entry.date + 'T00:00:00Z') / 60_000 - midnight;
+      const start = minutesOfDay(hours.start);
+      const end = minutesOfDay(hours.end);
+      duty.push({ entry, start: offset + start, end: offset + end + (end <= start ? MINUTES_PER_DAY : 0) });
+    }
     if (weekStart <= entry.date && entry.date <= weekEnd) tally(nearbyShifts, entry.userId);
   }
   for (const task of tasks) {
@@ -125,15 +128,24 @@ export function shiftCoverageGaps({ date, stations, departments, users, episodes
     const availableDepartments = departmentsAtStation(show.stationId, departments);
     for (const slot of slots) {
       if (slot.start >= show.end || slot.end <= show.start) continue;
-      const entries = duty.get(`${slot.date}:${slot.shift}`) || [];
+      const from = Math.max(show.start, slot.start);
+      const to = Math.min(show.end, slot.end);
+      const entries = duty.filter(item => item.start < to && item.end > from);
       for (const departmentId of CRITICAL_DEPARTMENTS) {
         if (!availableDepartments.some(department => department.id === departmentId)) continue;
         const inStation = (userId: string) => stationFor(userId) === show.stationId;
-        if (entries.some(entry => entry.departmentId === departmentId && inStation(entry.userId))) continue;
+        let coveredUntil = from;
+        const coverage = entries.filter(({ entry }) => entry.departmentId === departmentId && inStation(entry.userId))
+          .sort((a, b) => a.start - b.start);
+        for (const shift of coverage) {
+          if (shift.start > coveredUntil) break;
+          coveredUntil = Math.max(coveredUntil, shift.end);
+        }
+        if (coveredUntil >= to) continue;
         const id = `${slot.date}:${slot.shift}:${show.stationId || 'unassigned'}:${departmentId}`;
         const existing = gaps.get(id);
         if (existing) { existing.shows.push(show); continue; }
-        const booked = new Set(entries.map(entry => entry.userId));
+        const booked = new Set(entries.map(({ entry }) => entry.userId));
         const suggestions = [...staff.values()].filter(user => inStation(user.id) && departmentIdOf(user) === departmentId && !booked.has(user.id))
           .map(user => ({ id: user.id, name: user.fullName, openWork: workload.get(user.id) || 0, nearbyShifts: nearbyShifts.get(user.id) || 0 }))
           .sort((a, b) => a.openWork - b.openWork || a.nearbyShifts - b.nearbyShifts || a.name.localeCompare(b.name, 'ar'))

@@ -5,6 +5,8 @@ export const SCREEN_READER_COLLECTIONS: Readonly<
 	Record<string, readonly CollectionName[]>
 > = {
 	dashboard: [
+		"roster",
+		"rosterPlans",
 		"productionCards",
 		"requests",
 		"diary",
@@ -22,14 +24,17 @@ export const SCREEN_READER_COLLECTIONS: Readonly<
 		"bookings",
 		"personalTasks",
 		"roster",
+		"rosterPlans",
 	],
 	calendar: ["bookings", "resources"],
 	messages: ["messages", "conversations", "chatReads", "chatPins"],
 	"personal-notes": ["personalNotes"],
 	"personal-tasks": ["personalTasks"],
 	requests: ["requests", "productionCards"],
-	cards: ["productionCards", "workflowTemplates", "requests"],
+	cards: ["productionCards", "workflowTemplates", "requests", "roster", "rosterPlans"],
 	workload: [
+		"roster",
+		"rosterPlans",
 		"productionCards",
 		"requests",
 		"diary",
@@ -39,7 +44,7 @@ export const SCREEN_READER_COLLECTIONS: Readonly<
 	],
 	bookings: ["bookings", "resources"],
 	diary: ["diary", "bookings", "resources"],
-	roster: ["roster"],
+	roster: ["roster", "rosterPlans"],
 	announcements: ["announcements", "announcementAcks"],
 	bulletins: ["bulletins", "bulletinStories", "bulletinFormats", "onAir"],
 	"on-air": ["bulletins", "bulletinStories", "onAir", "offlineAirSessions"],

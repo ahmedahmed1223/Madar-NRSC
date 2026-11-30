@@ -74,7 +74,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   openNewRequest,
   onOpenNewHandled,
 }) => {
-  useLiveData(['settings', 'tasks', 'users', 'roster', 'productionCards', 'requests', 'personalTasks'], 60_000);
+  useLiveData(['settings', 'tasks', 'users', 'roster', 'rosterPlans', 'productionCards', 'requests', 'personalTasks'], 60_000);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -372,9 +372,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const assigneeLoadMap = buildAssigneeLoadMap(
     tasks,
     unifiedEnabledModules.assignments ? apiService.getCards() : [],
-    apiService.getRoster(),
+    apiService.getDutyRoster(now),
     now,
-    stationTimeZone(settings.defaultTimezone),
+    stationTimeZone(settings.defaultTimezone) ?? 'UTC',
+    apiService.getRosterScheduledUserIds(),
   );
   const safeCardActor = (forStep = true) => {
     try {

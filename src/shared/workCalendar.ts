@@ -4,8 +4,8 @@ import type { ProductionCard } from "./productionCards";
 import type { DeptRequest } from "./production";
 import type { RosterEntry } from "./roster";
 import type { Booking } from "./planning";
-import { SHIFTS } from "./roster";
-import { addDaysIso, fromLocalInputValue } from "./dates";
+import { rosterEntryWindow, rosterHours } from "./roster";
+import { addDaysIso, stationTimeZone } from "./dates";
 import { stationWorkDay } from "./myWork";
 import { taskAssigneeId } from "./assignedWork";
 
@@ -157,19 +157,18 @@ export function buildWorkCalendar(
 				},
 				[r.assigneeId, r.addressedToId, r.requesterId].includes(access.userId),
 			);
+	const rosterZone = stationTimeZone(access.timezone) ?? "UTC";
 	for (const r of data.roster.filter(live)) {
-		const shift = SHIFTS.find((s) => s.id === r.shift);
-		if (!shift) continue;
+		const shift = rosterHours(r);
+		const window = rosterEntryWindow(r, rosterZone);
+		if (!shift || !window) continue;
 		add(
 			{
 				id: `roster:${r.id}`,
-				title: `مناوبة ${r.userName} — ${shift.name}`,
+				title: `مناوبة ${r.userName} — ${shift.label}`,
 				kind: "roster",
-				start: fromLocalInputValue(`${r.date}T${shift.start}`, access.timezone),
-				end: fromLocalInputValue(
-					`${shift.end <= shift.start ? addDaysIso(r.date, 1) : r.date}T${shift.end}`,
-					access.timezone,
-				),
+				start: new Date(window.start).toISOString(),
+				end: new Date(window.end).toISOString(),
 				allDay: false,
 				assigneeId: r.userId,
 				departmentId: r.departmentId,

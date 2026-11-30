@@ -80,7 +80,8 @@ test('the daily roster and weekly grid share the same shift assignments', async 
     await page.getByRole('combobox', { name: 'الموظف', exact: true }).selectOption(user.id);
     await expect(month.getByText(user.fullName, { exact: false })).toBeVisible();
     await page.getByRole('combobox', { name: 'الفترة', exact: true }).selectOption('week');
-    await weekly.getByRole('button', { name: `إزالة ${user.fullName} من الوردية` }).click();
+    await weekly.getByRole('button', { name: 'إزالة ' + user.fullName + ' من الوردية' }).click();
+    await page.getByRole('alertdialog', { name: 'إزالة مناوبة يدوية' }).getByRole('button', { name: 'إزالة المناوبة' }).click();
     await expect(weekly.getByRole('button', { name: user.fullName, exact: true })).toHaveCount(0);
   } finally {
     await close();

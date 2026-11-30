@@ -49,6 +49,8 @@ export const COLLECTIONS = {
   requests: { storageKey: 'nrcs_requests_v1', kind: 'list' },
   /** Duty roster: who is on shift in each department; id = `${date}:${departmentId}:${shift}:${userId}`. */
   roster: { storageKey: 'nrcs_roster_v1', kind: 'list' },
+  /** Effective-dated recurring plans and their reusable shift definitions. */
+  rosterPlans: { storageKey: 'madar_roster_plans_v1', kind: 'list' },
   /** Agency wire items pulled by the server from RSS/Atom feeds (server-written only). */
   wires: { storageKey: 'nrcs_wires_v1', kind: 'list' },
   /** News bulletins (newscasts): time slot, editor, anchors. */

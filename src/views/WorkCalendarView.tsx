@@ -9,7 +9,7 @@ import { dataStore } from "../services/dataStore";
 import { RbacService } from "../services/rbacService";
 import { assignedWorkOnly } from "../shared/assignedWork";
 import { assignmentScope } from "../shared/assignmentScope";
-import { addDaysIso, fromLocalInputValue } from "../shared/dates";
+import { addDaysIso, fromLocalInputValue, stationTimeZone } from "../shared/dates";
 import {
 	departmentName,
 	departmentsOf,
@@ -49,12 +49,13 @@ export function WorkCalendarView({
 			"productionCards",
 			"requests",
 			"roster",
+			"rosterPlans",
 			"bookings",
 			"settings",
 		],
 		60_000,
 	);
-	const timezone = apiService.getSettings().defaultTimezone;
+	const timezone = stationTimeZone(apiService.getSettings().defaultTimezone) ?? "UTC";
 	const today = stationWorkDay(new Date(), timezone);
 	const [day, setDay] = useState(today);
 	const [mode, setMode] = useState<"day" | "week" | "month" | "agenda">("week");
@@ -128,6 +129,7 @@ export function WorkCalendarView({
 	)
 		? newAssignee
 		: assignableUsers[0]?.id || "";
+	const days = workCalendarDays(day, mode === "agenda" ? "week" : mode);
 	const data = {
 		users,
 		tasks: canOpen("tasks") ? apiService.getTasks() : [],
@@ -136,7 +138,7 @@ export function WorkCalendarView({
 			: [],
 		cards: canOpen("cards") ? apiService.getCards() : [],
 		requests: canOpen("requests") ? apiService.getRequests() : [],
-		roster: canOpen("roster") ? apiService.getRoster() : [],
+		roster: canOpen("roster") ? apiService.getRoster(addDaysIso(days[0], -1), days[days.length - 1]) : [],
 		bookings: canOpen("bookings") ? apiService.getBookings() : [],
 	};
 	const allEvents = buildWorkCalendar(data, {
@@ -147,7 +149,6 @@ export function WorkCalendarView({
 		departmentId: department,
 		timezone,
 	});
-	const days = workCalendarDays(day, mode === "agenda" ? "week" : mode);
 	const visible = allEvents.filter(
 		(e) =>
 			(!kind || e.kind === kind) &&

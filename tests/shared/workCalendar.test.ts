@@ -46,6 +46,18 @@ const event: WorkCalendarEvent = {
 	path: "/tasks/test",
 };
 describe("work calendar boundaries", () => {
+	it("uses the custom duty hours across the station's midnight", () => {
+		const [shift] = buildWorkCalendar({
+			...empty,
+			roster: [{ id: "custom", date: "2026-11-29", departmentId: "montage",
+				shift: "NIGHT", userId: "me", userName: "ليان", startTime: "21:30", endTime: "04:15",
+				shiftLabel: "وردية التغطية", generatedFrom: "plan" }],
+		}, access);
+		expect(shift.title).toContain("وردية التغطية");
+		expect(Date.parse(shift.start)).toBe(Date.parse("2026-11-29T19:30:00Z"));
+		expect(Date.parse(shift.end!)).toBe(Date.parse("2026-11-30T02:15:00Z"));
+		expect(calendarEventOnDay(shift, "2026-11-30", access.timezone)).toBe(true);
+	});
 	it("opens in Work for an assigned-only role without opening source screens", () => {
 		expect(NAV_SECTIONS.work.items).toContain("work-calendar");
 		expect(

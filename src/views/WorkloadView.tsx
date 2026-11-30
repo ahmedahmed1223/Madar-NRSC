@@ -179,7 +179,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   useEffect(
     () =>
       dataStore.subscribe((evt) => {
-        if (evt.type === 'data-changed' && evt.collections.some((c) => ['productionCards', 'tasks', 'requests', 'news', 'users', 'settings', 'roster', 'conversations'].includes(c))) setVersion((v) => v + 1);
+        if (evt.type === 'data-changed' && evt.collections.some((c) => ['productionCards', 'tasks', 'requests', 'news', 'users', 'settings', 'roster', 'rosterPlans', 'conversations'].includes(c))) setVersion((v) => v + 1);
       }),
     []
   );
@@ -258,7 +258,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const comparedStations = groupedStations ? visibleStations.filter((s) => inStation(s.id)) : visibleStations;
   const stationRows = useMemo(() => loadByStation(teamItems, teamUsers, comparedStations, period), [teamItems, teamUsers, comparedStations, period]);
   const now = Date.now();
-  const onDuty = new Set(onDutyAt(apiService.getRoster(), now, undefined, stationTimeZone(settings.defaultTimezone)).map(entry => entry.userId));
+  const onDuty = new Set(onDutyAt(apiService.getDutyRoster(now), now, undefined, stationTimeZone(settings.defaultTimezone) ?? 'UTC').map(entry => entry.userId));
   const userById = new Map(visibleUsers.map((u) => [u.id, u]));
   const peopleRows = loadByPerson(filteredItems, peopleUsers, period).map((r) => {
     const u = userById.get(r.id);

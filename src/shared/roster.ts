@@ -1,4 +1,4 @@
-import { addDaysIso } from './dates';
+import { addDaysIso, zoneOffsetMinutes } from './dates';
 import { stationWall } from './stationTime';
 import { isDepartmentId, type Department } from './departments';
 
@@ -21,24 +21,66 @@ export interface RosterEntry {
   isLead?: boolean;
   notes?: string;
   createdBy?: string;
+  deletedAt?: string;
+  /** Projected shifts keep their named hours independently from the operational handover bucket. */
+  startTime?: string;
+  endTime?: string;
+  shiftLabel?: string;
+  shiftTypeId?: string;
+  generatedFrom?: string;
+  stationId?: string;
 }
 
 export const rosterEntryId = (e: Pick<RosterEntry, 'date' | 'departmentId' | 'shift' | 'userId'>) =>
-  `${e.date}:${e.departmentId}:${e.shift}:${e.userId}`;
+  [e.date, e.departmentId, e.shift, e.userId].join(':');
 
 export const shiftName = (id: string) => SHIFTS.find((s) => s.id === id)?.name || id;
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+export function rosterDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const epoch = Date.parse(value + 'T00:00:00Z');
+  return Number.isFinite(epoch) && value.slice(0, 4) >= '0100' && new Date(epoch).toISOString().slice(0, 10) === value;
+}
 
-/** Validation shared by the browser and the server; returns an error message or null. */
+export function rosterClockMinutes(value: unknown): number | null {
+  if (typeof value !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+}
+
+/** Operational shift bucket retained for existing handover and coverage references. */
+export function shiftAtClock(clock: string): ShiftId {
+  const hour = Number(clock.slice(0, 2));
+  if (hour >= 6 && hour < 14) return 'MORNING';
+  if (hour >= 14 && hour < 22) return 'EVENING';
+  return 'NIGHT';
+}
+
+/** Validation shared by the browser and the server for explicit legacy assignments. */
 export function rosterEntryError(e: any, departments?: readonly Department[]): string | null {
   if (!e || typeof e !== 'object') return 'بيانات المناوبة غير صالحة';
-  if (!DATE_RE.test(e.date || '')) return 'تاريخ المناوبة غير صالح';
+  if (!rosterDay(e.date)) return 'تاريخ المناوبة غير صالح';
   if (!isDepartmentId(e.departmentId, departments)) return 'القسم غير معروف';
   if (!SHIFTS.some((s) => s.id === e.shift)) return 'الوردية غير معروفة';
   if (typeof e.userId !== 'string' || !e.userId) return 'يجب اختيار الموظف';
   if (e.id !== rosterEntryId(e)) return 'معرّف المناوبة غير متطابق';
+  if (['generatedFrom', 'startTime', 'endTime', 'shiftTypeId', 'shiftLabel'].some(key => e[key] !== undefined)) {
+    return 'الساعات المخصصة تُحفظ في خطة الدوام، وليس في سجل الوردية اليدوي.';
+  }
   return null;
+}
+
+type EntryHours = Pick<RosterEntry, 'shift' | 'startTime' | 'endTime' | 'shiftLabel'>;
+
+export function rosterHours(entry: EntryHours): { start: string; end: string; label: string } | null {
+  if (entry.startTime !== undefined || entry.endTime !== undefined) {
+    const start = rosterClockMinutes(entry.startTime);
+    const end = rosterClockMinutes(entry.endTime);
+    return start !== null && end !== null && start !== end
+      ? { start: entry.startTime!, end: entry.endTime!, label: entry.shiftLabel || shiftName(entry.shift) }
+      : null;
+  }
+  const shift = SHIFTS.find(s => s.id === entry.shift);
+  return shift ? { start: shift.start, end: shift.end, label: shift.name } : null;
 }
 
 const toLocal = (date: string, hhmm: string) => {
@@ -47,51 +89,62 @@ const toLocal = (date: string, hhmm: string) => {
   return new Date(y, m - 1, d, h, min).getTime();
 };
 
-/** Start and end of a roster entry's shift in local time (night shifts end the next morning). */
+function stationInstant(date: string, clock: string, zone: string, edge: 'start' | 'end'): number {
+  const wall = Date.parse(date + 'T' + clock + ':00Z');
+  const minute = 60_000;
+  const offsets = new Set([-1440, 0, 1440].map(delta => zoneOffsetMinutes(zone, new Date(wall + delta * minute))));
+  const candidates = [...offsets].map(offset => {
+    const instant = wall - offset * minute;
+    return { instant, difference: instant + zoneOffsetMinutes(zone, new Date(instant)) * minute - wall };
+  });
+  const exact = candidates.filter(candidate => candidate.difference === 0).map(candidate => candidate.instant);
+  if (exact.length) return edge === 'start' ? Math.min(...exact) : Math.max(...exact);
+  // In a spring clock gap, shift forward by the size of that gap. This preserves the minute.
+  return candidates.filter(candidate => candidate.difference > 0)
+    .sort((left, right) => left.difference - right.difference)[0]?.instant ?? NaN;
+}
+
+/** Absolute window of a legacy or named roster shift. End times before starts cross midnight. */
+export function rosterEntryWindow(entry: Pick<RosterEntry, 'date'> & EntryHours, zone?: string): { start: number; end: number } | null {
+  const hours = rosterHours(entry);
+  if (!hours || !rosterDay(entry.date)) return null;
+  const endDate = hours.end < hours.start ? addDaysIso(entry.date, 1) : entry.date;
+  const start = zone ? stationInstant(entry.date, hours.start, zone, 'start') : toLocal(entry.date, hours.start);
+  const end = zone ? stationInstant(endDate, hours.end, zone, 'end') : toLocal(endDate, hours.end);
+  return end > start ? { start, end } : null;
+}
+
+/** Legacy window helper for callers that do not have an occurrence. */
 export function shiftWindow(date: string, shift: string): { start: number; end: number } | null {
-  const def = SHIFTS.find((s) => s.id === shift);
-  if (!def || !DATE_RE.test(date)) return null;
-  const start = toLocal(date, def.start);
-  let end = toLocal(date, def.end);
-  if (end <= start) end += 24 * 60 * 60 * 1000;
-  return { start, end };
+  const legacy = SHIFTS.find(item => item.id === shift);
+  return legacy ? rosterEntryWindow({ date, shift: legacy.id }) : null;
 }
 
-/** Entries on duty at `now`, optionally for one department (leads first). */
-export function onDutyAt<T extends RosterEntry>(entries: T[], now = Date.now(), departmentId?: string, zone?: string): T[] {
-  const wall = zone ? stationWall(now, zone) : null;
-  const previous = wall ? addDaysIso(wall.date, -1) : '';
-  return entries
-    .filter((e) => (!departmentId || e.departmentId === departmentId) && !(e as any).deletedAt)
-    .filter((e) => {
-      if (wall) {
-        const hour = wall.hours;
-        if (e.shift === 'NIGHT') return (e.date === wall.date && hour >= 22) || (e.date === previous && hour < 6);
-        if (e.date !== wall.date) return false;
-        return e.shift === 'MORNING' ? hour >= 6 && hour < 14 : e.shift === 'EVENING' && hour >= 14 && hour < 22;
-      }
-      const w = shiftWindow(e.date, e.shift);
-      return !!w && now >= w.start && now < w.end;
-    })
-    .sort((a, b) => Number(!!b.isLead) - Number(!!a.isLead));
+/** Entries on duty at the specified instant, optionally limited to one department (leads first). */
+export function onDutyAt<T extends RosterEntry>(entries: readonly T[], now = Date.now(), departmentId?: string, zone?: string): T[] {
+  const today = stationWall(now, zone).date;
+  const previous = addDaysIso(today, -1);
+  const windows = new Map<string, ReturnType<typeof rosterEntryWindow>>();
+  return entries.filter(entry => {
+    if (entry.deletedAt || (departmentId && entry.departmentId !== departmentId) ||
+      (entry.date !== today && entry.date !== previous)) return false;
+    const key = [entry.date, entry.shift, entry.startTime, entry.endTime].join('/');
+    if (!windows.has(key)) windows.set(key, rosterEntryWindow(entry, zone));
+    const window = windows.get(key);
+    return !!window && now >= window.start && now < window.end;
+  }).sort((a, b) => Number(!!b.isLead) - Number(!!a.isLead));
 }
 
-/** The shift running at `now` and the calendar day it belongs to. */
+/** The legacy operational shift running at the local time and the day it belongs to. */
 export function currentShift(now = new Date()): { date: string; shift: ShiftId } {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const day = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const h = now.getHours();
-  if (h >= 6 && h < 14) return { date: day(now), shift: 'MORNING' };
-  if (h >= 14 && h < 22) return { date: day(now), shift: 'EVENING' };
-  const start = new Date(now);
-  if (h < 6) start.setDate(start.getDate() - 1);
-  return { date: day(start), shift: 'NIGHT' };
+  const wall = stationWall(now);
+  return { date: wall.hours < 6 ? addDaysIso(wall.date, -1) : wall.date, shift: shiftAtClock(wall.clock) };
 }
 
-/** Assignment availability is informative. The assignment rules still decide who is eligible. */
-export function rosterAvailability(entries: RosterEntry[], zone: string | undefined, now = Date.now()) {
-  const live = entries.filter(entry => !(entry as RosterEntry & { deletedAt?: string }).deletedAt);
+/** Availability informs assignment; it does not make an employee ineligible. */
+export function rosterAvailability(entries: RosterEntry[], zone: string | undefined, now = Date.now(), scheduledUserIds: ReadonlySet<string> = new Set()) {
+  const live = entries.filter(entry => !entry.deletedAt);
   const onDuty = new Set(onDutyAt(live, now, undefined, zone).map(entry => entry.userId));
-  const scheduled = new Set(live.map(entry => entry.userId));
+  const scheduled = new Set([...scheduledUserIds, ...live.map(entry => entry.userId)]);
   return (userId: string) => onDuty.has(userId) ? 'على الدوام' : scheduled.has(userId) ? 'خارج الدوام' : 'الدوام غير محدد';
 }

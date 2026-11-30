@@ -253,11 +253,12 @@ export function buildAssigneeLoadMap(
   roster: RosterEntry[],
   now: number,
   zone?: string,
+  scheduledUserIds?: ReadonlySet<string>,
 ): Map<string, AssigneeLoadInfo> {
   const onDutyIds = new Set(onDutyAt(roster, now, undefined, zone).map((e) => e.userId));
   const openTasksByUser = new Map<string, number>();
   const openStepsByUser = new Map<string, number>();
-  const enrolled = new Set(roster.map(entry => entry.userId));
+  const enrolled = new Set([...roster.map(entry => entry.userId), ...(scheduledUserIds ?? [])]);
   const seen = new Set<string>(enrolled);
 
   for (const task of tasks) {
