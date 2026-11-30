@@ -1,6 +1,7 @@
 import { COLLECTIONS, type ChatMessage } from "../../shared/collections";
 import {
 	chatReadsError,
+	compactChatReads,
 	conversationChangeError,
 	messageError,
 	type ChatAttachment,
@@ -176,10 +177,11 @@ export function createChatApi(deps: ChatDeps) {
 			userId: me,
 			seen: {},
 		};
-		if ((mine.seen[channel] || "") >= timestamp) return;
+		const seen = compactChatReads(mine.seen);
+		if ((seen[channel] || "") >= timestamp) return;
 		const next: ChatReads = {
 			...mine,
-			seen: { ...mine.seen, [channel]: timestamp },
+			seen: compactChatReads({ ...seen, [channel]: timestamp }),
 		};
 		if (chatReadsError(next, me)) return;
 		setStored(COLLECTIONS.chatReads.storageKey, [

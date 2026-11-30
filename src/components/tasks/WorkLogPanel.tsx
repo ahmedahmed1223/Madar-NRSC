@@ -1,0 +1,253 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import type { WorkLogDraftEntry, WorkLogFieldValue, WorkLogSource } from '../../shared/workLogBatch';
+import type { WorkLogField, WorkLogTemplate } from '../../shared/workLogTemplates';
+import type { CompletedWorkLogItem } from '../../shared/workLogCompletedWork';
+import type { WorkLogReviewStatus, workLogReport } from '../../shared/workLogReport';
+
+const input = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
+const button = 'min-h-10 rounded-lg border border-slate-300 px-3 font-bold disabled:opacity-50';
+const kinds: Record<WorkLogField['kind'], string> = {
+  text: 'نص', number: 'رقم', date: 'تاريخ', choice: 'قائمة منسدلة',
+  multiChoice: 'اختيار متعدد', checkbox: 'مربع تحديد', attachment: 'معرّف مرفق من المكتبة',
+};
+const statuses: Record<WorkLogReviewStatus, string> = {
+  recorded: 'مسجّل', pending: 'بانتظار الاعتماد', approved: 'معتمد', returned: 'معاد للتعديل',
+};
+type Config = { departmentId: string; graceDays: number; templates: WorkLogTemplate[] };
+type RecordEntry = WorkLogDraftEntry & { id: string; employeeName: string; workDate: string;
+  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; note?: string; canReview?: boolean };
+type Data = { canReport: boolean; configuration: Config | null; manageable: (Config & { name: string })[];
+  entries: RecordEntry[]; completed: CompletedWorkLogItem[]; report: ReturnType<typeof workLogReport> };
+
+async function request<T>(path = '', body?: unknown, method = 'POST'): Promise<T> {
+  const response = await fetch('/api/v1/work-log' + path, body === undefined ? undefined : {
+    method, headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' }, body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'تعذّر تنفيذ العملية.');
+  return result;
+}
+
+function EntryField({ field, value, onChange }: { field: WorkLogField; value?: WorkLogFieldValue;
+  onChange: (value: WorkLogFieldValue) => void }) {
+  const label = field.label + (field.required ? ' *' : '');
+  if (field.kind === 'multiChoice') {
+    const selected = Array.isArray(value) ? value : [];
+    return <fieldset><legend>{label}</legend>{field.options?.map(option =>
+      <label key={option} className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={selected.includes(option)}
+        onChange={event => onChange(event.target.checked ? [...selected, option] : selected.filter(item => item !== option))} />{option}</label>)}</fieldset>;
+  }
+  return <label className="grid gap-1">{label}
+    {field.kind === 'checkbox' ? <input className="size-5" type="checkbox" checked={value === true}
+      onChange={event => onChange(event.target.checked)} /> : field.kind === 'choice' ?
+      <select className={input} required={field.required} value={String(value ?? '')}
+        onChange={event => onChange(event.target.value)}>
+        <option value="">اختر</option>{field.options?.map(option => <option key={option}>{option}</option>)}
+      </select> :
+      <input className={input} required={field.required} type={field.kind === 'number' ? 'number' : field.kind === 'date' ? 'date' : 'text'}
+        value={String(value ?? '')} onChange={event => onChange(field.kind === 'number' && event.target.value !== ''
+          ? event.target.valueAsNumber : event.target.value)} />}
+  </label>;
+}
+
+export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onClose: () => void; onOpenLink?: (path: string) => void; reportOnly?: boolean }) {
+  const [data, setData] = useState<Data | null>(null);
+  const [date, setDate] = useState('');
+  const [entries, setEntries] = useState<WorkLogDraftEntry[]>([]);
+  const [editing, setEditing] = useState<Config | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [reportFilter, setReportFilter] = useState({ from: '', to: '', departmentId: '' });
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const refresh = async () => setData(await request<Data>());
+  useEffect(() => { void refresh().catch(err => setError(err.message)); }, []);
+  const run = async (action: () => Promise<unknown>, success: string) => {
+    setBusy(true); setMessage(''); setError('');
+    try { await action(); setMessage(success); await refresh(); }
+    catch (err) { setError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.'); }
+    finally { setBusy(false); }
+  };
+  const templates = data?.configuration?.templates ?? [];
+  const patchEntry = (index: number, entry: WorkLogDraftEntry) =>
+    setEntries(items => items.map((item, i) => i === index ? entry : item));
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => { await request('/entries', { workDate: date, entries: entries.map(entry => ({
+      ...entry, values: {
+        ...Object.fromEntries((templates.find(template => template.id === entry.templateId)?.fields ?? [])
+          .filter(field => field.kind === 'checkbox').map(field => [field.id, false])),
+        ...entry.values,
+      },
+    })) }); setEntries([]); }, 'حُفظت دفعة الإنجازات.');
+  };
+  const patchTemplate = (index: number, value: WorkLogTemplate) =>
+    setEditing(current => current && ({ ...current, templates: current.templates.map((item, i) => i === index ? value : item) }));
+  return <section dir="rtl" className="mx-auto grid max-w-5xl gap-6 p-4" aria-labelledby="work-log-title">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <h1 id="work-log-title" className="text-xl font-bold">سجل العمل</h1>
+      <button type="button" className={button} onClick={onClose}>{reportOnly ? 'العودة إلى التقارير' : 'العودة إلى المهام'}</button>
+    </header>
+    {error && <p role="alert" className="text-rose-700">{error}</p>}
+    {message && <p role="status">{message}</p>}
+    {!data && !error && <p role="status">جارٍ تحميل سجل العمل…</p>}
+    {!reportOnly && data?.configuration && <form onSubmit={submit} className="grid gap-4 rounded-xl border p-4">
+      <h2 className="font-bold">دفعة الإنجازات اليومية</h2>
+      <label className="grid max-w-xs gap-1">تاريخ العمل<input type="date" className={input} required value={date} onChange={event => setDate(event.target.value)} /></label>
+      <p>فترة السماح: {data.configuration.graceDays} يوم</p>
+      {entries.map((entry, index) => <fieldset key={index} className="grid gap-3 rounded-lg border p-3">
+        <legend>إنجاز {index + 1}</legend>
+        <label>نوع الإنجاز<select className={input} value={entry.templateId}
+          onChange={event => patchEntry(index, { ...entry, templateId: event.target.value, values: {} })}>
+          {templates.map(template => <option key={template.id} value={template.id}>{template.title}</option>)}
+        </select></label>
+        {templates.find(template => template.id === entry.templateId)?.fields.map(field =>
+          <EntryField key={field.id} field={field} value={entry.values[field.id] ?? (field.kind === 'checkbox' ? false : undefined)}
+            onChange={value => patchEntry(index, { ...entry, values: { ...entry.values, [field.id]: value } })} />)}
+        <SourcePicker value={entry.source} onChange={source => patchEntry(index, { ...entry, source })} />
+        <button type="button" className={button} onClick={() => setEntries(items => items.filter((_, i) => i !== index))}>إزالة البند</button>
+      </fieldset>)}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={busy || entries.length >= 50 || !templates.length}
+          onClick={() => setEntries(items => [...items, { templateId: templates[0].id, values: {} }])}>إضافة إنجاز</button>
+        <button className={button} disabled={busy || !entries.length}>حفظ الدفعة</button>
+      </div>
+    </form>}
+    {!reportOnly && data?.manageable.length ? <section className="grid gap-3 rounded-xl border p-4">
+      <h2 className="font-bold">نماذج الأقسام</h2>
+      <label>اختر القسم<select className={input} value={editing?.departmentId || ''}
+        onChange={event => setEditing(data.manageable.find(item => item.departmentId === event.target.value) ?? null)}>
+        <option value="">اختر</option>{data.manageable.map(item => <option key={item.departmentId} value={item.departmentId}>{item.name}</option>)}
+      </select></label>
+      {editing && <form className="grid gap-3" onSubmit={event => {
+        event.preventDefault(); void run(() => request('/configuration', editing, 'PUT'), 'حُفظت نماذج القسم.');
+      }}>
+        <label>فترة السماح بالأيام<input className={input} required type="number" min={0} max={90} value={editing.graceDays}
+          onChange={event => setEditing({ ...editing, graceDays: event.target.valueAsNumber })} /></label>
+        {editing.templates.map((template, index) => <fieldset key={template.id} className="grid gap-2 border p-3">
+          <legend>نوع الإنجاز</legend>
+          <label>الاسم<input className={input} required value={template.title} onChange={event => patchTemplate(index, { ...template, title: event.target.value })} /></label>
+          <label><input type="checkbox" checked={template.reviewRequired}
+            onChange={event => patchTemplate(index, { ...template, reviewRequired: event.target.checked })} /> يتطلب اعتماداً</label>
+          {template.fields.map((field, i) => {
+            const patch = (value: Partial<WorkLogField>) => patchTemplate(index, { ...template,
+              fields: template.fields.map((old, j) => j === i ? { ...old, ...value } : old) });
+            return <div key={field.id} className="grid gap-2 border-t pt-2 sm:grid-cols-2">
+              <label>اسم الحقل<input className={input} required value={field.label} onChange={event => patch({ label: event.target.value })} /></label>
+              <label>نوع الحقل<select className={input} value={field.kind} onChange={event => patch({ kind: event.target.value as WorkLogField['kind'] })}>
+                {Object.entries(kinds).map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
+              </select></label>
+              {['choice', 'multiChoice'].includes(field.kind) && <label>الخيارات، مفصولة بفاصلة
+                <input className={input} required value={field.options?.join('،') ?? ''}
+                  onChange={event => patch({ options: event.target.value.split('،') })} />
+              </label>}
+              <label><input type="checkbox" checked={!!field.required} onChange={event => patch({ required: event.target.checked })} /> مطلوب</label>
+              <button type="button" className={button} disabled={template.fields.length <= 1}
+                onClick={() => patchTemplate(index, { ...template, fields: template.fields.filter(item => item.id !== field.id) })}>إزالة الحقل</button>
+            </div>;
+          })}
+          <button type="button" className={button} onClick={() => patchTemplate(index, { ...template,
+            fields: [...template.fields, { id: crypto.randomUUID(), label: '', kind: 'text' }] })}>إضافة حقل</button>
+          <button type="button" className={button} disabled={editing.templates.length <= 1}
+            onClick={() => setEditing({ ...editing, templates: editing.templates.filter(item => item.id !== template.id) })}>إزالة النوع</button>
+        </fieldset>)}
+        <button type="button" className={button} onClick={() => setEditing({ ...editing, templates: [...editing.templates, {
+          id: crypto.randomUUID(), title: '', reviewRequired: false, fields: [{ id: 'summary', label: 'ملخص الإنجاز', kind: 'text', required: true }],
+        }] })}>إضافة نوع إنجاز</button>
+        <button className={button} disabled={busy}>حفظ النماذج</button>
+      </form>}
+    </section> : null}
+    {!reportOnly && data && <section className="grid gap-3 rounded-xl border p-4">
+      <h2 className="font-bold">الإنجازات المسجّلة</h2>
+      {!data.entries.length && !data.completed.length && <p>لا توجد إنجازات مسجّلة.</p>}
+      {data.completed.map(item => <article key={item.id} className="border-b py-2">
+        <strong>{item.title}</strong> · {new Date(item.completedAt).toLocaleString('ar')} · {item.source.kind === 'task' ? 'مهمة مكتملة' : 'تكليف منجز'}
+        {onOpenLink && <button type="button" className={button} onClick={() => {
+          onClose();
+          onOpenLink((item.source.kind === 'task' ? '/tasks/' : '/cards/') + encodeURIComponent(item.source.id));
+        }}>فتح الأصل</button>}
+      </article>)}
+      {data.entries.map(entry => <article key={entry.id} className="grid gap-2 border-b py-2">
+        <strong>{entry.templateSnapshot.title} · {entry.employeeName}</strong><span>{entry.workDate} · {statuses[entry.status]}</span>
+        <dl>{entry.templateSnapshot.fields.map(field => <div key={field.id}><dt>{field.label}</dt>
+          <dd>{typeof entry.values[field.id] === 'boolean' ? entry.values[field.id] ? 'نعم' : 'لا' : String(entry.values[field.id] ?? '—')}</dd></div>)}</dl>
+        {entry.note && <p>{entry.note}</p>}
+        {entry.status === 'pending' && entry.canReview && <div className="grid gap-2">
+          <label>سبب الإرجاع<input className={input} value={notes[entry.id] || ''}
+            onChange={event => setNotes({ ...notes, [entry.id]: event.target.value })} /></label>
+          <div className="flex gap-2">
+            <button className={button} disabled={busy} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
+              { status: 'approved' }), 'اعتمد الإنجاز.')}>اعتماد</button>
+            <button className={button} disabled={busy || !notes[entry.id]?.trim()} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
+              { status: 'returned', note: notes[entry.id] }), 'أعيد الإنجاز.')}>إرجاع</button>
+          </div>
+        </div>}
+      </article>)}
+    </section>}
+    {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
+    {data?.canReport ? <section className="grid gap-2 rounded-xl border p-4">
+      <h2 className="font-bold">تحليل سجل العمل</h2>
+      <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => {
+        event.preventDefault();
+        const params = new URLSearchParams(Object.entries(reportFilter).filter(([, value]) => !!value));
+        setError('');
+        void request<Data>('?' + params).then(setData).catch(err => setError(err.message));
+      }}>
+        <label>من تاريخ<input className={input} type="date" value={reportFilter.from}
+          onChange={event => setReportFilter({ ...reportFilter, from: event.target.value })} /></label>
+        <label>إلى تاريخ<input className={input} type="date" value={reportFilter.to}
+          onChange={event => setReportFilter({ ...reportFilter, to: event.target.value })} /></label>
+        <label>القسم<select className={input} value={reportFilter.departmentId}
+          onChange={event => setReportFilter({ ...reportFilter, departmentId: event.target.value })}>
+          <option value="">كل الأقسام المتاحة</option>
+          {data.manageable.filter(department => !department.departmentId.startsWith('@family:')).map(department => <option key={department.departmentId} value={department.departmentId}>{department.name}</option>)}
+        </select></label>
+        <button className={button}>تطبيق التصفية</button>
+      </form>
+      <p>المحتسب: {data.report.totals.counted} · قيد الاعتماد: {data.report.totals.pending} · المعاد: {data.report.totals.returned}</p>
+      {data.report.customFields.map((field, i) => <article key={i} className="border-b py-2">
+        <strong>{field.label}</strong>
+        <p>الإجابات: {field.filled}{field.numeric && ` · المجموع: ${field.numeric.sum} · المتوسط: ${field.numeric.average.toFixed(1)}`}</p>
+        {field.breakdown.map(item => <p key={item.value}>{item.value}: {item.count}</p>)}
+      </article>)}
+    </section> : null}
+  </section>;
+}
+
+
+const sourceTitles: Record<WorkLogSource['kind'], string> = {
+  task: 'مهمة', news: 'خبر', episode: 'حلقة', bulletin: 'نشرة', media: 'مادة وسائط',
+  productionCard: 'بطاقة إنتاج', departmentRequest: 'طلب قسم',
+};
+
+function SourcePicker({ value, onChange }: { value?: WorkLogSource; onChange: (source?: WorkLogSource) => void }) {
+  const [kind, setKind] = useState<WorkLogSource['kind'] | ''>(value?.kind ?? '');
+  const [term, setTerm] = useState('');
+  const [results, setResults] = useState<{ id: string; title: string }[]>([]);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (!kind) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      setError(false);
+      void request<{ rows: { id: string; title: string }[] }>('/sources?' + new URLSearchParams({ kind, q: term }))
+        .then(result => { if (current) setResults(result.rows); })
+        .catch(() => { if (current) setError(true); });
+    }, 250);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [kind, term]);
+  return <div className="grid gap-2">
+    <label>ربط بسجل في مدار<select className={input} value={kind}
+      onChange={event => { setKind(event.target.value as typeof kind); setResults([]); setTerm(''); onChange(); }}>
+      <option value="">بدون مرجع</option>{Object.entries(sourceTitles).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+    </select></label>
+    {kind && <>
+      <label>البحث عن السجل<input className={input} value={term} onChange={event => setTerm(event.target.value)} /></label>
+      <label>السجل<select className={input} value={value?.id ?? ''} onChange={event => onChange(event.target.value ? { kind, id: event.target.value } : undefined)}>
+        <option value="">اختر سجلاً</option>{results.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}
+        {value && !results.some(row => row.id === value.id) && <option value={value.id}>السجل المحدد</option>}
+      </select></label>
+      {error && <p role="alert">تعذّر تحميل السجلات.</p>}
+    </>}
+  </div>;
+}

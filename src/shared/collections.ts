@@ -24,6 +24,9 @@ export const COLLECTIONS = {
   /** Official administration announcements and server-stamped acknowledgements. */
   announcements: { storageKey: 'madar_announcements_v1', kind: 'list' },
   announcementAcks: { storageKey: 'madar_announcement_acks_v1', kind: 'list' },
+  workLogConfigs: { storageKey: 'madar_work_log_configs_v1', kind: 'list' },
+  workLogEntries: { storageKey: 'madar_work_log_entries_v1', kind: 'list' },
+  workLogCompletions: { storageKey: 'madar_work_log_completions_v1', kind: 'list' },
   activityLogs: { storageKey: 'nrcs_activity_v1', kind: 'list' },
   auditLogs: { storageKey: 'nrcs_audit_v1', kind: 'list' },
   settings: { storageKey: 'nrcs_settings_v1', kind: 'singleton' },

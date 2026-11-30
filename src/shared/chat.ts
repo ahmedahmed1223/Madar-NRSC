@@ -27,10 +27,10 @@ export const dmChannel = (a: string, b: string) => `dm:${[a, b].sort().join(':')
 export const groupChannel = (conversationId: string) => `grp:${conversationId}`;
 export const stationChannel = (stationId: string) => `st:${stationId}`;
 
-export function parseChannel(channel: unknown): Channel | null {
+export function parseChannel(channel: unknown, departments?: readonly Department[]): Channel | null {
   if (typeof channel !== 'string' || channel.length > 250) return null;
   if (channel === 'general') return { kind: 'general' };
-  if (isDepartmentId(channel)) return { kind: 'department', id: channel };
+  if (isDepartmentId(channel, departments)) return { kind: 'department', id: channel };
   if (LEGACY_PUBLIC.has(channel)) return { kind: 'legacy', id: channel };
   const [prefix, ...rest] = channel.split(':');
   if (prefix === 'st' && rest.length === 1 && ID.test(rest[0])) return { kind: 'station', id: rest[0] };
@@ -254,12 +254,34 @@ export function conversationChangeError(before: Conversation | null, after: Conv
   return 'تعديل المجموعة وأعضائها لمنشئها أو مشرفها؛ منح الإشراف ونقل الملكية للمالك فقط';
 }
 
-export function chatReadsError(reads: any, userId: string): string | null {
+const CHAT_READ_LIMIT = 1000;
+
+function validReadMarker(channel: string, at: unknown, departments?: readonly Department[]): at is string {
+  return !!parseChannel(channel, departments) && typeof at === 'string' && at.length <= 40;
+}
+
+export function compactChatReads(seen: unknown, departments?: readonly Department[]): Record<string, string> {
+  if (!seen || typeof seen !== 'object' || Array.isArray(seen)) return {};
+  const entries = Object.entries(seen).filter((entry): entry is [string, string] => validReadMarker(entry[0], entry[1], departments));
+  entries.sort((left, right) => right[1].localeCompare(left[1]));
+  return Object.fromEntries(entries.slice(0, CHAT_READ_LIMIT));
+}
+
+export function discardUnchangedLegacyChatReads(seen: unknown, previous: unknown, departments: readonly Department[]) {
+  if (!seen || typeof seen !== 'object' || Array.isArray(seen) ||
+      !previous || typeof previous !== 'object' || Array.isArray(previous)) return seen;
+  const old = previous as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(seen).filter(([channel, at]) =>
+    !Object.hasOwn(old, channel) || old[channel] !== at || validReadMarker(channel, at, departments),
+  ));
+}
+
+export function chatReadsError(reads: any, userId: string, departments?: readonly Department[]): string | null {
   if (!reads || reads.id !== userId || reads.userId !== userId) return 'يحدّث كل زميل مؤشر قراءته فقط';
   const seen = reads.seen;
   if (!seen || typeof seen !== 'object' || Array.isArray(seen)) return 'مؤشر القراءة غير صالح';
   const entries = Object.entries(seen);
-  if (entries.length > 1000 || entries.some(([channel, at]) => !parseChannel(channel) || typeof at !== 'string' || at.length > 40)) return 'مؤشر القراءة غير صالح';
+  if (entries.length > CHAT_READ_LIMIT || entries.some(([channel, at]) => !validReadMarker(channel, at, departments))) return 'مؤشر القراءة غير صالح';
   return null;
 }
 

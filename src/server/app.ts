@@ -42,6 +42,8 @@ import { createResumableUploadRouter } from './resumableUploads';
 import { mediaTranscriptionRouter } from './mediaTranscription';
 import { messageActionsRouter } from './messageActions';
 import { workDeliverablesRouter } from './workDeliverables';
+import { workLogRouter } from './workLog';
+import { bulletinImportRouter } from './bulletinImportRouter';
 import { mediaUploadPersistence, queueCopiesForUpload, registerStorageRoutes, sendStoredFile } from './storage';
 import path from 'path';
 import fs from 'fs';
@@ -392,6 +394,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // --- Isolated task/assignment deliverable uploads -------------------------
   app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
+  app.use('/api/v1/work-log', requireAuth, workLogRouter(db));
+  app.use('/api/v1/bulletin-import', requireAuth, bulletinImportRouter(db, () => changeBus.emit('rev', db.currentRev())));
 
   // --- Messaging: files and older history -------------------------------------
 

@@ -775,6 +775,9 @@ const settingsPolicy: Policy = (input) => {
 export const POLICIES: Record<CollectionName, Policy> = {
   announcements: () => 'تُنشر التعاميم من قسم التعاميم والإعلانات',
   announcementAcks: () => 'يؤكد المستخدم الاطلاع عبر مسار التعاميم المخصص',
+  workLogConfigs: () => 'استخدم واجهة سجل العمل',
+  workLogEntries: () => 'استخدم واجهة سجل العمل',
+  workLogCompletions: () => 'استخدم واجهة سجل العمل',
   shiftHandovers: () => 'تسليم الوردية يستخدم المسار المخصص فقط',
   handoverReceipts: () => 'الاستلام يستخدم المسار المخصص فقط',
   workspacePrefs: ({ auth, before, after }) => (after || before)?.id === auth.user.id ? null : DENIED,
@@ -1078,7 +1081,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (kind === 'delete' || isSoftDelete(before, after)) return before?.ownerId === auth.user.id ? null : 'يحذف المجموعة منشئها';
     return conversationChangeError(before, after, auth.user.id, auth.can('messages.groups'), activeUserIds(list));
   },
-  chatReads: ({ auth, kind, before, after }) => (kind === 'delete' ? (before?.userId === auth.user.id ? null : DENIED) : chatReadsError(after, auth.user.id)),
+  chatReads: ({ auth, kind, before, after, list }) => (kind === 'delete' ? (before?.userId === auth.user.id ? null : DENIED) : chatReadsError(after, auth.user.id, departmentsOf(list?.('settings')[0]))),
   activityLogs: logPolicy,
   auditLogs: auditLogPolicy,
   notificationPrefs: notificationPrefsPolicy,
@@ -1227,6 +1230,7 @@ const SUPPORT_COLLECTIONS = new Set<CollectionName>(['roles', 'users', 'settings
 export function canRead(auth: AuthContext, collection: CollectionName, data: any, lookup?: (collection: CollectionName, id: string) => any): boolean {
   if (collection === 'announcements') return announcementCanRead(data, auth.user.id, auth.can('system.settings'));
   if (collection === 'announcementAcks') return data?.userId === auth.user.id;
+  if (collection === 'workLogConfigs' || collection === 'workLogEntries' || collection === 'workLogCompletions') return false;
   const module = moduleForRecord(collection, data?.id, data, id => !!lookup?.('episodes', id));
   if (module && !moduleAllowsRecord(auth, module, collection, data, lookup)) return false;
   if (assignedWorkOnly(auth.can)) {

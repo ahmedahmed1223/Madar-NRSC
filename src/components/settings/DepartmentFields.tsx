@@ -1,6 +1,7 @@
 import { Archive, ArchiveRestore, Trash2 } from 'lucide-react';
 import { countLabel } from '../../shared/arabicPlural';
-import type { Department } from '../../shared/departments';
+import { DEFAULT_DEPARTMENTS, type Department } from '../../shared/departments';
+import { isWorkLogStarterFamily } from '../../shared/workLogTemplates';
 
 const INPUT = 'w-full min-h-11 px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm text-slate-900';
 const USES = { one: 'سجل واحد', two: 'سجلان', few: 'سجلات', many: 'سجلاً' };
@@ -59,6 +60,15 @@ export function DepartmentFields({ department: d, parents, stations, people, com
           </button>
         )}
       </div>
+    </div>
+    <div className="max-w-sm">
+      <label htmlFor={`dept-work-type-${d.id}`} className="block text-xs font-bold text-slate-700 mb-1">نوع القسم لقوالب سجل العمل</label>
+      <select id={`dept-work-type-${d.id}`} value={d.workLogType ?? (isWorkLogStarterFamily(d.id) ? d.id : 'general')} onChange={(e) => {
+        if (isWorkLogStarterFamily(e.target.value)) patch(d.id, { workLogType: e.target.value });
+      }} className={INPUT}>
+        <option value="general">عام</option>
+        {DEFAULT_DEPARTMENTS.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
+      </select>
     </div>
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
       <div role="group" aria-label={`محطات قسم ${d.name}`} className="flex flex-wrap items-center gap-x-5 gap-y-1">

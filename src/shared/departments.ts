@@ -8,11 +8,15 @@
  * Not to be confused with the news categories («تصنيفات الأخبار»), which classify stories.
  */
 
+import { isWorkLogStarterFamily, type WorkLogStarterFamily } from './workLogTemplates';
+
 export interface Department {
   id: string;
   name: string;
   /** Archived departments keep their name for history but are not offered in forms. */
   archived?: boolean;
+  /** Shared work-log starter family, independent of station and department name. */
+  workLogType?: WorkLogStarterFamily;
   /** Sub-unit of another department (e.g. «المونتاج» under «الإنتاج»). */
   parentId?: string;
   /** Head of the department: follows department work and hears about its requests. */
@@ -165,6 +169,7 @@ export function departmentsError(value: unknown, ctx: { stationIds?: string[]; u
     if (d.archived !== undefined && typeof d.archived !== 'boolean') return 'حالة أرشفة القسم غير صالحة';
     if (d.headUserId !== undefined && d.headUserId !== null && (typeof d.headUserId !== 'string' || (ctx.userIds && !ctx.userIds.includes(d.headUserId)))) return `رئيس قسم «${d.name}» غير موجود`;
     if (d.stationIds !== undefined && (!Array.isArray(d.stationIds) || d.stationIds.some((s: unknown) => typeof s !== 'string' || (ctx.stationIds && !ctx.stationIds.includes(s))))) return `محطات قسم «${d.name}» غير موجودة`;
+    if (d.workLogType !== undefined && !isWorkLogStarterFamily(d.workLogType)) return `نوع قسم «${d.name}» غير صالح`;
     ids.add(d.id);
   }
   if (!value.some((d) => !d.archived)) return 'يجب أن يبقى قسم نشط واحد على الأقل';

@@ -1,3 +1,4 @@
+import { BulletinImportWizard } from '../components/bulletins/BulletinImportWizard';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { ManagerWorkQueue } from '../components/bulletins/ManagerWorkQueue';
 import { confirmDialog } from '../services/dialogs';
@@ -113,6 +114,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
       formatId: formats[0]?.id || '',
     });
 
+  const [importing, setImporting] = useState(false);
   const [creating, setCreating] = useState(false);
   const submitNew = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -219,9 +221,14 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
           <p className="text-xs text-slate-500 mt-1">رانداون النشرة، قصصها وتوقيتها واعتمادها قبل الهواء.</p>
         </div>
         {canManage && tab === 'DAY' && (
-          <button type="button" onClick={openNew} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
+          <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setImporting(true)} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold">
+                استيراد من Excel
+              </button>
+              <button type="button" onClick={openNew} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
             <Plus className="w-4 h-4" /> نشرة جديدة
           </button>
+          </div>
         )}
         {canManage && tab === 'FORMATS' && (
           <button type="button" onClick={() => editFormat()} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
@@ -407,6 +414,20 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
       )}
 
       {/* New bulletin */}
+      <FormPage isOpen={importing} onClose={() => setImporting(false)} title="استيراد إعداد نشرة من Excel" maxWidth="5xl">
+        {importing && <BulletinImportWizard defaultDate={date} onImported={async result => {
+          try {
+            await dataStore.loadCollectionContext('bulletins', result.id);
+          } catch {
+            setImporting(false);
+            flash(false, 'حُفظت النشرة. افتحها من قائمة النشرات بعد تحديث الصفحة.');
+            return;
+          }
+          setImporting(false);
+          flash(true, `استوردت ${result.stories} فقرة و${result.tasks} تكليفاً.`);
+          onOpenBulletin(result.id);
+        }} />}
+      </FormPage>
       <FormPage isOpen={!!form} onClose={() => setForm(null)} title="نشرة جديدة" subtitle="حدد الموعد والمحرر المسؤول والمذيعين" maxWidth="2xl">
         {form && (
           <form onSubmit={submitNew} className="space-y-4">

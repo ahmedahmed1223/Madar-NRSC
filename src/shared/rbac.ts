@@ -366,6 +366,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'LOW',
   },
   {
+    code: 'workLog.manage',
+    nameAr: 'إدارة سجل عمل القسم',
+    nameEn: 'Manage Department Work Log',
+    description: 'مراجعة وإنجازات القسم وإدارة نماذجه ضمن نطاق المحطة',
+    category: 'TASKS',
+    categoryNameAr: 'المهام التحريرية',
+    riskLevel: 'MEDIUM',
+  },
+  {
     code: 'tasks.create_assign',
     nameAr: 'إنشاء وتعيين مهام للآخرين',
     nameEn: 'Create & Assign Tasks',

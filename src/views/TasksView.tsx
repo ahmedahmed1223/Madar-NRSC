@@ -47,6 +47,7 @@ import { BLOCKED_REASON_LIMIT, TaskCategoryBadge } from '../components/tasks/tas
 import { RelatedWorkChip } from '../components/tasks/RelatedWorkChip';
 import { Badge } from '../components/common/Badge';
 import { notify } from '../services/notify';
+import { WorkLogPanel } from '../components/tasks/WorkLogPanel';
 
 interface TasksViewProps {
   focusId?: string | null;
@@ -74,6 +75,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onOpenNewHandled,
 }) => {
   useLiveData(['settings', 'tasks', 'users', 'roster', 'productionCards', 'requests', 'personalTasks'], 60_000);
+  const [showWorkLog, setShowWorkLog] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -445,6 +447,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     </div>;
   };
 
+  if (showWorkLog) return <WorkLogPanel onOpenLink={onOpenLink} onClose={() => setShowWorkLog(false)} />;
   return (
     <div className="space-y-6">
       {focusId && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
@@ -468,6 +471,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <CheckSquare className="w-5 h-5 text-blue-600" />
             المهام
           </h1>
+          <button type="button" className="min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-bold"
+            onClick={() => setShowWorkLog(true)}>سجل العمل</button>
           <p className="text-xs text-slate-500 mt-1">
             {assignedOnly ? 'تابع المهام المسندة إليك وحدّث حالتها أثناء العمل.' : 'المهام المسندة إلى الزملاء ومواعيد تسليمها وحالة تنفيذها.'}
           </p>
