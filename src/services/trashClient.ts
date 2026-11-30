@@ -1,9 +1,10 @@
-import type { TrashItem, TrashPage, TrashScreen } from '../shared/trash';
+import type { TrashFilters, TrashItem, TrashPage, TrashScreen } from '../shared/trash';
 import { apiFetch } from './http';
 
-export async function listTrash(section: TrashScreen, cursor: string | null, signal: AbortSignal): Promise<TrashPage> {
+export async function listTrash(section: TrashScreen, cursor: string | null, signal: AbortSignal, filters: TrashFilters = {}): Promise<TrashPage> {
   const query = new URLSearchParams({ section });
   if (cursor) query.set('cursor', cursor);
+  for (const [key, value] of Object.entries(filters)) if (value) query.set(key, String(value));
   const response = await apiFetch<{ data: TrashPage }>(`/api/v1/trash?${query}`, { signal });
   return response.data;
 }

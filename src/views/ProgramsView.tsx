@@ -7,7 +7,7 @@ import { useFormDraft } from '../hooks/useFormDraft';
 import { RbacService } from '../services/rbacService';
 import React, { useState , useEffect} from 'react';
 import { Plus, Video, Edit2, Trash2, Search, Eye, X } from 'lucide-react';
-import { Program, ProgramType, User } from '../types';
+import { Episode, Program, ProgramType, User } from '../types';
 import { Badge } from '../components/common/Badge';
 import { ProductionNameField } from '../components/common/ProductionNameField';
 import { ProgramTeamField } from '../components/programs/ProgramTeamField';
@@ -53,6 +53,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   const canManage = RbacService.hasPermission(currentUser, 'programs.manage');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState<Program['status'] | 'ALL'>('ALL');
+  const [order, setOrder] = useState<'default' | 'title' | 'newest' | 'next'>('default');
   const [layout, setLayout] = useState<'list' | 'cards'>('list');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProgram, setEditingProgram] = useState<Program | null>(null);
@@ -179,15 +181,27 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   };
 
   const filteredPrograms = (programs || []).filter((p) => {
-    if (selectedType !== 'ALL' && p.typeId !== selectedType) return false;
+    if ((selectedType !== 'ALL' && p.typeId !== selectedType) || (statusFilter !== 'ALL' && p.status !== statusFilter)) return false;
     if (searchQuery.trim()) {
       return matchesQuery(searchQuery, p.name, p.shortName, p.presenterName, p.producerName, p.channelName, p.studioName);
     }
     return true;
   });
-  const upcoming = layout === 'list' && RbacService.canOpenScreen(currentUser, 'episode-workspace')
+  const canSeeEpisodes = RbacService.canOpenScreen(currentUser, 'episode-workspace');
+  const upcoming = (layout === 'list' || order === 'next') && canSeeEpisodes
     ? nextProgrammeEpisodes(apiService.getEpisodes(), Date.now(), stationTimeZone(apiService.getSettings().defaultTimezone))
-    : new Map();
+    : new Map<string, Episode>();
+  const nextTime = (programId: string) => {
+    const episode = upcoming.get(programId);
+    return episode ? episode.broadcastDate + ' ' + episode.startTime : '9999';
+  };
+  if (order !== 'default' && (order !== 'next' || canSeeEpisodes)) {
+    filteredPrograms.sort((a, b) => {
+      const primary = order === 'newest' ? (b.createdAt || '').localeCompare(a.createdAt || '')
+        : order === 'next' ? nextTime(a.id).localeCompare(nextTime(b.id)) : 0;
+      return primary || a.name.localeCompare(b.name, 'ar');
+    });
+  }
 
   return (
     <div className="space-y-6">
@@ -257,17 +271,34 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
             ))}
           </select>
         </div>
+        <label className="grid min-w-24 gap-1 text-xs font-semibold text-slate-700">حالة البرنامج
+          <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm" value={statusFilter} onChange={event => {
+            setStatusFilter(event.target.value as Program['status'] | 'ALL');
+          }}>
+            <option value="ALL">كل الحالات</option><option value="ACTIVE">نشط</option>
+            <option value="HIATUS">متوقف مؤقتًا</option><option value="ARCHIVED">مؤرشف</option>
+          </select>
+        </label>
+        <label className="grid min-w-24 gap-1 text-xs font-semibold text-slate-700">ترتيب البرامج
+          <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm" value={order === 'next' && !canSeeEpisodes ? 'default' : order}
+            onChange={event => setOrder(event.target.value as typeof order)}>
+            <option value="default">ترتيب الدليل</option><option value="title">الاسم</option><option value="newest">الأحدث</option>
+            {canSeeEpisodes && <option value="next">موعد الحلقة التالية</option>}
+          </select>
+        </label>
         <div role="group" aria-label="عرض البرامج" className="flex gap-1 sm:ms-auto">
           <button type="button" aria-pressed={layout === 'list'} onClick={() => setLayout('list')} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${layout === 'list' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>القائمة</button>
           <button type="button" aria-pressed={layout === 'cards'} onClick={() => setLayout('cards')} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${layout === 'cards' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>البطاقات</button>
         </div>
       </div>
 
+      <p className="text-sm text-slate-700" role="status">{filteredPrograms.length} من {programs.length} برنامجًا</p>
       {!filteredPrograms.length && <ListEmptyState
         message={programs.length ? 'لا توجد برامج مطابقة للبحث.' : 'لا توجد برامج في الدليل بعد.'}
-        action={searchQuery || selectedType !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
+        action={searchQuery || selectedType !== 'ALL' || statusFilter !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
           setSearchQuery('');
           setSelectedType('ALL');
+          setStatusFilter('ALL');
           document.getElementById('programs-search-input')?.focus();
         } } : undefined}
       />}

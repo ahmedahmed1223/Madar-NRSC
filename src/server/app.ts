@@ -79,7 +79,7 @@ import type { CollectionName, SyncOp } from '../shared/collections';
 import { mayManageTemplate, publishedWorkflow, type PublishedWorkflow } from '../shared/workflowPublication';
 import { CardMergeError, cardMergeCandidates } from './cardConsolidation';
 import { isTrashCollection, isTrashScreen, TRASH_SECTIONS } from '../shared/trash';
-import { decodeTrashCursor, readTrashPage } from './trash';
+import { decodeTrashCursor, readTrashPage, trashFiltersSchema } from './trash';
 import { initializeTrashRetention, readTrashRetention } from './retention';
 
 export { APP_VERSION };
@@ -553,7 +553,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       collection && after.collection !== collection || section && TRASH_SECTIONS[after.collection].screen !== section ||
       !collection && !section
     )) throw new HttpError(400, 'مؤشر سلة المحذوفات غير صالح');
-    const data = readTrashPage(db, req.auth!, { collection, section }, after, readTrashRetention(db, config.retention.trashDays));
+    const filters = trashFiltersSchema.safeParse(req.query);
+    if (!filters.success) throw new HttpError(400, 'فلاتر سلة المحذوفات غير صالحة');
+    const data = readTrashPage(db, req.auth!, { collection, section }, after,
+      readTrashRetention(db, config.retention.trashDays), filters.data);
     res.json({ success: true, data });
   });
 
