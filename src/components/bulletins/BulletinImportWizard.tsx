@@ -46,7 +46,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
   const [firstRow, setFirstRow] = useState(5);
   const [choices, setChoices] = useState<Record<number, PreviewChoice>>({});
   const [target, setTarget] = useState({ title: '', date: defaultDate, time: '12:00', minutes: 30, kind: 'MAIN' as BulletinKind, programmeId: '' });
-  const [bulletinStatus, setBulletinStatus] = useState<BulletinImportStatus>('PLANNING');
+  const [bulletinStatus, setBulletinStatus] = useState<BulletinImportStatus>('DONE');
   const [mode, setMode] = useState<TaskMode>('none');
   const [includeVideoDurations, setIncludeVideoDurations] = useState(false);
   const [step, setStep] = useState(1);

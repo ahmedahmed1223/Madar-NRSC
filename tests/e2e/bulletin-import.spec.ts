@@ -41,6 +41,8 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
       await expect(page.getByText('المدة من الملف · 75 ث')).toBeVisible();
     }
     const broadcastStatus = page.getByRole('combobox', { name: /حالة النشرة عند الحفظ/ });
+    await expect(broadcastStatus).toHaveValue('DONE');
+    await broadcastStatus.selectOption('PLANNING');
     await expect(broadcastStatus).toHaveValue('PLANNING');
     await broadcastStatus.selectOption('DONE');
     await page.getByRole('button', { name: 'حفظ النشرة والتكليفات', exact: true }).click();
