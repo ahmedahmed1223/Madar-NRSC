@@ -34,7 +34,7 @@ test('rejected bulletin metadata keeps fields open and retry saves on the server
   await openNav(page, 'النشرات');
   await page.getByLabel('التاريخ', { exact: true }).fill(row.d.date);
   await page.locator('button[aria-label^="فتح نشرة الثامنة"]').first().click();
-  await page.getByRole('button', { name: 'بيانات النشرة', exact: true }).click();
+  await page.getByRole('button', { name: 'تعديل النشرة', exact: true }).click();
   const form = page.locator('#form-page-root');
   const title = `${row.d.title} (تعديل محفوظ بعد إعادة المحاولة)`;
   await form.getByLabel('العنوان', { exact: true }).fill(title);

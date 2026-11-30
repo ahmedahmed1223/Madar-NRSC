@@ -71,7 +71,7 @@ test('a team prepares a program and a bulletin in parallel, supervises a handoff
     await expect(manager.page.getByTestId('bulletin-rundown')).toBeVisible();
     await expect.poll(async () => (await data(manager.page)).collections.bulletins.find((r: any) => r.d.title === headline)?.id).toBeTruthy();
     bulletinId = (await data(manager.page)).collections.bulletins.find((r: any) => r.d.title === headline).id;
-    await manager.page.getByRole('button', { name: 'بيانات النشرة', exact: true }).click();
+    await manager.page.getByRole('button', { name: 'تعديل النشرة', exact: true }).click();
     await manager.page.locator('#form-page-root').getByRole('button', { name: 'محرر النشرة ثم مدير التحرير', exact: true }).click();
     await manager.page.locator('#form-page-root').getByRole('button', { name: 'حفظ', exact: true }).click();
     await manager.page.getByRole('button', { name: 'من غرفة الأخبار', exact: true }).click();
