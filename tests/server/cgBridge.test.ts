@@ -19,6 +19,11 @@ it('classifies sensitive commands from the bridge contract and accepts only publ
     expect(cgOrigin(url)).toBeUndefined();
   }
   expect(cgOrigin('https://bridge.example.net/')).toBe('https://bridge.example.net');
+  expect(cgOrigin('https://bridge.example.net/api/integrations/newsroom/v1')).toBe('https://bridge.example.net');
+  expect(cgOrigin('https://bridge.example.net/api/integrations/newsroom/v1/')).toBe('https://bridge.example.net');
+  expect(cgOrigin('https://bridge.example.net/api/integrations/newsroom/v1/urgent')).toBeUndefined();
+  expect(cgOrigin('https://bridge.example.net/api/integrations/newsroom/v1?token=example')).toBeUndefined();
+  expect(cgOrigin('https://127.0.0.1/api/integrations/newsroom/v1')).toBeUndefined();
 });
 
 it('keeps tokens server-side, gates playout, audits writes and documents confirmed work once', async () => {
@@ -41,10 +46,13 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     });
     app.use('/api/v1/cg', cgBridgeRouter(fixture.db, audit, transport));
     const client = supertest(app);
-    const config = { url: 'https://bridge.example.net', token, allowAir: false, modules: ['urgent', 'bulletins', 'ticker'] };
+    const config = { url: 'https://bridge.example.net/api/integrations/newsroom/v1', token, allowAir: false, modules: ['urgent', 'bulletins', 'ticker'] };
     await client.put(base + '/settings').set('X-Employee', '1').send(config).expect(403);
     const saved = await client.put(base + '/settings').send(config).expect(200);
-    expect(saved.body).toMatchObject({ hasToken: true, allowAir: false });
+    expect(saved.body).toMatchObject({ url: 'https://bridge.example.net', hasToken: true, allowAir: false });
+    const { token: _token, ...keepKey } = config;
+    await client.put(base + '/settings').send({ ...keepKey }).expect(200);
+    await client.put(base + '/settings').send({ ...keepKey, url: 'https://different.example.net/api/integrations/newsroom/v1' }).expect(400);
     expect(JSON.stringify(saved.body)).not.toContain(token);
     await client.post(base + '/urgent/manual').send({ action: 'show', itemId: 'a' }).expect(403);
     expect(transport).not.toHaveBeenCalled();

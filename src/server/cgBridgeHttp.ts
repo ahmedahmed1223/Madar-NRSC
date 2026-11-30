@@ -1,24 +1,21 @@
 import { request } from 'node:https';
 import { isIP } from 'node:net';
+import { CG_INTEGRATION_PATH, cgEndpointOrigin } from '../shared/cgEndpoint';
 import { isPublicNetworkAddress, lookupPublicAddress } from './networkDestinations';
 
 const maxResponseBytes = 12 * 1024 * 1024;
 
 export function cgOrigin(raw: string): string | undefined {
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== 'https:' || url.port || url.username || url.password || url.search || url.hash || url.pathname !== '/') return;
-    const host = url.hostname.replace(/^\[|\]$/g, '');
-    if ((isIP(host) && !isPublicNetworkAddress(host)) || host === 'localhost' || host.endsWith('.localhost')) return;
-    return url.origin;
-  } catch {
-    return undefined;
-  }
+  const origin = cgEndpointOrigin(raw);
+  if (!origin) return undefined;
+  const host = new URL(origin).hostname.replace(/^\[|\]$/g, '');
+  if ((isIP(host) && !isPublicNetworkAddress(host)) || host === 'localhost' || host.endsWith('.localhost')) return undefined;
+  return origin;
 }
 
 export function cgRequest(origin: string, token: string, route: string, query: string, body?: Buffer, contentType?: string, expiresAt?: number) {
   const target = new URL(origin);
-  target.pathname = '/api/integrations/newsroom/v1' + route;
+  target.pathname = CG_INTEGRATION_PATH + route;
   target.search = query;
   return new Promise<{ status: number; contentType: string; body: Buffer }>((resolve, reject) => {
     const req = request(target, {

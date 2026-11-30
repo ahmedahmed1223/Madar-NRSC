@@ -98,7 +98,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     const result = configInput.safeParse(req.body);
     const url = result.success ? cgOrigin(result.data.url) : undefined;
     if (!result.success || !url) {
-      res.status(400).json({ error: 'أدخل عنوان HTTPS عامًا للجسر ورمز API صالحًا.' }); return;
+      res.status(400).json({ error: 'أدخل عنوان HTTPS عامًا للجسر أو رابط API الأساسي للتكامل، ورمز API صالحًا.' }); return;
     }
     const saved = db.transaction(() => {
       const current = configs();
