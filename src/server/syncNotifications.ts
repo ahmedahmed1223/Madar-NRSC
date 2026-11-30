@@ -10,7 +10,7 @@ import { commentLink, TeamComment } from '../shared/comments';
 import { approvalStepName, nextApprovalStep, type ApprovalStep } from '../shared/bulletins';
 import { evaluatePermission, type RoleDefinition } from '../shared/rbac';
 import { localStamp, writeNotification } from './notifications';
-import type { NotificationCategory } from '../shared/notifications';
+import { wantsDelivery, type NotificationCategory, type NotificationPrefs } from '../shared/notifications';
 import { resourceKindName, type Booking } from '../shared/planning';
 import { stationGroupsOf, stationsOf } from '../shared/stations';
 import type { CardNoticeContext } from './cards';
@@ -104,8 +104,26 @@ export function notifyBulletinStory(db: NewsroomDatabase, before: any, after: an
 
 /** People of a private conversation hear about a new message: once per conversation until they read it, and always when it is urgent. */
 export function notifyMessage(db: NewsroomDatabase, message: ChatMessage): void {
+  const departments = departmentsOf(db.getRow('settings', SINGLETON_ID)?.d);
+  const channel = parseChannel(message.channel, departments);
+  if (!channel) return;
+  const privateChannel = channel.kind === 'dm' || channel.kind === 'group';
+  if (!privateChannel) {
+    const link = `/messages/${encodeURIComponent(message.channel)}`;
+    for (const row of db.listCollection('notificationPrefs')) {
+      const prefs = row.d as NotificationPrefs;
+      if (prefs.userId === message.userId || (!wantsDelivery(prefs, 'channel-message', 'push') &&
+          !wantsDelivery(prefs, 'channel-message', 'email'))) continue;
+      const user = db.getRow('users', prefs.userId)?.d;
+      const seen = db.getRow('chatReads', prefs.userId)?.d?.seen?.[message.channel];
+      if (!user || user.isActive === false || user.deletedAt || seen === undefined ||
+          !canRead(buildAuthContext(db, user, ''), 'messages', message)) continue;
+      notifyUser(db, prefs.userId, `رسالة في قناة من ${message.userName}`,
+        (message.text || 'أرسل مرفقاً').slice(0, 200), link, 'channel-message', message.isUrgent === true, message.userId);
+    }
+    return;
+  }
   if (!message.to) return;
-  const channel = parseChannel(message.channel)!;
   const linkUrl = `/messages/${encodeURIComponent(message.channel)}`;
   const waiting = new Set(listData(db, 'notifications').filter((n: any) => n.linkUrl === linkUrl && !n.isRead).map((n: any) => n.userId));
   const group = channel.kind === 'group' ? (db.getRow('conversations', channel.id)?.d as Conversation | undefined)?.name : undefined;

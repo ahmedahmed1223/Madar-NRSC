@@ -36,7 +36,7 @@ export async function currentPushSubscription(): Promise<PushSubscription | null
 }
 
 /** Asks permission, subscribes this browser and registers it on the server. */
-export async function enablePush(publicKey: string): Promise<void> {
+export async function enablePush(publicKey: string, renew = false): Promise<void> {
   const support = pushSupport();
   if (!support.ok) throw new Error(support.reason);
   const permission = await Notification.requestPermission();
@@ -48,8 +48,10 @@ export async function enablePush(publicKey: string): Promise<void> {
   if (sub) {
     // A subscription made with other server keys must be replaced.
     const current = sub.options.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
-    if (!current || current.length !== key.length || current.some((b, i) => b !== key[i])) {
-      await sub.unsubscribe();
+    if (renew || !current || current.length !== key.length || current.some((b, i) => b !== key[i])) {
+      const oldEndpoint = sub.endpoint;
+      if (!await sub.unsubscribe()) throw new Error('تعذّر تجديد اشتراك هذا الجهاز. أعد فتح المتصفح ثم حاول مجدداً.');
+      await apiService.removePushSubscription(oldEndpoint);
       sub = null;
     }
   }

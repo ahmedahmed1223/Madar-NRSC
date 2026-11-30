@@ -1,3 +1,4 @@
+import { WorkLogPanel } from '../components/tasks/WorkLogPanel';
 import { OperationalReports } from '../components/reports/OperationalReports';
 import { countLabel } from '../shared/labels';
 import { AR, countLabel as countOf } from '../shared/arabicPlural';
@@ -65,6 +66,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   categories = [],
   onOpenNews,
 }) => {
+  const [showWorkLog, setShowWorkLog] = useState(false);
   const [selectedPeriod, setSelectedPeriod] = useState<'today' | 'week' | 'month' | 'all'>('all');
   const completeness = useCompleteCollections(["productionCards", "episodes", "guests"]);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -222,6 +224,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     downloadCsv(`nrcs_performance_report_${selectedPeriod}_${categorySlug}_${selectedStation === 'ALL' ? 'all' : selectedStation.replace(':', '-')}_${localDateString()}.csv`, csvRows);
   };
 
+  if (showWorkLog) return <WorkLogPanel reportOnly onClose={() => setShowWorkLog(false)} />;
   return (
     <div className="space-y-6">
       <CollectionCompletenessNotice state={completeness} label="الحلقات والضيوف والتكليفات" />
@@ -232,6 +235,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <BarChart3 className="w-5 h-5 text-blue-600" />
             التقارير
           </h1>
+          <button type="button" className="mt-2 min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-bold"
+            onClick={() => setShowWorkLog(true)}>تحليل سجل العمل</button>
           <p className="text-xs text-slate-500 mt-1">
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>

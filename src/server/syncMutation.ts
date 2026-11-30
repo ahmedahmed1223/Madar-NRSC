@@ -1,3 +1,5 @@
+import { chatReadsError, discardUnchangedLegacyChatReads } from '../shared/chat';
+import { recordWorkLogCompletion } from './workLogCompletions';
 import { canOpenScreen } from '../shared/screens';
 import { findUserRole } from '../shared/rbac';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
@@ -394,6 +396,14 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (before?.contextSnapshot !== undefined) after.contextSnapshot = before.contextSnapshot;
           else delete after.contextSnapshot;
         }
+        if (collection === 'chatReads') {
+          const departments = departmentsOf(context.db.getRow('settings', SINGLETON_ID)?.d);
+          after = { ...after, seen: discardUnchangedLegacyChatReads(after.seen, before?.seen, departments) };
+          if (after.id === auth.user.id && after.userId === auth.user.id) {
+            const invalid = chatReadsError(after, auth.user.id, departments);
+            if (invalid) return { ok: false, code: 'INVALID', message: invalid, current } as SyncOpResult;
+          }
+        }
         const denied = POLICIES[collection]({ auth, collection, kind, before, after, list: context.listData });
         if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
 
@@ -503,6 +513,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if (collection === 'tasks' || collection === 'productionCards') recordWorkLogCompletion(context.db, collection, row.d);
         // A rebind can remove a previously visible record (and a resource's bookings)
         // without a deletion. Refresh old projections instead of sending a hidden ID.
         const stationRebound = before && (collection === 'stories' || collection === 'resources')

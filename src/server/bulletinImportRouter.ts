@@ -1,0 +1,152 @@
+import { createHash } from 'node:crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { BULLETIN_KINDS, STORY_TYPES, bulletinError, storyError } from '../shared/bulletins';
+import { departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
+import { fromLocalInputValue, stationTimeZone } from '../shared/dates';
+import { newId } from '../shared/ids';
+import { assignmentScope } from '../shared/assignmentScope';
+import type { User } from '../types';
+import type { AuthContext } from './auth';
+import type { NewsroomDatabase } from './db';
+import { canRead } from './policy';
+import { moduleAllowed } from './moduleAccess';
+import { recordWorkLogCompletion } from './workLogCompletions';
+
+const memberId = z.string().min(1).max(160);
+const rowSchema = z.object({
+  row: z.number().int().positive(),
+  slug: z.string().trim().min(1).max(180),
+  type: z.enum(STORY_TYPES.map(type => type.id)),
+  script: z.string().max(20_000),
+  notes: z.string().max(4000).optional(),
+  editorId: memberId.optional(),
+  montageId: memberId.optional(),
+});
+const importSchema = z.object({
+  key: z.uuid(),
+  title: z.string().trim().min(1).max(160),
+  date: z.iso.date(),
+  time: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/),
+  minutes: z.number().int().min(1).max(360),
+  kind: z.enum(BULLETIN_KINDS.map(kind => kind.id)),
+  programmeId: memberId.optional(),
+  taskMode: z.enum(['none', 'TODO', 'COMPLETED']),
+  rows: z.array(rowSchema).min(1).max(150),
+});
+
+class ImportError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Router {
+  const router = Router();
+  function context(auth: AuthContext) {
+    const settings = db.getRow('settings', 'singleton')?.d;
+    const departments = departmentsOf(settings);
+    const scope = departmentWorkScope(auth.user.id, departments);
+    const admin = ['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role);
+    const allowed = moduleAllowed(auth, 'bulletins') && auth.can('bulletins.manage') &&
+      (admin || scope.led.length > 0);
+    const eligibility = assignmentScope(auth.user, settings);
+    const staff = allowed ? db.listCollection('users').map(row => row.d as User).filter(user =>
+      user.isActive !== false && !user.deletedAt &&
+      (admin || !!scope.departmentFor(user)) && !eligibility.errorFor(user)) : [];
+    return { allowed, staff, settings, departments };
+  }
+  router.get('/options', (req, res) => {
+    const scope = context(req.auth!);
+    if (!scope.allowed) { res.status(403).json({ error: 'الاستيراد متاح لمسؤول النشرات الذي يدير القسم.' }); return; }
+    res.json({
+      staff: scope.staff.map(({ id, fullName, stationId }) => ({ id, fullName, stationId })),
+      programmes: db.listCollection('programs').filter(row => canRead(req.auth!, 'programs', row.d))
+        .map(row => ({ id: row.id, title: row.d.title || row.d.name || row.id })),
+      tasksEnabled: moduleAllowed(req.auth!, 'tasks') && req.auth!.can('tasks.create_assign'),
+    });
+  });
+  router.post('/', (req, res, next) => {
+    const auth = req.auth!;
+    const scope = context(auth);
+    if (!scope.allowed) { res.status(403).json({ error: 'لا تملك صلاحية استيراد إعداد النشرة.' }); return; }
+    const parsed = importSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'راجع بيانات النشرة والصفوف المحددة.' }); return; }
+    const payload = parsed.data;
+    if (payload.programmeId) {
+      const programme = db.getRow('programs', payload.programmeId)?.d;
+      if (!programme || !canRead(auth, 'programs', programme)) {
+        res.status(403).json({ error: 'البرنامج المحدد غير متاح.' }); return;
+      }
+    }
+    if (payload.taskMode !== 'none' && (!moduleAllowed(auth, 'tasks') || !auth.can('tasks.create_assign'))) {
+      res.status(403).json({ error: 'لا تملك صلاحية إنشاء التكليفات.' }); return;
+    }
+    const people = new Map(scope.staff.map(user => [user.id, user]));
+    if (payload.rows.some(row => [row.editorId, row.montageId].some(id => id && !people.has(id)))) {
+      res.status(403).json({ error: 'أحد الموظفين المحددين خارج نطاق القسم.' }); return;
+    }
+    const date = fromLocalInputValue(payload.date + 'T' + payload.time, stationTimeZone(scope.settings?.defaultTimezone));
+    if (payload.taskMode === 'COMPLETED' && Date.parse(date) > Date.now()) {
+      res.status(400).json({ error: 'لا يمكن توثيق تكليف منجز بتاريخ مستقبلي.' }); return;
+    }
+    const receipt = 'bulletin_import:' + createHash('sha256').update(JSON.stringify([auth.user.id, payload.key])).digest('hex');
+    try {
+      const result = db.transaction(() => {
+        const previous = db.lockMeta(receipt, '');
+        if (previous) return JSON.parse(previous);
+        const now = new Date().toISOString();
+        const id = newId('bul');
+        const bulletin = {
+          id, title: payload.title, kind: payload.kind, date: payload.date, startTime: payload.time,
+          plannedSeconds: payload.minutes * 60, editorId: auth.user.id, editorName: auth.user.fullName,
+          anchors: [], status: 'PLANNING', createdAt: now, updatedAt: now,
+          programmeId: payload.programmeId, stationId: auth.user.stationId,
+        };
+        const invalidBulletin = bulletinError(bulletin);
+        if (invalidBulletin) throw new ImportError(400, invalidBulletin);
+        const stories = payload.rows.map((row, index) => {
+          const writer = row.editorId ? people.get(row.editorId) : undefined;
+          const story = { id: newId('bst'), bulletinId: id, rank: (index + 1) * 1000,
+            slug: row.slug, type: row.type, script: row.script, status: 'DRAFT',
+            directorNotes: row.notes, writerId: writer?.id || auth.user.id, writerName: writer?.fullName || auth.user.fullName,
+            createdAt: now, updatedAt: now };
+          const invalidStory = storyError(story);
+          if (invalidStory) throw new ImportError(400, `الصف ${row.row}: ${invalidStory}`);
+          return story;
+        });
+        db.writeRow('bulletins', id, bulletin, 0, auth.user.id);
+        let tasks = 0;
+        for (const [index, story] of stories.entries()) {
+          db.writeRow('bulletinStories', story.id, story, index, auth.user.id);
+          if (payload.taskMode === 'none') continue;
+          const row = payload.rows[index];
+          const assignments = [[row.editorId, 'تحرير'], [row.montageId, 'مونتاج']] as const;
+          for (const [assigneeId, action] of assignments) {
+            const person = assigneeId && people.get(assigneeId);
+            if (!person) continue;
+            const taskId = newId('tsk');
+            const status = payload.taskMode;
+            const completedAt = status === 'COMPLETED' ? date : undefined;
+            const task = { id: taskId, title: action + ' · ' + story.slug, priority: 'MEDIUM', status,
+              assigneeId: person.id, assigneeName: person.fullName, creatorId: auth.user.id, creatorName: auth.user.fullName,
+              departmentId: findDepartmentId(person, scope.departments), stationId: person.stationId,
+              relatedEntityType: 'BULLETIN_STORY', relatedEntityId: story.id, relatedEntityTitle: story.slug,
+              createdAt: now, completedAt,
+              statusHistory: [{ status, at: completedAt ?? now, byId: auth.user.id, reason: 'استيراد إعداد النشرة' }] };
+            db.writeRow('tasks', taskId, task, 0, auth.user.id);
+            recordWorkLogCompletion(db, 'tasks', task);
+            tasks++;
+          }
+        }
+        const saved = { id, stories: stories.length, tasks };
+        db.setMeta(receipt, JSON.stringify(saved));
+        return saved;
+      });
+      emit();
+      res.status(201).json(result);
+    } catch (error) {
+      if (error instanceof ImportError) res.status(error.status).json({ error: error.message });
+      else next(error);
+    }
+  });
+  return router;
+}
