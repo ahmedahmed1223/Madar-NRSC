@@ -380,13 +380,13 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                     إلغاء الطلب
                   </button>
                 )}
-                {isRequester && r.status === 'OPEN' && (
+                {(isRequester || canManage) && r.status === 'OPEN' && (
                   <button type="button" onClick={() => { setEditing(r); setFormOpen(true); }} className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">
                     <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
                     تعديل
                   </button>
                 )}
-                {isRequester && r.status === 'OPEN' && (
+                {(isRequester || canManage) && r.status === 'OPEN' && (
                   <button
                     type="button"
                     onClick={async () => {
@@ -399,8 +399,8 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                     حذف
                   </button>
                 )}
-                {(isRequester || canManage) && r.status === 'DONE' && (
-                  <button type="button" onClick={() => changeStatus(r, { status: 'ACCEPTED' }, 'أُعيد فتح الطلب')} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600">
+                {(isRequester || canManage) && ['DONE', 'REJECTED', 'CANCELLED'].includes(r.status) && (
+                  <button type="button" onClick={() => changeStatus(r, { status: r.status === 'DONE' ? 'ACCEPTED' : 'OPEN' }, 'أُعيد فتح الطلب')} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">
                     إعادة فتح
                   </button>
                 )}

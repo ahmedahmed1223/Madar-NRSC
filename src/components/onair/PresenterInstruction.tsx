@@ -43,10 +43,10 @@ function playInstruction(id: string, expiresAt: string) {
   oscillator.stop(start + 0.2);
 }
 
-export function PresenterInstructionSound({ user }: { user: User }) {
+export function PresenterInstructionSound({ user, alwaysShow = false }: { user: User; alwaysShow?: boolean }) {
   const enabled = useSyncExternalStore(subscribe, isSoundEnabled, () => false);
   const [failed, setFailed] = useState(false);
-  if (!isPresenterAccount(user)) return null;
+  if (!alwaysShow && !isPresenterAccount(user)) return null;
   const toggle = async () => {
     try { await toggleSound(); setFailed(false); }
     catch { setFailed(true); }

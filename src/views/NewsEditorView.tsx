@@ -1070,13 +1070,28 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
       )}
 
-      <PronunciationPanel notes={matchingPronunciations(content, apiService.getPronunciationTerms())} />
+      {(() => {
+        const notes = matchingPronunciations(content, apiService.getPronunciationTerms());
+        return notes.length > 0 ? <PronunciationPanel notes={notes} /> : null;
+      })()}
       {/* Top Header & Actions Bar: one back control, the status once, then the decisions */}
       <div className="sm:sticky sm:top-16 z-20 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
-            onClick={onCancel}
+            onClick={async () => {
+              if (isDirty && !ro && !saving) {
+                const ok = await confirmDialog({
+                  title: 'تغييرات غير محفوظة',
+                  message: 'لديك تعديلات غير محفوظة على الخبر. هل تريد المغادرة دون حفظ؟',
+                  confirmLabel: 'مغادرة دون حفظ',
+                  cancelLabel: 'البقاء في المحرر',
+                  danger: true,
+                });
+                if (!ok) return;
+              }
+              onCancel();
+            }}
             className="min-h-11 min-w-11 flex items-center justify-center text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
             title="العودة لقائمة الأخبار"
             aria-label="العودة لقائمة الأخبار"
@@ -1862,10 +1877,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 onChange={(e) => setPriority(e.target.value as NewsPriority)}
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs bg-white font-bold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
               >
-                <option value="URGENT">🔴 عاجل جداً</option>
-                <option value="HIGH">🟠 أولوية عالية</option>
-                <option value="NORMAL">🔵 أولوية عادية</option>
-                <option value="LOW">⚪ أولوية منخفضة</option>
+                <option value="CRITICAL">حرجة (عاجل قصوى)</option>
+                <option value="URGENT">عاجل جداً</option>
+                <option value="HIGH">أولوية عالية</option>
+                <option value="MEDIUM">أولوية متوسطة</option>
+                <option value="NORMAL">أولوية عادية</option>
+                <option value="LOW">أولوية منخفضة</option>
               </select>
             </div>
 

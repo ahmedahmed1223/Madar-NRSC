@@ -19,6 +19,7 @@ import { AssignmentReports } from '../components/cards/AssignmentReports';
 import { templateFromCard, type WorkflowTemplate } from '../shared/workflowTemplates';
 import { promptDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
+import { navigateTo } from '../services/uiEvents';
 import { CARD_STATE_STYLE, STEP_STATUS_STYLE, stationDay, timeOnly, when } from '../components/cards/cardUi';
 import { matchesQuery } from '../shared/search';
 import {
@@ -194,6 +195,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   const openTarget = (card: ProductionCard) => {
     if (card.target?.kind === 'news') onOpenNews(card.target.id);
     if (card.target?.kind === 'episode') onOpenEpisode(card.target.id);
+    if (card.target?.kind === 'bulletin') navigateTo.emit(`/bulletins/${encodeURIComponent(card.target.id)}`);
   };
 
   const cardRow = (card: ProductionCard, extra?: React.ReactNode) => {

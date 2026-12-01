@@ -263,7 +263,7 @@ export function ModuleAccessSettings() {
             </li>)}
           </ul>
         </details>}
-        <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 ${dirty || notice ? 'max-sm:sticky max-sm:bottom-0 max-sm:z-20 max-sm:-mx-5 max-sm:border-t max-sm:border-slate-200 max-sm:bg-white max-sm:px-4 max-sm:pt-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]' : ''}`}>
+        <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 ${dirty || notice ? 'sticky bottom-0 z-20 -mx-5 border-t border-slate-200 bg-white/95 backdrop-blur-xs px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] rounded-b-xl' : ''}`}>
           <button type="submit" disabled={saving || !dirty} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-bold text-white disabled:opacity-50">
             <Save aria-hidden="true" className="size-4" /> حفظ إتاحة الوحدات
           </button>

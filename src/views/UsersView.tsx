@@ -293,9 +293,10 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
 
   // --- EXPORT ROSTER ---
   const handleExportRoster = () => {
+    const targetUsers = filteredUsers.length ? filteredUsers : users;
     const rows = [
       ['الاسم بالعربية', 'الاسم بالإنجليزية', 'البريد الإلكتروني', 'الهاتف', 'الرقم الوظيفي', 'المسمى الوظيفي', 'القسم', 'المحطة', 'الدور', 'الحالة', 'التحقق بخطوتين', 'آخر دخول'],
-      ...users.map(user => [
+      ...targetUsers.map(user => [
         user.fullName, user.fullNameEn || '', user.email, user.phone || '', user.staffId || '', user.jobTitle || '',
         departmentName(departmentIdOf(user)), user.stationId ? stationName(stations, user.stationId) : '',
         findUserRole(user, roles)?.nameAr || user.role, user.isActive ? 'نشط' : 'مجمّد',
@@ -303,7 +304,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
       ]),
     ];
     downloadCsv(`newsroom_users_roster_${new Date().toISOString().slice(0, 10)}.csv`, rows);
-    showToast('تم تصدير سجل طاقم الأخبار بنجاح');
+    showToast(`تم تصدير سجل طاقم الأخبار (${targetUsers.length} حساب) بنجاح`);
   };
 
   // Filtering Logic

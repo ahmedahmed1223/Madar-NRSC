@@ -7,6 +7,7 @@ import { FormPage } from '../components/common/FormPage';
 import { RbacService } from '../services/rbacService';
 import { confirmSaved } from '../services/confirmSave';
 import { notify } from '../services/notify';
+import { navigateTo } from '../services/uiEvents';
 import React, { useEffect, useRef, useState } from 'react';
 import { ACCEPTED_UPLOAD_TYPES, UploadedFile, discardMediaUpload, mediaTypeForMime, readMediaDuration, uploadMediaFile } from '../services/mediaUpload';
 import { storageClient } from '../services/storageClient';
@@ -493,12 +494,15 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 {asset.tags && asset.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1 mt-2">
                     {asset.tags.map((tg) => (
-                      <span
+                      <button
+                        type="button"
                         key={tg}
-                        className="max-w-full text-2xs font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md [overflow-wrap:anywhere]"
+                        onClick={() => setSearchQuery(tg)}
+                        title={`تصفية بالوسم #${tg}`}
+                        className="max-w-full text-2xs font-semibold text-slate-600 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 px-2 py-0.5 rounded-md [overflow-wrap:anywhere]"
                       >
                         #{tg}
-                      </span>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -509,13 +513,26 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                   {asset.uploadedByName || 'النظام'}
                 </span>
                 <div className="flex items-center gap-1">
+                  {(asset.fileUrl || asset.url) && (
+                    <a
+                      href={asset.fileUrl || asset.url}
+                      download={asset.originalName || asset.fileName || true}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                      title="تنزيل الملف"
+                      aria-label={`تنزيل ${asset.title || asset.fileName}`}
+                    >
+                      <Download className="w-4 h-4" />
+                    </a>
+                  )}
                   {canDeleteAsset(asset) && (
                   <button
                     type="button"
                     onClick={async () => {
                       if ((await confirmDialog(`حذف المادة «${asset.title || asset.fileName}» نهائياً مع ملفها؟`))) onDeleteMedia(asset.id);
                     }}
-                    className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                    className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                     title="حذف من الأرشيف"
                     aria-label={`حذف المادة: ${asset.title || asset.fileName}`}
                   >
@@ -958,11 +975,20 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 {apiService.getMediaUsage(previewAsset.id).length === 0 ? (
                   <span className="text-slate-500">غير مرتبطة بأي خبر أو فقرة بعد</span>
                 ) : (
-                  <ul className="space-y-0.5">
+                  <ul className="space-y-1">
                     {apiService.getMediaUsage(previewAsset.id).map((u) => (
-                      <li key={`${u.kind}:${u.id}`} className="text-slate-700">
-                        {u.kind === 'news' ? 'خبر' : 'فقرة'}: <strong>{u.title}</strong>
-                        {u.episodeTitle ? ` (${u.episodeTitle})` : ''}
+                      <li key={`${u.kind}:${u.id}`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewAsset(null);
+                            navigateTo.emit(u.kind === 'news' ? `/news/${encodeURIComponent(u.id)}` : `/episodes/${encodeURIComponent(u.id)}`);
+                          }}
+                          className="text-right text-blue-700 hover:underline"
+                        >
+                          {u.kind === 'news' ? 'خبر' : 'فقرة'}: <strong>{u.title}</strong>
+                          {u.episodeTitle ? ` (${u.episodeTitle})` : ''}
+                        </button>
                       </li>
                     ))}
                   </ul>
@@ -1039,13 +1065,30 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setPreviewAsset(null)}
-                className="px-4 py-1.5 text-xs font-bold bg-slate-800 text-white hover:bg-slate-900 rounded-xl"
-              >
-                إغلاق
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {canDeleteAsset(previewAsset) && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!(await confirmDialog(`حذف المادة «${previewAsset.title || previewAsset.fileName}» نهائياً مع ملفها؟`))) return;
+                      const id = previewAsset.id;
+                      setPreviewAsset(null);
+                      onDeleteMedia(id);
+                    }}
+                    className="inline-flex items-center gap-1.5 min-h-11 px-3 py-1.5 text-xs font-bold border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 rounded-xl"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    حذف
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewAsset(null)}
+                  className="min-h-11 px-4 py-1.5 text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 rounded-xl"
+                >
+                  إغلاق
+                </button>
+              </div>
             </div>
           </div>
         </Modal>

@@ -666,7 +666,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             });
           }}
         >
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {columns.filter((col) => !col.collapsible).map((col) => {
             // Open columns lead with what is urgent and due first; finished work shows the latest first.
             const colTasks = filteredTasks.filter((t) => t.status === col.status).sort((a, b) => compareForBoard(a, b, isFinished(col.status)));
@@ -676,7 +676,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 key={col.status}
                 id={`col:${col.status}`}
                 aria-label={col.label}
-                className="bg-slate-50/80 rounded-2xl p-3 border border-slate-200 flex flex-col min-h-[450px]"
+                className="bg-slate-50/80 rounded-2xl p-3 border border-slate-200 flex flex-col lg:min-h-[450px]"
               >
                 <div className={`flex items-center justify-between pb-3 mb-3 border-b-2 ${col.color}`}>
                   <h3 className="text-xs font-bold text-slate-700">{col.label}</h3>
@@ -781,6 +781,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   <td role="cell" className="min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 @min-[54rem]/task-list:py-3 font-bold text-slate-800 wrap-anywhere">
                     <div className="space-y-1">
                       <div className="@max-[54rem]/task-list:text-sm">{t.title}</div>
+                      {t.description && <p className="text-2xs font-normal text-slate-600 line-clamp-2 whitespace-pre-line">{t.description}</p>}
                       {relatedChip(t)}
                     </div>
                   </td>

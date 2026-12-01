@@ -124,7 +124,16 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
             {canManage && (
               <button
                 type="button"
-                onClick={() => run(() => apiService.removeRosterEntry(e.id))}
+                onClick={async () => {
+                  if (!(await confirmDialog({
+                    title: 'إزالة مناوب من الوردية',
+                    message: `هل تريد إزالة «${e.userName}» من هذه الوردية؟`,
+                    confirmLabel: 'إزالة',
+                    cancelLabel: 'إلغاء',
+                    danger: true,
+                  }))) return;
+                  run(() => apiService.removeRosterEntry(e.id));
+                }}
                 aria-label={`إزالة ${e.userName} من الوردية`}
                 className="max-lg:min-h-11 max-lg:min-w-11 inline-flex items-center justify-center p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-white"
               >
@@ -183,7 +192,18 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
 
   const weekLabel = `${days[0]} — ${days[6]}`;
 
-  if (tab === 'handover') return <div className="space-y-4"><FilterTabs<'roster' | 'handover'> label="عرض المناوبات" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول المناوبات' }, { id: 'handover', label: 'تسليم الوردية' }]} /><ShiftHandovers currentUser={currentUser} onNavigate={onNavigate} focusId={handoverId} /></div>;
+  if (tab === 'handover') {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+          <CalendarClock className="w-5 h-5 text-blue-600" />
+          جدول المناوبات وتسليم الوردية
+        </h1>
+        <FilterTabs<'roster' | 'handover'> label="عرض المناوبات" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول المناوبات' }, { id: 'handover', label: 'تسليم الوردية' }]} />
+        <ShiftHandovers currentUser={currentUser} onNavigate={onNavigate} focusId={handoverId} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -215,6 +235,9 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
             <button type="button" onClick={() => changeWeek(weekStartOf(today))} className="min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">
               هذا الأسبوع
             </button>
+            <button type="button" onClick={() => window.print()} className="no-print min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold">
+              طباعة الجدول
+            </button>
             {canManage && (
               <button
                 type="button"
@@ -226,7 +249,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
                   });
                   setMessage({ ok: true, text: n ? `نُسخت ${n} مناوبة إلى الأسبوع التالي` : 'لا شيء جديد للنسخ' });
                 }}
-                className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold"
               >
                 <Copy className="w-3.5 h-3.5" />
                 نسخ للأسبوع التالي

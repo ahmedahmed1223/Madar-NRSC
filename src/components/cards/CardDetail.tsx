@@ -324,7 +324,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           {card.dueAt && <span className="text-slate-600">التسليم: {when(card.dueAt)}</span>}
           {card.airAt && <span className="text-slate-600">البث: {when(card.airAt)}</span>}
           <span className="text-slate-600">صاحب القرار: {card.ownerName || '—'}</span>
-          {card.target && onOpenTarget && card.target.kind !== 'bulletin' && (
+          {card.target && onOpenTarget && (
             <button type="button" onClick={() => onOpenTarget(card)} className="inline-flex items-center gap-1 text-blue-700 hover:underline">
               <Link2 className="w-3 h-3" />
               {card.target.title}

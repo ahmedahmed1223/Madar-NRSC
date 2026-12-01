@@ -53,6 +53,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   const canManage = RbacService.hasPermission(currentUser, 'programs.manage');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState('ALL');
+  const [selectedStatus, setSelectedStatus] = useState<'ALL' | Program['status']>('ALL');
   const [layout, setLayout] = useState<'list' | 'cards'>('list');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProgram, setEditingProgram] = useState<Program | null>(null);
@@ -72,16 +73,19 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   const [channelName, setChannelName] = useState('');
   const [studioName, setStudioName] = useState('');
   const [coverImageUrl, setCoverImageUrl] = useState('');
+  const [status, setStatus] = useState<Program['status']>('ACTIVE');
+  const [notes, setNotes] = useState('');
   const [teamMembers, setTeamMembers] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const draft = useFormDraft(`program:${currentUser.id}:${editingProgram?.id || 'new'}`, isModalOpen,
     { name, shortName, description, typeId, presenterName, producerName, broadcastDays,
-      broadcastTime, durationMinutes, channelName, studioName, coverImageUrl, teamMembers }, value => {
+      broadcastTime, durationMinutes, channelName, studioName, coverImageUrl, status, notes, teamMembers }, value => {
       setName(value.name); setShortName(value.shortName); setDescription(value.description);
       setTypeId(value.typeId); setPresenterName(value.presenterName); setProducerName(value.producerName);
       setBroadcastDays(value.broadcastDays); setBroadcastTime(value.broadcastTime);
       setDurationMinutes(value.durationMinutes); setChannelName(value.channelName);
       setStudioName(value.studioName); setCoverImageUrl(value.coverImageUrl);
+      setStatus(value.status || 'ACTIVE'); setNotes(value.notes || '');
       setTeamMembers(Array.isArray(value.teamMembers) ? value.teamMembers : []);
     });
 
@@ -98,9 +102,11 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
     setBroadcastDays(['الأحد']);
     setBroadcastTime('20:00');
     setDurationMinutes(50);
-    setChannelName('القناة الإخبارية الأولى');
+    setChannelName(apiService.getSettings().primaryChannelName || 'القناة الإخبارية الأولى');
     setStudioName('استوديو الأخبار الرئيسي (A1)');
     setCoverImageUrl('');
+    setStatus('ACTIVE');
+    setNotes('');
     setTeamMembers([currentUser.fullName]);
     setIsModalOpen(true);
   };
@@ -119,6 +125,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
     setChannelName(prog.channelName);
     setStudioName(prog.studioName);
     setCoverImageUrl(prog.coverImageUrl || '');
+    setStatus(prog.status || 'ACTIVE');
+    setNotes(prog.notes || '');
     setTeamMembers(prog.teamMembers || []);
     setIsModalOpen(true);
   };
@@ -171,6 +179,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
       channelName,
       studioName,
       coverImageUrl: coverImageUrl || '',
+      status,
+      notes: notes.trim() || undefined,
       teamMembers,
     });
 
@@ -180,6 +190,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
 
   const filteredPrograms = (programs || []).filter((p) => {
     if (selectedType !== 'ALL' && p.typeId !== selectedType) return false;
+    if (selectedStatus !== 'ALL' && (p.status || 'ACTIVE') !== selectedStatus) return false;
     if (searchQuery.trim()) {
       return matchesQuery(searchQuery, p.name, p.shortName, p.presenterName, p.producerName, p.channelName, p.studioName);
     }
@@ -257,17 +268,32 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
             ))}
           </select>
         </div>
-        <div role="group" aria-label="عرض البرامج" className="flex gap-1 sm:ms-auto">
-          <button type="button" aria-pressed={layout === 'list'} onClick={() => setLayout('list')} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${layout === 'list' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>القائمة</button>
-          <button type="button" aria-pressed={layout === 'cards'} onClick={() => setLayout('cards')} className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${layout === 'cards' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>البطاقات</button>
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <label htmlFor="programs-status-filter" className="text-xs text-slate-600 shrink-0 font-medium">الحالة:</label>
+          <select
+            id="programs-status-filter"
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value as 'ALL' | Program['status'])}
+            className="px-3.5 py-2.5 border border-slate-300 rounded-xl text-xs bg-white text-slate-800 font-semibold focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 w-full sm:w-auto transition-all"
+          >
+            <option value="ALL">كل الحالات</option>
+            <option value="ACTIVE">نشط</option>
+            <option value="HIATUS">متوقف مؤقتاً</option>
+            <option value="ARCHIVED">مؤرشف</option>
+          </select>
+        </div>
+        <div role="group" aria-label="عرض البرامج" className="inline-flex rounded-xl bg-slate-100 p-1 gap-1 sm:ms-auto">
+          <button type="button" aria-pressed={layout === 'list'} onClick={() => setLayout('list')} className={`min-h-11 sm:min-h-9 rounded-lg px-3 text-xs font-semibold ${layout === 'list' ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}>القائمة</button>
+          <button type="button" aria-pressed={layout === 'cards'} onClick={() => setLayout('cards')} className={`min-h-11 sm:min-h-9 rounded-lg px-3 text-xs font-semibold ${layout === 'cards' ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}>البطاقات</button>
         </div>
       </div>
 
       {!filteredPrograms.length && <ListEmptyState
         message={programs.length ? 'لا توجد برامج مطابقة للبحث.' : 'لا توجد برامج في الدليل بعد.'}
-        action={searchQuery || selectedType !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
+        action={searchQuery || selectedType !== 'ALL' || selectedStatus !== 'ALL' ? { label: 'مسح الفلاتر', run: () => {
           setSearchQuery('');
           setSelectedType('ALL');
+          setSelectedStatus('ALL');
           document.getElementById('programs-search-input')?.focus();
         } } : undefined}
       />}
@@ -617,7 +643,57 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="program-shortname-input" className="block text-xs font-bold text-slate-700 mb-1">الاسم المختصر</label>
+              <input
+                id="program-shortname-input"
+                type="text"
+                value={shortName}
+                onChange={(e) => setShortName(e.target.value)}
+                placeholder="مثل: المسائية"
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400"
+              />
+            </div>
+            <div>
+              <label htmlFor="program-channel-input" className="block text-xs font-bold text-slate-700 mb-1">اسم القناة</label>
+              <input
+                id="program-channel-input"
+                type="text"
+                value={channelName}
+                onChange={(e) => setChannelName(e.target.value)}
+                placeholder="القناة الإخبارية"
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400"
+              />
+            </div>
+            <div>
+              <label htmlFor="program-status-input" className="block text-xs font-bold text-slate-700 mb-1">حالة البرنامج</label>
+              <select
+                id="program-status-input"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as Program['status'])}
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 font-semibold"
+              >
+                <option value="ACTIVE">نشط</option>
+                <option value="HIATUS">متوقف مؤقتاً</option>
+                <option value="ARCHIVED">مؤرشف</option>
+              </select>
+            </div>
+          </div>
+
           <ProgramTeamField value={teamMembers} onChange={setTeamMembers} />
+
+          <div>
+            <label htmlFor="program-notes-input" className="block text-xs font-bold text-slate-700 mb-1">ملاحظات إنتاجية</label>
+            <textarea
+              id="program-notes-input"
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="ملاحظات لفريق البرنامج أو الاستوديو..."
+              className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400"
+            />
+          </div>
 
           <div>
             <div className="flex items-center justify-between mb-1">

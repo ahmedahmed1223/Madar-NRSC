@@ -951,7 +951,18 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 <Send className="w-4 h-4" />
                 {sending ? 'جارٍ الإرسال…' : 'إرسال للمناوبة التالية'}
               </button>
-              {notes && <span className="text-2xs text-slate-500">تُحفظ الملاحظات على هذا الجهاز حتى تمسحها.</span>}
+              {notes && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-2xs text-slate-500">تُحفظ الملاحظات على هذا الجهاز حتى تمسحها.</span>
+                  <button
+                    type="button"
+                    onClick={() => setNotes('')}
+                    className="min-h-9 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+                  >
+                    مسح الملاحظات
+                  </button>
+                </div>
+              )}
             </div>
             {sendState && (
               <p role="status" className={`text-xs font-bold ${sendState.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{sendState.text}</p>

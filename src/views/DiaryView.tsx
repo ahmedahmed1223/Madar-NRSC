@@ -436,7 +436,7 @@ const DiaryEntryPage: React.FC<{
                 </button>
               ))}
               {RbacService.hasPermission(currentUser, 'news.create') && (
-                <button type="button" onClick={writeNews} className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg bg-slate-900 text-white">
+                <button type="button" onClick={writeNews} className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white">
                   <FilePlus2 className="w-3.5 h-3.5" /> كتابة خبر من الحدث
                 </button>
               )}
@@ -445,9 +445,9 @@ const DiaryEntryPage: React.FC<{
               <p className="text-xs font-bold text-slate-700">المعدات والطواقم المحجوزة</p>
               {bookings.length === 0 && <p className="text-2xs text-slate-500">لا حجوزات</p>}
               {bookings.map((b) => (
-                <p key={b.id} className="text-xs text-slate-700">
+                <a key={b.id} href="/bookings" className="block text-xs text-blue-700 hover:underline">
                   {resName(b.resourceId)} — {fmtTime(b.start)}–{fmtTime(b.end)}
-                </p>
+                </a>
               ))}
               {(RbacService.hasPermission(currentUser, 'resources.book') || RbacService.hasPermission(currentUser, 'resources.manage')) && (
                 <button

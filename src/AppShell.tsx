@@ -11,7 +11,7 @@ const App = lazy(() => import('./App'));
 type Phase = 'checking' | 'login' | 'change-password' | 'loading-data' | 'ready' | 'error' | 'offline';
 
 const FullScreenMessage: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans text-white" dir="rtl">
+  <div className="theme-fixed min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans text-white" dir="rtl">
     <div className="flex flex-col items-center gap-3 text-sm font-semibold text-center">{children}</div>
   </div>
 );
@@ -140,6 +140,12 @@ export default function AppShell() {
       <FullScreenMessage>
         <AlertTriangle className="w-8 h-8 text-amber-400" aria-hidden="true" />
         <span role="status">غير متصل — سيفتح «مدار» تلقائياً عند عودة الاتصال. ما حفظته على هذا الجهاز باقٍ.</span>
+        <a
+          href="/offline-air.html"
+          className="mt-2 min-h-11 inline-flex items-center justify-center rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
+        >
+          فتح وضع الهواء المحلي (Offline Air)
+        </a>
       </FullScreenMessage>
     );
   }

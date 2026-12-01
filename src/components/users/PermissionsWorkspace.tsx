@@ -510,7 +510,7 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
               </section>
             </aside>
           </div>
-          <footer className="sticky bottom-2 z-20 flex flex-col gap-2 rounded-xl border border-slate-700 bg-slate-900 p-3 text-white shadow-lg sm:flex-row sm:items-center sm:justify-between">
+          <footer className="theme-fixed sticky bottom-2 z-20 flex flex-col gap-2 rounded-xl border border-slate-700 bg-slate-900 p-3 text-white shadow-lg sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2 text-xs"><span className={`h-2 w-2 rounded-full ${dirty ? 'bg-amber-400' : 'bg-emerald-400'}`} /><span>{dirty ? 'تغييرات غير محفوظة' : 'كل التغييرات محفوظة'}</span>{dirty && <span className="text-2xs text-slate-300">تغيير مباشر: {permissionDeltas.length} · مستخدمون متأثرون: {uniqueAffectedIds.size}</span>}</div>
             <div className="flex flex-wrap gap-2">
               {reviewOpen && dirty && <button type="button" disabled={saving} onClick={() => setReviewOpen(false)} className="min-h-11 rounded-lg border border-slate-500 px-3 text-xs font-semibold text-slate-100 hover:bg-slate-800 disabled:opacity-45">عودة للتحرير</button>}

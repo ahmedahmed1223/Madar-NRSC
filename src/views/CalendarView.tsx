@@ -261,6 +261,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <ChevronLeft className="w-4 h-4" />
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="no-print min-h-10 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+          >
+            طباعة الجدول
+          </button>
 
           {/* Mode switch */}
           <div className="flex items-center bg-white border border-slate-200 rounded-xl p-1 shadow-2xs text-xs">
