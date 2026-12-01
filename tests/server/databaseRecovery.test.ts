@@ -37,11 +37,17 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
   });
   server.db.writeRow('messages', 'legacy-message', { id: 'legacy-message', attachments: [{ id }] }, 0, null);
   server.db.writeRow('news', 'legacy-index', { title: 'الأرشيف التجريبي', status: 'PUBLISHED' }, 0, null);
+  server.db.writeRow('workLogEntries', 'legacy-work', { departmentId: 'editorial', templateId: 'legacy-form',
+    values: { note: 'بيان محفوظ' } }, 0, null);
   const snapshot = await server.db.createBackup();
   const source = path.join(server.db.backupsDir, snapshot.fileName);
   const probe = new Database(source);
   try {
     probe.exec(`
+      DROP TRIGGER work_log_field_insert;
+      DROP TRIGGER work_log_field_update;
+      DROP TRIGGER work_log_field_delete;
+      DROP TABLE work_log_field_index;
       DROP TRIGGER work_reminders_tombstone;
       DROP TRIGGER work_reminders_delete;
       DROP TABLE work_reminders;
@@ -81,6 +87,8 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
   expect(server.db.getUpload(id)?.remotePrimary).toBeUndefined();
   expect(searchArchive(server.db, '2099-01-01T00:00:00.000Z', 'التجريبي', 10, 0).items.map(row => row.id)).toContain('legacy-index');
   expect(server.db.dueWorkReminders('2099-01-01T00:00:00.000Z')).toEqual([]);
+  const indexed = server.db.listWorkLogEntriesWithField('editorial', 'legacy-form', 'note');
+  expect(indexed.map(entry => [entry.id, entry.d.values.note, entry.v])).toEqual([['legacy-work', 'بيان محفوظ', 1]]);
   expect(server.db.isHealthy()).toBe(true);
   expect(fs.readFileSync(source)).toEqual(original);
 });

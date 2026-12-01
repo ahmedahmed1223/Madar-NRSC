@@ -23,7 +23,7 @@ import { navigateTo } from '../../services/uiEvents';
 import { dataStore } from '../../services/dataStore';
 import { CgWorkReview } from './CgWorkReview';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { workLogEntriesError, workLogFieldVisible, type WorkLogDraftEntry, type WorkLogFieldValue } from '../../shared/workLogBatch';
+import { patchWorkLogValues, workLogEntriesError, workLogFieldVisible, type WorkLogDraftEntry, type WorkLogFieldValue } from '../../shared/workLogBatch';
 import type { WorkLogConfig, WorkLogTemplate } from '../../shared/workLogTemplates';
 import type { CompletedWorkLogItem, PendingCgWorkLogItem } from '../../shared/workLogCompletedWork';
 import type { WorkLogReportTemplate, WorkLogReviewStatus, workLogReport } from '../../shared/workLogReport';
@@ -206,6 +206,7 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     return undefined;
   };
   const renderDetails = (entry: RecordEntry) => {
+    const reviewDraftKey = entry.id + ':' + (entry.version ?? 0);
     return <div className="grid min-w-0 gap-3">
     <p className="font-semibold">{entry.templateSnapshot?.title}</p>
     <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -224,16 +225,16 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     {entry.note && <p className="whitespace-pre-wrap break-words text-slate-800">{entry.note}</p>}
     {entry.status === 'pending' && entry.canReview && <div className="grid gap-2 border-t border-slate-200 pt-3">
       {entry.templateSnapshot?.fields?.some(field => field.managerOnly) && <WorkLogFormFields template={entry.templateSnapshot}
-        values={{ ...entry.values, ...reviewFields[entry.id] }} employeeId={entry.employeeId} manager
-        onChange={(id, value) => setReviewFields(current => ({ ...current, [entry.id]: { ...current[entry.id], [id]: value } }))} />}
+        values={{ ...entry.values, ...reviewFields[reviewDraftKey] }} employeeId={entry.employeeId} entryId={entry.id} manager
+        onChange={(id, value) => setReviewFields(current => ({ ...current, [reviewDraftKey]: patchWorkLogValues(entry.templateSnapshot, current[reviewDraftKey] ?? {}, id, value) }))} />}
       <label className="grid min-w-0 gap-1 text-sm font-semibold">سبب الإرجاع
-        <input className={input} value={notes[entry.id] || ''} maxLength={2000} onChange={event => setNotes({ ...notes, [entry.id]: event.target.value })} />
+        <input className={input} value={notes[reviewDraftKey] || ''} maxLength={2000} onChange={event => setNotes(current => ({ ...current, [reviewDraftKey]: event.target.value }))} />
       </label>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
-          { status: 'approved', version: entry.version, values: reviewFields[entry.id] }), 'اعتمد الإنجاز.')}>اعتماد</button>
-        <button type="button" className={button} disabled={busy || !notes[entry.id]?.trim()} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
-          { status: 'returned', version: entry.version, note: notes[entry.id], values: reviewFields[entry.id] }), 'أعيد الإنجاز.')}>إرجاع</button>
+          { status: 'approved', version: entry.version, values: reviewFields[reviewDraftKey] }), 'اعتمد الإنجاز.')}>اعتماد</button>
+        <button type="button" className={button} disabled={busy || !notes[reviewDraftKey]?.trim()} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
+          { status: 'returned', version: entry.version, note: notes[reviewDraftKey], values: reviewFields[reviewDraftKey] }), 'أعيد الإنجاز.')}>إرجاع</button>
       </div>
     </div>}
     </div>;
@@ -328,7 +329,7 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
         {template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} context={template.profile} value={entry.source}
           employeeId={recipient?.employee.id} onChange={(source, prefill) => patchEntry(index, { ...entry, source, values: prefillWorkLogFields(template, entry.values, prefill) })} />}
         {template && <WorkLogFormFields key={'fields-' + entry.templateId} template={template} employeeId={recipient?.employee.id} values={entry.values}
-          onChange={(fieldId, value) => patchEntry(index, { ...entry, values: { ...entry.values, [fieldId]: value } })} />}
+          onChange={(fieldId, value) => patchEntry(index, { ...entry, values: patchWorkLogValues(template, entry.values, fieldId, value) })} />}
         {!template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} value={entry.source} employeeId={recipient?.employee.id}
           onChange={source => patchEntry(index, { ...entry, source })} />}
         <button type="button" className={button} onClick={() => setEntries(items => items.filter((_, i) => i !== index))}>إزالة البند</button>

@@ -15,6 +15,7 @@ import { stationsOf, stationName } from '../../shared/stations';
 import type { WorkItem } from '../../shared/workload';
 import { matchesQuery } from '../../shared/search';
 import { useQueueFilter } from '../../hooks/useQueueFilter';
+import { ReportBarChart } from '../reports/ReportBarChart';
 
 const SELECT = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm';
 const STATUS_CLOSED = new Set(['DONE', 'COMPLETED', 'CLOSED', 'CANCELLED']);
@@ -71,6 +72,10 @@ export function DepartmentWorkPanel({ currentUser, onOpen }: { currentUser: User
     .filter(item => state === 'ALL' || (state === 'CLOSED') === STATUS_CLOSED.has(item.status))
     .filter(item => matchesCardWorkPeriod(period, today, item.dueAt && Number.isFinite(Date.parse(item.dueAt)) ? [stationDay(item.dueAt)] : []))
     .sort((a, b) => (a.dueAt || '9').localeCompare(b.dueAt || '9') || a.title.localeCompare(b.title, 'ar'));
+  const workByEmployee = new Map<string, number>();
+  for (const item of filtered) workByEmployee.set(item.assigneeId, (workByEmployee.get(item.assigneeId) || 0) + 1);
+  const employeeRows = [...workByEmployee].map(([id, value]) => ({ id, label: members.get(id)?.name || 'موظف غير مسمّى', value }))
+    .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label, 'ar'));
   const page = useIncremental(filtered, 40, `${selectedMember}|${period}|${state}|${query}|${kind}|${lateOnly}|${blockedOnly}`);
 
   return (
@@ -122,6 +127,12 @@ export function DepartmentWorkPanel({ currentUser, onOpen }: { currentUser: User
             </select>
           </label>
         </div>
+        {employeeRows.length > 0 && (
+          <ReportBarChart
+            title={`الأعمال المطابقة للتصفية حسب الموظف${employeeRows.length > 8 ? ' · أعلى 8' : ''}`}
+            rows={employeeRows.slice(0, 8)}
+          />
+        )}
         {filtered.length ? <ul className="space-y-2">
           {page.visible.map(item => {
             const member = members.get(item.assigneeId);

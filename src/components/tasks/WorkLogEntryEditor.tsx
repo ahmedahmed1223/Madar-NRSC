@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import type { WorkLogFieldValue } from '../../shared/workLogBatch';
+import { patchWorkLogValues, type WorkLogFieldValue } from '../../shared/workLogBatch';
 import { Modal } from '../common/Modal';
 import type { RecordEntry } from './WorkLogPanel';
 import { WorkLogFormFields } from './WorkLogFormFields';
@@ -27,8 +27,8 @@ export function WorkLogEntryEditor({ entry, onClose, onSave }: {
     <form className="grid min-w-0 gap-4" onSubmit={event => void submit(event)}>
       {entry.status === 'returned' && entry.note && <p className="break-words rounded-lg bg-amber-50 p-3 text-sm text-amber-900">سبب الإرجاع · {entry.note}</p>}
       <fieldset disabled={busy} className="grid min-w-0">
-        <WorkLogFormFields template={entry.templateSnapshot} employeeId={entry.employeeId} values={{ ...entry.values, ...changes }}
-          onChange={(key, value) => setChanges(current => ({ ...current, [key]: value }))} />
+        <WorkLogFormFields template={entry.templateSnapshot} employeeId={entry.employeeId} entryId={entry.id} values={{ ...entry.values, ...changes }}
+          onChange={(key, value) => setChanges(current => patchWorkLogValues(entry.templateSnapshot, current, key, value))} />
       </fieldset>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-3">

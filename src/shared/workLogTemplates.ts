@@ -21,6 +21,8 @@ export interface WorkLogField {
   options?: string[];
   referenceKind?: WorkLogReferenceKind;
   allowNoReference?: boolean;
+  referenceScope?: 'visibleStations';
+  referenceDepartmentField?: string;
   section?: string;
   visibleWhen?: { fieldId: string; values: string[] };
   managerOnly?: boolean;

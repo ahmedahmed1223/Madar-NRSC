@@ -12,6 +12,8 @@ test('the graphics desk has one capture action for the broadcast output through 
       if (path.endsWith('/urgent')) return route.fulfill({ json: {
         items: [], fields: [], revision: 1, page: 0, pageCount: 1, total: 0,
       } });
+      if (path.endsWith('/ticker/published')) return route.fulfill({ json: { items: [], page: 0, pageCount: 1, total: 0 } });
+      if (path.endsWith('/ticker')) return route.fulfill({ json: { state: 'available', canRestore: false, canPullSheet: false } });
       if (path !== '/api/v1/cg') return route.fulfill({ json: {} });
       return route.fulfill({ json: { canView: true, canConfigure: false, canEdit: true, canAir: true,
         stations: [{ id: 'gaza', name: 'غزة', configured: true, allowAir: true, bridgeLiveUrl, modules: ['urgent', 'ticker'] }],
@@ -31,6 +33,7 @@ test('the graphics desk has one capture action for the broadcast output through 
     await page.getByRole('tab', { name: 'شريط الأخبار', exact: true }).click();
     await expect(capture).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'التقاط شاشة', exact: true })).toHaveCount(0);
+    expect(account.errors).toEqual([]);
   } finally {
     await account.close();
   }

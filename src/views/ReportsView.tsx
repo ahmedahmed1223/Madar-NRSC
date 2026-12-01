@@ -21,6 +21,7 @@ import type { NewsReport } from '../shared/newsReport';
 import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download } from 'lucide-react';
 import { Episode, Guest, Category } from '../types';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
+import { ReportBarChart } from '../components/reports/ReportBarChart';
 
 const PERIODS = [
   { id: 'today', name: 'اليوم' },
@@ -448,23 +449,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
         {/* Workflow Breakdown */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-          <h2 className="text-sm font-bold text-slate-800">
-            أين الأخبار في مسار التحرير <span className="text-2xs font-normal text-slate-500">({periodLabel})</span>
-          </h2>
-
-          <dl className="grid grid-cols-2 gap-3 pt-2">
-            {[
-              { label: 'مسودات', value: draftCount, tone: 'text-slate-900' },
-              { label: 'قيد المراجعة', value: reviewCount, tone: 'text-amber-800' },
-              { label: 'معتمدة', value: approvedCount, tone: 'text-violet-700' },
-              { label: 'منشورة', value: publishedCount, tone: 'text-emerald-700' },
-            ].map((stage) => (
-              <div key={stage.label} className="p-4 bg-slate-50 rounded-xl border border-slate-200">
-                <dt className="text-xs text-slate-600">{stage.label}</dt>
-                <dd className={`text-xl font-bold tabular-nums mt-1 ${stage.value ? stage.tone : 'text-slate-900'}`}>{stage.value}</dd>
-              </div>
-            ))}
-          </dl>
+          <ReportBarChart title={`الأخبار حسب مرحلة التحرير (${periodLabel})`} rows={[
+            { id: 'draft', label: 'مسودات', value: draftCount },
+            { id: 'review', label: 'قيد المراجعة', value: reviewCount },
+            { id: 'approved', label: 'معتمدة', value: approvedCount },
+            { id: 'published', label: 'منشورة', value: publishedCount },
+          ]} />
 
           <p className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 leading-relaxed">
             <strong className="text-slate-900">سرعة الاعتماد:</strong>{' '}
@@ -479,6 +469,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       {stationBreakdown.length > 0 && (
         <section className="space-y-2">
           <h2 className="text-sm font-bold text-slate-800">حسب المحطة <span className="text-2xs font-normal text-slate-500">({periodLabel})</span></h2>
+          <ReportBarChart title="عدد الأخبار حسب محطة الكاتب" rows={stationBreakdown
+            .map(station => ({ id: station.id, label: station.name, value: station.total }))
+            .sort((a, b) => b.value - a.value)} />
           <div role="region" tabIndex={0} aria-label="جدول المحطات" className="bg-white border border-slate-200 rounded-xl sm:overflow-x-auto print:overflow-visible">
             <table role="table" className="max-sm:block w-full sm:min-w-[40rem] print:min-w-0 text-xs">
               <thead role="rowgroup" className="max-sm:sr-only">

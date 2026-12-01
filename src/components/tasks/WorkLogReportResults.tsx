@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { downloadCsv } from '../../services/csvExport';
 import { previewWorkspacePage } from '../../services/documents/printPreview';
+import { ReportBarChart, type ReportChartRow } from '../reports/ReportBarChart';
 import type { WorkLogReportTemplate, workLogReport } from '../../shared/workLogReport';
 
 type Report = ReturnType<typeof workLogReport>;
@@ -13,7 +14,11 @@ type Props = {
   stations: { id: string; name: string }[];
   applied: string;
 };
-type ChartRow = { label: string; value: number };
+const grouping = [
+  { id: 'departments', label: 'حسب القسم' }, { id: 'employees', label: 'حسب الموظف' },
+  { id: 'stations', label: 'حسب المحطة' },
+] as const;
+const trend = { days: 'حسب اليوم', weeks: 'حسب الأسبوع', months: 'حسب الشهر' };
 const count = new Intl.NumberFormat('ar', { maximumFractionDigits: 2 });
 const action = 'inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 font-semibold text-blue-800 hover:bg-blue-50';
 
@@ -34,29 +39,39 @@ export function WorkLogReportResults({ report, departments, templates, employees
     ['من تاريخ', query.get('from')], ['إلى تاريخ', query.get('to')],
     ['من وقت', query.get('timeFrom')], ['إلى وقت', query.get('timeTo')], ['البحث', query.get('q')],
   ].filter(([, value]) => Boolean(value));
-  const fields = report.customFields.map(field => {
-    const base = [nameOfDepartment(field.departmentId), nameOfTemplate(field.departmentId, field.templateId), field.label].filter(Boolean).join(' · ');
-    return { field, base };
-  });
-  const options = fields.map(({ field, base }, index) => ({
-    id: JSON.stringify([base, field.fieldId, field.kind, index]), label: base, field,
+  const fields = report.customFields.map(field => ({
+    field, label: [nameOfDepartment(field.departmentId), nameOfTemplate(field.departmentId, field.templateId), field.label].filter(Boolean).join(' · '),
   }));
+  const duplicateLabels = new Map<string, string[]>();
+  for (const { label, field } of fields) duplicateLabels.set(label, [...(duplicateLabels.get(label) ?? []), field.groupId]);
+  const options = fields.map(({ field, label }) => {
+    const matches = duplicateLabels.get(label)!.sort();
+    return { id: field.groupId, label: matches.length > 1 ? label + ' · تعريف ' + (matches.indexOf(field.groupId) + 1) : label, field };
+  });
   const selected = options.find(option => option.id === selection);
-  const byTime = selection === 'weeks' ? report.weeks : selection === 'months' ? report.months : report.days;
-  const temporalLabel = selection === 'weeks' ? 'حسب الأسبوع' : selection === 'months' ? 'حسب الشهر' : 'حسب اليوم';
+  const dimension = grouping.find(group => group.id === selection);
+  const period = selection === 'weeks' || selection === 'months' ? selection : 'days';
   const field = selected?.field;
   const numeric = field?.numeric;
   const metricLabel = numericMetric === 'sum' ? 'المجموع' : 'المتوسط';
-  const chartLabel = selected ? selected.label + (numeric ? ' · ' + metricLabel + ' اليومي' : '') : temporalLabel;
-  const rows: ChartRow[] = field
+  const chartLabel = selected ? selected.label + (numeric ? ' · ' + metricLabel + ' اليومي' : '') : dimension?.label ?? trend[period];
+  const groupName = (id: string) => {
+    if (dimension?.id === 'departments') return nameOfDepartment(id) ?? id;
+    if (dimension?.id === 'employees') return employees.find(employee => employee.employeeId === id)?.name ?? id;
+    return stations.find(station => station.id === id)?.name ?? (id || 'دون محطة');
+  };
+  const rows: ReportChartRow[] = field
     ? numeric
-      ? field.numericDays.map(day => ({ label: day.date, value: day[numericMetric] }))
+      ? field.numericDays.map(day => ({ id: day.date, label: day.date, value: day[numericMetric] }))
       : field.breakdown.length
         ? [...field.breakdown].sort((a, b) => b.count - a.count || a.value.localeCompare(b.value, 'ar'))
-          .map(item => ({ label: item.value, value: item.count }))
-        : [{ label: 'الإجابات المسجّلة', value: field.filled }]
-    : [...byTime].filter(item => item.counted > 0).sort((a, b) => a.id.localeCompare(b.id))
-      .map(item => ({ label: item.id, value: item.counted }));
+          .map(item => ({ id: item.value, label: item.value, value: item.count }))
+        : [{ id: 'filled', label: 'الإجابات المسجّلة', value: field.filled }]
+    : dimension
+      ? report[dimension.id].filter(item => item.counted > 0).sort((a, b) => b.counted - a.counted)
+        .map(item => ({ id: item.id, label: groupName(item.id), value: item.counted }))
+      : [...report[period]].filter(item => item.counted > 0).sort((a, b) => a.id.localeCompare(b.id))
+        .map(item => ({ id: item.id, label: item.id, value: item.counted }));
   const metrics: [string, number][] = [
     ['الإنجازات المحتسبة', report.totals.counted],
     ['قيد الاعتماد', report.totals.pending],
@@ -72,10 +87,13 @@ export function WorkLogReportResults({ report, departments, templates, employees
   return <div className="grid min-w-0 gap-3 border-t border-slate-200 pt-4">
     <div className="no-print flex flex-wrap items-end justify-between gap-3">
       <label className="grid min-w-0 grow gap-1 font-semibold sm:max-w-md">عرض الرسم البياني حسب
-        <select className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3" value={selected ? selection : ['weeks', 'months'].includes(selection) ? selection : 'days'}
+        <select className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3" value={selected || dimension ? selection : period}
           onChange={event => setSelection(event.target.value)}>
           <optgroup label="الوقت">
             <option value="days">حسب اليوم</option><option value="weeks">حسب الأسبوع</option><option value="months">حسب الشهر</option>
+          </optgroup>
+          <optgroup label="مقارنة الإنجازات المحتسبة">
+            {grouping.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
           </optgroup>
           {!!options.length && <optgroup label="حقول نماذج الأقسام">
             {options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
@@ -102,24 +120,10 @@ export function WorkLogReportResults({ report, departments, templates, employees
         {metrics.map(([title, value]) => <div key={title}><dt className="text-xs">{title}</dt>
           <dd className="text-lg font-bold tabular-nums">{count.format(value)}</dd></div>)}
       </dl>
-      <h4 className="break-words font-bold">{chartLabel}</h4>
+
       {field && <p className="text-xs text-slate-700">الإجابات المسجّلة {count.format(field.filled)}
         {numeric && ' · المجموع ' + count.format(numeric.sum) + ' · المتوسط ' + count.format(numeric.average)}</p>}
-      {rows.length ? <ReportBars rows={rows} /> : <p className="text-sm text-slate-600">لا توجد إنجازات محتسبة ضمن عوامل التصفية.</p>}
+      <ReportBarChart title={chartLabel} rows={rows} />
     </section>
   </div>;
-}
-
-function ReportBars({ rows }: { rows: ChartRow[] }) {
-  const limit = rows.reduce((max, row) => Math.max(max, Math.abs(row.value)), 1);
-  return <dl className="divide-y divide-slate-200 rounded-lg border border-slate-200 px-3">
-    {rows.map(({ label, value }) => <div key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2">
-      <dt className="break-words text-xs font-semibold"><bdi>{label}</bdi></dt>
-      <dd className="font-mono text-xs tabular-nums">{count.format(value)}</dd>
-      <div aria-hidden="true" className="col-span-2 h-2 rounded-sm bg-slate-100">
-        <span className={'block h-full rounded-sm ' + (value < 0 ? 'bg-slate-600' : 'bg-blue-600')}
-          style={{ width: (100 * Math.abs(value) / limit) + '%' }} />
-      </div>
-    </div>)}
-  </dl>;
 }

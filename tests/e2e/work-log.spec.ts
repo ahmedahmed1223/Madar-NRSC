@@ -242,16 +242,20 @@ test('a manager builds a scoped report from department fields, exports its value
     await filters.getByRole('combobox', { name: 'نموذج الإنجاز' }).selectOption(template.id);
     await filters.getByRole('button', { name: 'عرض التقرير' }).click();
     const graph = page.getByRole('combobox', { name: 'عرض الرسم البياني حسب' });
+    const results = page.getByRole('region', { name: 'نتائج تقرير سجل العمل' });
+    for (const [group, label] of [['departments', 'حسب القسم'], ['employees', 'حسب الموظف'], ['stations', 'حسب المحطة']]) {
+      await graph.selectOption(group);
+      await expect(results.getByRole('figure', { name: label }).getByRole('definition')).toHaveText(/^(2|٢)$/);
+    }
     const category = graph.getByRole('option', { name: /نوع التغطية/ });
     await graph.selectOption(await category.getAttribute('value') ?? '');
-    const results = page.getByRole('region', { name: 'نتائج تقرير سجل العمل' });
     await expect(results.getByText('ميدانية', { exact: true })).toBeVisible();
     await expect(results.getByText('استديو', { exact: true })).toBeVisible();
     await results.screenshot({ path: info.outputPath('work-log-report-chart.png') });
     const numeric = graph.getByRole('option', { name: /عدد المواد/ });
     await graph.selectOption(await numeric.getAttribute('value') ?? '');
     await page.getByRole('combobox', { name: 'الحساب الرقمي' }).selectOption('average');
-    await expect(results.getByRole('heading', { name: /المتوسط اليومي/ })).toBeVisible();
+    await expect(results.getByRole('figure', { name: /المتوسط اليومي/ })).toBeVisible();
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'تصدير CSV' }).click();
     const csv = await readFile((await (await download).path())!, 'utf8');

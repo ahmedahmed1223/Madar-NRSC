@@ -110,7 +110,8 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
     if (row.status !== 'approved' && row.status !== 'recorded') continue;
     for (const field of row.templateSnapshot?.fields ?? []) {
       // Different departments and changed field definitions can carry different units.
-      const key = JSON.stringify([row.departmentId, row.templateId, field.id, field.label, field.kind, field.options, field.referenceKind]);
+      const key = JSON.stringify([row.departmentId, row.templateId, field.id, field.label, field.kind, field.options, field.referenceKind,
+        field.durationFrom, field.durationTo]);
       let group = groups.get(key);
       if (!group) {
         group = { departmentId: row.departmentId, templateId: row.templateId, fieldId: field.id,
@@ -131,19 +132,19 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
         ? [value ? 'نعم' : 'لا']
         : field.kind === 'choice' || field.kind === 'multiChoice' || field.kind === 'date' || field.kind === 'tags'
           ? Array.isArray(value) ? [...new Set(value)] : typeof value === 'string' ? [value] : []
-          : field.kind === 'reference' && row.referenceLabels?.[field.id] ? [row.referenceLabels[field.id]]
+          : (field.kind === 'reference' || field.kind === 'attachment') && row.referenceLabels?.[field.id] ? [row.referenceLabels[field.id]]
             : field.kind === 'referenceList' ? [...new Set(Object.values(row.referenceListLabels?.[field.id] ?? {}))] : [];
       for (const option of options) group.choices.set(option, (group.choices.get(option) ?? 0) + 1);
     }
   }
-  return [...groups.values()].map(({ numbers, choices, ...field }) => {
+  return [...groups].map(([groupId, { numbers, choices, ...field }]) => {
     const numericDays = [...numbers].sort(([a], [b]) => a.localeCompare(b)).map(([date, day]) => ({
       date, count: day.count, sum: day.sum, average: day.sum / day.count,
     }));
     const sum = numericDays.reduce((total, day) => total + day.sum, 0);
     const count = numericDays.reduce((total, day) => total + day.count, 0);
     return {
-      ...field,
+      ...field, groupId,
       numeric: count ? { count, sum, average: sum / count } : null,
       numericDays,
       breakdown: [...choices].map(([value, count]) => ({ value, count })),

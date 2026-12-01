@@ -13,6 +13,7 @@ import { navigateTo } from '../services/uiEvents';
 import { ApprovalsPanel } from '../components/workload/ApprovalsPanel';
 import { DepartmentWorkPanel } from '../components/workload/DepartmentWorkPanel';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
+import { ReportBarChart } from '../components/reports/ReportBarChart';
 import { useLiveData } from '../hooks/useLiveData';
 import { useCompleteCollections, CollectionCompletenessNotice, type CompleteCollectionsState } from '../hooks/useCompleteCollections';
 import { stationDay, timeOnly, when } from '../components/cards/cardUi';
@@ -278,11 +279,17 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
     (r) => String(groupBy === 'department' ? r.departmentId : groupBy === 'station' ? r.stationId || '' : r.roleName),
     (id) => (groupBy === 'department' ? departmentName(id) : groupBy === 'station' ? stationName(stations, id) : id || 'بدون دور')
   );
+  const stationChartRows = stationRows.filter(row => row.id).map(row => ({ id: row.id, label: row.name, value: row.open }));
+  const teamChartRows = teams.map(row => ({ id: row.id, label: row.name, value: row.open }))
+    .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label, 'ar'));
   const trend = dailyTrend(filteredItems, period, stationDay);
   const comparison = comparePeriods(filteredItems, period);
   const openNow = filteredItems.filter((i) => i.open);
   const freeNow = peopleRows.filter((r) => r.open === 0);
   const output = useMemo(() => productionSummary(seesEverything ? cards : cards.filter((c) => c.steps.some((s) => s.stationId && scope.has(s.stationId))), stepTypes, period), [cards, stepTypes, period, scope, seesEverything]);
+
+  const productionChartRows = output.byStation.filter(row => seesEverything || scope.has(row.stationId))
+    .map(row => ({ id: row.stationId, label: stationName(stations, row.stationId), value: row.steps }));
 
   // Drill-down: the items behind a figure.
   const pick = (list: WorkItem[], kind: DrillKind) => list.filter((i) => i.open && (kind === 'open' || (kind === 'late' ? i.overdue : i.blocked)));
@@ -639,6 +646,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
               <p className="text-2xs text-slate-500">
                 نقاط الحمل = وزن نوع المهمة × درجة تعقيدها (تُضبط الأوزان من الإعدادات)، وتشمل مراجعة الأخبار ومهام الجودة. «الحمل للفرد» يقسم النقاط المفتوحة على عدد أفراد المحطة. {LOAD_LEVEL_RULE} <span className="no-print">اضغط رقم المتأخرة أو المتعطلة لرؤية ما وراءه.</span>
               </p>
+              {completeness.status === 'ready' && stationChartRows.length > 1 && (
+                <ReportBarChart title="المهام المفتوحة حسب المحطة" rows={stationChartRows} />
+              )}
               <div role="region" tabIndex={0} aria-label="جدول مقارنة المحطات (يمكن تمريره أفقياً)" className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
                 <table className="w-full min-w-[46rem] text-xs">
                   <thead>
@@ -696,6 +706,12 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
               </span>
             </div>
             <p className="text-2xs text-slate-500">«متفرغ»: لا مهام مفتوحة عليه الآن. «حمل مرتفع»: نقاطه المفتوحة أكثر من 1.5 ضعف متوسط الأفراد المعروضين. «مناوب»: ضمن المناوبة الحالية.</p>
+            {completeness.status === 'ready' && teamChartRows.some(row => row.value > 0) && (
+              <ReportBarChart
+                title={`المهام المفتوحة لدى الأفراد حسب ${GROUP_NAMES[groupBy]}${teamChartRows.length > 8 ? ' · أعلى 8' : ''}`}
+                rows={teamChartRows.slice(0, 8)}
+              />
+            )}
             <div role="region" tabIndex={0} aria-label="جدول الفرق والأفراد (يمكن تمريره أفقياً)" className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
               <table className="w-full min-w-[46rem] text-xs">
                 <thead>
@@ -805,6 +821,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           <section className="space-y-2">
             <h2 className="text-sm font-bold text-slate-900">إسهام كل محطة</h2>
             <p className="text-2xs text-slate-500">المادة المشتركة تُحتسب مرة واحدة في الإجمالي أعلاه، وتظهر هنا عند كل محطة أنجزت فيها مهمة، بنقاط ما أنجزته.</p>
+            {completeness.status === 'ready' && productionChartRows.length > 0 && (
+              <ReportBarChart title="المهام المنجزة حسب المحطة" rows={productionChartRows} />
+            )}
             <div role="region" tabIndex={0} aria-label="جدول إسهام كل محطة (يمكن تمريره أفقياً)" className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
               <table className="w-full min-w-[36rem] text-xs">
                 <thead>
@@ -890,14 +909,21 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           </dl>
 
           {file.byType.length > 0 && (
-            <section className="space-y-2">
-              <h3 className="text-sm font-bold text-slate-900">حسب نوع العمل</h3>
-              <div className="flex flex-wrap gap-2">
-                {file.byType.map((t) => (
-                  <span key={t.typeName} className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"><b>{t.typeName}</b>: {t.count} ({points(t.points)})</span>
-                ))}
-              </div>
-            </section>
+            completeness.status === 'ready' ? (
+              <ReportBarChart
+                title="الأعمال المنجزة حسب النوع"
+                rows={file.byType.map(row => ({ id: row.typeName, label: `${row.typeName} · ${points(row.points)}`, value: row.count }))}
+              />
+            ) : (
+              <section className="space-y-2">
+                <h3 className="text-sm font-bold text-slate-900">حسب نوع العمل</h3>
+                <div className="flex flex-wrap gap-2">
+                  {file.byType.map((t) => (
+                    <span key={t.typeName} className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"><b>{t.typeName}</b>: {t.count} ({points(t.points)})</span>
+                  ))}
+                </div>
+              </section>
+            )
           )}
 
           {file.days.length > 0 && (
