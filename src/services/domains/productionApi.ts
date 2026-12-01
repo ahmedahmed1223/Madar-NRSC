@@ -386,7 +386,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
   }
 
   function getBulletinFormats(): BulletinFormat[] {
-    return getStored<BulletinFormat[]>(COLLECTIONS.bulletinFormats.storageKey, []).filter((f) => !f.deletedAt);
+    return getSnapshot<BulletinFormat[]>(COLLECTIONS.bulletinFormats.storageKey, []).filter((f) => !f.deletedAt);
   }
 
   function bulletinActor() {
@@ -748,7 +748,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
 
   // --- WORKFLOW TEMPLATES ---
   function getWorkflowTemplates(): WorkflowTemplate[] {
-    return getStored<WorkflowTemplate[]>(COLLECTIONS.workflowTemplates.storageKey, []).filter((t) => !t.deletedAt);
+    return getSnapshot<WorkflowTemplate[]>(COLLECTIONS.workflowTemplates.storageKey, []).filter((t) => !t.deletedAt);
   }
 
   function saveWorkflowTemplate(template: WorkflowTemplate): WorkflowTemplate {

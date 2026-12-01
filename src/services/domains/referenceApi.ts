@@ -94,7 +94,7 @@ export function createReferenceApi(deps: ApiDomainDeps) {
   }
 
   function getPronunciationTerms(): PronunciationTerm[] {
-    return getStored(COLLECTIONS.pronunciationTerms.storageKey, []);
+    return getSnapshot(COLLECTIONS.pronunciationTerms.storageKey, []);
   }
 
   async function getSavedNewsFilterRows(signal?: AbortSignal): Promise<SavedNewsFilterRow[]> {
@@ -204,7 +204,7 @@ export function createReferenceApi(deps: ApiDomainDeps) {
 
   function getPersonalNotes(): PersonalNote[] {
     const userId = deps.getCurrentUser().id;
-    return getStored<PersonalNote[]>(COLLECTIONS.personalNotes.storageKey, []).filter(({ ownerId }) => ownerId === userId);
+    return getSnapshot<PersonalNote[]>(COLLECTIONS.personalNotes.storageKey, []).filter(({ ownerId }) => ownerId === userId);
   }
 
   function savePersonalNote(input: Pick<PersonalNote, 'title' | 'body' | 'pinned'> & { id?: string }): PersonalNote {
@@ -230,7 +230,7 @@ export function createReferenceApi(deps: ApiDomainDeps) {
 
   function getPersonalTasks(): PersonalTask[] {
     const ownerId = deps.getCurrentUser().id;
-    return getStored<PersonalTask[]>(COLLECTIONS.personalTasks.storageKey, []).filter((task) => task.ownerId === ownerId);
+    return getSnapshot<PersonalTask[]>(COLLECTIONS.personalTasks.storageKey, []).filter((task) => task.ownerId === ownerId);
   }
 
   function savePersonalTask(id: string, input: PersonalTaskInput): PersonalTask {
@@ -246,7 +246,7 @@ export function createReferenceApi(deps: ApiDomainDeps) {
 
   // --- PLANNING DIARY ---
   function getDiary(): DiaryEntry[] {
-    return getStored<DiaryEntry[]>(COLLECTIONS.diary.storageKey, []).filter((e) => !e.deletedAt);
+    return getSnapshot<DiaryEntry[]>(COLLECTIONS.diary.storageKey, []).filter((e) => !e.deletedAt);
   }
 
   function saveDiaryEntry(data: Partial<DiaryEntry>): DiaryEntry {
@@ -283,7 +283,7 @@ export function createReferenceApi(deps: ApiDomainDeps) {
   }
 
   function getProductionPeople(): ProductionPerson[] {
-    return getStored(COLLECTIONS.productionPeople.storageKey, []);
+    return getSnapshot(COLLECTIONS.productionPeople.storageKey, []);
   }
 
   function saveProductionPerson(data: Partial<ProductionPerson>): ProductionPerson {
@@ -304,7 +304,7 @@ export function createReferenceApi(deps: ApiDomainDeps) {
 
   // --- RESOURCES & BOOKINGS ---
   function getResources(includeInactive = true): Resource[] {
-    return getStored<Resource[]>(COLLECTIONS.resources.storageKey, []).filter((r) => !r.deletedAt && (includeInactive || r.isActive !== false));
+    return getSnapshot<Resource[]>(COLLECTIONS.resources.storageKey, []).filter((r) => !r.deletedAt && (includeInactive || r.isActive !== false));
   }
 
   function saveResource(data: Partial<Resource>): Resource {
@@ -320,7 +320,7 @@ export function createReferenceApi(deps: ApiDomainDeps) {
   }
 
   function getBookings(): Booking[] {
-    return getStored<Booking[]>(COLLECTIONS.bookings.storageKey, []).filter((b) => !b.deletedAt);
+    return getSnapshot<Booking[]>(COLLECTIONS.bookings.storageKey, []).filter((b) => !b.deletedAt);
   }
 
   function deleteResource(id: string): void {

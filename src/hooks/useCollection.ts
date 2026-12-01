@@ -45,7 +45,7 @@ export function useCollection<T>(
 	const key = collections.join(",");
 	const selection = useMemo(
 		() =>
-			collectionSelection(dataStore, key.split(",") as CollectionName[], () =>
+			collectionSelection(dataStore, (key ? key.split(",") : []) as CollectionName[], () =>
 				selector.current(),
 			),
 		[key],

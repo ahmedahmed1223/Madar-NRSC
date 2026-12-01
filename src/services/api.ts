@@ -65,64 +65,6 @@ import { createProductionApi, type EpisodeSummaries, type GuestEpisodeSummary } 
 
 export type { WireFeedStatus, NewsArchivePage, WireStatusInfo, NewsRevision, GuestEpisodeSummary, EpisodeSummaries };
 
-// Role-based permission checker
-export function hasPermission(
-  role: UserRole,
-  action:
-    | 'MANAGE_USERS'
-    | 'PUBLISH_NEWS'
-    | 'APPROVE_NEWS'
-    | 'EDIT_ANY_NEWS'
-    | 'CREATE_NEWS'
-    | 'DELETE_NEWS'
-    | 'MANAGE_BREAKING'
-    | 'MANAGE_PROGRAMS'
-    | 'MANAGE_RUNDOWN'
-    | 'MANAGE_GUESTS'
-    | 'MANAGE_TASKS'
-    | 'MANAGE_MEDIA'
-    | 'VIEW_AUDIT_LOGS'
-    | 'SYSTEM_SETTINGS'
-): boolean {
-  switch (role) {
-    case 'SUPER_ADMIN':
-    case 'ADMIN':
-      return true;
-    case 'EDITOR':
-      return [
-        'PUBLISH_NEWS',
-        'APPROVE_NEWS',
-        'EDIT_ANY_NEWS',
-        'CREATE_NEWS',
-        'MANAGE_BREAKING',
-        'MANAGE_GUESTS',
-        'MANAGE_TASKS',
-        'MANAGE_MEDIA',
-        'DELETE_NEWS',
-      ].includes(action);
-    case 'JOURNALIST':
-      return ['CREATE_NEWS', 'MANAGE_MEDIA'].includes(action);
-    case 'PRODUCER':
-      return [
-        'MANAGE_PROGRAMS',
-        'MANAGE_RUNDOWN',
-        'MANAGE_GUESTS',
-        'MANAGE_TASKS',
-        'MANAGE_MEDIA',
-      ].includes(action);
-    case 'PRESENTER':
-      return ['MANAGE_GUESTS'].includes(action);
-    case 'REPORTER':
-      return ['CREATE_NEWS', 'MANAGE_MEDIA'].includes(action);
-    case 'MEDIA':
-      return ['MANAGE_MEDIA'].includes(action);
-    case 'VIEWER':
-      return false;
-    default:
-      return false;
-  }
-}
-
 const htmlText = (html: string | undefined) => (html || '').replace(/<[^>]*>/g, ' ');
 const versionOf = (r: { updatedAt?: string; createdAt?: string }) => `${r.updatedAt || ''}|${r.createdAt || ''}`;
 const newsSearchTitle = (news: NewsItem) => [news.title, news.shortTitle];
@@ -341,11 +283,11 @@ export class ApiService {
 
   // --- DUTY ROSTER ---
   static getManualRoster(): RosterEntry[] {
-    return getStored<RosterEntry[]>(COLLECTIONS.roster.storageKey, []).filter(entry => !entry.deletedAt);
+    return getSnapshot<RosterEntry[]>(COLLECTIONS.roster.storageKey, []).filter(entry => !entry.deletedAt);
   }
 
   static getRosterPlans(): RosterPlanRecord[] {
-    return getStored<(RosterPlanRecord & { deletedAt?: string })[]>(COLLECTIONS.rosterPlans.storageKey, [])
+    return getSnapshot<(RosterPlanRecord & { deletedAt?: string })[]>(COLLECTIONS.rosterPlans.storageKey, [])
       .filter(record => !record.deletedAt);
   }
 
@@ -542,13 +484,13 @@ export class ApiService {
 
   // --- TEAM COMMENTS ---
   static getComments(target?: Pick<CommentTarget, 'kind' | 'id'>): TeamComment[] {
-    const all = getStored<TeamComment[]>(COLLECTIONS.comments.storageKey, []).filter((c: any) => !c.deletedAt);
+    const all = getSnapshot<TeamComment[]>(COLLECTIONS.comments.storageKey, []).filter((c: any) => !c.deletedAt);
     const list = target ? all.filter((c) => c.target.kind === target.kind && c.target.id === target.id) : all;
     return [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   static getReviewThreads(collection: ReviewThread['collection'], entityId: string): ReviewThread[] {
-    return getStored<ReviewThread[]>(COLLECTIONS.reviewThreads.storageKey, []).filter(t => t.collection === collection && t.entityId === entityId);
+    return getSnapshot<ReviewThread[]>(COLLECTIONS.reviewThreads.storageKey, []).filter(t => t.collection === collection && t.entityId === entityId);
   }
   static createReviewThread(input: Omit<ReviewThread, 'id' | 'createdById' | 'createdAt' | 'resolved'>, id = newId('review')): ReviewThread {
     const existing = getStored<ReviewThread[]>(COLLECTIONS.reviewThreads.storageKey, []).find(t => t.id === id);
@@ -588,7 +530,7 @@ export class ApiService {
 
   // --- ON AIR ---
   static getOnAirStates(): OnAirState[] {
-    return getStored<OnAirState[]>(COLLECTIONS.onAir.storageKey, []);
+    return getSnapshot<OnAirState[]>(COLLECTIONS.onAir.storageKey, []);
   }
 
   static getOnAir(episodeId: string): OnAirState | null {
@@ -624,7 +566,7 @@ export class ApiService {
 
   // --- ON-AIR ALERTS ---
   static getCues(): Cue[] {
-    return getStored<Cue[]>(COLLECTIONS.cues.storageKey, []);
+    return getSnapshot<Cue[]>(COLLECTIONS.cues.storageKey, []);
   }
 
   static sendCue(message: string, level: Cue['level'], targetDepartmentIds: string[], episodeId?: string): Cue {
@@ -763,7 +705,7 @@ export class ApiService {
   // --- NOTIFICATION PREFERENCES & DELIVERY ---
   static getMyNotificationPrefs(): NotificationPrefs {
     const me = this.getCurrentUser().id;
-    const own = getStored<NotificationPrefs[]>(COLLECTIONS.notificationPrefs.storageKey, []).find((p) => p.userId === me);
+    const own = getSnapshot<NotificationPrefs[]>(COLLECTIONS.notificationPrefs.storageKey, []).find((p) => p.userId === me);
     return own ? { ...defaultPrefs(me), ...own } : defaultPrefs(me);
   }
 
@@ -836,7 +778,7 @@ export class ApiService {
 
   // --- STORY EDIT LOCKS ---
   static getEditLocks(): EditLock[] {
-    return getStored<EditLock[]>(COLLECTIONS.editLocks.storageKey, []);
+    return getSnapshot<EditLock[]>(COLLECTIONS.editLocks.storageKey, []);
   }
 
   /** Active lock on a story held by someone else (null when free or held by me). */
@@ -942,7 +884,7 @@ export class ApiService {
 
   // --- NOTIFICATIONS ---
   static getNotifications(): AppNotification[] {
-    return getStored<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, []);
+    return getSnapshot<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, []);
   }
 
   /** Notifications addressed to the signed-in user (the full list also holds ones sent to colleagues). */
@@ -999,7 +941,7 @@ export class ApiService {
 
   // --- LOGGING ---
   static getActivityLogs(): ActivityLog[] {
-    return getStored<ActivityLog[]>(STORAGE_KEYS.ACTIVITY_LOGS, []);
+    return getSnapshot<ActivityLog[]>(STORAGE_KEYS.ACTIVITY_LOGS, []);
   }
 
   static logActivity(action: string, entityType: string, entityId: string, entityTitle: string, summaryAr: string): void {
