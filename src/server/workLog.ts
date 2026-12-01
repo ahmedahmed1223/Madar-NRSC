@@ -766,6 +766,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       res.status(403).json({ error: 'لا تملك صلاحية إدارة نماذج هذا القسم.' }); return;
     }
     db.writeRow('workLogConfigs', value.departmentId, value, 0, auth.user.id);
+    changed();
     res.json({ success: true });
   });
   router.post('/entries', (req, res) => {

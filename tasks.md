@@ -1,9 +1,8 @@
 # توثيق مهام مشروع نظام إدارة الأخبار وإعداد البرامج (tasks.md)
-| **المرحلة 15** | الإصدار 4: غرفة أخبار واحدة لعدة محطات (المحطات، بطاقات الإنتاج، متابعة اليوم، الأعباء والأداء، تسليم المناوبة) | مكتملة | 100% |
 
-حالة المشروع العامة: **الإصدار 4.5.0 — جاهز للإنتاج كنظام متعدد المستخدمين (خادم واحد + SQLite)**  
-تاريخ آخر تدقيق: **2026/09**  
-المعمارية: **Modular Layered Monolith (React 19 + TypeScript + Tailwind CSS + Express + SQLite)**  
+حالة المشروع العامة: **الإصدار 5.9.0+ — جاهز للإنتاج كنظام متعدد المستخدمين والمحطات (SQLite + PostgreSQL)**  
+تاريخ آخر تدقيق: **2026/12** — راجع خطة الصقل والمعالجة الأحدث في [`docs/superpowers/plans/2026-12-01-qa-audit-v5.9-remediation-plan.md`](docs/superpowers/plans/2026-12-01-qa-audit-v5.9-remediation-plan.md)  
+المعمارية: **Modular Layered Monolith (React 19 + TypeScript + Tailwind CSS + Express + SQLite / PostgreSQL)**  
 الاتجاه البصري: **Arabic First (RTL) مع خطوط IBM Plex Sans Arabic و Cairo**
 
 ---

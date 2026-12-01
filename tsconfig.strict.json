@@ -5,8 +5,14 @@
   },
   "include": [
     "src/services/http.ts",
+    "src/hooks/useCollection.ts",
+    "src/hooks/useCompleteCollections.tsx",
+    "src/hooks/useNewsDraftPersistence.ts",
     "src/server/rateLimit.ts",
     "src/server/networkDestinations.ts",
-    "src/server/storedSecrets.ts"
+    "src/server/storedSecrets.ts",
+    "src/server/announcementHtml.ts",
+    "src/server/sqlConsole.ts",
+    "src/shared/assignedWork.ts"
   ]
 }
