@@ -50,7 +50,7 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
     const departments = departmentsOf(settings);
     const scope = departmentWorkScope(auth.user.id, departments);
     const admin = ['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role);
-    const allowed = moduleAllowed(auth, 'bulletins') && auth.can('bulletins.manage') &&
+    const allowed = moduleAllowed(auth, 'bulletins', auth.user.stationId) && auth.can('bulletins.manage') &&
       (admin || scope.led.length > 0);
     const eligibility = assignmentScope(auth.user, settings);
     const staff = allowed ? db.listCollection('users').map(row => row.d as User).filter(user =>
@@ -63,9 +63,9 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
     if (!scope.allowed) { res.status(403).json({ error: 'الاستيراد متاح لمسؤول النشرات الذي يدير القسم.' }); return; }
     res.json({
       staff: scope.staff.map(({ id, fullName, stationId }) => ({ id, fullName, stationId })),
-      programmes: db.listCollection('programs').filter(row => canRead(req.auth!, 'programs', row.d))
+      programmes: db.listCollection('programs').filter(row => row.d && !row.d.deletedAt && canRead(req.auth!, 'programs', row.d))
         .map(row => ({ id: row.id, title: row.d.title || row.d.name || row.id })),
-      tasksEnabled: moduleAllowed(req.auth!, 'tasks') && req.auth!.can('tasks.create_assign'),
+      tasksEnabled: moduleAllowed(req.auth!, 'tasks', req.auth!.user.stationId) && req.auth!.can('tasks.create_assign'),
     });
   });
   router.post('/', (req, res, next) => {
@@ -77,11 +77,11 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
     const payload = parsed.data;
     if (payload.programmeId) {
       const programme = db.getRow('programs', payload.programmeId)?.d;
-      if (!programme || !canRead(auth, 'programs', programme)) {
+      if (!programme || programme.deletedAt || !canRead(auth, 'programs', programme)) {
         res.status(403).json({ error: 'البرنامج المحدد غير متاح.' }); return;
       }
     }
-    if (payload.taskMode !== 'none' && (!moduleAllowed(auth, 'tasks') || !auth.can('tasks.create_assign'))) {
+    if (payload.taskMode !== 'none' && (!moduleAllowed(auth, 'tasks', auth.user.stationId) || !auth.can('tasks.create_assign'))) {
       res.status(403).json({ error: 'لا تملك صلاحية إنشاء التكليفات.' }); return;
     }
     const people = new Map(scope.staff.map(user => [user.id, user]));

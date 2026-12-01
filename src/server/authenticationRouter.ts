@@ -10,9 +10,11 @@ import { createDemoAccountReader } from './seed';
 import { createFirstAdministrator, loginSetupMode } from './loginSetup';
 import { createRateLimiter } from './rateLimit';
 import { generateTotpSecret, otpauthUrl, verifyTotp } from './totp';
+import { departmentsOf } from '../shared/departments';
+import { accountSecurityAdminError } from './permissionChanges';
 import {
   LOCKOUT_MS, MAX_FAILED_LOGINS, buildAuthContext, clearSessionCookie, getDummyHash,
-  hashPassword, markTemporaryPassword, temporaryPasswordExpired, newSessionToken,
+  hashPassword, loadRoles, markTemporaryPassword, temporaryPasswordExpired, newSessionToken,
   requireAuth, requirePermission, sessionIdFromToken, setSessionCookie,
   validatePasswordStrength, verifyPassword,
 } from './auth';
@@ -230,9 +232,8 @@ export function authenticationRouter(options: {
     wrap(async (req, res) => {
       const target = db.getRow('users', req.params.id)?.d as User | undefined;
       if (!target) throw new HttpError(404, 'المستخدم غير موجود');
-      if (target.role === 'SUPER_ADMIN' && req.auth!.user.role !== 'SUPER_ADMIN') {
-        throw new HttpError(403, 'فقط مدير النظام العام يمكنه تعيين كلمة مرور مدير عام');
-      }
+      const denied = accountSecurityAdminError(req.auth!, target, loadRoles(db), departmentsOf(db.getRow('settings', 'singleton')?.d));
+      if (denied) throw new HttpError(403, denied);
       const weak = validatePasswordStrength(req.body?.password);
       if (weak) throw new HttpError(400, weak);
       const owner = db.getCredentialsByEmail(target.email.toLowerCase());
@@ -317,9 +318,8 @@ export function authenticationRouter(options: {
   app.post('/api/v1/users/:id/2fa/reset', requirePermission('users.suspend_delete'), (req: ApiRequest, res) => {
     const target = db.getRow('users', req.params.id)?.d as User | undefined;
     if (!target) throw new HttpError(404, 'المستخدم غير موجود');
-    if (target.role === 'SUPER_ADMIN' && req.auth!.user.role !== 'SUPER_ADMIN') {
-      throw new HttpError(403, 'فقط مدير النظام العام يمكنه إعادة ضبط حساب مدير عام');
-    }
+    const denied = accountSecurityAdminError(req.auth!, target, loadRoles(db), departmentsOf(db.getRow('settings', 'singleton')?.d));
+    if (denied) throw new HttpError(403, denied);
     db.setTotp(target.id, null, false);
     db.deleteUserSessions(target.id);
     setTwoFactorFlag(target.id, false, req.auth!.user.id);

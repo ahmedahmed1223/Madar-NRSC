@@ -120,7 +120,7 @@ export function announcementsRouter(
 						archivedAt: announcement.archivedAt,
 						acknowledgedAt: own?.acknowledgedAt,
 					};
-					if (auth.can("announcements.publish")) {
+					if (auth.can("announcements.publish") && (announcement.authorId === auth.user.id || auth.can("system.settings"))) {
 						record.recipientCount = recipients.length;
 						record.displayedCount = recipients.filter(
 							(id) => receipts?.get(id)?.displayedAt,
@@ -277,6 +277,9 @@ export function announcementsRouter(
 		endpoint((auth, req) => {
 			requirePublisher(auth);
 			const row = getAnnouncement(String(req.params.id), auth);
+			if (row.d.authorId !== auth.user.id && !auth.can("system.settings")) {
+				throw new AnnouncementError(403, "يقتصر تقرير الاطلاع على ناشر التعميم أو مدير النظام");
+			}
 			const profiles = new Map(users().map((user) => [user.id, user]));
 			const receipts = new Map(
 				db
@@ -312,6 +315,9 @@ export function announcementsRouter(
 		endpoint((auth, req) => {
 			requirePublisher(auth);
 			const row = getAnnouncement(String(req.params.id), auth);
+			if (row.d.authorId !== auth.user.id && !auth.can("system.settings")) {
+				throw new AnnouncementError(403, "تقتصر أرشفة التعميم على ناشره أو مدير النظام");
+			}
 			const archive =
 				typeof req.body?.archived === "boolean"
 					? req.body.archived

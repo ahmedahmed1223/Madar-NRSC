@@ -39,7 +39,9 @@ export async function enterWorkspace(page: Page) {
   const main = page.locator('main');
   await expect(main).toBeAttached();
   const setup = page.getByRole('region', { name: 'الإعداد السريع للنظام' });
-  if (await setup.isVisible()) await setup.getByRole('button', { name: 'رجوع', exact: true }).click();
+  if (await setup.isVisible()) {
+    await setup.getByRole('button', { name: 'رجوع', exact: true }).click({ timeout: 5_000 }).catch(() => {});
+  }
   await expect(main).toBeVisible();
 }
 

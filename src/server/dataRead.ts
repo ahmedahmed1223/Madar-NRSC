@@ -2,6 +2,9 @@ import { Router } from "express";
 import { requireAuth } from "./auth";
 import { requireModule } from "./moduleAccess";
 import { isValidCollectionPageCursor, type SyncService } from "./sync";
+import { assignedWorkOnly } from "../shared/assignedWork";
+import { findUserRole } from "../shared/rbac";
+import { canOpenScreen } from "../shared/screens";
 import {
 	PAGED_BOOTSTRAP_COLLECTIONS,
 	isCollectionName,
@@ -23,10 +26,14 @@ export function dataReadRouter(
 		});
 	});
   router.get('/operational-summary', requireAuth, requireModule('reports'), (req, res) => {
+    const auth = req.auth!;
+    if (assignedWorkOnly(auth.can) || !canOpenScreen('reports', findUserRole(auth.user, auth.roles), auth.can, auth.user.role === 'SUPER_ADMIN')) {
+      throw error(403, 'لا تملك صلاحية عرض التقارير التشغيلية');
+    }
     const { days = '30', category = '', department = '' } = req.query;
     if (typeof days !== 'string' || !['', '7', '30', '90', '365'].includes(days) || typeof category !== 'string' || category.length > 160 || typeof department !== 'string' || department.length > 128) throw error(400, 'فلاتر التقرير غير صالحة');
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: sync.operationalSummary(req.auth!, { days, category, department }) });
+    res.json({ success: true, data: sync.operationalSummary(auth, { days, category, department }) });
   });
 	router.get("/workload-summary", requireAuth, requireModule("reports"), (req, res) => {
 		const auth = req.auth!;

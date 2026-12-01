@@ -23,6 +23,8 @@ import { statusLabel } from '../shared/labels';
 import { stepTypesOf } from '../shared/productionCards';
 
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
+import { managerScope } from '../shared/managerToday';
+import { departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { roleAuditEntries, settingsAuditEntries, userAuditEntries, type AuditEntryDraft } from '../shared/auditTrail';
 import { mergeCardOutputs } from './cardConsolidation';
 
@@ -437,14 +439,14 @@ export class SyncService {
     return operationalReport(this.db, auth, row => this.visible(auth, row), filters);
   }
 
-  /** Complete workload rows, including archived news, projected through the same read ACL as bootstrap. */
+  /** Complete workload rows, including archived news, projected through the same read ACL as bootstrap and scoped to workload permissions. */
   workloadSummary(auth: AuthContext) {
     const settings = this.lookup('settings', SINGLETON_ID);
     const readable = (collection: CollectionName) => this.db.listCollection(collection)
       .filter(row => row.d && !row.d.deletedAt && this.visible(auth, row))
       .map(row => row.d);
     const users = readable('users').filter(user => user.isActive !== false);
-    return collectWork({
+    const items = collectWork({
       cards: readable('productionCards'),
       tasks: readable('tasks'),
       requests: readable('requests'),
@@ -452,6 +454,27 @@ export class SyncService {
       users,
       stepTypes: stepTypesOf(settings),
       taskCategories: taskCategoriesOf(settings),
+    });
+    const canViewAll = auth.can('workload.view_all');
+    const canViewStation = auth.can('workload.view');
+    const canViewDept = auth.can('workload.view_department');
+    const allStations = stationsOf(settings);
+    const allowedStations = managerScope(auth.user, allStations, canViewAll, stationGroupsOf(settings));
+    if (canViewAll) return items;
+    const departments = departmentsOf(settings);
+    const ledScope = departmentWorkScope(auth.user.id, departments);
+    const ownDeptId = findDepartmentId(auth.user, departments);
+    const usersById = new Map(users.map(user => [user.id, user]));
+    const deptOnly = canViewDept && !canViewStation;
+    return items.filter(item => {
+      if (item.userId === auth.user.id) return true;
+      const person = item.userId ? usersById.get(item.userId) : undefined;
+      const itemStation = item.stationId || person?.stationId;
+      if (itemStation && allowedStations.size > 0 && !allowedStations.has(itemStation)) return false;
+      if (!deptOnly) return true;
+      const itemDept = person ? findDepartmentId(person, departments) : undefined;
+      if (itemDept && ownDeptId && itemDept === ownDeptId) return true;
+      return !!(person && ledScope.departmentFor(person));
     });
   }
 
