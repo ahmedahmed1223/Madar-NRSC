@@ -246,6 +246,8 @@ self.addEventListener('push', (event) => {
       tag: data.tag || undefined,
       renotify: !!data.tag,
       requireInteraction: !!data.urgent,
+      vibrate: data.urgent ? [200, 100, 200, 100, 300] : [150, 50, 150],
+      actions: [{ action: 'open', title: 'فتح في مدار' }],
       dir: 'rtl',
       lang: 'ar',
       icon: '/icon-192.png',

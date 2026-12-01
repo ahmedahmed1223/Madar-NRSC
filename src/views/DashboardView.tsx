@@ -13,6 +13,7 @@ import { NewsItem, Program, Episode, EditorialTask, Guest, BreakingNews, User, C
 import { AppView } from '../components/layout/Sidebar';
 
 import { MyWorkPanel } from '../components/dashboard/MyWorkPanel';
+import { PWAMobilePrompt } from '../components/common/PWAMobilePrompt';
 import { TodayStatusPanel } from '../components/dashboard/TodayStatusPanel';
 import { DashboardMetrics } from '../components/dashboard/DashboardMetrics';
 import { isManagerRole, issuesInScope, managerScope, reviewableNews, stationGroupsOf } from '../shared/managerToday';
@@ -321,6 +322,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
       </header>
+
+      <PWAMobilePrompt onOpenNotificationSettings={() => onNavigate('notifications')} />
 
       {canOpen('news') && criticalNews.length > 0 && (
         <section aria-labelledby="dashboard-critical-title" className="rounded-xl border border-red-200 bg-red-50">

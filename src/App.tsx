@@ -36,6 +36,7 @@ import { Sidebar, personalBadgeCounts } from './components/layout/Sidebar';
 import { cardProductionAssignment } from './shared/productionCards';
 import { assignedWorkOnly } from './shared/assignedWork';
 import { Topbar } from './components/layout/Topbar';
+import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
@@ -944,7 +945,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
               تحذير تخزين: {storageWarning}
             </div>
           )}
-          <main id="app-main" tabIndex={-1} className="workspace-content flex-1 w-full mx-auto pb-12">
+          <main id="app-main" tabIndex={-1} className="workspace-content flex-1 w-full mx-auto pb-24 md:pb-12">
             <ViewErrorBoundary key={`${activeNav}:${activeBulletinId || ''}:${selectedEpisodeId || ''}`} onHome={() => setActiveNav('dashboard')}>
             <Suspense
               fallback={<div role="status" className="workspace-loading text-sm font-semibold text-slate-600">جارٍ تحميل {screenTitle(activeNav).split(' · ')[0]}…</div>}
@@ -1352,7 +1353,16 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
             </Suspense>
             </ViewErrorBoundary>
           </main>
-          <div id="form-page-root" className="workspace-content flex-1 pb-12 w-full empty:hidden" />
+          <div id="form-page-root" className="workspace-content flex-1 pb-24 md:pb-12 w-full empty:hidden" />
+          {!['on-air', 'studio-screen', 'wallboard'].includes(activeNav) && (
+            <MobileBottomNav
+              currentUser={currentUser}
+              activeNav={activeNav}
+              onNavigate={(navId) => openLink(`/${navId}`)}
+              onOpenMenu={() => setIsMobileSidebarOpen(true)}
+              badgeCounts={personalBadgeCounts(currentUser, newsList, tasks, episodes)}
+            />
+          )}
         </div>
       </div>
 
