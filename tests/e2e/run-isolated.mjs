@@ -109,7 +109,18 @@ if (args.includes('--list') || args.includes('--help')) {
     process.stderr.write(listing.stderr || listing.stdout || 'Unable to list browser tests.\n');
     process.exitCode = 1;
   } else {
-    const files = testFiles(JSON.parse(listing.stdout));
+    let files = testFiles(JSON.parse(listing.stdout)).sort();
+    const shard = process.env.E2E_FILE_SHARD;
+    if (shard) {
+      const match = /^(\d+)\/(\d+)$/.exec(shard);
+      if (!match || Number(match[1]) < 1 || Number(match[1]) > Number(match[2]) || Number(match[2]) > 32) {
+        throw new Error('E2E_FILE_SHARD must be an index/total pair, for example 1/4.');
+      }
+      const index = Number(match[1]) - 1;
+      const total = Number(match[2]);
+      files = files.filter((_, fileIndex) => fileIndex % total === index);
+      console.log(`Browser file shard ${shard}: ${files.length} files.`);
+    }
     if (!files.length) throw new Error('No matching browser test files.');
     const concurrency = Number(process.env.E2E_FILE_WORKERS || 2);
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
@@ -122,6 +133,7 @@ if (args.includes('--list') || args.includes('--help')) {
     let next = 0;
     try {
       await cp('dist', distDir, { recursive: true });
+      await cp('dist-server', path.join(snapshot, 'dist-server'), { recursive: true });
       await cp('bridge', path.join(snapshot, 'bridge'), { recursive: true });
       await build({ entryPoints: ['tests/e2e/offline-test-entry.ts'], bundle: true, format: 'esm', platform: 'browser',
         outfile: path.join(distDir, 'offline-store-test.js') });

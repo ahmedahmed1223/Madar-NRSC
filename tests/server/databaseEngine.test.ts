@@ -18,7 +18,7 @@ const basicOptions: DatabaseEngineConfig = { defaultEngine: 'sqlite', postgresSc
 const postgresUrl = process.env.POSTGRES_TEST_URL;
 
 it('exposes engine settings only to database administrators and keeps SQLite as the default', async () => {
-  const fixture = await createTestServer();
+  const fixture = await createTestServer({ DATABASE_ENGINE: 'sqlite', POSTGRES_URL: '' });
   try {
     const journalist = await loginAgent(fixture.app, 'journalist@akhbar.tv');
     await journalist.get('/api/v1/db/engine').expect(403);

@@ -1,12 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ExternalLink, FileText, Gavel, LayoutTemplate, Link2, Paperclip, Pencil, Play, Send, Sparkles, Undo2, UserPlus, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ExternalLink, FileText, Gavel, LayoutTemplate, Link2, Lock, Paperclip, Pencil, Play, Send, Sparkles, Undo2, UserPlus, Users, X } from 'lucide-react';
+import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
+import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
+import { apiFetch } from '../../services/http';
+import type { TaskDeliverable } from '../../shared/workContext';
 import { apiService } from '../../services/api';
+import { RELATED_ENTITY_LABELS } from '../../services/taskBoard';
+import { canOpenWorkTarget, cardTargetPath } from '../../services/workTargetAccess';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { CardBriefReview } from './CardBriefReview';
+import { CardConsolidationControl } from './CardConsolidationControl';
 import { CardTimingValues } from './CardTimingValues';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
+import { CommentThread } from '../comments/CommentThread';
+import { stepReceiptDeadline, stepReceiptPending, stepStartError } from '../../shared/cardExecution';
+import { newId } from '../../shared/ids';
+import { fromLocalInputValue } from '../../shared/dates';
 import { stepLaborMinutes } from '../../shared/cardExecutionTiming';
-import { confirmDialog } from '../../services/dialogs';
+import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { confirmSaved } from '../../services/confirmSave';
 import { notify } from '../../services/notify';
 import { navigateTo } from '../../services/uiEvents';
@@ -16,13 +27,16 @@ import {
   REVIEW_STEP_TYPES,
   canClaimStep,
   canGovernCard,
+  canReviewCardStep,
   canSendBack,
   cardContributions,
+  cardCloseError,
   cardHoldReason,
   cardKindName,
   cardProgress,
   cardState,
   complexityName,
+  hasConfiguredWorkflow,
   isCardLate,
   isStepOpen,
   isStepOwnLate,
@@ -39,7 +53,9 @@ import { stationName, stationScope, stationsOf } from '../../shared/stations';
 import { assignmentScope } from '../../shared/assignmentScope';
 import { minutesLabel } from '../../shared/workload';
 import { AR, countLabel } from '../../shared/arabicPlural';
-import { CARD_STATE_STYLE, INPUT, LABEL, STEP_STATUS_STYLE, candidateLabel, cardCandidates, when } from './cardUi';
+import { CARD_STATE_STYLE, INPUT, LABEL, STEP_STATUS_STYLE, candidateLabel, cardCandidates, when, useCardAssigneeDuty } from './cardUi';
+import { buildCardWorkflowGraph, type WorkflowGraphNode } from '../../shared/workflowGraph';
+import { WorkflowFlowchart } from '../workflow/WorkflowFlowchart';
 
 interface CardDetailProps {
   card: ProductionCard;
@@ -56,21 +72,23 @@ const BTN = 'inline-flex items-center gap-1.5 min-h-11 px-3 py-2 rounded-lg text
 const MEDIA_TYPE_NAMES: Record<string, string> = { IMAGE: 'صورة', VIDEO: 'فيديو', AUDIO: 'صوت', DOCUMENT: 'وثيقة', PDF: 'PDF' };
 
 /** The open panel under a step: finishing it, reporting a blocker, sending work back, or handing it to someone else. */
-type Panel = { stepId: string; kind: 'done' | 'block' | 'back' | 'reassign' } | null;
+type Panel = { stepId: string; kind: 'done' | 'block' | 'back' | 'reviewBack' | 'reassign' } | null;
 
 /** One production card: its steps and handoffs, the script, the material and the documented trail. */
 export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, onOpenTarget, onSaveAsTemplate, now = Date.now() }) => {
+  const duty = useCardAssigneeDuty();
   const settings = apiService.getSettings();
   const labelDepartment = useMemo(createDepartmentLabeler, [settings]);
   const stations = stationsOf(settings);
   const stepTypes = stepTypesOf(settings);
-  const actor = apiService.cardActor();
+  const actor = apiService.cardActor(card);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const messageRef = useRef<HTMLParagraphElement>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [doneNote, setDoneNote] = useState('');
   const [doneMinutes, setDoneMinutes] = useState('');
   const [reason, setReason] = useState('');
+  const [reviewDueAt, setReviewDueAt] = useState('');
   const [waitingOn, setWaitingOn] = useState('');
   const [backTo, setBackTo] = useState('');
   const [reassignTo, setReassignTo] = useState('');
@@ -83,6 +101,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const [linkUrl, setLinkUrl] = useState('');
   const [mediaQuery, setMediaQuery] = useState('');
   const [mediaPick, setMediaPick] = useState('');
+  const [uploadingDeliverable, setUploadingDeliverable] = useState(false);
 
   useEffect(() => {
     setPanel(null);
@@ -108,9 +127,25 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const worksOnCard = card.steps.some((s) => s.assigneeId === actor.id);
   const canEditScript = open && (actor.canManage || (actor.canWork && (worksOnCard || isOwner)));
   const canEditMaterial = canEditScript;
+  const uploadVoiceNote = async (file: File) => {
+    if (!canEditMaterial || uploadingDeliverable) throw new Error('رفع الملف غير متاح الآن');
+    setUploadingDeliverable(true);
+    try {
+      const response = await apiFetch<{ deliverable: TaskDeliverable }>('/api/v1/work/upload', { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+      apiService.updateCard(card.id, current => {
+        if ((current.deliverables || []).length >= 20) throw new Error('الحد الأقصى 20 مرفق تسليم');
+        return { ...current, deliverables: [...(current.deliverables || []), response.deliverable] };
+      });
+      if (!await confirmSaved('productionCards', card.id, 'أُرفقت الملاحظة الصوتية')) throw new Error('لم يؤكد الخادم إرفاق التسجيل');
+    } catch (error) {
+      setMessage({ ok: false, text: error instanceof Error ? error.message : 'تعذر إرفاق التسجيل' });
+      throw error;
+    } finally { setUploadingDeliverable(false); }
+  };
   const canReassign = open && (actor.canManage || (isOwner && actor.canWork));
   const canDecide = actor.canManage || isOwner;
   const governs = canGovernCard(card, actor, stations);
+  const closeBlocker = cardCloseError(card);
   const contributions = cardContributions(card, stepTypes);
   const latestDecision = [...(card.log || [])].reverse().find((e) => e.decision);
 
@@ -122,7 +157,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     // The list is rebuilt when the card changes; colleagues and settings rarely change meanwhile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [card, open, actor.stationId]);
-  const personLabel = (p: (typeof people)[number]) => candidateLabel(p, stations);
+  const personLabel = (p: (typeof people)[number]) => [candidateLabel(p, stations), duty(p.id)].join(' · ');
   const eligibility = assignmentScope(apiService.getCurrentUser(), settings);
   const eligiblePeople = new Set(apiService.getUsers().filter(user => !eligibility.errorFor(user)).map(user => user.id));
 
@@ -150,10 +185,21 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
       return false;
     }
   };
-  const setStep = (step: CardStep, changes: Partial<CardStep>, ok: string) => act(() => apiService.updateCardStep(card.id, step.id, changes), ok);
+  const removeReference = async (label: string, change: () => void, success: string) => {
+    if (await confirmDialog({ title: 'إزالة من التكليف', message: label, confirmLabel: 'إزالة', danger: true })) act(change, success);
+  };
+
+  const setStep = (step: CardStep, changes: Partial<CardStep>, ok: string) => {
+    if (changes.status === 'IN_PROGRESS' || changes.status === 'DONE') {
+      const blocker = stepStartError(card, { ...step, ...changes });
+      if (blocker) { setMessage({ ok: false, text: blocker }); return false; }
+    }
+    return act(() => apiService.updateCardStep(card.id, step.id, changes), ok);
+  };
 
   const openPanel = (step: CardStep, kind: NonNullable<Panel>['kind']) => {
     setReason('');
+    if (kind === 'reviewBack') setReviewDueAt('');
     if (kind === 'done') {
       setDoneNote(step.note || '');
       setDoneMinutes('');
@@ -168,6 +214,15 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     setPanel({ stepId: step.id, kind });
   };
 
+  const manageStep = (node: WorkflowGraphNode) => {
+    const id = node.id.slice('step:'.length);
+    requestAnimationFrame(() => {
+      const item = document.getElementById(`card-step-${id}`);
+      item?.scrollIntoView({ block: 'center' });
+      item?.focus();
+    });
+  };
+
   /** What happens next once this step is done, said only after the server confirmed it. */
   const handoffText = (step: CardStep) => {
     const pending = openStepsBefore(card, step.id);
@@ -180,9 +235,19 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     return 'سُجّل الإنجاز؛ المهمة التالية لم تُسند بعد';
   };
 
+  const deliverPartial = async (step: CardStep) => {
+    const text = await promptDialog({ title: 'تسليم إفادة أولية', label: 'الإفادة والمخرجات المتاحة', multiline: true, required: true, confirmLabel: 'تسجيل التسليم الجزئي' });
+    if (!text?.trim()) return;
+    act(() => apiService.updateCard(card.id, current => ({ ...current, log: [...(current.log || []), {
+      id: newId('log'), kind: 'NOTE', stepId: step.id, text: text.trim(), delivery: 'PARTIAL', mediaIds: current.mediaIds,
+    }] })), 'سُجّل التسليم الجزئي في سجل التكليف');
+  };
+
   const finish = async (step: CardStep) => {
+    const blocker = stepStartError(card, step);
+    if (blocker) { setMessage({ ok: false, text: blocker }); return; }
     const pending = openStepsBefore(card, step.id);
-    if (pending.length) {
+    if (pending.length && !step.reviewerId) {
       const names = pending.map((s) => `«${stepTypeName(stepTypes, s.type)}» (${stepAssigneeLabel(s, stations, labelDepartment)})`).join('، ');
       const go = await confirmDialog({ title: 'الخطوة السابقة لم تكتمل', message: `${names} لم تكتمل بعد. يُسجَّل إنجازك، ولا يصل التسليم إلى الخطوة التالية حتى تكتمل.`, confirmLabel: 'تسجيل الإنجاز', cancelLabel: 'تراجع' });
       if (!go) return;
@@ -193,7 +258,8 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
       return;
     }
     const minutes = parsedMinutes === undefined ? undefined : Math.max(0, Math.round(parsedMinutes));
-    if (act(() => apiService.finishCardStep(card.id, step.id, doneNote, minutes), handoffText(step))) setPanel(null);
+    const saved = step.reviewerId ? 'أُرسلت المخرجات للمراجعة' : handoffText(step);
+    if (act(() => apiService.finishCardStep(card.id, step.id, doneNote, minutes), saved)) setPanel(null);
   };
 
   const copy = async (text: string, success: string) => {
@@ -226,8 +292,21 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     if (act(() => apiService.sendBackCardStep(card.id, target.id, reason, step.id), ok)) setPanel(null);
   };
 
-  const reassign = (step: CardStep) => {
+  const returnReviewedStep = (step: CardStep) => {
+    const due = new Date(fromLocalInputValue(reviewDueAt));
+    if (!reason.trim() || !Number.isFinite(due.getTime())) return;
+    if (act(() => apiService.sendBackCardStep(card.id, step.id, reason, undefined, due.toISOString()), 'أُعيدت الخطوة للتعديل بالموعد الجديد')) setPanel(null);
+  };
+
+  const reassign = async (step: CardStep) => {
     if (!reassignTo) return;
+    const destination = reassignTo.startsWith('s:') ? stationName(stations, reassignTo.slice(2))
+      : people.find(person => person.id === reassignTo)?.name;
+    if (!destination || !await confirmDialog({
+      title: 'إعادة إسناد الخطوة',
+      message: `نقل «${stepTypeName(stepTypes, step.type)}» إلى «${destination}»؟`,
+      confirmLabel: 'نقل الإسناد',
+    })) return;
     let changes: Partial<CardStep>;
     let ok: string;
     if (reassignTo.startsWith('s:')) {
@@ -239,7 +318,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
         assigneeId: reassignTo,
         assigneeName: undefined,
         ...(actor.canManage ? { departmentId: undefined, stationId: undefined } : {}),
-        status: step.status === 'BLOCKED' ? 'IN_PROGRESS' : step.status,
+        status: step.receiptMinutes ? 'TODO' : step.status === 'BLOCKED' ? 'IN_PROGRESS' : step.status,
         blockedReason: undefined,
         waitingOnId: undefined,
       };
@@ -296,17 +375,17 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           setBriefReviewOpen(false);
           setMessage({ ok: true, text: 'أُدرج المقترح في مسودة النص. احفظه بعد المراجعة. الاعتماد يبقى للمحرر المسؤول.' });
         }} />}
-      <header className="flex flex-wrap items-start gap-3">
-        <button type="button" onClick={onClose} className="shrink-0 inline-flex items-center gap-1.5 min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-700 hover:bg-slate-50">
+      <header className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 sm:flex sm:flex-wrap">
+        <button type="button" onClick={onClose} className="shrink-0 justify-self-start inline-flex items-center gap-1.5 min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-700 hover:bg-slate-50">
           <ArrowRight className="w-4 h-4" />
           التكليفات
         </button>
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold text-slate-900 leading-8">{card.title}</h1>
+        <div className="min-w-0 sm:flex-1">
+          <h1 className="wrap-anywhere text-xl font-bold text-slate-900 leading-8">{card.title}</h1>
           <MessageOriginLabel origin={card.messageOrigin} />
           <p className="text-xs text-slate-500">تكليف — {cardKindName(card.kind)}{card.ownerStationId ? ` — محطة ${stationName(stations, card.ownerStationId)}` : ''}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2">
           <button type="button" onClick={() => void copy(new URL(`/cards/${encodeURIComponent(card.id)}`, window.location.origin).toString(), 'نُسخ رابط التكليف.')} className={`${BTN} border border-slate-200 text-slate-700`}>
             <Link2 className="w-3.5 h-3.5" />نسخ الرابط
           </button>
@@ -324,13 +403,36 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           {card.dueAt && <span className="text-slate-600">التسليم: {when(card.dueAt)}</span>}
           {card.airAt && <span className="text-slate-600">البث: {when(card.airAt)}</span>}
           <span className="text-slate-600">صاحب القرار: {card.ownerName || '—'}</span>
-          {card.target && onOpenTarget && (
-            <button type="button" onClick={() => onOpenTarget(card)} className="inline-flex items-center gap-1 text-blue-700 hover:underline">
-              <Link2 className="w-3 h-3" />
-              {card.target.title}
-            </button>
-          )}
+          {card.target && (() => {
+            const path = cardTargetPath(card);
+            const snap = card.contextSnapshot;
+            const kindLabel = RELATED_ENTITY_LABELS[snap?.kind || card.target.kind.toUpperCase()] || 'سجل';
+            const displayTitle = snap?.title || card.target.title;
+            const targetOpenable = !!path && !!onOpenTarget && canOpenWorkTarget(apiService.getCurrentUser(), path);
+            if (targetOpenable) {
+              return (
+                <button type="button" onClick={() => onOpenTarget(card)} className="inline-flex items-center gap-1 text-blue-700 hover:underline">
+                  <Link2 className="w-3 h-3" />
+                  {displayTitle}
+                </button>
+              );
+            }
+            return (
+              <span data-testid="work-context-badge" className="inline-flex flex-wrap items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-700 font-semibold">
+                <Lock className="w-3 h-3 text-slate-500 shrink-0" aria-hidden="true" />
+                <span>{kindLabel}: {displayTitle}</span>
+                {snap?.subtitle && <span className="text-slate-500 font-normal">· {snap.subtitle}</span>}
+                {snap?.targetAt && <span className="text-slate-500 font-normal">· {when(snap.targetAt)}</span>}
+              </span>
+            );
+          })()}
         </div>
+        {card.target && card.contextSnapshot?.excerpt && !canOpenWorkTarget(apiService.getCurrentUser(), cardTargetPath(card)) && (
+          <div data-testid="work-context-excerpt" className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+            <p className="font-bold text-slate-800 mb-0.5">ملخص السياق المرتبط</p>
+            <p className="text-slate-600">{card.contextSnapshot.excerpt}</p>
+          </div>
+        )}
 
         {progress.total > 0 && (
           <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-label="تقدم التكليف" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
@@ -358,6 +460,8 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           <p ref={messageRef} role="status" className={`p-3 rounded-xl font-bold border ${message.ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>{message.text}</p>
         )}
 
+        {open && governs && <CardConsolidationControl cardId={card.id} />}
+
         {card.brief && (
           <section>
             <h2 className="font-bold text-slate-800 text-sm mb-1">المطلوب إنجازه</h2>
@@ -371,6 +475,12 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           <p className="text-xs text-slate-700">العمل المسجل يجمع جلسات الفريق. الزمن منذ أول بدء يشمل التوقفات حتى اكتمال المهام. الانتظار المرصود يجمع الانتظار قبل البدء وفترات التعطل الموثقة، ويُحسب الوقت المتداخل مرة واحدة.</p>
         </section>
 
+        <WorkflowFlowchart
+          graph={buildCardWorkflowGraph(card, stepTypes, now, step => stepAssigneeLabel(step, stations, labelDepartment))}
+          label="مخطط تنفيذ التكليف"
+          onManage={manageStep}
+        />
+
         <section>
           <h2 className="font-bold text-slate-800 text-sm mb-2">المهام والتسليم</h2>
           {card.steps.length === 0 && <p className="text-slate-500">لم تُضف مهام لهذا التكليف بعد.</p>}
@@ -378,8 +488,12 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
             {card.steps.map((step, index) => {
               const mine = step.assigneeId === actor.id;
               const may = open && (actor.canManage || (mine && actor.canWork));
+              const canReview = canReviewCardStep(card, step, actor.id);
+              const awaitingReview = step.status === 'IN_REVIEW';
               const stepLate = isStepOwnLate(card, step);
               const stepOpen = isStepOpen(step);
+              const workBlocker = stepStartError(card, step);
+              const receiptDue = stepReceiptDeadline(step);
               const labor = stepLaborMinutes(step);
               const backTargets = sendBackTargets(card, step.id);
               // On a review step its holder sends work back; the owner or a supervisor may do it from the step the card waits on.
@@ -390,11 +504,11 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
               const start = mine ? 'bg-blue-600 text-white' : 'border border-blue-200 text-blue-700';
               const finishStyle = mine ? 'bg-emerald-700 text-white' : 'border border-emerald-300 text-emerald-800';
               return (
-                <li key={step.id} className={`border rounded-2xl p-3 space-y-2 ${mine && open && step.status !== 'DONE' ? 'border-blue-300 bg-blue-50/40' : 'border-slate-200 bg-slate-50/60'}`}>
+                <li key={step.id} id={`card-step-${step.id}`} data-testid={`card-step-${step.id}`} tabIndex={-1} className={`border rounded-2xl p-3 space-y-2 focus-visible:outline-2 focus-visible:outline-blue-600 ${mine && open && step.status !== 'DONE' ? 'border-blue-300 bg-blue-50/40' : 'border-slate-200 bg-slate-50/60'}`}>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="w-6 h-6 shrink-0 rounded-full bg-slate-100 text-slate-700 font-bold flex items-center justify-center tabular-nums">{index + 1}</span>
                     <h3 className="font-bold text-slate-900 text-sm">{stepTypeName(stepTypes, step.type)}</h3>
-                    <span className={`px-2 py-0.5 rounded-md border font-bold ${STEP_STATUS_STYLE[step.status]}`}>{stepStatusName(step.status)}</span>
+                    <span className={`px-2 py-0.5 rounded-md border font-bold ${STEP_STATUS_STYLE[step.status]}`}>{step.skippedReason && step.status === 'SKIPPED' ? 'تم التجاوز' : stepStatusName(step.status)}</span>
                     {step.returnedReason && stepOpen && <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-800 border border-violet-200 font-bold">معادة للتعديل</span>}
                     {stepLate && <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-bold">متأخرة</span>}
                     {mine && <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white font-bold">مهمتي</span>}
@@ -402,13 +516,31 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                   {step.title && <p className="text-slate-700">{step.title}</p>}
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-2xs text-slate-600">
                     <span>المكلف: {stepAssigneeLabel(step, stations, labelDepartment)}</span>
+                    {step.reviewerId && <span>المراجع: {step.reviewerName || 'المراجع المحدد'}</span>}
                     {step.assigneeId && step.stationId && <span>المحطة: {stationName(stations, step.stationId)}</span>}
                     {step.dueAt && <span>التسليم: {when(step.dueAt)}</span>}
                     <span>التعقيد: {complexityName(step.complexity)}</span>
                     {step.estimateMinutes ? <span>المقدر: {minutesLabel(step.estimateMinutes)}</span> : null}
                     {labor !== null && <span>العمل المسجل {labor === 0 ? '0 د' : minutesLabel(labor)}</span>}
-                    {step.doneAt && <span>أنجزها {step.doneByName} — {when(step.doneAt)}</span>}
+                    {step.doneAt && <span>{step.reviewerId ? 'قبلها' : 'أنجزها'} {step.doneByName} — {when(step.doneAt)}</span>}
                   </div>
+                  {step.status === 'SKIPPED' && step.skippedReason && <p className="text-sm text-slate-700">{step.skippedReason}{step.skippedAt ? ` · ${when(step.skippedAt)}` : ''}</p>}
+                  {stepOpen && workBlocker && <p className="text-sm font-medium text-amber-900">{workBlocker}{Number.isFinite(receiptDue) ? ` · المهلة ${when(new Date(receiptDue).toISOString())}` : ''}</p>}
+                  {open && stepOpen && !awaitingReview && mine && actor.canWork && (
+                    <div className="flex flex-wrap gap-2">
+                      {stepReceiptPending(step) ? (
+                        <button type="button" className={`${BTN} bg-blue-700 text-white`} onClick={() => setStep(step, { receiptConfirmedAt: new Date().toISOString() }, 'تأكد استلام المهمة')}>تأكيد الاستلام</button>
+                      ) : !workBlocker && (
+                        <button type="button" className={`${BTN} border border-blue-200 text-blue-800`} onClick={() => void deliverPartial(step)}>تسليم إفادة أولية</button>
+                      )}
+                    </div>
+                  )}
+                  {open && stepOpen && step.optional && (actor.canManage || actor.canSkipOptionalStep) && (
+                    <button type="button" className={`${BTN} border border-slate-300 text-slate-700`} onClick={async () => {
+                      const reason = await promptDialog({ title: 'تجاوز مهمة اختيارية', label: 'سبب التجاوز', required: true, multiline: true });
+                      if (reason?.trim()) setStep(step, { status: 'SKIPPED', skippedReason: reason.trim() }, 'تم تجاوز المهمة الاختيارية');
+                    }}>تجاوز المهمة الاختيارية</button>
+                  )}
                   {!!step.timeLog?.length && <details className="border-y border-slate-200 text-xs text-slate-700">
                     <summary className="min-h-11 py-2.5 cursor-pointer font-semibold text-blue-700">جلسات العمل ({step.timeLog.length})</summary>
                     <ul className="divide-y divide-slate-200">
@@ -440,7 +572,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                             type="checkbox"
                             className="w-4 h-4"
                             checked={!!item.done}
-                            disabled={!may || !stepOpen}
+                            disabled={!may || !stepOpen || awaitingReview}
                             onChange={(e) => setStep(step, { checklist: step.checklist!.map((c, j) => (j === i ? { ...c, done: e.target.checked } : c)) }, e.target.checked ? `تم: ${item.text}` : `أُلغي التأشير: ${item.text}`)}
                           />
                           <span className={item.done ? 'line-through text-slate-500' : ''}>{item.text}</span>
@@ -465,7 +597,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                       <div className="flex flex-wrap gap-2">
                         <button type="button" onClick={() => finish(step)} className={`${BTN} bg-emerald-700 text-white`}>
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          تأكيد الإنجاز والتسليم
+                          {step.reviewerId ? 'إرسال المخرجات للمراجعة' : 'تأكيد الإنجاز والتسليم'}
                         </button>
                         {cancelButton}
                       </div>
@@ -543,6 +675,18 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     </div>
                   )}
 
+                  {panelHere === 'reviewBack' && (
+                    <div className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/60 p-3">
+                      {reasonField(`review-reason-${step.id}`, 'سبب الإعادة', 'ما التعديل المطلوب؟')}
+                      <label className={LABEL} htmlFor={`review-due-${step.id}`}>الموعد الجديد</label>
+                      <input id={`review-due-${step.id}`} type="datetime-local" className={INPUT} value={reviewDueAt} onChange={event => setReviewDueAt(event.target.value)} />
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" disabled={!reason.trim() || !reviewDueAt} onClick={() => returnReviewedStep(step)} className={`${BTN} bg-violet-700 text-white disabled:opacity-50`}>تأكيد الإعادة</button>
+                        {cancelButton}
+                      </div>
+                    </div>
+                  )}
+
                   {!panelHere && (
                     <div className="flex flex-wrap gap-2">
                       {open && canClaimStep(step, actor) && stepOpen && (
@@ -557,11 +701,17 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                           بدء العمل
                         </button>
                       )}
-                      {may && (step.status === 'TODO' || step.status === 'IN_PROGRESS' || step.status === 'BLOCKED') && (
+                      {may && (!step.reviewerId || mine) && (step.status === 'TODO' || step.status === 'IN_PROGRESS' || step.status === 'BLOCKED') && (
                         <button type="button" onClick={() => openPanel(step, 'done')} className={`${BTN} ${finishStyle}`}>
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          تم الإنجاز
+                          {step.reviewerId ? 'إرسال للمراجعة' : 'تم الإنجاز'}
                         </button>
+                      )}
+                      {canReview && awaitingReview && (
+                        <button type="button" onClick={() => setStep(step, { status: 'DONE' }, 'قُبلت مخرجات الخطوة')} className={`${BTN} bg-emerald-700 text-white`}>قبول المخرجات</button>
+                      )}
+                      {canReview && (
+                        <button type="button" onClick={() => openPanel(step, 'reviewBack')} className={`${BTN} border border-violet-300 text-violet-800`}>إعادة الخطوة للتعديل</button>
                       )}
                       {offerBack && (
                         <button type="button" onClick={() => openPanel(step, 'back')} className={`${BTN} border border-violet-300 text-violet-800`}>
@@ -575,7 +725,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                       {may && step.status === 'BLOCKED' && (
                         <button type="button" onClick={() => setStep(step, { status: 'IN_PROGRESS', blockedReason: undefined, waitingOnId: undefined }, 'استؤنف العمل')} className={`${BTN} border border-slate-200 text-slate-700`}>استئناف العمل</button>
                       )}
-                      {may && step.status === 'DONE' && (
+                      {may && step.status === 'DONE' && !step.reviewerId && (
                         <button type="button" onClick={() => setStep(step, { status: 'IN_PROGRESS' }, 'أُعيد فتح المهمة')} className={`${BTN} border border-slate-200 text-slate-700`}>إعادة فتح</button>
                       )}
                       {canReassign && stepOpen && (
@@ -584,7 +734,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                           إعادة الإسناد
                         </button>
                       )}
-                      {open && actor.canManage && stepOpen && (
+                      {open && actor.canManage && stepOpen && step.optional === undefined && !step.reviewerId && (
                         <button type="button" onClick={() => setStep(step, { status: 'SKIPPED', blockedReason: undefined }, 'عُدّت المهمة غير مطلوبة')} className={`${BTN} border border-slate-200 text-slate-600`}>غير مطلوبة</button>
                       )}
                       {open && actor.canManage && step.status === 'SKIPPED' && (
@@ -647,7 +797,16 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
 
         <section className="space-y-2" aria-labelledby="card-material">
           <h2 id="card-material" className="font-bold text-slate-800 text-sm">المواد والروابط</h2>
-          {attached.length === 0 && !(card.links || []).length && <p className="text-slate-500">لا مواد مرفقة بعد.{canEditMaterial ? ' أرفق ملفاً من المكتبة أو أضف رابطاً للقطات والمقابلات.' : ''}</p>}
+          {canEditMaterial && <ExternalLinkPanel key={`drop-${card.id}`} kind="work" targetCollection="productionCards" targetId={card.id} />}
+          {(card.deliverables || []).length > 0 && <ul className="space-y-2" aria-label="ملفات تسليم التكليف">
+            {(card.deliverables || []).map(file => <li key={file.id} className="space-y-2 rounded-lg border border-slate-200 p-3">
+              <a className="min-h-11 inline-flex items-center gap-2 font-bold text-blue-700" href={file.url} target="_blank" rel="noopener noreferrer"><Paperclip className="h-4 w-4" />{file.name}</a>
+              {file.mimeType?.startsWith('audio/') && <audio controls preload="none" src={file.url} aria-label={file.name} className="max-w-full" />}
+              {canEditMaterial && <button type="button" className="min-h-11 px-3 text-rose-700" onClick={() => void removeReference('إزالة مرفق التسليم من التكليف؟', () => apiService.updateCard(card.id, current => ({ ...current, deliverables: (current.deliverables || []).filter(item => item.id !== file.id) })), 'أُزيل المرفق')}>إزالة المرفق</button>}
+            </li>)}
+          </ul>}
+          {canEditMaterial && <VoiceNoteRecorder key={`voice-${card.id}`} disabled={uploadingDeliverable || (card.deliverables || []).length >= 20} onRecorded={uploadVoiceNote} />}
+          {attached.length === 0 && !(card.links || []).length && !(card.deliverables || []).length && <p className="text-slate-500">لا مواد مرفقة بعد.{canEditMaterial ? ' أرفق ملفاً من المكتبة أو أضف رابطاً للقطات والمقابلات.' : ''}</p>}
           {attached.length > 0 && (
             <ul className="space-y-1.5">
               {attached.map(({ id, item }) => (
@@ -667,7 +826,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     </button>
                   )}
                   {canEditMaterial && (
-                    <button type="button" aria-label="إزالة الملف من التكليف" onClick={() => act(() => apiService.updateCard(card.id, (c) => ({ ...c, mediaIds: (c.mediaIds || []).filter((m) => m !== id) })), 'أُزيل الملف من التكليف')} className="mr-auto inline-flex items-center justify-center w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100">
+                    <button type="button" aria-label="إزالة الملف من التكليف" onClick={() => void removeReference('إزالة ارتباط الملف بهذا التكليف؟', () => apiService.updateCard(card.id, (c) => ({ ...c, mediaIds: (c.mediaIds || []).filter((m) => m !== id) })), 'أُزيل الملف من التكليف')} className="mr-auto inline-flex items-center justify-center w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100">
                       <X className="w-4 h-4" />
                     </button>
                   )}
@@ -685,7 +844,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     {link.label || link.url}
                   </a>
                   {canEditMaterial && (
-                    <button type="button" aria-label={`إزالة الرابط ${link.label || ''}`} onClick={() => act(() => apiService.updateCard(card.id, (c) => ({ ...c, links: (c.links || []).filter((_, i) => i !== index) })), 'أُزيل الرابط')} className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100">
+                    <button type="button" aria-label={`إزالة الرابط ${link.label || ''}`} onClick={() => void removeReference('إزالة هذا الرابط من التكليف؟', () => apiService.updateCard(card.id, (c) => ({ ...c, links: (c.links || []).filter((item, i) => i !== index || item.url !== link.url || item.label !== link.label) })), 'أُزيل الرابط')} className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100">
                       <X className="w-4 h-4" />
                     </button>
                   )}
@@ -771,8 +930,19 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
               <li key={entry.id} className={`p-2 rounded-lg border ${entry.decision ? 'bg-blue-50 border-blue-200' : entry.kind === 'NOTE' ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100'}`}>
                 <p className="text-slate-800 whitespace-pre-line">
                   {entry.decision && <span className="px-1.5 py-0.5 ml-1 rounded-md bg-blue-600 text-white font-bold text-2xs">قرار</span>}
-                  {entry.text}
+                  {entry.delivery && <span className="me-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-2xs font-bold text-violet-800">{entry.delivery === 'FINAL' ? 'تسليم نهائي' : 'تسليم جزئي'}</span>}
+                  <span>{entry.text}</span>
                 </p>
+                {entry.deliveryLinks?.length ? (
+                  <ul className="mt-1 flex flex-wrap gap-2">
+                    {entry.deliveryLinks.map((link, index) => (
+                      <li key={`${link.url}-${index}`}>
+                        <a className="inline-flex min-h-11 items-center text-xs font-semibold text-blue-800 underline" href={link.url} target="_blank" rel="noreferrer">{link.label || link.url}</a>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {entry.mediaIds?.length ? <p className="mt-1 text-2xs text-slate-600">{entry.mediaIds.map(id => library.find(item => item.id === id)?.title || 'مادة من المكتبة').join('، ')}</p> : null}
                 <p className="text-2xs text-slate-500 mt-0.5">
                   {entry.byName}
                   {entry.stationId ? ` — ${stationName(stations, entry.stationId)}` : ''} • {when(entry.at)}
@@ -781,6 +951,14 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
             ))}
           </ol>
         </section>
+
+        <div className="pt-3 border-t border-slate-100">
+          <CommentThread
+            target={{ kind: 'card', id: card.id, title: card.title }}
+            currentUser={apiService.getCurrentUser()}
+            title="تعليقات الفريق والإشارات"
+          />
+        </div>
 
         {actor.canManage && (
           <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-100">
@@ -799,20 +977,25 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
             {open && governs && (
               <button
                 type="button"
+                disabled={!!closeBlocker}
                 onClick={async () => {
-                  if (state !== 'READY' && !(await confirmDialog({ title: 'إغلاق تكليف لم يكتمل', message: 'ما زالت في التكليف مهام لم تُنجز. إغلاقه يخرجه من أعباء الفريق ولا يحتسبها إنتاجاً مكتملاً.', confirmLabel: 'إغلاق على أي حال', cancelLabel: 'تراجع' }))) return;
+                  if (!hasConfiguredWorkflow(card) && state !== 'READY' && !(await confirmDialog({ title: 'إغلاق تكليف لم يكتمل', message: 'ما زالت في التكليف مهام لم تُنجز. إغلاقه يخرجه من أعباء الفريق ولا يحتسبها إنتاجاً مكتملاً.', confirmLabel: 'إغلاق على أي حال', cancelLabel: 'تراجع' }))) return;
                   act(() => apiService.updateCard(card.id, (c) => ({ ...c, status: 'CLOSED' })), 'أُغلق التكليف وأُرشف');
                 }}
                 // Closing is the obvious next step only once everything is done.
-                className={`${BTN} ${state === 'READY' ? 'bg-emerald-700 text-white' : 'border border-slate-200 text-slate-700'}`}
+                className={`${BTN} ${state === 'READY' ? 'bg-emerald-700 text-white' : 'border border-slate-200 text-slate-700'} disabled:opacity-50`}
               >
                 إغلاق بعد البث
               </button>
             )}
+            {open && governs && closeBlocker && <p className="self-center text-xs text-slate-600">{closeBlocker}</p>}
             {open && governs && (
               <button
                 type="button"
-                onClick={async () => (await confirmDialog({ title: 'إلغاء التكليف', message: 'تتوقف المهام المفتوحة ولا يُحتسب التكليف في الإنتاج.', confirmLabel: 'إلغاء التكليف', cancelLabel: 'تراجع', danger: true })) && act(() => apiService.updateCard(card.id, (c) => ({ ...c, status: 'CANCELLED' })), 'أُلغي التكليف')}
+                onClick={async () => {
+                  const reason = await promptDialog({ title: 'إلغاء التكليف', label: 'سبب الإلغاء', multiline: true, required: true, confirmLabel: 'إلغاء التكليف' });
+                  if (reason?.trim()) act(() => apiService.updateCard(card.id, c => ({ ...c, status: 'CANCELLED', cancellationReason: reason.trim() })), 'أُلغي التكليف وحُفظت مخرجاته');
+                }}
                 className={`${BTN} border border-slate-200 text-slate-700`}
               >
                 إلغاء التكليف
@@ -828,7 +1011,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                   if (!(await confirmDialog({ title: 'حذف التكليف', message: `حذف «${card.title}» مع مهامها وسجلها؟`, confirmLabel: 'حذف', cancelLabel: 'تراجع', danger: true }))) return;
                   try {
                     apiService.deleteCard(card.id);
-                    onClose();
+                    if (await confirmSaved('productionCards', card.id, 'نُقل التكليف إلى المحذوفات')) onClose();
                   } catch (err: any) {
                     setMessage({ ok: false, text: err?.message || 'تعذر الحذف' });
                   }

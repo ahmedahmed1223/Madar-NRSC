@@ -1,4 +1,4 @@
-import { APP_NAME, APP_TAGLINE } from '../../shared/brand';
+import { APP_ICON_URL, APP_NAME, APP_TAGLINE } from '../../shared/brand';
 import { hasSeenWhatsNew, WHATS_NEW_SEEN_EVENT } from '../../services/whatsNewSeen';
 import { departmentIdOf } from '../../shared/departments';
 import { isApprover } from '../../shared/bulletins';
@@ -6,6 +6,7 @@ import { localDateString } from '../../shared/dates';
 import { unreadByChannel } from '../../shared/chat';
 import { RbacService } from '../../services/rbacService';
 import { dataStore } from '../../services/dataStore';
+import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import React, { useEffect, useRef, useState } from 'react';
 import { NAV_SECTIONS, defaultFolded, sectionOfScreen, sectionOrderFor, type NavSectionId } from '../../shared/navigation';
@@ -53,11 +54,15 @@ import {
   CalendarDays,
   CalendarRange,
   NotebookPen,
+  Trash2,
+  Megaphone,
 } from 'lucide-react';
 import { EditorialTask, Episode, NewsItem, User } from '../../types';
 import { cardsAwaitingMyDecision, isManagerRole, reviewableNews } from '../../shared/managerToday';
 import { stationsOf } from '../../shared/stations';
 import { trapTab } from '../../shared/focus';
+import { taskAssigneeId } from '../../shared/assignedWork';
+import { isTaskClosed } from '../../shared/taskWorkflow';
 
 /**
  * The rail's counts are personal: my open tasks, the stories I can actually review (none for
@@ -69,7 +74,7 @@ export function personalBadgeCounts(user: User | null | undefined, news: NewsIte
   const stationOf = new Map(apiService.getUsers().map((u) => [u.id, u.stationId]));
   return {
     news: reviewableNews(news, user, { canReview, stations: stationsOf(apiService.getSettings()), stationOf: (id) => stationOf.get(id) }).length,
-    tasks: tasks.filter((t) => (t.assigneeId || t.assignedToId) === user.id && !['COMPLETED', 'DONE', 'CANCELLED'].includes(t.status)).length,
+    tasks: tasks.filter((t) => taskAssigneeId(t) === user.id && !isTaskClosed(t.status)).length,
     episodes: episodes.filter((e) => e.status === 'READY_FOR_BROADCAST').length,
   };
 }
@@ -116,6 +121,8 @@ export interface SidebarProps {
   };
 }
 
+const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
+
 export const Sidebar: React.FC<SidebarProps> = ({
   currentView,
   onNavigate,
@@ -131,6 +138,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentUser,
   badgeCounts,
 }) => {
+  useLiveData([...SIDEBAR_BADGE_COLLECTIONS]);
   const [internalCollapsed, setInternalCollapsed] = React.useState(false);
   const toggleCollapse = controlledToggle || (() => setInternalCollapsed(!internalCollapsed));
 
@@ -203,7 +211,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Hide administration screens the signed-in user cannot use (the server enforces this too).
   const canSeeNav = (id: string) => {
-    return !currentUser || RbacService.canOpenScreen(currentUser, id);
+    if (!currentUser) return true;
+    if (id === 'work-log-settings' && RbacService.canOpenScreen(currentUser, 'settings')) return false;
+    return RbacService.canOpenScreen(currentUser, id);
   };
 
   // Open requests waiting on my department.
@@ -248,6 +258,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     dashboard: { id: 'dashboard', label: 'الرئيسية', icon: LayoutDashboard, badge: null },
     messages: { id: 'messages', label: 'المراسلات', icon: MessagesSquare, badge: messagesBadge > 0 ? `${messagesBadge > 99 ? '99+' : messagesBadge}` : null, badgeColor: WAITING, count: messagesBadge },
     tasks: { id: 'tasks', label: 'المهام', icon: CheckSquare, badge: tasksBadge > 0 ? `${tasksBadge}` : null, badgeColor: WAITING, count: tasksBadge },
+    'work-calendar': { id: 'work-calendar', label: 'تقويم العمل', icon: Calendar, badge: null },
     'personal-tasks': { id: 'personal-tasks', label: 'مهامي الشخصية', icon: CheckSquare, badge: null },
     cards: { id: 'cards', label: 'التكليفات', icon: ClipboardList, badge: cardsBadge > 0 ? `${cardsBadge}` : null, badgeColor: WAITING, count: cardsBadge },
     requests: { id: 'requests', label: 'طلبات الأقسام', icon: ArrowLeftRight, badge: requestsBadge > 0 ? `${requestsBadge}` : null, badgeColor: WAITING, count: requestsBadge },
@@ -266,10 +277,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     wallboard: { id: 'wallboard', label: 'شاشة غرفة الأخبار', icon: MonitorPlay, badge: null },
     media: { id: 'media', label: 'مكتبة الوسائط', icon: ImageIcon, badge: null },
     bookings: { id: 'bookings', label: 'حجز الموارد', icon: CalendarRange, badge: null },
-    roster: { id: 'roster', label: 'المناوبات', icon: CalendarClock, badge: null },
-    workload: { id: 'workload', label: 'متابعة الفرق والتكاليف', icon: Scale, badge: null },
+    'my-roster': { id: 'my-roster', label: 'جدول دوامي', icon: CalendarClock, badge: null },
+    roster: { id: 'roster', label: 'جدول الدوام', icon: CalendarClock, badge: null },
+    'work-log': { id: 'work-log', label: 'سجل العمل', icon: NotebookPen, badge: null },
+    'work-log-settings': { id: 'work-log-settings', label: 'الإعدادات', icon: NotebookPen, badge: null },
+    'work-log-reports': { id: 'work-log-reports', label: 'متابعة سجل العمل', icon: NotebookPen, badge: null },
+    announcements: { id: 'announcements', label: 'التعاميم والإعلانات', icon: Megaphone, badge: null },
+    workload: { id: 'workload', label: 'متابعة الفرق والتكليفات', icon: Scale, badge: null },
     reports: { id: 'reports', label: 'التقارير', icon: BarChart3, badge: null },
+    trash: { id: 'trash', label: 'سلة المحذوفات', icon: Trash2, badge: null },
     audit: { id: 'audit', label: 'سجل التدقيق', icon: ShieldCheck, badge: null },
+    tests: { id: 'tests', label: 'تشخيص وحالة النظام', icon: ShieldCheck, badge: null },
     users: { id: 'users', label: 'المستخدمون والصلاحيات', icon: UserCog, badge: null },
     settings: { id: 'settings', label: 'الإعدادات', icon: Settings, badge: null },
     help: { id: 'help', label: 'المساعدة', icon: BookOpen, badge: null },
@@ -317,7 +335,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       (item.id === 'news' && ['news_list', 'news_create', 'news_edit', 'news-editor'].includes(activeIdentifier)) ||
       (item.id === 'episodes' && activeIdentifier === 'episode-workspace') ||
       (item.id === 'programs' && ['program-detail', 'program_detail'].includes(activeIdentifier)) ||
-      (item.id === 'settings' && ['database', 'tests', 'alerts'].includes(activeIdentifier));
+      (item.id === 'settings' && ['database', 'alerts', 'work-log-settings'].includes(activeIdentifier));
     return (
       <button
         key={item.id}
@@ -371,11 +389,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Brand Header */}
         <div className="min-h-16 shrink-0 border-b border-white/10 flex items-center justify-between gap-1 px-4">
           {!isCollapsed && <div className="flex items-center gap-2.5 overflow-hidden">
-              <div className="w-8 h-8 rounded-md bg-red-600 flex items-center justify-center text-white shrink-0">
-                <Radio className="w-5 h-5" />
-              </div>
+              <img src={APP_ICON_URL} alt="" width={32} height={32} className="size-8 rounded-md shrink-0" />
               <div className="truncate">
-                <span className="font-bold text-white text-sm block leading-tight tracking-tight">
+                <span className="font-sans font-bold text-white text-sm block leading-tight">
                   {APP_NAME}
                 </span>
                 <span className="text-2xs text-slate-400 block leading-tight">
@@ -385,9 +401,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>}
 
           {isCollapsed && (
-            <div className="mx-auto w-8 h-8 rounded-md bg-red-600 hidden lg:flex items-center justify-center text-white">
-              <Radio className="w-5 h-5" />
-            </div>
+            <img src={APP_ICON_URL} alt="" width={32} height={32} className="mx-auto size-8 rounded-md hidden lg:block" />
           )}
 
           <div className="flex items-center gap-1">

@@ -1,5 +1,5 @@
 import { apiFetch } from './http';
-import type { CloudProviderId, StorageCopy, StorageStatus } from '../shared/storage';
+import type { CloudProviderId, DropboxCheck, DropboxVerification, StorageCopy, StorageLocations, StorageStatus } from '../shared/storage';
 
 /** A file found in Dropbox, Google Drive or the shared folder. */
 export interface ExternalFile {
@@ -26,25 +26,44 @@ export const storageClient = {
   async status(): Promise<StorageStatus> {
     return (await apiFetch<{ data: StorageStatus }>('/api/v1/storage/status')).data;
   },
+  async locations(uploadId: string): Promise<StorageLocations> {
+    return (await apiFetch<{ data: StorageLocations }>(`/api/v1/storage/locations/${encodeURIComponent(uploadId)}`)).data;
+  },
   async copies(uploadIds: string[]): Promise<Record<string, StorageCopy[]>> {
     if (!uploadIds.length) return {};
     return (await apiFetch<{ data: Record<string, StorageCopy[]> }>('/api/v1/storage/copies', { method: 'POST', json: { ids: uploadIds } })).data;
   },
+  async inventory(uploadIds: string[], signal?: AbortSignal): Promise<Record<string, StorageLocations>> {
+    if (!uploadIds.length) return {};
+    return (await apiFetch<{ locations: Record<string, StorageLocations> }>('/api/v1/storage/copies', {
+      method: 'POST', json: { ids: uploadIds, inventory: true }, signal,
+    })).locations;
+  },
   async search(source: ExternalSource, q: string): Promise<ExternalFile[]> {
     return (await apiFetch<{ data: ExternalFile[] }>(`/api/v1/storage/${source}/search?q=${encodeURIComponent(q)}`)).data;
   },
-  async list(source: CloudProviderId, at = ''): Promise<{ at: string; items: ExternalFile[] }> {
-    return (await apiFetch<{ data: { at: string; items: ExternalFile[] } }>(`/api/v1/storage/${source}/list?at=${encodeURIComponent(at)}`)).data;
+  async list(source: CloudProviderId, at = ''): Promise<{ at: string; items: ExternalFile[]; hasMore?: boolean }> {
+    return (await apiFetch<{ data: { at: string; items: ExternalFile[]; hasMore?: boolean } }>(`/api/v1/storage/${source}/list?at=${encodeURIComponent(at)}`)).data;
   },
   async importFile(source: ExternalSource, ref: string): Promise<ImportedFile> {
     return (await apiFetch<{ data: ImportedFile }>(`/api/v1/storage/${source}/import`, { method: 'POST', json: { ref } })).data;
   },
   // Administration
+  async verifyDropbox(check: DropboxCheck): Promise<DropboxVerification> {
+    return (await apiFetch<{ data: DropboxVerification }>('/api/v1/storage/dropbox/verify', { method: 'POST', json: { check } })).data;
+  },
+  async dropboxTeamMembers(credentials: { appKey: string; appSecret: string; refreshToken: string }, cursor?: string): Promise<{ members: DropboxTeamMember[]; cursor?: string }> {
+    return (await apiFetch<{ data: { members: DropboxTeamMember[]; cursor?: string } }>('/api/v1/storage/dropbox/team-members', {
+      method: 'POST', json: { ...credentials, cursor }, signal: AbortSignal.timeout(15_000),
+    })).data;
+  },
   async dropboxAuthorizeUrl(appKey: string): Promise<string> {
     return (await apiFetch<{ data: { url: string } }>('/api/v1/storage/dropbox/authorize-url', { method: 'POST', json: { appKey } })).data.url;
   },
-  async connectDropbox(appKey: string, appSecret: string, code: string): Promise<StorageStatus> {
-    return (await apiFetch<{ data: StorageStatus }>('/api/v1/storage/dropbox/connect', { method: 'POST', json: { appKey, appSecret, code } })).data;
+  async connectDropbox(appKey: string, appSecret: string, credential: string | { refreshToken: string }, teamMemberId?: string): Promise<StorageStatus> {
+    const authorization = typeof credential === 'string' ? { code: credential } : credential;
+    const account = teamMemberId ? { accountMode: 'member', teamMemberId } : {};
+    return (await apiFetch<{ data: StorageStatus }>('/api/v1/storage/dropbox/connect', { method: 'POST', json: { appKey, appSecret, ...authorization, ...account }, signal: AbortSignal.timeout(27_000) })).data;
   },
   async disconnect(provider: CloudProviderId): Promise<StorageStatus> {
     return (await apiFetch<{ data: StorageStatus }>(`/api/v1/storage/${provider}/disconnect`, { method: 'POST', json: {} })).data;
@@ -68,3 +87,4 @@ export const storageClient = {
     return (await apiFetch<{ data: { status: StorageStatus } }>('/api/v1/storage/sync-now', { method: 'POST', json: {} })).data.status;
   },
 };
+import type { DropboxTeamMember } from '../shared/dropboxAuthorization';

@@ -101,6 +101,19 @@ describe('groups', () => {
     expect(change(group, { memberIds: ['b'] }, 'a')).toContain('ملكية');
   });
 
+  it('delegates staffing but reserves delegation and ownership to the owner', () => {
+    const managed = { ...group, adminIds: ['b'], memberIds: ['a', 'b', 'c'] };
+    expect(change(managed, { ...managed, name: 'Renamed' }, 'b')).toBeNull();
+    expect(change(managed, { ...managed, memberIds: ['b', 'c'] }, 'b')).not.toBeNull();
+    expect(change(managed, { ...managed, adminIds: ['b', 'c'] }, 'b')).not.toBeNull();
+    expect(change(managed, { ...managed, ownerId: 'b' }, 'b')).not.toBeNull();
+    expect(change(managed, { ...managed, ownerId: 'c' }, 'a')).toBeNull();
+    expect(change(managed, { ...managed, ownerId: 'ghost' }, 'a')).not.toBeNull();
+    expect(change(group, { adminIds: ['b'] }, 'b')).not.toBeNull();
+    expect(change(managed, { ...managed, memberIds: ['a', 'c'], adminIds: [] }, 'b')).toBeNull();
+    expect(change(managed, { ...managed, memberIds: ['a', 'c'] }, 'a')).not.toBeNull();
+  });
+
   it('let a member leave, and nothing else', () => {
     const three = { ...group, memberIds: ['a', 'b', 'c'] };
     expect(change(three, { memberIds: ['a', 'c'] }, 'b')).toBeNull();

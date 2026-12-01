@@ -1,0 +1,44 @@
+import type { Category, NewsItem, NewsStatus } from '../types';
+import { toLocalInputValue } from './dates';
+import { resolveCategoryId } from './newsCategories';
+import { matchesQuery } from './search';
+
+export type NewsListTab = 'ALL' | NewsStatus | 'BREAKING';
+
+export interface NewsListQuery {
+  items: NewsItem[];
+  tab: NewsListTab;
+  categories: Category[];
+  categoryIds: Set<string> | null;
+  selectedSource: string;
+  selectedPriority: string;
+  onlyMine: boolean;
+  currentUserId: string;
+  authorId: string;
+  fromDate: string;
+  toDate: string;
+  searchQuery: string;
+  isBreakingLive: (item: NewsItem) => boolean;
+}
+
+/** Apply the newsroom's list filters in one place so the view only owns UI state. */
+export function filterNewsList({
+  items, tab, categories, categoryIds, selectedSource, selectedPriority,
+  onlyMine, currentUserId, authorId, fromDate, toDate, searchQuery, isBreakingLive,
+}: NewsListQuery): NewsItem[] {
+  return items.filter((item) => {
+    if (tab === 'BREAKING') {
+      if (!isBreakingLive(item)) return false;
+    } else if (tab !== 'ALL' && item.status !== tab) return false;
+    if (categoryIds && !categoryIds.has(item.categoryId || resolveCategoryId(categories, item.categoryName || ''))) return false;
+    if (selectedSource !== 'ALL' && item.sourceId !== selectedSource) return false;
+    if (selectedPriority !== 'ALL' && item.priority !== selectedPriority) return false;
+    if (onlyMine && item.authorId !== currentUserId) return false;
+    if (authorId !== 'ALL' && item.authorId !== authorId) return false;
+    const day = item.updatedAt ? toLocalInputValue(item.updatedAt).slice(0, 10) : '';
+    if (fromDate && (!day || day < fromDate)) return false;
+    if (toDate && (!day || day > toDate)) return false;
+    if (searchQuery.trim() && !matchesQuery(searchQuery, item.title, item.shortTitle, item.summary, item.authorName, item.categoryName, item.sourceName, item.locationName, item.keywords || [])) return false;
+    return true;
+  });
+}

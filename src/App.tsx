@@ -1,8 +1,9 @@
+import { AnnouncementAlertHost } from './components/announcements/AnnouncementAlertHost';
+import { useCollection } from './hooks/useCollection';
 import { appLocale, zoneOptions } from './shared/dateFormat';
 import { confirmSaved } from './services/confirmSave';
-import { confirmDialog } from './services/dialogs';
+import { confirmDialog, confirmNamedChanges } from './services/dialogs';
 import { onNotify } from './services/notify';
-import { lazyWithRetry } from './services/lazyWithRetry';
 import { ViewErrorBoundary } from './components/common/ViewErrorBoundary';
 import { PrintPreviewHost } from './components/common/PrintPreview';
 import { CueAlertOverlay } from './components/common/CueAlertOverlay';
@@ -28,6 +29,8 @@ import { apiService } from './services/api';
 import { authClient } from './services/authClient';
 import { NEWS_STATUS_LABELS, isBreakingLive } from './shared/newsWorkflow';
 import { dataStore } from './services/dataStore';
+import type { CollectionName } from './shared/collections';
+import { screenNeedsCollectionRefresh } from './shared/screenCollections';
 import { registerServiceWorker } from './services/push';
 import { Sidebar, personalBadgeCounts } from './components/layout/Sidebar';
 import { cardProductionAssignment } from './shared/productionCards';
@@ -36,45 +39,9 @@ import { Topbar } from './components/layout/Topbar';
 import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
-// Views are code-split so the first load only ships what is on screen.
-const DashboardView = lazyWithRetry(() => import('./views/DashboardView').then((m) => ({ default: m.DashboardView })));
-const WiresView = lazyWithRetry(() => import('./views/WiresView').then((m) => ({ default: m.WiresView })));
-const NewsListView = lazyWithRetry(() => import('./views/NewsListView').then((m) => ({ default: m.NewsListView })));
-const NewsEditorView = lazyWithRetry(() => import('./views/NewsEditorView').then((m) => ({ default: m.NewsEditorView })));
-const ProgramsView = lazyWithRetry(() => import('./views/ProgramsView').then((m) => ({ default: m.ProgramsView })));
-const EpisodesView = lazyWithRetry(() => import('./views/EpisodesView').then((m) => ({ default: m.EpisodesView })));
-const EpisodeWorkspaceView = lazyWithRetry(() => import('./views/EpisodeWorkspaceView').then((m) => ({ default: m.EpisodeWorkspaceView })));
-const GuestsView = lazyWithRetry(() => import('./views/GuestsView').then((m) => ({ default: m.GuestsView })));
-const TasksView = lazyWithRetry(() => import('./views/TasksView').then((m) => ({ default: m.TasksView })));
-const CalendarView = lazyWithRetry(() => import('./views/CalendarView').then((m) => ({ default: m.CalendarView })));
-const MediaLibraryView = lazyWithRetry(() => import('./views/MediaLibraryView').then((m) => ({ default: m.MediaLibraryView })));
-const ReportsView = lazyWithRetry(() => import('./views/ReportsView').then((m) => ({ default: m.ReportsView })));
-const AuditLogsView = lazyWithRetry(() => import('./views/AuditLogsView').then((m) => ({ default: m.AuditLogsView })));
-const UsersView = lazyWithRetry(() => import('./views/UsersView').then((m) => ({ default: m.UsersView })));
+import { DashboardView, WiresView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
+import { CgNewsroomView, WorkLogView } from './components/layout/appViews';
 import type { SettingsSection } from './views/SettingsView';
-const SettingsView = lazyWithRetry(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
-const TestingView = lazyWithRetry(() => import('./views/TestingView').then((m) => ({ default: m.TestingView })));
-const OnAirView = lazyWithRetry(() => import('./views/OnAirView').then((m) => ({ default: m.OnAirView })));
-const StudioScreenView = lazyWithRetry(() => import('./views/StudioScreenView').then((m) => ({ default: m.StudioScreenView })));
-const WallboardView = lazyWithRetry(() => import('./views/WallboardView').then((m) => ({ default: m.WallboardView })));
-const HelpView = lazyWithRetry(() => import('./views/HelpView').then((m) => ({ default: m.HelpView })));
-const GuideView = lazyWithRetry(() => import('./views/GuideView').then((m) => ({ default: m.GuideView })));
-const WhatsNewView = lazyWithRetry(() => import('./views/WhatsNewView').then((m) => ({ default: m.WhatsNewView })));
-const PersonalNotesView = lazyWithRetry(() => import('./views/PersonalNotesView').then((m) => ({ default: m.PersonalNotesView })));
-const PersonalTasksView = lazyWithRetry(() => import('./views/PersonalTasksView').then((m) => ({ default: m.PersonalTasksView })));
-const RequestsView = lazyWithRetry(() => import('./views/RequestsView').then((m) => ({ default: m.RequestsView })));
-const RosterView = lazyWithRetry(() => import('./views/RosterView').then((m) => ({ default: m.RosterView })));
-const BulletinsView = lazyWithRetry(() => import('./views/BulletinsView').then((m) => ({ default: m.BulletinsView })));
-const BulletinRundownView = lazyWithRetry(() => import('./views/BulletinRundownView').then((m) => ({ default: m.BulletinRundownView })));
-const DatabaseManagerView = lazyWithRetry(() => import('./views/DatabaseManagerView').then((m) => ({ default: m.DatabaseManagerView })));
-const ProgramDetailView = lazyWithRetry(() => import('./views/ProgramDetailView').then((m) => ({ default: m.ProgramDetailView })));
-const StoriesView = lazyWithRetry(() => import('./views/StoriesView').then((m) => ({ default: m.StoriesView })));
-const DiaryView = lazyWithRetry(() => import('./views/DiaryView').then((m) => ({ default: m.DiaryView })));
-const BookingsView = lazyWithRetry(() => import('./views/BookingsView').then((m) => ({ default: m.BookingsView })));
-const ProductionCardsView = lazyWithRetry(() => import('./views/ProductionCardsView').then((m) => ({ default: m.ProductionCardsView })));
-const MessagesView = lazyWithRetry(() => import('./views/MessagesView').then((m) => ({ default: m.MessagesView })));
-const WorkloadView = lazyWithRetry(() => import('./views/WorkloadView').then((m) => ({ default: m.WorkloadView })));
-const NotificationSettingsView = lazyWithRetry(() => import('./views/NotificationSettingsView').then((m) => ({ default: m.NotificationSettingsView })));
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
 import { NewsroomIntercomDrawer } from './components/common/NewsroomIntercomDrawer';
@@ -85,8 +52,11 @@ import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenA
 import { browserAddress, writeBrowserHistory } from './services/browserHistory';
 import { navigateTo, routeChanged, setupCommand, type SetupCommand } from './services/uiEvents';
 import { TourHost } from './components/help/TourHost';
+import { PinnedNotesDock } from './components/notes/PinnedNotesDock';
+import { SectionTrashLink } from './components/layout/SectionTrashLink';
 import { SetupWizard } from './components/setup/SetupWizard';
 import { configureDateFormat, onDateFormat } from './shared/dateFormat';
+import { applyColorPalette } from './services/theme';
 
 interface AppProps {
   onLogout: () => void;
@@ -137,7 +107,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   };
   /** Set when the server answers from different databases (misconfigured multi-instance hosting). */
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
-  const [currentUser, setCurrentUser] = useState<User>(apiService.getCurrentUser());
+  const [currentUser, setCurrentUser] = useState<User>(() => apiService.getCurrentUser());
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -191,8 +161,8 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   }, []);
 
   // Entities state
-  const [stories, setStories] = useState<Story[]>([]);
-  const [newsList, setNewsList] = useState<NewsItem[]>([]);
+  const stories = useCollection(['stories', 'categories'], () => apiService.getStories());
+  const newsList = useCollection(['news', 'categories', 'sources'], () => apiService.getNews());
   const [reviewQueueIds, setReviewQueueIds] = useState<string[]>([]);
   const [newsReturnDesk, setNewsReturnDesk] = useState<'news' | 'breaking' | 'wires'>('news');
   const [newBreaking, setNewBreaking] = useState(false);
@@ -200,16 +170,17 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   useEffect(() => {
     if (activeNav !== 'requests') setRequestSegmentId(undefined);
   }, [activeNav]);
-  const [programs, setPrograms] = useState<Program[]>([]);
-  const [episodes, setEpisodes] = useState<Episode[]>([]);
-  const [guests, setGuests] = useState<Guest[]>([]);
-  const [tasks, setTasks] = useState<EditorialTask[]>([]);
-  const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [sources, setSources] = useState<NewsSource[]>([]);
-  const [wires, setWires] = useState<WireItem[]>([]);
+  const programs = useCollection(['programs', 'episodes', 'programTypes'], () => apiService.getPrograms());
+  const episodes = useCollection(['episodes', 'programs'], () => apiService.getEpisodes());
+  const guests = useCollection(['guests', 'episodes'], () => apiService.getGuests());
+  const tasks = useCollection(['tasks'], () => apiService.getTasks());
+  const mediaAssets = useCollection(['media'], () => apiService.getMediaAssets());
+  const auditLogs = useCollection(['auditLogs'], () => apiService.getAuditLogs());
+  const categories = useCollection(['categories'], () => apiService.getCategories());
+  const sources = useCollection(['sources'], () => apiService.getNewsSources());
+  const wires = useCollection(['wires', 'sources'], () => apiService.getWires());
   const [studioEpisodeId, setStudioEpisodeId] = useState<string | null>(null);
+  const [bulletinEditId, setBulletinEditId] = useState<string | null>(null);
   const [activeBulletinId, setActiveBulletinId] = useState<string | null>(null);
   const [onAirShowId, setOnAirShowId] = useState<string | null>(null);
   const openBulletin = (id: string | null) => {
@@ -218,8 +189,8 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   };
   // Prefilled fields for a new story written from an agency wire.
   const [newsSeed, setNewsSeed] = useState<NewsDraftSeed | null>(null);
-  const [programTypes, setProgramTypes] = useState(apiService.getProgramTypes());
-  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const programTypes = useCollection(['programTypes'], () => apiService.getProgramTypes());
+  const allUsers = useCollection(['users'], () => apiService.getUsers());
 
   // Selection state
   const [selectedNewsItem, setSelectedNewsItem] = useState<NewsItem | null>(null);
@@ -229,35 +200,54 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   const [episodeSegmentId, setEpisodeSegmentId] = useState<string>();
   const [selectedProgramId, setSelectedProgramId] = useState<string | null>(null);
   const [filterProgramId, setFilterProgramId] = useState<string | null>(null);
-  // Load all initial data from apiService
-  const refreshData = () => {
-    // Station-wide date/time conventions follow the shared settings (redraws when they change).
-    configureDateFormat(apiService.getSettings());
-    setCurrentUser(apiService.getCurrentUser());
-    setIsLiveLockActive(apiService.getBroadcastState().liveLock);
-    setProgramTypes(apiService.getProgramTypes());
-    setStories(apiService.getStories());
-    setNewsList(apiService.getNews());
-    setPrograms(apiService.getPrograms());
-    setEpisodes(apiService.getEpisodes());
-    setGuests(apiService.getGuests());
-    setTasks(apiService.getTasks());
-    setMediaAssets(apiService.getMediaAssets());
-    setAuditLogs(apiService.getAuditLogs());
-    setCategories(apiService.getCategories());
-    setSources(apiService.getNewsSources());
-    setWires(apiService.getWires());
-    setAllUsers(apiService.getUsers());
-  };
-
+  // Some child views read smaller collections directly from the store on render.
+  const [, renderCollectionReaders] = useState(0);
   useEffect(() => {
+    const appStateCollections: ReadonlySet<CollectionName> = new Set([
+      'users',
+      'broadcastState',
+      'programTypes',
+      'stories',
+      'news',
+      'programs',
+      'episodes',
+      'guests',
+      'tasks',
+      'media',
+      'auditLogs',
+      'categories',
+      'sources',
+      'wires',
+    ]);
+    const refreshData = (changed?: ReadonlySet<CollectionName>) => {
+      const includes = (...names: CollectionName[]) => !changed || names.some(name => changed.has(name));
+      if (includes('settings')) {
+        const settings = apiService.getSettings();
+        configureDateFormat(settings);
+        applyColorPalette(settings.colorPalette);
+      }
+      if (includes('users')) {
+        setCurrentUser(apiService.getCurrentUser());
+      }
+      if (includes('broadcastState')) setIsLiveLockActive(apiService.getBroadcastState().liveLock);
+      if (changed && [...changed].some((name) => !appStateCollections.has(name)) && screenNeedsCollectionRefresh(activeNavRef.current, changed)) {
+        renderCollectionReaders(revision => revision + 1);
+      }
+    };
+
     refreshData();
-    // Re-render when this or another user changes shared data; surface rejected writes.
-    let frame = 0;
-    return dataStore.subscribe((evt) => {
+    let frame: number | undefined;
+    let changed = new Set<CollectionName>();
+    const unsubscribe = dataStore.subscribe((evt) => {
       if (evt.type === 'data-changed') {
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(refreshData);
+        // Editing screens already subscribe directly to their lock collection.
+        evt.collections.forEach(collection => { if (collection !== 'editLocks') changed.add(collection); });
+        if (changed.size && frame === undefined) frame = requestAnimationFrame(() => {
+          const batch = changed;
+          changed = new Set();
+          frame = undefined;
+          refreshData(batch);
+        });
       } else if (evt.type === 'sync-error') {
         const titles: Record<string, string> = {
           CONFLICT: 'تعارض في التعديل',
@@ -274,46 +264,11 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
         setStorageWarning(evt.message);
       }
     });
-  }, []);
-
-  // Keyboard shortcuts (Ctrl+K, ?, Ctrl+Alt+L, Ctrl+Alt+N)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.repeat || e.isComposing || document.querySelector('[role=dialog], [role=alertdialog]') || document.body.classList.contains('form-page-open') || isEditingTarget(e.target)) return;
-      // Command Palette (Ctrl+K or Cmd+K)
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && matchesShortcutKey(e, 'k')) {
-        e.preventDefault();
-        setIsCommandPaletteOpen((prev) => !prev);
-        return;
-      }
-
-      // Help / Keyboard shortcuts reference (?)
-      const targetTag = (e.target as HTMLElement)?.tagName?.toUpperCase();
-      const isInputting = targetTag === 'INPUT' || targetTag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable;
-
-      if (e.key === '?' && !isInputting) {
-        e.preventDefault();
-        setIsKeyboardShortcutsOpen((prev) => !prev);
-        return;
-      }
-
-      // Live Lock Toggle (Ctrl+Alt+L)
-      if ((e.ctrlKey || e.metaKey) && e.altKey && matchesShortcutKey(e, 'l')) {
-        e.preventDefault();
-        handleToggleLiveLock();
-        return;
-      }
-
-      // Quick New News (Ctrl+Alt+N)
-      if ((e.ctrlKey || e.metaKey) && e.altKey && matchesShortcutKey(e, 'n')) {
-        e.preventDefault();
-        handleCreateNewNewsClick();
-        return;
-      }
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      unsubscribe();
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  });
+  }, []);
 
   // Breaking news ticker items
   // Only published, non-expired breaking stories go on air.
@@ -339,7 +294,6 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   const handleSaveNews = async (newsData: Partial<NewsItem> & { expectedUpdatedAt?: string }, opts: { stay?: boolean } = {}): Promise<NewsItem | null> => {
     try {
       const saved = apiService.saveNews(newsData, currentUser);
-      refreshData();
       // Offline the write waits on this device; the editor says so once (no «تعذر الحفظ»).
       if (await queuedOffline(saved.id)) return null;
       // «تم الحفظ» only once the server has stored it (the sync layer reports refusals).
@@ -359,7 +313,6 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   const handleUpdateNewsStatus = async (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string): Promise<boolean> => {
     try {
       apiService.updateNewsStatus(newsId, toStatus, currentUser, comment, { scheduledDate });
-      refreshData();
       if (await queuedOffline(newsId)) return false;
       return await confirmSaved('news', newsId, `أصبحت حالة الخبر: ${NEWS_STATUS_LABELS[toStatus] || toStatus}`);
     } catch (err: any) {
@@ -372,10 +325,9 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     }
   };
 
-  const handleDeleteNews = (newsId: string) => {
+  const handleDeleteNews = async (newsId: string) => {
     try {
-      apiService.deleteNews(newsId, currentUser);
-      refreshData();
+      await apiService.deleteNews(newsId, currentUser);
       if (selectedNewsItem?.id === newsId) {
         setSelectedNewsItem(null);
       }
@@ -400,12 +352,17 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     let done = 0;
     const skipped: string[] = [];
     const failures: { id: string; title: string; reason: string }[] = [];
+    const session = authClient.getSession();
     for (const id of newsIds) {
       try {
-        if (action === 'DELETE') apiService.deleteNews(id, currentUser);
-        else apiService.updateNewsStatus(id, target[action], currentUser, comment[action]);
-        const outcome = await dataStore.awaitWrite('news', id);
-        if (!outcome.ok) throw new Error(outcome.message || 'لم يؤكد الخادم تنفيذ الإجراء');
+        if (action === 'DELETE') {
+          if (!session || authClient.getSession() !== session) throw new Error('انتهت الجلسة قبل نقل الخبر.');
+          await apiService.deleteNews(id, currentUser);
+        } else {
+          apiService.updateNewsStatus(id, target[action], currentUser, comment[action]);
+          const outcome = await dataStore.awaitWrite('news', id);
+          if (!outcome.ok) throw new Error(outcome.message || 'لم يؤكد الخادم تنفيذ الإجراء');
+        }
         done++;
       } catch (err: any) {
         const title = newsList.find((n) => n.id === id)?.title || id;
@@ -413,7 +370,6 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
         skipped.push(`«${title.slice(0, 30)}»: ${err.message}`);
       }
     }
-    refreshData();
     if (done > 0) {
       addToast({ type: 'success', title: 'إجراء جماعي', message: `تم تنفيذ الإجراء على ${done} من ${newsIds.length} خبراً` });
     }
@@ -472,7 +428,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
         if (!sameScreenAddress(browserAddress(), routePathRef.current)) writeBrowserHistory('replace', window.history.state, routePathRef.current);
       }, 300);
     }
-    registerServiceWorker();
+    registerServiceWorker()?.catch(() => undefined);
     const onMessage = (e: MessageEvent) => {
       if (e.data?.type !== 'open-link' || typeof e.data.url !== 'string') return;
       const path = notificationAddress(e.data.url);
@@ -513,6 +469,48 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     setActiveNav('news-editor');
   };
   const handleCreateNewNewsClick = () => openNewStory(false);
+  const shortcuts = useRef({ toggleLiveLock: handleToggleLiveLock, createNews: handleCreateNewNewsClick });
+  shortcuts.current = { toggleLiveLock: handleToggleLiveLock, createNews: handleCreateNewNewsClick };
+
+  // Keyboard shortcuts (Ctrl+K, ?, Ctrl+Alt+L, Ctrl+Alt+N)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing || document.querySelector('[role=dialog], [role=alertdialog]') || document.body.classList.contains('form-page-open') || isEditingTarget(e.target)) return;
+      // Command Palette (Ctrl+K or Cmd+K)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && matchesShortcutKey(e, 'k')) {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      // Help / Keyboard shortcuts reference (?)
+      const targetTag = (e.target as HTMLElement)?.tagName?.toUpperCase();
+      const isInputting = targetTag === 'INPUT' || targetTag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable;
+
+      if (e.key === '?' && !isInputting) {
+        e.preventDefault();
+        setIsKeyboardShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      // Live Lock Toggle (Ctrl+Alt+L)
+      if ((e.ctrlKey || e.metaKey) && e.altKey && matchesShortcutKey(e, 'l')) {
+        e.preventDefault();
+        shortcuts.current.toggleLiveLock();
+        return;
+      }
+
+      // Quick New News (Ctrl+Alt+N)
+      if ((e.ctrlKey || e.metaKey) && e.altKey && matchesShortcutKey(e, 'n')) {
+        e.preventDefault();
+        shortcuts.current.createNews();
+        return;
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
 
   const handleEditNewsClick = (itemOrId: NewsItem | string, reviewing = false) => {
     if (activeNav !== 'news-editor') setNewsReturnDesk(activeNav === 'breaking' ? 'breaking' : 'news');
@@ -542,7 +540,6 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     try {
       const on = !isBreakingLive(item);
       apiService.setBreaking(item.id, on);
-      refreshData();
       addToast(
         on
           ? { type: 'warning', title: 'خبر عاجل على الهواء', message: `«${item.title.slice(0, 40)}» على شريط العاجل لمدة ${apiService.getSettings().breakingDurationHours ?? 4} ساعات` }
@@ -555,9 +552,11 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
   // --- PROGRAMS & EPISODES ACTIONS ---
   const handleSaveProgram = async (progData: Partial<Program>): Promise<boolean> => {
+    const old = programs.find(program => program.id === progData.id);
+    if (old && progData.name?.trim() && progData.name.trim() !== old.name
+      && !await confirmNamedChanges(['إعادة تسمية البرنامج «' + old.name + '» إلى «' + progData.name.trim() + '».'])) return false;
     let saved: Program | null = null;
     if (!attempt('حفظ البرنامج', () => (saved = apiService.saveProgram(progData, currentUser)))) return false;
-    refreshData();
     return confirmSaved('programs', saved!.id, 'حُفظ البرنامج');
   };
 
@@ -571,7 +570,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
       return;
     }
     if (!attempt('حذف البرنامج', () => apiService.deleteProgram(programId, currentUser))) return;
-    refreshData();
+    void confirmSaved('programs', programId, 'نُقل البرنامج إلى سلة المحذوفات');
   };
 
   const handleSelectProgramEpisodes = (programId: string) => {
@@ -580,9 +579,18 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   };
 
   const handleSaveEpisode = async (epData: Partial<Episode>): Promise<boolean> => {
+    const old = episodes.find(episode => episode.id === epData.id);
+    if (old) {
+      const changes = [];
+      if (epData.title?.trim() && epData.title.trim() !== old.title) changes.push('إعادة تسمية الحلقة «' + old.title + '» إلى «' + epData.title.trim() + '».');
+      if (epData.programId && epData.programId !== old.programId) {
+        const target = programs.find(program => program.id === epData.programId);
+        changes.push('نقل الحلقة «' + old.title + '» إلى برنامج «' + (target?.name ?? epData.programId) + '».');
+      }
+      if (!await confirmNamedChanges(changes)) return false;
+    }
     let saved: Episode | null = null;
     if (!attempt('حفظ الحلقة', () => (saved = apiService.saveEpisode(epData, currentUser)))) return false;
-    refreshData();
     return confirmSaved('episodes', saved!.id, 'حُفظت الحلقة');
   };
 
@@ -596,7 +604,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
       return;
     }
     if (!attempt('حذف الحلقة', () => apiService.deleteEpisode(episodeId, currentUser))) return;
-    refreshData();
+    void confirmSaved('episodes', episodeId, 'نُقلت الحلقة إلى سلة المحذوفات');
     if (selectedEpisodeId === episodeId) {
       setSelectedEpisodeId(null);
       setActiveNav('episodes');
@@ -611,20 +619,21 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
   const handleUpdateRundown = (episodeId: string, segments: RundownSegment[]) => {
     if (!attempt('تحديث الرانداون', () => apiService.updateEpisodeRundown(episodeId, segments, currentUser))) return;
-    refreshData();
   };
 
   // --- GUESTS ACTIONS ---
   const handleSaveGuest = async (guestData: Partial<Guest>): Promise<boolean> => {
+    const old = guests.find(guest => guest.id === guestData.id);
+    if (old && guestData.fullName?.trim() && guestData.fullName.trim() !== old.fullName
+      && !await confirmNamedChanges(['تعديل اسم الضيف «' + old.fullName + '» إلى «' + guestData.fullName.trim() + '».'])) return false;
     let saved: Guest | null = null;
     if (!attempt('حفظ الضيف', () => (saved = apiService.saveGuest(guestData, currentUser)))) return false;
-    refreshData();
     return confirmSaved('guests', saved!.id, 'حُفظ الضيف');
   };
 
   const handleDeleteGuest = (guestId: string) => {
     if (!attempt('حذف الضيف', () => apiService.deleteGuest(guestId, currentUser))) return;
-    refreshData();
+    void confirmSaved('guests', guestId, 'نُقل الضيف إلى سلة المحذوفات');
   };
 
   // --- TASKS ACTIONS ---
@@ -632,7 +641,6 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     const existing = taskData.id && apiService.getTasks().some(task => task.id === taskData.id);
     let saved: EditorialTask | null = null;
     if (!attempt('حفظ المهمة', () => (saved = apiService.saveTask(taskData, currentUser)))) return false;
-    refreshData();
     // Quick status moves confirm quietly; creating or editing a task waits for the server.
     const quickMove = Object.keys(taskData).length <= 2;
     return confirmSaved('tasks', saved!.id, quickMove ? undefined : existing ? 'حُفظت المهمة' : `أُسندت المهمة «${saved!.title}»`);
@@ -640,14 +648,13 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
   const handleDeleteTask = (taskId: string) => {
     if (!attempt('حذف المهمة', () => apiService.deleteTask(taskId, currentUser))) return;
-    refreshData();
+    void confirmSaved('tasks', taskId, 'نُقلت المهمة إلى سلة المحذوفات');
   };
 
   // --- STORIES ACTIONS ---
   const handleSaveStory = async (storyData: Partial<Story>): Promise<boolean> => {
     try {
       const saved = apiService.saveStory(storyData, currentUser);
-      refreshData();
       return await confirmSaved('stories', saved.id, `حُفظت التغطية «${saved.title}»`);
     } catch (err: any) {
       addToast({ title: 'تعذر حفظ التغطية', message: err?.message || 'حاول مرة أخرى', type: 'error' });
@@ -658,7 +665,6 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   const handleDeleteStory = (id: string) => {
     try {
       apiService.deleteStory(id, currentUser);
-      refreshData();
       addToast({
         title: 'حُذفت التغطية',
         message: 'تم حذف التغطية؛ بقيت أخبارها في قائمة الأخبار.',
@@ -674,7 +680,6 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   const handleUploadMedia = async (mediaData: Partial<MediaAsset>): Promise<boolean> => {
     try {
       const saved = apiService.saveMediaAsset(mediaData, currentUser);
-      refreshData();
       return await confirmSaved('media', saved.id, 'حُفظت المادة في مكتبة الوسائط');
     } catch (err: any) {
       addToast({ type: 'error', title: 'تعذر حفظ المادة', message: err.message || 'حدث خطأ' });
@@ -683,8 +688,16 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   };
 
   const handleDeleteMedia = (id: string) => {
-    if (!attempt('حذف الوسائط', () => apiService.deleteMediaAsset(id, currentUser))) return;
-    refreshData();
+    const asset = mediaAssets.find(item => item.id === id);
+    if (asset?.privateMessageMedia) {
+      if (attempt('إزالة مرجع المرفق', () => apiService.deleteMediaAsset(id, currentUser))) {
+        void confirmSaved('media', id, 'أُزيل مرجع المرفق');
+      }
+      return;
+    }
+    if (attempt('نقل الوسائط إلى سلة المحذوفات', () => apiService.trashMediaAsset(id))) {
+      void confirmSaved('media', id, 'نُقلت المادة إلى سلة المحذوفات');
+    }
   };
 
   // --- SETTINGS ACTIONS ---
@@ -693,7 +706,6 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     try {
       const isNew = !cat.id;
       const saved = apiService.saveCategory(cat);
-      refreshData();
       return await confirmSaved('categories', saved.id, isNew ? `أُضيف القسم «${saved.nameAr}»` : `حُفظ القسم «${saved.nameAr}»`);
     } catch (err: any) {
       addToast({
@@ -708,7 +720,6 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   const handleDeleteCategory = (id: string) => {
     try {
       apiService.deleteCategory(id);
-      refreshData();
       addToast({
         title: 'تم حذف التصنيف',
         message: 'تم حذف التصنيف بنجاح من النظام',
@@ -727,13 +738,11 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     const saved = apiService.saveNewsSource(source);
     const outcome = await dataStore.awaitWrite('sources', saved.id);
     if (!outcome.ok) throw new Error(outcome.message || 'لم يؤكد الخادم حفظ المصدر');
-    refreshData();
     return true;
   };
 
   const handleDeleteSource = (id: string) => {
     if (!attempt('حذف المصدر', () => apiService.deleteNewsSource(id))) return;
-    refreshData();
   };
 
   // Program selection handler
@@ -856,6 +865,24 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
     return <ViewErrorBoundary key={activeNav}><Suspense fallback={<p role="status">جارٍ تحميل شاشة غرفة الأخبار…</p>}><WallboardView /></Suspense></ViewErrorBoundary>;
   }
 
+  const renderNewsDesk = (initialTab: 'ALL' | 'BREAKING') => currentUser && (
+    <NewsListView
+      newsList={newsList}
+      categories={categories}
+      sources={sources}
+      currentUser={currentUser}
+      onCreateNews={handleCreateNewNewsClick}
+      onEditNews={handleEditNewsClick}
+      onDeleteNews={handleDeleteNews}
+      onUpdateStatus={handleUpdateNewsStatus}
+      onBulkAction={handleBulkAction}
+      onReviewNews={(id, queue) => { setReviewQueueIds(queue); handleEditNewsClick(id, true); }}
+      onToggleBreaking={handleToggleBreaking}
+      initialTab={initialTab}
+      key={initialTab}
+    />
+  );
+
   return (
     <div className="app-shell h-dvh overflow-hidden bg-slate-100 flex flex-col font-sans" dir="rtl">
       <a
@@ -883,7 +910,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
         <Sidebar
           activeNav={activeNav}
           currentUser={currentUser}
-          breakingCount={newsList.filter((n) => isBreakingLive(n)).length}
+          breakingCount={breakingNewsItems.length}
           isMobileOpen={isMobileSidebarOpen}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
           onSelectNav={(navId) => openLink(`/${navId}`)}
@@ -934,6 +961,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
               </div>
             )}
             {screenAllowed && (<>
+            <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
             {activeNav === 'dashboard' && (
               <DashboardView
                 newsList={newsList}
@@ -958,6 +986,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                 onSelectNews={(id) => handleEditNewsClick(id)}
                 onCreateNews={handleCreateNewNewsClick}
                 onCreateEpisode={() => openCreate('episodes')}
+                onCreateTask={() => openCreate('tasks')}
                 onNavigate={(view: any) => {
                   if (String(view).includes('/')) { openLink(String(view).startsWith('/') ? String(view) : `/${view}`); return; }
                   const map: Record<string, string> = { NEWS_LIST: 'news', BREAKING_NEWS: 'breaking' };
@@ -981,23 +1010,8 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                 onCreateNewsForStory={handleCreateNewsForStory}
               />
             )}
-            {(activeNav === 'news' || activeNav === 'breaking') && (
-              <NewsListView
-                newsList={newsList}
-                categories={categories}
-                sources={sources}
-                currentUser={currentUser}
-                onCreateNews={handleCreateNewNewsClick}
-                onEditNews={handleEditNewsClick}
-                onDeleteNews={handleDeleteNews}
-                onUpdateStatus={handleUpdateNewsStatus}
-                onBulkAction={handleBulkAction}
-                onReviewNews={(id, queue) => { setReviewQueueIds(queue); handleEditNewsClick(id, true); }}
-                onToggleBreaking={handleToggleBreaking}
-                initialTab={activeNav === 'breaking' ? 'BREAKING' : 'ALL'}
-                key={activeNav}
-              />
-            )}
+            {activeNav === 'news' && renderNewsDesk('ALL')}
+            {activeNav === 'breaking' && <CgNewsroomView legacy={renderNewsDesk('BREAKING')} />}
 
             {activeNav === 'wires' && (
               <WiresView
@@ -1174,6 +1188,10 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
               />
             )}
 
+            {activeNav === 'work-calendar' && <WorkCalendarView currentUser={currentUser} onNavigate={openLink} />}
+            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} onOpenLink={openLink} />}
+            {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} reportOnly />}
+            {activeNav === 'announcements' && <AnnouncementsView currentUser={currentUser} />}
             {activeNav === 'calendar' && (
               <CalendarView
                 episodes={episodes}
@@ -1203,20 +1221,20 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
               />
             )}
 
+            {activeNav === 'trash' && <TrashView focusId={focusId} user={currentUser} onOpen={openLink} />}
             {activeNav === 'audit' && <AuditLogsView logs={auditLogs} />}
 
             {activeNav === 'users' && (
               <UsersView currentUser={currentUser} onPermissionDirtyChange={dirty => { permissionDirty.current = dirty; }} />
             )}
 
-            {['settings', 'database', 'tests'].includes(activeNav) && (
+            {['settings', 'work-log-settings', 'database'].includes(activeNav) && (
               <div className="space-y-5">
-                {(RbacService.hasPermission(currentUser, 'system.database_manage') || RbacService.hasPermission(currentUser, 'system.self_healing')) && (
+                {(currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && (
                   <div className="grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-1.5 sm:flex sm:flex-wrap" role="tablist" aria-label="أقسام الإعدادات">
                     {[
                       { id: 'settings', label: 'الإعدادات العامة', show: RbacService.hasPermission(currentUser, 'system.settings') },
                       { id: 'database', label: 'النسخ الاحتياطي وقاعدة البيانات', show: RbacService.hasPermission(currentUser, 'system.database_manage') },
-                      { id: 'tests', label: 'حالة النظام', show: RbacService.hasPermission(currentUser, 'system.self_healing') },
                     ]
                       .filter((t) => t.show)
                       .map((t) => (
@@ -1224,10 +1242,10 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                           key={t.id}
                           type="button"
                           role="tab"
-                          aria-selected={activeNav === t.id}
+                          aria-selected={activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings')}
                           onClick={() => setActiveNav(t.id)}
                           className={`min-h-11 px-2 py-2 sm:px-4 rounded-lg text-xs font-bold leading-tight border transition-colors ${
-                            activeNav === t.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                            (activeNav === t.id || (t.id === 'settings' && activeNav === 'work-log-settings')) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                           }`}
                         >
                           {t.label}
@@ -1235,7 +1253,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                       ))}
                   </div>
                 )}
-            {activeNav === 'settings' && (
+            {(activeNav === 'settings' || activeNav === 'work-log-settings') && (
               <SettingsView
                 categories={categories}
                 sources={sources}
@@ -1246,9 +1264,12 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                 onSaveSource={handleSaveSource}
                 onDeleteSource={handleDeleteSource}
                 onOpenUsers={() => setActiveNav('users')}
-                initialSection={focusId === 'monitor' ? 'monitor' : settingsTarget?.section}
+                initialSection={activeNav === 'work-log-settings' || focusId === 'workLog' ? 'workLog' :
+                  focusId === 'monitor' ? 'monitor' : settingsTarget?.section}
+                workLogOnly={!RbacService.canOpenScreen(currentUser, 'settings')}
                 onSectionChange={section => {
-                  setFocusId(section === 'monitor' ? 'monitor' : null);
+                  if (activeNav === 'work-log-settings' && section !== 'workLog') setActiveNav('settings');
+                  setFocusId(section === 'monitor' || section === 'workLog' ? section : null);
                   setSettingsTarget(null);
                 }}
                 focusSourceId={settingsTarget?.sourceId}
@@ -1257,10 +1278,12 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
             {activeNav === 'database' && <DatabaseManagerView />}
 
-            {activeNav === 'tests' && <TestingView />}
               </div>
             )}
 
+            {activeNav === 'tests' && (currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && <TestingView />}
+
+            {activeNav === 'my-roster' && <MyRosterView key={currentUser.id} currentUser={currentUser} />}
             {activeNav === 'roster' && <RosterView users={allUsers} currentUser={currentUser} onNavigate={openLink} focusId={focusId} />}
 
             {activeNav === 'bulletins' &&
@@ -1268,6 +1291,8 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                 <BulletinRundownView
                   key={activeBulletinId}
                   bulletinId={activeBulletinId}
+                  editOnOpen={bulletinEditId === activeBulletinId}
+                  onEditOpened={() => setBulletinEditId(null)}
                   currentUser={currentUser}
                   onBack={() => setActiveBulletinId(null)}
                   onOpenNews={(id) => handleEditNewsClick(id)}
@@ -1277,7 +1302,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
                   }}
                 />
               ) : (
-                <BulletinsView currentUser={currentUser} onOpenBulletin={(id) => setActiveBulletinId(id)} />
+                <BulletinsView currentUser={currentUser} onOpenBulletin={(id, edit) => { setBulletinEditId(edit ? id : null); setActiveBulletinId(id); }} />
               ))}
 
             {activeNav === 'on-air' && (
@@ -1301,7 +1326,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
             {activeNav === 'guide' && <GuideView currentUser={currentUser} focusId={focusId} onFocus={setFocusId} />}
 
             {activeNav === 'whats-new' && <WhatsNewView currentUser={currentUser} />}
-            {activeNav === 'personal-notes' && <PersonalNotesView key={currentUser.id} currentUser={currentUser} />}
+            {activeNav === 'personal-notes' && <PersonalNotesView key={currentUser.id} currentUser={currentUser} focusId={focusId} onClearFocus={() => setFocusId(null)} />}
 
             {activeNav === 'messages' && <MessagesView currentUser={currentUser} users={allUsers} channel={focusId} onChannel={setFocusId} onOpenLink={openLink} />}
 
@@ -1332,6 +1357,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
       </div>
 
       <TourHost currentUser={currentUser} />
+      {activeNav !== 'personal-notes' && RbacService.canOpenScreen(currentUser, 'personal-notes') && <PinnedNotesDock key={currentUser.id} />}
       {setupOpen && RbacService.hasPermission(currentUser, 'system.settings') && (
         <SetupWizard isOpen startAtOrganization={setupOpen !== 'open'} reviewId={typeof setupOpen === 'object' ? setupOpen.reviewId : undefined} onClose={() => setSetupOpen(null)} currentUser={currentUser} />
       )}
@@ -1369,6 +1395,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
       {/* Global Newsroom Intercom & Audio Production Drawer */}
       {RbacService.canOpenScreen(currentUser, 'messages') && <NewsroomIntercomDrawer currentUser={currentUser} />}
       <CueAlertOverlay currentUser={currentUser} />
+      <AnnouncementAlertHost currentUser={currentUser} onAir={['onair', 'on-air', 'studio', 'studio-screen', 'wallboard'].includes(activeNav)} />
     </div>
   );
 }

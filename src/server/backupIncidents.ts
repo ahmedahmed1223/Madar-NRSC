@@ -38,6 +38,15 @@ export function backupIncidents(db: NewsroomDatabase): BackupIncident[] {
     recoveredAt: stored[id]!.recoveredAt }] : []);
 }
 export async function reconcileBackupIncidents(db: NewsroomDatabase, status: BackupStatus, now = Date.now()): Promise<void> {
+  if (status.primaryDisabled) {
+    db.transaction(() => {
+      const stored = state(db);
+      for (const id of IDS) if (stored[id]?.active) stored[id]!.active = false;
+      db.setMeta(KEY, JSON.stringify(stored));
+      db.setMeta(PENDING_KEY, '[]');
+    });
+    return;
+  }
   const failed: Record<Id, boolean> = { 'snapshot-failure': status.lastAttempt?.status === 'failed',
     'delivery-failure': status.lastDelivery?.status === 'failed', overdue: status.intervalHours > 0 && status.overdue };
   const names: Record<Id, string> = { 'snapshot-failure': 'إنشاء نسخة قاعدة البيانات',

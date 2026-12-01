@@ -21,11 +21,12 @@ export function inDayRange(iso: string | undefined, fromDay: string, toDay: stri
   return true;
 }
 
-/** Rows matching the date range and user (newest first); `timeOf`/`userOf` read each row's fields. */
-export function filterLogRows<T>(rows: T[], filter: LogFilter, timeOf: (row: T) => string | undefined, userOf: (row: T) => string | undefined): T[] {
+/** Rows matching the date range and user (newest first by default); `timeOf`/`userOf` read each row's fields. */
+export function filterLogRows<T>(rows: T[], filter: LogFilter, timeOf: (row: T) => string | undefined, userOf: (row: T) => string | undefined, direction: 'asc' | 'desc' = 'desc'): T[] {
+  const sign = direction === 'asc' ? 1 : -1;
   return rows
     .filter((row) => (!filter.userId || filter.userId === 'ALL' || userOf(row) === filter.userId) && inDayRange(timeOf(row), filter.fromDay, filter.toDay))
-    .sort((a, b) => (Date.parse(timeOf(b) || '') || 0) - (Date.parse(timeOf(a) || '') || 0));
+    .sort((a, b) => sign * ((Date.parse(timeOf(a) || '') || 0) - (Date.parse(timeOf(b) || '') || 0)));
 }
 
 /** The people who appear in the rows, for a «المستخدم» filter (by name, Arabic order). */

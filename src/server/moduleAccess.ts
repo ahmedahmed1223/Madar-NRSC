@@ -1,14 +1,36 @@
+import { taskAssigneeId } from '../shared/assignedWork';
 import { allowsModule, MODULE_IDS, MODULE_UNAVAILABLE, moduleSubject, type ModuleAvailability, type ModuleId } from '../shared/moduleAccess';
 import { departmentsOf } from '../shared/departments';
 import { findUserRole } from '../shared/rbac';
 import type { RequestHandler } from 'express';
 import type { CollectionName } from '../shared/collections';
-import type { User } from '../types';
+import type { SystemSettings, User } from '../types';
 import { loadRoles, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
+import { sendErrorAfterDrain } from './uploads';
 
 export function moduleAllowed(auth: AuthContext, module: ModuleId, stationId?: string): boolean {
   return auth.moduleAllowed?.(module, stationId) !== false;
+}
+
+function stationDerivedUserId(collection: CollectionName, data: any): string | undefined {
+  const id = collection === 'news' ? data?.authorId
+    : collection === 'tasks' ? taskAssigneeId(data)
+    : collection === 'media' ? data?.ownerId || data?.uploadedById
+    : undefined;
+  return typeof id === 'string' ? id : undefined;
+}
+
+export function inferredStationPolicyChangeError(before: User, after: User, settings?: SystemSettings, list?: (collection: CollectionName) => any[]): string | null {
+  if ((before.stationId || undefined) === (after.stationId || undefined)) return null;
+  for (const collection of ['news', 'tasks', 'media'] as const) {
+    const affected = settings?.moduleAccess?.[collection]?.scopes?.some(scope =>
+      scope.mode !== 'everyone' && scope.stationId && (scope.stationId === before.stationId || scope.stationId === after.stationId));
+    if (affected && list?.(collection).some(record => record.stationId == null && record.ownerStationId == null && stationDerivedUserId(collection, record) === before.id)) {
+      return 'تغيير المحطة يؤثر في إتاحة الوحدات لسجلات مرتبطة بحسابك. اطلب من مسؤول مخوّل نقل الحساب.';
+    }
+  }
+  return null;
 }
 
 export function moduleAllowsRecord(auth: AuthContext, module: ModuleId, collection: CollectionName, data: any,
@@ -16,11 +38,8 @@ export function moduleAllowsRecord(auth: AuthContext, module: ModuleId, collecti
   if (!moduleAllowed(auth, module, data?.stationId ?? data?.ownerStationId)) return false;
   if (!data || !lookup || !auth.moduleHasStationLimits?.(module)) return true;
   const get = (target: CollectionName, id: unknown) => typeof id === 'string' ? lookup(target, id) : undefined;
-  const station = collection === 'news' ? get('users', data.authorId)?.stationId
-    : collection === 'tasks' ? get('users', data.assigneeId || data.assignedToId)?.stationId
-    : collection === 'bulletinStories' ? get('bulletins', data.bulletinId)?.stationId
-    : collection === 'media' ? get('users', data.ownerId || data.uploadedById)?.stationId
-    : undefined;
+  const station = collection === 'bulletinStories' ? get('bulletins', data.bulletinId)?.stationId
+    : get('users', stationDerivedUserId(collection, data))?.stationId;
   return moduleAllowed(auth, module, data.stationId ?? data.ownerStationId ?? station);
 }
 
@@ -44,9 +63,13 @@ export function moduleAllowedForUser(db: NewsroomDatabase, module: ModuleId, use
 
 export function requireModule(module: ModuleId): RequestHandler {
   return (req, res, next) => {
-    if (!req.auth) return res.status(401).json({ success: false, code: 'UNAUTHENTICATED' });
+    if (!req.auth) {
+      sendErrorAfterDrain(req, res, 401, { success: false, code: 'UNAUTHENTICATED' });
+      return;
+    }
     if (!moduleAllowed(req.auth, module)) {
-      return res.status(403).json({ success: false, code: 'FORBIDDEN', error: MODULE_UNAVAILABLE });
+      sendErrorAfterDrain(req, res, 403, { success: false, code: 'FORBIDDEN', error: MODULE_UNAVAILABLE });
+      return;
     }
     next();
   };

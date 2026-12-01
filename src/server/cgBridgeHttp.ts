@@ -1,0 +1,47 @@
+import { request } from 'node:https';
+import { isIP } from 'node:net';
+import { CG_INTEGRATION_PATH, cgEndpointOrigin } from '../shared/cgEndpoint';
+import { isPublicNetworkAddress, lookupPublicAddress } from './networkDestinations';
+
+const maxResponseBytes = 12 * 1024 * 1024;
+
+export function cgOrigin(raw: string): string | undefined {
+  const origin = cgEndpointOrigin(raw);
+  if (!origin) return undefined;
+  const host = new URL(origin).hostname.replace(/^\[|\]$/g, '');
+  if ((isIP(host) && !isPublicNetworkAddress(host)) || host === 'localhost' || host.endsWith('.localhost')) return undefined;
+  return origin;
+}
+
+export function cgRequest(origin: string, token: string, route: string, query: string, body?: Buffer, contentType?: string, expiresAt?: number) {
+  const target = new URL(origin);
+  target.pathname = CG_INTEGRATION_PATH + route;
+  target.search = query;
+  return new Promise<{ status: number; contentType: string; body: Buffer }>((resolve, reject) => {
+    const req = request(target, {
+      method: body ? 'POST' : 'GET',
+      agent: false,
+      lookup: lookupPublicAddress,
+      signal: AbortSignal.timeout(12_000),
+      headers: {
+        Authorization: 'Bearer ' + token,
+        Accept: 'application/json, image/*',
+        ...(body && { 'Content-Type': contentType ?? 'application/json', 'Content-Length': body.length }),
+        ...(expiresAt && { 'X-Command-Expires-At': String(expiresAt) }),
+      },
+    }, res => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > maxResponseBytes) res.destroy(new Error('CG bridge response exceeds limit'));
+        else chunks.push(chunk);
+      });
+      res.once('error', reject);
+      res.once('end', () => resolve({ status: res.statusCode ?? 502,
+        contentType: res.headers['content-type'] ?? '', body: Buffer.concat(chunks) }));
+    });
+    req.once('error', reject);
+    req.end(body);
+  });
+}

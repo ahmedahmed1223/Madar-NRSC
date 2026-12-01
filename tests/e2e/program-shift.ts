@@ -51,6 +51,7 @@ export async function prepareProgram(browser: Browser) {
     await page.getByRole('button', { name: 'إعادة الإسناد', exact: true }).click();
     await page.getByLabel(/^إسناد «/).selectOption('usr-3');
     await page.getByRole('button', { name: 'تأكيد الإسناد' }).click();
+    await page.getByRole('alertdialog', { name: 'إعادة إسناد الخطوة' }).getByRole('button', { name: 'نقل الإسناد' }).click();
     await expect.poll(async () => (await data(page)).productionCards.find((row: any) => row.id === cardId).d.steps[0])
       .toMatchObject({ assigneeId: 'usr-3', status: 'IN_PROGRESS' });
     const assignee = await signIn(browser, 'journalist@akhbar.tv');

@@ -1,6 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { representativeTrackKind, WORKFLOW_TRACKS } from '../../shared/workflowTracks';
+import { StepExecutionFields } from './StepExecutionFields';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { FormPage } from '../common/FormPage';
+import { confirmDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import { newId } from '../../shared/ids';
 import { fromLocalInputValue, toLocalInputValue, tomorrowMorningInput } from '../../shared/dates';
@@ -12,16 +15,23 @@ import { assignmentScope } from '../../shared/assignmentScope';
 import type { WorkReminderOptions } from '../../shared/workReminders';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import type { User } from '../../types';
-import { INPUT, LABEL } from './cardUi';
+import { INPUT, LABEL, useCardAssigneeDuty } from './cardUi';
 import { useConfirmedCardSave } from './useConfirmedCardSave';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 
 interface CardFormPageProps {
   isOpen: boolean;
   onClose: () => void;
   /** Card being edited; absent for a new card. */
   card?: ProductionCard | null;
-  draft?: Pick<ProductionCard, 'title' | 'brief' | 'mediaIds' | 'messageOrigin'> & { id?: string };
+  draft?: Pick<ProductionCard, 'title' | 'brief' | 'mediaIds' | 'messageOrigin'> & {
+    id?: string;
+    dueAt?: string;
+    priority?: 'NORMAL' | 'URGENT';
+    kind?: CardKind;
+    links?: CardLink[];
+  };
   users: User[];
   currentUser: User;
   onSaved: (card: ProductionCard, message: string) => void;
@@ -38,6 +48,7 @@ const targetOf = (step: CardStep) => {
 
 /** Creates a production card or edits its details, deadlines and steps (supervisors only). */
 export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, card, draft, users, currentUser, onSaved }) => {
+  const duty = useCardAssigneeDuty(isOpen);
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
   const departments = departmentsOf(settings);
@@ -54,27 +65,77 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
   const [steps, setSteps] = useState<CardStep[]>([]);
   const [links, setLinks] = useState<CardLink[]>([]);
   const [target, setTarget] = useState<CardTarget | undefined>();
+  const baselineRef = useRef<string | null>(null);
   const { save, saving, error, reset, pending } = useConfirmedCardSave();
 
   const newStep = (type: string): CardStep => ({ id: newId('stp'), type, status: 'TODO', complexity: 1 });
 
   useEffect(() => {
-    if (!isOpen) return;
-    setTitle(card?.title || draft?.title || '');
-    setKind(card?.kind || 'NEWS');
-    setTarget(card?.target);
-    setBrief(card?.brief || draft?.brief || '');
-    setUrgent(card?.priority === 'URGENT');
-    setOwnerId(card?.ownerId || currentUser.id);
-    setDueAt(localInput(card?.dueAt));
-    setReminderOptions(card?.reminderOptions);
-    setAirAt(localInput(card?.airAt));
-    setSteps(card?.steps || CARD_STEP_PRESETS[1].types.filter((t) => stepTypes.some((x) => x.id === t)).map(newStep));
-    setLinks(card?.links || []);
+    if (!isOpen) {
+      baselineRef.current = null;
+      return;
+    }
+    const nextTitle = card?.title || draft?.title || '';
+    const defaultKind = (['NEWS', 'OPERATIONS', 'PROGRAM'] as const).find(k => apiService.cardActor({ kind: k }, false).canManage) || 'NEWS';
+    const draftKind = draft?.kind && apiService.cardActor({ kind: draft.kind }, false).canManage ? draft.kind : undefined;
+    const nextKind = card?.kind || draftKind || defaultKind;
+    const nextTarget = card?.target;
+    const nextBrief = card?.brief || draft?.brief || '';
+    const nextUrgent = card ? card.priority === 'URGENT' : draft?.priority === 'URGENT';
+    const nextOwnerId = card?.ownerId || currentUser.id;
+    const nextDueAt = localInput(card?.dueAt || draft?.dueAt);
+    const nextReminderOptions = card?.reminderOptions;
+    const nextAirAt = localInput(card?.airAt);
+    const nextSteps = card?.steps || CARD_STEP_PRESETS[1].types.filter((t) => stepTypes.some((x) => x.id === t)).map(newStep);
+    const nextLinks = card?.links || draft?.links || [];
+    setTitle(nextTitle);
+    setKind(nextKind);
+    setTarget(nextTarget);
+    setBrief(nextBrief);
+    setUrgent(nextUrgent);
+    setOwnerId(nextOwnerId);
+    setDueAt(nextDueAt);
+    setReminderOptions(nextReminderOptions);
+    setAirAt(nextAirAt);
+    setSteps(nextSteps);
+    setLinks(nextLinks);
+    baselineRef.current = JSON.stringify({
+      title: nextTitle,
+      kind: nextKind,
+      target: nextTarget,
+      brief: nextBrief,
+      urgent: nextUrgent,
+      ownerId: nextOwnerId,
+      dueAt: nextDueAt,
+      reminderOptions: nextReminderOptions,
+      airAt: nextAirAt,
+      steps: nextSteps,
+      links: nextLinks,
+    });
     reset();
     // The form is filled once when it opens; later edits belong to the user.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, card?.id]);
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        title,
+        kind,
+        target,
+        brief,
+        urgent,
+        ownerId,
+        dueAt,
+        reminderOptions,
+        airAt,
+        steps,
+        links,
+      }),
+    [title, kind, target, brief, urgent, ownerId, dueAt, reminderOptions, airAt, steps, links]
+  );
+  const isDirty = isOpen && baselineRef.current !== null && currentSnapshot !== baselineRef.current;
+  useUnsavedChangesGuard(isDirty);
 
   // Supervisors distribute work inside the stations they follow.
   const eligibility = useMemo(() => assignmentScope(currentUser, settings), [currentUser, settings]);
@@ -133,6 +194,15 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (card) {
+      const changes = [];
+      if (title.trim() !== card.title.trim()) changes.push(`تغيير العنوان إلى «${title.trim()}».`);
+      if ((card.ownerId || '') !== ownerId) changes.push('تغيير المسؤول عن التكليف.');
+      if (card.steps.some(previous => steps.some(step => step.id === previous.id && targetOf(step) !== targetOf(previous)))) {
+        changes.push('نقل خطوة أو أكثر إلى وجهة إسناد جديدة.');
+      }
+      if (changes.length && !await confirmDialog({ title: 'تأكيد تعديل التكليف', message: changes.join(' '), confirmLabel: 'حفظ التعديل' })) return;
+    }
     const saved = await save((id) => ({
         ...(card || { id: draft?.id ?? id, status: 'OPEN' as const, log: [] }),
         ...(draft && !card ? { mediaIds: draft.mediaIds, messageOrigin: draft.messageOrigin } : {}),
@@ -259,7 +329,12 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
                   </select>
                   <button type="button" disabled={index === 0} onClick={() => moveStep(index, -1)} aria-label="تقديم المهمة" className="p-2 rounded-lg border border-slate-200 text-slate-600 disabled:opacity-40"><ArrowUp className="w-4 h-4" /></button>
                   <button type="button" disabled={index === steps.length - 1} onClick={() => moveStep(index, 1)} aria-label="تأخير المهمة" className="p-2 rounded-lg border border-slate-200 text-slate-600 disabled:opacity-40"><ArrowDown className="w-4 h-4" /></button>
-                  <button type="button" onClick={() => setSteps((list) => list.filter((s) => s.id !== step.id))} aria-label="حذف المهمة" className="p-2 rounded-lg border border-rose-200 text-rose-700"><Trash2 className="w-4 h-4" /></button>
+                  <button type="button" onClick={async () => {
+                    if (card?.steps.some(previous => previous.id === step.id) && !await confirmDialog({
+                      title: 'حذف خطوة التكليف', message: 'إزالة الخطوة وعلاقاتها بالخطوات الأخرى عند الحفظ؟', confirmLabel: 'إزالة الخطوة', danger: true,
+                    })) return;
+                    setSteps(list => list.filter(s => s.id !== step.id).map(s => ({ ...s, dependencies: s.dependencies?.filter(dep => dep.stepId !== step.id) })));
+                  }} aria-label="حذف المهمة" className="p-2 rounded-lg border border-rose-200 text-rose-700"><Trash2 className="w-4 h-4" /></button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                   <div className="lg:col-span-2">
@@ -278,25 +353,34 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
                               <option key={`dept-${d.id}`} value={`d:${d.id}:${station.id}`}>قسم {d.label}</option>
                             ))}
                             {members.map((u) => (
-                              <option key={u.id} value={`u:${u.id}`}>{u.fullName} — {u.jobTitle}</option>
+                              <option key={u.id} value={`u:${u.id}`}>{u.fullName} — {u.jobTitle} · {duty(u.id)}</option>
                             ))}
                           </optgroup>
                         ) : members.length ? (
                           <optgroup key="none" label="بدون محطة">
                             {members.map((u) => (
-                              <option key={u.id} value={`u:${u.id}`}>{u.fullName} — {u.jobTitle}</option>
+                              <option key={u.id} value={`u:${u.id}`}>{u.fullName} — {u.jobTitle} · {duty(u.id)}</option>
                             ))}
                           </optgroup>
                         ) : null
                       )}
                     </select>
+                    {step.assigneeId && duty(step.assigneeId) === 'خارج الدوام' &&
+                      <p className="mt-1 text-xs text-amber-800">هذا الموظف خارج الدوام حاليًا. يمكنك إسناد التكليف إليه.</p>}
                   </div>
                   <div>
                     <label htmlFor={`step-due-${step.id}`} className={LABEL}>التسليم</label>
                     <input id={`step-due-${step.id}`} type="datetime-local" value={localInput(step.dueAt)} onChange={(e) => patchStep(step.id, { dueAt: fromInput(e.target.value) })} className={INPUT} />
                   </div>
+                  <StepExecutionFields step={step} tracks={WORKFLOW_TRACKS.filter(track => apiService.cardActor({ kind: representativeTrackKind(track) }, false).canManage)} choices={steps.map(item => ({ id: item.id, label: item.title || stepTypes.find(type => type.id === item.type)?.name || item.type }))} onChange={changes => patchStep(step.id, changes)} />
                   <div>
-                    <label htmlFor={`step-cx-${step.id}`} className={LABEL}>التعقيد</label>
+                    <label htmlFor={`step-reviewer-${step.id}`} className={LABEL}>مراجع الخطوة</label>
+                    <select id={`step-reviewer-${step.id}`} value={step.reviewerId || ''} onChange={event => patchStep(step.id, { reviewerId: event.target.value || undefined })} className={INPUT}>
+                      <option value="">بلا مراجعة مستقلة</option>
+                      {step.reviewerId && !people.some(person => person.id === step.reviewerId) && <option value={step.reviewerId}>{step.reviewerName || 'المراجع الحالي'}</option>}
+                      {people.map(person => <option key={person.id} value={person.id}>{person.fullName}</option>)}
+                    </select>
+                    <label htmlFor={`step-cx-${step.id}`} className={`${LABEL} mt-3`}>التعقيد</label>
                     <select id={`step-cx-${step.id}`} value={step.complexity} onChange={(e) => patchStep(step.id, { complexity: Number(e.target.value) as 1 | 2 | 3 })} className={INPUT}>
                       {COMPLEXITIES.map((c) => (
                         <option key={c.id} value={c.id}>{c.name}</option>
@@ -333,7 +417,12 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
             <div key={index} className="grid grid-cols-1 sm:grid-cols-[1fr_2fr_auto] gap-2">
               <input aria-label={`وصف الرابط ${index + 1}`} maxLength={160} value={link.label} onChange={(e) => setLinks((list) => list.map((l, i) => (i === index ? { ...l, label: e.target.value } : l)))} placeholder="الوصف: مقابلة الشاهد" className={INPUT} />
               <input aria-label={`عنوان الرابط ${index + 1}`} type="url" dir="ltr" value={link.url} onChange={(e) => setLinks((list) => list.map((l, i) => (i === index ? { ...l, url: e.target.value } : l)))} placeholder="https://" className={INPUT} />
-              <button type="button" onClick={() => setLinks((list) => list.filter((_, i) => i !== index))} aria-label="حذف الرابط" className="p-2 rounded-lg border border-rose-200 text-rose-700 justify-self-start"><Trash2 className="w-4 h-4" /></button>
+              <button type="button" onClick={async () => {
+                if (card?.links?.some(previous => previous.url === links[index]?.url) && !await confirmDialog({
+                  title: 'إزالة رابط التكليف', message: 'إزالة هذا الرابط من التكليف عند الحفظ؟', confirmLabel: 'إزالة الرابط', danger: true,
+                })) return;
+                setLinks(list => list.filter((_, i) => i !== index));
+              }} aria-label="حذف الرابط" className="p-2 rounded-lg border border-rose-200 text-rose-700 justify-self-start"><Trash2 className="w-4 h-4" /></button>
             </div>
           ))}
           <button type="button" onClick={() => setLinks((list) => [...list, { label: '', url: '' }])} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-slate-300 font-bold text-slate-700 hover:bg-slate-50">

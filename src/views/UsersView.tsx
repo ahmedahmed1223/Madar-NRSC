@@ -23,6 +23,7 @@ import { RoleEditModal } from '../components/users/RoleEditModal';
 import { PermissionsWorkspace } from '../components/users/PermissionsWorkspace';
 import { confirmSaved } from '../services/confirmSave';
 import { countLabel } from '../shared/arabicPlural';
+import { canEditOwnStation } from '../shared/ownStationChange';
 import { downloadCsv } from '../services/csvExport';
 import {
   Users as UsersIcon,
@@ -155,6 +156,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
   /** Resolves true once the server accepted the account; false keeps the form open with what was typed. */
   const handleSaveUser = async (userData: Partial<User>, initialPassword?: string): Promise<boolean> => {
     try {
+      if (!userData.id && initialPassword) {
+        const saved = await ApiService.createUserWithPassword(userData, initialPassword);
+        loadData();
+        showToast(`تم إنشاء الحساب: ${saved.fullName}`);
+        return true;
+      }
       const saved = ApiService.saveUser(userData);
       loadData();
       if (initialPassword) {
@@ -164,11 +171,6 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
         try {
           await authClient.setUserPassword(saved.id, initialPassword);
         } catch (err) {
-          if (!userData.id) {
-            // A newly created account without credentials must not remain in the roster.
-            ApiService.deleteUser(saved.id);
-            throw err;
-          }
           loadData();
           notify({ type: 'warning', message: `حُفظت بيانات الحساب، لكن تعذر تغيير كلمة المرور: ${(err as Error).message || 'حاول مرة أخرى'}` });
           return false;
@@ -890,6 +892,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
         userToEdit={userToEdit}
         roles={isSuper ? roles : roles.filter((r) => r.roleCode !== 'SUPER_ADMIN')}
         canManageOverrides={canManageRoles && userToEdit?.id !== currentUser.id}
+        isOwnAccount={userToEdit?.id === currentUser.id}
+        canEditStation={!userToEdit || (userToEdit.id === currentUser.id ? canEditOwnStation(currentUser.role, can) : canManageRoles)}
         canSetPassword={canCreate}
         canReadModulePolicy={can('system.settings')}
       />

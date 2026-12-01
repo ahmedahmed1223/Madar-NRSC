@@ -17,7 +17,8 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   reporter: [['list']],
-  outputDir: process.env.E2E_OUTPUT_DIR || 'test-results',
+  // A direct run must not erase traces from another suite or a manual screenshot.
+  outputDir: process.env.E2E_OUTPUT_DIR || `test-results/run-${process.pid}`,
   use: {
     baseURL: `http://localhost:${PORT}`,
     locale: 'ar',

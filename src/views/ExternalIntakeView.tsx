@@ -3,7 +3,7 @@ import { measureGuestUpload, testGuestDevices, type GuestCheckResult } from '../
 
 const endpoint = '/api/v1/external-intake';
 const HEADER = { 'X-NRCS-Client': 'web' };
-type TicketInfo = { kind: 'upload' | 'guest'; expiresAt: string; maxUpload: number };
+type TicketInfo = { kind: 'upload' | 'guest' | 'work'; expiresAt: string; maxUpload: number };
 
 async function send(path: string, body: object, signal?: AbortSignal) {
   const response = await fetch(endpoint + path, { method: 'POST', headers: { ...HEADER, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
@@ -15,7 +15,16 @@ async function send(path: string, body: object, signal?: AbortSignal) {
 const formatMb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} ميغابايت`;
 
 export function ExternalIntakeView() {
-  const [token] = useState(() => window.location.hash.slice(1));
+  const [token, setToken] = useState(() => window.location.hash.slice(1));
+  useEffect(() => {
+    const changed = () => setToken(window.location.hash.slice(1));
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
+  return <IntakeTicketPage key={token} token={token} />;
+}
+
+function IntakeTicketPage({ token }: { token: string }) {
   const [info, setInfo] = useState<TicketInfo>();
   const [activity, setActivity] = useState<'upload' | 'check' | 'send' | null>(null);
   const busy = activity !== null;
@@ -62,7 +71,7 @@ export function ExternalIntakeView() {
         xhr.onabort = () => reject(new Error('تم إيقاف رفع الملف.'));
         xhr.send(file);
       });
-      setDone(`استلم مدار الملف «${file.name}» وأودعه في مكتبة الوسائط.`);
+      setDone(info.kind === 'work' ? `استلم مدار الملف «${file.name}» وأرفقه بالعمل المطلوب.` : `استلم مدار الملف الأصلي «${file.name}» وأودعه في مكتبة الوسائط.`);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'تعذر رفع الملف.'); }
     finally { xhrRef.current = null; setActivity(null); setUploadProgress(null); }
   };
@@ -102,17 +111,17 @@ export function ExternalIntakeView() {
             </span>
           )}
         </div>
-        <h1 className="text-2xl font-bold">{info?.kind === 'guest' ? 'الفحص التقني قبل البث' : info?.kind === 'upload' ? 'رفع مادة إلى مدار' : 'رابط مدار'}</h1>
+        <h1 className="text-2xl font-bold">{info?.kind === 'guest' ? 'الفحص التقني قبل البث' : info?.kind === 'work' ? 'تسليم ملف للعمل' : info?.kind === 'upload' ? 'رفع مادة إلى مدار' : 'رابط مدار'}</h1>
         {error && <p role="alert" className="rounded-md bg-rose-50 p-3 text-rose-800">{error}</p>}
         {!info && error && <button type="button" onClick={() => setAttempt(value => value + 1)} className="min-h-11 rounded-lg border border-slate-300 px-4 font-semibold text-blue-700 hover:bg-blue-50">إعادة التحقق من الرابط</button>}
         {done && <p role="status" className="rounded-md bg-emerald-50 p-3 text-emerald-800 font-semibold">{done}</p>}
         {!info && !error && <p role="status">جارٍ التحقق من الرابط…</p>}
-        {info?.kind === 'upload' && !done && <>
-          <p className="text-sm text-slate-700">اختر ملف الفيديو أو الصوت الأصلي. يُستخدم الرابط لرفع ملف واحد.</p>
-          <label className="block font-semibold text-sm">ملف الفيديو أو الصوت
+        {(info?.kind === 'upload' || info?.kind === 'work') && !done && <>
+          <p className="text-sm text-slate-700">{info.kind === 'work' ? 'ارفع ملف التسليم ليصل إلى مرفقات العمل مباشرة. يُستخدم الرابط لملف واحد فقط.' : 'اختر ملف الفيديو أو الصوت الأصلي. يُستخدم الرابط لرفع ملف واحد.'}</p>
+          <label className="block font-semibold text-sm">{info.kind === 'work' ? 'ملف التسليم' : 'ملف الفيديو أو الصوت'}
             <input
               type="file"
-              accept="audio/*,video/*"
+              accept={info.kind === 'work' ? undefined : 'audio/*,video/*'}
               disabled={busy}
               aria-describedby="file-limit"
               onChange={event => {

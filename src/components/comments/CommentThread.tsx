@@ -13,11 +13,12 @@ import { departmentIdOf, departmentName } from '../../shared/departments';
 interface CommentThreadProps {
   target: CommentTarget;
   currentUser: User;
+  users?: User[];
   title?: string;
 }
 
-/** Team discussion on a story, episode, segment or coverage file. Type @ to mention a colleague. */
-export const CommentThread: React.FC<CommentThreadProps> = ({ target, currentUser, title = 'ملاحظات الفريق' }) => {
+/** Team discussion on a story, episode, segment, coverage file, task or card. Type @ to mention a colleague. */
+export const CommentThread: React.FC<CommentThreadProps> = ({ target, currentUser, users: providedUsers, title = 'ملاحظات الفريق' }) => {
   useLiveData(['comments']);
   const [text, setText] = useState('');
   const [mentions, setMentions] = useState<{ id: string; name: string }[]>([]);
@@ -25,7 +26,10 @@ export const CommentThread: React.FC<CommentThreadProps> = ({ target, currentUse
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const comments = apiService.getComments(target);
-  const users = useMemo(() => apiService.getUsers().filter((u) => u.isActive !== false && u.id !== currentUser.id), [currentUser.id]);
+  const users = useMemo(
+    () => (providedUsers ?? apiService.getUsers()).filter((u) => u.isActive !== false && u.id !== currentUser.id),
+    [providedUsers, currentUser.id],
+  );
   const suggestions = mentionQuery === null ? [] : users.filter((u) => matchesQuery(mentionQuery, u.fullName, u.fullNameEn)).slice(0, 6);
 
   const onChange = (value: string) => {

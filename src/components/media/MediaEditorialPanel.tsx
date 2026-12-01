@@ -175,7 +175,14 @@ export function MediaEditorialPanel({ asset, player, canEdit, canManageRights, o
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={saving} onClick={() => void saveRange()} className={button}>{rangeId ? 'حفظ العلامة' : 'إضافة العلامة'}</button>
           {rangeId && <button type="button" disabled={saving} onClick={async () => {
-            if (await save({ editRanges: (asset.editRanges || []).filter(range => range.id !== rangeId) })) resetRange();
+            const range = asset.editRanges?.find(item => item.id === rangeId);
+            if (!range || !await confirmDialog({
+              title: 'إزالة علامة المونتاج',
+              message: 'إزالة العلامة من ' + mediaTimecode(range.inSeconds) + ' إلى ' + mediaTimecode(range.outSeconds) + ' في «' + (asset.title || asset.fileName) + '»؟',
+              confirmLabel: 'إزالة العلامة',
+              danger: true,
+            })) return;
+            if (await save({ editRanges: (asset.editRanges || []).filter(item => item.id !== rangeId) })) resetRange();
           }} className={`${button} text-rose-700`}>إزالة العلامة</button>}
         </div>
       </>}

@@ -11,8 +11,16 @@
  * Secrets (Dropbox keys, the bridge token) never live here: these settings sync to every browser.
  */
 
+import type { DropboxAccountMode } from './dropboxAuthorization';
+
 export type CloudProviderId = 'dropbox' | 'gdrive';
 export type CopyTarget = CloudProviderId | 'share';
+export type PrimaryStorageTarget = 'local' | CloudProviderId | 'nas';
+export type PrimaryBackupsTarget = PrimaryStorageTarget | 'none';
+
+export const PRIMARY_STORAGE_NAMES: Record<PrimaryStorageTarget, string> = {
+  local: 'خادم مدار', dropbox: 'Dropbox', gdrive: 'Google Drive', nas: 'وحدة NAS المتصلة بالخادم',
+};
 
 export const CLOUD_NAMES: Record<CloudProviderId, string> = { dropbox: 'Dropbox', gdrive: 'Google Drive' };
 export const TARGET_NAMES: Record<CopyTarget, string> = { ...CLOUD_NAMES, share: 'المجلد المشترك' };
@@ -42,6 +50,9 @@ export interface ShareStorageSettings {
 }
 
 export interface StorageSettings {
+  primaryMedia?: PrimaryStorageTarget;
+  primaryBackups?: PrimaryBackupsTarget;
+  scheduledBackups?: boolean;
   /** Keep the server's copy once the cloud holds the file (off frees the server's disk). */
   keepLocalCopy?: boolean;
   dropbox?: DropboxStorageSettings;
@@ -50,6 +61,9 @@ export interface StorageSettings {
 }
 
 export interface ResolvedStorageSettings {
+  primaryMedia: PrimaryStorageTarget;
+  primaryBackups: PrimaryBackupsTarget;
+  scheduledBackups: boolean;
   keepLocalCopy: boolean;
   dropbox: DropboxStorageSettings;
   gdrive: DriveStorageSettings;
@@ -59,6 +73,9 @@ export interface ResolvedStorageSettings {
 export const DEFAULT_LOCAL_NETWORKS = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '::1/128', 'fc00::/7'];
 
 export const DEFAULT_STORAGE: ResolvedStorageSettings = {
+  primaryMedia: 'local',
+  primaryBackups: 'local',
+  scheduledBackups: true,
   keepLocalCopy: true,
   dropbox: { enabled: false, rootPath: '/مدار' },
   gdrive: { enabled: false, rootName: 'مدار', rootFolderId: '' },
@@ -68,6 +85,9 @@ export const DEFAULT_STORAGE: ResolvedStorageSettings = {
 export function storageOf(settings: { storage?: StorageSettings } | null | undefined): ResolvedStorageSettings {
   const s = settings?.storage || {};
   return {
+    primaryMedia: s.primaryMedia ?? DEFAULT_STORAGE.primaryMedia,
+    primaryBackups: s.primaryBackups ?? DEFAULT_STORAGE.primaryBackups,
+    scheduledBackups: (s.primaryBackups ?? DEFAULT_STORAGE.primaryBackups) === 'none' ? false : s.scheduledBackups ?? DEFAULT_STORAGE.scheduledBackups,
     keepLocalCopy: s.keepLocalCopy ?? DEFAULT_STORAGE.keepLocalCopy,
     dropbox: { ...DEFAULT_STORAGE.dropbox, ...(s.dropbox || {}) },
     gdrive: { ...DEFAULT_STORAGE.gdrive, ...(s.gdrive || {}) },
@@ -88,7 +108,9 @@ export interface CloudStatus {
 }
 
 export interface StorageStatus {
-  dropbox: CloudStatus;
+  primaryMedia?: PrimaryStorageTarget;
+  primaryBackups?: PrimaryBackupsTarget;
+  dropbox: CloudStatus & { accountMode?: DropboxAccountMode; folderNeedsSetup?: boolean };
   gdrive: CloudStatus;
   share: {
     enabled: boolean;
@@ -115,11 +137,33 @@ export interface StorageCopy {
   error?: string;
 }
 
+export interface StorageLocations {
+  local: boolean;
+  copies: StorageCopy[];
+}
+
+export type DropboxCheck = 'connection' | 'permissions';
+
+export type DropboxCheckStatus = 'verified' | 'not_configured' | 'invalid_credentials' | 'invalid_team_member' | 'root_changed' | 'missing_scope' | 'folder_missing' | 'folder_denied' | 'unavailable' | 'failed';
+
+export interface DropboxVerification {
+  credentials: DropboxCheckStatus;
+  account?: string;
+  teamMemberId?: string;
+  root?: string;
+  folder?: DropboxCheckStatus;
+  read?: DropboxCheckStatus;
+  write?: DropboxCheckStatus;
+}
+
 export function validateStorage(value: unknown): string | null {
   if (value === undefined) return null;
   if (!value || typeof value !== 'object') return 'إعدادات التخزين غير صالحة';
   const v = value as StorageSettings;
+  if (v.primaryMedia !== undefined && (typeof v.primaryMedia !== 'string' || !Object.hasOwn(PRIMARY_STORAGE_NAMES, v.primaryMedia))) return 'وجهة التخزين الأساسي غير صالحة';
+  if (v.primaryBackups !== undefined && (typeof v.primaryBackups !== 'string' || (v.primaryBackups !== 'none' && !Object.hasOwn(PRIMARY_STORAGE_NAMES, v.primaryBackups)))) return 'وجهة التخزين الأساسي غير صالحة';
   if (v.keepLocalCopy !== undefined && typeof v.keepLocalCopy !== 'boolean') return 'إعدادات التخزين غير صالحة';
+  if (v.scheduledBackups !== undefined && typeof v.scheduledBackups !== 'boolean') return 'إعداد النسخ الاحتياطي المجدول غير صالح';
   if (v.dropbox) {
     if (typeof v.dropbox.enabled !== 'boolean') return 'إعدادات Dropbox غير صالحة';
     if (typeof v.dropbox.rootPath !== 'string' || v.dropbox.rootPath.length > 200 || /(^|[\\/])\.\.([\\/]|$)/.test(v.dropbox.rootPath)) {

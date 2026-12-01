@@ -5,12 +5,19 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        image: postgres:19.0-trixie
         env:
           POSTGRES_DB: madar_ci
           POSTGRES_USER: madar_ci
@@ -26,17 +33,31 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: '26.13.1'
           cache: npm
       - run: npm ci
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
       - name: Type check
         run: npm run lint
       - name: Tests
         env:
           POSTGRES_TEST_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
         run: npm test
+      - name: Recycle bin, station scopes and media uploads on PostgreSQL
+        env:
+          TEST_DATABASE_ENGINE: postgresql
+          POSTGRES_TEST_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
+        run: >-
+          npm test -- tests/server/trash.test.ts tests/server/retention.test.ts tests/server/externalIntake.test.ts
+          tests/server/primaryMediaStorage.test.ts tests/server/station-binding-retention.test.ts
+          tests/server/station-bound-planning.test.ts tests/server/stationHierarchy.test.ts
+          tests/server/taskScheduling.test.ts tests/server/taskAssigneeIndex.test.ts
+          tests/server/requestRouting.test.ts tests/server/chat.test.ts tests/server/postgresReadPool.test.ts
       - name: Build
         run: npm run build
+      - name: Bundle and 50-session performance budgets
+        run: npm run check:bundles && npm run bench:gate
       - name: Install browsers for workflow tests
         run: npx playwright install --with-deps chromium webkit
       - name: Work controls across Chromium and WebKit on desktop and mobile
@@ -57,6 +78,9 @@ jobs:
           tests/e2e/editorial-mobile.spec.ts tests/e2e/editorial-keyboard.spec.ts tests/e2e/editorial-source-comparison.spec.ts
           tests/e2e/department-work.spec.ts tests/e2e/support-work.spec.ts tests/e2e/task-workflow-settings.spec.ts
           tests/e2e/premerge-integrations.spec.ts tests/e2e/setup-lifecycle.spec.ts
+          tests/e2e/news-trash-session.spec.ts tests/e2e/news-workflow-history.spec.ts
+          tests/e2e/work-calendar.spec.ts tests/e2e/request-routing.spec.ts tests/e2e/workspace-communications.spec.ts tests/e2e/workspace-task-media.spec.ts
+          tests/e2e/guest-email-validation.spec.ts
       - name: Login and logout experience
         run: node tests/e2e/run-isolated.mjs tests/e2e/auth-ux.spec.ts tests/e2e/account-security.spec.ts
       - name: Daily role and editorial AI workflows
@@ -67,14 +91,17 @@ jobs:
         run: >-
           node tests/e2e/run-isolated.mjs tests/e2e/department-chart.spec.ts tests/e2e/assignment-routing.spec.ts
           tests/e2e/production-print.spec.ts tests/e2e/workspace-polish.spec.ts
+          tests/e2e/org-structure-map.spec.ts tests/e2e/workflow-flowchart.spec.ts tests/e2e/workflow-publication.spec.ts
+      - name: Recycle bin and storage diagnostics
+        run: node tests/e2e/run-isolated.mjs trash.spec.ts storage-diagnostics.spec.ts
       - name: Bulletin assembly and programme templates
         run: node tests/e2e/run-isolated.mjs bulletin-copy program-preparation
       - name: Desktop and mobile planning and production layouts
         run: node tests/e2e/run-isolated.mjs tests/e2e/catalog-responsive.spec.ts tests/e2e/planning-responsive.spec.ts tests/e2e/production-mobile.spec.ts tests/e2e/ux.spec.ts
       - name: Workspace navigation and responsive route coverage
-        run: node tests/e2e/run-isolated.mjs tests/e2e/workspace-shell.spec.ts tests/e2e/website-transformation.spec.ts
+        run: node tests/e2e/run-isolated.mjs tests/e2e/workspace-shell.spec.ts tests/e2e/website-transformation.spec.ts tests/e2e/personal-workspace.spec.ts tests/e2e/shell-v4.spec.ts
       - name: Newsroom 4.4 editing, intake and studio workflows
-        run: node tests/e2e/run-isolated.mjs tests/e2e/news-taxonomy.spec.ts tests/e2e/presenter-instructions.spec.ts tests/e2e/v44-workspaces.spec.ts
+        run: node tests/e2e/run-isolated.mjs tests/e2e/news-taxonomy.spec.ts tests/e2e/news-corrections.spec.ts tests/e2e/planning.spec.ts tests/e2e/presenter-instructions.spec.ts tests/e2e/v44-workspaces.spec.ts
       - name: Preserve browser failure evidence
         if: failure()
         uses: actions/upload-artifact@v7
@@ -91,17 +118,23 @@ jobs:
           COOKIE_SECURE: 'false'
           PORT: '3100'
         run: |
-          node dist/server.cjs &
+          node dist-server/server.cjs &
+          smoke_pid=$!
+          trap 'kill "$smoke_pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:3100/api/ready && break; sleep 1; done
           curl -sf http://127.0.0.1:3100/api/ready
           curl -sf http://127.0.0.1:3100/ | grep -q '<div id="root">'
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'X-NRCS-Client: web' \
             -d '{"email":"ci-admin@example.com","password":"CiAdminPassword2026"}' http://127.0.0.1:3100/api/v1/auth/login)
           test "$code" = "200"
+      - name: PWA installation, browser push and service worker updates
+        run: node tests/e2e/run-isolated.mjs tests/e2e/pwa-notifications.spec.ts tests/e2e/service-worker-update.spec.ts
       - name: Offline air and prompter workflows
         run: node tests/e2e/run-isolated.mjs tests/e2e/offline-air-preparation.spec.ts tests/e2e/offline-air-shell.spec.ts tests/e2e/offline-air-store.spec.ts tests/e2e/offline-air-drafts.spec.ts tests/e2e/prompter-controls.spec.ts tests/e2e/production-lists-settings.spec.ts tests/e2e/production-name-fields.spec.ts tests/e2e/air-text-display.spec.ts
       - name: Recover an in-flight editor lock after navigation
         run: node tests/e2e/run-isolated.mjs lock-unload lock-reload-leave
+      - name: Verify accessibility in both themes and on phones
+        run: node tests/e2e/run-isolated.mjs accessibility.spec.ts
       - name: Database administration workflows
         env:
           POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
@@ -115,8 +148,22 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: '26.13.1'
       - name: Build the production container and test its persistent volume
         run: |
+          set -o pipefail
           export RELEASE_VERSION="$(node -p 'require("./package.json").version')"
           bash scripts/smoke-release-container.sh
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            docker save "madar-nrcs:$RELEASE_VERSION" | gzip > madar-container.tar.gz
+            sha256sum madar-container.tar.gz > madar-container.tar.gz.sha256
+          fi
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request'
+        with:
+          name: madar-docker-candidate-${{ github.run_id }}
+          path: |
+            madar-container.tar.gz
+            madar-container.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14

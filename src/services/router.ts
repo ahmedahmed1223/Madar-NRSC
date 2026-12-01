@@ -25,7 +25,7 @@ export interface RouteState {
 }
 
 /** Screens whose list highlights an item given in the address. */
-const FOCUS_SCREENS = new Set(['diary', 'bookings', 'wires', 'cards', 'tasks', 'personal-tasks', 'media', 'guide']);
+const FOCUS_SCREENS = new Set(['diary', 'bookings', 'wires', 'cards', 'tasks', 'personal-tasks', 'personal-notes', 'media', 'guide', 'trash']);
 
 const clean = (id: string) => encodeURIComponent(id);
 const validId = (value?: string | null): value is string => !!value && ENTITY_ID_PATTERN.test(value);
@@ -80,8 +80,10 @@ export function routeToPath(s: RouteState): string {
       if (ENTITY_ID_PATTERN.test(target)) return shiftHandoverPath(target);
       return s.focusId === 'handover' ? '/roster/handover' : '/roster';
     }
+    case 'work-log-settings':
+      return '/settings/work-log';
     case 'settings':
-      return s.focusId === 'monitor' ? '/settings/monitor' : '/settings';
+      return s.focusId === 'monitor' ? '/settings/monitor' : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
     case 'messages': {
       const { channel, messageId } = splitMessageFocus(s.focusId);
       if (channel && messageId) return messageEntryPath(channel, messageId);
@@ -112,6 +114,7 @@ export function parsePath(address: string): {
   const [view = '', rawId = '', rawTarget = '', rawSegmentId = '', ...rest] = path.replace(/^\/+/, '').split('/');
   const id = decodePathPart(rawId);
   const params = new URLSearchParams(question < 0 ? '' : withoutHash.slice(question + 1));
+  if (view === 'settings' && id === 'work-log' && !rawTarget) return { view: 'work-log-settings', id: null };
   if (view === 'news' && id === 'new' && params.get('breaking') === '1') return { view, id, newsBreaking: true };
   const episodeProgramId = params.get('program');
   if (view === 'episodes' && !id && validId(episodeProgramId)) return { view, id: null, episodeProgramId };
@@ -133,6 +136,10 @@ export function parsePath(address: string): {
 }
 
 const TITLES: Record<string, string> = {
+  'work-log': 'سجل العمل',
+  'work-log-settings': 'إعدادات سجل العمل',
+  'work-log-reports': 'متابعة سجل العمل',
+  announcements: 'التعاميم والإعلانات',
   dashboard: 'الرئيسية',
   wires: 'المصادر',
   news: 'الأخبار',
@@ -146,6 +153,7 @@ const TITLES: Record<string, string> = {
   episodes: 'الحلقات',
   'episode-workspace': 'مساحة عمل الحلقة',
   calendar: 'جدول البث',
+  'work-calendar': 'تقويم العمل',
   guests: 'الضيوف',
   'on-air': 'وضع الهواء',
   'studio-screen': 'شاشة الاستديو',
@@ -155,17 +163,19 @@ const TITLES: Record<string, string> = {
   'personal-notes': 'ملاحظاتي',
   'personal-tasks': 'مهامي الشخصية',
   cards: 'التكليفات',
-  workload: 'متابعة الفرق والتكاليف',
+  workload: 'متابعة الفرق والتكليفات',
   requests: 'طلبات الأقسام',
   tasks: 'المهام',
   bookings: 'حجز الموارد',
-  roster: 'المناوبات',
+  roster: 'جدول الدوام',
+  'my-roster': 'جدول دوامي',
   reports: 'التقارير',
   audit: 'سجل التدقيق',
+  trash: 'سلة المحذوفات',
   users: 'المستخدمون والصلاحيات',
   settings: 'الإعدادات',
   database: 'قاعدة البيانات',
-  tests: 'الاختبارات',
+  tests: 'تشخيص وحالة النظام',
   alerts: 'تنبيهات المصادر',
   help: 'المساعدة',
   guide: 'دليل الاستخدام',

@@ -25,7 +25,7 @@ const blank = (user: User): HandoverDraftInput => {
 };
 const editable = (row: HandoverRow): HandoverDraftInput => {
   const { id, schemaVersion, departmentId, sourceDate, sourceShift, recipientDate, recipientShift, title, note, supersedesId } = row.d;
-  return { id, schemaVersion, departmentId, sourceDate, sourceShift, recipientDate, recipientShift, title, note, ...(supersedesId ? { supersedesId } : {}), references: row.d.references.flatMap(ref => ref.available ? [{ collection: ref.collection, id: ref.id, note: ref.note }] : []) };
+  return { id, schemaVersion, departmentId, sourceDate, sourceShift, recipientDate, recipientShift, title, note, recipientUserId: row.d.recipientUserId, ...(supersedesId ? { supersedesId } : {}), references: row.d.references.flatMap(ref => ref.available ? [{ collection: ref.collection, id: ref.id, note: ref.note }] : []) };
 };
 function referenceChoices(user: User): { reference: HandoverReference; title: string }[] {
   const can = (code: string) => RbacService.hasPermission(user, code);
@@ -35,6 +35,7 @@ function referenceChoices(user: User): { reference: HandoverReference; title: st
     ['bulletinStories', can('rundown.view') || can('bulletins.edit') ? apiService.getBulletinStories() : []],
     ['episodes', can('programs.view') ? apiService.getEpisodes() : []],
     ['tasks', can('tasks.view') ? apiService.getTasks() : []],
+    ['productionCards', can('cards.view') ? apiService.getCards() : []],
     ['requests', can('tasks.view') ? apiService.getRequests() : []],
   ] as const;
   return sources.flatMap(([collection, rows]) => rows.filter((r: any) => !r.deletedAt).map((r: any) => ({ reference: { collection, id: r.id, note: '' }, title: String(r.title || r.slug || r.name || 'مرجع') })));
@@ -155,7 +156,8 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
       }
       if (action === 'save' && draft) { row = await apiService.saveShiftHandover(draft, baseV, controller.signal); setMessage('حُفظت المسودة على الخادم'); }
       else if (action === 'publish' && selected) {
-        if (!await confirmDialog({ title: 'نشر تسليم الوردية', message: `نشر إلى قسم ${departmentName(selected.d.departmentId)}، ${selected.d.recipientDate}، الوردية ${shiftName(selected.d.recipientShift)}. عدد المراجع: ${selected.d.references.length}. ستكون ملاحظات القسم متاحة لهذا الجمهور.`, confirmLabel: 'نشر التسليم' })) return;
+        const recipient = selected.d.recipientUserId ? apiService.getUserById(selected.d.recipientUserId)?.fullName || 'الزميل المحدد' : 'أعضاء الوردية حسب الجدول';
+        if (!await confirmDialog({ title: 'نشر تسليم الوردية', message: `يُطلب تأكيد الاستلام من ${recipient}. يظهر التسليم لقسم ${departmentName(selected.d.departmentId)}، ${selected.d.recipientDate}، الوردية ${shiftName(selected.d.recipientShift)}. عدد المراجع: ${selected.d.references.length}.`, confirmLabel: 'نشر التسليم' })) return;
         row = await apiService.publishShiftHandover(id, selected.v, controller.signal); setMessage('نُشر التسليم على الخادم');
       } else if (action === 'ack') { row = await apiService.acknowledgeShiftHandover(id, receiptNote, controller.signal); setMessage('تأكد استلام الوردية على الخادم'); }
       else if (action === 'remind') { row = await apiService.remindShiftHandover(id, controller.signal); setMessage('تأكد إرسال التذكير للمستلمين المؤهلين'); }
@@ -214,10 +216,10 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
   const choices = referenceChoices(currentUser);
   const pendingReceiptRows = rows.filter(row => personalHandoverReceiptState(row, currentUser.id) === 'pending');
   const visibleRows = (awaitingMe ? pendingReceiptRows : rows).filter(row => departmentFilter === 'ALL' || row.d.departmentId === departmentFilter);
-  const copySummary = async (sources: HandoverRow[]) => {
+  const copySummary = async (sources: HandoverRow[], trigger: HTMLButtonElement) => {
     const text = sources.map(row => [row.d.title, departmentName(row.d.departmentId), `${row.d.recipientDate} · ${shiftName(row.d.recipientShift)}`, row.d.note,
       ...row.d.references.flatMap(ref => ref.available ? [ref.title + (ref.note ? ` — ${ref.note}` : '')] : ['مرجع غير متاح'])].filter(Boolean).join('\n')).join('\n\n');
-    setMessage(await copyTextToClipboard(text || 'لا توجد تسليمات معروضة.') ? 'نُسخ ملخص التسليم.' : 'تعذّر نسخ ملخص التسليم.');
+    setMessage(await copyTextToClipboard(text || 'لا توجد تسليمات معروضة.', trigger) ? 'نُسخ ملخص التسليم.' : 'تعذّر نسخ ملخص التسليم.');
   };
   const receiptState = selected ? personalHandoverReceiptState(selected, currentUser.id) : null;
   const update = (value: Partial<HandoverDraftInput>) => setDraft(previous => previous ? { ...previous, ...value } : previous);
@@ -231,7 +233,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
         <option value="ALL">كل الأقسام</option>
         {DEPARTMENTS.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}
       </select>
-      <button type="button" className={button} onClick={() => void copySummary(visibleRows)}>نسخ الملخص</button>
+      <button type="button" className={button} onClick={(event) => void copySummary(visibleRows, event.currentTarget)}>نسخ الملخص</button>
     </div>
     {opening && <p role="status" className="text-sm text-slate-600">جارٍ تحميل تسليم الوردية…</p>}
     {focusId && !opening && !dialogOpen && <div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={!isOnline} onClick={() => open(focusId)}>إعادة فتح التسليم المحدد</button><button type="button" className={button} onClick={() => onNavigate('/roster/handover')}>عرض قائمة التسليمات</button></div>}
@@ -249,6 +251,13 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
         {draft ? <fieldset disabled={pending} className="space-y-3 min-w-0">
           <label className="block text-sm font-semibold">عنوان التسليم<input ref={titleRef} className={control} maxLength={120} value={draft.title} onChange={e => update({ title: e.target.value })} /></label>
           <label className="block text-sm font-semibold">القسم<select aria-label="القسم" className={control} value={draft.departmentId} onChange={e => update({ departmentId: e.target.value as any })}>{DEPARTMENTS.map(d => <option key={d.id} value={d.id}>{labelDepartment(d)}</option>)}</select></label>
+          <label className="block text-sm font-semibold">مستلم التسليم
+            <select className={control} value={draft.recipientUserId || ''} onChange={e => update({ recipientUserId: e.target.value || undefined })}>
+              <option value="">أعضاء الوردية المستلمة حسب الجدول</option>
+              {apiService.getUsers().filter(user => user.id !== currentUser.id && user.isActive && !user.deletedAt && RbacService.hasPermission(user, 'handover.view')).map(user =>
+                <option key={user.id} value={user.id}>{user.fullName}</option>)}
+            </select>
+          </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block text-sm font-semibold">تاريخ الوردية الصادرة<input className={control} type="date" value={draft.sourceDate} onChange={e => update({ sourceDate: e.target.value })} /></label>
             <label className="block text-sm font-semibold">الوردية الصادرة<select className={control} value={draft.sourceShift} onChange={e => update({ sourceShift: e.target.value as any })}>{SHIFTS.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
@@ -258,18 +267,29 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
           <label className="block text-sm font-semibold">ملاحظات القسم<textarea className={control} rows={4} maxLength={2000} value={draft.note} onChange={e => update({ note: e.target.value })} /></label>
           <label className="block text-sm font-semibold">اختيار مرجع<select className={control} value={reference} onChange={e => setReference(e.target.value)}><option value="">اختيار</option>{choices.filter(c => !draft.references.some(r => r.collection === c.reference.collection && r.id === c.reference.id)).map(c => <option key={`${c.reference.collection}:${c.reference.id}`} value={`${c.reference.collection}:${c.reference.id}`}>{c.title}</option>)}</select></label>
           <button type="button" className={button} disabled={!reference || draft.references.length >= 30} onClick={() => { const choice = choices.find(c => `${c.reference.collection}:${c.reference.id}` === reference); if (choice) update({ references: [...draft.references, choice.reference] }); setReference(''); }}><Plus size={18} />إضافة المرجع</button>
-          {draft.references.map((ref, index) => <div key={`${ref.collection}:${ref.id}`} className="border-b border-slate-200 py-2 space-y-2"><div className="flex items-center gap-2"><span className="text-sm flex-1 min-w-0 break-words">{choices.find(c => c.reference.id === ref.id && c.reference.collection === ref.collection)?.title || 'مرجع غير متاح حالياً'}</span><button className={button} aria-label={`حذف المرجع ${index + 1}`} title="حذف المرجع" onClick={() => update({ references: draft.references.filter((_, i) => i !== index) })}><Trash2 size={18} /></button></div><label className="block text-sm">ملاحظة المرجع {index + 1}<textarea className={control} maxLength={500} value={ref.note} onChange={e => update({ references: draft.references.map((r, i) => i === index ? { ...r, note: e.target.value } : r) })} /></label></div>)}
+          {draft.references.map((ref, index) => <div key={`${ref.collection}:${ref.id}`} className="border-b border-slate-200 py-2 space-y-2"><div className="flex items-center gap-2"><span className="text-sm flex-1 min-w-0 break-words">{choices.find(c => c.reference.id === ref.id && c.reference.collection === ref.collection)?.title || 'مرجع غير متاح حالياً'}</span><button className={button} aria-label={`حذف المرجع ${index + 1}`} title="حذف المرجع" onClick={async () => {
+            if (!await confirmDialog({ title: 'إزالة مرجع التسليم', message: 'إزالة المرجع وملاحظته من مسودة تسليم الوردية؟',
+              confirmLabel: 'إزالة المرجع', danger: true })) return;
+            setDraft(current => current && ({ ...current, references: current.references.filter(r => r.collection !== ref.collection || r.id !== ref.id) }));
+          }}><Trash2 size={18} /></button></div><label className="block text-sm">ملاحظة المرجع {index + 1}<textarea className={control} maxLength={500} value={ref.note} onChange={e => update({ references: draft.references.map((r, i) => i === index ? { ...r, note: e.target.value } : r) })} /></label></div>)}
         </fieldset> : selected && <div className="space-y-3"><p className="text-sm text-slate-600">{departmentName(selected.d.departmentId)} · {selected.d.recipientDate} · {shiftName(selected.d.recipientShift)} · {selected.d.authorName}{selected.d.publishedAt ? ` · ${new Date(selected.d.publishedAt).toLocaleString('ar')}` : ''}</p><p className="text-sm text-slate-800 whitespace-pre-wrap break-words">{selected.d.note}</p><ul className="space-y-2">{selected.d.references.map((ref, i) => <li key={i} className="text-sm break-words">{ref.available ? <><button className={`${button} text-blue-700`} onClick={() => {
           if (ref.collection === 'bulletinStories') { const story = apiService.getBulletinStories().find(s => s.id === ref.id); if (!story) { setMessage('المرجع غير متاح حالياً'); return; } try { sessionStorage.setItem('madar-open-bulletin-story', ref.id); } catch { /* Navigation remains available. */ } onNavigate(`/bulletins/${encodeURIComponent(story.bulletinId)}`); }
-          else onNavigate(`/${ref.collection}/${encodeURIComponent(ref.id)}`);
-        }}><ExternalLink size={16} />{ref.title}</button><p className="whitespace-pre-wrap">{ref.note}</p></> : <span className="text-slate-500">مرجع غير متاح</span>}</li>)}</ul>
+          else onNavigate(`/${ref.collection === 'productionCards' ? 'cards' : ref.collection}/${encodeURIComponent(ref.id)}`);
+        }}><ExternalLink size={16} />{ref.title}</button><p className="whitespace-pre-wrap">{ref.note}</p>
+          {ref.work && <dl className="mt-1 grid gap-1 text-sm">
+            <div><dt className="inline font-semibold">العمل المفتوح · </dt><dd className="inline">{ref.work.open ? `${ref.work.openSteps} مهام مفتوحة` : 'انتهى العمل على التكليف'}</dd></div>
+            {ref.work.openWork.length > 0 && <div><dt className="sr-only">المهام المتبقية</dt><dd><ul className="list-disc space-y-0.5 ps-5">{ref.work.openWork.map((text, index) => <li key={index}>{text}</li>)}</ul></dd></div>}
+            {ref.work.latestUpdate && <div><dt className="inline font-semibold">آخر إفادة · </dt><dd className="inline">{ref.work.latestUpdate}</dd></div>}
+            {ref.work.nearestDueAt && <div><dt className="inline font-semibold">أقرب موعد · </dt><dd className="inline">{new Date(ref.work.nearestDueAt).toLocaleString('ar')}</dd></div>}
+            {ref.work.decision && <div><dt className="inline font-semibold">يحتاج قراراً · </dt><dd className="inline">{ref.work.decision}</dd></div>}
+          </dl>}</> : <span className="text-slate-500">مرجع غير متاح</span>}</li>)}</ul>
           {selected.d.state === 'PUBLISHED' && <><h3 className="text-sm font-bold">الاستلام ({selected.receipts.length})</h3>{selected.recipients.map(r => <p key={r.userId} className="text-sm text-slate-600">{r.userName} · {r.received ? 'أكد الاستلام' : 'لم يؤكد الاستلام'}</p>)}{selected.receipts.map(r => <p key={r.id} className="text-sm text-slate-600 break-words">{r.userName} · {new Date(r.createdAt).toLocaleString('ar')} {r.note}</p>)}{receiptState === 'confirmed' && <p className="text-sm font-semibold text-emerald-700">تم تأكيد استلامك.</p>}{receiptState === 'pending' && <label className="block text-sm font-semibold">ملاحظة الاستلام<textarea className={control} maxLength={500} value={receiptNote} disabled={pending || !isOnline} onChange={e => setReceiptNote(e.target.value)} /></label>}</>}
         </div>}
         <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-3">
           {pending ? <button className={button} onClick={() => abortRef.current?.abort()}><Square size={16} />إيقاف الانتظار</button> : <>
             {draft && <button className={button} disabled={!isOnline || !canPublish || !!handoverDraftError(draft) || conflict} onClick={() => run('save')}><Save size={18} />حفظ المسودة</button>}
             {selected?.d.state === 'DRAFT' && <><button className={button} disabled={!isOnline || !selected.canPublish || session.dirty || conflict} title={session.dirty ? 'احفظ التعديلات أولاً' : !selected.canPublish ? 'لا تتوفر صلاحية أو عضوية الوردية الصادرة' : undefined} onClick={() => run('publish')}><Send size={18} />نشر التسليم</button><button className={button} disabled={!isOnline || conflict} onClick={() => run('delete')}><Trash2 size={18} />حذف المسودة</button></>}
-            {selected && <button type="button" className={button} onClick={() => void copySummary([selected])}>نسخ ملخص التسليم</button>}
+            {selected && <button type="button" className={button} onClick={(event) => void copySummary([selected], event.currentTarget)}>نسخ ملخص التسليم</button>}
             {selected?.d.state === 'PUBLISHED' && <><button className={receiptState === 'pending' ? 'min-h-11 inline-flex items-center justify-center gap-2 rounded-lg border border-blue-700 bg-blue-700 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50' : button} disabled={!isOnline || receiptState !== 'pending'} onClick={() => run('ack')}><Check size={18} />تأكيد الاستلام</button>{receiptState === null && <span className="text-xs text-slate-600 self-center">الاستلام متاح لأعضاء الوردية المستلمة المؤهلين.</span>}{selected.canRemind && <button className={button} disabled={!isOnline} onClick={() => run('remind')}><Bell size={18} />تذكير المستلمين</button>}{canPublish && (selected.canRemind || selected.d.authorId === currentUser.id) && <button className={button} onClick={async () => {
               if (selected.d.references.some(r => !r.available) && !await confirmDialog({ title: 'مراجع غير متاحة', message: 'إنشاء التصحيح دون نقل المراجع غير المتاحة؟', confirmLabel: 'إنشاء التصحيح' })) return;
               const next = { ...editable(selected), id: newId('handover'), supersedesId: selected.id, title: `تصحيح: ${selected.d.title}`.slice(0, 120) }; setSelected(null); setBaseV(undefined); setDraft(next); setMessage('');

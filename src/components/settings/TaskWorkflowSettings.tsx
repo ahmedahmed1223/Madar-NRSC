@@ -5,11 +5,18 @@ import { apiService } from '../../services/api';
 import { confirmSaved } from '../../services/confirmSave';
 import { SINGLETON_ID } from '../../shared/collections';
 import type { TaskWorkflowRules } from '../../shared/taskWorkflow';
+import { buildTaskStatusGraph } from '../../shared/workflowGraph';
+import { WorkflowFlowchart } from '../workflow/WorkflowFlowchart';
+import { TaskCustomizationPanel } from './TaskCustomizationPanel';
 
 const RULES = [
   { key: 'requireReview', label: 'اشتراط المراجعة قبل إكمال المهمة', hint: 'تنتقل المهمة إلى المراجعة، ثم يقرّ مسؤولو المهام الإكمال بعد المراجعة.' },
   { key: 'requireBlockedReason', label: 'اشتراط توضيح سبب التعطل', hint: 'يُسجّل الزميل السبب قبل نقل المهمة إلى حالة التعطل.' },
   { key: 'reopenManagersOnly', label: 'قصر إعادة الفتح على مديري المهام', hint: 'يعيد فتح المهمة المكتملة من يملك صلاحية إدارة المهام وإسنادها.' },
+  { key: 'requireChecklistComplete', label: 'اشتراط إكمال قائمة التحقق قبل التسليم', hint: 'لا تنتقل المهمة إلى المراجعة أو الإكمال ما دام فيها بند تحقق غير مكتمل.' },
+  { key: 'requireDeliverableOrNote', label: 'اشتراط مخرج أو ملاحظة تسليم', hint: 'يُلزم المكلّف بإرفاق مخرج أو كتابة ملاحظة تسليم قبل الإرسال للمراجعة أو الإكمال.' },
+  { key: 'allowSelfClaim', label: 'إتاحة استلام المهام غير المسندة', hint: 'يسمح بإنشاء مهام متاحة في القسم ليقوم أحد الزملاء باستلامها وتنفيذها.' },
+  { key: 'allowAssigneeCreateOwn', label: 'السماح بإنشاء مهام شخصية للذات', hint: 'يسمح لمن يملك عرض المهام بإنشاء مهمة مسندة إلى نفسه فقط.' },
 ] as const;
 const linkButton = 'min-h-11 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-800 hover:bg-slate-50';
 
@@ -27,7 +34,7 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
   const current = apiService.getSettings().taskWorkflow;
   const dirty = Object.keys(draft).length > 0;
 
-  const toggle = (key: keyof TaskWorkflowRules, checked: boolean) => {
+  const toggle = (key: (typeof RULES)[number]["key"], checked: boolean) => {
     setDraft(previous => {
       const next = { ...previous };
       if (checked === (current?.[key] === true)) delete next[key];
@@ -68,7 +75,10 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
         </h2>
         <p className="mt-1 text-xs text-slate-600">تسري قواعد المهام على انتقالات الحالة الجديدة في كل المحطات. يحتفظ السجل بتوقيت الانتقالات السابقة ونتائجها كما حُفظت.</p>
       </div>
-      <form onSubmit={save} className="space-y-3" aria-busy={saving}>
+      <WorkflowFlowchart
+        graph={buildTaskStatusGraph({ ...current, ...draft }, true)}
+        label="مخطط سير عمل المهام"
+        controls={<form onSubmit={save} className="space-y-3" aria-busy={saving}>
         <fieldset disabled={saving} className="grid gap-2 lg:grid-cols-3">
           <legend className="sr-only">قواعد حالة المهام</legend>
           {RULES.map(({ key, label, hint }) => (
@@ -82,6 +92,14 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
             </div>
           ))}
         </fieldset>
+        <label className="block space-y-1 text-sm font-semibold text-slate-800">
+          <span>تصعيد تأخر المهمة العاجلة بعد (دقائق)</span>
+          <input type="number" min={0} max={43200} step={1}
+            value={draft.escalationMinutes ?? current?.escalationMinutes ?? 0}
+            onChange={event => { setDraft(previous => ({ ...previous, escalationMinutes: Number(event.target.value) })); setError(''); setMessage(''); }}
+            className="block min-h-11 w-full max-w-xs rounded-lg border border-slate-300 px-3" />
+          <span className="block text-xs font-normal text-slate-600">صفر يوقف التصعيد. يصل التنبيه لرئيس القسم ومدير المحطة ضمن نطاق صلاحياتهما.</span>
+        </label>
         <p className="text-xs text-slate-600">يتوقف احتساب وقت التنفيذ أثناء المراجعة وعند التعطل.</p>
         <div className="flex flex-wrap items-center gap-3">
           <button type="submit" disabled={saving || !dirty} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-xs font-bold text-white disabled:opacity-50">
@@ -90,7 +108,9 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
           <p role="status" className="text-xs text-slate-700">{saving ? 'بانتظار تأكيد الخادم' : message}</p>
         </div>
         {error && <p role="alert" className="text-xs font-bold text-rose-800">{error}</p>}
-      </form>
+      </form>}
+      />
+      <TaskCustomizationPanel />
       <div className="grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2">
         <div className="space-y-2">
           <h3 className="text-sm font-bold text-slate-900">أنواع خطوات التكليفات</h3>

@@ -26,51 +26,39 @@ export const ALLOWED_UPLOAD_TYPES: Record<string, string> = {
 
 export const MEDIA_FILE_URL_PREFIX = '/api/v1/media/files/';
 
+export { drainRequestBody, sendErrorAfterDrain } from './requestBody';
+
 export class UploadError extends Error {
   constructor(public status: number, message: string) {
     super(message);
   }
 }
 
-export function uploadsDir(dataDir: string) {
-  return path.join(dataDir, 'uploads');
+export interface StagedUploadPersistence {
+  stagingDirectory: string;
+  commit(record: UploadRecord, sourcePath: string): Promise<UploadRecord>;
 }
 
-function rejectUpload(req: Request, error: UploadError): Promise<never> {
-  if (req.complete || req.destroyed) return Promise.reject(error);
-  return new Promise((_, reject) => {
-    // Finish draining before the response closes; otherwise an in-flight body can reset the socket.
-    const finish = () => {
-      clearTimeout(timeout);
-      req.off('end', finish);
-      req.off('aborted', finish);
-      req.off('error', finish);
-      reject(error);
-    };
-    const timeout = setTimeout(finish, 5000);
-    timeout.unref();
-    req.once('end', finish);
-    req.once('aborted', finish);
-    req.once('error', finish);
-    req.resume();
-  });
+export function uploadsDir(dataDir: string) {
+  return path.join(dataDir, 'uploads');
 }
 
 /**
  * Streams the raw request body to disk (never buffered in memory), enforcing
  * the size limit while bytes arrive. The file becomes visible only once complete.
+ * The caller handles draining when sending an error response.
  */
-export function receiveUpload(req: Request, db: NewsroomDatabase, dataDir: string, maxBytes: number, userId: string, options: { allowed?: Record<string, string>; scope?: 'chat' } = {}): Promise<UploadRecord> {
+export function receiveUpload(req: Request, db: NewsroomDatabase, dataDir: string, maxBytes: number, userId: string, options: { allowed?: Record<string, string>; scope?: 'chat'; persistence?: StagedUploadPersistence } = {}): Promise<UploadRecord> {
   const allowed = options.allowed ?? ALLOWED_UPLOAD_TYPES;
   const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = Object.prototype.hasOwnProperty.call(allowed, mimeType) ? allowed[mimeType] : undefined;
   if (!ext) {
-    return rejectUpload(req, new UploadError(415, 'نوع الملف غير مدعوم'));
+    return Promise.reject(new UploadError(415, 'نوع الملف غير مدعوم'));
   }
 
   const declared = Number(req.headers['content-length']);
   if (Number.isFinite(declared) && declared > maxBytes) {
-    return rejectUpload(req, new UploadError(413, 'حجم الملف أكبر من الحد المسموح'));
+    return Promise.reject(new UploadError(413, 'حجم الملف أكبر من الحد المسموح'));
   }
 
   let originalName = 'file';
@@ -81,7 +69,7 @@ export function receiveUpload(req: Request, db: NewsroomDatabase, dataDir: strin
   }
   originalName = path.basename(originalName).replace(/[\u0000-\u001f]/g, '').slice(0, 200) || 'file';
 
-  const dir = uploadsDir(dataDir);
+  const dir = options.persistence?.stagingDirectory ?? uploadsDir(dataDir);
   fs.mkdirSync(dir, { recursive: true });
   const id = newId('upl');
   const storedName = `${id}.${ext}`;
@@ -97,10 +85,9 @@ export function receiveUpload(req: Request, db: NewsroomDatabase, dataDir: strin
       if (failed) return;
       failed = true;
       req.unpipe(out);
+      out.once('close', () => fs.rm(tempPath, { force: true }, () => undefined));
       out.destroy();
-      fs.rm(tempPath, { force: true }, () => undefined);
-      // Drain the rest of the body so the client receives the error response.
-      void rejectUpload(req, err).catch(reject);
+      reject(err);
     };
 
     req.on('data', (chunk: Buffer) => {
@@ -113,29 +100,40 @@ export function receiveUpload(req: Request, db: NewsroomDatabase, dataDir: strin
       logger.error('upload write failed', { error: String(err) });
       fail(new UploadError(500, 'تعذر حفظ الملف'));
     });
-    out.on('finish', () => {
+    out.on('close', async () => {
       if (failed) return;
       if (size === 0) {
         fs.rm(tempPath, { force: true }, () => undefined);
         return reject(new UploadError(400, 'الملف فارغ'));
       }
+      const record: UploadRecord = {
+        id,
+        storedName,
+        originalName,
+        mimeType,
+        sizeBytes: size,
+        uploadedBy: userId,
+        scope: options.scope ?? 'media',
+        createdAt: new Date().toISOString(),
+      };
       try {
+        if (options.persistence) {
+          let saved: UploadRecord;
+          try {
+            saved = await options.persistence.commit(record, tempPath);
+          } finally {
+            await fs.promises.rm(tempPath, { force: true }).catch((err) => {
+              logger.warn('could not clean media staging file', { id, error: String(err) });
+            });
+          }
+          return resolve(saved);
+        }
         fs.renameSync(tempPath, finalPath);
-        const record: UploadRecord = {
-          id,
-          storedName,
-          originalName,
-          mimeType,
-          sizeBytes: size,
-          uploadedBy: userId,
-          scope: options.scope ?? 'media',
-          createdAt: new Date().toISOString(),
-        };
         db.insertUpload(record);
         resolve(record);
       } catch (err) {
         fs.rm(tempPath, { force: true }, () => undefined);
-        reject(new UploadError(500, 'تعذر حفظ الملف'));
+        reject(err instanceof UploadError ? err : new UploadError(500, 'تعذر حفظ الملف'));
       }
     });
     req.pipe(out);
@@ -152,6 +150,20 @@ export function removeUpload(db: NewsroomDatabase, dataDir: string, uploadId: st
     if (err) logger.warn('failed to delete upload file', { id: uploadId, error: String(err) });
   });
   db.deleteUpload(uploadId);
+}
+
+/** Remove only Madar's own upload and records once library and message references are gone. */
+export function removeUnreferencedMediaUpload(db: NewsroomDatabase, dataDir: string, uploadId: string) {
+  const upload = db.getUpload(uploadId);
+  if (!upload || upload.scope === 'chat' || db.messagesWithUpload(uploadId).length) return;
+  if (db.mediaUploadReferences(`${MEDIA_FILE_URL_PREFIX}${uploadId}`).some(ref => !ref.deleted)) return;
+  removeUpload(db, dataDir, uploadId);
+}
+
+/** A new upload can be previewed before attachment. A removed library upload cannot. */
+export function mediaUploadIsTrashed(db: NewsroomDatabase, uploadId: string): boolean {
+  const references = db.mediaUploadReferences(`${MEDIA_FILE_URL_PREFIX}${uploadId}`);
+  return references.length > 0 && references.every(ref => ref.deleted || ref.trashed);
 }
 
 /** Extracts the upload id referenced by a media record, if it points to an uploaded file. */

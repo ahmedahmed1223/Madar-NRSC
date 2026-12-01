@@ -5,7 +5,6 @@ import { newId } from '../shared/ids';
 import {
   INITIAL_ACTIVITY_LOGS,
   INITIAL_AUDIT_LOGS,
-  INITIAL_BREAKING_NEWS,
   INITIAL_CATEGORIES,
   INITIAL_EPISODES,
   INITIAL_GUESTS,
@@ -14,22 +13,23 @@ import {
   INITIAL_NOTIFICATIONS,
   INITIAL_PROGRAM_TYPES,
   INITIAL_PROGRAMS,
-  INITIAL_SETTINGS,
   INITIAL_SOURCES,
   INITIAL_STORIES,
   INITIAL_TASKS,
   INITIAL_USERS,
-} from '../services/mockData';
-import { demoBulletin, INITIAL_BULLETIN_FORMATS } from '../services/demoBulletins';
-import { demoBookings, demoDiary, INITIAL_RESOURCES } from '../services/demoPlanning';
+} from './seeds/mockData';
+import { INITIAL_SETTINGS } from '../shared/settings';
+import { demoBulletin, INITIAL_BULLETIN_FORMATS } from './seeds/demoBulletins';
+import { demoBookings, demoDiary, INITIAL_RESOURCES } from './seeds/demoPlanning';
 import { localDateString } from '../shared/dates';
 import { validZone } from '../shared/dateFormat';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
-import { departmentIdOf, departmentName } from '../shared/departments';
+import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
 import { buildAuthContext, generatePassword, hashPassword, validatePasswordStrength, verifyPassword } from './auth';
 import { browserSetupAvailable, closeBrowserSetup, prepareBrowserSetup } from './loginSetup';
 import { BUILT_IN_TEMPLATES } from '../shared/workflowTemplates';
+import { ADDITIONAL_WORKFLOW_TEMPLATES } from '../shared/workflowTemplateLibrary';
 import { logger } from './logger';
 
 /** Reference data every installation needs. */
@@ -44,7 +44,6 @@ const BASE_COLLECTIONS: [CollectionName, any[]][] = [
 export const DEMO_COLLECTIONS: [CollectionName, any[]][] = [
   ['news', INITIAL_NEWS],
   ['stories', INITIAL_STORIES],
-  ['breaking', INITIAL_BREAKING_NEWS],
   ['programs', INITIAL_PROGRAMS],
   ['episodes', INITIAL_EPISODES],
   ['guests', INITIAL_GUESTS],
@@ -242,6 +241,7 @@ const NEW_PERMISSION_GRANTS: Record<string, string[]> = {
   'cards.work': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'JOURNALIST', 'PRODUCER', 'PRESENTER', 'REPORTER', 'MEDIA', 'CREW'],
   'cards.manage': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'PRODUCER'],
   'workload.view': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'PRODUCER'],
+  'workload.view_department': ['SUPER_ADMIN', 'ADMIN'],
   'workload.view_all': ['SUPER_ADMIN', 'ADMIN'],
   'messages.groups': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'JOURNALIST', 'PRODUCER', 'PRESENTER', 'REPORTER', 'MEDIA', 'CREW'],
   // Deleting episodes left `episodes.edit` (preparers and directors keep editing, not deleting).
@@ -267,11 +267,19 @@ function applyDefaultScreens(db: NewsroomDatabase) {
 
 /** Starter workflow templates («نشرة أخبار»، «تقرير ميداني»…), added once; administrators then edit or archive them. */
 function seedWorkflowTemplates(db: NewsroomDatabase) {
-  if (db.getMeta('workflow_templates_seeded') === '1') return;
+  const firstInstall = db.getMeta('workflow_templates_seeded') !== '1';
+  const expanded = db.getMeta('workflow_templates_catalog_2') !== '1';
+  if (!firstInstall && !expanded) return;
   db.transaction(() => {
     const now = new Date().toISOString();
-    seedList(db, 'workflowTemplates', BUILT_IN_TEMPLATES.map((t) => ({ ...t, createdAt: now, updatedAt: now })));
+    const catalogue = firstInstall && db.countCollection('workflowTemplates') === 0 ? BUILT_IN_TEMPLATES : ADDITIONAL_WORKFLOW_TEMPLATES;
+    let position = db.positionBounds('workflowTemplates').max + 1;
+    for (const template of catalogue) {
+      if (db.getRow('workflowTemplates', template.id)) continue;
+      db.writeRow('workflowTemplates', template.id, { ...template, createdAt: now, updatedAt: now }, position++, null);
+    }
     db.setMeta('workflow_templates_seeded', '1');
+    db.setMeta('workflow_templates_catalog_2', '1');
   });
 }
 
@@ -310,11 +318,12 @@ function migrateToDepartments(db: NewsroomDatabase) {
   db.transaction(() => {
     for (const row of db.listCollection('users')) {
       const { securityClearance: _c, shift: _s, ...user } = row.d || {};
-      const departmentId = departmentIdOf(user);
+      const departments = departmentsOf(db.getRow('settings', 'singleton')?.d);
+      const departmentId = departmentIdOf(user, departments);
       const customPermissions = Array.isArray(user.customPermissions)
         ? user.customPermissions.filter((p: string) => p !== 'episodes.evaluate')
         : user.customPermissions;
-      db.writeRow('users', row.id, { ...user, departmentId, department: departmentName(departmentId), customPermissions }, row.p, null);
+      db.writeRow('users', row.id, { ...user, departmentId, department: departmentName(departmentId, departments), customPermissions }, row.p, null);
     }
     for (const row of db.listCollection('roles')) {
       const perms: string[] = row.d?.permissions || [];

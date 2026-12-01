@@ -1,6 +1,6 @@
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { DEPARTMENTS, departmentIdOf } from '../../shared/departments';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { Download, FileText, Hash, Link2, MessagesSquare, Send, X } from 'lucide-react';
 import { User as UserType } from '../../types';
 import { apiService } from '../../services/api';
@@ -86,27 +86,38 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
 
   // Opened from the top bar; closes on Esc and when the screen changes; focus goes in and back.
   const drawerRef = useRef<HTMLDivElement>(null);
-  useEffect(
-    () =>
-      intercomCommand.on((cmd) => setIsOpen((open) => (cmd === 'toggle' ? !open : cmd === 'open'))),
-    []
-  );
-  useEffect(() => routeChanged.on(() => setIsOpen(false)), []);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const closeDrawer = useCallback((restoreFocus = false) => {
+    const opener = openerRef.current;
+    const focused = document.activeElement;
+    if (restoreFocus && opener?.isConnected && (focused === document.body || drawerRef.current?.contains(focused))) {
+      opener.focus({ preventScroll: true });
+    }
+    openerRef.current = null;
+    setIsOpen(false);
+  }, []);
+  useEffect(() => intercomCommand.on(command => {
+    const action = typeof command === 'string' ? command : command.action;
+    if (action === 'close' || (action === 'toggle' && isOpen)) {
+      closeDrawer(action === 'toggle');
+      return;
+    }
+    if (isOpen) return;
+    openerRef.current = typeof command === 'object' ? command.opener
+      : document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setIsOpen(true);
+  }), [isOpen, closeDrawer]);
+  useEffect(() => routeChanged.on(() => closeDrawer()), [closeDrawer]);
   useEffect(() => intercomState.emit({ open: isOpen, unread: unreadCount }), [isOpen, unreadCount]);
   useEffect(() => {
     if (!isOpen) return;
-    const opener = document.activeElement as HTMLElement | null;
-    const drawer = drawerRef.current;
-    drawer?.focus();
+    drawerRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('[role=alertdialog]')) setIsOpen(false);
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !document.querySelector('[role=alertdialog]')) closeDrawer(true);
     };
     document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      if (opener?.isConnected && (drawer?.contains(document.activeElement) || document.activeElement === document.body)) opener.focus();
-    };
-  }, [isOpen]);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isOpen, closeDrawer]);
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -151,14 +162,14 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
               </div>
             </div>
 
-            {canOpenMessages && <button type="button" onClick={() => navigateTo.emit('/messages')} className="min-h-11 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white">
+            {canOpenMessages && <button type="button" onClick={() => { closeDrawer(); navigateTo.emit('/messages'); }} className="min-h-11 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white">
               الرسائل الخاصة
               {privateUnread > 0 && <span className="rounded bg-blue-600 px-1.5 text-white tabular-nums">{privateUnread}</span>}
             </button>}
 
             <button
               type="button"
-              onClick={() => setIsOpen(false)}
+              onClick={() => closeDrawer(true)}
               aria-label="إغلاق المحادثة"
               className="min-h-11 min-w-11 grid place-items-center hover:bg-slate-800 rounded-lg text-slate-300 hover:text-white transition-colors"
             >
@@ -181,7 +192,7 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
               </select>
             </label>
             {canOpenMessages && <button type="button" disabled={sending} onClick={() => {
-              setIsOpen(false);
+              closeDrawer();
               navigateTo.emit(`/messages/${encodeURIComponent(activeChannel)}`);
             }} className="min-h-11 inline-flex items-center gap-1 px-2 rounded-lg border border-slate-300 text-xs font-semibold text-blue-700 hover:bg-blue-50">
               <Hash className="size-4" aria-hidden="true" /> فتح القناة
@@ -189,7 +200,7 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
           </div>
 
           {pin && <PinnedAnnouncement pin={pin} onOpen={path => {
-            if (canOpenMessages) { setIsOpen(false); navigateTo.emit(path); }
+            if (canOpenMessages) { closeDrawer(); navigateTo.emit(path); }
             else if (streamRef.current) scrollToMessage(streamRef.current, pin.messageId);
           }} />}
           {/* Messages Stream */}

@@ -8,6 +8,7 @@ export type PermissionCategory =
   | 'GUESTS'
   | 'MEDIA'
   | 'TASKS'
+  | 'ADMINISTRATION'
   | 'AUDIT'
   | 'USERS'
   | 'SYSTEM';
@@ -74,6 +75,7 @@ export const PERMISSION_CATEGORIES: { key: PermissionCategory; labelAr: string; 
     descriptionAr: 'تكليف الصحفيين والمراسلين، متابعة الإنجاز، وإرسال نداءات الديسك',
     icon: 'CheckSquare',
   },
+  { key: 'ADMINISTRATION', labelAr: 'الإدارة والتعاميم', descriptionAr: 'نشر التعاميم ومتابعة تأكيد الاطلاع', icon: 'Megaphone' },
   {
     key: 'AUDIT',
     labelAr: 'التقارير وسجل التدقيق والأمان',
@@ -95,6 +97,7 @@ export const PERMISSION_CATEGORIES: { key: PermissionCategory; labelAr: string; 
 ];
 
 export const ALL_PERMISSIONS: PermissionDefinition[] = [
+  { code: 'announcements.publish', nameAr: 'نشر التعاميم والإعلانات', nameEn: 'Publish Announcements', description: 'نشر تعميم رسمي ومتابعة تأكيد الاطلاع على التعاميم المنشورة بواسطتك', category: 'ADMINISTRATION', categoryNameAr: 'الإدارة والتعاميم', riskLevel: 'HIGH' },
   { code: 'handover.view', nameAr: 'قراءة تسليم الوردية', nameEn: 'View Shift Handover', description: 'قراءة التسليم للقسم أو الوردية المعيّنة والاستلام الصريح', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'LOW' },
   { code: 'handover.publish', nameAr: 'نشر تسليم الوردية', nameEn: 'Publish Shift Handover', description: 'كتابة ونشر تسليم الوردية ضمن القسم المسموح', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'MEDIUM' },
   { code: 'handover.manage', nameAr: 'إدارة تسليم الورديات', nameEn: 'Manage Shift Handovers', description: 'الاطلاع عبر الأقسام وإنشاء التصحيحات والتذكير دون انتحال الاستلام', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'HIGH' },
@@ -161,6 +164,33 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     category: 'NEWS',
     categoryNameAr: 'غرفة الأخبار',
     riskLevel: 'HIGH',
+  },
+  {
+    code: 'cg.view',
+    nameAr: 'عرض جسر الجرافيك',
+    nameEn: 'View CG Bridge',
+    description: 'قراءة العواجل والموجز والشريط',
+    category: 'NEWS',
+    categoryNameAr: 'غرفة الأخبار',
+    riskLevel: 'LOW',
+  },
+  {
+    code: 'cg.edit',
+    nameAr: 'تحرير محتوى الجرافيك',
+    nameEn: 'Edit CG Content',
+    description: 'تحرير محتوى العواجل والموجز والشريط ومراجعته',
+    category: 'NEWS',
+    categoryNameAr: 'غرفة الأخبار',
+    riskLevel: 'HIGH',
+  },
+  {
+    code: 'cg.air',
+    nameAr: 'تشغيل الجرافيك على الهواء',
+    nameEn: 'Control CG Playout',
+    description: 'إصدار أوامر العرض والنشر والجدولة عبر الجسر',
+    category: 'NEWS',
+    categoryNameAr: 'غرفة الأخبار',
+    riskLevel: 'CRITICAL',
   },
   {
     code: 'news.breaking_push',
@@ -363,6 +393,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'LOW',
   },
   {
+    code: 'workLog.manage',
+    nameAr: 'إدارة سجل عمل القسم',
+    nameEn: 'Manage Department Work Log',
+    description: 'مراجعة وإنجازات القسم وإدارة نماذجه ضمن نطاق المحطة',
+    category: 'TASKS',
+    categoryNameAr: 'المهام التحريرية',
+    riskLevel: 'MEDIUM',
+  },
+  {
     code: 'tasks.create_assign',
     nameAr: 'إنشاء وتعيين مهام للآخرين',
     nameEn: 'Create & Assign Tasks',
@@ -506,6 +545,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     category: 'AUDIT',
     categoryNameAr: 'سجل التدقيق والأمان',
     riskLevel: 'MEDIUM',
+  },
+  {
+    code: 'workload.view_department',
+    nameAr: 'متابعة أعباء القسم',
+    nameEn: 'View Department Workload',
+    description: 'عرض أعباء العمل والمهام والتكليفات ضمن القسم والمحطة المرتبطة به',
+    category: 'AUDIT',
+    categoryNameAr: 'سجل التدقيق والأمان',
+    riskLevel: 'LOW',
   },
   {
     code: 'workload.view_all',
@@ -1064,6 +1112,43 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     isSystemRole: true,
     screens: ['news', 'bulletins', 'stories', 'diary', 'guests', 'media', 'messages', 'cards', 'requests', 'tasks', 'bookings', 'roster', 'workload'],
     permissions: ['messages.groups', 'resources.book', 'bulletins.edit', 'news.view', 'news.create', 'news.edit_own', 'news.breaking_request', 'rundown.view', 'guests.view', 'media.view', 'media.upload', 'tasks.view', 'requests.create', 'cards.view', 'cards.work'],
+  },
+];
+
+export interface RolePreset {
+  id: 'WORK_EXECUTOR' | 'WORK_COORDINATOR';
+  roleCode: string;
+  nameAr: string;
+  nameEn: string;
+  description: string;
+  color: string;
+  badgeBg: string;
+  permissions: string[];
+  screens: string[];
+}
+
+export const WORK_ONLY_ROLE_PRESETS: readonly RolePreset[] = [
+  {
+    id: 'WORK_EXECUTOR',
+    roleCode: 'WORK_EXECUTOR',
+    nameAr: 'منفّذ مهام وتكليفات — مقيّد بعمله',
+    nameEn: 'Work Executor',
+    description: 'استلام وإنجاز المهام والتكليفات المسندة إليه مباشرة مع تسليم المخرجات وطلبات القسم دون الحاجة لصلاحيات البث أو الأخبار',
+    color: '#059669',
+    badgeBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    permissions: ['work.assigned_only', 'tasks.view', 'cards.view', 'cards.work', 'requests.create', 'handover.view'],
+    screens: ['messages', 'cards', 'requests', 'tasks'],
+  },
+  {
+    id: 'WORK_COORDINATOR',
+    roleCode: 'WORK_COORDINATOR',
+    nameAr: 'منسق مهام وتكليفات تشغيلي',
+    nameEn: 'Operational Work Coordinator',
+    description: 'توزيع المهام والتكليفات التشغيلية ومتابعة طلبات وأعباء القسم وموجز تسليم المناوبة دون صلاحيات التحرير الإخباري أو البرامجي',
+    color: '#2563eb',
+    badgeBg: 'bg-blue-50 text-blue-700 border-blue-200',
+    permissions: ['tasks.view', 'tasks.create_assign', 'cards.view', 'cards.work', 'cards.manage', 'requests.create', 'requests.manage', 'workload.view_department', 'handover.view', 'handover.publish'],
+    screens: ['messages', 'cards', 'requests', 'tasks', 'roster', 'workload'],
   },
 ];
 

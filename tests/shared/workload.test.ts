@@ -282,3 +282,61 @@ describe('teams', () => {
     expect(heavyThreshold([])).toBe(Infinity);
   });
 });
+
+describe('task category weights and shift handover task surfacing', () => {
+  it('uses configured TaskCategoryDef.weight in collectWork and falls back to default task weight when unset', () => {
+    const categories = [
+      { id: 'heavy-field', name: 'تغطية خاصة', color: 'blue' as const, weight: 5 },
+      { id: 'light-admin', name: 'متابعة إدارية', color: 'amber' as const, weight: 1 },
+    ];
+    const weightedTasks = [
+      { id: 'wt1', title: 'تغطية القمة', assigneeId: 'g1', status: 'IN_PROGRESS', categoryId: 'heavy-field' },
+      { id: 'wt2', title: 'جدولة اجتماع', assigneeId: 'b1', status: 'TODO', categoryId: 'light-admin' },
+      { id: 'wt3', title: 'مهمة بلا تصنيف', assigneeId: 'b2', status: 'TODO' },
+      { id: 'wt4', title: 'تصنيف غير موجود', assigneeId: 'i1', status: 'TODO', categoryId: 'unknown' },
+    ];
+    const work = collectWork({ cards: [], tasks: weightedTasks, requests: [], news: [], users, stepTypes: DEFAULT_STEP_TYPES, taskCategories: categories, now: NOW });
+    expect(work.find((i) => i.key === 'task:wt1')).toMatchObject({ points: 5, typeName: 'تغطية خاصة' });
+    expect(work.find((i) => i.key === 'task:wt2')).toMatchObject({ points: 1, typeName: 'متابعة إدارية' });
+    expect(work.find((i) => i.key === 'task:wt3')).toMatchObject({ points: 2, typeName: 'مهمة تحريرية' });
+    expect(work.find((i) => i.key === 'task:wt4')).toMatchObject({ points: 2, typeName: 'مهمة تحريرية' });
+  });
+
+  it('surfaces blocked and urgent overdue tasks in buildHandover scoped by station', () => {
+    const stationOf = new Map(users.map((u) => [u.id, u.stationId]));
+    const handoverTasks = [
+      { id: 'ht1', title: 'تصريح البث المباشر', status: 'BLOCKED', priority: 'NORMAL', blockedReason: 'بانتظار موافقة الجهة المنظمة', assigneeId: 'g1', assigneeName: 'مراسل غزة' },
+      { id: 'ht2', title: 'تقرير عاجل متأخر', status: 'IN_PROGRESS', priority: 'URGENT', dueDate: '2026-11-19T10:00:00Z', assigneeId: 'b1', assigneeName: 'محرر بيروت' },
+      { id: 'ht3', title: 'مهمة عادية متأخرة', status: 'TODO', priority: 'NORMAL', dueDate: '2026-11-19T09:00:00Z', assigneeId: 'g1', assigneeName: 'مراسل غزة' },
+      { id: 'ht4', title: 'مهمة متوقفة منتهية', status: 'COMPLETED', priority: 'URGENT', dueDate: '2026-11-19T08:00:00Z', assigneeId: 'g1', assigneeName: 'مراسل غزة' },
+    ];
+
+    const allBrief = buildHandover([], {
+      stationId: null,
+      from: NOW - 8 * 3600_000,
+      now: NOW,
+      stepTypes: DEFAULT_STEP_TYPES,
+      time: (iso) => iso.slice(11, 16),
+      tasks: handoverTasks,
+      userStationOf: (id) => stationOf.get(id),
+    });
+    expect(allBrief.stuck.map((r) => r.taskId)).toEqual(['ht2', 'ht1']);
+    expect(allBrief.stuck[0]).toMatchObject({ kind: 'task', urgent: true });
+    expect(allBrief.stuck[0].detail).toContain('مهمة عاجلة متأخرة');
+    expect(allBrief.stuck[1]).toMatchObject({ kind: 'task', urgent: false });
+    expect(allBrief.stuck[1].detail).toContain('بانتظار موافقة الجهة المنظمة');
+
+    const gazaBrief = buildHandover([], {
+      stationId: 'gaza',
+      from: NOW - 8 * 3600_000,
+      now: NOW,
+      stepTypes: DEFAULT_STEP_TYPES,
+      time: (iso) => iso.slice(11, 16),
+      tasks: handoverTasks,
+      userStationOf: (id) => stationOf.get(id),
+    });
+    expect(gazaBrief.stuck.map((r) => r.taskId)).toEqual(['ht1']);
+    expect(handoverText(gazaBrief, 'موجز غزة')).toContain('تصريح البث المباشر');
+  });
+});
+

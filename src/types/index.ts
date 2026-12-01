@@ -3,6 +3,7 @@
  */
 
 import type { BookingStatus, ContactLogEntry, EpisodeBrief, EpisodeTopic, ProgramTemplate, QuestionKind, ReportBrief, SegmentGuest } from '../shared/episodePlan';
+import type { WorkflowDelegations, WorkflowRoles } from '../shared/workflowTracks';
 
 export type UserRole =
   | 'SUPER_ADMIN'
@@ -35,6 +36,10 @@ export interface User {
   phone?: string;
   role: UserRole;
   customRoleId?: string;
+  /** Explicit production roles by track. An omitted or null policy preserves legacy access. */
+  workflowRoles?: WorkflowRoles | null;
+  /** Time-limited production permissions, independent of editorial approval. */
+  workflowDelegations?: WorkflowDelegations;
   avatarUrl: string;
   jobTitle: string;
   /** Display name of the department (kept in sync with departmentId). */
@@ -163,6 +168,7 @@ export interface Story {
   status: 'ACTIVE' | 'RESOLVED' | 'ARCHIVED';
   keywords: string[];
   locationName?: string;
+  stationId?: string;
   startedAt: string;
   endedAt?: string;
   createdBy: string;
@@ -174,7 +180,8 @@ export interface Story {
 export interface NewsWorkflowLog {
   id: string;
   newsId: string;
-  fromStatus: NewsStatus;
+  /** Creation has no previous status. */
+  fromStatus?: NewsStatus;
   toStatus: NewsStatus;
   changedBy: {
     id: string;
@@ -184,10 +191,9 @@ export interface NewsWorkflowLog {
   comment?: string;
   timestamp: string;
   /**
-   * Review bookkeeping that does not change the status (fromStatus === toStatus):
-   * a quality pass, a reviewer claiming or releasing the story, a breaking request from the field.
+   * Creation or review bookkeeping that does not change an existing status.
    */
-  action?: 'QUALITY_PASSED' | 'REVIEW_CLAIMED' | 'REVIEW_RELEASED' | 'BREAKING_REQUESTED';
+  action?: 'CREATED' | 'QUALITY_PASSED' | 'REVIEW_CLAIMED' | 'REVIEW_RELEASED' | 'BREAKING_REQUESTED';
 }
 
 export interface NewsItem {
@@ -377,6 +383,7 @@ export interface EpisodeQuestion {
   topicName: string;
   questionText: string;
   orderIndex: number;
+  /** @deprecated Read compatibility for historical snapshots and older clients. */
   assignedToName?: string;
   notes?: string;
   isAsked: boolean;
@@ -487,15 +494,23 @@ export interface Guest {
   arrivalStatus?: 'CONFIRMED' | 'PENDING' | 'ARRIVED';
 }
 
+export type { TaskDeliverable, WorkContextSnapshot } from '../shared/workContext';
+
 export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'IN_REVIEW' | 'BLOCKED' | 'DONE' | 'COMPLETED' | 'CANCELLED';
 export type TaskPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'URGENT' | 'NORMAL';
 
 export interface EditorialTask {
+  cgOrigin?: 'cgBulletin' | 'cgDaily';
+  cgEvidence?: { date: string; area?: 'urgent' | 'ticker' | 'bulletin'; urgentIds: string[]; tickerPublished: boolean; manual: boolean };
+  recurrence?: import('../shared/taskScheduling').TaskRecurrence;
+  dependsOnTaskIds?: string[];
+  recurrenceSourceId?: string;
   id: string;
   title: string;
   description?: string;
   assigneeId?: string;
   assigneeName?: string;
+  /** @deprecated Read compatibility for historical snapshots and older clients. */
   assignedToId?: string;
   assignedToName?: string;
   assigneeAvatar?: string;
@@ -508,14 +523,22 @@ export interface EditorialTask {
   startDate?: string;
   dueDate?: string;
   reminderOptions?: import('../shared/workReminders').WorkReminderOptions;
-  relatedEntityType?: 'NEWS' | 'EPISODE' | 'PROGRAM' | 'GENERAL' | 'BULLETIN' | 'BULLETIN_STORY' | 'MESSAGE';
+  relatedEntityType?: 'NEWS' | 'EPISODE' | 'PROGRAM' | 'GENERAL' | 'BULLETIN' | 'BULLETIN_STORY' | 'MESSAGE' | 'CARD' | 'REQUEST' | 'DIARY' | 'BOOKING';
   relatedEntityId?: string;
   relatedEntityTitle?: string;
+  contextSnapshot?: import('../shared/workContext').WorkContextSnapshot;
+  deliverables?: import('../shared/workContext').TaskDeliverable[];
   notes?: string;
   createdAt?: string;
   /** Stamped by the server when the task is finished. */
   completedAt?: string;
   blockedReason?: string;
+  categoryId?: string;
+  departmentId?: string;
+  stationId?: string;
+  checklist?: import('../shared/taskCustomization').TaskChecklistItem[];
+  deliveryNote?: string;
+  customFieldValues?: Record<string, import('../shared/taskCustomization').TaskCustomFieldValue>;
   execution?: import('../shared/taskWorkflow').TaskExecution;
   statusHistory?: import('../shared/taskWorkflow').TaskStatusRecord[];
 }
@@ -524,6 +547,7 @@ export type MediaType = 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT' | 'PDF';
 
 export interface MediaFile {
   id: string;
+  folderId?: string | null;
   fileName: string;
   originalName?: string;
   mimeType?: string;
@@ -554,7 +578,10 @@ export interface MediaFile {
   transcript?: import('../shared/mediaEditorial').MediaTranscript;
   autoTranscriptionJob?: import('../shared/mediaEditorial').AutoTranscriptionJob;
   privateMessageMedia?: import('../shared/messageActions').PrivateMessageMedia;
+  deletedAt?: string | null;
 }
+
+export type { MediaFolder } from '../shared/mediaFolders';
 
 export type MediaAsset = MediaFile & {
   title?: string;
@@ -570,7 +597,7 @@ export interface AppNotification {
   userId: string;
   title: string;
   message: string;
-  type: 'TASK_ASSIGNED' | 'TASK' | 'NEWS_REVIEW' | 'NEWS_APPROVED' | 'NEWS_REJECTED' | 'EPISODE_SCHEDULE' | 'BREAKING_NEWS' | 'SYSTEM';
+  type: 'TASK_ASSIGNED' | 'BULLETIN_SOURCE_CORRECTION' | 'TASK' | 'NEWS_REVIEW' | 'NEWS_APPROVED' | 'NEWS_REJECTED' | 'EPISODE_SCHEDULE' | 'BREAKING_NEWS' | 'SYSTEM';
   /** Delivery category (see shared/notifications) — decides e-mail/push per colleague. */
   category?: string;
   urgent?: boolean;
@@ -611,13 +638,21 @@ export interface AuditLog {
 }
 
 export interface SystemSettings {
+  colorPalette?: import('../shared/appearancePalette').ColorPalette;
   moduleAccess?: import('../shared/moduleAccess').ModuleAccessSettings;
   editorialPublishing?: import('../shared/editorialStylebook').EditorialPublishingSettings;
   taskWorkflow?: import('../shared/taskWorkflow').TaskWorkflowRules;
+  taskCategories?: import('../shared/taskCustomization').TaskCategoryDef[];
+  taskTemplates?: import('../shared/taskCustomization').TaskTemplateDef[];
+  taskCustomFields?: import('../shared/taskCustomization').TaskCustomFieldDef[];
+  cardKinds?: import('../shared/taskCustomization').CustomCardKindDef[];
   /** The administrator's quick setup: steps confirmed and when it was finished (see shared/setup). */
   setup?: import('../shared/setup').SetupState;
   /** Dropbox and the station's shared folder (see shared/storage). */
   storage?: import('../shared/storage').StorageSettings;
+  trashRetentionDays?: import('../shared/trash').TrashRetentionDays;
+  contributorDropLinkDailyLimit?: number;
+  contributorDropLinkExpiryHours?: number;
   onAirDisplayMode?: 'OPERATIONAL' | 'TEXT';
   studioDisplayMode?: 'OPERATIONAL' | 'TEXT';
   allowOfflineScriptEdits?: boolean;

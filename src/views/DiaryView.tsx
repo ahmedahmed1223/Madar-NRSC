@@ -2,10 +2,12 @@ import { AR, countLabel } from '../shared/arabicPlural';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog } from '../services/dialogs';
 import { GlossaryDatalist } from '../components/editor/WritingAids';
+import { CollectionPager } from '../components/common/CollectionPager';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FilePlus2, Flag, MapPin, Plus, Search, Trash2, Users as UsersIcon } from 'lucide-react';
 import type { Category, NewsDraftSeed, NewsItem, Story, User } from '../types';
 import { apiService } from '../services/api';
+import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
 import { notify, tryAction } from '../services/notify';
 import { useLiveData } from '../hooks/useLiveData';
@@ -13,6 +15,7 @@ import { confirmSaved } from '../services/confirmSave';
 import { FormPage } from '../components/common/FormPage';
 import { BookingForm } from '../components/planning/BookingForm';
 import { arabicDate, localDateString } from '../shared/dates';
+import { stationWorkDay } from '../shared/myWork';
 import { matchesQuery } from '../shared/search';
 import { Booking, COVERAGE_DECISIONS, coverageOf, DiaryEntry, DIARY_KINDS, diaryKindName, shiftDay, sortDiary, weekDays } from '../shared/planning';
 
@@ -36,18 +39,18 @@ interface DiaryViewProps {
 
 /** News planning diary: what is coming up, whether we cover it, and who goes. */
 export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, categories, stories, newsList, focusId, onCreateNews, onOpenNews }) => {
-  useLiveData(['diary', 'bookings', 'resources']);
+  useLiveData(['diary', 'bookings', 'resources', 'settings']);
   const canManage = RbacService.hasPermission(currentUser, 'diary.manage');
   const entries = apiService.getDiary();
   const focused = focusId ? entries.find((e) => e.id === focusId) : undefined;
-  const [anchor, setAnchor] = useState(() => focused?.date || localDateString());
+  const today = stationWorkDay(new Date(), apiService.getSettings().defaultTimezone);
+  const [anchor, setAnchor] = useState(() => focused?.date || today);
   const [mobileDay, setMobileDay] = useState<string | null>(focused?.date || null);
   const [query, setQuery] = useState('');
   const [coverage, setCoverage] = useState('ALL');
   const [onlyMine, setOnlyMine] = useState(false);
   const [editing, setEditing] = useState<Partial<DiaryEntry> | null>(focused || null);
   const [booking, setBooking] = useState<Partial<Booking> | null>(null);
-  const today = localDateString();
   const days = useMemo(() => weekDays(anchor), [anchor]);
   const currentDay = mobileDay === 'ALL' || (mobileDay && days.includes(mobileDay))
     ? mobileDay
@@ -55,6 +58,9 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, catego
   const hasFilters = Boolean(query.trim()) || coverage !== 'ALL' || onlyMine;
   const navigateWeek = (date: string) => { setAnchor(date); setMobileDay(hasFilters ? 'ALL' : null); };
 
+  useEffect(() => {
+    if (focusId) void dataStore.loadReferences('diary', [focusId]).catch(() => undefined);
+  }, [focusId]);
   useEffect(() => {
     if (focused) {
       setAnchor(focused.date);
@@ -211,6 +217,7 @@ export const DiaryView: React.FC<DiaryViewProps> = ({ currentUser, users, catego
           );
         })}
       </div>
+      <CollectionPager collection="diary" query={query} noun="الأحداث" />
 
       {editing && (
         <DiaryEntryPage
@@ -436,7 +443,7 @@ const DiaryEntryPage: React.FC<{
                 </button>
               ))}
               {RbacService.hasPermission(currentUser, 'news.create') && (
-                <button type="button" onClick={writeNews} className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white">
+                <button type="button" onClick={writeNews} className="inline-flex items-center gap-1 min-h-11 sm:min-h-10 text-xs font-bold px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white">
                   <FilePlus2 className="w-3.5 h-3.5" /> كتابة خبر من الحدث
                 </button>
               )}

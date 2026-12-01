@@ -1,11 +1,14 @@
+import { BulletinImportWizard } from '../components/bulletins/BulletinImportWizard';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
-import { ManagerWorkQueue } from '../components/bulletins/ManagerWorkQueue';
+import { ManagerWorkQueue, type WorkspaceDestination } from '../components/bulletins/ManagerWorkQueue';
 import { confirmDialog } from '../services/dialogs';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { ApprovalChainEditor } from '../components/bulletins/ApprovalChainEditor';
 import { confirmSaved } from '../services/confirmSave';
 import { notify } from '../services/notify';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { CollectionPager } from '../components/common/CollectionPager';
+import { dataStore } from '../services/dataStore';
 import { CalendarClock, ChevronLeft, ChevronRight, Plus, Trash2, Edit2, X } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
@@ -32,7 +35,7 @@ import {
 
 interface Props {
   currentUser: User;
-  onOpenBulletin: (id: string) => void;
+  onOpenBulletin: (id: string, edit?: boolean) => void;
 }
 
 const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -77,6 +80,21 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
   const [form, setForm] = useState<NewForm | null>(null);
   const [formatDraft, setFormatDraft] = useState<FormatDraft | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { void dataStore.searchCollection('bulletins', date).catch(() => undefined); }, [date]);
+  const openRundown = async (id: string, edit = false, destination?: WorkspaceDestination) => {
+    try {
+      await dataStore.loadCollectionContext('bulletins', id);
+      try {
+        if (destination?.kind === 'story') sessionStorage.setItem('madar-open-bulletin-story', destination.storyId);
+        if (destination?.kind === 'readiness') sessionStorage.setItem('madar-focus-bulletin-readiness', id);
+      } catch {
+        // Opening the rundown still works if browser storage is unavailable.
+      }
+      onOpenBulletin(id, edit);
+    } catch (error) {
+      flash(false, error instanceof Error ? error.message : 'تعذر تحميل سياق النشرة');
+    }
+  };
 
   const flash = (ok: boolean, text: string) => {
     setMessage({ ok, text });
@@ -107,6 +125,8 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
       formatId: formats[0]?.id || '',
     });
 
+  const [importing, setImporting] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const submitNew = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,8 +146,18 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
       // Open the rundown only once the server has stored the bulletin (the form keeps its input otherwise).
       setCreating(true);
       const ok = await confirmSaved('bulletins', b.id, `أُنشئت «${b.title}»`);
+      if (!ok) { setCreating(false); return; }
+      try {
+        // Load the parent and its stories while FormPage still owns the history entry. Closing
+        // first triggers an asynchronous history.back() that can race the selected bulletin route.
+        await dataStore.loadCollectionContext('bulletins', b.id);
+      } catch {
+        setCreating(false);
+        setForm(null);
+        flash(false, 'حُفظت النشرة لكن تعذر فتح الرانداون؛ افتحها من قائمة النشرات.');
+        return;
+      }
       setCreating(false);
-      if (!ok) return;
       setForm(null);
       onOpenBulletin(b.id);
     } catch (err: any) {
@@ -200,12 +230,17 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
           <h1 className="text-xl sm:text-2xl font-bold text-slate-800 flex items-center gap-2">
             النشرات
           </h1>
-          <p className="text-xs text-slate-500 mt-1">رانداون النشرة، قصصها وتوقيتها واعتمادها قبل الهواء.</p>
+          <p className="mt-1 text-sm text-slate-700">خطّط للنشرات من الجدول والقوالب، ورتّب القصص في الرانداون وتابع اعتمادها قبل البث.</p>
         </div>
         {canManage && tab === 'DAY' && (
-          <button type="button" onClick={openNew} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
+          <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setImporting(true)} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold">
+                استيراد من Excel
+              </button>
+              <button type="button" onClick={openNew} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
             <Plus className="w-4 h-4" /> نشرة جديدة
           </button>
+          </div>
         )}
         {canManage && tab === 'FORMATS' && (
           <button type="button" onClick={() => editFormat()} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
@@ -231,7 +266,9 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
         </p>
       )}
 
-      {tab === 'WORK' && <ManagerWorkQueue currentUser={currentUser} onOpen={onOpenBulletin} />}
+      {tab === 'WORK' && <ManagerWorkQueue currentUser={currentUser}
+        onOpen={(id, destination) => openRundown(id, false, destination)}
+        onShowSchedule={() => setTab('DAY')} onCreate={canManage ? openNew : undefined} />}
       {tab === 'DAY' && (
         <>
           <div role="group" aria-label="تاريخ عرض النشرات" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
@@ -283,12 +320,12 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                 const status = isLive ? 'ON_AIR' : b.status;
                 const delta = timingDelta(timing.overUnder);
                 return (
+                  <article key={b.id} className="min-w-0 rounded-xl border border-slate-200 bg-white">
                   <button
-                    key={b.id}
                     type="button"
-                    onClick={() => onOpenBulletin(b.id)}
+                    onClick={() => openRundown(b.id)}
                     aria-label={`فتح ${b.title}`}
-                    className="print-text text-right bg-white p-4 rounded-2xl border border-slate-200 hover:border-blue-400 hover:shadow-md transition-all space-y-3"
+                    className="print-text w-full rounded-xl p-4 text-right hover:bg-slate-50 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -323,10 +360,30 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                       <div className="h-full bg-emerald-500" style={{ width: `${live.length ? (approved / live.length) * 100 : 0}%` }} />
                     </div>
                   </button>
+                  {!isLive && (canManage || b.editorId === currentUser.id) && <div className="flex flex-wrap gap-2 border-t border-slate-200 px-4 py-2">
+                    <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50"
+                      onClick={() => openRundown(b.id, true)}><Edit2 size={15} aria-hidden="true" /> تعديل النشرة</button>
+                    {canManage && <button type="button" disabled={deleting !== null}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      onClick={async () => {
+                        if (!(await confirmDialog(`نقل «${b.title}» إلى السلة؟`))) return;
+                        setDeleting(b.id);
+                        try {
+                          apiService.deleteBulletin(b.id);
+                          await confirmSaved('bulletins', b.id, 'نُقلت النشرة إلى السلة');
+                        } catch (error) {
+                          flash(false, error instanceof Error ? error.message : 'تعذّر نقل النشرة إلى السلة');
+                        } finally {
+                          setDeleting(null);
+                        }
+                      }}><Trash2 size={15} aria-hidden="true" /> نقل إلى السلة</button>}
+                  </div>}
+                  </article>
                 );
               })}
             </div>
           )}
+          <CollectionPager collection="bulletins" query={date} noun="النشرات" />
         </>
       )}
 
@@ -390,6 +447,20 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
       )}
 
       {/* New bulletin */}
+      <FormPage isOpen={importing} onClose={() => setImporting(false)} title="استيراد إعداد نشرة من Excel" maxWidth="5xl">
+        {importing && <BulletinImportWizard defaultDate={date} onImported={async result => {
+          try {
+            await dataStore.loadCollectionContext('bulletins', result.id);
+          } catch {
+            setImporting(false);
+            flash(false, 'حُفظت النشرة. افتحها من قائمة النشرات بعد تحديث الصفحة.');
+            return;
+          }
+          setImporting(false);
+          flash(true, `استوردت ${result.stories} فقرة و${result.tasks} تكليفاً.`);
+          onOpenBulletin(result.id);
+        }} />}
+      </FormPage>
       <FormPage isOpen={!!form} onClose={() => setForm(null)} title="نشرة جديدة" subtitle="حدد الموعد والمحرر المسؤول والمذيعين" maxWidth="2xl">
         {form && (
           <form onSubmit={submitNew} className="space-y-4">

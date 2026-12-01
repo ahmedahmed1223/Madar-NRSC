@@ -10,17 +10,23 @@ export const COLLECTIONS = {
   news: { storageKey: 'nrcs_news_v1', kind: 'list' },
   newsCorrections: { storageKey: 'madar_news_corrections_v1', kind: 'list' },
   stories: { storageKey: 'nrcs_stories_v1', kind: 'list' },
-  breaking: { storageKey: 'nrcs_breaking_v1', kind: 'list' },
   programs: { storageKey: 'nrcs_programs_v1', kind: 'list' },
   episodes: { storageKey: 'nrcs_episodes_v1', kind: 'list' },
   guests: { storageKey: 'nrcs_guests_v1', kind: 'list' },
   tasks: { storageKey: 'nrcs_tasks_v1', kind: 'list' },
   media: { storageKey: 'nrcs_media_v1', kind: 'list' },
+  mediaFolders: { storageKey: 'madar_media_folders_v1', kind: 'list' },
   categories: { storageKey: 'nrcs_categories_v1', kind: 'list' },
   sources: { storageKey: 'nrcs_sources_v1', kind: 'list' },
   pronunciationTerms: { storageKey: 'madar_pronunciation_terms_v1', kind: 'list' },
   programTypes: { storageKey: 'nrcs_prg_types_v1', kind: 'list' },
   notifications: { storageKey: 'nrcs_notifs_v1', kind: 'list' },
+  /** Official administration announcements and server-stamped acknowledgements. */
+  announcements: { storageKey: 'madar_announcements_v1', kind: 'list' },
+  announcementAcks: { storageKey: 'madar_announcement_acks_v1', kind: 'list' },
+  workLogConfigs: { storageKey: 'madar_work_log_configs_v1', kind: 'list' },
+  workLogEntries: { storageKey: 'madar_work_log_entries_v1', kind: 'list' },
+  workLogCompletions: { storageKey: 'madar_work_log_completions_v1', kind: 'list' },
   activityLogs: { storageKey: 'nrcs_activity_v1', kind: 'list' },
   auditLogs: { storageKey: 'nrcs_audit_v1', kind: 'list' },
   settings: { storageKey: 'nrcs_settings_v1', kind: 'singleton' },
@@ -43,6 +49,8 @@ export const COLLECTIONS = {
   requests: { storageKey: 'nrcs_requests_v1', kind: 'list' },
   /** Duty roster: who is on shift in each department; id = `${date}:${departmentId}:${shift}:${userId}`. */
   roster: { storageKey: 'nrcs_roster_v1', kind: 'list' },
+  /** Effective-dated recurring plans and their reusable shift definitions. */
+  rosterPlans: { storageKey: 'madar_roster_plans_v1', kind: 'list' },
   /** Agency wire items pulled by the server from RSS/Atom feeds (server-written only). */
   wires: { storageKey: 'nrcs_wires_v1', kind: 'list' },
   /** News bulletins (newscasts): time slot, editor, anchors. */
@@ -97,7 +105,7 @@ export interface BroadcastState {
 }
 
 /** Collections whose previous versions are kept for review and restore. */
-export const HISTORY_COLLECTIONS: ReadonlySet<CollectionName> = new Set(['news', 'stories']);
+export const HISTORY_COLLECTIONS: ReadonlySet<CollectionName> = new Set(['news', 'stories', 'workflowTemplates']);
 
 /**
  * Collections where a write based on an older version is merged on the server instead of refused
@@ -148,7 +156,7 @@ export const MESSAGE_BOOTSTRAP_LIMIT = 1500;
 /** How far back the server looks for them, since most rows of a busy newsroom are other people's conversations. */
 export const MESSAGE_BOOTSTRAP_SCAN = 30000;
 /** Large, user-facing work lists start small and fetch older rows as the user browses. */
-export const PAGED_BOOTSTRAP_COLLECTIONS: ReadonlySet<CollectionName> = new Set(['episodes', 'guests', 'tasks']);
+export const PAGED_BOOTSTRAP_COLLECTIONS: ReadonlySet<CollectionName> = new Set(['episodes', 'guests', 'tasks', 'productionCards', 'requests', 'media', 'bulletins', 'bulletinStories', 'bookings', 'diary']);
 export const PAGED_BOOTSTRAP_LIMIT = 100;
 export const COLLECTION_PAGE_LIMIT = 100;
 

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { confirmDialog } from '../services/dialogs';
+import { useUnsavedChangesGuard } from './useUnsavedChangesGuard';
 
 interface DraftSession<T> {
   key: string;
@@ -10,7 +11,13 @@ interface DraftSession<T> {
 }
 
 /** A per-user, per-record recovery copy, never a replacement for a server save. */
-export function useFormDraft<T>(key: string, active: boolean, value: T, restore: (value: T) => void) {
+export function useFormDraft<T>(
+  key: string,
+  active: boolean,
+  value: T,
+  restore: (value: T) => void,
+  legacyOptionalFields: readonly (keyof T)[] = [],
+) {
   const session = useRef<DraftSession<T> | null>(null);
   const [recovered, setRecovered] = useState(false);
   const [error, setError] = useState(false);
@@ -36,9 +43,12 @@ export function useFormDraft<T>(key: string, active: boolean, value: T, restore:
           const draft = JSON.parse(raw);
           const valid = draft.version === 1 && draft.value != null &&
             typeof draft.value === typeof value &&
-            (typeof value !== 'object' || Object.keys(value as object).every(k =>
-              // An unset optional field is omitted from JSON and may have been added to an older draft.
-              (value as any)[k] === undefined || (k in draft.value && typeof draft.value[k] === typeof (value as any)[k])));
+            (typeof value !== 'object' || Object.keys(value as object).every(key => {
+              const expected = (value as Record<string, unknown>)[key];
+              if (expected === undefined) return true;
+              if (!(key in draft.value)) return legacyOptionalFields.includes(key as keyof T);
+              return typeof draft.value[key] === typeof expected;
+            }));
           if (valid && JSON.stringify(draft.value) !== serialized) {
             current.restoring = serialized;
             restore(draft.value);
@@ -67,19 +77,11 @@ export function useFormDraft<T>(key: string, active: boolean, value: T, restore:
     }
   }, [active, storageKey, serialized]);
 
-  useLayoutEffect(() => {
-    if (!active || !dirty || !error) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [active, dirty, error]);
+  useUnsavedChangesGuard(active && dirty && error);
 
-  const clearDraft = () => {
+  const clearDraft = (resetValue?: T) => {
     const current = session.current;
-    if (current) current.baseline = serialized;
+    if (current) current.baseline = resetValue === undefined ? serialized : JSON.stringify(resetValue);
     const stillDirty = !!current && current.snapshot !== serialized;
     try {
       if (stillDirty) localStorage.setItem(storageKey, JSON.stringify({ version: 1, value: current!.value, savedAt: new Date().toISOString() }));

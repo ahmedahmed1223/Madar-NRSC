@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { confirmNamedChanges } from '../../services/dialogs';
+import { useEffect, useMemo, useState } from 'react';
 import { GitBranch, List, Plus, Save } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
@@ -14,7 +15,8 @@ function departmentUsage(): Map<string, number> {
   const counts = new Map<string, number>();
   const add = (id: string) => counts.set(id, (counts.get(id) || 0) + 1);
   apiService.getUsers().filter((u) => !u.deletedAt).forEach((u) => add(departmentIdOf(u)));
-  apiService.getRoster().forEach(r => add(r.departmentId));
+  apiService.getManualRoster().forEach(r => add(r.departmentId));
+  apiService.getRosterPlans().forEach(record => add(record.departmentId));
   apiService.getRequests().forEach(r => !r.deletedAt && r.departmentId && add(r.departmentId));
   for (const card of apiService.getCards()) {
     if (!card.deletedAt) {
@@ -30,7 +32,7 @@ function departmentUsage(): Map<string, number> {
  * (who hears about requests sent to it) and exist at some stations only. A department in use is
  * archived rather than deleted, and ids never change, so history keeps its names.
  */
-export function DepartmentsSettings() {
+export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
   const [chart, setChart] = useState(true);
   const [selectedId, setSelectedId] = useState<string>();
   const [list, setList] = useState<Department[]>(() => departmentsOf(apiService.getSettings()));
@@ -55,6 +57,7 @@ export function DepartmentsSettings() {
     select(id);
   };
   const dirty = JSON.stringify(list) !== baseline;
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   const stations = stationsOf(apiService.getSettings());
   const people = apiService.getUsers().filter((u) => !u.deletedAt && u.isActive !== false).sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
   const usage = useMemo(departmentUsage, []);
@@ -102,6 +105,16 @@ export function DepartmentsSettings() {
     }
     setSaving(true);
     try {
+      const previous = JSON.parse(baseline) as Department[];
+      const changes: string[] = [];
+      let destructive = false;
+      for (const old of previous) {
+        const next = clean.find(department => department.id === old.id);
+        if (!next) { changes.push('حذف قسم «' + old.name + '».'); destructive = true; continue; }
+        if (old.name !== next.name) changes.push('إعادة تسمية قسم «' + old.name + '» إلى «' + next.name + '».');
+        if (old.parentId !== next.parentId) changes.push('نقل قسم «' + next.name + '» إلى «' + (clean.find(department => department.id === next.parentId)?.name ?? 'المستوى الرئيسي') + '».');
+      }
+      if (!await confirmNamedChanges(changes, destructive)) return;
       apiService.saveSettings({ departments: clean });
       const result = await dataStore.awaitWrite('settings', SINGLETON_ID);
       if (!result.ok) throw new Error(result.message || 'لم يؤكد الخادم الحفظ');
@@ -121,29 +134,30 @@ export function DepartmentsSettings() {
       <div className="space-y-1">
         <h2 className="text-lg font-bold text-slate-900">الأقسام الإدارية</h2>
         <p className="text-sm text-slate-600 max-w-3xl">
-          اختر قسماً من المخطط لتعديل رئيسه ومحطاته أو إضافة قسم تابع. يُستخدم هذا الهيكل في توجيه التكليفات والطلبات والمناوبات.
+          اختر قسماً من المخطط لتعديل اسمه أو رئيسه أو محطاته. يُستخدم الهيكل في توجيه التكليفات والطلبات والمناوبات.
         </p>
       </div>
       <fieldset disabled={saving} className="space-y-3">
         <div role="group" aria-label="طريقة عرض الأقسام" className="inline-flex gap-1 rounded-lg border border-slate-200 bg-white p-1">
           {[{ value: true, icon: GitBranch, title: 'مخطط الهيكل' }, { value: false, icon: List, title: 'قائمة الأقسام' }].map(({ value, icon: Icon, title }) =>
             <button key={title} type="button" aria-pressed={chart === value} onClick={() => setChart(value)}
-              className={`min-h-11 inline-flex items-center gap-2 rounded-md px-3 text-sm font-bold ${chart === value ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><Icon size={16} />{title}</button>)}
+              className={`min-h-11 inline-flex items-center gap-2 rounded-md px-3 text-sm font-bold ${chart === value ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><Icon size={16} aria-hidden="true" />{title}</button>)}
         </div>
         <div className={chart ? 'grid min-w-0 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(16rem,2fr)] items-start' : ''}>
-        {chart && <DepartmentChart departments={list} stations={stations} users={people} selectedId={selected?.id}
-          parents={selected ? parentOptions(selected) : []} onSelect={select} onAdd={add} onMove={(id, parentId) => patch(id, { parentId })} />}
+        {chart && <DepartmentChart departments={list} stations={stations} users={people} editor={{
+          selectedId: selected?.id,
+          parents: selected ? parentOptions(selected) : [],
+          onSelect: select,
+          onAdd: add,
+          onMove: (id, parentId) => patch(id, { parentId }),
+        }} />}
         <ul className="min-w-0 space-y-3">
           {visible.map((d) => {
             const uses = usage.get(d.id) || 0;
             const isNew = !savedIds.has(d.id);
             return (
               <li key={d.id} className={`border rounded-xl p-4 space-y-2 ${d.archived ? 'border-slate-200 bg-slate-50' : 'border-slate-200 bg-white'}`}>
-                {chart && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                  <h3 className="text-sm font-bold">تفاصيل القسم</h3>
-                  <button type="button" disabled={list.length >= MAX_DEPARTMENTS || d.archived} onClick={() => add(d)}
-                    className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50"><Plus size={16} />إضافة قسم تابع</button>
-                </div>}
+                {chart && <h3 className="border-b border-slate-200 pb-2 text-sm font-bold">تفاصيل القسم</h3>}
                 <DepartmentFields department={d} parents={parentOptions(d)} stations={availableStations(d)} people={people} compact={chart}
                   removable={isNew || uses === 0} uses={uses} patch={patch} toggleStation={toggleStation}
                   label={(option) => departmentOptionLabel(option, list, stations, people)}

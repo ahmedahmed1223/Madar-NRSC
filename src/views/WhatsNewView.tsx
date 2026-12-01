@@ -2,7 +2,7 @@ import { appLocale, zoneOptions } from '../shared/dateFormat';
 import React, { useEffect, useState } from 'react';
 import { Printer, Search, Sparkles, X } from 'lucide-react';
 import type { User } from '../types';
-import { RELEASES } from '../content/whatsNew';
+import { RELEASES, type ReleaseItem } from '../content/whatsNew';
 import { markWhatsNewSeen } from '../services/whatsNewSeen';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { RbacService } from '../services/rbacService';
@@ -16,20 +16,38 @@ const KIND = {
 
 type ChangeKind = keyof typeof KIND;
 
+function ReleaseNotesList({ items }: { items: ReleaseItem[] }) {
+  return (
+    <ul className="space-y-2">
+      {items.map((item, index) => (
+        <li key={index} className="flex items-start gap-2 text-sm text-slate-700 leading-relaxed">
+          <span className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md border text-2xs font-bold ${KIND[item.kind].cls}`}>{KIND[item.kind].label}</span>
+          <span>{item.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Release notes; opening the page clears the «new» badge for this user. */
 export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) => {
   useEffect(() => markWhatsNewSeen(currentUser.id), [currentUser.id]);
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | ChangeKind>('all');
 
-  const filtered = RELEASES.map((r) => ({
-    ...r,
-    items: r.items.filter(
-      (it) =>
-        (kindFilter === 'all' || it.kind === kindFilter) &&
-        (!query.trim() || matchesQuery(query, r.version, r.title, it.text))
-    ),
-  })).filter((r) => r.items.length > 0);
+  const matchItem = (r: (typeof RELEASES)[number], it: ReleaseItem, sectionTitle?: string) =>
+    (kindFilter === 'all' || it.kind === kindFilter) &&
+    (!query.trim() || matchesQuery(query, r.version, r.title, sectionTitle, it.text));
+
+  const filtered = RELEASES.map((r) => {
+    if (r.sections) {
+      const sections = r.sections
+        .map((s) => ({ ...s, items: s.items.filter((it) => matchItem(r, it, s.title)) }))
+        .filter((s) => s.items.length > 0);
+      return { ...r, sections, items: sections.flatMap((s) => s.items) };
+    }
+    return { ...r, items: r.items.filter((it) => matchItem(r, it)) };
+  }).filter((r) => r.items.length > 0);
 
   return (
     <div className="space-y-5 max-w-3xl">
@@ -106,14 +124,16 @@ export const WhatsNewView: React.FC<{ currentUser: User }> = ({ currentUser }) =
               {new Date(`${r.date}T12:00:00`).toLocaleDateString(appLocale(), { ...zoneOptions(), dateStyle: 'long' })}
             </time>
           </header>
-          <ul className="space-y-2">
-            {r.items.map((it, i) => (
-              <li key={i} className="flex items-start gap-2 text-sm text-slate-700 leading-relaxed">
-                <span className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md border text-2xs font-bold ${KIND[it.kind].cls}`}>{KIND[it.kind].label}</span>
-                <span>{it.text}</span>
-              </li>
-            ))}
-          </ul>
+          {r.sections ? (
+            <div className="space-y-4">
+              {r.sections.map(section => (
+                <section key={section.title} className="space-y-2">
+                  <h3 className="text-sm font-bold text-slate-900">{section.title}</h3>
+                  <ReleaseNotesList items={section.items} />
+                </section>
+              ))}
+            </div>
+          ) : <ReleaseNotesList items={r.items} />}
         </article>
       ))}
     </div>

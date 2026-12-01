@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentShift, onDutyAt, rosterEntryError, rosterEntryId, RosterEntry } from '../../src/shared/roster';
+import { currentShift, onDutyAt, rosterAvailability, rosterEntryError, rosterEntryId, RosterEntry } from '../../src/shared/roster';
 import { departmentIdOf } from '../../src/shared/departments';
 
 const entry = (date: string, shift: RosterEntry['shift'], userId = 'u1', departmentId = 'control', isLead = false): RosterEntry => ({
@@ -44,4 +44,15 @@ describe('duty roster', () => {
     expect(departmentIdOf({ departmentId: 'graphics', department: 'غرفة الأخبار' })).toBe('graphics');
     expect(departmentIdOf({ department: 'قسم غير معروف' })).toBe('newsroom');
   });
+});
+
+it('distinguishes duty, off duty and missing schedules by station time across midnight', () => {
+  const roster = [entry('2026-09-26', 'NIGHT', 'night'), entry('2026-09-27', 'EVENING', 'later')];
+  // 01:30 on 27 September in Riyadh.
+  const at = Date.parse('2026-09-26T22:30:00Z');
+  const availability = rosterAvailability(roster, 'Asia/Riyadh', at);
+  expect(availability('night')).toBe('على الدوام');
+  expect(availability('later')).toBe('خارج الدوام');
+  expect(availability('unrostered')).toBe('الدوام غير محدد');
+  expect(rosterAvailability(roster, 'Asia/Riyadh', Date.parse('2026-09-27T03:00:00Z'))('night')).toBe('خارج الدوام');
 });

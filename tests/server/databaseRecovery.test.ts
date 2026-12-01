@@ -14,7 +14,8 @@ afterEach(() => server.close());
 it('rehearses an isolated copy without changing live data or revision', async () => {
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
   const snapshot = await server.db.createBackup();
-  const before = server.db.serialize();
+  const liveRows = () => (server.db as any).db.prepare('SELECT collection,id,data,version,rev,deleted FROM entities ORDER BY collection,id').all();
+  const before = liveRows();
   const revision = server.db.currentRev();
   const response = await admin.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web').send({ fileName: snapshot.fileName });
   expect(response.status).toBe(200);
@@ -23,7 +24,7 @@ it('rehearses an isolated copy without changing live data or revision', async ()
   expect(response.body.data.counts.users).toBeGreaterThan(0);
   expect(JSON.stringify(response.body)).not.toContain(server.dir);
   expect(server.db.currentRev()).toBe(revision);
-  expect(server.db.serialize()).toEqual(before);
+  expect(liveRows()).toEqual(before);
   expect((await admin.get('/api/v1/db/backup-status')).body.data.lastRehearsal).toEqual({ at: response.body.data.checkedAt, fileName: snapshot.fileName });
   expect(fs.readdirSync(path.join(server.dir, 'rehearsals'))).toEqual([]);
 });
@@ -36,11 +37,17 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
   });
   server.db.writeRow('messages', 'legacy-message', { id: 'legacy-message', attachments: [{ id }] }, 0, null);
   server.db.writeRow('news', 'legacy-index', { title: 'الأرشيف التجريبي', status: 'PUBLISHED' }, 0, null);
+  server.db.writeRow('workLogEntries', 'legacy-work', { departmentId: 'editorial', templateId: 'legacy-form',
+    values: { note: 'بيان محفوظ' } }, 0, null);
   const snapshot = await server.db.createBackup();
   const source = path.join(server.db.backupsDir, snapshot.fileName);
   const probe = new Database(source);
   try {
     probe.exec(`
+      DROP TRIGGER work_log_field_insert;
+      DROP TRIGGER work_log_field_update;
+      DROP TRIGGER work_log_field_delete;
+      DROP TABLE work_log_field_index;
       DROP TRIGGER work_reminders_tombstone;
       DROP TRIGGER work_reminders_delete;
       DROP TABLE work_reminders;
@@ -52,7 +59,17 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
       DROP TABLE news_archive_index;
       DROP TABLE news_archive_fts;
       DROP INDEX idx_news_archive_updated;
+      DROP INDEX idx_news_scheduled;
       DROP INDEX idx_message_channel_timestamp;
+      DROP INDEX idx_bookings_resource_window;
+      DROP INDEX idx_entities_category_id;
+      DROP INDEX idx_entities_source_id;
+      DROP INDEX idx_entities_program_type_id;
+      DROP INDEX idx_entities_deleted_at;
+      DROP INDEX idx_entities_status_station;
+      DROP INDEX idx_entities_station;
+      ALTER TABLE entities DROP COLUMN deleted_at;
+      ALTER TABLE uploads DROP COLUMN remote_primary;
       ALTER TABLE uploads DROP COLUMN scope;
       DELETE FROM schema_migrations WHERE version >= 6;
     `);
@@ -67,8 +84,11 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
   expect(fs.readFileSync(source)).toEqual(original);
   await server.db.restoreBackup(snapshot.fileName, 20, rehearsal.body.data.sha256);
   expect(server.db.getUpload(id)?.scope).toBe('chat');
+  expect(server.db.getUpload(id)?.remotePrimary).toBeUndefined();
   expect(searchArchive(server.db, '2099-01-01T00:00:00.000Z', 'التجريبي', 10, 0).items.map(row => row.id)).toContain('legacy-index');
   expect(server.db.dueWorkReminders('2099-01-01T00:00:00.000Z')).toEqual([]);
+  const indexed = server.db.listWorkLogEntriesWithField('editorial', 'legacy-form', 'note');
+  expect(indexed.map(entry => [entry.id, entry.d.values.note, entry.v])).toEqual([['legacy-work', 'بيان محفوظ', 1]]);
   expect(server.db.isHealthy()).toBe(true);
   expect(fs.readFileSync(source)).toEqual(original);
 });
@@ -131,9 +151,16 @@ it('preserves an old selected source when pre-restore retention is one', async (
 it('keeps the original database usable if atomic replacement fails', async () => {
   const snapshot = await server.db.createBackup();
   server.db.writeRow('guests', 'keep-on-failure', { id: 'keep-on-failure', fullName: 'احتفظ بي' }, 0, 'test');
-  const promote = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('rename denied'); });
+  const raw = (server.db as any).db;
+  const originalPrepare = raw.prepare.bind(raw);
+  const promote = server.db.engine === 'postgresql'
+    ? vi.spyOn(raw, 'prepare').mockImplementation((sql: string) => {
+      if (sql === 'DELETE FROM "entities"') throw new Error('replacement denied');
+      return originalPrepare(sql);
+    })
+    : vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('replacement denied'); });
   try {
-    await expect(server.db.restoreBackup(snapshot.fileName, 20)).rejects.toThrow('rename denied');
+    await expect(server.db.restoreBackup(snapshot.fileName, 20)).rejects.toThrow('replacement denied');
     expect(server.db.getRow('guests', 'keep-on-failure')?.d.fullName).toBe('احتفظ بي');
     expect(server.db.isHealthy()).toBe(true);
   } finally { promote.mockRestore(); }

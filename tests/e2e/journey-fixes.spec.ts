@@ -4,16 +4,16 @@ import { openNav, signIn } from './helpers';
 test('task draft survives browser Back and an immediate reload without saving a record', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'editor@akhbar.tv');
   await openNav(page, 'المهام');
-  await page.getByRole('button', { name: 'تكليف بمهمة', exact: true }).click();
+  await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();
   await page.locator('#task-title-input').fill('مسودة مهمة محمية');
   await page.goBack();
-  await page.getByRole('button', { name: 'تكليف بمهمة', exact: true }).click();
+  await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();
   await expect(page.locator('#task-title-input')).toHaveValue('مسودة مهمة محمية');
   await page.getByRole('combobox', { name: 'التذكير بالموعد', exact: true }).selectOption('60');
   page.removeAllListeners('dialog');
   page.on('dialog', dialog => void dialog.accept());
   await page.reload();
-  await page.getByRole('button', { name: 'تكليف بمهمة', exact: true }).click();
+  await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();
   await expect(page.locator('#task-title-input')).toHaveValue('مسودة مهمة محمية');
   await expect(page.getByRole('combobox', { name: 'التذكير بالموعد', exact: true })).toHaveValue('60');
   await close();
@@ -79,7 +79,7 @@ test('task creation preserves the draft on refusal and a later status move waits
   try {
     await openNav(page, 'المهام');
     await page.getByRole('button', { name: 'قائمة', exact: true }).click();
-    await page.getByRole('button', { name: 'تكليف بمهمة', exact: true }).click();
+    await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();
     await page.locator('#task-title-input').fill(title);
     const data = await bootstrap();
     await page.route(path, async route => {
@@ -109,6 +109,7 @@ test('task creation preserves the draft on refusal and a later status move waits
     await status.selectOption('IN_PROGRESS');
     await expect(status).toBeDisabled();
     await expect(page.getByText('بانتظار تأكيد نقل المهمة', { exact: true })).toBeVisible();
+    await expect(page.getByText('لم يؤكد الخادم الحفظ بعد', { exact: true })).toBeVisible({ timeout: 16_000 });
     expect((await bootstrap()).collections.tasks.find((row: any) => row.id === proposedId).d.status).toBe('TODO');
     release();
     await expect(status).toBeEnabled();
@@ -129,6 +130,7 @@ test('task creation preserves the draft on refusal and a later status move waits
     const blocked = (await bootstrap()).collections.tasks.find((row: any) => row.id === proposedId).d;
     expect(blocked.blockedReason).toBe('بانتظار تأكيد المصدر');
     expect(blocked.execution.runningSince).toBeUndefined();
+    await page.getByRole('button', { name: /^الفلاتر/ }).click();
     const period = page.getByRole('combobox', { name: 'موعد التسليم', exact: true });
     await period.selectOption('TODAY');
     await expect(task).toHaveCount(0);

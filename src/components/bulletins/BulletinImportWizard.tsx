@@ -1,0 +1,239 @@
+import { useEffect, useMemo, useState } from 'react';
+import { BULLETIN_KINDS, STORY_TYPES, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
+import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
+  type BulletinColumnMap, type BulletinImportField, type BulletinImportStatus, type BulletinSheetRow } from '../../shared/bulletinImport';
+import { Modal } from '../common/Modal';
+import { readBulletinWorkbook } from '../../services/bulletinWorkbook';
+
+const fieldLabels: Record<BulletinImportField, string> = {
+  slug: 'اسم الفقرة', format: 'نوع الفقرة', editor: 'المحرر', montage: 'المونتاج', mediaUrl: 'رابط المادة',
+  state: 'الحالة في الملف', programme: 'النشرة في الملف', region: 'المنطقة', headline: 'العنوان', script: 'نص المذيع', graphics: 'الجرافيكس',
+  duration: 'مدة الفقرة أو المقطع (اختياري)',
+};
+const input = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
+const button = 'min-h-11 rounded-lg border border-slate-300 px-4 font-bold disabled:opacity-50';
+type Options = { staff: { id: string; fullName: string; stationId?: string }[]; tasksEnabled: boolean;
+  programmes: { id: string; title: string }[] };
+type Result = { id: string; stories: number; tasks: number };
+type PreviewChoice = { skip?: boolean; type?: StoryType; editorId?: string; montageId?: string };
+type TaskMode = 'none' | 'TODO' | 'COMPLETED';
+
+function storyType(format?: string): StoryType {
+  const tag = format?.trim().toUpperCase();
+  if (tag === 'OOV') return 'VO';
+  if (tag === 'VT' || tag === 'VC') return 'PKG';
+  return STORY_TYPES.find(item => item.id === tag || item.code === tag)?.id ?? 'READER';
+}
+
+async function importRequest<T>(suffix: string, body?: unknown): Promise<T> {
+  const response = await fetch('/api/v1/bulletin-import' + suffix, body === undefined ? undefined : {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' }, body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'تعذر استيراد النشرة.');
+  return result;
+}
+
+export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate: string; onImported: (result: Result) => Promise<void> }) {
+  const [options, setOptions] = useState<Options | null>(null);
+  const [book, setBook] = useState<Awaited<ReturnType<typeof readBulletinWorkbook>> | null>(null);
+  const [fileName, setFileName] = useState('');
+  const [showSheet, setShowSheet] = useState(false);
+  const [sheetPage, setSheetPage] = useState(0);
+  const [sheet, setSheet] = useState(0);
+  const [rows, setRows] = useState<BulletinSheetRow[]>([]);
+  const [mapping, setMapping] = useState<BulletinColumnMap>(MIDDAY_BULLETIN_MAP);
+  const [firstRow, setFirstRow] = useState(5);
+  const [choices, setChoices] = useState<Record<number, PreviewChoice>>({});
+  const [target, setTarget] = useState({ title: '', date: defaultDate, time: '12:00', minutes: 30, kind: 'MAIN' as BulletinKind, programmeId: '' });
+  const [bulletinStatus, setBulletinStatus] = useState<BulletinImportStatus>('DONE');
+  const [mode, setMode] = useState<TaskMode>('none');
+  const [includeVideoDurations, setIncludeVideoDurations] = useState(false);
+  const [step, setStep] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  useEffect(() => {
+    let active = true;
+    void importRequest<Options>('/options').then(value => { if (active) setOptions(value); })
+      .catch(err => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, []);
+  const columns = useMemo(() => [...new Set(rows.flatMap(row => Object.keys(row.cells)))].sort((a, b) =>
+    a.length - b.length || a.localeCompare(b)), [rows]);
+  const preview = useMemo(() => mapBulletinSheet(rows, mapping, firstRow), [rows, mapping, firstRow]);
+  const selected = preview.filter(row => !(choices[row.row]?.skip ?? (!row.values.slug && !row.values.headline || !row.values.format || /^-+$/.test(row.values.format))));
+  const update = (row: number, patch: PreviewChoice) => setChoices(items => ({ ...items, [row]: { ...items[row], ...patch } }));
+  async function openSheet(source: NonNullable<typeof book>, index: number) {
+    setRows(await source.readSheet(index));
+    setSheet(index);
+    setSheetPage(0);
+    setChoices({});
+    setIncludeVideoDurations(false);
+    setKey(crypto.randomUUID());
+  }
+  const perform = async (operation: () => Promise<void>) => {
+    setBusy(true); setError('');
+    try { await operation(); } catch (err) { setError(err instanceof Error ? err.message : 'تعذرت العملية.'); }
+    finally { setBusy(false); }
+  };
+  const matched = (row: typeof preview[number], role: 'editor' | 'montage') => {
+    const manual = choices[row.row]?.[role === 'editor' ? 'editorId' : 'montageId'];
+    return manual ?? resolveImportedColleague(row.values[role] || '', options?.staff ?? []) ?? '';
+  };
+  const typeFor = (row: typeof preview[number]) => choices[row.row]?.type ?? storyType(row.values.format);
+  const submit = () => perform(async () => {
+    const rowsToImport = selected.map(row => {
+      const { values } = row;
+      const notes = [values.region && 'المنطقة: ' + values.region, values.state && 'الحالة في الملف: ' + values.state,
+        values.programme && 'النشرة في الملف: ' + values.programme, values.graphics && 'الجرافيكس: ' + values.graphics,
+        values.mediaUrl && !row.issues.includes('رابط المادة غير صالح') && 'رابط المادة: ' + values.mediaUrl]
+        .filter(Boolean).join('\n');
+      return { row: row.row, slug: values.headline || values.slug, script: values.script || '',
+        type: typeFor(row), durationSeconds: row.durationSeconds, notes, editorId: matched(row, 'editor') || undefined,
+        montageId: matched(row, 'montage') || undefined };
+    });
+    const result = await importRequest<Result>('', { ...target, programmeId: target.programmeId || undefined,
+      key, taskMode: mode, bulletinStatus, includeVideoDurations, rows: rowsToImport });
+    await onImported(result);
+  });
+  return <div className="grid gap-4 text-sm" dir="rtl">
+    <p aria-live="polite">الخطوة {step} من ٣ · {['الملف والنشرة', 'مطابقة الأعمدة', 'المعاينة والحفظ'][step - 1]}</p>
+    {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-rose-800">{error}</p>}
+    {step === 1 && <div className="grid gap-3 sm:grid-cols-2">
+      <label>ملف إعداد النشرة<input className={input} type="file" accept=".xlsx" disabled={busy || !options} onChange={event => {
+        const file = event.target.files?.[0];
+        if (file) void perform(async () => {
+          const source = await readBulletinWorkbook(file);
+          const first = source.names.findIndex(name => /الظهيرة|المنتصف/.test(name));
+          if (!source.names.length) throw new Error('لم نجد أوراق عمل قابلة للقراءة.');
+          await openSheet(source, Math.max(first, 0));
+          setBook(source);
+          setFileName(file.name);
+        });
+      }} /></label>
+      {book && <label>ورقة العمل<select className={input} value={sheet} disabled={busy}
+        onChange={event => void perform(() => openSheet(book, Number(event.target.value)))}>
+        {book.names.map((name, index) => <option key={index} value={index}>{name}</option>)}
+      </select></label>}
+      <label>عنوان النشرة<input className={input} value={target.title} onChange={event => setTarget({ ...target, title: event.target.value })} /></label>
+      <label>البرنامج<select className={input} value={target.programmeId} onChange={event => setTarget({ ...target, programmeId: event.target.value })}>
+        <option value="">بدون برنامج مرتبط</option>{options?.programmes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+      </select></label>
+      <label>اليوم<input className={input} type="date" value={target.date} onChange={event => setTarget({ ...target, date: event.target.value })} /></label>
+      <label>وقت النشرة<input className={input} type="time" value={target.time} onChange={event => setTarget({ ...target, time: event.target.value })} /></label>
+      <label>المدة بالدقائق<input className={input} type="number" min={1} max={360} value={target.minutes}
+        onChange={event => setTarget({ ...target, minutes: event.target.valueAsNumber })} /></label>
+      <label>نوع النشرة<select className={input} value={target.kind} onChange={event => setTarget({ ...target, kind: event.target.value as BulletinKind })}>
+        {BULLETIN_KINDS.map(kind => <option key={kind.id} value={kind.id}>{kind.name}</option>)}
+      </select></label>
+    </div>}
+    {book && step < 3 && <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <p className="min-w-0 flex-1 break-words text-slate-700">{fileName} · {book.names[sheet]} · {rows.length} صفًا</p>
+      <button type="button" className={button} onClick={() => setShowSheet(true)}>معاينة بيانات الملف</button>
+    </div>}
+    {step === 2 && <div className="grid gap-3 sm:grid-cols-2">
+      <label>أول صف بيانات<input className={input} type="number" min={1} value={firstRow}
+        onChange={event => setFirstRow(Math.max(1, event.target.valueAsNumber || 1))} /></label>
+      {bulletinImportFields.map(field => <label key={field}>{fieldLabels[field]}<select className={input} value={mapping[field] || ''}
+        onChange={event => {
+          const column = event.target.value || undefined;
+          if (field === 'duration' && !column) setIncludeVideoDurations(false);
+          setMapping({ ...mapping, [field]: column });
+        }}>
+        <option value="">تجاهل الحقل</option>{columns.map(column => <option key={column}>{column}</option>)}
+      </select></label>)}
+    </div>}
+    {step === 3 && <>
+      <label>طريقة توثيق التكليفات<select className={input} value={mode} onChange={event => setMode(event.target.value as TaskMode)}>
+        <option value="none">استيراد الفقرات فقط</option>
+        <option value="TODO" disabled={!options?.tasksEnabled}>إنشاء تكليفات مفتوحة</option>
+        <option value="COMPLETED" disabled={!options?.tasksEnabled}>توثيقها كتكليفات منجزة</option>
+      </select></label>
+      <label className="grid max-w-xs gap-1">حالة النشرة عند الحفظ
+        <select className={input} value={bulletinStatus} disabled={busy}
+          onChange={event => setBulletinStatus(event.target.value as BulletinImportStatus)}>
+          {BULLETIN_IMPORT_STATUSES.map(status => <option key={status.id} value={status.id}>{status.label}</option>)}
+        </select>
+        <span className="text-slate-600">اختر «تم البث» لتوثيق نشرة أُذيعت سابقًا.</span>
+      </label>
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <label className="flex min-h-11 items-center gap-2 font-semibold">
+          <input type="checkbox" checked={includeVideoDurations} disabled={!mapping.duration || busy}
+            aria-describedby="bulletin-import-duration-hint"
+            onChange={event => setIncludeVideoDurations(event.target.checked)} />
+          احتساب مدد الفيديو الموجودة في الملف
+        </label>
+        <p id="bulletin-import-duration-hint">
+          {mapping.duration
+            ? 'تُحتسب مدة قراءة المذيع من النص. يمكنك احتساب مدد المقاطع المسجلة في العمود المحدد، وتبقى الخانات الفارغة بلا مدة.'
+            : 'لاحتساب مدد الفيديو، ارجع إلى مطابقة الأعمدة وحدد عمود المدة. تُحتسب مدة قراءة المذيع من النص.'}
+        </p>
+      </div>
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3" role="status">
+        <strong>{target.title}</strong>
+        <p>{target.date} · {target.time} · {target.minutes} دقيقة</p>
+        <p>{selected.length} فقرة محددة · {preview.length - selected.length} مستبعدة</p>
+      </div>
+      <div className="grid max-h-[58vh] gap-2 overflow-auto">
+        {preview.map(row => {
+          const type = typeFor(row);
+          const timing = importedStoryDuration(type, row.durationSeconds, includeVideoDurations);
+          const effectiveSeconds = timing.clipSeconds ?? timing.manualSeconds;
+          const video = storyTypeOf(type).clip;
+          return <article key={row.row} className="grid gap-2 rounded-lg border p-3">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={selected.some(item => item.row === row.row)}
+              onChange={event => update(row.row, { skip: !event.target.checked })} />
+              الصف {row.row} · {row.values.headline || row.values.slug || 'بلا عنوان'}</label>
+            <label>نوع الفقرة<select className={input} value={type}
+              onChange={event => update(row.row, { type: event.target.value as StoryType })}>
+              {STORY_TYPES.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
+            </select></label>
+            {effectiveSeconds !== undefined
+              ? <p className="text-slate-700">المدة من الملف · {effectiveSeconds} ث</p>
+              : video && <p className="text-slate-700">
+                {includeVideoDurations ? 'مدة الفيديو غير محددة في الملف' : 'مدة الفيديو غير محتسبة'}
+              </p>}
+            {mode !== 'none' && (['editor', 'montage'] as const).map(role => <label key={role}>
+              {fieldLabels[role]} {row.values[role] && `· الاسم في الملف: ${row.values[role]}`}
+              <select className={input} value={matched(row, role)}
+                onChange={event => update(row.row, { [role === 'editor' ? 'editorId' : 'montageId']: event.target.value })}>
+                <option value="">بدون تكليف لهذا الدور</option>
+                {options?.staff.map(person => <option key={person.id} value={person.id}>{person.fullName}{person.stationId ? ' · ' + person.stationId : ''}</option>)}
+              </select></label>)}
+            {!!row.issues.length && <p className="text-amber-800">{row.issues.join(' · ')}</p>}
+            {row.values.script && <details><summary>معاينة النص</summary><p className="whitespace-pre-wrap">{row.values.script}</p></details>}
+          </article>;
+        })}
+      </div>
+    </>}
+    <div className="flex flex-wrap gap-2">
+      {step > 1 && <button type="button" className={button} disabled={busy} onClick={() => setStep(step - 1)}>السابق</button>}
+      {step < 3 ? <button type="button" className={button}
+        disabled={busy || !rows.length || !target.title.trim() || !target.date || !target.time || !(target.minutes >= 1 && target.minutes <= 360)}
+        onClick={() => setStep(step + 1)}>التالي</button> :
+        <button type="button" className={button} disabled={busy || !selected.length || selected.length > 150 || selected.some(row => !row.values.slug && !row.values.headline)}
+          onClick={() => void submit()}>{busy ? 'جارٍ الحفظ…' : 'حفظ النشرة والتكليفات'}</button>}
+    </div>
+    <Modal isOpen={showSheet} onClose={() => setShowSheet(false)} title="معاينة ورقة العمل" subtitle={book?.names[sheet]} maxWidth="6xl">
+      <p className="mb-3 break-words text-sm text-slate-600">{fileName} · {rows.length} صفًا</p>
+      <div tabIndex={0} role="region" aria-label="بيانات Excel الأصلية" className="max-h-[55dvh] overflow-auto rounded-lg border border-slate-200">
+        <table className="w-full text-start text-sm">
+          <thead className="sticky top-0 bg-slate-100"><tr>
+            <th scope="col" className="p-2 text-start">الصف</th>
+            {columns.map(column => <th scope="col" className="min-w-28 p-2 text-start" key={column}>{column}</th>)}
+          </tr></thead>
+          <tbody>{rows.slice(sheetPage * 15, (sheetPage + 1) * 15).map(row => <tr key={row.row} className="border-t border-slate-200 align-top">
+            <th scope="row" className="p-2 text-start tabular-nums">{row.row}</th>
+            {columns.map(column => <td className="max-w-xs whitespace-pre-wrap break-words p-2" key={column}>{row.cells[column] || '—'}</td>)}
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button className={button} type="button" disabled={sheetPage === 0} onClick={() => setSheetPage(sheetPage - 1)}>الصفوف السابقة</button>
+        <span aria-live="polite">صفحة {sheetPage + 1} من {Math.max(1, Math.ceil(rows.length / 15))}</span>
+        <button className={button} type="button" disabled={(sheetPage + 1) * 15 >= rows.length} onClick={() => setSheetPage(sheetPage + 1)}>الصفوف التالية</button>
+      </div>
+    </Modal>
+  </div>;
+}

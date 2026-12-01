@@ -37,6 +37,32 @@ describe('duty roster on the server', () => {
     const ghost = await sync(editor, [rosterOp('usr-nobody')]);
     expect(ghost.body.results[0].ok).toBe(false);
   });
+  it('lets a department head write only their staff rota and denies deleting outside scope', async () => {
+    const { db } = server;
+    const settings = db.getRow('settings', 'singleton')!;
+    const oldMember = db.getRow('users', 'usr-5')!;
+    const departments = departmentsOf(settings.d).map(department =>
+      department.id === 'control' ? { ...department, headUserId: 'usr-3' } : department);
+    db.writeRow('settings', 'singleton', { ...settings.d, departments }, settings.p, null);
+    db.writeRow('users', oldMember.id, { ...oldMember.d, departmentId: 'control', stationId: 'gaza' }, oldMember.p, null);
+    try {
+      const head = await loginAgent(server.app, 'journalist@akhbar.tv');
+      const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+      const allowed = rosterOp(oldMember.id, { date: '2026-10-04' });
+      expect((await sync(head, [allowed])).body.results[0].ok).toBe(true);
+      const outside = rosterOp(oldMember.id, { date: '2026-10-04', departmentId: 'montage' });
+      expect((await sync(head, [outside])).body.results[0].code).toBe('FORBIDDEN');
+      const other = (await sync(editor, [outside])).body.results[0];
+      expect(other.ok).toBe(true);
+      const deleted = await sync(head, [{ c: 'roster', op: 'delete', id: outside.id, baseRev: other.row.rev }]);
+      expect(deleted.body.results[0].code).toBe('FORBIDDEN');
+      expect(db.getRow('roster', outside.id)).toBeTruthy();
+    } finally {
+      db.writeRow('settings', 'singleton', settings.d, settings.p, null);
+      db.writeRow('users', oldMember.id, oldMember.d, oldMember.p, null);
+    }
+  });
+
 });
 
 describe('departments migration', () => {

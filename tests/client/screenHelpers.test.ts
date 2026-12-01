@@ -1,5 +1,6 @@
+import type { TaskStatus } from '../../src/types';
 import { describe, expect, it } from 'vitest';
-import { canChangeTaskStatus, isMyTask, relatedTaskPath, TASK_BOARD_COLUMNS, TASK_STATUS_OPTIONS, taskPeriodMatcher, taskStatusChoices } from '../../src/services/taskBoard';
+import { canChangeTaskStatus, isMyTask, relatedTaskPath, TASK_BOARD_COLUMNS, TASK_STATUS_OPTIONS, taskListPageWithStatuses, taskPeriodMatcher, taskStatusChoices } from '../../src/services/taskBoard';
 import { roleHolders, roleInUseError } from '../../src/services/roleUsage';
 import { normalizeOverrides, overrideStateOf, sameOverrides, setOverride } from '../../src/services/permissionOverrides';
 import { computeEffectivePermissions, type RoleDefinition } from '../../src/shared/rbac';
@@ -46,12 +47,21 @@ describe('task board helpers', () => {
     expect(month({ dueDate: '2026-11-30', status: 'TODO' })).toBe(true);
     expect(month({ status: 'TODO' })).toBe(false);
     expect(taskPeriodMatcher('ALL', now)({ status: 'TODO' })).toBe(true);
+    expect(taskPeriodMatcher('UNDATED', now)({ status: 'TODO' })).toBe(true);
+    const custom = taskPeriodMatcher('CUSTOM', now, 'Asia/Hebron', { from: '2026-11-21', to: '2026-11-21' });
+    expect(custom({ dueDate: '2026-11-20T22:01:00Z', status: 'IN_PROGRESS' })).toBe(true);
+    expect(custom({ dueDate: '2026-11-19', status: 'BLOCKED' })).toBe(false);
   });
 
   it('links a task to the record it came from', () => {
     expect(relatedTaskPath({ relatedEntityType: 'BULLETIN', relatedEntityId: 'b1' })).toBe('/bulletins/b1');
     expect(relatedTaskPath({ relatedEntityType: 'NEWS', relatedEntityId: 'n1' })).toBe('/news/n1');
     expect(relatedTaskPath({ relatedEntityType: 'EPISODE', relatedEntityId: 'e1' })).toBe('/episodes/e1');
+    expect(relatedTaskPath({ relatedEntityType: 'PROGRAM', relatedEntityId: 'p1' })).toBe('/programs/p1');
+    expect(relatedTaskPath({ relatedEntityType: 'CARD', relatedEntityId: 'c1' })).toBe('/cards/c1');
+    expect(relatedTaskPath({ relatedEntityType: 'REQUEST', relatedEntityId: 'r1' })).toBe('/requests/r1');
+    expect(relatedTaskPath({ relatedEntityType: 'DIARY', relatedEntityId: 'd1' })).toBe('/diary/d1');
+    expect(relatedTaskPath({ relatedEntityType: 'BOOKING', relatedEntityId: 'bk1' })).toBe('/bookings/bk1');
     expect(relatedTaskPath({ relatedEntityType: 'BULLETIN_STORY', relatedEntityId: 's1' }, (id) => (id === 's1' ? 'b9' : undefined))).toBe('/bulletins/b9');
     expect(relatedTaskPath({ relatedEntityType: 'BULLETIN_STORY', relatedEntityId: 'gone' }, () => undefined)).toBeNull();
     expect(relatedTaskPath({ relatedEntityType: 'GENERAL', relatedEntityId: 'x' })).toBeNull();
@@ -161,4 +171,22 @@ describe('log filters', () => {
   it('lists the people found in the rows once each', () => {
     expect(logUsers(rows, userOf, (r) => r.userName)).toHaveLength(2);
   });
+});
+
+it('keeps every loaded task status on the first list page and preserves rank across show more', () => {
+  const ranked: { id: string; status: TaskStatus }[] = [
+    { id: 'review', status: 'IN_REVIEW' },
+    { id: 'blocked', status: 'BLOCKED' },
+    { id: 'progress', status: 'IN_PROGRESS' },
+    ...Array.from({ length: 50 }, (_, index) => ({ id: 'open-' + index, status: 'TODO' as const })),
+    { id: 'legacy-complete', status: 'DONE' },
+    { id: 'another-complete', status: 'COMPLETED' },
+    { id: 'cancelled', status: 'CANCELLED' },
+  ];
+  const first = taskListPageWithStatuses(ranked, 50);
+  expect(first).toEqual([...ranked.slice(0, 48), ranked[53], ranked[55]]);
+
+  const expanded = taskListPageWithStatuses(ranked, 55);
+  expect(expanded).toEqual([...ranked.slice(0, 54), ranked[55]]);
+  expect(taskListPageWithStatuses(ranked, 100)).toEqual(ranked);
 });

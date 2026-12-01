@@ -8,11 +8,15 @@
  * Not to be confused with the news categories («تصنيفات الأخبار»), which classify stories.
  */
 
+import { isWorkLogStarterFamily, type WorkLogStarterFamily } from './workLogTemplates';
+
 export interface Department {
   id: string;
   name: string;
   /** Archived departments keep their name for history but are not offered in forms. */
   archived?: boolean;
+  /** Shared work-log starter family, independent of station and department name. */
+  workLogType?: WorkLogStarterFamily;
   /** Sub-unit of another department (e.g. «المونتاج» under «الإنتاج»). */
   parentId?: string;
   /** Head of the department: follows department work and hears about its requests. */
@@ -73,10 +77,10 @@ export const applyDepartmentSettings = (settings: { departments?: Department[] }
 /** All known departments, archived included. */
 export const allDepartments = (): readonly Department[] => known;
 
-export const isDepartmentId = (v: unknown): boolean => typeof v === 'string' && known.some((d) => d.id === v);
+export const isDepartmentId = (v: unknown, list: readonly Department[] = known): boolean => typeof v === 'string' && list.some((d) => d.id === v);
 
-export const departmentName = (id?: string | null) => {
-  const d = known.find((x) => x.id === id);
+export const departmentName = (id?: string | null, list: readonly Department[] = known) => {
+  const d = list.find((x) => x.id === id);
   return d ? (d.archived ? `${d.name} (مؤرشف)` : d.name) : 'غير محدد';
 };
 
@@ -165,6 +169,7 @@ export function departmentsError(value: unknown, ctx: { stationIds?: string[]; u
     if (d.archived !== undefined && typeof d.archived !== 'boolean') return 'حالة أرشفة القسم غير صالحة';
     if (d.headUserId !== undefined && d.headUserId !== null && (typeof d.headUserId !== 'string' || (ctx.userIds && !ctx.userIds.includes(d.headUserId)))) return `رئيس قسم «${d.name}» غير موجود`;
     if (d.stationIds !== undefined && (!Array.isArray(d.stationIds) || d.stationIds.some((s: unknown) => typeof s !== 'string' || (ctx.stationIds && !ctx.stationIds.includes(s))))) return `محطات قسم «${d.name}» غير موجودة`;
+    if (d.workLogType !== undefined && !isWorkLogStarterFamily(d.workLogType)) return `نوع قسم «${d.name}» غير صالح`;
     ids.add(d.id);
   }
   if (!value.some((d) => !d.archived)) return 'يجب أن يبقى قسم نشط واحد على الأقل';
@@ -247,7 +252,20 @@ export function findDepartmentId(user: DepartmentMember | null | undefined, list
 }
 
 /** Department of a user record, with the original newsroom fallback for display and routing. */
-export function departmentIdOf(user: DepartmentMember | null | undefined): DepartmentId {
-  if (user?.departmentId && isDepartmentId(user.departmentId)) return user.departmentId;
-  return legacyDepartmentId(user, known) ?? 'newsroom';
+export function departmentIdOf(user: DepartmentMember | null | undefined, list: readonly Department[] = known): DepartmentId {
+  if (user?.departmentId && list.some(d => d.id === user.departmentId)) return user.departmentId;
+  return legacyDepartmentId(user, list) ?? 'newsroom';
+}
+
+/** Settings-bound department lookup for server/database owners; does not mutate shared module state. */
+export function departmentSettingsContext(settings: { departments?: Department[] } | null | undefined) {
+  const departments = departmentsOf(settings);
+  return {
+    departments,
+    departmentIdOf: (user: DepartmentMember | null | undefined) => departmentIdOf(user, departments),
+    departmentName: (id?: string | null) => {
+      const d = departments.find(x => x.id === id);
+      return d ? (d.archived ? `${d.name} (مؤرشف)` : d.name) : 'غير محدد';
+    },
+  };
 }

@@ -6,6 +6,7 @@ import { notify } from '../services/notify';
 import { confirmSaved } from '../services/confirmSave';
 import { currentPushSubscription, disablePush, enablePush, pushSupport } from '../services/push';
 import { useLiveData } from '../hooks/useLiveData';
+import { NotificationHistory } from '../components/layout/NotificationHistory';
 import { DEFAULT_CHANNELS, MAX_WATCH_WORDS, normalizeWatchPhrase, NOTIFICATION_CATEGORIES, NotificationCategory, NotificationPrefs, wantsDelivery } from '../shared/notifications';
 
 type Delivery = Awaited<ReturnType<typeof apiService.getDeliveryStatus>>;
@@ -169,6 +170,8 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
         </button>
       </div>
 
+      <NotificationHistory currentUser={currentUser} />
+
       <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-labelledby="news-watch-words-heading">
         <h2 id="news-watch-words-heading" className="text-sm font-bold text-slate-800 flex items-center gap-2">
           <Newspaper className="w-4 h-4 text-blue-600" />
@@ -189,6 +192,8 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
           <div className="p-3 rounded-xl border border-slate-200 space-y-2">
             <p className="text-xs font-bold text-slate-700">تنبيهات هذا الجهاز (هاتف / حاسوب)</p>
             {testStatus?.key === 'test-push' && <p role={testStatus.ok ? 'status' : 'alert'} className={`text-xs ${testStatus.ok ? 'text-emerald-800' : 'text-rose-800'}`}>{testStatus.message}</p>}
+            {support.ok && Notification.permission === 'denied' &&
+              <p role="alert" className="text-xs text-rose-700">المتصفح يحظر إشعارات مدار. اسمح بها في إعدادات الموقع، ثم جدّد تسجيل الجهاز.</p>}
             {!support.ok ? (
               <p className="text-2xs text-amber-700 leading-relaxed">{support.reason}</p>
             ) : thisRegistered ? (
@@ -197,6 +202,9 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
                 <button type="button" disabled={!!busy} onClick={() => run('test-push', () => apiService.sendTestNotification('push'), 'قبلت خدمة الدفع إرسال التجربة إلى جهاز مسجل واحد على الأقل.')} className="inline-flex min-h-11 items-center gap-1 text-xs font-bold px-2 rounded-lg border border-slate-200 hover:bg-slate-50">
                   <Send className="w-3 h-3" aria-hidden="true" /> تجربة الدفع لأجهزتي
                 </button>
+                <button type="button" disabled={!delivery || !!busy}
+                  onClick={() => run('renew', () => enablePush(delivery!.publicKey, true), 'جُدّد تسجيل هذا الجهاز. جرّب إرسال إشعار للتأكد.')}
+                  className="min-h-11 rounded-lg border border-slate-200 px-2 text-xs font-bold">تجديد تسجيل الجهاز</button>
                 <button type="button" disabled={!!busy} onClick={() => run('off', disablePush, 'أُوقفت التنبيهات على هذا الجهاز')} className="min-h-11 text-xs font-bold px-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-rose-600">
                   إيقاف
                 </button>

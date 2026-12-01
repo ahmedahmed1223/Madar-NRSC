@@ -1,29 +1,35 @@
+import { stationTimeZone } from '../shared/dates';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Copy, Download, Printer, Scale, Send, X } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
+import { apiFetch } from '../services/http';
 import { RbacService } from '../services/rbacService';
 import { downloadCsv } from '../services/csvExport';
 import { previewWorkspacePage } from '../services/documents/printPreview';
 import { FilterTabs } from '../components/common/FilterTabs';
+import { navigateTo } from '../services/uiEvents';
+import { ApprovalsPanel } from '../components/workload/ApprovalsPanel';
 import { DepartmentWorkPanel } from '../components/workload/DepartmentWorkPanel';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
+import { ReportBarChart } from '../components/reports/ReportBarChart';
 import { useLiveData } from '../hooks/useLiveData';
+import { useCompleteCollections, CollectionCompletenessNotice, type CompleteCollectionsState } from '../hooks/useCompleteCollections';
 import { stationDay, timeOnly, when } from '../components/cards/cardUi';
 import { formatDay } from '../shared/dateFormat';
 import { matchesQuery } from '../shared/search';
 import { buildHandover, handoverSections, handoverText } from '../shared/handover';
 import { cardKindName, stepTypesOf } from '../shared/productionCards';
 import { stationName, stationsOf } from '../shared/stations';
-import { managerScope, stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
+import { managerScope, stationBranchOptions, stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
 import { departmentIdOf, departmentName, DEPARTMENTS } from '../shared/departments';
 import { findUserRole } from '../shared/rbac';
 import { onDutyAt } from '../shared/roster';
+import { taskCategoriesOf } from '../shared/taskCustomization';
 import { dmChannel, groupChannel, MAX_MESSAGE_CHARS, stationChannel } from '../shared/chat';
 import { AR, countLabel, countWithNumber } from '../shared/arabicPlural';
 import {
-  collectWork,
   inPeriod,
   comparePeriods,
   dailyTrend,
@@ -96,26 +102,61 @@ export function WorkloadView(props: WorkloadViewProps) {
   useLiveData(['settings', 'roles']);
   const leadsDepartment = RbacService.leadsDepartment(currentUser);
   const canViewReport = RbacService.canOpenScreen(currentUser, 'workload', false);
-  const [view, setView] = useState<'DEPARTMENT' | 'REPORT'>('DEPARTMENT');
+  const [view, setView] = useState<'DEPARTMENT' | 'REPORT' | 'APPROVALS'>('DEPARTMENT');
   return <div className="space-y-4">
+    {RbacService.canOpenScreen(currentUser, 'work-log-reports') &&
+      <button type="button" className={TOOL} onClick={() => navigateTo.emit('/work-log-reports')}>متابعة سجل العمل وتقاريره</button>}
+    <button type="button" className={TOOL} aria-pressed={view === 'APPROVALS'} onClick={() => setView(view === 'APPROVALS' ? 'DEPARTMENT' : 'APPROVALS')}>الاعتمادات بانتظار قراري</button>
     {leadsDepartment && canViewReport && <div className="flex flex-wrap gap-2" role="group" aria-label="نطاق المتابعة">
       <button type="button" className={TOOL} aria-pressed={view === 'DEPARTMENT'} onClick={() => setView('DEPARTMENT')}>أعمال فريقي</button>
       <button type="button" className={TOOL} aria-pressed={view === 'REPORT'} onClick={() => setView('REPORT')}>الأعباء والأداء</button>
     </div>}
-    {leadsDepartment && (view === 'DEPARTMENT' || !canViewReport) ? <DepartmentWorkPanel key={currentUser.id} currentUser={currentUser} onOpen={onOpen} />
+    {view === 'APPROVALS' ? <ApprovalsPanel key={currentUser.id} currentUser={currentUser} /> : leadsDepartment && (view === 'DEPARTMENT' || !canViewReport) ? <DepartmentWorkPanel key={currentUser.id} currentUser={currentUser} onOpen={onOpen} />
       : canViewReport ? <WorkloadReport {...props} /> : null}
   </div>;
 }
 
 const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpen }) => {
-  const canView = RbacService.hasPermission(currentUser, 'workload.view');
+  const canViewStation = RbacService.hasPermission(currentUser, 'workload.view');
+  const canViewDept = RbacService.hasPermission(currentUser, 'workload.view_department');
+  const canView = canViewStation || canViewDept;
   const canViewAll = RbacService.hasPermission(currentUser, 'workload.view_all');
+  const cardCompleteness = useCompleteCollections(["productionCards"]);
   const [version, setVersion] = useState(0);
+  const [projectionAttempt, setProjectionAttempt] = useState(0);
+  const [projection, setProjection] = useState<{ status: "waiting" | "loading" | "ready" | "error"; items: WorkItem[]; error?: string }>({ status: "waiting", items: [] });
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    setProjection(current => ({ ...current, status: "loading", items: [], error: undefined }));
+    const timer = window.setTimeout(() => {
+      void apiFetch<{ complete: boolean; items: WorkItem[] }>("/api/v1/data/workload-summary", { signal: controller.signal, cache: "no-store" })
+        .then(result => {
+          if (!result.complete) throw new Error("لم يكتمل إسقاط بيانات التقرير.");
+          if (active) setProjection({ status: "ready", items: result.items });
+        })
+        .catch((error: unknown) => {
+          if (active && !controller.signal.aborted) setProjection({ status: "error", items: [], error: error instanceof Error ? error.message : "تعذر تحميل تقرير الأعباء" });
+        });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); controller.abort(); };
+  }, [version, currentUser.id, projectionAttempt]);
+  const completeness: CompleteCollectionsState = {
+    status: projection.status === "error" || cardCompleteness.status === "error" ? "error"
+      : projection.status === "ready" && cardCompleteness.status === "ready" ? "ready"
+        : projection.status === "waiting" || cardCompleteness.status === "waiting" ? "waiting" : "loading",
+    completed: (projection.status === "ready" ? 1 : 0) + (cardCompleteness.status === "ready" ? 1 : 0),
+    total: 2,
+    error: projection.error || cardCompleteness.error,
+    retry: () => { setProjectionAttempt(value => value + 1); cardCompleteness.retry(); },
+  };
+  const userDeptId = departmentIdOf(currentUser);
+  const deptOnly = canViewDept && !canViewStation && !canViewAll;
   const [tab, setTab] = useState<Tab>(canView ? 'LOAD' : 'FILE');
   const [range, setRange] = useState<Range>('week');
   const [fromDay, setFromDay] = useState(() => stationDay(Date.now() - 6 * 86400_000));
   const [toDay, setToDay] = useState(() => stationDay(Date.now()));
-  const [department, setDepartment] = useState('ALL');
+  const [department, setDepartment] = useState(() => (deptOnly && userDeptId ? userDeptId : 'ALL'));
   const [role, setRole] = useState('ALL');
   const [groupBy, setGroupBy] = useState<GroupBy>('department');
   const [show, setShow] = useState<Show>('ALL');
@@ -139,7 +180,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   useEffect(
     () =>
       dataStore.subscribe((evt) => {
-        if (evt.type === 'data-changed' && evt.collections.some((c) => ['productionCards', 'tasks', 'requests', 'news', 'users', 'settings', 'roster', 'conversations'].includes(c))) setVersion((v) => v + 1);
+        if (evt.type === 'data-changed' && evt.collections.some((c) => ['productionCards', 'tasks', 'requests', 'news', 'users', 'settings', 'roster', 'rosterPlans', 'conversations'].includes(c))) setVersion((v) => v + 1);
       }),
     []
   );
@@ -165,12 +206,22 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const groups = stationGroupsOf(settings).filter((g) => g.stationIds.some((id) => scope.has(id)));
   const seesEverything = scope.size === stations.length;
   const visibleStations = stations.filter((s) => scope.has(s.id));
+  const branches = stationBranchOptions(visibleStations);
   // A branch manager starts on their own station; the main station and central management on all.
   const [station, setStation] = useState(() => (!seesEverything && currentUser.stationId && scope.has(currentUser.stationId) ? currentUser.stationId : 'ALL'));
   const [handoverStationId, setHandoverStationId] = useState(() => (currentUser.stationId && scope.has(currentUser.stationId) ? currentUser.stationId : 'ALL'));
   const visibleUsers = useMemo(
-    () => (canView ? users.filter((u) => u.isActive !== false && !u.deletedAt && (seesEverything || (u.stationId && scope.has(u.stationId)) || u.id === currentUser.id)) : users.filter((u) => u.id === currentUser.id)),
-    [canView, users, scope, seesEverything, currentUser.id]
+    () =>
+      canView
+        ? users.filter(
+            (u) =>
+              u.isActive !== false &&
+              !u.deletedAt &&
+              (!deptOnly || (!!userDeptId && departmentIdOf(u) === userDeptId) || u.id === currentUser.id) &&
+              (seesEverything || (u.stationId && scope.has(u.stationId)) || u.id === currentUser.id)
+          )
+        : users.filter((u) => u.id === currentUser.id),
+    [canView, deptOnly, userDeptId, users, scope, seesEverything, currentUser.id]
   );
   const departmentsInUse = DEPARTMENTS.filter((d) => visibleUsers.some((u) => departmentIdOf(u) === d.id));
   const rolesInUse = [...new Map(visibleUsers.map((u) => [roleIdOf(u), roleOf(u)])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'ar'));
@@ -187,19 +238,15 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   }, [range, fromDay, toDay]);
   const periodLabel = range === 'custom' ? `${formatDay(fromDay)} — ${formatDay(toDay)}` : RANGE_NAMES[range];
 
-  const items = useMemo(
-    () => collectWork({ cards, tasks: apiService.getTasks(), requests: apiService.getRequests(), news: apiService.getNews(), users, stepTypes }),
-    // Recomputed when shared data changes (version) or the user list is replaced.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [version, users]
-  );
+  const taskCategories = taskCategoriesOf(settings);
+  const items = projection.items;
   const scopedItems = useMemo(() => (seesEverything ? items : items.filter((i) => i.stationId && scope.has(i.stationId))), [items, scope, seesEverything]);
 
   // Filters: station, department and role pick the people; their work follows them.
-  const teamFiltered = department !== 'ALL' || role !== 'ALL';
+  const teamFiltered = deptOnly || department !== 'ALL' || role !== 'ALL';
   const matchesTeam = (u: User) => (department === 'ALL' || departmentIdOf(u) === department) && (role === 'ALL' || roleIdOf(u) === role);
   const teamUsers = visibleUsers.filter(matchesTeam);
-  const inStation = stationFilterMatcher(station, groups);
+  const inStation = stationFilterMatcher(station, groups, stations);
   const peopleUsers = teamUsers.filter((u) => inStation(u.stationId));
   const teamIds = new Set(teamUsers.map((u) => u.id));
   const peopleIds = new Set(peopleUsers.map((u) => u.id));
@@ -207,10 +254,12 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const teamItems = scopedItems.filter((i) => (i.userId ? teamIds.has(i.userId) : !teamFiltered));
   const filteredItems = teamItems.filter((i) => (i.userId ? peopleIds.has(i.userId) : inStation(i.stationId)));
 
-  const comparedStations = visibleStations.filter((s) => station === 'ALL' || !station.startsWith('group:') || inStation(s.id));
+  const branch = branches.find(option => option.value === station);
+  const groupedStations = station.startsWith('group:') || station.startsWith('subtree:');
+  const comparedStations = groupedStations ? visibleStations.filter((s) => inStation(s.id)) : visibleStations;
   const stationRows = useMemo(() => loadByStation(teamItems, teamUsers, comparedStations, period), [teamItems, teamUsers, comparedStations, period]);
   const now = Date.now();
-  const roster = apiService.getRoster();
+  const onDuty = new Set(onDutyAt(apiService.getDutyRoster(now), now, undefined, stationTimeZone(settings.defaultTimezone) ?? 'UTC').map(entry => entry.userId));
   const userById = new Map(visibleUsers.map((u) => [u.id, u]));
   const peopleRows = loadByPerson(filteredItems, peopleUsers, period).map((r) => {
     const u = userById.get(r.id);
@@ -220,7 +269,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
       jobTitle: u?.jobTitle,
       departmentId: u ? departmentIdOf(u) : '',
       roleName: u ? roleOf(u) : '',
-      onDuty: onDutyAt(roster.filter((e) => e.userId === r.id), now).length > 0,
+      onDuty: onDuty.has(r.id),
     };
   });
   const heavy = heavyThreshold(peopleRows);
@@ -230,11 +279,17 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
     (r) => String(groupBy === 'department' ? r.departmentId : groupBy === 'station' ? r.stationId || '' : r.roleName),
     (id) => (groupBy === 'department' ? departmentName(id) : groupBy === 'station' ? stationName(stations, id) : id || 'بدون دور')
   );
+  const stationChartRows = stationRows.filter(row => row.id).map(row => ({ id: row.id, label: row.name, value: row.open }));
+  const teamChartRows = teams.map(row => ({ id: row.id, label: row.name, value: row.open }))
+    .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label, 'ar'));
   const trend = dailyTrend(filteredItems, period, stationDay);
   const comparison = comparePeriods(filteredItems, period);
   const openNow = filteredItems.filter((i) => i.open);
   const freeNow = peopleRows.filter((r) => r.open === 0);
   const output = useMemo(() => productionSummary(seesEverything ? cards : cards.filter((c) => c.steps.some((s) => s.stationId && scope.has(s.stationId))), stepTypes, period), [cards, stepTypes, period, scope, seesEverything]);
+
+  const productionChartRows = output.byStation.filter(row => seesEverything || scope.has(row.stationId))
+    .map(row => ({ id: row.stationId, label: stationName(stations, row.stationId), value: row.steps }));
 
   // Drill-down: the items behind a figure.
   const pick = (list: WorkItem[], kind: DrillKind) => list.filter((i) => i.open && (kind === 'open' || (kind === 'late' ? i.overdue : i.blocked)));
@@ -253,9 +308,20 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const handoverStation = handoverStationId === 'ALL' ? (seesEverything ? null : currentUser.stationId || null) : handoverStationId;
   const brief = useMemo(() => {
     const at = Date.now();
-    return buildHandover(cards, { stationId: handoverStation, from: at - shiftHours * 3600_000, now: at, aheadHours: shiftHours, stepTypes, time: when, stationName: (id) => stationName(stations, id) });
+    const stationOfUser = new Map(users.map((u) => [u.id, u.stationId]));
+    return buildHandover(cards, {
+      stationId: handoverStation,
+      from: at - shiftHours * 3600_000,
+      now: at,
+      aheadHours: shiftHours,
+      stepTypes,
+      time: when,
+      stationName: (id) => stationName(stations, id),
+      tasks: apiService.getTasks(),
+      userStationOf: (id) => stationOfUser.get(id),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards, handoverStation, shiftHours, version]);
+  }, [cards, handoverStation, shiftHours, version, users]);
   const briefHeading = `موجز تسليم المناوبة — ${handoverStation ? `محطة ${stationName(stations, handoverStation)}` : 'كل المحطات'} — ${when(new Date(brief.from).toISOString())} إلى ${timeOnly(new Date(brief.to).toISOString())}`;
   const sections = handoverSections(shiftHours);
 
@@ -273,12 +339,12 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const recipientLabel = (value: string) => [...recipients.groups, ...recipients.stations, ...recipients.people].find((r) => r.value === value)?.label || '';
 
   const sendBrief = async () => {
-    if (!sendTo || sending) return;
+    if (!sendTo || sending || completeness.status !== 'ready') return;
     setSending(true);
     setSendState(null);
     try {
       let text = handoverText(brief, briefHeading, notes);
-      const tail = '\n… (الموجز كاملاً في «متابعة الفرق والتكاليف» ← تسليم المناوبة)';
+      const tail = '\n… (الموجز كاملاً في «متابعة الفرق والتكليفات» ← تسليم المناوبة)';
       if (text.length > MAX_MESSAGE_CHARS) text = text.slice(0, MAX_MESSAGE_CHARS - tail.length) + tail;
       apiService.sendMessage(sendTo, text);
       const sent = apiService.getMessages().at(-1);
@@ -294,7 +360,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
   const filterSummary = [
     `الفترة: ${periodLabel}`,
-    `المحطة: ${station === 'ALL' ? 'كل المحطات' : station.startsWith('group:') ? groups.find((g) => `group:${g.id}` === station)?.name || '' : stationName(stations, station)}`,
+    `المحطة: ${station === 'ALL' ? (seesEverything ? 'كل المحطات' : 'محطاتي') : branch?.label || groups.find((g) => `group:${g.id}` === station)?.name || stationName(stations, station)}`,
     department !== 'ALL' ? `القسم: ${departmentName(department)}` : '',
     role !== 'ALL' ? `الدور: ${rolesInUse.find(([id]) => id === role)?.[1] || role}` : '',
   ]
@@ -313,7 +379,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
   const exportLoad = () =>
     downloadCsv(`متابعة-الفرق-${stationDay(Date.now())}.csv`, [
-      ['متابعة الفرق والتكاليف', settings.organizationName, filterSummary, printedAt],
+      ['متابعة الفرق والتكليفات', settings.organizationName, filterSummary, printedAt],
       [],
       ['المحطة', 'الأفراد', 'مهام مفتوحة', 'نقاط الحمل', 'الحمل للفرد', 'متأخرة', 'متعطلة', 'لم تُستلم', 'أُنجز في الفترة', 'نقاط منجزة', 'التقييم'],
       ...stationRows.map((r) => [r.name, r.people, r.open, r.openPoints, r.level ? r.perPerson.toFixed(1) : '', r.overdue, r.blocked, r.unassigned, r.done, r.donePoints, r.level ? LEVEL[r.level].name : '']),
@@ -350,6 +416,11 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const stationSelect = (value: string, onChange: (v: string) => void, allLabel: string, withGroups = false) => (
     <select aria-label="المحطة" value={value} onChange={(e) => onChange(e.target.value)} className={SELECT}>
       {(seesEverything || visibleStations.length > 1) && <option value="ALL">{allLabel}</option>}
+      {withGroups && branches.length > 0 && (
+        <optgroup label="المحطات وتوابعها">
+          {branches.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </optgroup>
+      )}
       {withGroups && groups.length > 0 && (
         <optgroup label="مجموعات المحطات">
           {groups.map((g) => (
@@ -386,7 +457,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   );
 
   const printButton = (
-    <button type="button" onClick={() => previewWorkspacePage('متابعة الفرق والتكاليف')} className={TOOL}>
+    <button type="button" onClick={() => previewWorkspacePage('متابعة الفرق والتكليفات')} disabled={completeness.status !== 'ready'} className={TOOL}>
       <Printer className="w-4 h-4" />
       طباعة / حفظ PDF
     </button>
@@ -415,19 +486,20 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
   return (
     <div className="space-y-5">
+      <CollectionCompletenessNotice state={completeness} label="بيانات تقرير الأعباء" />
       {/* On paper each tab prints its own heading (organisation, sheet, filters), so the screen title stays off the sheet. */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 no-print">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Scale className="w-5 h-5 text-blue-600" />
-            متابعة الفرق والتكاليف
+            متابعة الفرق والتكليفات
           </h1>
           <p className="text-xs text-slate-500 mt-1">من يحمل ماذا الآن، وما المتأخر والمتعطل ومن المتفرغ، وما أنجزه كل فرد وكل محطة، محسوباً من العمل الموثّق في المنصة.</p>
         </div>
       </div>
 
       <FilterTabs<Tab>
-        label="متابعة الفرق والتكاليف"
+        label="متابعة الفرق والتكليفات"
         active={tab}
         onChange={(t) => {
           setTab(t);
@@ -442,12 +514,19 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
       {tab === 'LOAD' && canView && (
         <div className="space-y-5">
-          <PrintHeading title="متابعة الفرق والتكاليف" />
+          <PrintHeading title="متابعة الفرق والتكليفات" />
           <div role="group" aria-label="تصفية عبء العمل وتصديره" className={FILTER_BAR}>
             {periodFilter}
-            {stationSelect(station, setStation, 'كل المحطات', true)}
-            <select aria-label="القسم" value={department} onChange={(e) => setDepartment(e.target.value)} className={SELECT}>
-              <option value="ALL">كل الأقسام</option>
+            {stationSelect(station, setStation, seesEverything ? 'كل المحطات' : 'محطاتي', true)}
+            <select
+              aria-label="القسم"
+              value={deptOnly ? (userDeptId || '') : department}
+              onChange={(e) => { if (!deptOnly) setDepartment(e.target.value); }}
+              disabled={deptOnly}
+              className={SELECT}
+            >
+              {!deptOnly && <option value="ALL">كل الأقسام</option>}
+              {deptOnly && !departmentsInUse.length && <option value="">لا يوجد قسم محدد</option>}
               {departmentsInUse.map((d) => (
                 <option key={d.id} value={d.id}>{d.name}</option>
               ))}
@@ -460,7 +539,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             </select>
             <span className={EXPORT_TOOLS}>
               {printButton}
-              <button type="button" onClick={exportLoad} className={TOOL}>
+              <button type="button" onClick={exportLoad} disabled={completeness.status !== 'ready'} className={TOOL}>
                 <Download className="w-4 h-4" />
                 CSV
               </button>
@@ -561,12 +640,15 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             </div>
           </section>
 
-          {(station === 'ALL' || station.startsWith('group:')) && stationRows.length > 1 && (
+          {(station === 'ALL' || groupedStations) && stationRows.length > 1 && (
             <section className="space-y-2">
               <h2 className="text-sm font-bold text-slate-900">مقارنة المحطات</h2>
               <p className="text-2xs text-slate-500">
                 نقاط الحمل = وزن نوع المهمة × درجة تعقيدها (تُضبط الأوزان من الإعدادات)، وتشمل مراجعة الأخبار ومهام الجودة. «الحمل للفرد» يقسم النقاط المفتوحة على عدد أفراد المحطة. {LOAD_LEVEL_RULE} <span className="no-print">اضغط رقم المتأخرة أو المتعطلة لرؤية ما وراءه.</span>
               </p>
+              {completeness.status === 'ready' && stationChartRows.length > 1 && (
+                <ReportBarChart title="المهام المفتوحة حسب المحطة" rows={stationChartRows} />
+              )}
               <div role="region" tabIndex={0} aria-label="جدول مقارنة المحطات (يمكن تمريره أفقياً)" className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
                 <table className="w-full min-w-[46rem] text-xs">
                   <thead>
@@ -624,6 +706,12 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
               </span>
             </div>
             <p className="text-2xs text-slate-500">«متفرغ»: لا مهام مفتوحة عليه الآن. «حمل مرتفع»: نقاطه المفتوحة أكثر من 1.5 ضعف متوسط الأفراد المعروضين. «مناوب»: ضمن المناوبة الحالية.</p>
+            {completeness.status === 'ready' && teamChartRows.some(row => row.value > 0) && (
+              <ReportBarChart
+                title={`المهام المفتوحة لدى الأفراد حسب ${GROUP_NAMES[groupBy]}${teamChartRows.length > 8 ? ' · أعلى 8' : ''}`}
+                rows={teamChartRows.slice(0, 8)}
+              />
+            )}
             <div role="region" tabIndex={0} aria-label="جدول الفرق والأفراد (يمكن تمريره أفقياً)" className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
               <table className="w-full min-w-[46rem] text-xs">
                 <thead>
@@ -652,10 +740,10 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                           >
                             <ChevronDown aria-hidden="true" className={`w-4 h-4 text-slate-500 transition-transform no-print ${expanded ? '' : 'rotate-90'}`} />
                             {team.name}{' '}
-                            <span className="font-normal text-slate-500">({countLabel(team.people, AR.person)})</span>
+                            <span className="font-normal text-slate-500 tabular-nums">({countLabel(team.people, AR.person)})</span>
                           </button>
                         </th>
-                        <td className="p-3 whitespace-nowrap text-sky-800 font-bold">{team.free ? countWithNumber(team.free, FREE) : ''}</td>
+                        <td className="p-3 whitespace-nowrap text-sky-800 font-bold tabular-nums">{team.free ? countWithNumber(team.free, FREE) : ''}</td>
                         <td className={`${TD} font-bold`}><Count value={team.overdue} tone="text-amber-700" label="متأخرة" onOpen={() => drillTo(`${team.name} — متأخرة`, pick(filteredItems.filter((i) => team.members.some((m) => m.id === i.userId)), 'late'))} /></td>
                         <td className={`${TD} font-bold`}><Count value={team.blocked} tone="text-rose-700" label="متعطلة" onOpen={() => drillTo(`${team.name} — متعطلة`, pick(filteredItems.filter((i) => team.members.some((m) => m.id === i.userId)), 'blocked'))} /></td>
                         <td className={`${TD} font-bold`}>{team.open}</td>
@@ -707,7 +795,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             {periodFilter}
             <span className={EXPORT_TOOLS}>
               {printButton}
-              <button type="button" onClick={exportOutput} className={TOOL}>
+              <button type="button" onClick={exportOutput} disabled={completeness.status !== 'ready'} className={TOOL}>
                 <Download className="w-4 h-4" />
                 CSV
               </button>
@@ -733,6 +821,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           <section className="space-y-2">
             <h2 className="text-sm font-bold text-slate-900">إسهام كل محطة</h2>
             <p className="text-2xs text-slate-500">المادة المشتركة تُحتسب مرة واحدة في الإجمالي أعلاه، وتظهر هنا عند كل محطة أنجزت فيها مهمة، بنقاط ما أنجزته.</p>
+            {completeness.status === 'ready' && productionChartRows.length > 0 && (
+              <ReportBarChart title="المهام المنجزة حسب المحطة" rows={productionChartRows} />
+            )}
             <div role="region" tabIndex={0} aria-label="جدول إسهام كل محطة (يمكن تمريره أفقياً)" className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
               <table className="w-full min-w-[36rem] text-xs">
                 <thead>
@@ -786,7 +877,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             {periodFilter}
             <span className={EXPORT_TOOLS}>
               {printButton}
-              <button type="button" onClick={exportFile} className={TOOL}>
+              <button type="button" onClick={exportFile} disabled={completeness.status !== 'ready'} className={TOOL}>
                 <Download className="w-4 h-4" />
                 CSV
               </button>
@@ -818,14 +909,21 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
           </dl>
 
           {file.byType.length > 0 && (
-            <section className="space-y-2">
-              <h3 className="text-sm font-bold text-slate-900">حسب نوع العمل</h3>
-              <div className="flex flex-wrap gap-2">
-                {file.byType.map((t) => (
-                  <span key={t.typeName} className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"><b>{t.typeName}</b>: {t.count} ({points(t.points)})</span>
-                ))}
-              </div>
-            </section>
+            completeness.status === 'ready' ? (
+              <ReportBarChart
+                title="الأعمال المنجزة حسب النوع"
+                rows={file.byType.map(row => ({ id: row.typeName, label: `${row.typeName} · ${points(row.points)}`, value: row.count }))}
+              />
+            ) : (
+              <section className="space-y-2">
+                <h3 className="text-sm font-bold text-slate-900">حسب نوع العمل</h3>
+                <div className="flex flex-wrap gap-2">
+                  {file.byType.map((t) => (
+                    <span key={t.typeName} className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"><b>{t.typeName}</b>: {t.count} ({points(t.points)})</span>
+                  ))}
+                </div>
+              </section>
+            )
           )}
 
           {file.days.length > 0 && (
@@ -904,6 +1002,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                     setCopied(false);
                   }
                 }}
+                disabled={completeness.status !== 'ready'}
                 className={TOOL}
               >
                 <Copy className="w-4 h-4" />
@@ -947,7 +1046,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                   {recipients.people.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                 </optgroup>
               </select>
-              <button type="button" disabled={!sendTo || sending} onClick={() => void sendBrief()} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50">
+              <button type="button" disabled={!sendTo || sending || completeness.status !== 'ready'} onClick={() => void sendBrief()} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50">
                 <Send className="w-4 h-4" />
                 {sending ? 'جارٍ الإرسال…' : 'إرسال للمناوبة التالية'}
               </button>
@@ -979,9 +1078,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 ) : (
                   <ul className="divide-y divide-slate-100 text-xs">
                     {rows.map((row) => (
-                      <li key={row.cardId} className="py-2 leading-6">
+                      <li key={row.taskId ? `task:${row.taskId}` : row.cardId} className="py-2 leading-6">
                         {row.urgent && <span className="ml-1 px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-3xs">عاجل</span>}
-                        <button type="button" onClick={() => onOpen({ nav: 'cards', id: row.cardId })} className="font-bold text-blue-700 hover:underline">{row.title}</button>
+                        <button type="button" onClick={() => onOpen(row.kind === 'task' && row.taskId ? { nav: 'tasks', id: row.taskId } : { nav: 'cards', id: row.cardId })} className="font-bold text-blue-700 hover:underline">{row.title}</button>
                         <span className="text-slate-700"> — {row.detail}</span>
                         {row.doneInShift.length > 0 && <span className="block text-2xs text-emerald-800">أُنجز في المناوبة: {row.doneInShift.join('؛ ')}</span>}
                         {row.notes.map((note, i) => (

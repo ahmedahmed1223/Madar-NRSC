@@ -1,3 +1,6 @@
+import { announcementCanRead } from '../shared/announcements';
+import { mayHandleDepartmentRequest, mayReadDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
+import { taskScheduleError, taskDependencyError } from '../shared/taskScheduling';
 import { NEWS_KEYWORD_NOTICE_PREFIX, prefsError } from '../shared/notifications';
 import { CATEGORY_HAS_CHILDREN, categoryParentError } from '../shared/newsCategories';
 import { savedNewsFilterError } from '../shared/savedNewsFilters';
@@ -12,31 +15,45 @@ import { bookingError, diaryError, RESOURCE_KINDS } from '../shared/planning';
 import { commentError } from '../shared/comments';
 import { episodePlanError } from '../shared/episodePlan';
 import { episodeReadiness, requestChangeError } from '../shared/production';
-import { departmentIdOf, departmentsAtStation, departmentsError, departmentsOf, departmentStationIds, findDepartmentId, isDepartmentId, removedDepartmentsInUse } from '../shared/departments';
+import { handlesSupport, supportRecipient, supportTrack } from '../shared/trackSupport';
+import { departmentIdOf, departmentHead, departmentsAtStation, departmentsError, departmentsOf, departmentStationIds, departmentWorkScope, findDepartmentId, isDepartmentId, removedDepartmentsInUse } from '../shared/departments';
 import { DEFAULT_ROLE_DEFINITIONS, findUserRole } from '../shared/rbac';
 import { canControlOnAir, isCueForUser, isPresenterAccount, PRESENTER_INSTRUCTION_MS } from '../shared/onair';
 import { bulletinError, findShow, formatError, isApprover, nextApprovalStep, canActOnStep, approvalStepName, plainText, storyError, storyStatusError } from '../shared/bulletins';
 import { rosterEntryError } from '../shared/roster';
+import { rosterScope } from '../shared/rosterScope';
+import { canReadRosterPlan, rosterPlanPolicy } from './rosterPlanPolicy';
 import type { CollectionName } from '../shared/collections';
 import { messageWorkMediaIds, type PrivateMessageMedia } from '../shared/messageActions';
 import type { AuthContext } from './auth';
+import type { SystemSettings } from '../types';
 import { videosError } from '../shared/newsVideos';
 import { settingsError } from '../shared/settings';
-import { allowsModule, moduleForRecord, moduleSubject, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
-import { moduleAllowed, moduleAllowsRecord } from './moduleAccess';
+import { allowsModule, moduleForCollection, moduleForRecord, moduleSubject, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
+import { inferredStationPolicyChangeError, moduleAllowed, moduleAllowsRecord } from './moduleAccess';
 import { canGovernCard, cardChangeError, cardContextOf, GOVERN_DENIED, isStepOpen } from '../shared/productionCards';
+import { evaluatePermission } from '../shared/rbac';
+import { mayReadWorkflowTrack } from '../shared/workflowTracks';
+import { cardWorkflowAccess, cardWorkflowTrack, workflowAccess } from '../shared/workflowAccess';
+import { mayManageTemplate, publishedWorkflow, templateScope } from '../shared/workflowPublication';
 import { templateChangeError } from '../shared/workflowTemplates';
 import { screensError } from '../shared/screens';
-import { canReadMessage, chatReadsError, conversationChangeError, sendError } from '../shared/chat';
-import { stationsOf } from '../shared/stations';
+import { canReadMessage, chatReadsError, conversationChangeError, sendError, splitMessageFocus } from '../shared/chat';
+import { stationsOf, stationGroupsOf, stationScope } from '../shared/stations';
+import { mediaFolderInScope } from '../shared/mediaFolders';
+import { mediaFolderChangeError, mediaPlacementError } from './mediaFolders';
 import { canEditNewsContent, contentDenial, embargoDenial, isUnderEmbargo, reviewBookkeepingDenial, transitionDenial } from '../shared/newsWorkflow';
 import { handledChangeError, manualWireError } from '../shared/wires';
 import { PERSONAL_NOTE_BODY_LIMIT, PERSONAL_NOTE_TITLE_LIMIT } from '../shared/personalWorkspace';
-import { taskTransitionError } from '../shared/taskWorkflow';
-import { assignedWorkOnly, cardAssignedTo, taskAssignedTo } from '../shared/assignedWork';
+import { isTaskClosed, normalizeTaskStatus, taskTransitionError } from '../shared/taskWorkflow';
+import { customFieldsValueError, taskChecklistError, taskCustomFieldsOf } from '../shared/taskCustomization';
+import { deliverablesError } from '../shared/workContext';
+import { assignedWorkOnly, cardAssignedTo, taskAssignedTo, taskAssigneeId } from '../shared/assignedWork';
 import { assignmentScope } from '../shared/assignmentScope';
 import { workReminderError, workReminderInstant } from '../shared/workReminders';
+import { canEditOwnStation, ownStationChangeError } from '../shared/ownStationChange';
 import { permissionChangeError, permissionListError, restrictionRemovalError } from './permissionChanges';
+import { mayManageWorkflowTrack, workflowScopeError, WORKFLOW_TRACKS } from '../shared/workflowTracks';
 
 export type WriteKind = 'create' | 'update' | 'delete';
 
@@ -64,6 +81,7 @@ const require =
 
 /** Soft-deletes arrive as updates that set `deletedAt`. */
 const isSoftDelete = (before: any, after: any) => !!after?.deletedAt && !before?.deletedAt;
+const isRestore = (before: any, after: any) => !!before?.deletedAt && !!after && !after.deletedAt;
 
 const PRIVILEGED_USER_FIELDS = ['role', 'customRoleId', 'customPermissions', 'isActive', 'departmentId', 'department', 'stationId', 'managedStationIds', 'managedGroupIds'] as const;
 
@@ -83,6 +101,10 @@ function userRoleError(before: any, after: any, list: PolicyInput['list']): stri
 
 function changed(before: any, after: any, field: string) {
   return JSON.stringify(before?.[field] ?? null) !== JSON.stringify(after?.[field] ?? null);
+}
+
+function changesFieldsBesidesRestore(before: any, after: any) {
+  return Object.keys({ ...before, ...after }).some(field => field !== 'deletedAt' && field !== 'updatedAt' && changed(before, after, field));
 }
 
 const newsPolicy: Policy = ({ auth, kind, before, after }) => {
@@ -148,6 +170,29 @@ const newsPolicy: Policy = ({ auth, kind, before, after }) => {
   return null;
 };
 
+const STATION_OUT_OF_SCOPE = 'المحطة خارج نطاق المحطات التي يمكنك الوصول إليها';
+
+export function stationBindingVisible(auth: AuthContext, stationId: unknown, settings?: SystemSettings): boolean {
+  return stationId == null || stationId === '' || typeof stationId === 'string' &&
+    (auth.can('system.settings') || stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings)).has(stationId));
+}
+
+function stationBindingError(auth: AuthContext, beforeId: unknown, afterId: unknown, settings?: SystemSettings): string | null {
+  if (!stationBindingVisible(auth, beforeId, settings)) return STATION_OUT_OF_SCOPE;
+  if (afterId == null || afterId === '' || afterId === beforeId) return null;
+  if (!stationsOf(settings).some(station => station.id === afterId)) return 'المحطة المختارة غير موجودة أو أُزيلت';
+  return stationBindingVisible(auth, afterId, settings) ? null : STATION_OUT_OF_SCOPE;
+}
+
+const storiesPolicy: Policy = ({ auth, kind, before, after, list }) => {
+  const canEdit = any(auth, 'news.create', 'news.edit_any');
+  const mayWrite = kind === 'delete' || isSoftDelete(before, after) ? auth.can('news.delete')
+    : isRestore(before, after) ? auth.can('news.delete') && (canEdit || !changesFieldsBesidesRestore(before, after))
+    : canEdit;
+  if (!mayWrite) return DENIED;
+  return stationBindingError(auth, before?.stationId, after?.stationId, list?.('settings')[0]);
+};
+
 /** Fields a status transition is allowed to touch without content-edit rights. */
 const WORKFLOW_FIELDS = new Set([
   'status',
@@ -180,6 +225,22 @@ const usersPolicy: Policy = (input) => {
   const targetIsSuper = before?.role === 'SUPER_ADMIN' || after?.role === 'SUPER_ADMIN';
   if (targetIsSuper && !actorIsSuper && targetId !== self) return 'فقط مدير النظام العام يمكنه تعديل أو حذف حسابات المدير العام';
 
+  const workflowRolesChanged = after && changed(before, after, 'workflowRoles');
+  const workflowDelegationsChanged = after && changed(before, after, 'workflowDelegations');
+  if (workflowRolesChanged || workflowDelegationsChanged) {
+    if (targetId === self || !auth.can('users.manage_roles_permissions')) return DENIED;
+    const invalid = workflowScopeError(after.workflowRoles, after.workflowDelegations);
+    if (invalid) return invalid;
+    const returnsToLegacy = before?.workflowRoles != null && after.workflowRoles == null;
+    if (WORKFLOW_TRACKS.some(track => (
+      returnsToLegacy ||
+      before?.workflowRoles?.[track] !== after.workflowRoles?.[track] ||
+      JSON.stringify(before?.workflowDelegations?.[track]) !== JSON.stringify(after.workflowDelegations?.[track])
+    ) && !mayManageWorkflowTrack(auth.user, track, auth.can('cards.manage')))) {
+      return 'تغيير الأدوار والتفويضات يتطلب صلاحية إدارة المسار المعني';
+    }
+  }
+
   if (kind === 'delete' || isSoftDelete(before, after)) {
     if (targetId === self) return 'لا يمكن حذف الحساب النشط حالياً';
     return auth.can('users.suspend_delete') ? null : DENIED;
@@ -200,12 +261,18 @@ const usersPolicy: Policy = (input) => {
     if (privileged && !auth.can('users.manage_roles_permissions')) return 'منح دور إداري أو مخصص أو صلاحيات مخصصة يتطلب صلاحية إدارة الأدوار';
     return permissionChangeError(input);
   }
-  const privilegedChange = PRIVILEGED_USER_FIELDS.some((f) => changed(before, after, f));
-  if (privilegedChange) {
-    if (targetId === self) return 'لا يمكنك تعديل دورك أو صلاحياتك أو حالة حسابك بنفسك';
-    if (changed(before, after, 'isActive') && !auth.can('users.suspend_delete')) return DENIED;
-    const roleFields = PRIVILEGED_USER_FIELDS.filter((f) => f !== 'isActive');
-    if (roleFields.some((f) => changed(before, after, f)) && !auth.can('users.manage_roles_permissions')) return DENIED;
+  const privilegedChanges = PRIVILEGED_USER_FIELDS.filter((field) => changed(before, after, field));
+  if (targetId === self && privilegedChanges.length) {
+    if (privilegedChanges.length !== 1 || privilegedChanges[0] !== 'stationId') return 'لا يمكنك تعديل دورك أو صلاحياتك أو حالة حسابك بنفسك';
+    if (!canEditOwnStation(auth.user.role, auth.can)) return 'تغيير محطة حسابك يتطلب مسؤولاً مخوّلاً';
+    const settings = list?.('settings')?.[0];
+    const error = ownStationChangeError(before, after.stationId, settings, findUserRole(auth.user, auth.roles)?.id, auth.can);
+    if (error) return error;
+    const recordError = inferredStationPolicyChangeError(before, after, settings, list);
+    if (recordError) return recordError;
+  } else if (privilegedChanges.length) {
+    if (privilegedChanges.includes('isActive') && !auth.can('users.suspend_delete')) return DENIED;
+    if (privilegedChanges.some((field) => field !== 'isActive') && !auth.can('users.manage_roles_permissions')) return DENIED;
   }
   if (targetId === self) return permissionChangeError(input); // own profile fields
   return auth.can('users.edit_profile') ? permissionChangeError(input) : DENIED;
@@ -309,6 +376,7 @@ const bulletinsPolicy: Policy = ({ auth, kind, before, after }) => {
   if (kind === 'create' || kind === 'delete' || isSoftDelete(before, after)) {
     return auth.can('bulletins.manage') ? null : 'إنشاء النشرات وحذفها لمسؤولي النشرات';
   }
+  if (isRestore(before, after) && !auth.can('bulletins.manage')) return 'استعادة النشرات لمسؤولي النشرات';
   const isEditor = !!before?.editorId && before.editorId === auth.user.id;
   if (!auth.can('bulletins.manage') && !isEditor) return 'تعديل بيانات النشرة لمحررها المسؤول';
   if (!auth.can('bulletins.manage') && after?.editorId !== before?.editorId) return 'تغيير محرر النشرة لمسؤولي النشرات';
@@ -323,13 +391,16 @@ const bulletinStoriesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   const bulletin = (list?.('bulletins') || []).find((b: any) => b.id === record?.bulletinId);
   const actor = { id: auth.user.id, canApprove: auth.can('bulletins.approve'), canEdit: auth.can('bulletins.edit'), role: auth.user.role };
   const approver = isApprover(bulletin, actor);
+  const canDelete = approver || auth.can('bulletins.manage') || (actor.canEdit && before?.writerId === auth.user.id);
   if (kind === 'delete' || isSoftDelete(before, after)) {
-    return approver || auth.can('bulletins.manage') || (actor.canEdit && before?.writerId === auth.user.id) ? null : 'حذف القصة لكاتبها أو لمحرر النشرة';
+    return canDelete ? null : 'حذف القصة لكاتبها أو لمحرر النشرة';
   }
   if (!bulletin || bulletin.deletedAt) return 'النشرة غير موجودة';
+  const restoring = isRestore(before, after);
+  if (restoring && !canDelete) return 'استعادة القصة لكاتبها أو لمحرر النشرة';
   if (after.remoteGuest?.guestId && after.remoteGuest.guestId !== before?.remoteGuest?.guestId &&
       !(list?.('guests') || []).some(guest => guest.id === after.remoteGuest.guestId && !guest.deletedAt)) return 'ضيف النشرة غير موجود';
-  if (!actor.canEdit && !approver) return 'صلاحياتك لا تسمح بتعديل قصص النشرة';
+  if (!actor.canEdit && !approver && (!restoring || changesFieldsBesidesRestore(before, after))) return 'صلاحياتك لا تسمح بتعديل قصص النشرة';
   if (before && before.bulletinId !== after.bulletinId) return 'لا يمكن نقل القصة بين النشرات؛ انسخها بدلاً من ذلك';
   if (after.clipMediaId && changed(before, after, 'clipMediaId')) {
     const airAt = plannedMediaAirAt(bulletin.date, bulletin.startTime, list?.('settings')[0]?.defaultTimezone);
@@ -341,40 +412,198 @@ const bulletinStoriesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   return storyError(after) || storyStatusError(before, after, bulletin, actor);
 };
 
+const TASK_PROTECTED_FIELDS = [
+  'title',
+  'description',
+  'dueDate',
+  'relatedEntityType',
+  'relatedEntityId',
+  'relatedEntityTitle',
+  'priority',
+  'recurrence',
+  'recurrenceSourceId',
+  'dependsOnTaskIds',
+  'reminderOptions',
+  'categoryId',
+  'departmentId',
+  'stationId',
+] as const;
+
+const checklistStructureChanged = (before: any, after: any) => {
+  const prev = Array.isArray(before?.checklist) ? before.checklist.map((c: any) => ({ id: c?.id, text: c?.text })) : [];
+  const next = Array.isArray(after?.checklist) ? after.checklist.map((c: any) => ({ id: c?.id, text: c?.text })) : [];
+  return JSON.stringify(prev) !== JSON.stringify(next);
+};
+
+const foreignDeliverablesTampered = (before: any, after: any, actorId: string) => {
+  const prev = Array.isArray(before?.deliverables) ? before.deliverables : [];
+  const next = Array.isArray(after?.deliverables) ? after.deliverables : [];
+  const nextById = new Map<string, any>(next.filter((d: any) => d?.id).map((d: any) => [d.id, d]));
+  const normText = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  for (const item of prev) {
+    if (!item?.id) continue;
+    const ownerId = item.addedById || item.uploadedById;
+    if (!ownerId || ownerId === actorId) continue;
+    const kept = nextById.get(item.id);
+    if (
+      !kept ||
+      kept.kind !== item.kind ||
+      kept.url !== item.url ||
+      (kept.uploadId ?? null) !== (item.uploadId ?? null) ||
+      normText(kept.name) !== normText(item.name) ||
+      normText(kept.note) !== normText(item.note)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
+  if (after && (after.cgOrigin !== before?.cgOrigin || changed(before, after, 'cgEvidence'))) return 'مصدر مهمة الجرافيك يحدده الجسر';
+  if (before?.cgOrigin && after && !isSoftDelete(before, after)
+      && ['status', 'assigneeId', 'departmentId', 'stationId'].some(key => changed(before, after, key))) {
+    return 'تُستكمل مهمة الجرافيك من الجسر أو من مراجعة سجل العمل';
+  }
+  const settings = list?.('settings')[0];
+  const rules = settings?.taskWorkflow;
+  const departments = departmentsOf(settings);
   const team = auth.departmentTaskMembers?.();
-  const inTeam = (task: any) => team?.has(task?.assigneeId || task?.assignedToId) === true;
+  const ledDepartments = team ? departmentWorkScope(auth.user.id, departments).led : [];
+  const inTeam = (task: any) => {
+    const id = taskAssigneeId(task);
+    if (id) return team?.has(id) === true;
+    return !!rules?.allowSelfClaim && !!task?.departmentId && ledDepartments.some((d) => d.id === task.departmentId);
+  };
   const canManage = team ? (!before || inTeam(before)) && (kind === 'delete' || inTeam(after)) : auth.can('tasks.create_assign');
   if (after && kind !== 'delete') {
+    if (kind === 'create' && !canManage && (after.recurrence || after.recurrenceSourceId || after.dependsOnTaskIds?.length)) return 'إعداد التكرار ومتطلبات المهام لمسؤولي المهام';
+    const scheduleError = taskScheduleError(after);
+    if (scheduleError) return scheduleError;
+    const changedDependencies = JSON.stringify(before?.dependsOnTaskIds || []) !== JSON.stringify(after.dependsOnTaskIds || []);
+    if (changedDependencies) {
+      const lookup = list ? (c: CollectionName, id: string) => list(c).find((row: any) => row.id === id) : undefined;
+      if ((after.dependsOnTaskIds || []).some((id: string) => {
+        const record = list?.('tasks').find((row: any) => row.id === id);
+        return !record || !canRead(auth, 'tasks', record, lookup);
+      })) return 'أحد متطلبات المهمة غير متاح ضمن صلاحياتك';
+    }
+    const starting = before?.status !== after.status && ['IN_PROGRESS', 'IN_REVIEW', 'COMPLETED', 'DONE'].includes(after.status);
+    if (changedDependencies || starting) {
+      const dependencyError = taskDependencyError(after, list?.('tasks') || [], starting);
+      if (dependencyError) return dependencyError;
+    }
     const reminder = workReminderError(after.reminderOptions, Number.isFinite(workReminderInstant(after.dueDate)));
     if (reminder) return reminder;
-    const rules = list?.('settings')[0]?.taskWorkflow;
+    const checklistErr = taskChecklistError(after.checklist);
+    if (checklistErr) return checklistErr;
+    const delivErr = deliverablesError(after.deliverables);
+    if (delivErr) return delivErr;
     const transition = taskTransitionError(before, after, rules, canManage);
     if (transition) return transition;
-    const assigneeId = after.assigneeId || after.assignedToId;
-    if (assigneeId && (before?.assigneeId || before?.assignedToId) !== assigneeId) {
-      const scope = assignmentScope(auth.user, list?.('settings')[0]);
+
+    const fieldDefs = taskCustomFieldsOf(settings);
+    const prevStatus = normalizeTaskStatus(before?.status);
+    const nextStatus = normalizeTaskStatus(after.status);
+    const enteringReviewOrComplete = prevStatus !== nextStatus && (nextStatus === 'IN_REVIEW' || nextStatus === 'COMPLETED');
+    if (kind === 'create') {
+      const cfCreate = customFieldsValueError(fieldDefs, after.customFieldValues, 'create', after.categoryId);
+      if (cfCreate) return cfCreate;
+    }
+    if (enteringReviewOrComplete) {
+      const cfComplete = customFieldsValueError(fieldDefs, after.customFieldValues, 'complete', after.categoryId);
+      if (cfComplete) return cfComplete;
+    } else if (kind === 'update' && changed(before, after, 'customFieldValues')) {
+      const cfUpdate = customFieldsValueError(fieldDefs, after.customFieldValues, 'update', after.categoryId);
+      if (cfUpdate) return cfUpdate;
+    }
+
+    const assigneeId = taskAssigneeId(after);
+    if (assigneeId && taskAssigneeId(before) !== assigneeId) {
+      const scope = assignmentScope(auth.user, settings);
       const error = scope.errorFor((list?.('users') || []).find(u => u.id === assigneeId));
       if (error) return error;
     }
-    const targets: Record<string, CollectionName> = { NEWS: 'news', EPISODE: 'episodes', PROGRAM: 'programs', BULLETIN: 'bulletins', BULLETIN_STORY: 'bulletinStories' };
+    const targets: Record<string, CollectionName> = {
+      NEWS: 'news',
+      EPISODE: 'episodes',
+      PROGRAM: 'programs',
+      BULLETIN: 'bulletins',
+      BULLETIN_STORY: 'bulletinStories',
+      CARD: 'productionCards',
+      REQUEST: 'requests',
+      DIARY: 'diary',
+      BOOKING: 'bookings',
+    };
     const target = Object.hasOwn(targets, after.relatedEntityType) ? targets[after.relatedEntityType] : undefined;
-    if (target && (before?.relatedEntityType !== after.relatedEntityType || before?.relatedEntityId !== after.relatedEntityId)) {
-      if ((target === 'episodes' || target === 'programs') && !moduleAllowed(auth, 'programmes')) return MODULE_UNAVAILABLE;
-      if (!(list?.(target) || []).some((r: any) => r.id === after.relatedEntityId && !r.deletedAt)) return 'موضع التكليف غير متاح';
+    const linkChanged = before?.relatedEntityType !== after.relatedEntityType || before?.relatedEntityId !== after.relatedEntityId;
+    if (target && linkChanged) {
+      const targetModule = moduleForCollection(target);
+      if (targetModule && !moduleAllowed(auth, targetModule)) return MODULE_UNAVAILABLE;
+      const lookup = list ? (c: CollectionName, id: string) => (c === 'settings' ? list('settings')[0] : list(c).find((r: any) => r.id === id)) : undefined;
+      const targetRow = (list?.(target) || []).find((r: any) => r.id === after.relatedEntityId && !r.deletedAt);
+      if (!targetRow || !canRead(auth, target, targetRow, lookup)) return 'موضع التكليف غير متاح';
+    }
+    if (after.relatedEntityType === 'MESSAGE' && linkChanged) {
+      const targetModule = moduleForCollection('messages');
+      if (targetModule && !moduleAllowed(auth, targetModule)) return MODULE_UNAVAILABLE;
+      const msgId = splitMessageFocus(String(after.relatedEntityId || '')).messageId || String(after.relatedEntityId || '');
+      const lookup = list ? (c: CollectionName, id: string) => (c === 'settings' ? list('settings')[0] : list(c).find((r: any) => r.id === id)) : undefined;
+      const targetRow = (list?.('messages') || []).find((r: any) => r.id === msgId && !r.deletedAt);
+      if (!targetRow || !canRead(auth, 'messages', targetRow, lookup)) return 'موضع التكليف غير متاح';
     }
   }
   if (canManage) return null;
-  // Assignees may progress their own tasks.
-  if ((auth.can('tasks.view') || team) && kind === 'update' && taskAssignedTo(before, auth.user.id) && taskAssignedTo(after, auth.user.id) && !isSoftDelete(before, after)) {
-    const protectedFields = ['title', 'description', 'assigneeId', 'assignedToId', 'assignedToName', 'dueDate', 'relatedEntityType', 'relatedEntityId', 'relatedEntityTitle', 'priority', 'reminderOptions'];
-    return protectedFields.some(key => changed(before, after, key)) ? 'تغيير التكليف لمسؤولي المهام' : null;
+
+  const isAssignedOnly = assignedWorkOnly(auth.can);
+
+  // Self-created task: when allowAssigneeCreateOwn is enabled, a tasks.view user (not assigned-only) may create a task assigned strictly to themselves.
+  if (kind === 'create' && rules?.allowAssigneeCreateOwn && auth.can('tasks.view') && !isAssignedOnly &&
+      !after?.deletedAt && taskAssigneeId(after) === auth.user.id) {
+    return null;
+  }
+
+  // Self-claim pool: when allowSelfClaim is enabled, a regular tasks.view user (not assigned-only) may claim an open, active unassigned task matching their department/station.
+  if (kind === 'update' && rules?.allowSelfClaim && auth.can('tasks.view') && !isAssignedOnly &&
+      before && !before.deletedAt && !after?.deletedAt && !isTaskClosed(before.status) &&
+      !taskAssigneeId(before) && taskAssigneeId(after) === auth.user.id && !isSoftDelete(before, after)) {
+    const actorDeptId = findDepartmentId(auth.user, departments) || departmentIdOf(auth.user, departments);
+    if (before.departmentId && before.departmentId !== actorDeptId) {
+      return 'لا يمكنك استلام مهمة مخصصة لقسم آخر';
+    }
+    if (before.stationId && auth.user.stationId && before.stationId !== auth.user.stationId) {
+      return 'لا يمكنك استلام مهمة مخصصة لمحطة أخرى';
+    }
+    if (TASK_PROTECTED_FIELDS.some((key) => changed(before, after, key)) || checklistStructureChanged(before, after)) {
+      return 'تغيير تفاصيل التكليف لمسؤولي المهام';
+    }
+    if (foreignDeliverablesTampered(before, after, auth.user.id)) {
+      return 'لا يمكنك حذف أو تعديل مرفق تسليم أضافه زميل آخر';
+    }
+    return null;
+  }
+
+  // Assignees may progress their own active tasks (status, blockedReason, checklist ticking, deliveryNote, deliverables, customFieldValues).
+  if ((auth.can('tasks.view') || team) && kind === 'update' &&
+      !before?.deletedAt && !after?.deletedAt &&
+      taskAssignedTo(before, auth.user.id) && taskAssignedTo(after, auth.user.id) && !isSoftDelete(before, after)) {
+    if (taskAssigneeId(before) !== taskAssigneeId(after) ||
+        TASK_PROTECTED_FIELDS.some((key) => changed(before, after, key)) ||
+        checklistStructureChanged(before, after)) {
+      return 'تغيير التكليف لمسؤولي المهام';
+    }
+    if (foreignDeliverablesTampered(before, after, auth.user.id)) {
+      return 'لا يمكنك حذف أو تعديل مرفق تسليم أضافه زميل آخر';
+    }
+    return null;
   }
   return 'صلاحياتك لا تسمح بإدارة المهام';
 };
 
-const mediaPolicy: Policy = ({ auth, kind, before, after }) => {
+const mediaPolicy: Policy = (input) => {
+  const { auth, kind, before, after } = input;
   if (kind === 'create' && (after.privateMessageMedia || String(after.id).startsWith('msgmedia-'))) return 'يسجل الخادم مراجع مرفقات الرسائل';
+  if (kind === 'create' && after.deletedAt) return 'أضف المادة إلى المكتبة قبل نقلها إلى سلة المحذوفات';
   if (kind !== 'delete' && changed(before, after, 'privateMessageMedia')) return 'لا يمكن تغيير مرجع مرفق الرسالة';
   if (before?.privateMessageMedia && before.ownerId !== auth.user.id) return DENIED;
   if (kind !== 'delete' && before?.privateMessageMedia && (changed(before, after, 'url') || changed(before, after, 'fileUrl'))) return 'لا يمكن تغيير مصدر مرفق الرسالة';
@@ -382,7 +611,10 @@ const mediaPolicy: Policy = ({ auth, kind, before, after }) => {
   if (kind !== 'delete' && changed(before, after, 'transcript')) return 'يحفظ الخادم نتيجة التفريغ';
   if (kind !== 'delete' && changed(before, after, 'autoTranscriptionJob')) return 'يجدول الخادم التفريغ التلقائي';
   if (kind !== 'delete' && changed(before, after, 'broadcastUse')) return 'يسجل الخادم استخدام التصاريح لمرة واحدة';
-  if (kind === 'delete' || isSoftDelete(before, after)) {
+  if (kind === 'delete' || isSoftDelete(before, after) || isRestore(before, after)) {
+    if (kind !== 'delete' && (before?.privateMessageMedia || changesFieldsBesidesRestore(before, after))) {
+      return 'لا يمكن تغيير بيانات المادة أو نقل مرفق رسالة إلى سلة المحذوفات بهذه العملية';
+    }
     const isOwner = [before?.ownerId, before?.uploadedById].includes(auth.user.id);
     return auth.can('media.delete') || (isOwner && auth.can('media.upload')) ? null : 'صلاحياتك لا تسمح بحذف الوسائط';
   }
@@ -392,7 +624,7 @@ const mediaPolicy: Policy = ({ auth, kind, before, after }) => {
   if (approvalChanged && !(auth.can('news.approve') || auth.can('media.delete'))) return 'اعتماد الفيديو للبث لمن يملك صلاحية الاعتماد';
   if (before?.rights && !(auth.can('news.approve') || auth.can('media.delete')) &&
     (changed(before, after, 'url') || changed(before, after, 'fileUrl'))) return 'تغيير مصدر مادة تحمل حقوق بث لمن يملك صلاحية الاعتماد أو إدارة الوسائط';
-  return mediaEditorialError(after);
+  return mediaPlacementError(input) || mediaEditorialError(after);
 };
 
 const notificationsPolicy: Policy = ({ auth, kind, before, after }) => {
@@ -446,6 +678,7 @@ const notificationPrefsPolicy: Policy = ({ auth, kind, after, before }) => {
 /** Diary: planners manage entries; people assigned to an entry may note progress on it. */
 const diaryPolicy: Policy = ({ auth, kind, before, after }) => {
   if (auth.can('diary.manage')) return kind === 'delete' || !after || after.deletedAt ? null : diaryError(after);
+  if (isRestore(before, after)) return 'استعادة مواعيد التغطية لمسؤولي الأجندة';
   const assigned = (before?.assigneeIds || []).includes(auth.user.id);
   if (kind === 'update' && assigned && after && !after.deletedAt) {
     const locked = ['title', 'date', 'startTime', 'endTime', 'kind', 'coverage', 'priority', 'assigneeIds', 'location'] as const;
@@ -455,8 +688,13 @@ const diaryPolicy: Policy = ({ auth, kind, before, after }) => {
   return 'صلاحياتك لا تسمح بتعديل أجندة التغطية';
 };
 
-const resourcesPolicy: Policy = ({ auth, kind, after }) => {
+const resourcesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if (!auth.can('resources.manage')) return 'إدارة الموارد لمسؤول الحجوزات';
+  const stationError = stationBindingError(auth, before?.stationId, after?.stationId, list?.('settings')[0]);
+  if (stationError) return stationError;
+  if (kind === 'delete' && before?.stationId && list?.('bookings').some(booking => booking.resourceId === before.id)) {
+    return 'احتفظ بالمورد في الأرشيف للحفاظ على محطة حجوزاته السابقة';
+  }
   if (kind === 'delete' || !after || after.deletedAt) return null;
   if (typeof after.name !== 'string' || !after.name.trim() || after.name.length > 120) return 'اسم المورد مطلوب';
   if (!RESOURCE_KINDS.some((k) => k.id === after.kind)) return 'نوع المورد غير معروف';
@@ -464,10 +702,23 @@ const resourcesPolicy: Policy = ({ auth, kind, after }) => {
 };
 
 /** Anyone allowed to book may book; only the booker (or a resources manager) changes a booking. */
-const bookingsPolicy: Policy = ({ auth, kind, before, after }) => {
+const bookingsPolicy: Policy = ({ auth, kind, before, after, list }) => {
   const manager = auth.can('resources.manage');
   if (!manager && !auth.can('resources.book')) return 'صلاحياتك لا تسمح بحجز الموارد';
   if (before && !manager && before.bookedById !== auth.user.id) return 'يعدّل الحجز أو يلغيه صاحبه أو مسؤول الحجوزات';
+  const resources = list?.('resources') ?? [];
+  const previousResource = resources.find(resource => resource.id === before?.resourceId);
+  const nextResource = resources.find(resource => resource.id === after?.resourceId);
+  if (before && !previousResource && !auth.can('system.settings')) return 'تعذر التحقق من نطاق المورد المحجوز';
+  const previousStation = previousResource?.stationId;
+  const nextStation = nextResource?.stationId;
+  const settings = list?.('settings')[0];
+  const stationError = stationBindingError(auth, previousStation, nextStation, settings);
+  if (before?.resourceId !== after?.resourceId && nextStation && !stationsOf(settings).some(station => station.id === nextStation)) {
+    return 'محطة المورد غير موجودة أو أُزيلت';
+  }
+  if (stationError) return stationError;
+  if ([previousStation, nextStation].some(id => id && !moduleAllowed(auth, 'planning', id))) return MODULE_UNAVAILABLE;
   if (kind === 'delete' || !after || after.deletedAt) return null;
   return bookingError(after);
 };
@@ -519,8 +770,9 @@ const settingsPolicy: Policy = (input) => {
   const departmentsInvalid = after?.departments !== undefined ? departmentsError(after.departments, { stationIds: stationsOf(after).map((s) => s.id), userIds, previous: before?.departments }) : null;
   if (departmentsInvalid) return departmentsInvalid;
   const usage = (id: string) =>
-    users.filter((u: any) => departmentIdOf(u) === id).length +
+    users.filter((u: any) => departmentIdOf(u, departmentsOf(before)) === id).length +
     (list?.('roster') || []).filter((r: any) => r && !r.deletedAt && r.departmentId === id).length +
+    (list?.('rosterPlans') || []).filter((r: any) => r && !r.deletedAt && r.departmentId === id).length +
     (list?.('requests') || []).filter((r: any) => r && !r.deletedAt && r.departmentId === id).length +
     (list?.('productionCards') || []).filter((card: any) => !card.deletedAt && card.steps?.some((step: any) => step.departmentId === id)).length;
   const inUse = removedDepartmentsInUse(departmentsOf(before), departmentsOf(after), usage)[0];
@@ -529,6 +781,11 @@ const settingsPolicy: Policy = (input) => {
 };
 
 export const POLICIES: Record<CollectionName, Policy> = {
+  announcements: () => 'تُنشر التعاميم من قسم التعاميم والإعلانات',
+  announcementAcks: () => 'يؤكد المستخدم الاطلاع عبر مسار التعاميم المخصص',
+  workLogConfigs: () => 'استخدم واجهة سجل العمل',
+  workLogEntries: () => 'استخدم واجهة سجل العمل',
+  workLogCompletions: () => 'استخدم واجهة سجل العمل',
   shiftHandovers: () => 'تسليم الوردية يستخدم المسار المخصص فقط',
   handoverReceipts: () => 'الاستلام يستخدم المسار المخصص فقط',
   workspacePrefs: ({ auth, before, after }) => (after || before)?.id === auth.user.id ? null : DENIED,
@@ -545,16 +802,22 @@ export const POLICIES: Record<CollectionName, Policy> = {
   roles: rolesPolicy,
   news: newsPolicy,
   newsCorrections: () => 'سجل التصحيحات يكتب من الخادم فقط ولا يمكن تعديله أو حذفه',
-  stories: ({ auth, kind, before, after }) =>
-    kind === 'delete' || isSoftDelete(before, after)
-      ? auth.can('news.delete') ? null : DENIED
-      : any(auth, 'news.create', 'news.edit_any') ? null : DENIED,
-  breaking: require('news.breaking_push'),
+  stories: storiesPolicy,
   programs: require('programs.manage'),
   episodes: episodesPolicy,
-  guests: require('guests.manage'),
+  guests: ({ auth, kind, before, after }) => {
+    if (!auth.can('guests.manage')) return DENIED;
+    if (kind === 'delete' || !after) return null;
+    const email = after.email;
+    if (email == null || email === '' || email === before?.email) return null;
+    // Use the syntax accepted by the form's HTML email input.
+    const valid = typeof email === 'string' &&
+      /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(email);
+    return valid ? null : 'البريد الإلكتروني للضيف غير صالح';
+  },
   tasks: tasksPolicy,
   media: mediaPolicy,
+  mediaFolders: mediaFolderChangeError,
   categories: categoryPolicy,
   productionPeople: ({ auth, kind, before, after, list }) => {
     if (!auth.can('system.settings')) return DENIED;
@@ -614,6 +877,8 @@ export const POLICIES: Record<CollectionName, Policy> = {
       return before?.authorId === auth.user.id || auth.can('system.settings') ? null : 'يحذف التعليق كاتبه فقط';
     }
     if (kind !== 'create') return 'التعليقات لا تُعدَّل بعد نشرها';
+    const invalid = commentError(after);
+    if (invalid) return invalid;
     if (after.threadId) {
       const thread = (list?.('reviewThreads') || []).find((t: any) => t.id === after.threadId);
       if (!thread || thread.entityId !== after.target?.id || after.target?.kind !== (thread.collection === 'news' ? 'news' : 'bulletinStory')) return 'المراجعة والرد لا يخصان النص نفسه';
@@ -623,8 +888,21 @@ export const POLICIES: Record<CollectionName, Policy> = {
       if (news && !auth.can('news.view')) return DENIED;
       const allowed = news ? (auth.can('news.review') || auth.can('news.edit_any') || canEditNewsContent(p => auth.can(p), auth.user.id, target)) : (auth.can('bulletins.edit') || auth.can('bulletins.approve'));
       if (!allowed) return DENIED;
-    } else if (!auth.can('news.view')) return DENIED;
-    return commentError(after);
+      return null;
+    }
+    const lookup = list ? (c: CollectionName, id: string) => (c === 'settings' ? list('settings')[0] : list(c).find((r: any) => r.id === id)) : undefined;
+    if (after.target?.kind === 'task') {
+      const task = (list?.('tasks') || []).find((t: any) => t.id === after.target.id && !t.deletedAt);
+      if (!task || !canRead(auth, 'tasks', task, lookup)) return 'المهمة غير متاحة للتعليق';
+      return null;
+    }
+    if (after.target?.kind === 'card') {
+      const card = (list?.('productionCards') || []).find((c: any) => c.id === after.target.id && !c.deletedAt);
+      if (!card || !canRead(auth, 'productionCards', card, lookup)) return 'التكليف غير متاح للتعليق';
+      return null;
+    }
+    if (assignedWorkOnly(auth.can) || !auth.can('news.view')) return DENIED;
+    return null;
   },
   bulletins: bulletinsPolicy,
   bulletinStories: bulletinStoriesPolicy,
@@ -635,7 +913,8 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (!['LIVE', 'ENDED'].includes(after?.status)) return 'حالة البث غير صالحة';
     const episode = findShow(String(after?.episodeId), (c) => list?.(c) || []);
     if (!episode || after?.id !== episode.id) return 'الحلقة أو النشرة غير موجودة';
-    if (!(episode.rundown || []).some((seg: any) => seg.id === after.currentSegmentId)) return 'الفقرة ليست ضمن رانداون البث';
+    const finishingCurrent = before?.status === 'LIVE' && after.status === 'ENDED' && before.currentSegmentId === after.currentSegmentId;
+    if (!finishingCurrent && !(episode.rundown || []).some((seg: any) => seg.id === after.currentSegmentId)) return 'الفقرة ليست ضمن رانداون البث';
     if (after.status === 'LIVE') {
       const session = before?.status === 'LIVE' ? { showId: episode.id, startedAt: after.startedAt } : undefined;
       const bulletin = (list?.('bulletins') || []).find((b: any) => b.id === after.episodeId);
@@ -663,9 +942,10 @@ export const POLICIES: Record<CollectionName, Policy> = {
   },
   cues: ({ auth, kind, before, after, list }) => {
     if (kind === 'create') {
+      if (after?.purpose !== undefined) return 'نوع التنبيه خاص بتصحيح التلقين المسجّل على الخادم';
       if (!canControlOnAir(auth.user, auth.can) && !auth.can('tasks.intercom_broadcast')) return 'إرسال تنبيهات الهواء للمخرج والكنترول';
       if (typeof after?.message !== 'string' || !after.message.trim() || after.message.length > 300) return 'نص التنبيه غير صالح';
-      if (!Array.isArray(after?.targetDepartmentIds) || !after.targetDepartmentIds.every(isDepartmentId)) return 'القسم المستهدف غير معروف';
+      if (!Array.isArray(after?.targetDepartmentIds) || !after.targetDepartmentIds.every((id: unknown) => isDepartmentId(id, departmentsOf(list?.('settings')[0])))) return 'القسم المستهدف غير معروف';
       if (after.expiresAt !== undefined || after.targetUserId !== undefined) {
         if (after.message.length > 120) return 'اكتب توجيهاً لا يتجاوز 120 حرفاً';
         const ttl = Date.parse(after.expiresAt) - Date.now();
@@ -685,19 +965,60 @@ export const POLICIES: Record<CollectionName, Policy> = {
     return JSON.stringify(restBefore) === JSON.stringify(restAfter) ? null : 'التنبيه لا يُعدَّل بعد إرساله';
   },
   requests: ({ auth, kind, before, after, list }) => {
-    const canManage = auth.can('requests.manage');
+    const track = supportTrack(before?.type || after?.type);
+    if (track && !any(auth, 'requests.manage', 'requests.create')) return DENIED;
+    const settings = list?.('settings')[0];
+    const departments = departmentsOf(settings);
+    const canManage = !track && (auth.can('requests.manage') || departmentHead((before || after)?.departmentId, departments) === auth.user.id);
+    const scopedStations = assignmentScope(auth.user, settings).stations;
+    const destinationStation = requestDestinationStation(before || after, list?.('users').find(user => user.id === (before?.requesterId || after.requesterId)));
+    const handlesRequest = !!before && mayHandleDepartmentRequest(before, auth.user, canManage, scopedStations, destinationStation, departments);
     if (kind === 'delete' || isSoftDelete(before, after)) {
+      if (!track && destinationStation && !scopedStations.has(destinationStation) && before?.requesterId !== auth.user.id) return 'محطة الطلب خارج نطاق حسابك';
       return canManage || (before?.requesterId === auth.user.id && before?.status === 'OPEN') ? null : 'لا يمكنك حذف هذا الطلب';
     }
+    if (!track) {
+      if (destinationStation && !scopedStations.has(destinationStation) && (!before || before.requesterId !== auth.user.id)) return 'محطة الطلب خارج نطاق حسابك';
+      const department = departmentsOf(settings).find(item => item.id === after.departmentId);
+      if ((!before || before.departmentId !== after.departmentId) && (!department || department.archived)) return 'اختر قسماً فعالاً للطلب';
+      if (!before && after.stationId && !departmentsAtStation(after.stationId, departmentsOf(settings)).some(item => item.id === after.departmentId)) return 'القسم غير متاح في محطة التنفيذ';
+      if (after.stationId && !stationsOf(settings).some(station => station.id === after.stationId)) return 'محطة الطلب غير موجودة';
+      if ((!before || after.addressedToId !== before.addressedToId) && after.addressedToId) {
+        const recipient = list?.('users').find(user => user.id === after.addressedToId);
+        if (!recipient || recipient.isActive === false || recipient.deletedAt || departmentIdOf(recipient, departments) !== after.departmentId) return 'الزميل المختار ليس من القسم المنفذ للطلب';
+        if (after.stationId && recipient.stationId && recipient.stationId !== after.stationId) return 'الزميل المختار ليس في محطة الطلب';
+        if (recipient.stationId && !scopedStations.has(recipient.stationId)) return 'مستلم الطلب خارج نطاق محطاتك';
+      }
+    }
     if (kind === 'create' && !auth.can('requests.create')) return 'صلاحياتك لا تسمح بإرسال طلبات للأقسام';
-    const denied = requestChangeError(before, after, { id: auth.user.id, departmentId: departmentIdOf(auth.user), canManage });
+    if (track && (!before || after.addressedToId !== before.addressedToId)) {
+      const user = list?.('users').find(item => item.id === after.addressedToId);
+      if (!supportRecipient(user, track, !before) || user.id === after.requesterId) return 'اختر مستلماً مخوّلاً في المسار المطلوب';
+      if (user.stationId && !assignmentScope(auth.user, list?.('settings')[0]).stations.has(user.stationId)) return 'مستلم طلب المساندة خارج نطاق محطاتك';
+      if (!before) {
+        const card = list?.('productionCards').find(item => item.id === after.supportCardId);
+        if (!card || card.deletedAt || card.status !== 'OPEN' || cardWorkflowTrack(card) === track ||
+          (card.ownerId !== auth.user.id && card.createdById !== auth.user.id) ||
+          !canRead(auth, 'productionCards', card, (collection, id) => list?.(collection).find(item => item.id === id))) return 'اختر تكليفاً مفتوحاً تملكه في المسار الآخر';
+      }
+    }
+    const denied = requestChangeError(before, after, { id: auth.user.id, departmentId: departmentIdOf(auth.user, departments), canManage,
+      handlesRequest, handlesSupport: !!before && handlesSupport(before, auth.user), routesSupport: !!track && supportRecipient(auth.user, track, true) });
     if (denied) return denied;
     if (after.link?.episodeId && changed(before, after, 'link') && !moduleAllowed(auth, 'programmes')) return MODULE_UNAVAILABLE;
     if (after.sourceMediaIds?.length && changed(before, after, 'sourceMediaIds')) {
       if (!any(auth, 'media.view', 'media.upload')) return 'ربط مصادر المونتاج يتطلب الوصول إلى مكتبة الوسائط';
       const existing = new Set(before?.sourceMediaIds || []);
       const media = list?.('media') || [];
-      if (after.sourceMediaIds.some((id: string) => !existing.has(id) && !media.some(asset => asset.id === id && !asset.deletedAt && ['VIDEO', 'AUDIO'].includes(asset.mediaType) && (!asset.privateMessageMedia || asset.ownerId === auth.user.id)))) return 'ملف مصدر المونتاج غير متاح في مكتبة الوسائط';
+      if (track) {
+        const card = list?.('productionCards').find(item => item.id === after.supportCardId && !item.deletedAt);
+        const lookup = (collection: CollectionName, id: string) => list?.(collection).find(item => item.id === id);
+        if (!card || !canRead(auth, 'productionCards', card, lookup) || after.sourceMediaIds.some((id: string) => {
+          if (existing.has(id)) return false;
+          const asset = media.find(item => item.id === id);
+          return !card.mediaIds?.includes(id) || !asset || asset.deletedAt || asset.privateMessageMedia || !canRead(auth, 'media', asset, lookup);
+        })) return 'اختر مواد متاحة من مرفقات التكليف الأصلي';
+      } else if (after.sourceMediaIds.some((id: string) => !existing.has(id) && !media.some(asset => asset.id === id && !asset.deletedAt && ['VIDEO', 'AUDIO'].includes(asset.mediaType) && (!asset.privateMessageMedia || asset.ownerId === auth.user.id)))) return 'ملف مصدر المونتاج غير متاح في مكتبة الوسائط';
     }
     const resultId = after.resultMediaId;
     const completingWithResult = after.status === 'DONE' && (before?.status !== 'DONE' || changed(before, after, 'resultMediaId'));
@@ -714,11 +1035,22 @@ export const POLICIES: Record<CollectionName, Policy> = {
     }
     return null;
   },
-  roster: ({ auth, kind, after }) => {
-    if (!auth.can('roster.manage')) return 'صلاحياتك لا تسمح بتعديل جدول المناوبات';
-    if (kind === 'delete') return null;
-    if (after?.deletedAt) return null;
-    return rosterEntryError(after);
+  rosterPlans: rosterPlanPolicy,
+  roster: ({ auth, kind, before, after, list }) => {
+    const settings = list?.('settings')[0];
+    const scope = rosterScope(auth.user, auth.can, settings);
+    const users = list?.('users') ?? [];
+    const allowed = (entry: any, adding: boolean) => {
+      const member = users.find(user => user.id === entry.userId);
+      return moduleAllowed(auth, 'planning', member?.stationId ?? undefined) &&
+        scope.canManageMember(entry.departmentId, member, adding);
+    };
+    if (before && !allowed(before, false)) return 'المناوبة الحالية خارج نطاق إدارتك';
+    if (kind === 'delete' || after?.deletedAt) return null;
+    const error = rosterEntryError(after, departmentsOf(settings));
+    if (error) return error;
+    if (!allowed(after, true)) return 'صلاحياتك لا تسمح بإدارة مناوبات هذا الموظف في القسم';
+    return null;
   },
   // Agency items come from the feeds; the desk adds manual observations and marks what it followed up.
   wires: ({ auth, kind, before, after }) => {
@@ -768,7 +1100,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (kind === 'delete' || isSoftDelete(before, after)) return before?.ownerId === auth.user.id ? null : 'يحذف المجموعة منشئها';
     return conversationChangeError(before, after, auth.user.id, auth.can('messages.groups'), activeUserIds(list));
   },
-  chatReads: ({ auth, kind, before, after }) => (kind === 'delete' ? (before?.userId === auth.user.id ? null : DENIED) : chatReadsError(after, auth.user.id)),
+  chatReads: ({ auth, kind, before, after, list }) => (kind === 'delete' ? (before?.userId === auth.user.id ? null : DENIED) : chatReadsError(after, auth.user.id, departmentsOf(list?.('settings')[0]))),
   activityLogs: logPolicy,
   auditLogs: auditLogPolicy,
   notificationPrefs: notificationPrefsPolicy,
@@ -785,7 +1117,20 @@ export const POLICIES: Record<CollectionName, Policy> = {
   resources: resourcesPolicy,
   bookings: bookingsPolicy,
   productionCards: ({ auth, kind, before, after, list }) => {
-    const canManage = auth.can('cards.manage');
+    const track = cardWorkflowTrack(before || after);
+    if (before && after && cardWorkflowTrack(after) !== track) return 'لا يمكن تغيير مسار تكليف محفوظ';
+    const legacyAccess = { view: auth.can('cards.view'), manage: auth.can('cards.manage'), work: auth.can('cards.work') };
+    const access = cardWorkflowAccess(auth.user, before || after, legacyAccess, !!before);
+    if (!access.view) return 'هذا التكليف خارج مسار حسابك';
+    const canManage = access.canManage;
+    if (!before && after?.templateId) {
+      const template = list?.('workflowTemplates').find(item => item.id === after.templateId);
+      if (template?.drafting || after.templateVersion !== undefined) {
+        const published = template && !template.deletedAt && !template.archived && publishedWorkflow(template);
+        if (!published || published.version !== after.templateVersion ||
+          (templateScope(template) !== 'shared' && templateScope(template) !== track)) return 'اختر الإصدار المنشور المناسب لمسار التكليف';
+      }
+    }
     if (assignedWorkOnly(auth.can)) {
       if (!cardAssignedTo(before, auth.user.id)) return 'يمكنك التعامل مع التكليفات المسندة إليك فقط';
       if (Array.isArray(after?.steps) && before?.steps?.some((step: any) => step.assigneeId !== auth.user.id &&
@@ -795,7 +1140,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     }
     const settings = list?.('settings')[0];
     const departments = departmentsOf(settings);
-    const actor = { id: auth.user.id, stationId: auth.user.stationId, managedStationIds: auth.user.managedStationIds, managedGroupIds: auth.user.managedGroupIds, role: auth.user.role, departmentId: findDepartmentId(auth.user, departments), canManage, canWork: auth.can('cards.work') };
+    const actor = { id: auth.user.id, stationId: auth.user.stationId, managedStationIds: auth.user.managedStationIds, managedGroupIds: auth.user.managedGroupIds, role: auth.user.role, departmentId: findDepartmentId(auth.user, departments), ...access };
     const users = list?.('users') || [];
     const ctx = cardContextOf(settings, users);
     if (kind === 'delete' || isSoftDelete(before, after) || before?.deletedAt) {
@@ -804,8 +1149,24 @@ export const POLICIES: Record<CollectionName, Policy> = {
       if (before && !canGovernCard(before, actor, ctx.stations)) return GOVERN_DENIED;
       if (kind === 'delete') return null;
     }
+    const cardTargetCollections: Record<string, CollectionName> = { news: 'news', episode: 'episodes', bulletin: 'bulletins' };
+    const afterTarget = after?.target;
+    const beforeTarget = before?.target;
+    if (afterTarget?.kind && typeof afterTarget.id === 'string' && afterTarget.id &&
+      (beforeTarget?.kind !== afterTarget.kind || beforeTarget?.id !== afterTarget.id)) {
+      const targetCollection = Object.hasOwn(cardTargetCollections, afterTarget.kind) ? cardTargetCollections[afterTarget.kind] : undefined;
+      if (!targetCollection) return 'موضع التكليف غير متاح';
+      const targetModule = moduleForCollection(targetCollection);
+      if (targetModule && !moduleAllowed(auth, targetModule)) return MODULE_UNAVAILABLE;
+      const lookup = list ? (c: CollectionName, id: string) => (c === 'settings' ? list('settings')[0] : list(c).find((r: any) => r.id === id)) : undefined;
+      const targetRow = (list?.(targetCollection) || []).find((r: any) => r.id === afterTarget.id && !r.deletedAt);
+      if (!targetRow || !canRead(auth, targetCollection, targetRow, lookup)) return 'موضع التكليف غير متاح';
+    }
     const error = cardChangeError(before, after, actor, ctx);
     if (error) return error;
+    if (!canManage && before && after && foreignDeliverablesTampered(before, after, auth.user.id)) {
+      return 'لا يمكنك حذف أو تعديل مرفق تسليم أضافه زميل آخر';
+    }
     const scope = assignmentScope(auth.user, settings);
     const isNewWork = !before || before.status !== 'OPEN' && after.status === 'OPEN' ||
       after.steps.some((step: { id: string }) => !before.steps?.some((old: { id: string }) => old.id === step.id));
@@ -813,12 +1174,22 @@ export const POLICIES: Record<CollectionName, Policy> = {
         after.steps.some((step: { stationId?: string }) => auth.moduleAllowsNewWork?.('assignments', step.stationId) === false))) {
       return 'التكليفات في وضع إنهاء الأعمال القائمة، ويمكن متابعة العمل المسند حالياً';
     }
-    const recipients = new Set<string>();
-    if (after.ownerId && after.ownerId !== before?.ownerId) recipients.add(after.ownerId);
-    const previous = new Map<string, { assigneeId?: string; stationId?: string; departmentId?: string }>((before?.steps || []).map(step => [step.id, step]));
+    const recipients = new Map<string, Set<typeof track>>();
+    const recipientOf = (id: string, targetTrack: typeof track) => {
+      const tracks = recipients.get(id) ?? new Set<typeof track>();
+      tracks.add(targetTrack);
+      recipients.set(id, tracks);
+    };
+    if (after.ownerId && after.ownerId !== before?.ownerId) recipientOf(after.ownerId, track);
+    const previous = new Map<string, { assigneeId?: string; stationId?: string; departmentId?: string; executionTrack?: typeof track }>((before?.steps || []).map(step => [step.id, step]));
     for (const step of after.steps) {
       const prior = previous.get(step.id);
-      if (step.assigneeId && step.assigneeId !== prior?.assigneeId) recipients.add(step.assigneeId);
+      const targetTrack = step.executionTrack || track;
+      const assignmentChanged = step.assigneeId !== prior?.assigneeId || step.executionTrack !== prior?.executionTrack;
+      if (assignmentChanged && targetTrack !== track && (!canManage || !workflowAccess(auth.user, targetTrack, legacyAccess, !!before).canManage)) {
+        return 'الإسناد المباشر بين المسارين يتطلب صلاحية الإسناد فيهما؛ استخدم طلب المساندة';
+      }
+      if (step.assigneeId && assignmentChanged) recipientOf(step.assigneeId, targetTrack);
       const poolChanged = !step.assigneeId && (prior?.assigneeId || step.stationId !== prior?.stationId || step.departmentId !== prior?.departmentId);
       if (poolChanged && step.stationId && !scope.stations.has(step.stationId)) {
         return 'محطة التكليف خارج نطاق المحطات التي تديرها أو ترتبط بها';
@@ -832,27 +1203,53 @@ export const POLICIES: Record<CollectionName, Policy> = {
         }
       }
     }
-    for (const id of recipients) {
+    for (const [id, tracks] of recipients) {
       const recipient = users.find(u => u.id === id);
       const denied = scope.errorFor(recipient);
       if (denied) return denied;
+      if (recipient && [...tracks].some(targetTrack => !mayReadWorkflowTrack(recipient, targetTrack))) return 'المكلّف خارج مسار التكليف. استخدم طلب المساندة بين المسارين';
       if (recipient && !allowsModule(settings?.moduleAccess, 'assignments', moduleSubject(recipient, findUserRole(recipient, auth.roles)?.id, departments))) {
         return 'التكليفات غير متاحة لأحد الزملاء المختارين';
       }
     }
     return null;
   },
-  workflowTemplates: ({ auth, kind, before, after }) => {
-    if (kind === 'delete') return auth.can('cards.manage') ? null : 'قوالب سير العمل لمسؤولي التكليف';
-    return templateChangeError(before, after, auth.can('cards.manage'));
+  workflowTemplates: ({ auth, kind, before, after, list }) => {
+    const canManage = mayManageTemplate(auth.user, before || after, auth.can('cards.manage'));
+    if (kind === 'delete') return canManage ? null : 'قوالب سير العمل لمسؤولي التكليف في المسار';
+    const error = templateChangeError(before, after, canManage);
+    if (error || !after.publishRequested) return error;
+    const track = templateScope(after) === 'shared' ? cardWorkflowTrack({ kind: after.kind }) : templateScope(after);
+    const settings = list?.('settings')[0];
+    const departments = departmentsOf(settings);
+    const eligibleApprovers = (list?.('users') || []).filter(user => user.isActive && !user.deletedAt &&
+      (track === 'operations'
+        ? evaluatePermission(user, 'cards.manage', auth.roles, departments) ||
+          evaluatePermission(user, 'tasks.create_assign', auth.roles, departments) ||
+          user.workflowRoles?.operations === 'MANAGER'
+        : track === 'programmes'
+          ? evaluatePermission(user, 'episodes.edit', auth.roles, departments)
+          : evaluatePermission(user, 'bulletins.approve', auth.roles, departments) || evaluatePermission(user, 'news.approve', auth.roles, departments)));
+    for (const step of after.steps) {
+      if (step.type !== 'approve') continue;
+      const rule = step.rule;
+      if (!eligibleApprovers.some(user => rule.kind === 'PERSON' ? user.id === rule.userId
+        : rule.kind === 'ROLE' && (findUserRole(user, auth.roles)?.roleCode ?? user.role) === rule.role)) {
+        return 'حدّد جهة مخوّلة للاعتماد الإلزامي قبل نشر القالب';
+      }
+    }
+    return null;
   },
 };
 
-const SUPPORT_COLLECTIONS = new Set<CollectionName>(['roles', 'users', 'settings', 'tasks', 'productionCards',
+const SUPPORT_COLLECTIONS = new Set<CollectionName>(['roles', 'users', 'settings', 'tasks', 'productionCards', 'comments',
   'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
 
 /** Read filter per collection; returning false hides the row from the user. */
 export function canRead(auth: AuthContext, collection: CollectionName, data: any, lookup?: (collection: CollectionName, id: string) => any): boolean {
+  if (collection === 'announcements') return announcementCanRead(data, auth.user.id, auth.can('system.settings'));
+  if (collection === 'announcementAcks') return data?.userId === auth.user.id;
+  if (collection === 'workLogConfigs' || collection === 'workLogEntries' || collection === 'workLogCompletions') return false;
   const module = moduleForRecord(collection, data?.id, data, id => !!lookup?.('episodes', id));
   if (module && !moduleAllowsRecord(auth, module, collection, data, lookup)) return false;
   if (assignedWorkOnly(auth.can)) {
@@ -860,6 +1257,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     if (collection === 'users') return data?.id === auth.user.id;
     if (collection === 'tasks') return auth.can('tasks.view') && taskAssignedTo(data, auth.user.id);
     if (collection === 'productionCards') return auth.can('cards.view') && cardAssignedTo(data, auth.user.id);
+    if (collection === 'comments' && data?.target?.kind !== 'task' && data?.target?.kind !== 'card') return false;
   }
   const parentVisible = (parent: CollectionName, id: unknown) => {
     const target = typeof id === 'string' && lookup?.(parent, id);
@@ -868,6 +1266,13 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
   const delegated = (kind: string, id: unknown) => typeof id === 'string' && !!auth.productionAssignments?.().has(`${kind}:${id}`);
   const showVisible = (id: unknown) => parentVisible('episodes', id) || parentVisible('bulletins', id);
   switch (collection) {
+    case 'requests':
+      if (!supportTrack(data?.type)) {
+        const settings = lookup?.('settings', 'singleton');
+        const departments = departmentsOf(settings);
+        return mayReadDepartmentRequest(data, auth.user, auth.can('requests.manage') || departmentHead(data?.departmentId, departments) === auth.user.id, assignmentScope(auth.user, settings).stations, requestDestinationStation(data, lookup?.('users', data?.requesterId)), departments);
+      }
+      return any(auth, 'requests.create', 'requests.manage') && (data?.requesterId === auth.user.id || handlesSupport(data, auth.user));
     case 'shiftHandovers':
     case 'handoverReceipts': return false;
     case 'savedNewsFilters':
@@ -878,8 +1283,17 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     case 'news':
       return auth.can('news.view');
     case 'stories':
-    case 'breaking':
-      return auth.can('news.view');
+      return auth.can('news.view') && stationBindingVisible(auth, data?.stationId, lookup?.('settings', 'singleton'));
+    case 'rosterPlans':
+      return canReadRosterPlan(auth, data, lookup?.('settings', 'singleton'));
+    case 'resources':
+      return stationBindingVisible(auth, data?.stationId, lookup?.('settings', 'singleton'));
+    case 'bookings': {
+      const resource = typeof data?.resourceId === 'string' ? lookup?.('resources', data.resourceId) : undefined;
+      if (!resource) return auth.can('system.settings');
+      return stationBindingVisible(auth, resource?.stationId, lookup?.('settings', 'singleton')) &&
+        (!resource?.stationId || moduleAllowed(auth, 'planning', resource.stationId));
+    }
     case 'programs':
       return any(auth, 'programs.view', 'programs.manage');
     case 'episodes':
@@ -897,6 +1311,11 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       return !data?.expiresAt || data.fromId === auth.user.id || isCueForUser(data, auth.user);
     case 'guests':
       return any(auth, 'guests.view', 'guests.manage');
+    case 'mediaFolders': {
+      const settings = lookup?.('settings', 'singleton');
+      return any(auth, 'media.view', 'media.upload') && mediaFolderInScope(data,
+        stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings)));
+    }
     case 'media': {
       if (!any(auth, 'media.view', 'media.upload')) return false;
       const reference: PrivateMessageMedia | undefined = data?.privateMessageMedia;
@@ -909,14 +1328,20 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       const work = lookup?.(collection, id);
       if (!work || work.deletedAt || work.messageOrigin?.messageId !== reference.messageId || !messageWorkMediaIds(collection, work).includes(data.id)) return false;
       if (collection === 'requests') {
-        return moduleAllowed(auth, 'requests', work.stationId) && (auth.can('requests.manage') || any(auth, 'requests.view', 'requests.create') &&
-          (work.departmentId === departmentIdOf(auth.user) || work.requesterId === auth.user.id));
+        return canRead(auth, 'requests', work, lookup);
       }
       return canRead(auth, collection, work, lookup);
     }
     case 'tasks': {
       const team = auth.departmentTaskMembers?.();
-      return team ? team.has(data?.assigneeId || data?.assignedToId) || taskAssignedTo(data, auth.user.id) : auth.can('tasks.view') || auth.can('tasks.create_assign');
+      const assigneeId = taskAssigneeId(data);
+      if (team) {
+        if (assigneeId) return team.has(assigneeId) || taskAssignedTo(data, auth.user.id);
+        const settings = lookup?.('settings', 'singleton');
+        const scope = departmentWorkScope(auth.user.id, departmentsOf(settings));
+        return !!data?.departmentId && scope.led.some((d) => d.id === data.departmentId);
+      }
+      return auth.can('tasks.view') || auth.can('tasks.create_assign');
     }
     case 'newsCorrections':
       const news = typeof data?.newsId === 'string' ? lookup?.('news', data.newsId) : null;
@@ -925,8 +1350,18 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       return any(auth, 'system.settings', 'news.view', 'episodes.view', 'rundown.presenter_teleprompter', 'bulletins.view');
     case 'reviewThreads':
       return data?.collection === 'news' ? parentVisible('news', data?.entityId) : parentVisible('bulletinStories', data?.entityId);
-    case 'comments':
-      return !data?.threadId || parentVisible('reviewThreads', data.threadId);
+    case 'comments': {
+      if (data?.threadId) return parentVisible('reviewThreads', data.threadId);
+      if (data?.target?.kind === 'task') {
+        const task = typeof data.target.id === 'string' ? lookup?.('tasks', data.target.id) : null;
+        return !!task && !task.deletedAt && canRead(auth, 'tasks', task, lookup);
+      }
+      if (data?.target?.kind === 'card') {
+        const card = typeof data.target.id === 'string' ? lookup?.('productionCards', data.target.id) : null;
+        return !!card && !card.deletedAt && canRead(auth, 'productionCards', card, lookup);
+      }
+      return true;
+    }
     case 'auditLogs':
       return auth.can('audit.view');
     case 'wires':
@@ -937,8 +1372,15 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     case 'notificationPrefs':
       return data?.userId === auth.user.id;
     case 'productionCards':
-    case 'workflowTemplates':
-      return auth.can('cards.view');
+    case 'workflowTemplates': {
+      const legacy = { view: auth.can('cards.view'), manage: auth.can('cards.manage'), work: auth.can('cards.work') };
+      if (!data) return WORKFLOW_TRACKS.some(track => workflowAccess(auth.user, track, legacy).view);
+      if (collection === 'productionCards') return cardWorkflowAccess(auth.user, data, legacy).view;
+      const scope = templateScope(data);
+      if (!publishedWorkflow(data)) return mayManageTemplate(auth.user, data, legacy.manage);
+      return scope === 'shared' ? WORKFLOW_TRACKS.some(track => workflowAccess(auth.user, track, legacy).view)
+        : workflowAccess(auth.user, scope, legacy).view;
+    }
     case 'messages':
       return canReadMessage(data, auth.user.id);
     case 'conversations':

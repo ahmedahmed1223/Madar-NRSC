@@ -7,6 +7,7 @@ import { stepTypesOf, type ProductionCard } from '../../shared/productionCards';
 import { stationsOf } from '../../shared/stations';
 import { findDepartmentId } from '../../shared/departments';
 import { minutesLabel } from '../../shared/workload';
+import { ReportBarChart } from '../reports/ReportBarChart';
 
 interface AssignmentReportsProps {
   cards: ProductionCard[];
@@ -49,6 +50,7 @@ export const AssignmentReports: React.FC<AssignmentReportsProps> = ({ cards, now
   const periodName = PERIODS.find((p) => p.id === period)!.name;
   const dimensionName = REPORT_DIMENSIONS.find((d) => d.id === dimension)?.name || '';
   const unit = dimension === 'template' ? 'التكليفات' : 'المهام';
+  const completedRows = [...rows].sort((a, b) => b.done - a.done || a.label.localeCompare(b.label, 'ar'));
 
   const tiles: { label: string; value: string | number; tone: string }[] = [
     { label: 'مفتوحة', value: totals.open, tone: 'text-slate-900' },
@@ -125,6 +127,12 @@ export const AssignmentReports: React.FC<AssignmentReportsProps> = ({ cards, now
         {dimension === 'template' ? 'تُعدّ التكليفات كاملة؛ مدة الإنجاز من الإنشاء حتى اكتمال آخر مهمة.' : 'تُعدّ المهام؛ مدة الإنجاز من بدء العمل حتى التسليم.'} «في الموعد» نسبة ما سُلّم قبل موعده مما له موعد.
       </p>
 
+      {completedRows.length > 0 && (
+        <ReportBarChart
+          title={`${unit} المنجزة ${dimensionName} خلال الفترة${completedRows.length > 8 ? ' · أعلى 8' : ''}`}
+          rows={completedRows.slice(0, 8).map(row => ({ id: row.key, label: row.label, value: row.done }))}
+        />
+      )}
       {rows.length === 0 ? <p className="text-center text-xs text-slate-500 py-10 bg-white border border-dashed border-slate-300 rounded-2xl">لا تكليفات في هذه الفترة.</p> : table(rows)}
 
       <section className="space-y-2">

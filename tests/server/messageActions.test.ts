@@ -79,3 +79,34 @@ it('shares a message attachment with the destination montage department once the
   fixture.db.deleteRow('requests', workId, null);
   await montage.get(asset.url).expect(404);
 });
+
+it('keeps a named request attachment private from other request creators in its department', async () => {
+  for (const [id, departmentId, customPermissions] of [
+    ['usr-2', 'montage', ['media.view', 'requests.create', '!requests.manage']],
+    ['usr-3', 'newsroom', ['media.upload', 'media.view', 'requests.create']],
+    ['usr-8', 'montage', ['media.view', 'requests.create', '!requests.manage']],
+  ] as const) {
+    const row = fixture.db.getRow('users', id)!;
+    fixture.db.writeRow('users', id, { ...row.d, departmentId, stationId: 'gaza', customPermissions }, row.p, null);
+  }
+  const requester = await loginAgent(fixture.app, 'journalist@akhbar.tv');
+  const named = await loginAgent(fixture.app, 'editor@akhbar.tv');
+  const coworker = await loginAgent(fixture.app, 'director@akhbar.tv');
+  const messageId = 'named-request-media-message';
+  const workId = 'named-request-media-work';
+  const upload = await requester.post('/api/v1/chat/upload').set(headers).set('X-File-Name', 'named-request.wav')
+    .set('Content-Type', 'audio/wav').send(Buffer.from('synthetic audio')).expect(201);
+  await sync(requester, [{ c: 'messages', op: 'upsert', id: messageId, d: {
+    id: messageId, channel: dmChannel('usr-2', 'usr-3'), text: 'مادة لطلب موجّه', attachments: [{ id: upload.body.data.id }],
+  } }]).expect(200);
+  const prepared = await requester.post(`/api/v1/chat/actions/messages/${messageId}`).set(headers)
+    .send({ action: 'request', workId, includeAttachments: true }).expect(200);
+  const asset = fixture.db.getRow('media', prepared.body.data.mediaIds[0])!.d;
+  const saved = await sync(requester, [{ c: 'requests', op: 'upsert', id: workId, d: {
+    id: workId, type: 'MONTAGE', title: 'طلب موجّه', status: 'OPEN', departmentId: 'montage',
+    addressedToId: 'usr-2', sourceMediaIds: prepared.body.data.mediaIds, messageOrigin: prepared.body.data.origin,
+  } }]);
+  expect(saved.body.results[0].ok).toBe(true);
+  await named.get(asset.url).expect(200);
+  await coworker.get(asset.url).expect(404);
+});

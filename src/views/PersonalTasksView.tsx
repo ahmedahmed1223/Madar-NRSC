@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bell, CheckCircle2, Circle, Copy, Plus, Search, Trash2 } from 'lucide-react';
 import { FormPage } from '../components/common/FormPage';
 import { FilterTabs } from '../components/common/FilterTabs';
@@ -92,6 +92,12 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
     setDraft(taskDraft(task));
   };
 
+  useEffect(() => {
+    if (focusId !== 'new') return;
+    start();
+    onClearFocus();
+  }, [focusId, userId]);
+
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!draft) return;
@@ -111,12 +117,12 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
   };
 
   const remove = async (task: PersonalTask) => {
-    if (await confirmDialog({ title: 'حذف المهمة الشخصية', message: `حذف «${task.title}» وإلغاء موعد تذكيرها؟`, confirmLabel: 'حذف', danger: true })) {
-      void write(task.id, () => apiService.deletePersonalTask(task.id), 'حُذفت المهمة الشخصية.', () => { if (focusId) onClearFocus(); });
+    if (await confirmDialog({ title: 'حذف المهمة الشخصية', message: `نقل «${task.title}» إلى سلة محذوفات المهام الشخصية؟ يتوقف تذكيرها أثناء وجودها في السلة.`, confirmLabel: 'حذف', danger: true })) {
+      void write(task.id, () => apiService.deletePersonalTask(task.id), 'نُقلت المهمة إلى سلة محذوفات المهام الشخصية.', () => { if (focusId) onClearFocus(); });
     }
   };
-  const copyTask = async (task: PersonalTask) => {
-    const copied = await copyTextToClipboard([task.title, task.notes, task.dueAt ? `الموعد: ${new Date(task.dueAt).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}` : ''].filter(Boolean).join('\n'));
+  const copyTask = async (task: PersonalTask, trigger: HTMLButtonElement) => {
+    const copied = await copyTextToClipboard([task.title, task.notes, task.dueAt ? `الموعد: ${new Date(task.dueAt).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}` : ''].filter(Boolean).join('\n'), trigger);
     setFeedback({ error: !copied, text: copied ? 'نُسخت المهمة إلى الحافظة.' : 'تعذّر النسخ إلى الحافظة.' });
   };
   const setDueInHours = (hours: number) => {
@@ -190,7 +196,7 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
                   {task.completed ? <Circle className="size-4" aria-hidden="true" /> : <CheckCircle2 className="size-4" aria-hidden="true" />}
                   {task.completed ? 'إعادة فتح' : 'إكمال'}
                 </button>
-                <button type="button" disabled={busy || pending(task.id)} className={`${secondary} min-w-11 justify-center`} aria-label={`نسخ ${task.title}`} onClick={() => void copyTask(task)}>
+                <button type="button" disabled={busy || pending(task.id)} className={`${secondary} min-w-11 justify-center`} aria-label={`نسخ ${task.title}`} onClick={(event) => void copyTask(task, event.currentTarget)}>
                   <Copy className="size-4" aria-hidden="true" />
                 </button>
                 <button type="button" disabled={busy || pending(task.id)} className={`${secondary} min-w-11 text-rose-700`} aria-label={`حذف ${task.title}`} onClick={() => void remove(task)}><Trash2 className="size-4" aria-hidden="true" /></button>

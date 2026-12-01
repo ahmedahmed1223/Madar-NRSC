@@ -15,6 +15,9 @@ import { cardKindName, CARD_STATUSES } from '../../shared/productionCards';
 import { clearRecentSearches, loadRecentSearches, rememberSearch } from '../../services/recentSearches';
 import { Highlight } from '../common/Highlight';
 import { DidYouMean, SearchHints, type SearchHint } from '../common/SearchHints';
+import { assignedWorkOnly } from '../../shared/assignedWork';
+import { COLLECTIONS } from '../../shared/collections';
+import type { MediaFolder } from '../../shared/mediaFolders';
 import { countLabel } from '../../shared/arabicPlural';
 
 interface CommandPaletteProps {
@@ -61,7 +64,7 @@ const KIND_LOOK: Record<RecentKind, { icon: React.ElementType; label: string }> 
   bulletin: { icon: ListVideo, label: 'نشرة' },
   card: { icon: ClipboardList, label: 'تكليف' },
 };
-const RESULT_GROUPS = ['الأخبار', 'النشرات', 'التكليفات', 'البرامج', 'الحلقات', 'الضيوف', 'المهام'];
+const RESULT_GROUPS = ['الأخبار', 'النشرات', 'التكليفات', 'البرامج', 'الحلقات', 'الضيوف', 'المهام', 'ملاحظاتي', 'مهامي الشخصية', 'الوسائط', 'مجلدات الوسائط'];
 const RESULT_FORMS = { one: 'نتيجة واحدة', two: 'نتيجتان', few: 'نتائج', many: 'نتيجة' };
 
 /** Current title of a remembered record, or null when it was deleted since. */
@@ -105,7 +108,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
-  const dataVersion = useLiveData(['news', 'programs', 'episodes', 'guests', 'tasks', 'bulletins', 'productionCards']);
+  const dataVersion = useLiveData(['news', 'programs', 'episodes', 'guests', 'tasks', 'bulletins', 'productionCards', 'personalNotes', 'personalTasks', 'media', 'mediaFolders']);
   const userId = currentUser?.id || '';
   const [recent, setRecent] = useState<RecentEntry[]>([]);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
@@ -168,8 +171,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     };
     const can = (permission: string) => !currentUser || RbacService.hasPermission(currentUser, permission);
     const actions: Result[] = [];
-    if (onQuickCreateNews && can('news.create') && matchesQuery(searchTerm, 'خبر جديد', 'انشاء كتابة مسودة')) {
+    if (onQuickCreateNews && can('news.create') && (!currentUser || RbacService.canOpenScreen(currentUser, 'news')) && matchesQuery(searchTerm, 'خبر جديد', 'انشاء كتابة مسودة')) {
       actions.push({ key: 'a-new-news', group: ACTIONS_GROUP, icon: FilePlus2, title: 'خبر جديد', meta: 'فتح محرر الخبر على مسودة فارغة', open: run(onQuickCreateNews) });
+    }
+    const canOpen = (nav: string) => !!currentUser && RbacService.canOpenScreen(currentUser, nav);
+    if (onOpenLink) {
+      if (canOpen('personal-tasks') && matchesQuery(searchTerm, 'مهمة شخصية جديدة', 'انشاء تذكير')) actions.push({ key: 'a-personal-task', group: ACTIONS_GROUP, icon: FilePlus2, title: 'مهمة شخصية جديدة', open: run(() => onOpenLink('/personal-tasks/new')) });
+      if (canOpen('tasks') && currentUser && !assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission)) && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser)) && matchesQuery(searchTerm, 'مهمة عمل جديدة', 'انشاء إسناد تكليف')) actions.push({ key: 'a-new-task', group: ACTIONS_GROUP, icon: FilePlus2, title: 'مهمة عمل جديدة', open: run(() => onOpenLink('/tasks/new')) });
+      if (canOpen('work-calendar') && matchesQuery(searchTerm, 'تقويم العمل', 'موعد يوم أسبوع شهر')) actions.push({ key: 'a-calendar', group: ACTIONS_GROUP, icon: CheckSquare, title: 'فتح تقويم العمل', open: run(() => onOpenLink('/work-calendar')) });
     }
     const screens: Result[] = onNavigate
       ? matchScreens(searchTerm, can).filter((s) => !currentUser || RbacService.canOpenScreen(currentUser, s.nav)).map((s) => ({ key: `s-${s.nav}`, group: SCREENS_GROUP, icon: ArrowUpLeft, title: s.label, open: run(() => onNavigate(s.nav)) }))
@@ -177,6 +186,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     if (!searchTerm.trim()) {
       const recentResults = recent.flatMap((entry): Result[] => {
+        const sourceScreen = { news: 'news', program: 'programs', episode: 'episodes', guest: 'guests', task: 'tasks', bulletin: 'bulletins', card: 'cards' }[entry.kind];
+        if (currentUser && !RbacService.canOpenScreen(currentUser, sourceScreen)) return [];
         const title = currentTitle(entry);
         if (title == null) return [];
         const look = KIND_LOOK[entry.kind];
@@ -189,14 +200,24 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const canScreen = (nav: string) => !!onOpenLink && (!currentUser || RbacService.canOpenScreen(currentUser, nav));
     const bulletins = canScreen('bulletins') ? r.bulletins : [];
     const cards = canScreen('cards') ? r.cards : [];
+    const extra: Result[] = [];
+    if (onOpenLink && currentUser) {
+      if (canOpen('personal-notes')) for (const note of ApiService.getPersonalNotes()) if (note.ownerId === currentUser.id && matchesQuery(searchTerm, note.title, note.body)) extra.push({ key: `note-${note.id}`, group: 'ملاحظاتي', icon: FileText, title: note.title, meta: note.body.slice(0, 150), open: run(() => onOpenLink(`/personal-notes/${encodeURIComponent(note.id)}`)) });
+      if (canOpen('personal-tasks')) for (const task of ApiService.getPersonalTasks()) if (task.ownerId === currentUser.id && matchesQuery(searchTerm, task.title, task.notes)) extra.push({ key: `pt-${task.id}`, group: 'مهامي الشخصية', icon: CheckSquare, title: task.title, meta: task.notes.slice(0, 150), open: run(() => onOpenLink(`/personal-tasks/${encodeURIComponent(task.id)}`)) });
+      if (canOpen('media')) {
+        for (const asset of ApiService.getMedia()) if (matchesQuery(searchTerm, asset.title, asset.fileName, asset.description, ...(asset.tags || []))) extra.push({ key: `media-${asset.id}`, group: 'الوسائط', icon: Video, title: asset.title || asset.fileName, meta: asset.description, open: run(() => onOpenLink(`/media/${encodeURIComponent(asset.id)}`)) });
+        for (const folder of dataStore.get<MediaFolder[]>(COLLECTIONS.mediaFolders.storageKey, [])) if (!folder.deletedAt && matchesQuery(searchTerm, folder.name)) extra.push({ key: `folder-${folder.id}`, group: 'مجلدات الوسائط', icon: ClipboardList, title: folder.name, open: run(() => onOpenLink(`/media/${encodeURIComponent(`folder:${folder.id}`)}`)) });
+      }
+    }
     return [
-      ...r.news.map((n) => ({ key: `n-${n.id}`, group: 'الأخبار', icon: FileText, title: n.title, meta: n.summary, badge: statusLabel(n.status, 'news'), news: n, open: pick('news', n.id, n.title) })),
+      ...(canOpen('news') ? r.news : []).map((n) => ({ key: `n-${n.id}`, group: 'الأخبار', icon: FileText, title: n.title, meta: n.summary, badge: statusLabel(n.status, 'news'), news: n, open: pick('news', n.id, n.title) })),
       ...bulletins.map((b) => ({ key: `b-${b.id}`, group: 'النشرات', icon: ListVideo, title: b.title, meta: [bulletinKindName(b.kind), `${b.date} ${b.startTime}`, b.editorName && `المحرر: ${b.editorName}`].filter(Boolean).join(' · '), badge: BULLETIN_STATUSES.find((x) => x.id === b.status)?.name, open: pick('bulletin', b.id, b.title) })),
       ...cards.map((c) => ({ key: `c-${c.id}`, group: 'التكليفات', icon: ClipboardList, title: c.title, meta: [cardKindName(c.kind), c.ownerName && `المسؤول: ${c.ownerName}`, c.brief].filter(Boolean).join(' · '), badge: CARD_STATUSES.find((x) => x.id === c.status)?.name, open: pick('card', c.id, c.title) })),
-      ...r.programs.map((p) => ({ key: `p-${p.id}`, group: 'البرامج', icon: Tv, title: p.name, meta: [p.presenterName && `تقديم: ${p.presenterName}`, p.producerName && `إنتاج: ${p.producerName}`].filter(Boolean).join(' · '), open: pick('program', p.id, p.name) })),
-      ...r.episodes.map((e) => ({ key: `e-${e.id}`, group: 'الحلقات', icon: Video, title: e.title, meta: `${e.programName} · حلقة ${e.episodeNumber} · ${e.broadcastDate || ''}`, badge: statusLabel(e.status, 'episode'), open: pick('episode', e.id, e.title) })),
-      ...r.guests.map((g) => ({ key: `g-${g.id}`, group: 'الضيوف', icon: Users, title: g.fullName, meta: [g.jobTitle, g.organization].filter(Boolean).join(' — '), open: pick('guest', g.id, g.fullName) })),
-      ...r.tasks.map((t) => ({ key: `t-${t.id}`, group: 'المهام', icon: CheckSquare, title: t.title, meta: t.assigneeName || t.assignedToName ? `المسند إليه: ${t.assigneeName || t.assignedToName}` : 'غير مسندة', badge: statusLabel(t.status, 'task'), open: pick('task', t.id, t.title) })),
+      ...(canOpen('programs') ? r.programs : []).map((p) => ({ key: `p-${p.id}`, group: 'البرامج', icon: Tv, title: p.name, meta: [p.presenterName && `تقديم: ${p.presenterName}`, p.producerName && `إنتاج: ${p.producerName}`].filter(Boolean).join(' · '), open: pick('program', p.id, p.name) })),
+      ...(canOpen('episodes') ? r.episodes : []).map((e) => ({ key: `e-${e.id}`, group: 'الحلقات', icon: Video, title: e.title, meta: `${e.programName} · حلقة ${e.episodeNumber} · ${e.broadcastDate || ''}`, badge: statusLabel(e.status, 'episode'), open: pick('episode', e.id, e.title) })),
+      ...(canOpen('guests') ? r.guests : []).map((g) => ({ key: `g-${g.id}`, group: 'الضيوف', icon: Users, title: g.fullName, meta: [g.jobTitle, g.organization].filter(Boolean).join(' — '), open: pick('guest', g.id, g.fullName) })),
+      ...(canOpen('tasks') ? r.tasks : []).map((t) => ({ key: `t-${t.id}`, group: 'المهام', icon: CheckSquare, title: t.title, meta: t.assigneeName || t.assignedToName ? `المسند إليه: ${t.assigneeName || t.assignedToName}` : 'غير مسندة', badge: statusLabel(t.status, 'task'), open: pick('task', t.id, t.title) })),
+      ...extra,
       ...actions,
       ...screens,
     ];

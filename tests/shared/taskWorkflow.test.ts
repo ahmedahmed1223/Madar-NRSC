@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stampTaskWorkflow, taskTiming, taskTransitionError, taskWorkflowOptions } from '../../src/shared/taskWorkflow';
+import { stampTaskWorkflow, taskOverdueLabel, taskOverdueMs, taskTiming, taskTransitionError, taskWorkflowError, taskWorkflowOptions } from '../../src/shared/taskWorkflow';
 import type { EditorialTask } from '../../src/types';
 
 const initial: EditorialTask = { id: 'task-duration', title: 'إعداد التقرير', priority: 'NORMAL', status: 'TODO' };
@@ -27,5 +27,69 @@ describe('task execution workflow', () => {
     expect(taskWorkflowOptions('DONE', { reopenManagersOnly: true }, false)).toEqual([]);
     expect(taskTransitionError(initial, { ...initial, status: 'BLOCKED' }, { requireBlockedReason: true }, false)).toBeTruthy();
     expect(taskTransitionError(initial, { ...initial, status: 'CANCELLED' }, {}, false)).toBeTruthy();
+  });
+
+  it('validates extended TaskWorkflowRules and enforces checklist and deliverable completion gates', () => {
+    expect(taskWorkflowError({
+      requireReview: true,
+      requireBlockedReason: true,
+      reopenManagersOnly: false,
+      requireChecklistComplete: true,
+      requireDeliverableOrNote: true,
+      allowSelfClaim: true,
+      allowAssigneeCreateOwn: true,
+    })).toBeNull();
+    expect(taskWorkflowError({ unknownRule: true })).toBeTruthy();
+
+    const withChecklist: EditorialTask = {
+      ...initial,
+      status: 'IN_PROGRESS',
+      checklist: [
+        { id: 'c1', text: 'التحقق من الصوت', done: true },
+        { id: 'c2', text: 'التصدير النهائي', done: false },
+      ],
+    };
+    expect(taskTransitionError(withChecklist, { ...withChecklist, status: 'IN_REVIEW' }, { requireChecklistComplete: true }, false)).toContain('قائمة التحقق');
+    expect(taskTransitionError(withChecklist, { ...withChecklist, status: 'COMPLETED' }, { requireChecklistComplete: true }, true)).toContain('قائمة التحقق');
+    const allDone = { ...withChecklist, checklist: withChecklist.checklist!.map((c) => ({ ...c, done: true })) };
+    expect(taskTransitionError(withChecklist, { ...allDone, status: 'IN_REVIEW' }, { requireChecklistComplete: true }, false)).toBeNull();
+
+    expect(taskTransitionError(withChecklist, { ...withChecklist, status: 'IN_REVIEW' }, { requireDeliverableOrNote: true }, false)).toContain('ملاحظة تسليم');
+    expect(taskTransitionError(withChecklist, { ...withChecklist, status: 'IN_REVIEW', deliveryNote: 'تم التسليم على الخادم' }, { requireDeliverableOrNote: true }, false)).toBeNull();
+    expect(taskTransitionError(withChecklist, {
+      ...withChecklist,
+      status: 'IN_REVIEW',
+      deliverables: [{ id: 'd1', kind: 'link', name: 'النسخة النهائية', url: 'https://example.com/final.mp4' }],
+    }, { requireDeliverableOrNote: true }, false)).toBeNull();
+  });
+});
+
+describe('overdue tasks', () => {
+  const dueDate = at(0);
+  const active = { ...initial, dueDate };
+  const due = Date.parse(dueDate);
+
+  it.each([
+    [-1, ''],
+    [0, ''],
+    [1, 'أقل من دقيقة'],
+    [59_999, 'أقل من دقيقة'],
+    [60_000, 'دقيقة واحدة'],
+    [120_000, 'دقيقتين'],
+    [3_599_999, '59 دقيقة'],
+    [3_600_000, 'ساعة واحدة'],
+    [86_399_999, '23 ساعة'],
+    [86_400_000, 'يوم واحد'],
+  ])('formats the elapsed duration at %d ms from the deadline', (offset, label) => {
+    expect(taskOverdueLabel(taskOverdueMs(active, due + offset))).toBe(label);
+  });
+
+  it('leaves completed, cancelled and undated tasks out of overdue counts', () => {
+    const now = due + 3_600_000;
+    expect(taskOverdueMs({ ...active, status: 'COMPLETED' }, now)).toBe(0);
+    expect(taskOverdueMs({ ...active, status: 'DONE' }, now)).toBe(0);
+    expect(taskOverdueMs({ ...active, status: 'CANCELLED' }, now)).toBe(0);
+    expect(taskOverdueMs(initial, now)).toBe(0);
+    expect(taskOverdueMs({ ...active, dueDate: 'invalid' }, now)).toBe(0);
   });
 });

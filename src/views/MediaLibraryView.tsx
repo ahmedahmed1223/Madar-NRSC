@@ -1,7 +1,11 @@
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
+import { CollectionPager } from '../components/common/CollectionPager';
+import { QueueDateRange } from '../components/common/QueueDateRange';
+import { inDayRange } from '../services/logFilters';
 import { confirmDialog } from '../services/dialogs';
 import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
+import { dataStore } from '../services/dataStore';
 import { VIDEO_STATUSES, isVideoReady, videoStatusName } from '../shared/production';
 import { FormPage } from '../components/common/FormPage';
 import { RbacService } from '../services/rbacService';
@@ -10,13 +14,15 @@ import { notify } from '../services/notify';
 import { navigateTo } from '../services/uiEvents';
 import React, { useEffect, useRef, useState } from 'react';
 import { ACCEPTED_UPLOAD_TYPES, UploadedFile, discardMediaUpload, mediaTypeForMime, readMediaDuration, uploadMediaFile } from '../services/mediaUpload';
-import { storageClient } from '../services/storageClient';
+import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
+import { MediaFolderBar, useMediaFolders } from '../components/media/MediaFolderBar';
+import { MediaSourceFilter, MediaUploadDestination, mediaUploadId, useMediaStorageFilter, type UploadDestination } from '../components/media/MediaStorageControls';
 import { MediaEditorialPanel } from '../components/media/MediaEditorialPanel';
 import { MediaQuoteDialog } from '../components/media/MediaQuoteDialog';
 import { ExternalLinkPanel } from '../components/common/ExternalLinkPanel';
 import { mediaRightsIssue, type MediaTranscriptSegment } from '../shared/mediaEditorial';
-import { TARGET_NAMES, type StorageCopy, type StorageStatus } from '../shared/storage';
+import { TARGET_NAMES, type StorageLocations, type StorageStatus } from '../shared/storage';
 import { UploadCloud, Image as ImageIcon, Video, Music, FileText, Search, Tag, Trash2, Eye, X, Sparkles, Copy, Check, Clock, HardDrive, Download } from 'lucide-react';
 import { MediaAsset, MediaType, User } from '../types';
 
@@ -54,6 +60,13 @@ const MEDIA_FILTERS = [
   { id: 'DOCUMENT', label: 'الوثائق' },
 ] as const;
 type MediaFilter = (typeof MEDIA_FILTERS)[number]['id'];
+type MediaOrder = 'library' | 'newest' | 'oldest' | 'name';
+
+function mediaOrder(order: Exclude<MediaOrder, 'library'>, a: MediaAsset, b: MediaAsset): number {
+  if (order === 'name') return (a.title || a.fileName).localeCompare(b.title || b.fileName, 'ar', { numeric: true });
+  return Number(!a.createdAt) - Number(!b.createdAt) ||
+    (order === 'oldest' ? 1 : -1) * (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
+}
 const mediaFilterType = (asset: MediaAsset) => asset.mediaType === 'PDF' ? 'DOCUMENT' : asset.mediaType;
 
 const TAG_SUGGESTIONS = [
@@ -104,21 +117,37 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const usageCount = (id: string) => usageMap.get(id) || 0;
   // Same rule as the server: media.delete, or the owner with upload rights.
   const canDeleteAsset = (a: MediaAsset) =>
-    RbacService.hasPermission(currentUser, 'media.delete') || (canUpload && [a.ownerId, a.uploadedById].includes(currentUser.id));
+    (!a.privateMessageMedia || a.ownerId === currentUser.id) &&
+    (RbacService.hasPermission(currentUser, 'media.delete') || (canUpload && [a.ownerId, a.uploadedById].includes(currentUser.id)));
   const [selectedType, setSelectedType] = useState<MediaFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [uploadedFrom, setUploadedFrom] = useState('');
+  const [uploadedTo, setUploadedTo] = useState('');
+  const [order, setOrder] = useState<MediaOrder>('library');
+  const sourceFilter = useMediaStorageFilter(mediaAssets);
+  const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
+  const [destination, setDestination] = useState<UploadDestination>('default');
+  const [dropboxOpen, setDropboxOpen] = useState(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [previewAsset, setPreviewAsset] = useState<MediaAsset | null>(null);
   const [quote, setQuote] = useState<{ asset: MediaAsset; segment: MediaTranscriptSegment }>();
   const canQuote = (RbacService.hasPermission(currentUser, 'news.create') && RbacService.canOpenScreen(currentUser, 'news')) ||
     (RbacService.hasPermission(currentUser, 'requests.create') && RbacService.canOpenScreen(currentUser, 'requests'));
   useEffect(() => {
-    setPreviewAsset(previous => previous ? mediaAssets.find(asset => asset.id === previous.id) || previous : previous);
+    setPreviewAsset(previous => previous ? mediaAssets.find(asset => asset.id === previous.id) || null : null);
   }, [mediaAssets]);
   const previewPlayer = useRef<HTMLMediaElement | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   useEffect(() => {
+    if (focusId && !focusId.startsWith('folder:')) void dataStore.loadReferences('media', [focusId]).catch(() => undefined);
+  }, [focusId]);
+  useEffect(() => {
     if (!focusId) return;
+    if (focusId.startsWith('folder:')) {
+      folders.open(focusId.slice(7));
+      setSearchQuery('');
+      return;
+    }
     const asset = mediaAssets.find((a) => a.id === focusId);
     if (asset) setPreviewAsset(asset);
     // Only when another item is asked for, not on every library change.
@@ -134,7 +163,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [storage, setStorage] = useState<StorageStatus | null>(null);
   const [keepInShare, setKeepInShare] = useState(true);
   const [showExternal, setShowExternal] = useState(false);
-  const [copies, setCopies] = useState<Record<string, StorageCopy[]>>({});
+  const [locations, setLocations] = useState<{ id: string; data?: StorageLocations; failed?: boolean } | null>(null);
   useEffect(() => {
     let active = true;
     storageClient.status().then((st) => active && setStorage(st)).catch(() => undefined);
@@ -144,21 +173,27 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   }, []);
   const externalSources = availableSources(storage);
   const shareOffered = !!storage?.share.enabled && storage.share.mode !== 'none' && storage.isLocal;
-  const clouds = storage ? (['dropbox', 'gdrive'] as const).filter((c) => storage[c].enabled && storage[c].connected).map((c) => TARGET_NAMES[c]) : [];
-  const uploadIdOf = (a?: MediaAsset | null) => {
-    const url = a?.url || a?.fileUrl || '';
-    const m = /^\/api\/v1\/media\/files\/([A-Za-z0-9_-]+)/.exec(url);
-    return m ? m[1] : null;
-  };
-  const previewUploadId = uploadIdOf(previewAsset);
+  const previewUrl = previewAsset?.fileUrl || previewAsset?.url || '';
+  const previewUploadId = previewAsset ? mediaUploadId(previewAsset) : undefined;
+  const previewLocations = locations?.id === previewUploadId ? locations : null;
   useEffect(() => {
-    if (!previewUploadId || !storage) return;
+    if (!previewUploadId) return;
     let active = true;
-    storageClient.copies([previewUploadId]).then((map) => active && setCopies((prev) => ({ ...prev, ...map }))).catch(() => undefined);
+    const refreshLocations = async () => {
+      try {
+        const data = await storageClient.locations(previewUploadId);
+        if (active) setLocations({ id: previewUploadId, data });
+      } catch {
+        if (active) setLocations({ id: previewUploadId, failed: true });
+      }
+    };
+    void refreshLocations();
+    const timer = window.setInterval(refreshLocations, 15_000);
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
-  }, [previewUploadId, storage]);
+  }, [previewUploadId]);
   const shareAddress = (relative?: string) => {
     const root = storage?.share.displayPath || '';
     if (!relative) return '';
@@ -167,7 +202,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const canApproveVideo = RbacService.hasPermission(currentUser, 'news.approve') || RbacService.hasPermission(currentUser, 'media.delete');
   const [tagsInput, setTagsInput] = useState('');
   const [description, setDescription] = useState('');
-  const [uploaded, setUploaded] = useState<UploadedFile | null>(null);
+  const [uploaded, setUploaded] = useState<(UploadedFile & { source?: ExternalSource }) | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [retryFile, setRetryFile] = useState<File | null>(null);
@@ -196,15 +231,22 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const handleSaveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!previewAsset || savingEdit) return;
-    if (!editTitle.trim()) {
+    const nextTitle = editTitle.trim();
+    if (!nextTitle) {
       notify({ type: 'error', message: 'عنوان المادة مطلوب' });
       return;
     }
     setSavingEdit(true);
     try {
+      const previousTitle = previewAsset.title || previewAsset.fileName;
+      if (nextTitle !== (previewAsset.title || '') && !await confirmDialog({
+        title: 'إعادة تسمية مادة الوسائط',
+        message: 'تغيير اسم «' + previousTitle + '» إلى «' + nextTitle + '»؟',
+        confirmLabel: 'تأكيد إعادة التسمية',
+      })) return;
       const tags = splitTags(editTags);
       const updated = apiService.updateMedia(previewAsset.id, {
-        title: editTitle.trim(),
+        title: nextTitle,
         description: editDescription.trim(),
         tags: tags.length > 0 ? tags : ['عام'],
       });
@@ -217,11 +259,12 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     }
   };
 
-  const handleOpenUpload = () => {
+  const handleOpenUpload = (imported?: ImportedFile) => {
     setTitle('');
     setMediaType('IMAGE');
     setFileUrl('');
     setDurationSeconds(0);
+    setDestination('default');
     setKeepInShare(apiService.getSettings().storage?.share?.copyByDefault ?? true);
     setShowExternal(false);
     setTagsInput('');
@@ -231,6 +274,12 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     setUploadError(null);
     setRetryFile(null);
     setIsUploadModalOpen(true);
+    if (imported) {
+      setUploaded({ ...imported, source: 'dropbox' });
+      setTitle(imported.originalName.replace(/\.[^.]+$/, ''));
+      setFileUrl(imported.url);
+      setMediaType(mediaTypeForMime(imported.mimeType));
+    }
   };
 
   const closeUpload = () => {
@@ -253,7 +302,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     setUploadProgress(0);
     const selection = ++uploadSelection.current;
     setDurationSeconds(0);
-    const task = uploadMediaFile(file, setUploadProgress, { keepInSharedFolder: shareOffered && keepInShare });
+    const task = uploadMediaFile(file, setUploadProgress, { keepInSharedFolder: destination !== 'local' && shareOffered && keepInShare,
+      cloudTargets: destination === 'default' ? undefined : destination === 'local' ? [] : [destination] });
     activeUpload.current = task;
     try {
       // The real length of a clip, read while it uploads.
@@ -313,6 +363,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       fileSizeBytes: uploaded?.sizeBytes,
       durationSeconds: (mediaType === 'VIDEO' || mediaType === 'AUDIO') && Number(durationSeconds) > 0 ? Number(durationSeconds) : undefined,
       uploadedById: currentUser.id,
+      folderId: folders.folder?.id ?? null,
       uploadedByName: currentUser.fullName,
       description: description.trim(),
       tags: tags.length > 0 ? tags : ['عام'],
@@ -334,16 +385,23 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   };
 
   const filteredAssets = (mediaAssets || []).filter((a) => {
-    if (selectedType !== 'ALL' && mediaFilterType(a) !== selectedType) return false;
+    if (!inDayRange(a.createdAt, uploadedFrom, uploadedTo) || !folders.accepts(a) || !sourceFilter.accepts(a) || (selectedType !== 'ALL' && mediaFilterType(a) !== selectedType)) return false;
     if (searchQuery.trim()) {
       return matchesQuery(searchQuery, a.title, a.fileName, (a as any).originalName, a.description, a.tags || []);
     }
     return true;
   });
-  const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}`);
+  if (order !== 'library') filteredAssets.sort((a, b) => mediaOrder(order, a, b));
+  const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}|${sourceFilter.source}|${folders.folder?.id ?? ''}|${folders.searchEverywhere}|${uploadedFrom}|${uploadedTo}|${order}`);
   const typeCounts = { ALL: mediaAssets.length, IMAGE: 0, VIDEO: 0, AUDIO: 0, DOCUMENT: 0 };
   for (const asset of mediaAssets) typeCounts[mediaFilterType(asset)]++;
-  const resetFilters = () => { setSearchQuery(''); setSelectedType('ALL'); };
+  const resetFilters = () => {
+    setSearchQuery(''); setSelectedType('ALL'); sourceFilter.setSource('all');
+    setUploadedFrom(''); setUploadedTo(''); setOrder('library');
+  };
+  const hasMoreMedia = searchQuery.trim()
+    ? dataStore.collectionSearchHasMore('media', searchQuery.trim())
+    : dataStore.collectionHasMore('media');
 
   const getMediaIcon = (type: MediaType) => {
     switch (type) {
@@ -374,15 +432,18 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         {canUpload && (
         <button
           type="button"
-          onClick={handleOpenUpload}
+          onClick={() => handleOpenUpload()}
           className="flex items-center gap-2 min-h-11 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold self-start sm:self-auto"
         >
           <UploadCloud className="w-4 h-4" />
           رفع مادة وسائط جديدة
         </button>
         )}
+        {externalSources.includes('dropbox') && <button type="button" onClick={() => setDropboxOpen(true)} className="min-h-11 rounded-xl border border-blue-200 px-4 text-sm font-bold text-blue-800 hover:bg-blue-50">تصفّح Dropbox</button>}
         {canUpload && <ExternalLinkPanel kind="upload" />}
       </div>
+
+      <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} />
 
       {/* Filter Bar */}
       <div role="group" aria-label="تصفية مكتبة الوسائط" className="bg-white p-3 rounded-xl border border-slate-200 grid gap-2 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center">
@@ -419,13 +480,43 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         />
       </div>
 
+      <div className="flex flex-wrap items-center gap-3">
+        {!!searchQuery.trim() && <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={folders.searchEverywhere} onChange={event => folders.setSearchEverywhere(event.target.checked)} /> البحث في كل المجلدات</label>}
+        <MediaSourceFilter value={sourceFilter.source} onChange={sourceFilter.setSource} />
+        <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">ترتيب المواد
+          <select value={order} onChange={event => setOrder(event.target.value as MediaOrder)}
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm">
+            <option value="library">ترتيب المكتبة</option><option value="newest">آخر المرفوعات</option>
+            <option value="oldest">الأقدم رفعًا</option><option value="name">اسم المادة</option>
+          </select>
+        </label>
+        <QueueDateRange label="تاريخ الرفع" from={uploadedFrom} to={uploadedTo}
+          onFrom={setUploadedFrom} onTo={setUploadedTo} />
+        {(uploadedFrom || uploadedTo || order !== 'library') && <button type="button"
+          className="min-h-11 self-end rounded-lg border border-slate-300 px-3 text-sm"
+          onClick={() => { setUploadedFrom(''); setUploadedTo(''); setOrder('library'); }}>إعادة ضبط الفترة والترتيب</button>}
+        {hasMoreMedia && (uploadedFrom || uploadedTo || order !== 'library') && <p className="basis-full text-xs text-slate-700">
+          تُحدَّث النتيجة عند تحميل المزيد من المواد.
+        </p>}
+        {sourceFilter.loading && <p role="status" className="text-sm text-slate-600">جارٍ التحقق من أماكن التخزين…</p>}
+        {sourceFilter.error && <div className="flex items-center gap-2 text-sm"><p role="alert" className="text-rose-800">{sourceFilter.error}</p><button type="button" onClick={sourceFilter.retry} className="min-h-11 rounded-lg px-2 font-bold text-blue-800">إعادة المحاولة</button></div>}
+      </div>
+
       {/* Assets Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
         {assetPage.visible.map((asset) => (
           <article
             key={asset.id}
+            draggable={folders.mayMove(asset)}
+            onDragStart={event => {
+              if (!folders.mayMove(asset)) { event.preventDefault(); return; }
+              const ids = folders.selected.has(asset.id) ? Array.from(folders.selected) : [asset.id];
+              event.dataTransfer.setData('application/x-madar-media-ids', JSON.stringify(ids));
+              event.dataTransfer.effectAllowed = 'move';
+            }}
             className="min-w-0 bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col hover:border-blue-300 transition-colors"
           >
+            {folders.selecting && folders.mayMove(asset) && <label className="flex min-h-11 items-center gap-2 border-b border-slate-200 px-3 text-sm font-semibold"><input type="checkbox" checked={folders.selected.has(asset.id)} onChange={() => folders.toggle(asset.id)} aria-label={`تحديد ${asset.title || asset.fileName}`} />تحديد</label>}
             {/* Visual Thumbnail */}
             <div className="theme-fixed relative aspect-video bg-slate-900 flex items-center justify-center overflow-hidden">
               {asset.mediaType === 'IMAGE' ? (
@@ -530,11 +621,16 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      if ((await confirmDialog(`حذف المادة «${asset.title || asset.fileName}» نهائياً مع ملفها؟`))) onDeleteMedia(asset.id);
+                      const name = asset.title || asset.fileName;
+                      const message = asset.privateMessageMedia
+                        ? `إزالة مرجع المرفق «${name}» من مكتبة الوسائط؟ يبقى الملف في الرسالة.`
+                        : `نقل «${name}» إلى سلة المحذوفات؟ يمكنك استعادة المادة وملفها ما دامت في السلة.`;
+                      const action = asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات';
+                      if (await confirmDialog({ title: action, message, confirmLabel: action, danger: true })) onDeleteMedia(asset.id);
                     }}
-                    className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                    title="حذف من الأرشيف"
-                    aria-label={`حذف المادة: ${asset.title || asset.fileName}`}
+                    className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                    title={asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات'}
+                    aria-label={`${asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات'}: ${asset.title || asset.fileName}`}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -545,10 +641,10 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           </article>
         ))}
 
-        {filteredAssets.length === 0 && (
+        {filteredAssets.length === 0 && !sourceFilter.loading && !sourceFilter.error && (
           <div className="col-span-full py-16 flex flex-col items-center justify-center text-slate-500 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
             <HardDrive className="w-10 h-10 mb-3 text-slate-400" aria-hidden="true" />
-            <p role="status" className="font-semibold text-sm">{mediaAssets.length === 0 ? 'المكتبة فارغة.' : 'لا مواد تطابق البحث أو النوع المختار.'}</p>
+            <p role="status" className="font-semibold text-sm">{mediaAssets.length === 0 ? 'المكتبة فارغة.' : 'لا مواد تطابق الفلاتر الحالية.'}</p>
             {mediaAssets.length > 0 ? (
               <button type="button" onClick={resetFilters} className="min-h-11 px-3 text-sm font-semibold text-blue-700 hover:underline">مسح الفلاتر</button>
             ) : canUpload && <p className="text-xs text-slate-500 mt-1">ارفع ملفاً من «رفع مادة وسائط جديدة».</p>}
@@ -556,6 +652,14 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         )}
       </div>
       <ShowMore remaining={assetPage.remaining} onMore={assetPage.showMore} onAll={assetPage.showAll} noun="مادة" />
+      <CollectionPager collection="media" query={searchQuery} noun="المواد" />
+
+      <Modal isOpen={dropboxOpen} onClose={() => setDropboxOpen(false)} title="تصفّح Dropbox">
+        <ExternalFilePicker sources={['dropbox']} onPicked={canUpload ? file => {
+          setDropboxOpen(false);
+          handleOpenUpload(file);
+        } : undefined} />
+      </Modal>
 
       {/* Upload Modal */}
       <FormPage
@@ -566,6 +670,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         maxWidth="lg"
       >
         <form onSubmit={handleSaveUpload} className="space-y-4">
+          {!uploaded?.source && <MediaUploadDestination value={destination} onChange={setDestination} status={storage}
+            disabled={uploadProgress !== null || !!uploaded || !!retryFile} share={keepInShare} onShare={setKeepInShare} />}
           {/* File upload */}
           <div className="p-3 bg-blue-50/50 rounded-xl border border-blue-100 space-y-2">
             <label htmlFor="media-file-input" className="text-2xs font-bold text-blue-800 flex items-center gap-1">
@@ -590,18 +696,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             )}
             {uploaded && (
               <p className="text-2xs text-emerald-700 font-semibold">
-                تم رفع الملف: {uploaded.originalName} ({(uploaded.sizeBytes / (1024 * 1024)).toFixed(2)} MB)
+                {uploaded.source ? `أُضيف الملف من ${TARGET_NAMES[uploaded.source]}` : 'تم رفع الملف'} — {uploaded.originalName} ({(uploaded.sizeBytes / (1024 * 1024)).toFixed(2)} MB)
               </p>
             )}
             {uploadError && <p role="alert" className="text-sm text-rose-800 font-semibold">{uploadError}</p>}
             {uploadError && retryFile && <button type="button" className="min-h-11 px-3 bg-white border border-blue-300 rounded-lg text-sm font-bold text-blue-700 hover:bg-blue-50" onClick={() => void handleFileSelected(retryFile)}>إعادة محاولة رفع الملف</button>}
-            {shareOffered && (
-              <label className="flex items-center gap-2 min-h-11 text-xs text-slate-800">
-                <input type="checkbox" className="w-4 h-4" checked={keepInShare} disabled={uploadProgress !== null || !!uploaded || !!retryFile} onChange={(e) => setKeepInShare(e.target.checked)} />
-                احفظ نسخة في المجلد المشترك{storage?.share.displayPath ? <span dir="ltr" className="text-slate-500">({storage.share.displayPath})</span> : null}
-              </label>
-            )}
-            {clouds.length > 0 && <p className="text-2xs text-slate-600">يُنسخ الملف تلقائياً إلى {clouds.join(' و')} بعد حفظ المادة.</p>}
             {externalSources.length > 0 && !uploaded && (
               <button type="button" onClick={() => setShowExternal((v) => !v)} aria-expanded={showExternal} className="min-h-10 text-xs font-bold text-blue-700 underline">
                 {showExternal ? 'إخفاء' : `أو أضف ملفاً موجوداً في ${externalSources.map((x) => TARGET_NAMES[x]).join(' أو ')}`}
@@ -610,8 +709,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             {showExternal && !uploaded && (
               <ExternalFilePicker
                 sources={externalSources}
-                onPicked={(file) => {
-                  setUploaded(file);
+                onPicked={(file, source) => {
+                  setUploaded({ ...file, source });
                   setFileUrl(file.url);
                   setMediaType(mediaTypeForMime(file.mimeType));
                   if (!title.trim()) setTitle(file.originalName.replace(/\.[^.]+$/, ''));
@@ -995,28 +1094,36 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 )}
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">تم الرفع بواسطة:</span>
+                <span className="text-slate-500">أُضيف بواسطة</span>
                 <span className="font-semibold text-slate-800">{previewAsset.uploadedByName || 'النظام'}</span>
               </div>
-              {previewUploadId && (copies[previewUploadId] || []).length > 0 && (
+              {previewUploadId && (
                 <div className="pt-1 border-t border-slate-200 space-y-1">
-                  <span className="text-slate-500 block">نسخ الملف:</span>
-                  <ul className="space-y-1">
-                    {copies[previewUploadId].map((c) => (
-                      <li key={c.target} className="flex flex-wrap items-center gap-2 text-slate-700">
-                        <span className={`px-1.5 py-0.5 rounded-md text-2xs font-bold ${c.state === 'DONE' ? 'bg-emerald-50 text-emerald-800' : c.state === 'FAILED' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-900'}`}>
-                          {TARGET_NAMES[c.target]} · {c.state === 'DONE' ? 'محفوظ' : c.state === 'FAILED' ? 'تعذّر النسخ' : 'يُنسخ'}
-                        </span>
-                        {c.target === 'share' && c.state === 'DONE' && storage?.isLocal && c.path && (
-                          <button type="button" onClick={() => navigator.clipboard.writeText(shareAddress(c.path))} className="min-h-9 px-2 rounded-md border border-slate-300 text-2xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1">
-                            <Copy className="w-3 h-3" aria-hidden="true" /> نسخ المسار في الشبكة
-                          </button>
-                        )}
-                        {c.target === 'dropbox' && c.path && <span className="text-2xs text-slate-500 break-all" dir="auto">{c.path}</span>}
-                      </li>
-                    ))}
-                  </ul>
+                  <span className="text-slate-500 block">أماكن حفظ الملف</span>
+                  {previewLocations?.failed ? (
+                    <p className="text-slate-600">تعذر قراءة أماكن حفظ الملف.</p>
+                  ) : previewLocations?.data ? (
+                    <ul className="space-y-1">
+                      <li className="text-slate-700">{previewLocations.data.local ? 'الخادم · نسخة متاحة' : 'الخادم · لا توجد نسخة'}</li>
+                      {previewLocations.data.copies.map((c) => (
+                        <li key={c.target} className="flex flex-wrap items-center gap-2 text-slate-700">
+                          <span className={`px-1.5 py-0.5 rounded-md text-2xs font-bold ${c.state === 'DONE' ? 'bg-emerald-50 text-emerald-800' : c.state === 'FAILED' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-900'}`}>
+                            {TARGET_NAMES[c.target]} · {c.state === 'DONE' ? 'نسخة مسجّلة' : c.state === 'FAILED' ? 'تعذّر النسخ' : 'بانتظار النسخ'}
+                          </span>
+                          {c.target === 'share' && c.state === 'DONE' && c.path && (
+                            <button type="button" onClick={() => navigator.clipboard.writeText(shareAddress(c.path))} className="min-h-9 px-2 rounded-md border border-slate-300 text-2xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1">
+                              <Copy className="w-3 h-3" aria-hidden="true" /> {storage?.share.displayPath ? 'نسخ المسار في الشبكة' : 'نسخ المسار النسبي'}
+                            </button>
+                          )}
+                          {c.target === 'dropbox' && c.path && <span className="text-2xs text-slate-500 break-all" dir="auto">{c.path}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="text-slate-600">جارٍ قراءة أماكن الحفظ…</p>}
                 </div>
+              )}
+              {!previewUploadId && /^https?:\/\//i.test(previewUrl) && (
+                <p className="pt-1 border-t border-slate-200 text-slate-700">مصدر الملف · رابط خارجي</p>
               )}
               {previewAsset.durationSeconds && (
                 <div className="flex justify-between">
@@ -1070,12 +1177,17 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      if (!(await confirmDialog(`حذف المادة «${previewAsset.title || previewAsset.fileName}» نهائياً مع ملفها؟`))) return;
+                      const name = previewAsset.title || previewAsset.fileName;
+                      const message = previewAsset.privateMessageMedia
+                        ? `إزالة مرجع المرفق «${name}» من مكتبة الوسائط؟ يبقى الملف في الرسالة.`
+                        : `نقل «${name}» إلى سلة المحذوفات؟ يمكنك استعادة المادة وملفها ما دامت في السلة.`;
+                      const action = previewAsset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات';
+                      if (!(await confirmDialog({ title: action, message, confirmLabel: action, danger: true }))) return;
                       const id = previewAsset.id;
                       setPreviewAsset(null);
                       onDeleteMedia(id);
                     }}
-                    className="inline-flex items-center gap-1.5 min-h-11 px-3 py-1.5 text-xs font-bold border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 rounded-xl"
+                    className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-3 py-1.5 text-xs font-bold border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 rounded-xl"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     حذف
@@ -1084,7 +1196,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setPreviewAsset(null)}
-                  className="min-h-11 px-4 py-1.5 text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 rounded-xl"
+                  className="min-h-11 sm:min-h-10 px-4 py-1.5 text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-xl"
                 >
                   إغلاق
                 </button>

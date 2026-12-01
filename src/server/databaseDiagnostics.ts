@@ -1,8 +1,10 @@
 import type { NewsroomDatabase } from './db';
 import type { BackupStatus } from '../shared/databaseDiagnostics';
+import { storageOf } from '../shared/storage';
 import { backupIncidents } from './backupIncidents';
 import { lastVerifiedExternalBackup } from './backupDelivery';
 import { readRehearsalEvidence } from './databaseRecovery';
+import { listAllBackupFiles, type BackupTransportConfig } from './primaryBackupStorage';
 
 function attempt(value: string | undefined | null): BackupStatus['lastAttempt'] {
   try {
@@ -36,14 +38,21 @@ export function nextBackupDelayMs(
   return Math.max(Math.min(intervalMs, 60 * 1000), intervalMs - elapsed);
 }
 
-export function backupStatus(db: NewsroomDatabase, intervalHours: number, destinations: { backupDirectory?: string; backupRemote?: string } = {}): BackupStatus {
-  const files = db.listBackups();
+export function backupStatus(db: NewsroomDatabase, intervalHours: number, destinations: BackupTransportConfig = {}): BackupStatus {
+  const effectiveInterval = scheduledBackupInterval(db, intervalHours);
+  const files = listAllBackupFiles(db);
   const lastSnapshotAt = files[0]?.createdAt || null;
   const lastAttempt = attempt(db.getMeta('backup_last_attempt'));
   const lastDelivery = attempt(db.getMeta('backup_last_delivery'));
   const lastCompleteDeliveryAt = lastDelivery?.status === 'ok' ? Date.parse(lastDelivery.at) : NaN;
-  return { lastSnapshotAt, count: files.length, intervalHours, incidents: backupIncidents(db),
-    overdue: intervalHours > 0 && (!Number.isFinite(lastCompleteDeliveryAt) || Date.now() - lastCompleteDeliveryAt > intervalHours * 3600000),
+  const primaryTarget = storageOf(db.getRow('settings', 'singleton')?.d).primaryBackups;
+  return { lastSnapshotAt, count: files.length, intervalHours: effectiveInterval, primaryTarget, primaryDisabled: primaryTarget === 'none', incidents: backupIncidents(db),
+    overdue: effectiveInterval > 0 && (!Number.isFinite(lastCompleteDeliveryAt) || Date.now() - lastCompleteDeliveryAt > effectiveInterval * 3600000),
     lastAttempt, lastDelivery,
     lastVerifiedExternal: lastVerifiedExternalBackup(db, destinations), lastRehearsal: rehearsal(readRehearsalEvidence(db.dataDir)) };
+}
+
+export function scheduledBackupInterval(db: NewsroomDatabase, serverIntervalHours: number): number {
+  const storage = storageOf(db.getRow('settings', 'singleton')?.d);
+  return storage.primaryBackups !== 'none' && storage.scheduledBackups ? serverIntervalHours : 0;
 }

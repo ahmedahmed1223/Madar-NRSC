@@ -1,5 +1,17 @@
 # Production Operations
 
+## تشغيل البناء وقياس الحمل
+
+يقدّم خادم الإنتاج ملفات الواجهة من `dist/` ويشغّل Node من `dist-server/server.cjs`.
+عند نسخ البناء يدويًا احتفظ بالمجلدين وشغّل `npm start` من جذر التطبيق.
+اجعل جذر الويب في الوكيل العكسي منفصلًا عن ملفات الخادم وخرائط المصدر.
+
+للقياس المحلي استخدم `npx tsx scripts/benchmark-newsroom.ts`. ينشئ القياس بيئة
+SQLite مؤقتة و50 حسابًا وأربع محطات و5,000 خبر. يقيس المئين 95 لتسجيل الدخول
+والتهيئة وحفظ التكليف وقراءة التغييرات والبحث في الأرشيف، ويطابق التكليفات
+مع ما استلمه الزملاء. احفظ ناتج الأمر لكل نسخة على الجهاز نفسه. استخدم
+المناوبة أدناه لقياس الوصول بين المحطات وعلى الأجهزة التي تستخدمها غرفة الأخبار.
+
 ## مناوبة مشتركة عبر المحطات
 
 استخدم [ملف تشغيل المناوبة](../docker-compose.rehearsal.yml) على خادم مستقل يشغّل Docker Compose. وجّه اسم نطاق الاختبار إلى الخادم وأتح منافذ HTTP وHTTPS لإصدار الشهادة. يحفظ الملف بيانات المناوبة ونسخها الاحتياطية في مجلدات Docker مخصصة، ويمرّر الوصول إلى مدار عبر HTTPS.
@@ -34,11 +46,13 @@ Missing files fail the backup instead of producing a success message.
   bind that volume to another disk so losing the data volume does not lose the backups.
 - `BACKUP_REMOTE`: `remote:path` configured in rclone (S3-compatible storage, Azure Blob, Google Cloud Storage, or another supported backend).
 - Both can be enabled together. Empty values keep complete bundles locally only.
-- rclone must be installed on the host/container and its configuration made available to the service account.
-  The stock image does not include rclone. Keep credentials outside Git; use provider encryption and restricted access.
-- Local complete bundles follow `BACKUP_RETENTION`. External retention must be configured separately,
-  preferably with provider lifecycle/versioning. Remote destinations are never deleted by the application.
-- Failed `.pending` bundles are not complete backups. Investigate the error before manually removing them.
+- The project image includes rclone. Install it separately for direct host installations and make the configuration available to the service account outside Git.
+- Local bundles and verified complete bundles in `BACKUP_DIRECTORY` follow `BACKUP_RETENTION`.
+  Directory retention starts with bundles carrying this database's origin marker. Keep or retire older and
+  incomplete bundles separately. Configure retention and versioning at the provider for `BACKUP_REMOTE`.
+- Interrupted staging directories are removed after a failed attempt. Startup also removes abandoned local
+  staging and external staging owned by this database after 24 hours. On filesystems that support
+  copy-on-write clones, bundles share unchanged disk blocks while remaining independent of the source file.
 - When no complete bundle has been delivered, the last delivery is overdue, or the process restarts close
   to the next due time, the scheduler runs within one minute of the due time. It anchors the next run to
   the last complete delivery rather than resetting the clock at every server restart. After a failed
@@ -48,6 +62,59 @@ Missing files fail the backup instead of producing a success message.
   and is written to the audit log (`DB_BACKUP_DOWNLOAD`, `DB_EXPORT`). These files hold every password hash.
 - «تصدير بيانات العمل الحالية (JSON)» in the settings is not a backup: it holds only what the browser
   downloaded (no accounts, no uploads, no archived news older than `NEWS_ACTIVE_DAYS`).
+
+### Primary backup storage
+
+The system administrator selects the primary backup destination in the storage settings.
+The two cloud destinations use the service account's rclone configuration. Use a restricted
+backup-only folder separate from the media browsing tree, especially when the same account
+hosts both. On NAS, give the service and backup administrators access to `.madar-backups`
+through the mount's permissions.
+
+| Primary choice | Server configuration |
+| --- | --- |
+| Local | Keeps the standard archive in `DATA_DIR/backups`. Optional secondary copies use `BACKUP_DIRECTORY` and `BACKUP_REMOTE`. |
+| Dropbox | Set `BACKUP_DROPBOX_REMOTE` to a configured Dropbox `remote:path`. |
+| Google Drive | Set `BACKUP_GDRIVE_REMOTE` to a configured Drive `remote:path`. |
+| NAS | Set `BACKUP_NAS_DIRECTORY` to an existing writable mount outside `DATA_DIR`. A mounted `SHARE_DIRECTORY` also works. `BACKUP_DIRECTORY=/backups` configures legacy replication to the Compose backup volume. |
+
+The backend identifies a legacy `BACKUP_REMOTE` by its rclone provider before offering it for a cloud primary. [rclone remote discovery](https://rclone.org/commands/rclone_listremotes/)
+
+The scheduled and manual backup operations use the primary choice. Keep space for temporary
+materialization in `DATA_DIR/backup-staging`. A verified transfer publishes the archive to the
+primary destination and removes the local staging data. `DATA_DIR/backup-catalog` holds the
+small locators used by the database administration screen. With a cloud or NAS primary,
+an unavailable destination or a failed checksum ends the backup attempt and raises the normal
+backup incident. `BACKUP_RETENTION` rotates the verified generations indexed at that destination.
+
+A primary bundle includes managed uploads available on local disk or through their original
+configured carrier. The backup checks each staged upload's size and records its SHA-256 digest.
+A managed upload that cannot be read prevents successful delivery. Library records that link
+directly to external resources remain references in the database.
+
+#### Recover a primary bundle on a fresh host
+
+1. Use the original carrier configuration and target path. On NAS, list the mount's `.madar-backups` directory.
+   For cloud storage, run `rclone lsd remote:path` and use the newest verified generation that
+   meets the recovery point. The app stores each generation in a `newsroom_backup_…sqlite.bundle-…`
+   folder containing `manifest.json`, `newsroom.sqlite`, and `uploads/`.
+2. In an isolated recovery workspace, copy the selected directory from NAS or run
+   `rclone copy remote:path/<bundle-directory> /absolute/recovery/workspace`. Retain the original
+   `STORED_SECRETS_KEY` when the installation encrypts stored credentials.
+3. Verify the exact byte size and SHA-256 of every file against `manifest.json` before changing the
+   recovery workspace. The manifest is shipped with the backup, so the local catalog is optional.
+4. For SQLite, place the checked `newsroom.sqlite` and required `uploads/` in an empty, stopped
+   test installation's `DATA_DIR`. For a PostgreSQL target, place a temporary copy of the checked
+   portable SQLite image under a valid `newsroom_backup_<timestamp>.sqlite` name in the isolated
+   instance's `DATA_DIR/backups`, then use **إدارة قاعدة البيانات → استعادة** to import it into
+   the active PostgreSQL database. Remove the temporary source once the rehearsal is complete.
+5. The in-app database restore applies the database image and retains media storage locations.
+   When disaster recovery needs files rehydrated locally because the media carrier is gone,
+   copy those checked `uploads/` files to the isolated host and clear their upload registry
+   `local_evicted` flag and, where present, `remote_primary` flag. Make this change on the restored
+   database only for files present in the checked bundle, then select the intended primary media
+   location before resuming work. Check a restored attachment and record the observed recovery
+   point and duration.
 
 ### Replit workflow
 
@@ -82,6 +149,18 @@ Health probes bypass traffic quotas. Authenticated quotas are per user; a wider 
 limit protects the server before session processing. Configure trusted proxies accurately.
 Monitor disk capacity, backup failures, HTTP latency, 429/503 rates and sync errors.
 
+### Local performance baseline
+
+Run `npm exec -- tsx scripts/benchmark-newsroom.ts` on each candidate and save the JSON output
+with the candidate commit. The script uses temporary SQLite storage, 50 synthetic accounts in four
+stations and 5,000 archived stories. It measures p95 for simultaneous login, bootstrap, writes,
+reads by the assigned colleague, and Arabic archive search. It checks that every assignment was
+written once and reached its intended user, then reports RSS and event-loop delay.
+
+Use a quiet machine and repeat on the same environment when comparing changes. The fixture exercises
+the HTTP API locally. For the production gate, repeat on the deployed database and station network
+and record typing responsiveness in the editor, media upload and live broadcast continuity.
+
 ## Release Gate
 
 ### بوابة الإصدار وحاوية التشغيل
@@ -105,15 +184,38 @@ production smoke tests. Run one active application instance and persist `DATA_DI
 
 ### Database engine selection and switching
 
-SQLite is the default for a fresh installation. To start a new deployment directly on PostgreSQL, configure `DATABASE_ENGINE=postgresql` and `POSTGRES_URL` before the first startup. The PostgreSQL account must own the configured schema or be able to create application schemas. `POSTGRES_SCHEMA` defaults to `madar`. Supply the connection URL through the deployment's secret configuration.
+The Docker image defaults to PostgreSQL on a fresh data volume. Running via `npm start` defaults to SQLite. An installation with existing data keeps the engine selected in `DATA_DIR`.
+
+For a dedicated host with Docker Compose, copy `.env.example` to `.env`. Generate distinct hexadecimal values with `openssl rand -hex 32` for `MADAR_POSTGRES_PASSWORD` and `MADAR_POSTGRES_ADMIN_PASSWORD`. Configure the HTTPS address, the first administrator or setup token, and the key used to encrypt stored secrets. Then run the production stack.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --wait
+```
+
+The runtime image uses Node.js 26.13.1 LTS. The second Compose file adds PostgreSQL 19.0 with private networking. Its initialization creates a dedicated application login and a separate administrator. It persists PostgreSQL files in `nrcs-postgres` at `/var/lib/postgresql`. Keep that volume together with `nrcs-data` and the backup location. Bring the stack up with the same Compose project name after updates. Store an independent backup outside the host and follow the recovery rehearsal before switching production.
+
+For a volume initialized by PostgreSQL 18, set `MADAR_POSTGRES_IMAGE=postgres:18.7-trixie` before updating the application. Upgrade the database major version separately once a dump and restore or a `pg_upgrade` rehearsal has succeeded.
+
+For an existing PostgreSQL server, set `POSTGRES_URL` in `.env` and use `docker compose up -d --wait` with the base file. Restrict the supplied login to the application database and give it ownership of the configured schema or permission to create application schemas. `POSTGRES_SCHEMA` defaults to `madar`. For a fresh SQLite deployment, explicitly set `DATABASE_ENGINE=sqlite` and use the base file.
+
+To install a checked image archive, verify its SHA-256 checksum and load it with `docker load -i madar-container.tar.gz`. Set `MADAR_IMAGE=madar-nrcs:<version>` in `.env` to use that image and add `--no-build` to the Compose command. The release-candidate workflow produces the archive and its checksum from the tested tag.
 
 For an existing deployment, configure `POSTGRES_URL` and choose the destination engine in Database Administration or the organization step of the setup wizard. End active broadcasts first. The request schedules the transfer for the next server startup. The existing deployment keeps serving from its current engine until it is stopped and restarted. Run only one instance against the deployment's `DATA_DIR` during the switch.
 
 Startup checks the local upload inventory, copies the authoritative tables to a fresh destination, compares record counts and checksums, and publishes the selection after the transfer succeeds. The original store remains available. A failed transfer leaves it active and shows a failed status in Database Administration. To return to SQLite after new PostgreSQL writes, schedule a reverse transfer from the active PostgreSQL database. The reverse transfer includes those writes.
 
 Keep `DATA_DIR` mounted across restarts. It contains the engine selection, local uploads and backup files. The `.sqlite` backup format remains portable across both engines. The PostgreSQL backup and database export assemble a logical SQLite snapshot. Schedule snapshots of large deployments outside live broadcasts and measure their impact on request latency. PostgreSQL SQL-console previews use a read-only snapshot of operational tables.
+
 Load testing, metrics/alerts, automatic failover and server-side pagination are separate
 remaining work; these changes do not promise zero downtime or zero data loss.
+
+### Hostinger VPS مع Coolify وقاعدة PostgreSQL مستقلة
+
+1. اربط مشروع مدار بالمستودع واستخدم `Dockerfile` من الإصدار المعتمد. اضبط منفذ الحاوية الداخلي `3000` ونطاق HTTPS في `APP_URL`، واترك فحص الجاهزية `/api/ready` المضمّن في الصورة. فعّل `COOKIE_SECURE` وحدّد `TRUST_PROXY` وفق عدد الوكلاء الموثوق بهم أو عناوينهم الفعلية. أتح التطبيق عبر وكيل Coolify فقط. [دليل تطبيقات Dockerfile](https://coolify.io/docs/applications/builds/dockerfile)
+2. اربط `/data` بوحدة التخزين الحالية للتطبيق واستمر باستخدامها عند استبدال الحاوية. جهّز `/backups` واضبط `BACKUP_DIRECTORY=/backups` عند استخدامه. لحاوية بجذر للقراءة فقط، اترك هاتين الوجهتين قابلتين للكتابة لحساب `node` واستخدم `tmpfs` لـ`/tmp`. احتفظ بنسخة كاملة خارج الخادم تشمل المرفقات. [دليل التخزين الدائم](https://coolify.io/docs/applications/configuration/persistent-storage)
+3. شغّل PostgreSQL على شبكة الوجهة نفسها مع إبقاء الوصول العام مغلقًا. في التثبيت الجديد شغّل `postgres:19.0-trixie` بوحدة دائمة عند `/var/lib/postgresql`. جهّز قاعدة مخصّصة وحساب تشغيل غير فائق الصلاحية، وفعّل `pg_trgm` في قاعدة مدار باستخدام حساب الإدارة. يمكن مراجعة [نمط التهيئة في المشروع](../docker/postgres/10-madar.sh) عند إنشاء مورد جديد. اضبط `POSTGRES_URL` في إعدادات التشغيل السرية باستخدام المضيف الداخلي وبيانات حساب التطبيق. [دليل PostgreSQL في Coolify](https://coolify.io/docs/databases/postgresql)
+4. عند نقل تثبيت قائم من SQLite، أنهِ جلسات البث النشطة وخذ نسخة كاملة قبل الانتقال. افتح «إدارة قاعدة البيانات» واختر PostgreSQL، ثم أعد تشغيل حاوية التطبيق بعد جدولة النقل. يظل ملف SQLite الأصلي داخل `/data` ويحدد التطبيق القاعدة النشطة بعد التحقق من النقل. عند التثبيت الجديد يكفي اتصال `POSTGRES_URL` لبدء استخدام PostgreSQL عبر الإعداد الافتراضي للصورة.
+5. تحقّق من نجاح `/api/ready` وتطابق إصدار `/api/health`. راجع نجاح النقل والمحرك النشط في «إدارة قاعدة البيانات»، ثم سجّل الدخول بحساب موجود وافتح مرفقًا محفوظًا وابحث عن خبر عربي مؤرشف. افحص أن حساب التطبيق يظهر `rolsuper=false` وأن فهرس `idx_news_archive_terms` موجود في المخطط النشط. احفظ الدليل دون رابط الاتصال أو كلمة المرور.
 
 ## In-app Updates
 
@@ -211,7 +313,10 @@ existing installation.
   call except `/auth/me`, `/auth/logout` and `/auth/change-password` with 403
   `PASSWORD_CHANGE_REQUIRED`. Temporary passwords issued by an administrator expire after
   `TEMP_PASSWORD_HOURS` (72). Each person keeps at most 10 signed-in devices.
+- **Session lifetime.** Regular sign-in uses a browser-session cookie and a server expiration
+  of `SESSION_TTL_HOURS`. The optional «تذكّرني على هذا الجهاز» checkbox keeps a persistent
+  cookie for `REMEMBER_SESSION_DAYS` (14 by default, maximum 30). Logout revokes either session.
 - **Health.** `/api/health` shows `dbId`/`instance` to signed-in users only; use `/api/ready` for probes.
 - **Audit trail.** Only the server writes audit entries (accounts, roles, permission exceptions,
   suspensions, stations, departments, settings, backups and downloads); browsers cannot add rows.
-- **rclone.** The stock image has no rclone; `BACKUP_REMOTE` needs an image that adds it.
+- **rclone.** Set `RCLONE_CONFIG` to the configuration available to the `node` user. The project image includes the binary.

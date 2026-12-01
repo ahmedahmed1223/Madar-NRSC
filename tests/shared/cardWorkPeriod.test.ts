@@ -17,3 +17,11 @@ it('finds undated work separately and keeps it available under all periods', () 
   expect(matchesCardWorkPeriod('TODAY', today, [])).toBe(false);
   expect(matchesCardWorkPeriod('ALL', today, [])).toBe(true);
 });
+
+it('uses inclusive custom bounds and excludes undated cards when either boundary is set', () => {
+  const today = '2026-11-21';
+  const range = { from: '2026-11-22', to: '2026-11-27' };
+  expect(matchesCardWorkPeriod('CUSTOM', today, ['2026-11-27'], range)).toBe(true);
+  expect(matchesCardWorkPeriod('CUSTOM', today, ['2026-11-20', '2026-11-28'], range)).toBe(false);
+  expect(matchesCardWorkPeriod('CUSTOM', today, [], range)).toBe(false);
+});

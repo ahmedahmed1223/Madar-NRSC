@@ -6,16 +6,45 @@ import { setupStateError } from './setup';
 import { validateStorage } from './storage';
 import { stepTypesError } from './productionCards';
 import { taskWorkflowError } from './taskWorkflow';
+import { customCardKindsError, taskCategoriesError, taskCustomFieldsError, taskTemplatesError } from './taskCustomization';
 import { editorialPublishingError } from './editorialStylebook';
 import { moduleAccessError } from './moduleAccess';
+import { isColorPalette } from './appearancePalette';
+import { trashRetentionError } from './trash';
+import { contributorDropLinkSettingsError } from './contributorDropLinkSettings';
+
+export const INITIAL_SETTINGS: SystemSettings = {
+  organizationName: 'شبكة الأخبار والإنتاج التلفزيوني الإقليمية',
+  organizationNameEn: 'Regional News & Broadcast Network',
+  logoUrl: '',
+  defaultTimezone: 'Asia/Riyadh',
+  defaultLanguage: 'العربية (Arabic)',
+  primaryChannelName: 'القناة الإخبارية الأولى HD',
+  autoSaveIntervalSeconds: 30,
+  allowGuestProposals: true,
+  enableAuditLog: true,
+};
 
 export function settingsError(settings: Partial<SystemSettings>, previous?: Partial<SystemSettings>): string | null {
+  const retentionError = trashRetentionError(settings.trashRetentionDays);
+  if (retentionError) return retentionError;
+  const linkError = contributorDropLinkSettingsError(settings);
+  if (linkError) return linkError;
+  if (settings.colorPalette !== undefined && !isColorPalette(settings.colorPalette)) return 'لوحة الألوان غير معروفة';
   const modulesError = moduleAccessError(settings.moduleAccess);
   if (modulesError) return modulesError;
   const editorialError = editorialPublishingError(settings.editorialPublishing);
   if (editorialError) return editorialError;
   const workflowError = taskWorkflowError(settings.taskWorkflow);
   if (workflowError) return workflowError;
+  const categoriesError = taskCategoriesError(settings.taskCategories);
+  if (categoriesError) return categoriesError;
+  const templatesError = taskTemplatesError(settings.taskTemplates);
+  if (templatesError) return templatesError;
+  const customFieldsError = taskCustomFieldsError(settings.taskCustomFields);
+  if (customFieldsError) return customFieldsError;
+  const cardKindsError = customCardKindsError(settings.cardKinds);
+  if (cardKindsError) return cardKindsError;
   for (const key of ['onAirDisplayMode', 'studioDisplayMode'] as const) {
     if (settings[key] !== undefined && !['OPERATIONAL', 'TEXT'].includes(settings[key]!)) return 'وضع العرض غير صالح';
   }

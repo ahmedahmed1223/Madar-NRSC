@@ -1,4 +1,8 @@
+import type { PrimaryBackupsTarget } from './storage';
+
 export interface RecentServerError { id: string; at: string; message: string }
+
+
 export interface RecentServerErrors { since: string; entries: RecentServerError[]; journalHealth?: 'ok' | 'degraded' | 'memory' }
 export interface BackupStatus {
   incidents?: BackupIncident[];
@@ -10,13 +14,17 @@ export interface BackupStatus {
   intervalHours: number;
   overdue: boolean;
   count: number;
+  primaryTarget?: PrimaryBackupsTarget;
+  primaryDisabled?: boolean;
+  primaryConfigured?: boolean;
+  primaryDestinations?: { dropbox: boolean; gdrive: boolean; nas: boolean };
 }
 export interface VerifiedExternalBackup { at: string; fileName: string; targets: ('directory' | 'remote')[] }
 export interface BackupIncident { id: 'snapshot-failure' | 'delivery-failure' | 'overdue'; active: boolean; openedAt: string; recoveredAt?: string }
 export interface BackupVerification { valid: true; fileName: string; checkedAt: string; sha256: string }
 export interface BackupRehearsal {
   fileName: string; sha256: string; checkedAt: string; version: string;
-  compatible: true; counts: Record<string, number>; mediaVerified: false;
+  compatible: true; counts: Record<string, number>; mediaVerified: boolean;
 }
 export interface DatabaseDiagnosticReport {
   journalHealth: 'ok' | 'degraded' | 'memory';

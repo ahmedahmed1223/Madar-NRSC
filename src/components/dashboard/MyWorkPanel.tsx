@@ -16,12 +16,16 @@ import { commentLink } from '../../shared/comments';
 import { isApprover } from '../../shared/bulletins';
 import { selectReviewDeadlines, reviewDeadlineLabel, reviewBroadcastVisibility } from '../../shared/reviewDeadlines';
 import { IncomingHandovers } from '../roster/ShiftHandovers';
-import { addDaysIso, arabicDate } from '../../shared/dates';
+import { addDaysIso, arabicDate, stationTimeZone } from '../../shared/dates';
 import { isStepOwnLate, isStepOpen, stepTypeName, stepTypesOf } from '../../shared/productionCards';
 import { isManagerRole, reviewableNews } from '../../shared/managerToday';
 import { stationName, stationsOf } from '../../shared/stations';
 import type { PersonalTask } from '../../shared/personalTasks';
 import type { PersonalNote } from '../../shared/personalWorkspace';
+import { taskAssigneeId } from '../../shared/assignedWork';
+import { isTaskClosed } from '../../shared/taskWorkflow';
+import { RELATED_ENTITY_LABELS, relatedTaskPath } from '../../services/taskBoard';
+import { canOpenWorkTarget } from '../../services/workTargetAccess';
 
 interface MyWorkPanelProps {
   currentUser: User;
@@ -36,7 +40,7 @@ interface MyWorkPanelProps {
 }
 
 const DAY = 24 * 60 * 60 * 1000;
-const OPEN_TASK = (t: EditorialTask) => !['DONE', 'COMPLETED', 'CANCELLED'].includes(t.status);
+const OPEN_TASK = (t: EditorialTask) => !isTaskClosed(t.status);
 
 interface Row {
   id: string;
@@ -117,7 +121,7 @@ const NothingWaiting: React.FC<{ cards: CardProps[]; after: boolean }> = ({ card
 export const MyWorkPanel: React.FC<MyWorkPanelProps> = (props) => <MyWorkPanelContent key={props.currentUser.id} {...props} />;
 
 const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList, episodes, tasks, onOpenNews, onOpenEpisode, onNavigate, onOpenBulletin, referenceTime }) => {
-  useLiveData(['requests', 'roster', 'comments', 'media', 'bulletins', 'bulletinStories', 'diary', 'bookings', 'resources', 'settings', 'productionCards', 'users', 'personalTasks', 'personalNotes'], 60_000);
+  useLiveData(['requests', 'roster', 'rosterPlans', 'comments', 'media', 'bulletins', 'bulletinStories', 'diary', 'bookings', 'resources', 'settings', 'productionCards', 'users', 'personalTasks', 'personalNotes'], 60_000);
   const [preferences, savePreferences, preferenceStatus] = useWorkSections(currentUser.id);
   const [customizing, setCustomizing] = useState(false);
   const me = currentUser.id;
@@ -166,21 +170,27 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
     .map((r) => ({ id: r.id, title: r.title, meta: `${departmentName(r.departmentId)} · ${requestStatusName(r.status)}`, onClick: () => onNavigate(`/requests/${encodeURIComponent(r.id)}`) }));
 
   const myTasks: Row[] = tasks
-    .filter((t) => (t.assigneeId || t.assignedToId) === me && OPEN_TASK(t))
+    .filter((t) => taskAssigneeId(t) === me && OPEN_TASK(t))
     .sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'))
     .map((t) => {
       const overdue = t.dueDate && new Date(t.dueDate).getTime() < now;
       const urgent = t.priority === 'URGENT' || t.priority === 'CRITICAL';
+      const snap = t.contextSnapshot;
+      const rawPath = relatedTaskPath(t, storyId => apiService.getBulletins().flatMap(b => apiService.getBulletinStories(b.id)).find(s => s.id === storyId)?.bulletinId);
+      const canOpenRelated = !!rawPath && canOpenWorkTarget(currentUser, rawPath);
+      const lockedContext = !canOpenRelated && t.relatedEntityType && t.relatedEntityType !== 'GENERAL' && (snap?.title || t.relatedEntityTitle)
+        ? `🔒 ${RELATED_ENTITY_LABELS[snap?.kind || t.relatedEntityType] || 'سجل'}: ${snap?.title || t.relatedEntityTitle}`
+        : '';
       return {
         id: t.id,
         title: t.title,
-        meta: [urgent ? 'عاجل' : '', overdue ? 'متأخرة' : t.dueDate ? new Date(t.dueDate).toLocaleDateString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short' }) : ''].filter(Boolean).join(' · ') || undefined,
+        meta: [urgent ? 'عاجل' : '', overdue ? 'متأخرة' : t.dueDate ? new Date(t.dueDate).toLocaleDateString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short' }) : '', lockedContext].filter(Boolean).join(' · ') || undefined,
         tone: overdue || urgent ? ('red' as const) : ('slate' as const),
         urgent,
         overdue: !!overdue,
           onClick: () => {
-            if (canOpen('bulletins') && t.relatedEntityType === 'BULLETIN' && t.relatedEntityId) openBulletin(t.relatedEntityId);
-            else if (canOpen('bulletins') && t.relatedEntityType === 'BULLETIN_STORY') {
+            if (canOpenRelated && t.relatedEntityType === 'BULLETIN' && t.relatedEntityId) openBulletin(t.relatedEntityId);
+            else if (canOpenRelated && t.relatedEntityType === 'BULLETIN_STORY') {
               const story = apiService.getBulletins().flatMap(b => apiService.getBulletinStories(b.id)).find(s => s.id === t.relatedEntityId);
               if (story) { try { sessionStorage.setItem('madar-open-bulletin-story', story.id); } catch { /* Keep navigation available. */ } openBulletin(story.bulletinId); } else onNavigate(`/tasks/${encodeURIComponent(t.id)}`);
             } else onNavigate(`/tasks/${encodeURIComponent(t.id)}`);
@@ -230,7 +240,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
 
   const mentions: Row[] = apiService
     .getComments()
-    .filter((c) => c.mentions?.includes(me) && now - new Date(c.createdAt).getTime() < 7 * DAY && canOpen(commentLink(c.target).split('/')[1]))
+    .filter((c) => c.mentions?.includes(me) && now - new Date(c.createdAt).getTime() < 7 * DAY && canOpenWorkTarget(currentUser, commentLink(c.target)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((c) => ({
       id: c.id,
@@ -312,7 +322,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
     + (canOpen('cards') ? cardRows.filter(row => row.overdue).length : 0)
     + (canOpen('personal-tasks') ? personalTaskRows.filter(row => row.overdue).length : 0);
 
-  const myDuty = onDutyAt(apiService.getRoster().filter((e) => e.userId === me), now)[0];
+  const myDuty = onDutyAt(apiService.getDutyRoster(now).filter((e) => e.userId === me), now, undefined, stationTimeZone(apiService.getSettings().defaultTimezone) ?? 'UTC')[0];
 
   const sections: (Omit<CardProps, 'testId'> & { key: WorkSectionKey; enabled: boolean; mandatory?: boolean })[] = [
     { key: 'my-news', title: 'أخباري قيد العمل', icon: FileEdit, rows: myNews, empty: 'لا توجد مسودات أو أخبار معادة إليك', more: () => onNavigate('news'), enabled: canOpen('news') && RbacService.hasPermission(currentUser, 'news.create') },
@@ -362,7 +372,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
           {canOpen('roster') && (
             <span className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs font-semibold ${myDuty ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600'}`}>
               <UserCheck className="size-3.5 shrink-0" aria-hidden="true" />
-              {myDuty ? `مناوب الآن · ${shiftName(myDuty.shift)}${myDuty.isLead ? ' (رئيس المناوبة)' : ''}` : 'لست ضمن المناوبة الحالية'}
+              {myDuty ? `مناوب الآن · ${myDuty.shiftLabel ?? shiftName(myDuty.shift)}${myDuty.isLead ? ' (رئيس المناوبة)' : ''}` : 'لست ضمن المناوبة الحالية'}
             </span>
           )}
           <button type="button" aria-expanded={customizing} aria-controls={customizing ? 'work-section-controls' : undefined} onClick={() => setCustomizing(value => !value)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">

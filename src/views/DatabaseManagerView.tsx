@@ -250,8 +250,9 @@ export const DatabaseManagerView: React.FC = () => {
             <span>آخر نسخة: {backupHealth?.lastSnapshotAt ? new Date(backupHealth.lastSnapshotAt).toLocaleString(appLocale(), zoneOptions()) : 'لا توجد نسخة مسجلة'}{backupHealth?.intervalHours === 0 && ' · النسخ التلقائي معطل'}</span>
           </div>
         </div>
+        {backupHealth?.primaryDisabled && <p id="backup-destination-disabled" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-700">لم تُحدد وجهة للنسخ الاحتياطي. اختر وجهة من إعدادات التخزين قبل إنشاء نسخة جديدة أو الاستعادة أو إعادة التهيئة. النسخ السابقة محفوظة.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={isCreatingBackup || isPreparingOperation} onClick={() => void handleCreateBackup()} className="inline-flex items-center gap-2 px-4 min-h-11 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold disabled:opacity-50"><ShieldCheck size={18} aria-hidden="true" />{isCreatingBackup ? 'جارٍ إنشاء النسخة الكاملة…' : 'نسخة احتياطية كاملة الآن'}</button>
+          <button type="button" disabled={isCreatingBackup || isPreparingOperation || backupHealth?.primaryDisabled === true} aria-describedby={backupHealth?.primaryDisabled ? 'backup-destination-disabled' : undefined} onClick={() => void handleCreateBackup()} className="inline-flex items-center gap-2 px-4 min-h-11 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold disabled:opacity-50"><ShieldCheck size={18} aria-hidden="true" />{isCreatingBackup ? 'جارٍ إنشاء النسخة الكاملة…' : 'نسخة احتياطية كاملة الآن'}</button>
           <button
             type="button"
             disabled={isPreparingOperation}
@@ -266,7 +267,7 @@ export const DatabaseManagerView: React.FC = () => {
             <button
               type="button"
               onClick={handleReset}
-              disabled={isResetting || isPreparingOperation || isCreatingBackup}
+              disabled={isResetting || isPreparingOperation || isCreatingBackup || backupHealth?.primaryDisabled === true} aria-describedby={backupHealth?.primaryDisabled ? 'backup-destination-disabled' : undefined}
               className="inline-flex items-center gap-2 px-4 min-h-11 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-rose-800 text-sm font-bold disabled:opacity-50"
             >
               <RotateCcw className={`w-4 h-4 ${isResetting ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -276,7 +277,7 @@ export const DatabaseManagerView: React.FC = () => {
         </div>
       </div>
       <DatabaseEnginePanel />
-      {backupHealth && (backupHealth.overdue || !backupHealth.count || backupHealth.lastAttempt?.status === 'failed' || backupHealth.lastDelivery?.status === 'failed') && <div role="alert" className="border border-amber-300 bg-amber-50 text-amber-900 p-3 rounded-md text-sm space-y-1">
+      {backupHealth && !backupHealth.primaryDisabled && (backupHealth.overdue || !backupHealth.count || backupHealth.lastAttempt?.status === 'failed' || backupHealth.lastDelivery?.status === 'failed') && <div role="alert" className="border border-amber-300 bg-amber-50 text-amber-900 p-3 rounded-md text-sm space-y-1">
         {!backupHealth.count && <p>لا توجد نسخة احتياطية محفوظة؛ أنشئ نسخة قبل العمليات الحساسة.</p>}
         {backupHealth.overdue && <p>تأخر النسخ الاحتياطي عن الفترة المحددة ({backupHealth.intervalHours} ساعة).</p>}
         {backupHealth.lastAttempt?.status === 'failed' && <p>فشلت آخر محاولة لإنشاء النسخة الاحتياطية.</p>}
@@ -595,7 +596,10 @@ export const DatabaseManagerView: React.FC = () => {
           {rehearsal && <section className="border-y border-slate-200 py-4 space-y-2 text-sm" aria-label="نتيجة تجربة الاستعادة">
             <h3 className="font-bold">نتيجة تجربة الاستعادة</h3>
             <p className="text-emerald-800">لم تتغير قاعدة البيانات الحالية</p>
-            <p>نسخة سليمة ومتوافقة مع الإصدار {rehearsal.version}. لم يتم التحقق من ملفات الوسائط أو الخدمات الخارجية.</p>
+            <p>قاعدة البيانات سليمة ومتوافقة مع الإصدار {rehearsal.version}.</p>
+            <p>{rehearsal.mediaVerified
+              ? 'تمت مطابقة بصمات جميع ملفات الوسائط المشمولة في هذه النسخة.'
+              : 'نتيجة قاعدة البيانات متاحة. لم تشمل التجربة التحقق من جميع ملفات الوسائط.'}</p>
             <p dir="ltr" className="text-xs font-mono break-all">SHA-256: {rehearsal.sha256}</p>
             <dl className="flex flex-wrap gap-4">{Object.entries(rehearsal.counts).map(([name, count]) => <div key={name} className="flex gap-2"><dt dir="ltr">{name}</dt><dd>{count}</dd></div>)}</dl>
           </section>}
@@ -659,7 +663,7 @@ export const DatabaseManagerView: React.FC = () => {
                               type="button"
                               onClick={() => void prepareOperation('restore', b.fileName)}
                               aria-busy={isPreparingOperation}
-                              disabled={isResetting || isCreatingBackup || !!verifying}
+                              disabled={isResetting || isCreatingBackup || !!verifying || backupHealth?.primaryDisabled === true} aria-describedby={backupHealth?.primaryDisabled ? 'backup-destination-disabled' : undefined}
                               className="px-3 min-h-11 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 rounded-lg text-2xs font-bold transition-colors border border-amber-500/30 disabled:opacity-50"
                             >
                               استعادة هذه النسخة

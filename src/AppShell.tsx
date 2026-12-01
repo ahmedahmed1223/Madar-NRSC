@@ -3,8 +3,10 @@ import { Loader2, AlertTriangle } from 'lucide-react';
 import { authClient, SessionInfo } from './services/authClient';
 import { dataStore } from './services/dataStore';
 import { setPasswordChangeHandler, setUnauthorizedHandler } from './services/http';
+import { interruptNewsTrashMoves } from './services/newsTrash';
 import { LoginView } from './components/auth/LoginView';
 import { ChangePasswordView } from './components/auth/ChangePasswordView';
+import { hasPreparedOfflineShell } from './services/offlineAirShell';
 
 const App = lazy(() => import('./App'));
 
@@ -15,6 +17,29 @@ const FullScreenMessage: React.FC<{ children: React.ReactNode }> = ({ children }
     <div className="flex flex-col items-center gap-3 text-sm font-semibold text-center">{children}</div>
   </div>
 );
+
+function OfflineMessage() {
+  const [airPrepared, setAirPrepared] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    void hasPreparedOfflineShell().then(prepared => {
+      if (mounted) setAirPrepared(prepared);
+    });
+    return () => { mounted = false; };
+  }, []);
+  return (
+    <FullScreenMessage>
+      <AlertTriangle className="w-8 h-8 text-amber-400" aria-hidden="true" />
+      <span role="status">غير متصل — سيفتح «مدار» تلقائياً عند عودة الاتصال. ما حفظته على هذا الجهاز باقٍ.</span>
+      {airPrepared && <a
+        href="/offline-air.html"
+        className="inline-flex min-h-11 items-center rounded-lg bg-blue-600 px-4 font-semibold text-white hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300"
+      >
+        فتح وضع الهواء دون اتصال
+      </a>}
+    </FullScreenMessage>
+  );
+}
 
 /**
  * Authentication gate: resolves the session, forces a password change when required,
@@ -49,15 +74,20 @@ export default function AppShell() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       // A 401 on the first session check just means nobody is signed in yet.
-      const hadSession = !!authClient.getSession();
+      const session = authClient.getSession();
+      const trashInterrupted = session && interruptNewsTrashMoves(session);
       dataStore.stop();
       authClient.setSession(null);
-      if (hadSession) setNotice('انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً');
+      if (session) setNotice(trashInterrupted
+        ? 'انتهت صلاحية الجلسة أثناء نقل خبر إلى السلة. سجّل الدخول بالحساب نفسه وتحقّق من سلة المحذوفات قبل إعادة المحاولة.'
+        : 'انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً');
       setPhase('login');
     });
     // The server holds every request back until a temporary password is replaced: show that screen.
     setPasswordChangeHandler(() => {
-      if (!authClient.getSession()) return;
+      const session = authClient.getSession();
+      if (!session) return;
+      interruptNewsTrashMoves(session);
       authClient.requirePasswordChange();
       dataStore.stop();
       setPhase('change-password');
@@ -80,8 +110,8 @@ export default function AppShell() {
     };
   }, [enter]);
 
-  const handleLogin = async (email: string, password: string, totp?: string) => {
-    const session = await authClient.login(email, password, totp);
+  const handleLogin = async (email: string, password: string, totp?: string, rememberMe?: boolean) => {
+    const session = await authClient.login(email, password, totp, rememberMe);
     setNotice(null);
     await enter(session);
   };
@@ -92,30 +122,33 @@ export default function AppShell() {
     setLoggingOut(true);
     setLogoutError(null);
     try {
+      let outcome: Awaited<ReturnType<typeof authClient.logout>>;
       try {
         await dataStore.flush();
       } catch {
         // unsent edits stay queued in this browser for the next sign-in
       }
       try {
-        if (!await authClient.logout(() => dataStore.stop())) return;
+        outcome = await authClient.logout(() => {
+          const session = authClient.getSession();
+          if (session) interruptNewsTrashMoves(session);
+          dataStore.stop();
+        });
+        if (outcome === 'cancelled') return;
       } catch {
-        const session = authClient.getSession();
-        if (session) {
-          try { await enter(session); } catch { /* the original logout error remains visible */ }
-        }
         setLogoutError('تعذر إكمال تسجيل الخروج. تحقق من الاتصال ثم أعد المحاولة.');
         return;
       }
-      dataStore.stop();
       setIsChangingPassword(false);
-      setNotice('تم تسجيل الخروج بأمان. يمكنك الدخول بحساب آخر.');
+      setNotice(outcome === 'cleanup-failed'
+        ? 'تم تسجيل الخروج. تعذّر حذف نسخ الهواء المشفّرة من هذا الجهاز.'
+        : 'تم تسجيل الخروج بأمان. يمكنك الدخول بحساب آخر.');
       setPhase('login');
     } finally {
       logoutPending.current = false;
       setLoggingOut(false);
     }
-  }, [enter]);
+  }, []);
 
   const handleChangePassword = async (currentPassword: string, newPassword: string) => {
     await authClient.changePassword(currentPassword, newPassword);
@@ -135,25 +168,12 @@ export default function AppShell() {
     );
   }
 
-  if (phase === 'offline') {
-    return (
-      <FullScreenMessage>
-        <AlertTriangle className="w-8 h-8 text-amber-400" aria-hidden="true" />
-        <span role="status">غير متصل — سيفتح «مدار» تلقائياً عند عودة الاتصال. ما حفظته على هذا الجهاز باقٍ.</span>
-        <a
-          href="/offline-air.html"
-          className="mt-2 min-h-11 inline-flex items-center justify-center rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
-        >
-          فتح وضع الهواء المحلي (Offline Air)
-        </a>
-      </FullScreenMessage>
-    );
-  }
+  if (phase === 'offline') return <OfflineMessage />;
 
   if (phase === 'login') return <LoginView onLogin={handleLogin} notice={notice} />;
 
   if (phase === 'change-password') {
-    return <ChangePasswordView forced onSubmit={handleChangePassword} onLogout={handleLogout} />;
+    return <ChangePasswordView forced onSubmit={handleChangePassword} onLogout={handleLogout} loggingOut={loggingOut} logoutError={logoutError} />;
   }
 
   if (phase === 'error') {

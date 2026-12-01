@@ -36,6 +36,9 @@ describe('screen ⇄ address mapping', () => {
     expect(parsePath(route)).toEqual({ view: 'roster', id: 'handover/shift:one' });
     expect(parsePath('/roster/handover/%2Fprivate')).toEqual({ view: 'roster', id: 'handover' });
     expect(routeToPath({ nav: 'settings', focusId: 'monitor' })).toBe('/settings/monitor');
+    expect(routeToPath({ nav: 'settings', focusId: 'workLog' })).toBe('/settings/work-log');
+    expect(routeToPath({ nav: 'work-log-settings' })).toBe('/settings/work-log');
+    expect(parsePath('/settings/work-log')).toEqual({ view: 'work-log-settings', id: null });
   });
   it('round-trips an exact episode segment and rejects malformed nested targets', () => {
     const episode = { nav: 'episode-workspace', episodeId: 'ep-2' };

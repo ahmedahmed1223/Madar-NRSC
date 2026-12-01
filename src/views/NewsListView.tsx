@@ -1,16 +1,17 @@
 import { NewsVideosList } from '../components/news/NewsVideosEditor';
 import { SavedNewsFilters } from '../components/news/SavedNewsFilters';
+import { NewsListFilterControls } from '../components/news/NewsListFilterControls';
 import { selectReviewDeadlines, submittedForReview, reviewDeadlineLabel, reviewBroadcastVisibility } from '../shared/reviewDeadlines';
 import { useLiveData } from '../hooks/useLiveData';
 import { videosOf } from '../shared/newsVideos';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
-import { toLocalInputValue } from '../shared/dates';
 import { notify } from '../services/notify';
 import { useNewsListPreferences } from '../hooks/useNewsListPreferences';
 import { useWorkContext } from '../hooks/useWorkContext';
 import { workContextPage, type WorkContext } from '../shared/workContext';
 import { NEWS_COLUMNS, sanitizeNewsListPreferences } from '../shared/newsListPreferences';
 import { categoryBranchIds, categoryTree, resolveCategoryId } from '../shared/newsCategories';
+import { filterNewsList } from '../shared/newsListQuery';
 import { confirmDialog } from '../services/dialogs';
 import { canEditNewsContent, embargoLabel, isUnderEmbargo } from '../shared/newsWorkflow';
 import { matchesQuery } from '../shared/search';
@@ -22,11 +23,10 @@ import { AR, countLabel } from '../shared/arabicPlural';
 import { SortTh, sortList, usePersistentSort } from '../components/common/SortHeader';
 import { ExportMenu, docContext } from '../components/common/ExportMenu';
 import { newsListDoc } from '../services/documents/builders';
-import { NEWS_STATUS_LABELS } from '../shared/newsWorkflow';
+import { NEWS_STATUS_LABELS, newsWorkflowLogLabel } from '../shared/newsWorkflow';
 import { NewsArchiveModal } from '../components/news/NewsArchiveModal';
-import { authClient } from '../services/authClient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Search, Filter, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen } from 'lucide-react';
+import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen } from 'lucide-react';
 import { NewsItem, NewsStatus, NewsPriority, User, Category, NewsSource } from '../types';
 import { Badge } from '../components/common/Badge';
 import { FilterTabs } from '../components/common/FilterTabs';
@@ -55,7 +55,7 @@ interface NewsListViewProps {
   initialTab?: ListTab;
 }
 
-type ListTab = 'ALL' | NewsStatus | 'BREAKING' | 'TRASH';
+type ListTab = 'ALL' | NewsStatus | 'BREAKING';
 
 const NEWS_SORT_KEYS = ['updatedAt', 'title', 'category', 'priority', 'author', 'status'] as const;
 type NewsSortKey = (typeof NEWS_SORT_KEYS)[number];
@@ -89,16 +89,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   const [listPreferences, saveListPreferences] = useNewsListPreferences(currentUser.id);
   const PAGE_SIZE = listPreferences.pageSize;
   const showColumn = (key: typeof NEWS_COLUMNS[number]) => listPreferences.columns.includes(key);
-  const columnLabels = { category: 'القسم', priority: 'الأولوية', author: 'المصدر والمحرر', updatedAt: 'آخر تحديث' };
   const { context: savedContext, save: saveContext } = useWorkContext(currentUser.id, initialTab);
   const textValue = (key: string, fallback = '') => typeof savedContext.definition[key] === 'string' ? savedContext.definition[key] : fallback;
   const savedTab = textValue('activeTab', initialTab);
-  const [activeTab, setActiveTab] = useState<ListTab>(() => ['ALL', 'BREAKING', 'TRASH', ...Object.keys(STATUS_RANK)].includes(savedTab) ? savedTab as ListTab : initialTab);
+  const [activeTab, setActiveTab] = useState<ListTab>(() => ['ALL', 'BREAKING', ...Object.keys(STATUS_RANK)].includes(savedTab) ? savedTab as ListTab : initialTab);
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   const [page, setPage] = useState(() => Number.isInteger(savedContext.page) && savedContext.page >= 0 ? savedContext.page : 0);
   const [locks, setLocks] = useState<EditLock[]>(() => apiService.getEditLocks());
-  const [deletedNews, setDeletedNews] = useState<NewsItem[]>(() => apiService.getDeletedNews());
   const [searchQuery, setSearchQuery] = useState(() => textValue('searchQuery'));
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
@@ -159,7 +157,6 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       dataStore.subscribe((evt) => {
         if (evt.type !== 'data-changed') return;
         if (evt.collections.includes('editLocks')) setLocks(apiService.getEditLocks());
-        if (evt.collections.includes('news')) setDeletedNews(apiService.getDeletedNews());
       }),
     []
   );
@@ -173,24 +170,22 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   }, [locks, currentUser.id]);
 
   // Filter logic
-  const sourceList = activeTab === 'TRASH' ? deletedNews : newsList || [];
+  const sourceList = newsList || [];
   const [sort, toggleSort] = usePersistentSort<NewsSortKey>('nrcs_sort_news', { key: 'updatedAt', dir: 'desc' }, NEWS_SORT_KEYS);
-  const filteredNews = sortList(sourceList.filter((item) => {
-    if (activeTab === 'BREAKING') {
-      if (!isBreakingLive(item)) return false;
-    } else if (activeTab !== 'ALL' && activeTab !== 'TRASH' && item.status !== activeTab) return false;
-    if (categoryIds && !categoryIds.has(item.categoryId || resolveCategoryId(categories, item.categoryName || ''))) return false;
-    if (selectedSource !== 'ALL' && item.sourceId !== selectedSource) return false;
-    if (selectedPriority !== 'ALL' && item.priority !== selectedPriority) return false;
-    if (onlyMine && item.authorId !== currentUser.id) return false;
-    if (authorId !== 'ALL' && item.authorId !== authorId) return false;
-    const day = item.updatedAt ? toLocalInputValue(item.updatedAt).slice(0, 10) : '';
-    if (fromDate && (!day || day < fromDate)) return false;
-    if (toDate && (!day || day > toDate)) return false;
-    if (searchQuery.trim()) {
-      if (!matchesQuery(searchQuery, item.title, item.shortTitle, item.summary, item.authorName, item.categoryName, item.sourceName, item.locationName, item.keywords || [])) return false;
-    }
-    return true;
+  const filteredNews = sortList(filterNewsList({
+    items: sourceList,
+    tab: activeTab,
+    categories,
+    categoryIds,
+    selectedSource,
+    selectedPriority,
+    onlyMine,
+    currentUserId: currentUser.id,
+    authorId,
+    fromDate,
+    toDate,
+    searchQuery,
+    isBreakingLive,
   }), sort, newsSortValue);
 
   const reviewMode = activeTab === 'UNDER_REVIEW' && canReview;
@@ -247,6 +242,15 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   const contextRef = useRef<WorkContext>(savedContext);
   const leavingRef = useRef(false);
   contextRef.current = { schemaVersion: 1, definition: { activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate }, page: currentPage, anchorId: anchorRef.current, anchorOffset: offsetRef.current };
+  const changePage = (nextPage: number) => {
+    restoredPosition.current = true;
+    anchorRef.current = undefined;
+    offsetRef.current = undefined;
+    // Save the user's choice even if the list unmounts before its effects run.
+    contextRef.current = { ...contextRef.current, page: nextPage, anchorId: undefined, anchorOffset: undefined };
+    saveContext(contextRef.current);
+    setPage(nextPage);
+  };
   const rememberPosition = (id?: string) => {
     anchorRef.current = id;
     const scroller = document.getElementById('app-main')?.parentElement;
@@ -261,11 +265,13 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   const onReviewNews = (id: string, queue: string[]) => { rememberPosition(id); openReview(id, queue); };
   useEffect(() => {
     if (restoredPosition.current || !dataStore.isReady()) return;
-    restoredPosition.current = true;
-    setPage(currentPage);
     const scroller = document.getElementById('app-main')?.parentElement;
     if (!scroller) return;
     const frame = requestAnimationFrame(() => {
+      if (restoredPosition.current) return;
+      // A data update can cancel this frame before it runs. Leave restoration pending until applied.
+      restoredPosition.current = true;
+      setPage(currentPage);
       const target = savedContext.anchorId ? findNewsRow(scroller, savedContext.anchorId) : null;
       if (!target) scroller.scrollTop = 0;
       else if (savedContext.anchorOffset === undefined) target.scrollIntoView({ block: 'center', inline: 'nearest' });
@@ -277,15 +283,6 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     if (!leavingRef.current) saveContext(contextRef.current);
   }, [activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate, currentPage, saveContext]);
 
-
-  const handleRestore = (id: string) => {
-    try {
-      apiService.restoreNews(id);
-      setDeletedNews(apiService.getDeletedNews());
-    } catch (err: any) {
-      notify({ type: 'warning', message: err.message });
-    }
-  };
 
   // Narrowing filters beyond search and «أخباري فقط»; their count shows on the «الفلاتر» button.
   const activeFilterCount = [authorId !== 'ALL', !!fromDate, !!toDate, selectedCategory !== 'ALL', selectedSource !== 'ALL', selectedPriority !== 'ALL'].filter(Boolean).length;
@@ -425,17 +422,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           { id: 'PUBLISHED', label: 'منشور', count: countBy('PUBLISHED'), tone: 'emerald' },
           { id: 'BREAKING', label: 'عاجل على الهواء', count: (newsList || []).filter((n) => isBreakingLive(n)).length, tone: 'red', secondary: true },
           { id: 'ARCHIVED', label: 'أرشيف', count: countBy('ARCHIVED'), tone: 'slate', secondary: true },
-          ...(canDelete ? [{ id: 'TRASH' as ListTab, label: 'سلة المحذوفات', count: deletedNews.length, tone: 'slate' as const, secondary: true }] : []),
         ]}
       />
 
-
-
-      {activeTab === 'TRASH' && (authClient.getSession()?.trashRetentionDays ?? 0) > 0 && (
-        <div className="bg-slate-50 border border-slate-200 p-3 rounded-2xl text-xs text-slate-600">
-          تُحذف المواد نهائياً من السلة تلقائياً بعد {authClient.getSession()?.trashRetentionDays} يوماً من نقلها إليها.
-        </div>
-      )}
 
       {/* Filter Toolbar */}
       <div className="py-3 border-y border-slate-200 flex flex-wrap items-center gap-3">
@@ -492,80 +481,30 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             <input type="checkbox" checked={onlyMine} onChange={e => setOnlyMine(e.target.checked)} className="w-4 h-4 accent-blue-600" />
             أخباري فقط
           </label>
-          <button type="button" aria-expanded={filtersExpanded} aria-controls="news-advanced-filters" onClick={() => setFiltersExpanded(v => !v)} className={`min-h-11 px-3 inline-flex items-center gap-2 border rounded-lg text-sm font-semibold ${filtersExpanded || activeFilterCount ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700'}`}><Filter className="w-4 h-4" aria-hidden="true" />الفلاتر{activeFilterCount ? <span className="min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-2xs font-bold tabular-nums leading-5">{activeFilterCount}</span> : null}</button>
-          <div id="news-advanced-filters" className={`${filtersExpanded ? 'flex' : 'hidden'} order-last basis-full flex-wrap items-end gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50`}>
-          <label className="min-h-11 flex items-center gap-2 text-xs text-slate-700">الكاتب:
-            <select aria-label="الكاتب:" value={authorId} onChange={e => setAuthorId(e.target.value)} className="min-h-11 max-w-44 px-2 border border-slate-300 rounded-lg bg-white">
-              <option value="ALL">جميع الكتّاب</option>
-              {Array.from(new Map(newsList.map(n => [n.authorId, n.authorName])).entries()).filter(([id]) => id).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
-          </label>
-          <label className="min-h-11 flex items-center gap-2 text-xs text-slate-700">من تاريخ:
-            <input aria-label="من تاريخ:" type="date" value={fromDate} max={toDate || undefined} onChange={e => setFromDate(e.target.value)} className="min-h-11 min-w-0 w-36 px-2 border border-slate-300 rounded-lg bg-white" />
-          </label>
-          <label className="min-h-11 flex items-center gap-2 text-xs text-slate-700">إلى تاريخ:
-            <input aria-label="إلى تاريخ:" type="date" value={toDate} min={fromDate || undefined} onChange={e => setToDate(e.target.value)} className="min-h-11 min-w-0 w-36 px-2 border border-slate-300 rounded-lg bg-white" />
-          </label>
-          <div className="flex items-center gap-1.5 text-xs text-slate-600">
-            <Filter className="w-3.5 h-3.5 text-slate-500" />
-            <label htmlFor="news-list-category-select">القسم:</label>
-            <select
-              id="news-list-category-select"
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="min-h-11 max-w-48 px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-medium transition-all"
-            >
-              <option value="ALL">جميع الأقسام</option>
-              {categoryOptions.map(({ category, path }) => (
-                <option key={category.id} value={category.id}>
-                  {path}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {sources.length > 0 && (
-            <div className="flex items-center gap-1.5 text-xs text-slate-600">
-              <label htmlFor="news-list-source-select">المصدر:</label>
-              <select id="news-list-source-select" value={selectedSource} onChange={(e) => setSelectedSource(e.target.value)} className="min-h-11 max-w-48 px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white text-slate-800">
-                <option value="ALL">جميع المصادر</option>
-                {sources.map((src) => (
-                  <option key={src.id} value={src.id}>{src.name}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div className="flex items-center gap-1.5 text-xs text-slate-600">
-            <label htmlFor="news-list-priority-select">الأولوية:</label>
-            <select
-              id="news-list-priority-select"
-              value={selectedPriority}
-              onChange={(e) => setSelectedPriority(e.target.value)}
-              className="min-h-11 px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-medium transition-all"
-            >
-              <option value="ALL">جميع الأولويات</option>
-              <option value="CRITICAL">عاجل وفوري</option>
-              <option value="URGENT">عاجل جداً</option>
-              <option value="HIGH">أولوية عالية</option>
-              <option value="MEDIUM">متوسط</option>
-              <option value="NORMAL">عادي</option>
-              <option value="LOW">منخفض</option>
-            </select>
-          </div>
-
-          <details className="basis-full border-t border-slate-200 pt-2">
-            <summary className="min-h-11 flex items-center cursor-pointer text-xs font-semibold text-slate-700">عرض القائمة: عدد النتائج والأعمدة</summary>
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 py-2">
-              <label htmlFor="news-page-size" className="text-sm">نتائج الصفحة</label>
-              <select id="news-page-size" value={PAGE_SIZE} onChange={e => { anchorRef.current = undefined; saveListPreferences({ ...listPreferences, pageSize: Number(e.target.value) }); setPage(0); }} className="min-h-11 px-3 border border-slate-300 rounded-lg">{[10, 25, 50, 100].map(size => <option key={size} value={size}>{size}</option>)}</select>
-              <fieldset aria-label="أعمدة الأخبار الاختيارية" className="flex flex-wrap gap-x-4 gap-y-2">
-                {NEWS_COLUMNS.map(key => <label key={key} className="inline-flex items-center gap-2 min-h-11 text-sm"><input type="checkbox" checked={showColumn(key)} onChange={e => saveListPreferences({ ...listPreferences, columns: e.target.checked ? [...listPreferences.columns, key] : listPreferences.columns.filter(column => column !== key) })} />{columnLabels[key]}</label>)}
-              </fieldset>
-              <button type="button" onClick={() => { anchorRef.current = undefined; saveListPreferences(sanitizeNewsListPreferences(null)); setPage(0); }} className="w-11 h-11 flex items-center justify-center text-slate-700" title="استعادة عرض القائمة الافتراضي" aria-label="استعادة عرض القائمة الافتراضي"><RotateCcw className="w-4 h-4" /></button>
-            </div>
-          </details>
-          </div>
+          <NewsListFilterControls
+            expanded={filtersExpanded}
+            onExpandedChange={setFiltersExpanded}
+            activeFilterCount={activeFilterCount}
+            authors={Array.from(new Map(newsList.map(n => [n.authorId, n.authorName])).entries()).filter(([id]) => id).map(([id, name]) => ({ id, name }))}
+            authorId={authorId}
+            onAuthorChange={setAuthorId}
+            fromDate={fromDate}
+            toDate={toDate}
+            onFromDateChange={setFromDate}
+            onToDateChange={setToDate}
+            categoryOptions={categoryOptions}
+            selectedCategory={selectedCategory}
+            onCategoryChange={setSelectedCategory}
+            sources={sources}
+            selectedSource={selectedSource}
+            onSourceChange={setSelectedSource}
+            selectedPriority={selectedPriority}
+            onPriorityChange={setSelectedPriority}
+            preferences={listPreferences}
+            onPageSizeChange={size => { anchorRef.current = undefined; saveListPreferences({ ...listPreferences, pageSize: size }); setPage(0); }}
+            onColumnChange={(column, checked) => saveListPreferences({ ...listPreferences, columns: checked ? [...listPreferences.columns, column] : listPreferences.columns.filter(existing => existing !== column) })}
+            onResetPreferences={() => { anchorRef.current = undefined; saveListPreferences(sanitizeNewsListPreferences(null)); setPage(0); }}
+          />
           {anyFilter && (
             <button type="button" onClick={resetFilters} className="min-h-11 px-3 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors">
               إعادة تعيين الفلاتر
@@ -585,7 +524,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 id: 'list',
                 label: 'قائمة الأخبار المعروضة',
                 hint: `${countLabel(filteredNews.length, AR.news)} حسب البحث والفلاتر الحالية`,
-                build: () => newsListDoc(filteredNews, activeTab === 'ALL' ? 'كل الأخبار' : activeTab === 'BREAKING' ? 'العاجل' : activeTab === 'TRASH' ? 'سلة المحذوفات' : NEWS_STATUS_LABELS[activeTab as NewsStatus] || '', docContext()),
+                build: () => newsListDoc(filteredNews, activeTab === 'ALL' ? 'كل الأخبار' : activeTab === 'BREAKING' ? 'العاجل' : NEWS_STATUS_LABELS[activeTab as NewsStatus] || '', docContext()),
               },
             ]}
           />
@@ -595,7 +534,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       <SavedNewsFilters key={currentUser.id} userId={currentUser.id}
         definition={{ activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate }}
         onApply={filter => {
-          setActiveTab(filter.activeTab); setSearchQuery(filter.searchQuery);
+          setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab); setSearchQuery(filter.searchQuery);
           setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
           setSelectedSource(filter.selectedSource || 'ALL'); setSelectedPriority(filter.selectedPriority);
           setOnlyMine(filter.onlyMine); setAuthorId(filter.authorId);
@@ -606,7 +545,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       {/* Bulk Action Bar (when selected) */}
       {bulkResult && (
         <section aria-label="نتيجة الإجراء الجماعي" className="border-y border-slate-200 py-3 space-y-2">
-          <p role="status" className="text-sm font-semibold text-slate-800">نجح: {bulkResult.done}، تعذر: {bulkResult.failures.length}</p>
+          <p role="status" className="text-sm font-semibold text-slate-800 tabular-nums">نجح: {bulkResult.done}، تعذر: {bulkResult.failures.length}</p>
           <ul className="space-y-1 text-sm text-rose-800">{bulkResult.failures.map(f => <li key={f.id} className="break-words">{f.title}: {f.reason}</li>)}</ul>
           <div className="flex flex-wrap gap-2">
             {bulkResult.failures.length > 0 && <button type="button" disabled={bulkSubmitting} onClick={() => void runBulkAction(bulkResult.action, bulkResult.failures.map(f => f.id))} className="min-h-11 px-3 border border-slate-300 rounded-lg text-sm inline-flex items-center gap-2 disabled:opacity-50"><RotateCcw className="w-4 h-4" />إعادة محاولة الفاشل فقط</button>}
@@ -614,10 +553,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </div>
         </section>
       )}
-      {selectedIds.length > 0 && activeTab !== 'TRASH' && (
+      {selectedIds.length > 0 && (
           <div className="bg-slate-900 text-white px-4 py-3 rounded-lg flex flex-wrap items-center justify-between gap-4 text-xs shadow-md animate-fadeIn">
           <div className="flex flex-wrap items-center gap-2">
-            <span role="status" aria-live="polite" className="font-bold">{bulkSubmitting ? 'جارٍ تأكيد الإجراء...' : `تم تحديد ${countLabel(selectedIds.length, AR.news)}`}</span>
+            <span role="status" aria-live="polite" className="font-bold tabular-nums">{bulkSubmitting ? 'جارٍ تأكيد الإجراء...' : `تم تحديد ${countLabel(selectedIds.length, AR.news)}`}</span>
             <button type="button" disabled={bulkSubmitting} onClick={() => setSelectedIds([])} aria-label="إلغاء تحديد الأخبار"
               title="إلغاء التحديد" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-slate-700 disabled:opacity-50"><X className="w-4 h-4" /></button>
           </div>
@@ -916,17 +855,6 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                             <Eye className="w-4 h-4" />
                           </button>
 
-                          {activeTab === 'TRASH' ? (
-                            <button
-                              type="button"
-                              onClick={() => handleRestore(item.id)}
-                              className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-blue-700 hover:bg-blue-50"
-                              title="استعادة الخبر من سلة المحذوفات"
-                            >
-                              <RotateCcw className="w-4 h-4" />
-                            </button>
-                          ) : (
-                            <>
                           {/* Edit */}
                           <button
                             type="button"
@@ -1009,8 +937,6 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               <Trash2 className="w-4 h-4" />
                             </button>
                           )}
-                            </>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -1023,25 +949,25 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         )}
         {pageCount > 1 && (
           <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 text-xs">
-            <span className="text-slate-500">
+            <span className="text-slate-500 tabular-nums">
               {currentPage * PAGE_SIZE + 1}–{Math.min((currentPage + 1) * PAGE_SIZE, listRows.length)} من {listRows.length}
             </span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 disabled={currentPage === 0}
-                onClick={() => { anchorRef.current = undefined; setPage(currentPage - 1); }}
+                onClick={() => changePage(currentPage - 1)}
                 className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 font-bold"
               >
                 السابق
               </button>
-              <span className="px-2 font-mono">
+              <span className="px-2 font-mono tabular-nums">
                 {currentPage + 1} من {pageCount}
               </span>
               <button
                 type="button"
                 disabled={currentPage >= pageCount - 1}
-                onClick={() => { anchorRef.current = undefined; setPage(currentPage + 1); }}
+                onClick={() => changePage(currentPage + 1)}
                 className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 font-bold"
               >
                 التالي
@@ -1111,7 +1037,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 سجل سير الموافقات والاعتمادات
               </h4>
               <div className="space-y-2.5">
-                {previewNews.workflowLogs?.map((log) => (
+                {previewNews.workflowLogs?.map((log, index) => (
                   <div
                     key={log.id}
                     className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 flex items-start justify-between text-xs"
@@ -1121,10 +1047,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                         <span>{log.changedBy.name}</span>
                         <span className="text-2xs text-blue-600">({RbacService.getRoleBadge(log.changedBy.role).labelAr || log.changedBy.role})</span>
                         <span className="text-slate-500 text-2xs">
-                          {log.fromStatus ? `من «${NEWS_STATUS_LABELS[log.fromStatus as NewsStatus] || log.fromStatus}» إلى «${NEWS_STATUS_LABELS[log.toStatus as NewsStatus] || log.toStatus}»` : `إلى «${NEWS_STATUS_LABELS[log.toStatus as NewsStatus] || log.toStatus}»`}
+                          {newsWorkflowLogLabel(log, index)}
                         </span>
                       </div>
-                      <p className="text-slate-600 mt-1">{log.comment}</p>
+                      {log.comment && log.action !== 'CREATED' && <p className="text-slate-600 mt-1">{log.comment}</p>}
                     </div>
                     <span className="text-2xs text-slate-500 font-mono">
                       {new Date(log.timestamp).toLocaleString(appLocale(), zoneOptions())}

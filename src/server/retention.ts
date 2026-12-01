@@ -1,8 +1,10 @@
 import type { NewsroomDatabase } from './db';
-import type { CollectionName } from '../shared/collections';
+import { SINGLETON_ID, type CollectionName } from '../shared/collections';
+import { isTaskTrashCollection, TRASH_COLLECTIONS, trashRetentionError, type TrashCollection } from '../shared/trash';
 import { logger } from './logger';
 import { changeBus } from './sync';
-import { removeUpload, uploadIdFromMedia } from './uploads';
+import { removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
+import { purgeOrphanWorkUploads, removeUnreferencedWorkUpload, workUploadIdsFromEntity } from './workDeliverables';
 
 export interface RetentionConfig {
   trashDays: number;
@@ -14,9 +16,35 @@ export interface RetentionConfig {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const TRASH_RETENTION_START = 'trash_retention_started_at';
+const TASK_TRASH_RETENTION_START = 'task_trash_retention_started_at';
+const previouslyTimed: readonly TrashCollection[] = ['news', 'stories', 'programs', 'episodes', 'guests', 'media', 'diary', 'resources', 'bookings'];
 
-/** Collections whose soft-deleted rows sit in a trash that users can restore from. */
-const TRASH_COLLECTIONS: CollectionName[] = ['news', 'stories', 'programs', 'episodes', 'guests', 'media', 'diary', 'resources', 'bookings'];
+export interface TrashRetentionPolicy {
+  defaultDays: number;
+  byCollection: Record<TrashCollection, { days: number; activeSince?: string }>;
+}
+
+/** Keep deletions made before this feature recoverable when no policy previously applied. */
+export function initializeTrashRetention(db: NewsroomDatabase): void {
+  const now = new Date().toISOString();
+  if (!db.getMeta(TRASH_RETENTION_START)) db.setMeta(TRASH_RETENTION_START, now);
+  if (!db.getMeta(TASK_TRASH_RETENTION_START)) db.setMeta(TASK_TRASH_RETENTION_START, now);
+}
+
+export function readTrashRetention(db: NewsroomDatabase, defaultDays: number): TrashRetentionPolicy {
+  const overrides = db.getRow('settings', SINGLETON_ID)?.d?.trashRetentionDays;
+  const now = new Date().toISOString();
+  const startedAt = db.getMeta(TRASH_RETENTION_START) || now;
+  const taskStartedAt = db.getMeta(TASK_TRASH_RETENTION_START) || now;
+  const byCollection = Object.fromEntries(TRASH_COLLECTIONS.map(collection => {
+    const override: unknown = overrides?.[collection];
+    if (typeof override === 'number' && !trashRetentionError({ [collection]: override })) return [collection, { days: override }];
+    if (previouslyTimed.includes(collection)) return [collection, { days: defaultDays }];
+    return [collection, { days: defaultDays, activeSince: isTaskTrashCollection(collection) ? taskStartedAt : startedAt }];
+  })) as TrashRetentionPolicy['byCollection'];
+  return { defaultDays, byCollection };
+}
 
 /**
  * Keeps the synced collections from growing without bound (every browser downloads them):
@@ -28,16 +56,25 @@ export function runRetention(db: NewsroomDatabase, dataDir: string, cfg: Retenti
   const removed: Record<string, number> = {};
   const purge = (collection: CollectionName, ids: string[]) => {
     for (const id of ids) {
-      if (collection === 'media') {
-        const uploadId = uploadIdFromMedia(db.getRow('media', id)?.d);
-        if (uploadId) removeUpload(db, dataDir, uploadId);
-      }
-      if (db.deleteRow(collection, id, null)) removed[collection] = (removed[collection] || 0) + 1;
+      const rowData = collection === 'media' || collection === 'tasks' || collection === 'productionCards'
+        ? db.getRow(collection, id)?.d
+        : null;
+      const uploadId = collection === 'media' ? uploadIdFromMedia(rowData) : null;
+      const workUploadIds = collection === 'tasks' || collection === 'productionCards'
+        ? workUploadIdsFromEntity(rowData)
+        : [];
+      if (!db.deleteRow(collection, id, null)) continue;
+      removed[collection] = (removed[collection] || 0) + 1;
+      if (uploadId) removeUnreferencedMediaUpload(db, dataDir, uploadId);
+      for (const workUploadId of workUploadIds) removeUnreferencedWorkUpload(db, dataDir, workUploadId);
     }
   };
 
-  if (cfg.trashDays > 0) {
-    for (const c of TRASH_COLLECTIONS) purge(c, db.retentionCandidates(c, 'trashed', cutoff(cfg.trashDays)));
+  initializeTrashRetention(db);
+  const trash = readTrashRetention(db, cfg.trashDays);
+  for (const collection of TRASH_COLLECTIONS) {
+    const { days, activeSince } = trash.byCollection[collection];
+    if (days > 0) purge(collection, db.retentionCandidates(collection, 'trashed', cutoff(days), 1000, activeSince));
   }
   if (cfg.notificationDays > 0) {
     // Read notifications go after a month (or sooner if the window is shorter); unread ones after the full window.
@@ -59,7 +96,8 @@ export function runRetention(db: NewsroomDatabase, dataDir: string, cfg: Retenti
     purge('wires', db.retentionCandidates('wires', 'updated', cutoff(cfg.wireDays), 5000));
   }
   const history = db.purgeOrphanHistory();
+  const workUploads = purgeOrphanWorkUploads(db, dataDir, cutoff(1));
   if (Object.keys(removed).length) changeBus.emit('rev', db.currentRev());
-  if (Object.keys(removed).length || history) logger.info('retention cleanup', { removed, history });
-  return { removed, history };
+  if (Object.keys(removed).length || history || workUploads) logger.info('retention cleanup', { removed, history, workUploads });
+  return { removed, history, workUploads };
 }

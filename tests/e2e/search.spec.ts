@@ -69,7 +69,7 @@ test('empty search offers recent records, quick actions and permitted screens', 
   await expect(list.getByRole('option').first()).toContainText(title);
 
   await input.fill('الورديات');
-  await list.getByRole('option', { name: /المناوبات/ }).click();
+  await list.getByRole('option', { name: /جدول الدوام/ }).click();
   await expect(page).toHaveURL(/\/roster$/);
 
   await page.keyboard.press('Control+k');

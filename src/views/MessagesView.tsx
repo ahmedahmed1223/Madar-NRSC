@@ -8,7 +8,8 @@ import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
 import { RbacService } from '../services/rbacService';
 import { intercomCommand } from '../services/uiEvents';
-import { confirmDialog } from '../services/dialogs';
+import { confirmSaved } from '../services/confirmSave';
+import { confirmDialog, confirmNamedChanges } from '../services/dialogs';
 import { Avatar } from '../components/common/Avatar';
 import { FormPage } from '../components/common/FormPage';
 import { ThreadPane, type MessageThread as Thread } from '../components/messages/ThreadPane';
@@ -298,6 +299,9 @@ interface GroupFormProps {
 const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, users, stations, onSaved, onGone }) => {
   const existing = group && group !== 'new' ? group : null;
   const owner = !existing || existing.ownerId === currentUser.id;
+  const manager = owner || !!existing?.adminIds?.includes(currentUser.id);
+  const [admins, setAdmins] = useState<string[]>([]);
+  const [ownerId, setOwnerId] = useState(currentUser.id);
   const [name, setName] = useState('');
   const [members, setMembers] = useState<string[]>([]);
   const [query, setQuery] = useState('');
@@ -305,6 +309,8 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
 
   useEffect(() => {
     setName(existing?.name || '');
+    setAdmins(existing?.adminIds || []);
+    setOwnerId(existing?.ownerId || currentUser.id);
     setMembers(existing?.memberIds || [currentUser.id]);
     setQuery('');
     setError(null);
@@ -312,44 +318,59 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [group]);
 
-  const attempt = (fn: () => void) => {
+  const [saving, setSaving] = useState(false);
+  const attempt = async (fn: () => Promise<boolean>) => {
+    if (saving) return;
+    setSaving(true);
+    setError(null);
     try {
-      fn();
-      onClose();
-    } catch (err: any) {
-      setError(err?.message || 'تعذر الحفظ');
+      if (await fn()) onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر الحفظ');
+    } finally {
+      setSaving(false);
     }
   };
   const list = users.filter((u) => matchesQuery(query, u.fullName, u.jobTitle, stationName(stations, u.stationId)));
 
   return (
-    <FormPage isOpen={!!group} onClose={onClose} title={existing ? (owner ? 'إعدادات المجموعة' : existing.name) : 'مجموعة جديدة'} subtitle="رسائل المجموعة يقرؤها أعضاؤها فقط؛ من يُضاف لاحقاً يرى ما يُرسل بعد انضمامه" maxWidth="lg">
+    <FormPage isOpen={!!group} onClose={onClose} title={existing ? (manager ? 'إدارة المجموعة' : existing.name) : 'مجموعة جديدة'} subtitle="رسائل المجموعة يقرؤها أعضاؤها فقط؛ من يُضاف لاحقاً يرى ما يُرسل بعد انضمامه" maxWidth="lg">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          attempt(() => onSaved(apiService.saveConversation({ id: existing?.id, name, memberIds: members })));
+          void attempt(async () => {
+            const changes: string[] = [];
+            const transfer = !!existing && ownerId !== existing.ownerId;
+            if (existing && name.trim() && name.trim() !== existing.name) changes.push('إعادة تسمية المجموعة «' + existing.name + '» إلى «' + name.trim() + '».');
+            if (transfer) changes.push('نقل ملكية المجموعة إلى «' + (users.find(user => user.id === ownerId)?.fullName ?? ownerId) + '».');
+            if (!await confirmNamedChanges(changes, transfer)) return false;
+            const saved = apiService.saveConversation({ id: existing?.id, name, memberIds: members, adminIds: admins, ownerId });
+            if (!await confirmSaved('conversations', saved.id, 'حُفظت المجموعة')) return false;
+            onSaved(saved);
+            return true;
+          });
         }}
         className="space-y-4"
       >
-        {owner ? (
+        {manager ? (
           <div>
             <label htmlFor="group-name" className="block text-sm font-bold text-slate-700 mb-1">اسم المجموعة *</label>
             <input id="group-name" data-autofocus required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: تغطية غزة — فريق المساء" className={INPUT} />
           </div>
         ) : (
-          <p className="text-sm text-slate-700">أنشأها {existing?.ownerName}. يعدّل اسمها وأعضاءها منشئها.</p>
+          <p className="text-sm text-slate-700">مالكها {existing?.ownerName}. يعدّل اسمها وأعضاءها المالك والمشرفون المفوضون.</p>
         )}
 
         <fieldset className="space-y-2">
           <legend className="text-sm font-bold text-slate-700">الأعضاء ({members.length})</legend>
-          {owner && <input type="search" aria-label="بحث عن زميل" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث بالاسم أو المحطة…" className={INPUT} />}
+          {manager && <input type="search" aria-label="بحث عن زميل" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث بالاسم أو المحطة…" className={INPUT} />}
           <ul className="max-h-72 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
-            {(owner ? list : users.filter((u) => members.includes(u.id))).map((u) => (
+            {(manager ? list : users.filter((u) => members.includes(u.id))).map((u) => (
               <li key={u.id}>
                 <label className="flex items-center gap-3 px-3 py-2 min-h-11">
-                  {owner && <input type="checkbox" checked={members.includes(u.id)} disabled={u.id === currentUser.id} onChange={() => setMembers((ids) => (ids.includes(u.id) ? ids.filter((x) => x !== u.id) : [...ids, u.id]))} />}
+                  {manager && <input type="checkbox" checked={members.includes(u.id)} disabled={u.id === ownerId || u.id === currentUser.id || (!owner && admins.includes(u.id))} onChange={() => { setMembers((ids) => (ids.includes(u.id) ? ids.filter((x) => x !== u.id) : [...ids, u.id])); setAdmins(ids => ids.filter(id => id !== u.id)); }} />}
                   <span className="min-w-0">
-                    <span className="block text-sm font-bold text-slate-900 truncate">{u.fullName}{u.id === existing?.ownerId ? ' (المنشئ)' : ''}</span>
+                    <span className="block text-sm font-bold text-slate-900 truncate">{u.fullName}{u.id === ownerId ? ' (المالك)' : admins.includes(u.id) ? ' (مشرف)' : ''}</span>
                     <span className="block text-xs text-slate-600 truncate">{u.jobTitle}{u.stationId ? ` — ${stationName(stations, u.stationId)}` : ''}</span>
                   </span>
                 </label>
@@ -358,12 +379,36 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
           </ul>
         </fieldset>
 
+        {owner && (
+          <fieldset className="space-y-2 border-t border-slate-100 pt-3">
+            <legend className="text-sm font-bold text-slate-700">صلاحيات الإدارة</legend>
+            <p className="text-xs text-slate-600">المشرف يعدّل الاسم والأعضاء. المالك وحده يعيّن المشرفين وينقل الملكية ويحذف المجموعة.</p>
+            {users.filter(u => members.includes(u.id) && u.id !== ownerId).map(u => (
+              <label key={u.id} className="flex items-center gap-2 min-h-11 text-sm">
+                <input type="checkbox" checked={admins.includes(u.id)} onChange={() => setAdmins(ids => ids.includes(u.id) ? ids.filter(id => id !== u.id) : [...ids, u.id])} />
+                تفويض {u.fullName} بالإشراف
+              </label>
+            ))}
+            {existing && <label className="block text-sm font-bold text-slate-700">مالك المجموعة
+              <select aria-label="مالك المجموعة" className={INPUT} value={ownerId} onChange={e => setOwnerId(e.target.value)}>
+                {users.filter(u => members.includes(u.id)).map(u => <option key={u.id} value={u.id}>{u.fullName}</option>)}
+              </select>
+              <span className="block text-xs font-normal text-slate-600 mt-1">عند الحفظ تنتقل صلاحيات المالك إلى الزميل المختار.</span>
+            </label>}
+          </fieldset>
+        )}
+
         {error && <p role="alert" className="text-sm font-bold text-rose-700">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100">
           {existing && owner && (
             <button
               type="button"
-              onClick={async () => (await confirmDialog({ title: 'حذف المجموعة', message: `حذف «${existing.name}»؟ تبقى الرسائل السابقة عند من استلمها ولا يمكن الإرسال بعدها.`, confirmLabel: 'حذف المجموعة', cancelLabel: 'تراجع', danger: true })) && attempt(() => (apiService.deleteConversation(existing.id), onGone()))}
+              onClick={async () => (await confirmDialog({ title: 'حذف المجموعة', message: `حذف «${existing.name}»؟ تبقى الرسائل السابقة عند من استلمها ولا يمكن الإرسال بعدها.`, confirmLabel: 'حذف المجموعة', cancelLabel: 'تراجع', danger: true })) && attempt(async () => {
+                apiService.deleteConversation(existing.id);
+                if (!await confirmSaved('conversations', existing.id, 'حُذفت المجموعة')) return false;
+                onGone();
+                return true;
+              })}
               className="min-h-11 px-4 rounded-xl border border-rose-200 text-rose-700 text-sm font-bold ml-auto"
             >
               حذف المجموعة
@@ -372,14 +417,19 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
           {existing && !owner && (
             <button
               type="button"
-              onClick={async () => (await confirmDialog({ title: 'مغادرة المجموعة', message: `مغادرة «${existing.name}»؟ لن تصلك رسائلها الجديدة.`, confirmLabel: 'مغادرة', cancelLabel: 'تراجع' })) && attempt(() => (apiService.leaveConversation(existing.id), onGone()))}
+              onClick={async () => (await confirmDialog({ title: 'مغادرة المجموعة', message: `مغادرة «${existing.name}»؟ لن تصلك رسائلها الجديدة.`, confirmLabel: 'مغادرة', cancelLabel: 'تراجع' })) && attempt(async () => {
+                apiService.leaveConversation(existing.id);
+                if (!await confirmSaved('conversations', existing.id, 'غادرت المجموعة')) return false;
+                onGone();
+                return true;
+              })}
               className="min-h-11 px-4 rounded-xl border border-rose-200 text-rose-700 text-sm font-bold ml-auto"
             >
               مغادرة المجموعة
             </button>
           )}
-          <button type="button" onClick={onClose} className="min-h-11 px-4 rounded-xl text-sm text-slate-600 hover:bg-slate-100">{owner ? 'إلغاء' : 'إغلاق'}</button>
-          {owner && <button type="submit" className="min-h-11 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold">{existing ? 'حفظ' : 'إنشاء المجموعة'}</button>}
+          <button type="button" onClick={onClose} className="min-h-11 px-4 rounded-xl text-sm text-slate-600 hover:bg-slate-100">{manager ? 'إلغاء' : 'إغلاق'}</button>
+          {manager && <button type="submit" disabled={saving} className="min-h-11 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold">{existing ? 'حفظ' : 'إنشاء المجموعة'}</button>}
         </div>
       </form>
     </FormPage>

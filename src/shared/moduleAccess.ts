@@ -118,17 +118,21 @@ export function moduleAccessError(value: unknown): string | null {
 const COLLECTION_MODULES: Partial<Record<CollectionName, ModuleId>> = {
   programs: 'programmes', episodes: 'programmes', programTypes: 'programmes',
   productionCards: 'assignments', workflowTemplates: 'assignments',
-  news: 'news', newsCorrections: 'news', stories: 'news', breaking: 'news', wires: 'news', savedNewsFilters: 'news',
+  news: 'news', newsCorrections: 'news', stories: 'news', wires: 'news', savedNewsFilters: 'news',
   bulletins: 'bulletins', bulletinStories: 'bulletins', bulletinFormats: 'bulletins',
-  tasks: 'tasks', requests: 'requests', personalTasks: 'personalTasks', media: 'media',
+  tasks: 'tasks', requests: 'requests', personalTasks: 'personalTasks', media: 'media', mediaFolders: 'media',
   messages: 'messaging', chatPins: 'messaging', conversations: 'messaging', chatReads: 'messaging',
-  diary: 'planning', bookings: 'planning', resources: 'planning', roster: 'planning',
+  diary: 'planning', bookings: 'planning', resources: 'planning', roster: 'planning', rosterPlans: 'planning',
   shiftHandovers: 'planning', handoverReceipts: 'planning',
 };
 
 const SCREEN_MODULES = new Map<string, ModuleId>(Object.entries({
   programs: 'programmes', 'program-detail': 'programmes', program_detail: 'programmes', episodes: 'programmes', 'episode-workspace': 'programmes',
   cards: 'assignments', news: 'news', 'news-editor': 'news', wires: 'news', breaking: 'news', stories: 'news', wallboard: 'news',
+  'my-roster': 'planning',
+  'work-log': 'tasks',
+  'work-log-settings': 'tasks',
+  'work-log-reports': 'tasks',
   bulletins: 'bulletins', tasks: 'tasks', requests: 'requests', 'personal-tasks': 'personalTasks', media: 'media', messages: 'messaging',
   diary: 'planning', bookings: 'planning', roster: 'planning', reports: 'reports',
 } satisfies Record<string, ModuleId>));
@@ -154,6 +158,8 @@ export function moduleForRecord(collection: CollectionName, id: string | undefin
     if (['news', 'story'].includes(data?.target?.kind)) return 'news';
     if (['episode', 'segment'].includes(data?.target?.kind)) return 'programmes';
     if (data?.target?.kind === 'bulletinStory') return 'bulletins';
+    if (data?.target?.kind === 'task') return 'tasks';
+    if (data?.target?.kind === 'card') return 'assignments';
   }
   if (collection === 'editLocks' || collection === 'reviewThreads') {
     const target = data?.collection ?? data?.targetCollection ?? data?.entityType ?? (collection === 'editLocks' ? id?.split(':')[0] : undefined);

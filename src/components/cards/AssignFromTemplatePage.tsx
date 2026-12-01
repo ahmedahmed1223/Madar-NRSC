@@ -4,6 +4,7 @@ import { apiService } from '../../services/api';
 import { notify } from '../../services/notify';
 import { fromLocalInputValue } from '../../shared/dates';
 import { cardKindName, stepAssigneeLabel, stepTypeName, stepTypesOf, type ProductionCard } from '../../shared/productionCards';
+import { assignmentTemplate } from '../../shared/workflowPublication';
 import { cardFromTemplate, defaultPick, ruleCandidates, RULE_KINDS, type WorkflowTemplate } from '../../shared/workflowTemplates';
 import { departmentStationIds, departmentsAtStation, departmentsOf } from '../../shared/departments';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
@@ -12,7 +13,7 @@ import { assignmentScope } from '../../shared/assignmentScope';
 import type { WorkReminderOptions } from '../../shared/workReminders';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import type { User } from '../../types';
-import { INPUT, LABEL, candidateLabel, cardCandidates, when } from './cardUi';
+import { INPUT, LABEL, candidateLabel, cardCandidates, when, useCardAssigneeDuty } from './cardUi';
 import { useConfirmedCardSave } from './useConfirmedCardSave';
 
 interface AssignFromTemplatePageProps {
@@ -28,12 +29,16 @@ const fromInput = (value: string) => (value ? fromLocalInputValue(value) : undef
 
 /** «تكليف من قالب»: pick a workflow, fill in the details, resolve who does each step, preview, create. */
 export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ isOpen, onClose, templateId, currentUser, onCreated }) => {
+  const duty = useCardAssigneeDuty(isOpen);
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
   const departments = departmentsOf(settings);
   const labelDepartment = useMemo(createDepartmentLabeler, [isOpen, settings]);
   const stepTypes = stepTypesOf(settings);
-  const templates = useMemo(() => (isOpen ? apiService.getWorkflowTemplates().filter((t) => !t.archived) : []), [isOpen]);
+  const templates = useMemo(() => (isOpen ? apiService.getWorkflowTemplates().flatMap(t => {
+    const active = assignmentTemplate(t);
+    return active ? [active] : [];
+  }) : []), [isOpen]);
   const eligibility = useMemo(() => assignmentScope(currentUser, settings), [currentUser, settings]);
   const scope = eligibility.stations;
   // Managers hand work to colleagues in the stations they follow.
@@ -194,7 +199,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
                           {candidates.length > 0 && (
                             <optgroup label="المطابقون للقاعدة">
                               {candidates.map((c) => (
-                                <option key={c.id} value={c.id}>{candidateLabel(c, stations)}</option>
+                                <option key={c.id} value={c.id}>{candidateLabel(c, stations)} · {duty(c.id)}</option>
                               ))}
                             </optgroup>
                           )}
@@ -207,7 +212,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
                           {others.length > 0 && (
                             <optgroup label="زملاء آخرون">
                               {others.map((c) => (
-                                <option key={c.id} value={c.id}>{candidateLabel(c, stations)}</option>
+                                <option key={c.id} value={c.id}>{candidateLabel(c, stations)} · {duty(c.id)}</option>
                               ))}
                             </optgroup>
                           )}

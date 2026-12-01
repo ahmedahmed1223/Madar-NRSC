@@ -1,0 +1,74 @@
+import { expect, test } from '@playwright/test';
+import { departmentsOf } from '../../src/shared/departments';
+import { stationsOf } from '../../src/shared/stations';
+import { signIn } from './helpers';
+
+test('a field employee selects the editing department and its recipient, then adds the time only when delivered', async ({ browser }) => {
+  const manager = await signIn(browser, 'admin@akhbar.tv');
+  const staff = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    const { collections } = await (await manager.page.request.get('/api/v1/data')).json();
+    const settings = collections.settings[0];
+    const actor = collections.users.find((row: { d: { email: string } }) => row.d.email === 'journalist@akhbar.tv');
+    const editor = collections.users.find((row: { d: { email: string } }) => row.d.email === 'media@akhbar.tv');
+    const station = actor.d.stationId || stationsOf(settings.d)[0].id;
+    const point = 'montage-delivery-point';
+    const camera = 'camera-delivery';
+    const montage = 'montage-delivery';
+    const headers = { 'X-NRCS-Client': 'web' };
+    const updated = await manager.page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+      { c: 'settings', id: settings.id, op: 'upsert', baseV: settings.v, d: { ...settings.d,
+        stations: [...stationsOf(settings.d), { id: point, name: 'نقطة مونتاج', kind: 'field', parentStationId: station }],
+        departments: [...departmentsOf(settings.d), { id: camera, name: 'تصوير التغطيات', stationIds: [station] },
+          { id: montage, name: 'مونتاج التغطيات', stationIds: [point] }],
+      } },
+      { c: 'users', id: actor.id, op: 'upsert', baseV: actor.v, d: { ...actor.d, departmentId: camera, stationId: station } },
+      { c: 'users', id: editor.id, op: 'upsert', baseV: editor.v, d: { ...editor.d, departmentId: montage, stationId: point } },
+    ] } });
+    expect((await updated.json()).results.map((row: { ok: boolean }) => row.ok)).toEqual([true, true, true]);
+    const show = { fieldId: 'delivered', values: ['true'] };
+    const config = await manager.page.request.put('/api/v1/work-log/configuration', { headers, data: {
+      departmentId: camera, graceDays: 2, templates: [{ id: 'report-delivery', title: 'تسليم التصوير', reviewRequired: false, fields: [
+        { id: 'subject', label: 'عنوان الإنجاز', kind: 'text', required: true },
+        { id: 'delivered', label: 'تم التسليم للمونتاج', kind: 'checkbox' },
+        { id: 'section', label: 'قسم التسليم', kind: 'reference', referenceKind: 'department', referenceScope: 'visibleStations',
+          required: true, visibleWhen: show },
+        { id: 'employee', label: 'اسم مستلم المواد', kind: 'reference', referenceKind: 'employee', referenceScope: 'visibleStations',
+          referenceDepartmentField: 'section', required: true, visibleWhen: show },
+        { id: 'deliveryTime', label: 'تاريخ ووقت التسليم', kind: 'dateTime', required: true, visibleWhen: show },
+      ] }],
+    } });
+    expect(config.status(), await config.text()).toBe(200);
+    const page = staff.page;
+    await page.goto('/work-log');
+    await page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();
+    const date = page.getByLabel('تاريخ ووقت التسليم *', { exact: true });
+    await expect(date).toHaveCount(0);
+    await page.getByRole('checkbox', { name: 'تم التسليم للمونتاج', exact: true }).check();
+    await expect(date).toBeVisible();
+    const section = page.getByRole('combobox', { name: 'قسم التسليم *', exact: true });
+    await section.selectOption(montage);
+    const recipient = page.getByRole('combobox', { name: 'اسم مستلم المواد *', exact: true });
+    const filter = page.getByRole('combobox', { name: 'المحطة أو النقطة — اسم مستلم المواد', exact: true });
+    await filter.selectOption(point);
+    await expect(recipient.getByRole('option')).toHaveCount(2);
+    await recipient.selectOption(editor.id);
+    await section.selectOption(camera);
+    await expect(recipient).toHaveValue('');
+    await section.selectOption(montage);
+    await recipient.selectOption(editor.id);
+    await page.getByLabel('عنوان الإنجاز *', { exact: true }).fill('تسليم تغطية يومية إلى المونتاج');
+    const workDate = await page.getByLabel('تاريخ العمل', { exact: true }).inputValue();
+    await date.fill(workDate + 'T13:20');
+    await page.getByRole('button', { name: 'حفظ الدفعة' }).click();
+    const achievement = page.getByRole('row').filter({ hasText: 'تسليم تغطية يومية إلى المونتاج' });
+    await achievement.getByRole('button', { name: 'التفاصيل' }).click();
+    await expect(page.getByText(editor.d.fullName, { exact: true })).toBeVisible();
+    await expect(page.getByText('مونتاج التغطيات', { exact: true })).toBeVisible();
+    await expect(page.getByText(/13:20/)).toBeVisible();
+    expect(staff.errors).toEqual([]);
+  } finally {
+    await staff.close();
+    await manager.close();
+  }
+});

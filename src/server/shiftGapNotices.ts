@@ -6,6 +6,7 @@ import { shiftCoverageGaps, shiftGapSupervisors } from '../shared/shiftGaps';
 import { stationsOf, stationGroupsOf } from '../shared/stations';
 import { stationWall } from '../shared/stationTime';
 import type { NewsroomDatabase } from './db';
+import { projectDatabaseRoster } from './rosterProjection';
 import { writeNotification } from './notifications';
 import { changeBus } from './sync';
 
@@ -13,7 +14,7 @@ import { changeBus } from './sync';
 export function sendShiftGapNotices(db: NewsroomDatabase, now = new Date()): number {
   const sent = db.transaction(() => {
     const settings = db.getRow('settings', 'singleton')?.d;
-    const date = addDaysIso(stationWall(now, stationTimeZone(settings?.defaultTimezone)).date, 1);
+    const date = addDaysIso(stationWall(now, stationTimeZone(settings?.defaultTimezone) ?? 'UTC').date, 1);
     const stations = stationsOf(settings);
     const groups = stationGroupsOf(settings);
     const departments = departmentsOf(settings);
@@ -23,7 +24,7 @@ export function sendShiftGapNotices(db: NewsroomDatabase, now = new Date()): num
       episodes: db.listCollection('episodes').map(row => row.d),
       bulletins: db.listCollection('bulletins').map(row => row.d),
       bulletinFormats: db.listCollection('bulletinFormats').map(row => row.d),
-      roster: db.listCollection('roster').map(row => row.d),
+      roster: projectDatabaseRoster(db, addDaysIso(date, -6), addDaysIso(date, 1), users),
       tasks: db.listCollection('tasks').map(row => row.d),
       cards: db.listCollection('productionCards').map(row => row.d),
     });

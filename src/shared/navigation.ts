@@ -6,7 +6,7 @@
  */
 import { departmentIdOf } from './departments';
 
-export type NavSectionId = 'work' | 'newsroom' | 'programs' | 'air' | 'resources' | 'admin' | 'help';
+export type NavSectionId = 'work' | 'newsroom' | 'programs' | 'air' | 'resources' | 'admin' | 'archive' | 'system' | 'help';
 
 export interface NavSection {
   id: NavSectionId;
@@ -16,12 +16,14 @@ export interface NavSection {
 }
 
 export const NAV_SECTIONS: Record<NavSectionId, NavSection> = {
-  work: { id: 'work', label: 'عملي', items: ['messages', 'tasks', 'personal-tasks', 'cards', 'requests', 'personal-notes'] },
+  work: { id: 'work', label: 'عملي', items: ['work-log', 'work-calendar', 'my-roster', 'messages', 'tasks', 'personal-tasks', 'cards', 'requests', 'personal-notes', 'announcements'] },
   newsroom: { id: 'newsroom', label: 'غرفة الأخبار', items: ['news', 'wires', 'breaking', 'bulletins', 'stories', 'diary'] },
   programs: { id: 'programs', label: 'البرامج', items: ['episodes', 'programs', 'calendar', 'guests'] },
   air: { id: 'air', label: 'الهواء والاستديو', items: ['on-air', 'studio-screen', 'wallboard'] },
-  resources: { id: 'resources', label: 'الوسائط والموارد', items: ['media', 'bookings', 'roster'] },
-  admin: { id: 'admin', label: 'المتابعة والإدارة', items: ['workload', 'reports', 'audit', 'users', 'settings'] },
+  resources: { id: 'resources', label: 'الوسائط والموارد', items: ['media', 'bookings'] },
+  admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['work-log-reports', 'workload', 'roster', 'reports', 'audit', 'tests'] },
+  archive: { id: 'archive', label: 'الاستعادة', items: ['trash'] },
+  system: { id: 'system', label: 'إدارة النظام', items: ['settings', 'work-log-settings', 'users'] },
   help: { id: 'help', label: 'المساعدة', items: ['help', 'guide', 'whats-new'] },
 };
 
@@ -84,12 +86,12 @@ export function sectionOrderFor(user: NavUser | null | undefined): NavSectionId[
   const role = user?.role || '';
   const domain = ROLE_DOMAIN[role] || DEPARTMENT_DOMAIN[departmentIdOf(user || null)] || 'newsroom';
   const domains = DOMAIN_ORDER[domain];
-  return MANAGER_ROLES.has(role) ? ['work', 'admin', ...domains, 'help'] : ['work', ...domains, 'admin', 'help'];
+  return MANAGER_ROLES.has(role) ? ['work', 'admin', ...domains, 'archive', 'system', 'help'] : ['work', ...domains, 'admin', 'archive', 'system', 'help'];
 }
 
 /** The section that holds a screen (pages inside a screen follow it). */
 export function sectionOfScreen(nav: string): NavSectionId | undefined {
-  const screen = { 'news-editor': 'news', 'episode-workspace': 'episodes', 'program-detail': 'programs', program_detail: 'programs', database: 'settings', tests: 'settings', alerts: 'settings' }[nav] || nav;
+  const screen = { 'news-editor': 'news', 'episode-workspace': 'episodes', 'program-detail': 'programs', program_detail: 'programs', database: 'settings', alerts: 'settings' }[nav] || nav;
   return (Object.keys(NAV_SECTIONS) as NavSectionId[]).find((id) => NAV_SECTIONS[id].items.includes(screen));
 }
 

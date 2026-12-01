@@ -1,42 +1,86 @@
 import express, { type Request } from 'express';
 import { guestKey } from '../shared/episodePlan';
 import { newId } from '../shared/ids';
+import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
 import type { Episode, Guest } from '../types';
 import { buildAuthContext, requireAuth } from './auth';
 import type { AppConfig } from './config';
-import type { NewsroomDatabase, UploadRecord } from './db';
+import type { NewsroomDatabase, UploadRecord, WorkUploadRecord } from './db';
 import { sendEmail } from './delivery';
 import { guestTechnicalEmail } from './guestTechInvitations';
+import { moduleAllowed } from './moduleAccess';
 import { createRateLimiter } from './rateLimit';
 import { changeBus } from './sync';
-import { queueCopiesForUpload } from './storage';
-import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, receiveUpload, removeUpload, UploadError } from './uploads';
-import { activeIntakeIssuer as activeUser, intakeGuestTarget, issueIntakeTicket as issue, readIntakeTicket as readTicket } from './externalIntakeTickets';
+import { mediaUploadPersistence, queueCopiesForUpload } from './storage';
+import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, receiveUpload, removeUpload, sendErrorAfterDrain, UploadError } from './uploads';
+import { canRead, POLICIES } from './policy';
+import { canUploadWorkDeliverable, receiveWorkUpload, removeUnreferencedWorkUpload, stampWorkDeliverables, WORK_FILE_URL_PREFIX } from './workDeliverables';
+import type { IntakeTicket } from './externalIntakeTickets';
+import { activeIntakeIssuer as activeUser, intakeGuestTarget, issueContributorDropLink, issueIntakeTicket as issue, readIntakeTicket as readTicket } from './externalIntakeTickets';
 
 const uploadTypes = Object.fromEntries(Object.entries(ALLOWED_UPLOAD_TYPES).filter(([mime]) => /^(audio|video)\//.test(mime)));
 const invalid = 'الرابط غير صالح أو انتهت صلاحيته.';
+const invalidResponse = { success: false, error: invalid };
 
 function mayIssueGuestCheck(req: Request, episode: Episode) {
   const auth = req.auth!;
   return auth.can('episodes.edit') || auth.can('programs.manage') || episode.producerId === auth.user.id && auth.can('episodes.view');
 }
 
+function mayRedeemDropLink(db: NewsroomDatabase, issuer: string) {
+  const user = activeUser(db, issuer);
+  if (!user) return false;
+  const auth = buildAuthContext(db, user, 'external-intake');
+  return moduleAllowed(auth, 'media') && auth.can('media.upload');
+}
+
+/** The bearer grants upload only: recheck the issuing user's current canonical work permissions. */
+function workIntakeTarget(db: NewsroomDatabase, ticket: IntakeTicket, requireVersion = true) {
+  const collection = ticket.targetCollection;
+  if (collection !== 'tasks' && collection !== 'productionCards') return null;
+  const user = activeUser(db, ticket.issuer);
+  const row = ticket.targetId ? db.getRow(collection, ticket.targetId) : null;
+  if (!user || !row || row.d.deletedAt || requireVersion && row.v !== ticket.targetVersion) return null;
+  const auth = buildAuthContext(db, user, 'external-intake');
+  const lookup = (c: any, id: string) => db.getRow(c, id)?.d;
+  if (!moduleAllowed(auth, collection === 'tasks' ? 'tasks' : 'assignments') || !canUploadWorkDeliverable(auth) || !canRead(auth, collection, row.d, lookup)) return null;
+  const candidate = { ...row.d, deliverables: [...(row.d.deliverables || []), { id: 'intake-probe', kind: 'link', name: 'External file', url: 'https://example.invalid/intake' }] };
+  const list = (c: any) => db.listCollection(c).map(item => item.d);
+  if (POLICIES[collection]({ auth, collection, kind: 'update', before: row.d, after: candidate, list })) return null;
+  return { row, collection, auth, list };
+}
+
 export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
   const router = express.Router();
   const uploading = new Set<string>();
   const maxUpload = Math.min(config.mediaMaxUploadBytes, 256 * 1024 * 1024);
-  const denied = (res: express.Response) => res.status(410).json({ success: false, error: invalid });
+  const denied = (res: express.Response) => res.status(410).json(invalidResponse);
   router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 
   router.post('/links', requireAuth, createRateLimiter({ windowMs: 60_000, max: 10, key: req => req.auth!.user.id,
     message: 'انتظر دقيقة قبل إنشاء روابط أخرى.' }), async (req, res) => {
     const kind = req.body.kind;
     const auth = req.auth!;
+    if (kind === 'work') {
+      const target = workIntakeTarget(db, { kind, issuer: auth.user.id, expiresAt: '', targetCollection: req.body.targetCollection, targetId: req.body.targetId }, false);
+      if (!target) return res.status(403).json({ success: false, error: 'صلاحياتك لا تسمح باستقبال ملفات لهذا العمل أو بلغ حد المرفقات.' });
+      const issued = issueContributorDropLink(db, auth.user.id, { targetCollection: target.collection, targetId: target.row.id, targetVersion: target.row.v });
+      if (issued.status === 'paused') return res.status(403).json({ success: false, error: 'إنشاء روابط الرفع الخارجي متوقف في الإعدادات.' });
+      if (issued.status === 'limited') { res.setHeader('Retry-After', String(issued.retryAfter)); return res.status(429).json({ success: false, error: 'بلغت الحد اليومي لروابط الرفع الخارجي.' }); }
+      return res.json({ success: true, data: { path: issued.path, expiresAt: issued.expiresAt } });
+    }
     if (kind === 'upload') {
+      if (!moduleAllowed(auth, 'media')) return res.status(403).json({ success: false, error: MODULE_UNAVAILABLE });
       if (!auth.can('media.upload')) return res.status(403).json({ success: false, error: 'صلاحية رفع الوسائط مطلوبة.' });
-      const expiresAt = new Date(Date.now() + 24 * 3600_000).toISOString();
-      const path = issue(db, { kind, issuer: auth.user.id, expiresAt });
-      return res.json({ success: true, data: { path, expiresAt } });
+      const issued = issueContributorDropLink(db, auth.user.id);
+      if (issued.status === 'paused') {
+        return res.status(403).json({ success: false, error: 'إنشاء روابط الرفع الخارجي متوقف في الإعدادات.' });
+      }
+      if (issued.status === 'limited') {
+        res.setHeader('Retry-After', String(issued.retryAfter));
+        return res.status(429).json({ success: false, code: 'RATE_LIMITED', error: 'بلغت الحد اليومي لروابط الرفع الخارجي.' });
+      }
+      return res.json({ success: true, data: { path: issued.path, expiresAt: issued.expiresAt } });
     }
     const { episodeId, bulletinStoryId, guestId, email } = req.body;
     const subject = {
@@ -61,36 +105,69 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
 
   router.post('/info', (req, res) => {
     const found = readTicket(db, req.body.token);
-    if (!found || !activeUser(db, found.ticket.issuer)) return denied(res);
+    if (!found) return denied(res);
     const { ticket } = found;
-    if (ticket.kind === 'guest' && !intakeGuestTarget(db, ticket)) return denied(res);
+    const valid = ticket.kind === 'work' ? workIntakeTarget(db, ticket) : ticket.kind === 'upload' ? mayRedeemDropLink(db, ticket.issuer)
+      : activeUser(db, ticket.issuer) && intakeGuestTarget(db, ticket);
+    if (!valid) return denied(res);
     return res.json({ success: true, data: { kind: ticket.kind, expiresAt: ticket.expiresAt, maxUpload } });
   });
 
   router.post('/upload', async (req, res) => {
-    const found = readTicket(db, req.get('X-Madar-Intake'));
-    if (!found || found.ticket.kind !== 'upload' || uploading.has(found.key)) {
-      req.resume();
-      return denied(res);
+    const token = req.get('X-Madar-Intake');
+    const found = readTicket(db, token);
+    if (found?.ticket.kind === 'work') {
+      if (uploading.has(found.key) || !workIntakeTarget(db, found.ticket)) return sendErrorAfterDrain(req, res, 410, invalidResponse);
+      uploading.add(found.key);
+      let workUpload: WorkUploadRecord | undefined;
+      try {
+        workUpload = await receiveWorkUpload(req, db, config.dataDir, maxUpload, found.ticket.issuer);
+        const saved = workUpload;
+        const committed = db.transaction(() => {
+          if (!readTicket(db, token, true)) return false;
+          const target = workIntakeTarget(db, found.ticket);
+          if (!target) return false;
+          const deliverable = { id: saved.id, kind: 'file', name: saved.originalName, uploadId: saved.id, url: WORK_FILE_URL_PREFIX + saved.id };
+          const after = stampWorkDeliverables(db, target.row.d, { ...target.row.d, deliverables: [...(target.row.d.deliverables || []), deliverable] }, target.auth);
+          if (POLICIES[target.collection]({ auth: target.auth, collection: target.collection, kind: 'update', before: target.row.d, after, list: target.list })) return false;
+          const now = new Date().toISOString();
+          db.writeRow(target.collection, target.row.id, { ...after, updatedAt: now }, target.row.p, found.ticket.issuer);
+          db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now }));
+          return true;
+        });
+        if (!committed) return denied(res);
+        changeBus.emit('rev', db.currentRev());
+        return res.status(201).json({ success: true });
+      } catch (error) {
+        return sendErrorAfterDrain(req, res, error instanceof UploadError ? error.status : 500, { success: false, error: error instanceof UploadError ? error.message : 'تعذر استلام الملف.' });
+      } finally {
+        if (workUpload) removeUnreferencedWorkUpload(db, config.dataDir, workUpload.id);
+        uploading.delete(found.key);
+      }
     }
-    const permitted = () => {
-      const user = activeUser(db, found.ticket.issuer);
-      return !!user && buildAuthContext(db, user, 'external-intake').can('media.upload');
-    };
-    if (!permitted()) { req.resume(); return denied(res); }
+    if (!found || found.ticket.kind !== 'upload' || uploading.has(found.key) || !mayRedeemDropLink(db, found.ticket.issuer)) {
+      return sendErrorAfterDrain(req, res, 410, invalidResponse);
+    }
+    const mayCommit = (lock = false) => readTicket(db, token, lock) && mayRedeemDropLink(db, found.ticket.issuer);
     uploading.add(found.key);
     let upload: UploadRecord | undefined;
     try {
-      upload = await receiveUpload(req, db, config.dataDir, maxUpload, found.ticket.issuer, { allowed: uploadTypes });
+      const destination = mediaUploadPersistence(db, config);
+      upload = await receiveUpload(req, db, config.dataDir, maxUpload, found.ticket.issuer, {
+        allowed: uploadTypes,
+        persistence: destination && {
+          ...destination,
+          commit(record, sourcePath) {
+            if (!mayCommit()) throw new UploadError(410, invalid);
+            return destination.commit(record, sourcePath);
+          },
+        },
+      });
       const savedUpload = upload;
-      if (!readTicket(db, req.get('X-Madar-Intake')) || !permitted()) {
-        removeUpload(db, config.dataDir, upload.id);
-        upload = undefined;
-        return denied(res);
-      }
       const id = newId('media');
-      const now = new Date().toISOString();
-      db.transaction(() => {
+      const recorded = db.transaction(() => {
+        if (!mayCommit(true)) return false;
+        const now = new Date().toISOString();
         const mediaType = savedUpload.mimeType.startsWith('audio/') ? 'AUDIO' : 'VIDEO';
         db.writeRow('media', id, {
           id, title: savedUpload.originalName, fileName: savedUpload.originalName, mediaType, mimeType: savedUpload.mimeType,
@@ -101,13 +178,19 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
         }, db.positionBounds('media').min - 1, found.ticket.issuer);
         queueCopiesForUpload(db, savedUpload);
         db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now }));
+        return true;
       });
+      if (!recorded) {
+        removeUpload(db, config.dataDir, upload.id);
+        upload = undefined;
+        return denied(res);
+      }
       upload = undefined;
       changeBus.emit('rev', db.currentRev());
       return res.status(201).json({ success: true });
     } catch (error) {
       if (upload) removeUpload(db, config.dataDir, upload.id);
-      return res.status(error instanceof UploadError ? error.status : 500).json({
+      return sendErrorAfterDrain(req, res, error instanceof UploadError ? error.status : 500, {
         success: false, error: error instanceof UploadError ? error.message : 'تعذر استلام الملف.',
       });
     } finally { uploading.delete(found.key); }

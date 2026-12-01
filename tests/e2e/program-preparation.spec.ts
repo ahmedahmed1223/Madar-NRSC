@@ -25,7 +25,8 @@ test('creates a programme and starts a new episode from its confirmed template',
     await page.unroute(syncPath);
     const program = (await collections()).programs.find((row: any) => row.d.name === name);
     expect(program).toBeTruthy();
-    await page.goto(`/programs/${program.id}`);
+    await page.getByRole('button', { name: `فتح ملف البرنامج: ${name}`, exact: true }).click();
+    await expect(page).toHaveURL(`/programs/${program.id}`);
     const programSections = page.getByRole('combobox', { name: 'أقسام البرنامج' });
     await programSections.selectOption('episodes');
     await expect(page.getByRole('heading', { name: 'حلقات البرنامج وجداول الرانداون' })).toBeInViewport();
@@ -56,7 +57,9 @@ test('creates a programme and starts a new episode from its confirmed template',
       return (await collections()).episodes.find((row: any) => row.d.title === title);
     };
     const first = await startEpisode(`${name} الأولى`, /حلقة فارغة/, '2037-03-02');
-    await page.goto(`/episodes/${first.id}`);
+    await expect(page.locator('#episode-title-input')).toBeHidden();
+    await page.getByRole('button', { name: first.d.title, exact: true }).click();
+    await expect(page).toHaveURL(`/episodes/${first.id}`);
     await page.getByRole('button', { name: 'مراجعة الرانداون', exact: true }).click();
     await page.getByRole('button', { name: 'إضافة فقرة', exact: true }).click();
     await page.locator('#segment-title-input').fill('افتتاحية ثابتة');
@@ -73,6 +76,18 @@ test('creates a programme and starts a new episode from its confirmed template',
     expect(second.d.rundown).toHaveLength(1);
     expect(second.d.rundown[0]).toMatchObject({ title: 'افتتاحية ثابتة', durationSeconds: 60, scriptText: fixedIntro });
     expect(second.d.rundown[0].id).not.toBe((await collections()).episodes.find((row: any) => row.id === first.id).d.rundown[0].id);
+
+    await expect(page.locator('#episode-title-input')).toBeHidden();
+    await page.clock.setFixedTime(new Date('2037-03-05T12:00:00Z'));
+    await openNav(page, 'التكليفات');
+    await page.getByRole('button', { name: 'تكليف حر', exact: true }).click();
+    const target = page.getByLabel('المادة في غرفة الأخبار (اختياري)');
+    const deadline = page.locator('#card-due');
+    await target.selectOption(`episode:${first.id}`);
+    await expect(deadline).toHaveValue('');
+    await target.selectOption(`episode:${second.id}`);
+    await expect(deadline).toHaveValue('');
+    await target.selectOption('');
   } finally {
     release();
     await page.unroute(syncPath);

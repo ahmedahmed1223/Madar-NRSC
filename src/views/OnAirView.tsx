@@ -1,29 +1,35 @@
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import { arabicDate } from '../shared/dates';
 import { airDisplayDefault, type AirDisplayMode } from '../shared/airDisplay';
+import { AirBroadcastCapture } from '../components/onair/AirBroadcastCapture';
+import { matchesQuery } from '../shared/search';
 import { AirDisplayControls } from '../components/onair/AirDisplayControls';
 import { OfflineAirPreparation } from '../components/onair/OfflineAirPreparation';
 import { AirScriptPanel } from '../components/onair/AirScriptPanel';
 import { evaluateBulletinReadiness } from '../shared/bulletinReadiness';
 import { ReadinessPanel } from '../components/bulletins/ReadinessPanel';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
+import { PrompterCorrectionCue } from '../components/onair/PrompterCorrectionCue';
+import { BulletinCorrectionNotices } from '../components/onair/BulletinCorrectionNotices';
 import { useAirConnection } from '../hooks/useAirConnection';
 import { dataStore } from '../services/dataStore';
 import { confirmDialog } from '../services/dialogs';
+import { notify } from '../services/notify';
+import { sendBulletinPlaybackFailure } from '../services/bulletinAirCue';
 import { navigateTo } from '../services/uiEvents';
 import { AsRunPanel } from '../components/onair/AsRunPanel';
 import { segmentGuests } from '../shared/episodePlan';
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, ExternalLink, Lock, Megaphone, MonitorPlay, Play, Square, Unlock } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, ExternalLink, Lock, Megaphone, MonitorPlay, Play, Search, Square, Unlock } from 'lucide-react';
 import type { Episode, User } from '../types';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
-import { DEPARTMENTS, departmentIdOf, departmentName } from '../shared/departments';
+import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
 import { canControlOnAir, CUE_PRESETS, Cue, formatClock, liveTiming, PRESENTER_INSTRUCTIONS } from '../shared/onair';
 import { usePresenterPaces } from '../hooks/usePresenterPaces';
 import { estimatedSegmentRead, presenterKey, rundownBackTimes } from '../shared/presenterTiming';
-import { bulletinTiming, clockOf, minutesOfDay, storyTiming } from '../shared/bulletins';
+import { bulletinTiming, clockOf, minutesOfDay, storyTiming, storyTypeOf } from '../shared/bulletins';
 import { episodeReadiness } from '../shared/production';
 import { stationTimeZone } from '../shared/dates';
 import { programmeSeconds, secondsUntilStart, stationWall } from '../shared/stationTime';
@@ -77,10 +83,12 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
 };
 
 const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScreen, selectedShowId, onSelectShow }) => {
-  useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'cues', 'requests', 'media', 'settings', 'users'], 1000);
+  useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'cues', 'requests', 'media', 'settings', 'users', 'notifications'], 1000);
+  const settings = apiService.getSettings();
+  const departments = departmentsOf(settings);
   const labelDepartment = createDepartmentLabeler();
   const [displayOverride, setDisplayOverride] = useState<AirDisplayMode | null>(null);
-  const displayMode = displayOverride || airDisplayDefault(apiService.getSettings(), 'onAir');
+  const displayMode = displayOverride || airDisplayDefault(settings, 'onAir');
   const canControl = canControlOnAir(currentUser, (p) => RbacService.hasPermission(currentUser, p));
   const connected = useAirConnection();
   // The station's clock and date, whatever zone this computer runs in.
@@ -106,6 +114,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const [error, setError] = useState<string | null>(null);
   const [commandPending, setCommandPending] = useState(false);
   const [shortcutsLocked, setShortcutsLocked] = useState(false);
+  const [rundownQuery, setRundownQuery] = useState('');
   const [cueText, setCueText] = useState('');
   const [cueLevel, setCueLevel] = useState<Cue['level']>('urgent');
   const [cueTargets, setCueTargets] = useState<string[]>([]);
@@ -118,6 +127,8 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const live = state?.status === 'LIVE';
   const pastShow = !!episode && episode.broadcastDate < today && !live;
   const timing = liveTiming(state, episode);
+  const rundownRows = rundown.map((segment, position) => ({ segment, position })).filter(({ segment, position }) =>
+    (live && position === timing?.index) || matchesQuery(rundownQuery, segment.title, segment.presenterName));
   const untilStart = episode && !live && state?.status !== 'ENDED' ? secondsUntilStart(episode.broadcastDate, episode.startTime, nowMs, stationZone) : null;
   const isBulletin = (episode as any)?.kind === 'bulletin';
   const bulletin = isBulletin && episode ? apiService.getBulletins().find(b => b.id === episode.id) : undefined;
@@ -241,6 +252,15 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const selectedTitle = episode ? `${episode.programName} — ${episode.title}` : '';
   const nextSegment = timing?.next ?? (!live && state?.status !== 'ENDED' ? rundown[0] : undefined);
   const canOpenSelectedRundown = Boolean(episode && (isBulletin ? canOpenBulletin : canOpenEpisode));
+  const liveStory = live ? bulletinStories.find(story => story.id === state?.currentSegmentId) : undefined;
+  const mediaIssue = live ? issues.find(issue => ['VIDEO', 'MEDIA_REVIEW', 'MEDIA_RIGHTS'].includes(issue.code) &&
+    (issue.storyId === liveStory?.id || issue.storyId === nextSegment?.id)) : undefined;
+  const reportPlaybackFailure = async () => {
+    if (!episode || !liveStory) return;
+    if (await run(() => sendBulletinPlaybackFailure(episode.id, liveStory.slug), 'cues')) {
+      notify({ type: 'success', message: 'أُرسل تنبيه تعذّر التشغيل إلى فريق البث' });
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -277,6 +297,8 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
       </div>
 
       <AirSourceStatus connected={connected} control={canControl} />
+      {episode && canControl && <PrompterCorrectionCue showId={episode.id} user={currentUser} />}
+      {episode && canControl && <BulletinCorrectionNotices showId={episode.id} operatorId={currentUser.id} />}
       {!live && bulletin && <ReadinessPanel issues={issues} stories={bulletinStories} users={apiService.getUsers()} airStoryCount={rundown.length} onOpen={canOpenBulletin ? story => {
         try { sessionStorage.setItem('madar-open-bulletin-story', story.id); } catch { /* The bulletin remains reachable. */ }
         navigateTo.emit(`/bulletins/${encodeURIComponent(bulletin.id)}`);
@@ -355,8 +377,13 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
               <p className="text-sm text-slate-300">{state?.status === 'ENDED' ? 'انتهى البث.' : bulletinBlocked ? 'بانتظار معالجة موانع النشرة.' : rundown.length ? 'بانتظار بدء البث من الفقرة الأولى.' : 'أضف فقرة إلى الرانداون قبل بدء البث.'}</p>
             )}
 
-            <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
+              {canControl && <AirBroadcastCapture stationId={currentUser.stationId} />}
+            </div>
             {displayMode === 'TEXT' && state?.status !== 'ENDED' && <AirScriptPanel segmentId={timing?.current?.id || rundown[0]?.id} script={timing?.current ? timing.current.scriptText : rundown[0]?.scriptText} live={live} />}
+            {liveStory && (liveStory.killed || liveStory.floated) && <p role="status" className="text-sm font-semibold text-amber-200">تغيّر ترتيب البث. يبقى النص الحالي حتى الانتقال.</p>}
+            {mediaIssue && <p role="status" className="text-sm font-semibold text-amber-200">{mediaIssue.storyId === liveStory?.id ? 'المادة الحالية' : 'المادة التالية'} · {mediaIssue.message}</p>}
             {nextSegment && (
               <p className="text-xs text-slate-300 border-t border-slate-800 pt-3">
                 {live ? 'التالي' : 'الفقرة الأولى'} · <strong className="text-white">{nextSegment.title}</strong> ({formatClock(nextSegment.durationSeconds || 0)})
@@ -372,7 +399,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                   </button>
                 ) : (
                   <>
-                    <button type="button" onClick={() => goTo((timing?.index ?? -1) + 1)} disabled={!timing?.next} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-500 text-white font-bold text-sm disabled:opacity-40">
+                    <button type="button" onClick={() => goTo((timing?.index ?? -1) + 1)} disabled={!timing?.next} className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm disabled:opacity-40">
                       الفقرة التالية
                       <ChevronLeft className="w-4 h-4" />
                     </button>
@@ -380,10 +407,12 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                       <ChevronRight className="w-4 h-4" />
                       السابقة
                     </button>
+                    {liveStory && storyTypeOf(liveStory.type).clip && <button type="button" onClick={() => void reportPlaybackFailure()}
+                      className="min-h-11 rounded-xl border border-amber-300 px-3 text-sm font-semibold text-amber-100 hover:bg-slate-800">تعذّر تشغيل المادة</button>}
                     <button
                       type="button"
                       onClick={async () => (await confirmDialog('إنهاء البث؟ ستُسجَّل الحلقة كمذاعة.')) && run(() => apiService.setOnAir(episode.id, 'ENDED', state!.currentSegmentId))}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-600 hover:bg-slate-800 text-white font-bold text-sm mr-auto"
+                      className="ms-auto min-h-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-red-200/70 hover:bg-slate-800 text-red-200 font-bold text-sm"
                     >
                       <Square className="w-4 h-4" />
                       إنهاء البث
@@ -410,8 +439,18 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Rundown with live states */}
             <section className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl overflow-hidden" aria-label="الرانداون">
+              {rundown.length > 0 && <div className="flex flex-wrap items-end justify-between gap-2 border-b border-slate-200 p-3">
+                <label className="grid min-w-[11rem] flex-1 gap-1 text-xs font-semibold text-slate-700">بحث فقرات الرانداون
+                  <span className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3">
+                    <Search size={16} aria-hidden="true" />
+                    <input type="search" className="w-full min-w-0 focus-visible:outline-blue-700" value={rundownQuery}
+                      onChange={event => setRundownQuery(event.target.value)} />
+                  </span>
+                </label>
+                {rundownQuery.trim() && <p className="text-xs text-slate-700">يُعرض {rundownRows.length} من {rundown.length} فقرات</p>}
+              </div>}
               <ol>
-                {rundown.map((seg, i) => {
+                {rundownRows.map(({ segment: seg, position: i }) => {
                   const logged = state?.log?.filter((l) => l.segmentId === seg.id).pop();
                   const bulletinRow = bulletinForecast?.get(seg.id);
                   const programmeRow = programmeForecast?.get(seg.id);
@@ -437,14 +476,17 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                         {actual !== null && <span className={actual > (seg.durationSeconds || 0) ? ' text-red-600' : ' text-emerald-700'}> / {formatClock(actual)}</span>}
                       </span>
                       {canControl && live && !isCurrent && (
-                        <button type="button" onClick={async () => (await confirmDialog(`الانتقال إلى «${seg.title}»؟`)) && goTo(i)} className="px-2 py-1 rounded-lg border border-slate-200 text-2xs font-bold hover:bg-slate-50">
-                          انتقال
+                        <button type="button" onClick={async () => (await confirmDialog(`الانتقال إلى «${seg.title}»؟`)) && goTo(i)} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg border border-slate-200 px-2 text-2xs font-bold hover:bg-slate-50"
+                          title={'انتقال إلى ' + seg.title}>
+                          <ArrowUpRight size={16} aria-hidden="true" /> انتقال
                         </button>
                       )}
                     </li>
                   );
                 })}
               </ol>
+              {rundown.length > 0 && rundownRows.length === 0 &&
+                <p className="p-4 text-sm text-slate-600" role="status">لا توجد فقرات مطابقة للبحث.</p>}
               {rundown.length === 0 && (
                 <div className="p-8 text-center space-y-1">
                   <p className="text-sm font-bold text-slate-700">لا فقرات في هذا الرانداون بعد</p>
@@ -483,7 +525,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                     <button type="button" onClick={() => setCueTargets([])} aria-pressed={cueTargets.length === 0} className={`min-h-11 px-2 py-1 rounded-lg text-2xs font-bold border ${cueTargets.length === 0 ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-200 text-slate-600'}`}>
                       الجميع
                     </button>
-                    {DEPARTMENTS.map((d) => (
+                    {departments.map((d) => (
                       <button
                         key={d.id}
                         type="button"
@@ -535,7 +577,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                     {myCues.map((c) => (
                       <div key={c.id} className="text-2xs p-2 rounded-lg bg-slate-50 border border-slate-100">
                         <strong className="text-slate-800">{c.message}</strong>
-                        <span className="text-slate-500"> → {[apiService.getUserById(c.targetUserId || '')?.fullName, ...c.targetDepartmentIds.map(departmentName)].filter(Boolean).join('، ') || 'الجميع'}</span>
+                        <span className="text-slate-500"> → {[apiService.getUserById(c.targetUserId || '')?.fullName, ...c.targetDepartmentIds.map((id) => departmentName(id, departments))].filter(Boolean).join('، ') || 'الجميع'}</span>
                         <span className="block text-emerald-700">{c.acks.length ? `استلم: ${c.acks.map((a) => a.userName).join('، ')}` : 'لم يستلمه أحد بعد'}</span>
                       </div>
                     ))}

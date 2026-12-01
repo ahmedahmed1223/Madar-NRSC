@@ -8,7 +8,7 @@ test('quick create opens the target form once per action', async ({ browser }) =
     for (const [action, title, path] of [
       ['برنامج تلفزيوني جديد', 'إضافة برنامج تلفزيوني جديد', '/programs'],
       ['حلقة برنامج جديدة', /حلقة جديدة|إضافة حلقة/, '/episodes'],
-      ['مهمة تحريرية جديدة', 'إسناد وتكليف بمهمة صحفية', '/tasks'],
+      ['مهمة تحريرية جديدة', 'إسناد مهمة جديدة', '/tasks'],
       ['تكليف', 'تكليف من قالب', '/cards'],
     ] as const) {
       await create.click();

@@ -1,3 +1,5 @@
+import { WorkLogPanel } from '../components/tasks/WorkLogPanel';
+import { OperationalReports } from '../components/reports/OperationalReports';
 import { countLabel } from '../shared/labels';
 import { AR, countLabel as countOf } from '../shared/arabicPlural';
 import { downloadCsv } from '../services/csvExport';
@@ -5,7 +7,7 @@ import { previewWorkspacePage } from '../services/documents/printPreview';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { stationName, stationsOf } from '../shared/stations';
-import { managerScope, stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
+import { managerScope, stationBranchOptions, stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
 import { productionSummary } from '../shared/workload';
 import { stepTypesOf } from '../shared/productionCards';
 import { addDaysIso, fromLocalInputValue, localDateString } from '../shared/dates';
@@ -14,10 +16,12 @@ import { when } from '../components/cards/cardUi';
 import React, { useEffect, useState, useMemo } from 'react';
 import { apiFetch } from '../services/http';
 import { useLiveData } from '../hooks/useLiveData';
+import { useCompleteCollections, CollectionCompletenessNotice } from '../hooks/useCompleteCollections';
 import type { NewsReport } from '../shared/newsReport';
 import { BarChart3, Clock, Tv, FileText, Users, Calendar, Printer, Download } from 'lucide-react';
 import { Episode, Guest, Category } from '../types';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
+import { ReportBarChart } from '../components/reports/ReportBarChart';
 
 const PERIODS = [
   { id: 'today', name: 'اليوم' },
@@ -63,7 +67,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   categories = [],
   onOpenNews,
 }) => {
+  const [showWorkLog, setShowWorkLog] = useState(false);
   const [selectedPeriod, setSelectedPeriod] = useState<'today' | 'week' | 'month' | 'all'>('all');
+  const completeness = useCompleteCollections(["productionCards", "episodes", "guests"]);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedStation, setSelectedStation] = useState<string>('ALL');
 
@@ -73,10 +79,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const allStations = stationsOf(settings);
   const scope = managerScope(currentUser, allStations, RbacService.hasPermission(currentUser, 'workload.view_all'));
   const stations = allStations.filter((s) => scope.has(s.id));
+  const branches = stationBranchOptions(stations);
   const groups = stationGroupsOf(settings).filter((g) => g.stationIds.some((id) => scope.has(id)));
   const seesAll = stations.length === allStations.length;
-  const inStation = stationFilterMatcher(selectedStation, groups);
-  const stationLabel = selectedStation === 'ALL' ? (seesAll ? 'كل المحطات' : 'محطاتي') : selectedStation.startsWith('group:') ? groups.find((g) => `group:${g.id}` === selectedStation)?.name || '' : stationName(allStations, selectedStation);
+  const inStation = stationFilterMatcher(selectedStation, groups, allStations);
+  const stationLabel = selectedStation === 'ALL'
+    ? (seesAll ? 'كل المحطات' : 'محطاتي')
+    : branches.find(option => option.value === selectedStation)?.label
+      || groups.find(g => `group:${g.id}` === selectedStation)?.name
+      || stationName(allStations, selectedStation);
 
   const today = localDateString();
   // Start of the selected reporting window in the configured time basis.
@@ -113,7 +124,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return () => controller.abort();
   }, [recordsUrl]);
   const sourcePage = recordsResult?.url === recordsUrl ? recordsResult : undefined;
-  const reportRevision = useLiveData(['news', 'users', 'settings'], 60_000);
+  const reportRevision = useLiveData(['news', 'users', 'settings', 'episodes', 'guests', 'productionCards'], 60_000);
   const [attempt, setAttempt] = useState(0);
   const [reportState, setReportState] = useState<{ url: string; data?: NewsReport; updatedAt?: string; error?: string }>();
   useEffect(() => {
@@ -137,7 +148,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   // Per station: the stories its writers worked on in the period, and the production cards it finished.
   const periodRange = useMemo(() => ({ from: periodStart ? periodStart.getTime() : 0, to: Date.now() + 1 }), [periodStart]);
-  const production = useMemo(() => productionSummary(apiService.getCards(), stepTypesOf(settings), periodRange), [periodRange, settings]);
+  const production = useMemo(() => productionSummary(apiService.getCards(), stepTypesOf(settings), periodRange), [periodRange, settings, reportRevision]);
   const stationBreakdown = stations
     .filter((st) => inStation(st.id))
     .map((st) => {
@@ -214,8 +225,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     downloadCsv(`nrcs_performance_report_${selectedPeriod}_${categorySlug}_${selectedStation === 'ALL' ? 'all' : selectedStation.replace(':', '-')}_${localDateString()}.csv`, csvRows);
   };
 
+  if (showWorkLog) return <WorkLogPanel reportOnly onClose={() => setShowWorkLog(false)} />;
   return (
     <div className="space-y-6">
+      <CollectionCompletenessNotice state={completeness} label="الحلقات والضيوف والتكليفات" />
       {/* Header with Actions (on paper the sheet heading below replaces it) */}
       <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -223,6 +236,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <BarChart3 className="w-5 h-5 text-blue-600" />
             التقارير
           </h1>
+          <button type="button" className="mt-2 min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-bold"
+            onClick={() => setShowWorkLog(true)}>تقارير سجل العمل</button>
           <p className="text-xs text-slate-500 mt-1">
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>
@@ -232,7 +247,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={!report}
+            disabled={!report || completeness.status !== 'ready'}
             className="flex items-center gap-2 min-h-11 px-4 py-2 disabled:opacity-50 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold"
           >
             <Download className="w-4 h-4" />
@@ -241,7 +256,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <button
             type="button"
             onClick={handlePrint}
-            disabled={!report}
+            disabled={!report || completeness.status !== 'ready'}
             className="flex items-center gap-2 min-h-11 px-4 py-2 disabled:opacity-50 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
           >
             <Printer className="w-4 h-4" />
@@ -292,6 +307,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               className={REPORT_FILTER}
             >
               <option value="ALL">{seesAll ? 'كل المحطات' : 'كل محطاتي'}</option>
+              {branches.length > 0 && (
+                <optgroup label="المحطات وتوابعها">
+                  {branches.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </optgroup>
+              )}
               {groups.length > 0 && (
                 <optgroup label="مجموعات المحطات">
                   {groups.map((g) => <option key={g.id} value={`group:${g.id}`}>{g.name}</option>)}
@@ -362,6 +382,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         />
         <Metric label="الضيوف في الدليل" scope="العدد الكلي" icon={Users} value={guests.length} note="لا يتأثر بالفترة ولا بالمحطة." />
       </div>
+      <div className="min-w-0 max-w-full [&_select]:min-w-0 [&_select]:max-w-full [&_input]:min-w-0 [&_input]:max-w-full">
+        <OperationalReports key={currentUser.id} />
+      </div>
+
       <AiringOutcomes accepts={(session, item) => inPeriod(session.startedAt) &&
         (seesAll || !!item.stationId && scope.has(item.stationId)) && inStation(item.stationId) &&
         (selectedCategory === 'ALL' || item.categoryId === selectedCategory)} />
@@ -425,23 +449,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
         {/* Workflow Breakdown */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-          <h2 className="text-sm font-bold text-slate-800">
-            أين الأخبار في مسار التحرير <span className="text-2xs font-normal text-slate-500">({periodLabel})</span>
-          </h2>
-
-          <dl className="grid grid-cols-2 gap-3 pt-2">
-            {[
-              { label: 'مسودات', value: draftCount, tone: 'text-slate-900' },
-              { label: 'قيد المراجعة', value: reviewCount, tone: 'text-amber-800' },
-              { label: 'معتمدة', value: approvedCount, tone: 'text-violet-700' },
-              { label: 'منشورة', value: publishedCount, tone: 'text-emerald-700' },
-            ].map((stage) => (
-              <div key={stage.label} className="p-4 bg-slate-50 rounded-xl border border-slate-200">
-                <dt className="text-xs text-slate-600">{stage.label}</dt>
-                <dd className={`text-xl font-bold tabular-nums mt-1 ${stage.value ? stage.tone : 'text-slate-900'}`}>{stage.value}</dd>
-              </div>
-            ))}
-          </dl>
+          <ReportBarChart title={`الأخبار حسب مرحلة التحرير (${periodLabel})`} rows={[
+            { id: 'draft', label: 'مسودات', value: draftCount },
+            { id: 'review', label: 'قيد المراجعة', value: reviewCount },
+            { id: 'approved', label: 'معتمدة', value: approvedCount },
+            { id: 'published', label: 'منشورة', value: publishedCount },
+          ]} />
 
           <p className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 leading-relaxed">
             <strong className="text-slate-900">سرعة الاعتماد:</strong>{' '}
@@ -456,6 +469,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       {stationBreakdown.length > 0 && (
         <section className="space-y-2">
           <h2 className="text-sm font-bold text-slate-800">حسب المحطة <span className="text-2xs font-normal text-slate-500">({periodLabel})</span></h2>
+          <ReportBarChart title="عدد الأخبار حسب محطة الكاتب" rows={stationBreakdown
+            .map(station => ({ id: station.id, label: station.name, value: station.total }))
+            .sort((a, b) => b.value - a.value)} />
           <div role="region" tabIndex={0} aria-label="جدول المحطات" className="bg-white border border-slate-200 rounded-xl sm:overflow-x-auto print:overflow-visible">
             <table role="table" className="max-sm:block w-full sm:min-w-[40rem] print:min-w-0 text-xs">
               <thead role="rowgroup" className="max-sm:sr-only">

@@ -35,7 +35,7 @@ test('a department head can follow staff tasks and card steps on a phone', async
     expect(results.filter((result: { ok: boolean }) => !result.ok)).toEqual([]);
 
     await head.page.reload();
-    await openNav(head.page, 'متابعة الفرق والتكاليف');
+    await openNav(head.page, 'متابعة الفرق والتكليفات');
     await expect(head.page.getByRole('heading', { name: 'أعمال فريقي' })).toBeVisible();
     await head.page.getByRole('combobox', { name: 'الموظف' }).selectOption(driver.id);
     await head.page.getByRole('combobox', { name: 'فترة التسليم' }).selectOption('WEEK');

@@ -20,6 +20,8 @@ import { confirmDialog } from '../../services/dialogs';
 import { stationsOf } from '../../shared/stations';
 import { AdministratorSetup } from './AdministratorSetup';
 import { DatabaseEnginePanel } from '../database/DatabaseEnginePanel';
+import { ColorPalettePicker } from '../settings/ColorPalettePicker';
+import { resolveColorPalette } from '../../shared/appearancePalette';
 
 const INPUT = 'w-full min-h-11 px-3 border border-slate-300 rounded-lg bg-white text-sm text-slate-900';
 const LABEL = 'block text-sm font-bold text-slate-700 mb-1';
@@ -131,7 +133,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
   // --- Organization ---
   const readOrg = () => {
     const { hourCycle, timeBasis } = sanitizeDateSettings(settings.dateTime);
-    return { organizationName: settings.organizationName || '', organizationNameEn: settings.organizationNameEn || '', primaryChannelName: settings.primaryChannelName || '', defaultTimezone: validZone(settings.defaultTimezone) || 'Asia/Gaza', hourCycle, timeBasis };
+    return { organizationName: settings.organizationName || '', organizationNameEn: settings.organizationNameEn || '', primaryChannelName: settings.primaryChannelName || '', defaultTimezone: validZone(settings.defaultTimezone) || 'Asia/Gaza', colorPalette: resolveColorPalette(settings.colorPalette), hourCycle, timeBasis };
   };
   const [org, setOrg] = useState(readOrg);
   const [originalOrg, setOriginalOrg] = useState(readOrg);
@@ -158,44 +160,30 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
   const labelDepartment = createDepartmentLabeler();
   const [member, setMember] = useState(blankMember);
   const [added, setAdded] = useState<{ name: string; email: string; password: string }[]>([]);
-  const addMember = () =>
-    run(
-      async () => {
-        if (!member.fullName.trim() || !/^\S+@\S+\.\S+$/.test(member.email.trim())) throw new Error('الاسم والبريد الإلكتروني الصحيح مطلوبان');
-        // Same rule as the server, checked before anything is created: a refused password never leaves an account behind.
-        const weak = validatePasswordStrength(member.password);
-        if (weak) throw new Error(`كلمة المرور الأولى: ${weak}`);
-        const email = member.email.trim().toLowerCase();
-        if (apiService.getUsers().some((u) => !u.deletedAt && u.email.toLowerCase() === email)) throw new Error('البريد الإلكتروني مستخدم لحساب آخر');
-        const role = roles.find((r) => r.id === member.roleId);
-        const saved = apiService.saveUser({
-          fullName: member.fullName.trim(),
-          email,
-          role: (role?.isSystemRole ? role.roleCode : 'VIEWER') as UserRole,
-          customRoleId: role && !role.isSystemRole ? role.id : undefined,
-          jobTitle: member.jobTitle.trim() || role?.nameAr || 'محرر',
-          departmentId: member.departmentId,
-          department: departmentName(member.departmentId),
-          stationId: member.stationId || undefined,
-          isActive: true,
-        });
-        // The account must exist on the server before it gets a password.
-        const accepted = await dataStore.awaitWrite('users', saved.id);
-        if (!accepted.ok) throw new Error(accepted.message || 'تعذر حفظ الحساب على الخادم، حاول مرة أخرى');
-        try {
-          await authClient.setUserPassword(saved.id, member.password);
-        } catch (err) {
-          // No account without a password: withdraw it, so correcting and retrying works.
-          apiService.deleteUser(saved.id);
-          await dataStore.awaitWrite('users', saved.id).catch(() => undefined);
-          throw err;
-        }
-        setAdded((list) => [...list, { name: saved.fullName, email: saved.email, password: member.password }]);
-        setMember(blankMember());
-      },
-      'أُضيف الحساب؛ سلّم بيانات الدخول بشكل آمن، وتُغيَّر كلمة المرور الأولى عند أول دخول.',
-      false
-    );
+  const hasPendingMember = Boolean(member.fullName.trim() || member.email.trim());
+  const saveMember = async () => {
+    if (!member.fullName.trim() || !/^\S+@\S+\.\S+$/.test(member.email.trim())) throw new Error('الاسم والبريد الإلكتروني الصحيح مطلوبان');
+    const weak = validatePasswordStrength(member.password);
+    if (weak) throw new Error(`كلمة المرور الأولى: ${weak}`);
+    const role = roles.find((r) => r.id === member.roleId);
+    const saved = await apiService.createUserWithPassword({
+      fullName: member.fullName.trim(),
+      email: member.email.trim().toLowerCase(),
+      role: (role?.isSystemRole ? role.roleCode : 'VIEWER') as UserRole,
+      customRoleId: role && !role.isSystemRole ? role.id : undefined,
+      jobTitle: member.jobTitle.trim() || role?.nameAr || 'محرر',
+      departmentId: member.departmentId,
+      department: departmentName(member.departmentId),
+      stationId: member.stationId || undefined,
+    }, member.password);
+    setAdded(list => [...list, { name: saved.fullName, email: saved.email, password: member.password }]);
+    setMember(blankMember());
+  };
+  const addMember = () => run(saveMember, 'أُضيف الحساب؛ سلّم بيانات الدخول بشكل آمن، وتُغيَّر كلمة المرور الأولى عند أول دخول.', false);
+  const continueTeam = () => run(async () => {
+    if (hasPendingMember) await saveMember();
+    await confirmStep('team');
+  }, hasPendingMember ? 'حُفظ حساب الزميل وسُجّلت خطوة الفريق.' : 'سُجّلت خطوة الفريق.');
 
   const done = setupDoneCount(progress);
   const total = SETUP_STEPS.length - 1;
@@ -221,18 +209,18 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
                       setStepId(step.id);
                     }}
                     aria-current={current ? 'step' : undefined}
-                    className={`w-full text-right flex items-center gap-3 px-3 min-h-11 rounded-md text-sm ${current ? 'bg-slate-900 text-white font-bold' : 'text-slate-700 hover:bg-slate-100'}`}
+                    className={`w-full text-right flex items-center gap-3 px-3 min-h-11 rounded-md text-sm ${current ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200' : 'text-slate-700 hover:bg-slate-100'}`}
                   >
                     <span
                       className={`w-6 h-6 shrink-0 rounded-full text-2xs font-bold flex items-center justify-center tabular-nums ${
-                        progress[step.id] ? 'bg-emerald-600 text-white' : skipped[step.id] ? 'bg-amber-400 text-amber-950' : current ? 'bg-blue-500 text-white' : 'bg-slate-200 text-slate-700'
+                        progress[step.id] ? 'bg-emerald-600 text-white' : skipped[step.id] ? 'bg-amber-400 text-amber-950' : current ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700'
                       }`}
                     >
                       {progress[step.id] ? <Check className="w-3.5 h-3.5" aria-label="مكتملة" /> : skipped[step.id] ? <span aria-label="تُجووزت">!</span> : i + 1}
                     </span>
                     <span className="min-w-0">
                       <span className="block whitespace-nowrap">{step.title}</span>
-                      <span className={`hidden lg:block text-2xs ${current ? 'text-slate-300' : 'text-slate-500'}`}>{step.hint}</span>
+                      <span className={`hidden lg:block text-2xs ${current ? 'text-blue-700' : 'text-slate-500'}`}>{step.hint}</span>
                     </span>
                   </button>
                 </li>
@@ -253,8 +241,6 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
             </p>
           )}
 
-          {stepId === 'organization' && RbacService.hasPermission(currentUser, 'system.database_manage') && <DatabaseEnginePanel />}
-
           {stepId === 'organization' && (
             <form
               className="space-y-4 max-w-2xl"
@@ -266,6 +252,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
                   for (const field of ['organizationName', 'organizationNameEn', 'primaryChannelName', 'defaultTimezone'] as const) {
                     if (org[field] !== originalOrg[field]) changes[field] = org[field].trim();
                   }
+                  if (org.colorPalette !== originalOrg.colorPalette) changes.colorPalette = org.colorPalette;
                   if (org.hourCycle !== originalOrg.hourCycle || org.timeBasis !== originalOrg.timeBasis) {
                     const dateTime = sanitizeDateSettings(apiService.getSettings().dateTime);
                     if (org.hourCycle !== originalOrg.hourCycle) dateTime.hourCycle = org.hourCycle;
@@ -277,7 +264,12 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
                 }, 'حُفظت بيانات المؤسسة.');
               }}
             >
-              <p className="text-sm text-slate-600">راجع اسم المؤسسة والقناة كما سيظهران للفريق. يمكنك تعديل القيم المعروضة، ثم اختيار «حفظ والمتابعة». المنطقة الزمنية تضبط ساعة المحطة والمواعيد.</p>
+              <p className="text-sm leading-relaxed text-slate-700">
+                {facts.setup?.confirmed?.includes('organization')
+                  ? 'راجع اسم المؤسسة والقناة كما يظهران للفريق.'
+                  : 'هذه القيم الأولية لهوية النظام. عدّل اسم المؤسسة والقناة والتوقيت بما يناسب غرفة الأخبار.'}
+                {' '}تضبط المنطقة الزمنية ساعة المحطة والمواعيد.
+              </p>
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="setup-org" className={LABEL}>اسم المؤسسة *</label>
@@ -304,8 +296,18 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
                 <label className={LABEL}>عرض الساعة<select className={INPUT} value={org.hourCycle} onChange={e => setOrg({ ...org, hourCycle: e.target.value as HourCycle })}><option value="h23">24 ساعة</option><option value="h12">12 ساعة</option></select></label>
                 <label className={LABEL}>توقيت المواعيد<select className={INPUT} value={org.timeBasis} onChange={e => setOrg({ ...org, timeBasis: e.target.value as TimeBasis })}><option value="device">توقيت جهاز الموظف</option><option value="station">توقيت المحطة لجميع الموظفين</option></select></label>
               </div>
+              <ColorPalettePicker value={org.colorPalette} onChange={colorPalette => setOrg({ ...org, colorPalette })} disabled={busy} />
               <StepActions busy={busy} primary="حفظ والمتابعة" onSkip={() => go(1)} />
             </form>
+          )}
+
+          {stepId === 'organization' && RbacService.hasPermission(currentUser, 'system.database_manage') && (
+            <details className="max-w-2xl rounded-lg border border-slate-200 bg-white px-3">
+              <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-semibold text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
+                خيارات قاعدة البيانات
+              </summary>
+              <div className="pb-3"><DatabaseEnginePanel /></div>
+            </details>
           )}
 
           {stepId === 'administrator' && <AdministratorSetup currentUser={currentUser} busy={busy} onBack={() => go(-1)} onSkip={() => go(1)} onContinue={() => void run(() => confirmStep('administrator'), 'سُجّلت مراجعة حساب المسؤول.')} />}
@@ -453,7 +455,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
                 </div>
               )}
               <p className="text-sm text-slate-600">حسابات فعالة الآن: <b className="tabular-nums">{facts.teamMembers}</b>.</p>
-              <StepActions busy={busy} onBack={() => go(-1)} primary="متابعة" onPrimary={() => void run(() => confirmStep('team'), 'سُجّلت خطوة الفريق.')} />
+              <StepActions busy={busy} onBack={() => go(-1)} primary={hasPendingMember ? 'حفظ الزميل والمتابعة' : 'متابعة'} onPrimary={() => void continueTeam()} />
             </div>
           )}
 
@@ -497,7 +499,11 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
                 <p className="text-sm text-slate-700">يمكنك الإنهاء الآن وإكمال ما بقي لاحقاً؛ يبقى المعالج في «المساعدة».</p>
               )}
               <div className="flex flex-wrap gap-2">
-                {!settings.setup?.completedAt && (
+                {settings.setup?.completedAt ? (
+                  <button type="button" disabled={busy} onClick={onClose} className="min-h-11 px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold disabled:opacity-50">
+                    فتح مساحة العمل
+                  </button>
+                ) : (
                   <button
                     type="button"
                     disabled={busy}

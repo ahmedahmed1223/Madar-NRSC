@@ -1,3 +1,5 @@
+import { SQLITE_WORK_LOG_FIELDS } from './dbWorkLogFields';
+import { SQLITE_PERFORMANCE_MIGRATION } from './dbPerformanceMigration';
 import { SETTLED_NEWS_STATUSES } from '../shared/collections';
 
 /** Prototype tables no longer serve as authoritative data. */
@@ -251,4 +253,92 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         END;
     `,
   },
+  {
+    version: 10,
+    sql: `
+      CREATE INDEX idx_news_scheduled ON entities(position, id)
+        WHERE collection = 'news' AND deleted = 0 AND json_extract(data, '$.status') = 'SCHEDULED';
+    `,
+  },
+  {
+    version: 11,
+    sql: `
+      ALTER TABLE uploads ADD COLUMN remote_primary INTEGER NOT NULL DEFAULT 0
+        CHECK (remote_primary IN (0, 1));
+    `,
+  },
+  {
+    version: 12,
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_bookings_resource_window ON entities
+        (json_extract(data, '$.resourceId'), json_extract(data, '$.start'), json_extract(data, '$.end'))
+        WHERE collection = 'bookings' AND deleted = 0;
+      CREATE INDEX IF NOT EXISTS idx_entities_category_id ON entities
+        (collection, json_extract(data, '$.categoryId'))
+        WHERE collection IN ('news', 'stories') AND deleted = 0;
+      CREATE INDEX IF NOT EXISTS idx_entities_source_id ON entities
+        (collection, json_extract(data, '$.sourceId'))
+        WHERE collection IN ('news', 'wires') AND deleted = 0;
+      CREATE INDEX IF NOT EXISTS idx_entities_program_type_id ON entities
+        (json_extract(data, '$.typeId'))
+        WHERE collection = 'programs' AND deleted = 0;
+    `,
+  },
+  {
+    version: 13,
+    sql: `
+      CREATE TABLE IF NOT EXISTS work_uploads (
+        id TEXT PRIMARY KEY,
+        stored_name TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        uploaded_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 14,
+    sql: `
+      -- Quiet storage normalization: do not touch entity revisions, metadata or historical versions.
+      UPDATE entities SET data = json_set(data, '$.assigneeId', json_extract(data, '$.assignedToId'))
+        WHERE collection = 'tasks' AND deleted = 0
+          AND COALESCE(json_extract(data, '$.assigneeId'), '') = ''
+          AND json_type(data, '$.assignedToId') = 'text' AND json_extract(data, '$.assignedToId') <> '';
+      UPDATE entities SET data = json_set(data, '$.assigneeName', json_extract(data, '$.assignedToName'))
+        WHERE collection = 'tasks' AND deleted = 0
+          AND COALESCE(json_extract(data, '$.assigneeName'), '') = ''
+          AND json_type(data, '$.assignedToName') = 'text' AND json_extract(data, '$.assignedToName') <> '';
+      UPDATE entities SET data = json_remove(data, '$.assignedToId', '$.assignedToName')
+        WHERE collection = 'tasks' AND deleted = 0
+          AND (json_type(data, '$.assignedToId') IS NOT NULL OR json_type(data, '$.assignedToName') IS NOT NULL);
+      UPDATE entities SET data = json_set(data, '$.status', 'COMPLETED')
+        WHERE collection = 'tasks' AND deleted = 0 AND json_extract(data, '$.status') = 'DONE';
+      CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON entities (json_extract(data, '$.assigneeId'), id)
+        WHERE collection = 'tasks' AND deleted = 0 AND NULLIF(json_extract(data, '$.deletedAt'), '') IS NULL;
+    `,
+  },
+  {
+    version: 15,
+    sql: `
+      -- Preserve the entity version/revision, timestamps, tombstones and history rows.
+      UPDATE entities
+      SET data = json_remove(json_set(data, '$.url', COALESCE(NULLIF(json_extract(data, '$.url'), ''), json_extract(data, '$.fileUrl'))), '$.fileUrl')
+      WHERE collection = 'media' AND deleted = 0 AND json_type(data, '$.fileUrl') = 'text'
+        AND json_extract(data, '$.fileUrl') <> '';
+      UPDATE entities SET data = json_remove(data, '$.fileUrl')
+      WHERE collection = 'media' AND deleted = 0 AND json_type(data, '$.fileUrl') IS NOT NULL;
+      UPDATE entities
+      SET data = json_remove(json_set(data, '$.videos', json_array(json_object(
+        'id', 'vid-legacy', 'title', 'المقطع', 'kind', 'link', 'url', json_extract(data, '$.videoUrl')
+      ))), '$.videoUrl')
+      WHERE collection = 'news' AND deleted = 0 AND json_type(data, '$.videoUrl') = 'text'
+        AND json_extract(data, '$.videoUrl') <> '' AND COALESCE(json_type(data, '$.videos'), 'null') = 'null';
+      UPDATE entities SET data = json_remove(data, '$.videoUrl')
+      WHERE collection = 'news' AND deleted = 0 AND json_type(data, '$.videoUrl') IS NOT NULL;
+    `,
+  },
+  { version: 16, sql: SQLITE_PERFORMANCE_MIGRATION },
+  { version: 17, sql: SQLITE_WORK_LOG_FIELDS },
 ];

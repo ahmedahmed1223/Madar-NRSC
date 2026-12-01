@@ -13,6 +13,7 @@ const TABLE_KEYS = {
   share_index: ['path'],
   share_fetches: ['upload_id'],
   work_reminders: ['collection', 'entity_id', 'slot', 'kind'],
+  work_uploads: ['id'],
 } as const;
 
 export const TRANSFER_TABLES = Object.keys(TABLE_KEYS) as (keyof typeof TABLE_KEYS)[];
@@ -43,10 +44,19 @@ function* tablePages(store: TransferStore, engine: Engine, table: TransferTable)
     const rows = store.prepare(`SELECT * FROM ${identifier(table)} ${after} ORDER BY ${order} LIMIT ${PAGE_SIZE}`)
       .all(...(previous ? keys.map(key => previous![key]) : [])) as Row[];
     if (!rows.length) return;
+    // Generated markers are rebuilt by the destination, never copied as writable data.
+    if (table === 'entities') for (const row of rows) delete row.deleted_at;
     yield rows;
     if (rows.length < PAGE_SIZE) return;
     previous = rows[rows.length - 1];
   }
+}
+
+/** JSONB changes whitespace/key order; integrity compares parsed payloads recursively. */
+function canonicalJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalJson);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => [key, canonicalJson(item)]));
+  return value;
 }
 
 function measureTable(store: TransferStore, engine: Engine, table: TransferTable, copy?: (rows: Row[]) => void) {
@@ -55,7 +65,8 @@ function measureTable(store: TransferStore, engine: Engine, table: TransferTable
   for (const page of tablePages(store, engine, table)) {
     for (const row of page) {
       const values = Object.keys(row).sort().map(key => {
-        const value = row[key];
+        const raw = row[key];
+        const value = key === 'data' && (table === 'entities' || table === 'entity_history') && typeof raw === 'string' ? canonicalJson(JSON.parse(raw)) : raw;
         return [key, value instanceof Uint8Array ? { bytes: Buffer.from(value).toString('base64') } : value];
       });
       checksum.update(JSON.stringify(values) + '\n');

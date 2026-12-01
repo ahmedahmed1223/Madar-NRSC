@@ -82,12 +82,14 @@ test('all four queues restore their filters after navigation and keep accounts s
     await expect(page.getByLabel('نوع المادة', { exact: true })).toHaveValue(kind);
 
     await page.goto('/tasks');
+    await page.getByRole('button', { name: 'قائمة', exact: true }).click();
+    await page.getByRole('button', { name: /^الفلاتر/ }).click();
     await page.getByLabel('بحث في المهام').fill('قائمة المهام المحفوظة');
-    await page.getByLabel('الحالة:', { exact: true }).selectOption('BLOCKED');
-    await page.getByLabel('الأولوية', { exact: true }).selectOption('HIGH');
-    await page.getByLabel('موعد التسليم', { exact: true }).selectOption('MONTH');
+    await page.getByRole('combobox', { name: 'الحالة', exact: true }).selectOption('BLOCKED');
+    await page.getByRole('combobox', { name: 'الأولوية', exact: true }).selectOption('HIGH');
+    await page.getByRole('combobox', { name: 'موعد التسليم', exact: true }).selectOption('MONTH');
     await page.getByLabel('متأخرة فقط', { exact: true }).check();
-    const assignees = page.getByLabel('المسؤول', { exact: true });
+    const assignees = page.getByRole('combobox', { name: 'المسؤول', exact: true });
     await assignees.selectOption({ index: 1 });
     const assignee = await assignees.inputValue();
     // A direct task link must be visible without clearing the saved queue.
@@ -95,11 +97,12 @@ test('all four queues restore their filters after navigation and keep accounts s
     await page.goto(`/tasks/${taskId}`);
     await expect(page.locator(`[data-task-id="${taskId}"]`)).toBeVisible();
     await page.goto('/tasks');
+    await page.getByRole('button', { name: /^الفلاتر/ }).click();
     await expect(page.getByLabel('بحث في المهام')).toHaveValue('قائمة المهام المحفوظة');
-    await expect(page.getByLabel('الحالة:', { exact: true })).toHaveValue('BLOCKED');
-    await expect(page.getByLabel('الأولوية', { exact: true })).toHaveValue('HIGH');
+    await expect(page.getByRole('combobox', { name: 'الحالة', exact: true })).toHaveValue('BLOCKED');
+    await expect(page.getByRole('combobox', { name: 'الأولوية', exact: true })).toHaveValue('HIGH');
     await expect(assignees).toHaveValue(assignee);
-    await expect(page.getByLabel('موعد التسليم', { exact: true })).toHaveValue('MONTH');
+    await expect(page.getByRole('combobox', { name: 'موعد التسليم', exact: true })).toHaveValue('MONTH');
     await expect(page.getByLabel('متأخرة فقط', { exact: true })).toBeChecked();
 
     await page.goto('/requests');
@@ -139,8 +142,9 @@ test('all four queues restore their filters after navigation and keep accounts s
     const login = await page.request.post('/api/v1/auth/login', { headers, data: { email: 'editor@akhbar.tv', password: DEMO_PASSWORD } });
     expect(login.ok()).toBe(true);
     await page.goto('/tasks');
-    await expect(page.getByLabel('بحث في المهام')).toHaveValue('');
-    await expect(page.getByLabel('الأولوية', { exact: true })).toHaveValue('ALL');
+    await expect(page.getByLabel('بحث في عملي الموحّد')).toHaveValue('');
+    await page.getByRole('button', { name: /^الفلاتر/ }).click();
+    await expect(page.getByRole('combobox', { name: 'الأولوية', exact: true })).toHaveValue('ALL');
     await page.goto('/requests');
     await expect(page.getByLabel('بحث في الطلبات')).toHaveValue('');
     await page.goto('/cards');

@@ -48,6 +48,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
   const [fromDay, setFromDay] = useState('');
   const [toDay, setToDay] = useState('');
   const [userId, setUserId] = useState('ALL');
+  const [entity, setEntity] = useState('ALL');
+  const [direction, setDirection] = useState<'asc' | 'desc'>('desc');
 
   // The activity log (who did what in the newsroom) is read here and follows live changes.
   const [activity, setActivity] = useState<ActivityLog[]>(() => apiService.getActivityLogs());
@@ -62,7 +64,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
   const filter = { fromDay, toDay, userId };
   const filteredLogs = useMemo(
     () =>
-      filterLogRows(logs || [], filter, timeOf, (l) => l.userId).filter((log) => {
+      filterLogRows(logs || [], filter, timeOf, (l) => l.userId, direction).filter((log) => {
+        if (entity !== 'ALL' && entityOf(log) !== entity) return false;
         if (selectedAction !== 'ALL' && actionOf(log) !== selectedAction) return false;
         if (searchQuery.trim()) {
           return matchesQuery(searchQuery, log.userName, readableAuditDetails(log.details), entityOf(log), ENTITY_LABELS[entityOf(log)], actionOf(log), ACTION_LABELS[actionOf(log)]);
@@ -70,17 +73,17 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
         return true;
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [logs, fromDay, toDay, userId, selectedAction, searchQuery]
+    [logs, fromDay, toDay, userId, selectedAction, searchQuery, entity, direction]
   );
   const filteredActivity = useMemo(
     () =>
-      filterLogRows(activity, filter, (a) => a.timestamp, (a) => a.userId).filter(
-        (a) => !searchQuery.trim() || matchesQuery(searchQuery, a.userName, a.summaryAr, a.entityTitle, a.entityType, ENTITY_LABELS[a.entityType], a.action, ACTION_LABELS[a.action])
+      filterLogRows(activity, filter, (a) => a.timestamp, (a) => a.userId, direction).filter(
+        (a) => (entity === 'ALL' || a.entityType === entity) && (!searchQuery.trim() || matchesQuery(searchQuery, a.userName, a.summaryAr, a.entityTitle, a.entityType, ENTITY_LABELS[a.entityType], a.action, ACTION_LABELS[a.action]))
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activity, fromDay, toDay, userId, searchQuery]
+    [activity, fromDay, toDay, userId, searchQuery, entity, direction]
   );
-  const resetKey = `${tab}|${fromDay}|${toDay}|${userId}|${selectedAction}|${searchQuery}`;
+  const resetKey = `${tab}|${fromDay}|${toDay}|${userId}|${selectedAction}|${searchQuery}|${entity}|${direction}`;
   const auditPage = useIncremental(filteredLogs, 100, resetKey);
   const activityPage = useIncremental(filteredActivity, 100, resetKey);
 
@@ -129,7 +132,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
     }
   };
 
-  const hasActiveFilters = searchQuery.trim() !== '' || selectedAction !== 'ALL' || !!fromDay || !!toDay || userId !== 'ALL';
+  const hasActiveFilters = searchQuery.trim() !== '' || selectedAction !== 'ALL' || !!fromDay || !!toDay || userId !== 'ALL' || entity !== 'ALL' || direction === 'asc';
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -137,7 +140,11 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
     setFromDay('');
     setToDay('');
     setUserId('ALL');
+    setEntity('ALL');
+    setDirection('desc');
   };
+  const entities = [...new Set([...logs.map(entityOf), ...activity.map(item => item.entityType)])]
+    .filter(Boolean).sort((a, b) => entityName(a).localeCompare(entityName(b), 'ar'));
   const shownCount = tab === 'AUDIT' ? filteredLogs.length : filteredActivity.length;
   const totalCount = tab === 'AUDIT' ? (logs || []).length : activity.length;
 
@@ -262,6 +269,19 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
               ))}
             </select>
           </div>
+          <label className="grid gap-1 text-2xs font-bold text-slate-600">
+            نوع السجل المرتبط
+            <select className={FIELD} value={entity} onChange={e => setEntity(e.target.value)}>
+              <option value="ALL">كل الأنواع</option>
+              {entities.map(value => <option key={value} value={value}>{entityName(value)}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-2xs font-bold text-slate-600">
+            ترتيب السجلات
+            <select className={FIELD} value={direction} onChange={e => setDirection(e.target.value === 'asc' ? 'asc' : 'desc')}>
+              <option value="desc">الأحدث أولًا</option><option value="asc">الأقدم أولًا</option>
+            </select>
+          </label>
           {hasActiveFilters && (
             <button
               type="button"

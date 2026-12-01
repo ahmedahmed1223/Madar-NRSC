@@ -1,74 +1,42 @@
+import { applySyncMutation } from './syncMutation';
+export { MAX_ENTITY_BYTES } from './syncMutation';
+import { operationalReport } from './operationalReports';
+import { collectWork } from '../shared/workload';
+import { taskCategoriesOf } from '../shared/taskCustomization';
+
 import { EventEmitter } from 'events';
 import { createHash } from 'node:crypto';
-import {
-  APPEND_ONLY_COLLECTIONS,
-  COLLECTIONS,
-  COLLECTION_NAMES,
-  CollectionName,
-  EDIT_LOCK_TTL_MS,
-  HISTORY_COLLECTIONS,
-  LOCKABLE_COLLECTIONS,
-  MERGE_COLLECTIONS,
-  MERGE_HISTORY_KEEP,
-  isLockActive,
-  lockIdFor,
-  ENTITY_ID_PATTERN,
-  EntityRow,
-  LOG_BOOTSTRAP_LIMIT,
-  COLLECTION_PAGE_LIMIT,
-  PAGED_BOOTSTRAP_COLLECTIONS,
-  PAGED_BOOTSTRAP_LIMIT,
-  MESSAGE_BOOTSTRAP_LIMIT,
-  MESSAGE_BOOTSTRAP_SCAN,
-  SINGLETON_ID,
-  SyncOp,
-  SyncOpResult,
-  isCollectionName,
-  isPrivateRecord,
-} from '../shared/collections';
+import { APPEND_ONLY_COLLECTIONS, COLLECTION_NAMES, CollectionName, ENTITY_ID_PATTERN, EntityRow, LOG_BOOTSTRAP_LIMIT, COLLECTION_PAGE_LIMIT, PAGED_BOOTSTRAP_COLLECTIONS, PAGED_BOOTSTRAP_LIMIT, MESSAGE_BOOTSTRAP_LIMIT, MESSAGE_BOOTSTRAP_SCAN, SINGLETON_ID, SyncOp, SyncOpResult, isPrivateRecord } from '../shared/collections';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { CollectionPagePosition, NewsroomDatabase } from './db';
-import { canRead, POLICIES, WriteKind } from './policy';
-import { removeUpload, uploadIdFromMedia } from './uploads';
-import { DeptRequest, requestStatusName, requestTypeOf } from '../shared/production';
-import { sanitizeWorkSections } from '../shared/workContext';
-import { preparePersonalTask } from '../shared/personalTasks';
-import { stampTaskWorkflow } from '../shared/taskWorkflow';
-import { captureBroadcastPlan } from './broadcastArchive';
-import { stampGuestBookingTimes } from '../shared/coverageOverlap';
-import { updateWorkReminders } from './workReminders';
+import { canRead, stationBindingVisible } from './policy';
+
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { departmentTaskIds } from './departmentWork';
-import { departmentIdOf, departmentsOf, findDepartmentId } from '../shared/departments';
-import { onDutyAt, RosterEntry } from '../shared/roster';
+
+import { supportTrack } from '../shared/trackSupport';
 import { newId } from '../shared/ids';
-import { commentLink, TeamComment } from '../shared/comments';
-import { approvalStepName, approvalStepsOf, canActOnStep, findShow, isApprover, nextApprovalStep, storyContentChanged, type ApprovalStep, type StoryApproval } from '../shared/bulletins';
-import { evaluatePermission, type RoleDefinition } from '../shared/rbac';
+
+import type { RoleDefinition } from '../shared/rbac';
 import { statusLabel } from '../shared/labels';
-import { alertForNewsKeywords, localStamp, writeNotification } from './notifications';
-import type { NotificationCategory } from '../shared/notifications';
-import { bookingConflicts, resourceKindName, type Booking } from '../shared/planning';
-import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
-import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
-import { messageActionOrigin } from '../shared/messageActions';
-import { recordOneTimeMediaUse } from './mediaUsage';
-import { newAutoTranscriptionJob } from './autoMediaTranscription';
-import { archiveRemovedStations, managedScopeError, rememberStationSettings, stationGroupsOf, stationsArchiveOf, stationsOf } from '../shared/stations';
-import { applyDepartmentSettings, departmentHead } from '../shared/departments';
+
+import { stepTypesOf } from '../shared/productionCards';
+
+import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { roleAuditEntries, settingsAuditEntries, userAuditEntries, type AuditEntryDraft } from '../shared/auditTrail';
-import { cardNotices, stampCard, type CardNoticeContext } from './cards';
-import { parseChannel, type ChatMessage, type Conversation } from '../shared/chat';
-import { prepareDigitalPackage } from '../shared/digitalPublishing';
-import { presenterReading } from '../shared/presenterTiming';
-import { moduleForLink, moduleForRecord, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
-import { moduleAvailability, moduleAllowed, moduleAllowedForUser, moduleAllowsRecord } from './moduleAccess';
+import { mergeCardOutputs } from './cardConsolidation';
+
+import { cardWorkflowAccess, cardWorkflowTrack, workflowAccess } from '../shared/workflowAccess';
+import { WORKFLOW_TRACKS } from '../shared/workflowTracks';
+
+import { moduleForRecord } from '../shared/moduleAccess';
+import { moduleAvailability, moduleAllowed } from './moduleAccess';
 import { linkedMediaAsset, linkedMediaIds } from './linkedMedia';
 import { matchesQuery } from '../shared/search';
 import { episodeGuestList, guestKey } from '../shared/episodePlan';
+import { isTaskTrashCollection, type TrashCollection } from '../shared/trash';
 
 export const MAX_OPS_PER_REQUEST = 500;
-export const MAX_ENTITY_BYTES = 512 * 1024;
 
 function decodeCollectionCursor(cursor: string | null): CollectionPagePosition | null | undefined {
   if (cursor === null) return null;
@@ -93,265 +61,102 @@ export const MAX_CHANGES_PER_POLL = 5000;
 export const changeBus = new EventEmitter();
 changeBus.setMaxListeners(0);
 
-/** Thrown inside a write transaction to reject one op (the transaction rolls back). */
-class SyncReject extends Error {
-  constructor(public code: 'FORBIDDEN' | 'INVALID', message: string) {
-    super(message);
-  }
-}
+export const SSE_REV_COALESCE_MS = 80;
 
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
+/** Micro-batches rapid `changeBus` revision bursts into one flush with the latest revision. */
+export function createRevCoalescer(flush: (rev: number, collections?: CollectionName[]) => void, delayMs = SSE_REV_COALESCE_MS) {
+  let pendingRev: number | null = null;
+  let pendingCollections = new Set<CollectionName>();
+  let unscoped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
 
-/** Requester, department, history and assignee of a request are decided by the server. */
-function stampRequest(before: any, after: any, auth: AuthContext) {
-  const now = new Date().toISOString();
-  const by = { byId: auth.user.id, byName: auth.user.fullName, at: now };
-  if (!before) {
-    const { assigneeId: _a, assigneeName: _n, resultMediaId: _r, proposedById: _proposer, proposedDueAt: _proposal, ...rest } = after;
-    return {
-      ...rest,
-      status: 'OPEN',
-      priority: after.priority === 'URGENT' ? 'URGENT' : 'NORMAL',
-      departmentId: requestTypeOf(after.type)?.departmentId ?? after.departmentId,
-      requesterId: auth.user.id,
-      requesterName: auth.user.fullName,
-      requesterDepartmentId: departmentIdOf(auth.user),
-      createdAt: now,
-      updatedAt: now,
-      history: [{ status: 'OPEN', ...by }],
-    };
-  }
-  const next: any = {
-    ...after,
-    requesterId: before.requesterId,
-    requesterName: before.requesterName,
-    requesterDepartmentId: before.requesterDepartmentId,
-    departmentId: before.departmentId,
-    createdAt: before.createdAt,
-    updatedAt: now,
-    history: before.history || [],
-    assigneeId: before.assigneeId,
-    assigneeName: before.assigneeName,
-    addressedToId: before.addressedToId,
-    addressedToName: before.addressedToName,
-    proposedById: before.proposedById,
+  const push = (rev: number, collections?: readonly CollectionName[]) => {
+    pendingRev = rev;
+    if (!collections) unscoped = true;
+    else collections.forEach(collection => pendingCollections.add(collection));
+    if (timer !== null) return;
+    timer = setTimeout(() => {
+      timer = null;
+      const latest = pendingRev;
+      pendingRev = null;
+      const collections = unscoped ? undefined : [...pendingCollections].sort();
+      pendingCollections = new Set();
+      unscoped = false;
+      if (latest !== null) {
+        if (collections) flush(latest, collections);
+        else flush(latest);
+      }
+    }, delayMs);
   };
-  if (after.proposedDueAt !== before.proposedDueAt) {
-    next.proposedById = after.proposedDueAt ? auth.user.id : undefined;
-    const note = after.proposedDueAt ? `اقتُرح موعد بديل: ${localStamp(after.proposedDueAt)}` : after.dueAt !== before.dueAt ? 'اعتُمد الموعد البديل' : 'رُفض الموعد البديل';
-    next.history = [...next.history, { status: after.status, ...by, note }];
-  }
-  if (['DONE', 'REJECTED', 'CANCELLED'].includes(after.status) || (after.dueAt !== before.dueAt && after.proposedDueAt)) {
-    next.proposedDueAt = undefined;
-    next.proposedById = undefined;
-  }
-  if (after.status !== before.status) {
-    next.history = [...next.history, { status: after.status, ...by, note: after.status === 'REJECTED' ? after.resolution : undefined }];
-    if (after.status === 'ACCEPTED' && before.status === 'OPEN') {
-      next.assigneeId = auth.user.id;
-      next.assigneeName = auth.user.fullName;
+
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
     }
-    if (after.status === 'OPEN') {
-      next.assigneeId = undefined;
-      next.assigneeName = undefined;
-    }
-    if ((after.status === 'DONE' || after.status === 'REJECTED') && !next.assigneeId) {
-      next.assigneeId = auth.user.id;
-      next.assigneeName = auth.user.fullName;
-    }
-  }
-  return next;
-}
-
-/** Live timings use server time so every screen counts down from the same moment. */
-function stampOnAir(before: any, after: any, auth: AuthContext, episode: any) {
-  const now = new Date().toISOString();
-  const startEntry = (segmentId: string) => {
-    const segment = (episode?.rundown || []).find((s: any) => s.id === segmentId);
-    return { segmentId, title: segment?.title || '', startedAt: now, reading: presenterReading(segment, episode?.presenterName) };
+    pendingRev = null;
+    pendingCollections.clear();
+    unscoped = false;
   };
-  const base = {
-    id: after.id,
-    episodeId: after.episodeId,
-    episodeTitle: episode?.title || '',
-    programName: episode?.programName || '',
-    status: after.status,
-    currentSegmentId: after.currentSegmentId,
-    operatorId: auth.user.id,
-    operatorName: auth.user.fullName,
-  };
-  const starting = !before || (before.status === 'ENDED' && after.status === 'LIVE');
-  if (starting) {
-    return { ...base, startedAt: now, segmentStartedAt: now, log: [startEntry(after.currentSegmentId)] };
-  }
-  const log = [...(before.log || [])];
-  const closeLast = () => {
-    if (log.length && !log[log.length - 1].endedAt) log[log.length - 1] = { ...log[log.length - 1], endedAt: now };
-  };
-  let segmentStartedAt = before.segmentStartedAt;
-  if (before.status === 'LIVE' && after.status === 'LIVE' && after.currentSegmentId !== before.currentSegmentId) {
-    closeLast();
-    log.push(startEntry(after.currentSegmentId));
-    segmentStartedAt = now;
-  }
-  let endedAt = before.endedAt;
-  if (before.status === 'LIVE' && after.status === 'ENDED') {
-    closeLast();
-    endedAt = now;
-  }
-  return { ...base, startedAt: before.startedAt, segmentStartedAt, endedAt, log };
-}
 
-/**
- * Server-owned story fields: the writer, and the approval. Editing the copy of an approved
- * story sends it back for approval unless the approver made the edit.
- */
-function stampBulletinStory(before: any, after: any, auth: AuthContext, bulletin: any) {
-  const now = new Date().toISOString();
-  const actor = { id: auth.user.id, canApprove: auth.can('bulletins.approve'), canEdit: auth.can('bulletins.edit'), role: auth.user.role };
-  const steps = approvalStepsOf(bulletin);
-  // Sign-offs are the server's record: the client never sets them directly.
-  let approvals: StoryApproval[] = [...(before?.approvals || [])].filter((a: StoryApproval) => steps.some((s) => s.id === a.stepId));
-  let status: string = before ? after.status : after.status === 'APPROVED' ? 'DRAFT' : after.status || 'DRAFT';
-
-  // Changing the copy (by anyone but whoever gives the next sign-off) restarts the chain.
-  if (before && ((before.newsUpdatedAt !== after.newsUpdatedAt) || (storyContentChanged(before, after) && !isApprover(bulletin, actor, before)))) {
-    approvals = [];
-    if (status === 'APPROVED') status = 'READY';
-  }
-  if (status === 'DRAFT') approvals = [];
-
-  if (status === 'APPROVED' && (before?.status !== 'APPROVED' || nextApprovalStep(bulletin, { approvals }))) {
-    const next = nextApprovalStep(bulletin, { approvals });
-    if (next && canActOnStep(next, bulletin, actor)) {
-      approvals = [...approvals, { stepId: next.id, byId: auth.user.id, byName: auth.user.fullName, at: now }];
-      // More sign-offs to come: the story waits (ready) for the next approver.
-      if (nextApprovalStep(bulletin, { approvals })) status = 'READY';
-    }
-    // Otherwise it stays «APPROVED» here so the policy refuses it, naming the pending step.
-  }
-
-  const next: any = {
-    ...after,
-    status,
-    approvals,
-    writerId: before?.writerId ?? auth.user.id,
-    writerName: before?.writerName ?? auth.user.fullName,
-    createdAt: before?.createdAt ?? now,
-    updatedAt: now,
-    approvedById: before?.approvedById,
-    approvedByName: before?.approvedByName,
-    approvedAt: before?.approvedAt,
-  };
-  if (status === 'APPROVED' && before?.status !== 'APPROVED') {
-    next.approvedById = auth.user.id;
-    next.approvedByName = auth.user.fullName;
-    next.approvedAt = now;
-  }
-  if (status !== 'APPROVED') {
-    next.approvedById = undefined;
-    next.approvedByName = undefined;
-    next.approvedAt = undefined;
-  }
-  if (status !== 'DRAFT') next.returnNote = undefined;
-  next.remoteGuest = after.remoteGuest ? {
-    guestId: after.remoteGuest.guestId,
-    confirmed: after.remoteGuest.confirmed,
-    confirmedAt: after.remoteGuest.confirmed
-      ? (before?.remoteGuest?.confirmed && before.remoteGuest.guestId === after.remoteGuest.guestId ? before.remoteGuest.confirmedAt || now : now)
-      : undefined,
-    check: after.remoteGuest.confirmed && before?.remoteGuest?.confirmed && before.remoteGuest.guestId === after.remoteGuest.guestId ? before.remoteGuest.check : undefined,
-  } : undefined;
-  return next;
-}
-
-function stampCue(before: any, after: any, auth: AuthContext) {
-  const now = new Date().toISOString();
-  if (!before) {
-    return {
-      ...after,
-      message: String(after.message || '').trim(),
-      level: ['info', 'standby', 'urgent'].includes(after.level) ? after.level : 'info',
-      fromId: auth.user.id,
-      fromName: auth.user.fullName,
-      createdAt: now,
-      acks: [],
-    };
-  }
-  const acks = [...(before.acks || [])];
-  if (!acks.some((a: any) => a.userId === auth.user.id)) acks.push({ userId: auth.user.id, userName: auth.user.fullName, at: now });
-  return { ...before, acks };
-}
-
-/** Server-authoritative fields: clients cannot forge who did what, from where, or when. */
-function stamp(collection: CollectionName, data: any, auth: AuthContext, ip: string | undefined) {
-  const now = new Date().toISOString();
-  if (collection === 'auditLogs') {
-    return {
-      ...data,
-      userId: auth.user.id,
-      userName: auth.user.fullName,
-      userRole: auth.user.role,
-      ipAddress: ip ?? 'unknown',
-      timestamp: now,
-    };
-  }
-  if (collection === 'messages') {
-    return { ...data, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, userAvatar: auth.user.avatarUrl, timestamp: now };
-  }
-  if (collection === 'editLocks') {
-    return {
-      id: data.id,
-      collection: data.collection,
-      entityId: data.entityId,
-      userId: auth.user.id,
-      userName: auth.user.fullName,
-      acquiredAt: now,
-      expiresAt: new Date(Date.now() + EDIT_LOCK_TTL_MS).toISOString(),
-    };
-  }
-  if (collection === 'broadcastState') {
-    return data.liveLock
-      ? { ...data, lockedById: auth.user.id, lockedByName: auth.user.fullName, lockedAt: now }
-      : { liveLock: false };
-  }
-  if (collection === 'activityLogs') {
-    return {
-      ...data,
-      userId: auth.user.id,
-      userName: auth.user.fullName,
-      userRole: auth.user.role,
-      userAvatar: auth.user.avatarUrl,
-      timestamp: now,
-    };
-  }
-  return data;
+  return { push, cancel };
 }
 
 // These rows all carry working content or parent-specific broadcast state.
-const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions']);
-const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
 
 export class SyncService {
   constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }) {}
 
   private bootstrapRows = { rev: -1, generation: -1, rows: new Map<CollectionName, EntityRow[]>() };
-  private listData = (c: CollectionName) => this.db.listCollection(c).map((r) => r.d);
-  private lookup = (c: CollectionName, id: string) => this.db.getRow(c, id)?.d;
+  private readCache?: { records: Map<string, any>; lists: Map<CollectionName, any[]> };
+  private listData = (c: CollectionName) => {
+    if (!this.readCache) return this.db.listCollection(c).map(row => row.d);
+    const cached = this.readCache.lists.get(c);
+    if (cached) return cached;
+    const rows = this.db.listCollection(c).map(row => row.d);
+    this.readCache.lists.set(c, rows);
+    return rows;
+  };
+  private lookup = (c: CollectionName, id: string) => {
+    if (!this.readCache) return this.db.getRow(c, id)?.d;
+    const key = `${c}:${id}`;
+    if (!this.readCache.records.has(key)) this.readCache.records.set(key, this.db.getRow(c, id)?.d);
+    return this.readCache.records.get(key);
+  };
+
+  /** Synchronous request-local reads only: never retained across writes, users or DB switches. */
+  private withReadCache<T>(read: () => T): T {
+    if (this.readCache) return read();
+    this.readCache = { records: new Map(), lists: new Map() };
+    try { return read(); } finally { this.readCache = undefined; }
+  }
 
   private accessRevision(auth: AuthContext): string {
-    const assigned = assignedWorkOnly(auth.can) ? this.db.assignedWorkIds(auth.user.id) : [];
+    const legacy = { view: auth.can('cards.view'), manage: auth.can('cards.manage'), work: auth.can('cards.work') };
+    const rights = WORKFLOW_TRACKS.map(track => workflowAccess(auth.user, track, legacy));
+    const restrictedWorker = rights.some(track => !track.view) && rights.some(track => track.canWork);
+    const limited = assignedWorkOnly(auth.can);
+    const ownedIds = limited || restrictedWorker ? this.db.assignedWorkIds(auth.user.id) : [];
+    const assigned = limited ? ownedIds : [];
+    // A named step can reveal just one card from the opposite track. Drop it on re-assignment.
+    const sharedCards = restrictedWorker ? ownedIds.filter(key => {
+      if (!key.startsWith('productionCards:')) return false;
+      const card = this.lookup('productionCards', key.slice('productionCards:'.length));
+      return card && !workflowAccess(auth.user, cardWorkflowTrack(card), legacy).view && cardWorkflowAccess(auth.user, card, legacy).view;
+    }) : [];
     const team = auth.departmentTaskMembers?.();
     const teamTasks = team ? departmentTaskIds(this.db, auth.user.id, team) : null;
+    const settings = this.lookup('settings', SINGLETON_ID);
+    const stationIds = [...stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings))].sort();
     const access = JSON.stringify([[...auth.permissions].sort(), [...auth.productionAssignments?.() || []].sort(), assigned, teamTasks, moduleAvailability(auth), auth.user.stationId, auth.user.departmentId,
-      this.lookup('settings', SINGLETON_ID)?.moduleAccess,
+      WORKFLOW_TRACKS.map(track => auth.user.workflowRoles?.[track]), rights, sharedCards, settings?.moduleAccess,
+      stationIds, this.db.getMeta('station_binding_rev'),
       !moduleAllowed(auth, 'media') && auth.can('media.view') ? [...linkedMediaIds(this.db, auth)].sort() : null]);
     return createHash('sha256').update(access).digest('base64url');
   }
 
-  private visible(auth: AuthContext, row: EntityRow): boolean {
+  private visible(auth: AuthContext, row: EntityRow, includeTaskTrash = false): boolean {
+    if (!includeTaskTrash && isTaskTrashCollection(row.c) && row.d?.deletedAt) return false;
     if (row.c === 'media' && !moduleAllowed(auth, 'media')) {
       return row.deleted ? auth.can('media.view') && linkedMediaIds(this.db, auth).has(row.id) : !!linkedMediaAsset(this.db, auth, row.id);
     }
@@ -362,12 +167,26 @@ export class SyncService {
     if (row.deleted && row.c === 'tasks' && auth.departmentTaskMembers?.()) return false;
     if (row.deleted) {
       const module = moduleForRecord(row.c, row.id, row.d, id => !!this.lookup('episodes', id));
+      if (row.c === 'stories' || row.c === 'resources' || row.c === 'bookings') {
+        const binding = this.db.stationTombstoneScope(row.c, row.id);
+        if (binding === undefined && !auth.can('system.settings')) return false;
+        if (row.c === 'stories' && !auth.can('news.view')) return false;
+        const settings = this.lookup('settings', SINGLETON_ID);
+        return stationBindingVisible(auth, binding, settings) && (!module || moduleAllowed(auth, module, binding || undefined));
+      }
       return !module || moduleAllowed(auth, module, row.d?.stationId);
     }
     return canRead(auth, row.c, row.d, this.lookup);
   }
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
+    if (row.c === 'announcements' && row.d && !row.deleted) {
+      const { recipientIds, ...announcement } = row.d;
+      return { ...row, d: { ...announcement, isRecipient: !Array.isArray(recipientIds) || recipientIds.includes(auth.user.id) } };
+    }
+    if (isTaskTrashCollection(row.c) && row.d?.deletedAt) {
+      return { c: row.c, id: row.id, v: row.v, p: row.p, deleted: true };
+    }
     if (row.c === 'settings' && row.d?.moduleAccess && !auth.can('system.settings')) {
       const { moduleAccess: _moduleAccess, ...settings } = row.d;
       return { ...row, d: settings };
@@ -380,10 +199,18 @@ export class SyncService {
   private canPageCollection(auth: AuthContext, collection: CollectionName): boolean {
     if (collection === 'guests') return auth.can('guests.view') || auth.can('guests.manage');
     if (collection === 'tasks') return moduleAllowed(auth, 'tasks') && (auth.can('tasks.view') || auth.can('tasks.create_assign') || !!auth.departmentTaskMembers?.());
-    if (collection === 'episodes') {
-      return moduleAllowed(auth, 'programmes') &&
-        (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('episodes.create') || auth.can('episodes.edit') || !!auth.productionAssignments?.().size);
-    }
+    if (collection === 'productionCards') return moduleAllowed(auth, 'assignments') && (auth.can('cards.view') || auth.can('cards.work') || auth.can('cards.manage'));
+    // Requests are scoped by department, station, or support assignment in visible().
+    if (collection === 'requests') return moduleAllowed(auth, 'requests');
+    // With the library disabled, visible() limits this to linked assets the user may read.
+    if (collection === 'media') return auth.can('media.view') || auth.can('media.upload');
+    if (collection === 'bulletins' || collection === 'bulletinStories') return moduleAllowed(auth, 'bulletins') &&
+      (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('bulletins.edit') || auth.can('bulletins.manage') || auth.can('bulletins.approve') || !!auth.productionAssignments?.().size);
+    // Booking visibility is scoped by the linked resource station in visible().
+    if (collection === 'bookings') return moduleAllowed(auth, 'planning');
+    if (collection === 'diary') return moduleAllowed(auth, 'planning');
+    if (collection === 'episodes') return moduleAllowed(auth, 'programmes') &&
+      (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('episodes.create') || auth.can('episodes.edit') || !!auth.productionAssignments?.().size);
     return false;
   }
 
@@ -393,6 +220,13 @@ export class SyncService {
     if (collection === 'guests') return matchesQuery(query, data.fullName, data.organization, data.jobTitle, data.specialty, ...(auth.can('guests.manage') ? [data.email, data.phone] : []));
     if (collection === 'tasks') return matchesQuery(query, data.title, data.description, data.assigneeName, data.assignedToName, data.relatedEntityTitle);
     if (collection === 'episodes') return matchesQuery(query, data.title, data.programName, data.presenterName, data.producerName, data.studioName, String(data.episodeNumber ?? ''));
+    if (collection === 'productionCards') return matchesQuery(query, data.title, data.brief, data.ownerName, data.target?.title, data.templateName, ...(data.steps || []).map((step: any) => step.assigneeName));
+    if (collection === 'requests') return matchesQuery(query, data.title, data.details, data.requesterName, data.assigneeName, data.addressedToName, data.link?.title, ...(data.lines || []).map((line: any) => line.description));
+    if (collection === 'media') return matchesQuery(query, data.title, data.fileName, data.originalName, data.description, ...(data.tags || []));
+    if (collection === 'bulletins') return matchesQuery(query, data.title, data.date, data.startTime, data.kind, data.studioName, data.editorName);
+    if (collection === 'bulletinStories') return matchesQuery(query, data.title, data.summary, data.body, data.slug, data.reporterName, data.writerName);
+    if (collection === 'bookings') return matchesQuery(query, data.title, data.description, data.start, data.end, data.status);
+    if (collection === 'diary') return matchesQuery(query, data.title, data.description, data.location, data.notes, data.date, data.category);
     return false;
   }
 
@@ -417,7 +251,8 @@ export class SyncService {
       const matches = this.db.listCollection(collection)
         .filter(row => this.visible(auth, row) &&
           (!after || row.p > after.position || (row.p === after.position && row.id > after.id)) &&
-          this.matchesCollectionSearch(auth, collection, row.d, query));
+          this.matchesCollectionSearch(auth, collection, row.d, query))
+        .sort((a, b) => a.p - b.p || a.id.localeCompare(b.id));
       const page = matches.slice(0, limit);
       const rows = page.map(row => this.readableRow(auth, row));
       const last = page[page.length - 1];
@@ -442,39 +277,6 @@ export class SyncService {
     const nextCursor = last ? encodeCollectionCursor({ position: last.p, id: last.id }) : cursor;
     const decodedNext = decodeCollectionCursor(nextCursor);
     return { rows, cursor: nextCursor, hasMore: decodedNext !== undefined && this.nextVisibleExists(auth, collection, decodedNext) };
-  }
-
-  private notify(userId: string, title: string, message: string, linkUrl: string, category: NotificationCategory = 'assignment', urgent = false, senderId?: string) {
-    const module = moduleForLink(linkUrl);
-    if (module && !moduleAllowedForUser(this.db, module, userId)) return;
-    writeNotification(this.db, { userId, title, message, linkUrl, category, urgent, type: 'TASK', senderId });
-  }
-
-  /** Colleagues as card notices need them: station, role, department and what they may do on cards. */
-  private cardPeople(settings: any): CardNoticeContext {
-    const roles = this.listData('roles') as RoleDefinition[];
-    const departments = departmentsOf(settings);
-    const people = this.listData('users')
-      .filter((u: any) => u && u.isActive !== false && !u.deletedAt)
-      .map((u: any) => ({
-        id: u.id,
-        stationId: u.stationId,
-        managedStationIds: u.managedStationIds,
-        managedGroupIds: u.managedGroupIds,
-        role: u.role,
-        departmentId: findDepartmentId(u, departments),
-        canManage: evaluatePermission(u, 'cards.manage', roles, departments),
-        canWork: evaluatePermission(u, 'cards.work', roles, departments),
-      }));
-    return { people, stations: stationsOf(settings) };
-  }
-
-  /** A deleted card leaves no unread notices behind: they point at nothing. */
-  private settleCardNotifications(cardId: string) {
-    const link = `/cards/${cardId}`;
-    for (const row of this.db.listCollection('notifications')) {
-      if (row.d && row.d.linkUrl === link && !row.d.isRead) this.db.writeRow('notifications', row.id, { ...row.d, isRead: true }, row.p, null);
-    }
   }
 
   /** Server-side audit trail for the main records: who created, changed status, deleted or restored what. */
@@ -536,232 +338,11 @@ export class SyncService {
     }
   }
 
-  /** Who can give this sign-off (for notifications). */
-  private approversFor(step: ApprovalStep, bulletin: any): string[] {
-    if (step.kind === 'USER') return step.userId ? [step.userId] : [];
-    if (step.kind === 'BULLETIN_EDITOR' && bulletin.editorId) return [bulletin.editorId];
-    const roles = this.listData('roles') as RoleDefinition[];
-    return this.listData('users')
-      .filter((u: any) => u.isActive !== false && !u.deletedAt)
-      .filter((u: any) => (step.kind === 'ROLE' ? u.role === step.roleCode : evaluatePermission(u, 'bulletins.approve', roles, departmentsOf(this.db.getRow('settings', SINGLETON_ID)?.d))))
-      .map((u: any) => u.id)
-      .slice(0, 20);
-  }
-
-  /** Whoever gives the next sign-off hears when a story waits for them; the writer hears when it comes back. */
-  private notifyBulletinStory(before: any, after: any, auth: AuthContext) {
-    const bulletin = this.db.getRow('bulletins', String(after.bulletinId))?.d;
-    if (!bulletin) return;
-    const link = `/bulletins/${bulletin.id}`;
-    const approvalsGrew = (after.approvals?.length || 0) > (before?.approvals?.length || 0);
-    if (after.status === 'READY' && (before?.status !== 'READY' || approvalsGrew)) {
-      const next = nextApprovalStep(bulletin, after);
-      if (next) {
-        const progress = approvalsGrew ? ` (اعتمدها ${auth.user.fullName}، بانتظارك الآن)` : '';
-        for (const userId of this.approversFor(next, bulletin)) {
-          if (userId === auth.user.id) continue;
-          this.notify(userId, `قصة بانتظار اعتمادك: ${after.slug}`, `${bulletin.title} — ${approvalStepName(next, bulletin)}${progress}`, link, 'bulletin');
-        }
-      }
-    }
-    if (before?.status === after.status) return;
-    if (after.status === 'DRAFT' && before?.status && after.writerId && after.writerId !== auth.user.id) {
-      this.notify(after.writerId, `أُعيدت قصة للتعديل: ${after.slug}`, `${bulletin.title}${after.returnNote ? ` — ${after.returnNote}` : ''}`, link, 'bulletin');
-    }
-    if (after.status === 'APPROVED' && after.writerId && after.writerId !== auth.user.id) {
-      this.notify(after.writerId, `اعتُمدت قصتك: ${after.slug}`, bulletin.title, link, 'bulletin');
-    }
-  }
-
-  /**
-   * What the server decides about a message: who may read a private one (the two people of a
-   * direct conversation, or the group's members at this moment) and the facts of each attached
-   * file, which must be an upload of the sender.
-   */
-  private stampMessage(message: any, auth: AuthContext): ChatMessage {
-    const channel = parseChannel(message.channel)!;
-    const to =
-      channel.kind === 'dm'
-        ? channel.userIds
-        : channel.kind === 'group'
-          ? (this.db.getRow('conversations', channel.id)?.d as Conversation | undefined)?.memberIds
-          : undefined;
-    const attachments = ((message.attachments as { id: string }[] | undefined) || []).map(({ id }) => {
-      const upload = this.db.getUpload(id);
-      if (!upload || upload.uploadedBy !== auth.user.id) throw new SyncReject('INVALID', 'المرفق غير موجود أو ليس من رفعك');
-      return { id, name: upload.originalName, mimeType: upload.mimeType, size: upload.sizeBytes };
-    });
-    const { attachments: _a, to: _t, ref, ...rest } = message;
-    return {
-      ...rest,
-      text: String(message.text).trim(),
-      isUrgent: message.isUrgent === true || undefined,
-      ...(attachments.length ? { attachments } : {}),
-      ...(ref ? { ref: { kind: ref.kind, id: ref.id, title: String(ref.title).trim() } } : {}),
-      ...(to ? { to: [...to] } : {}),
-    };
-  }
-
-  /** People of a private conversation hear about a new message: once per conversation until they read it, and always when it is urgent. */
-  private notifyMessage(message: ChatMessage) {
-    if (!message.to) return;
-    const channel = parseChannel(message.channel)!;
-    const linkUrl = `/messages/${encodeURIComponent(message.channel)}`;
-    const waiting = new Set(this.listData('notifications').filter((n: any) => n.linkUrl === linkUrl && !n.isRead).map((n: any) => n.userId));
-    const group = channel.kind === 'group' ? (this.db.getRow('conversations', channel.id)?.d as Conversation | undefined)?.name : undefined;
-    const body = message.text || (message.attachments?.length ? `أرسل ${message.attachments.length === 1 ? 'ملفاً' : 'ملفات'}: ${message.attachments.map((a) => a.name).join('، ')}` : '');
-    for (const userId of message.to) {
-      if (userId === message.userId || (waiting.has(userId) && !message.isUrgent)) continue;
-      this.notify(userId, group ? `${group}: ${message.userName}` : `رسالة من ${message.userName}`, body.slice(0, 200), linkUrl, 'message', message.isUrgent === true, message.userId);
-    }
-  }
-
-  /** Mentioned colleagues, and the story's author, hear about a new comment. */
-  private notifyComment(c: TeamComment, auth: AuthContext) {
-    const recipients = new Map<string, string>();
-    c.mentions.forEach((id) => recipients.set(id, `${c.authorName} أشار إليك`));
-    if (c.target.kind === 'news') {
-      const authorId = this.db.getRow('news', c.target.id)?.d?.authorId;
-      if (authorId && !recipients.has(authorId)) recipients.set(authorId, `تعليق جديد من ${c.authorName} على خبرك`);
-    }
-    recipients.delete(auth.user.id);
-    for (const [userId, title] of recipients) {
-      writeNotification(this.db, { userId, title, message: `«${c.target.title}»: ${c.text.slice(0, 140)}`, linkUrl: commentLink(c.target), category: 'mention', type: 'SYSTEM' });
-    }
-  }
-
-  /** Tells the right people about a request: the target department's on-duty staff, or the requester. */
-  private notifyRequest(before: any, after: DeptRequest, auth: AuthContext) {
-    const type = requestTypeOf(after.type);
-    const recipients = new Set<string>();
-    let title = '';
-    if (!before && after.addressedToId) {
-      recipients.add(after.addressedToId);
-      title = `${after.priority === 'URGENT' ? 'عاجل — ' : ''}تكليف ${type?.name || ''} باسمك`;
-    } else if (!before) {
-      const onDuty = onDutyAt(this.listData('roster') as RosterEntry[], Date.now(), after.departmentId).map((e) => e.userId);
-      const members = this.listData('users')
-        .filter((u: any) => u.isActive !== false && departmentIdOf(u) === after.departmentId)
-        .map((u: any) => u.id);
-      (onDuty.length ? onDuty : members).forEach((id) => recipients.add(id));
-      // The head of the department (or of the department above it) always hears about new requests.
-      const head = departmentHead(after.departmentId);
-      if (head && this.db.getRow('users', head)?.d?.isActive !== false) recipients.add(head);
-      title = `${after.priority === 'URGENT' ? 'عاجل — ' : ''}طلب ${type?.name || ''} جديد`;
-    } else if (before.status !== after.status) {
-      recipients.add(after.requesterId);
-      if (after.status === 'CANCELLED' && after.assigneeId) recipients.add(after.assigneeId);
-      title = `طلب ${type?.name || ''}: ${requestStatusName(after.status)}`;
-    } else if ((before.proposedDueAt || null) !== (after.proposedDueAt || null)) {
-      if (after.proposedDueAt) {
-        recipients.add(after.requesterId);
-        title = 'اقتراح موعد بديل لتسليم الطلب';
-      } else if (before.proposedById) {
-        recipients.add(before.proposedById);
-        title = after.dueAt === before.proposedDueAt ? 'اعتُمد الموعد البديل للطلب' : 'أُغلق اقتراح الموعد البديل';
-      }
-    } else {
-      return;
-    }
-    recipients.delete(auth.user.id);
-    for (const userId of recipients) {
-      writeNotification(this.db, {
-        userId,
-        title,
-        message: `${after.title} — ${after.requesterName}${after.link?.title ? ` (${after.link.title})` : ''}`,
-        linkUrl: `/requests/${encodeURIComponent(after.id)}`,
-        senderId: auth.user.id,
-        category: after.addressedToId && !before ? 'assignment' : 'request',
-        urgent: after.priority === 'URGENT',
-        type: 'TASK',
-      });
-    }
-  }
-
-  /** The writer hears when an editor sends a story back, approves, publishes or rejects it. */
-  private notifyNewsWorkflow(before: any, after: any, auth: AuthContext) {
-    // A quality pass reaches the approvers: the story is ready for their decision.
-    const passes = (logs: any[] | undefined) => (logs || []).filter((l: any) => l?.action === 'QUALITY_PASSED').length;
-    if (before && passes(after.workflowLogs) > passes(before.workflowLogs) && after.status === 'UNDER_REVIEW') {
-      const roles = auth.roles;
-      for (const row of this.db.listCollection('users')) {
-        const u = row.d;
-        if (!u || u.id === auth.user.id || u.isActive === false || u.deletedAt || !evaluatePermission(u, 'news.approve', roles, departmentsOf(this.db.getRow('settings', SINGLETON_ID)?.d))) continue;
-        writeNotification(this.db, {
-          userId: u.id,
-          title: `اجتاز التدقيق وينتظر الاعتماد — ${auth.user.fullName}`,
-          message: `«${after.title}»`,
-          linkUrl: `/news/${after.id}`,
-          category: 'news',
-        });
-      }
-    }
-    if (!before || before.status === after.status || !after.authorId || after.authorId === auth.user.id) return;
-    const note = [...(after.workflowLogs || [])].reverse().find((l: any) => l.toStatus === after.status)?.comment;
-    const titles: Record<string, string> = {
-      NEEDS_REVISION: 'أُعيد خبرك للتعديل',
-      APPROVED: 'اعتُمد خبرك',
-      PUBLISHED: 'نُشر خبرك',
-      SCHEDULED: 'جُدول نشر خبرك',
-      REJECTED: 'رُفض خبرك',
-    };
-    const title = titles[after.status];
-    if (!title) return;
-    writeNotification(this.db, {
-      userId: after.authorId,
-      title: `${title} — ${auth.user.fullName}`,
-      message: `«${after.title}»${note ? `: ${String(note).slice(0, 200)}` : ''}`,
-      linkUrl: `/news/${after.id}`,
-      category: 'news',
-      type: after.status === 'NEEDS_REVISION' || after.status === 'REJECTED' ? 'NEWS_REJECTED' : 'NEWS_APPROVED',
-    });
-  }
-
-  /** Newly assigned colleagues hear about a diary entry; everyone assigned hears when its time moves. */
-  private notifyDiary(before: any, after: any, auth: AuthContext) {
-    const prev = new Set<string>(before?.assigneeIds || []);
-    const moved = before && (before.date !== after.date || before.startTime !== after.startTime);
-    for (const userId of after.assigneeIds || []) {
-      if (userId === auth.user.id) continue;
-      const isNew = !prev.has(userId);
-      if (!isNew && !moved) continue;
-      writeNotification(this.db, {
-        userId,
-        title: isNew ? `تكليف بتغطية: ${after.title}` : `تغيّر موعد: ${after.title}`,
-        message: `${after.date}${after.startTime ? ` ${after.startTime}` : ''}${after.location ? ` — ${after.location}` : ''} (${auth.user.fullName})`,
-        linkUrl: `/diary/${after.id}`,
-        category: 'diary',
-        urgent: after.priority === 'HIGH',
-      });
-    }
-  }
-
-  /** The person using a booked resource hears about it (unless they booked it themselves). */
-  private notifyBooking(before: any, after: Booking, auth: AuthContext) {
-    const who = after.assigneeId;
-    if (!who || who === auth.user.id) return;
-    const changed = !before || before.assigneeId !== who || before.start !== after.start || before.end !== after.end || before.status !== after.status;
-    if (!changed) return;
-    const resource = this.db.getRow('resources', after.resourceId)?.d;
-    const when = `${localStamp(after.start)}–${localStamp(after.end, false)}`;
-    writeNotification(this.db, {
-      userId: who,
-      title: after.status === 'CANCELLED' ? `أُلغي حجز: ${resource?.name || ''}` : `${before ? 'تعديل حجز' : 'حجز باسمك'}: ${resource?.name || resourceKindName(resource?.kind)}`,
-      message: `${after.title} — ${when} (${auth.user.fullName})`,
-      linkUrl: `/bookings/${after.id}`,
-      category: 'booking',
-    });
-  }
-
-  /** Departments, station groups and the station archive follow the stored settings (shared helpers read them). */
-  private applySettings() {
-    const settings = this.db.getRow('settings', SINGLETON_ID)?.d;
-    applyDepartmentSettings(settings);
-    rememberStationSettings(settings);
-  }
-
   bootstrap(auth: AuthContext) {
-    this.applySettings();
+    return this.withReadCache(() => this.bootstrapSnapshot(auth));
+  }
+
+  private bootstrapSnapshot(auth: AuthContext) {
     const rev = this.db.currentRev();
     if (this.bootstrapRows.rev !== rev || this.bootstrapRows.generation !== this.db.generation) {
       this.bootstrapRows = { rev, generation: this.db.generation, rows: new Map() };
@@ -798,15 +379,80 @@ export class SyncService {
       }
       collections[name] = rows.filter((r) => this.visible(auth, r)).map((r) => this.readableRow(auth, r));
     }
+    // Keep records referenced by the first visible work windows available to synchronous getters.
+    // These supplemental rows never affect the canonical position/id cursor.
+    const referenceRows = (sources: CollectionName[]) => sources.flatMap(source => collections[source] || []);
+    const cardIds = new Set<string>();
+    for (const row of referenceRows(['requests'])) if (row.d?.supportCardId) cardIds.add(row.d.supportCardId);
+    if (cardIds.size) {
+      const pinned = this.collectionReferences(auth, 'productionCards', [...cardIds]) || [];
+      collections.productionCards = [...new Map([...(collections.productionCards || []), ...pinned].map(row => [row.id, row])).values()];
+    }
+    const mediaIds = new Set<string>();
+    for (const row of referenceRows(['news', 'productionCards', 'requests', 'bulletinStories', 'episodes'])) {
+      const data = row.d;
+      if (Array.isArray(data?.mediaIds)) data.mediaIds.forEach((id: unknown) => typeof id === 'string' && mediaIds.add(id));
+      if (Array.isArray(data?.sourceMediaIds)) data.sourceMediaIds.forEach((id: unknown) => typeof id === 'string' && mediaIds.add(id));
+      if (data?.resultMediaId) mediaIds.add(data.resultMediaId);
+      if (data?.clipMediaId) mediaIds.add(data.clipMediaId);
+      if (Array.isArray(data?.videos)) for (const video of data.videos) if (video?.kind === 'library' && video.mediaId) mediaIds.add(video.mediaId);
+      if (Array.isArray(data?.rundown)) for (const segment of data.rundown) if (Array.isArray(segment?.mediaIds)) segment.mediaIds.forEach((id: unknown) => typeof id === 'string' && mediaIds.add(id));
+    }
+    if (mediaIds.size) {
+      const pinned = this.collectionReferences(auth, 'media', [...mediaIds]) || [];
+      collections.media = [...new Map([...(collections.media || []), ...pinned].map(row => [row.id, row])).values()];
+    }
     return { rev, access: this.accessRevision(auth), modules: moduleAvailability(auth), collections, windows };
   }
 
+  /** Exact-reference reads do not advance the list cursor and use canonical visibility/redaction. */
+  collectionReferences(auth: AuthContext, collection: CollectionName, ids: string[]) {
+    if (!PAGED_BOOTSTRAP_COLLECTIONS.has(collection) || !this.canPageCollection(auth, collection)) return null;
+    const unique = [...new Set(ids)].filter(id => typeof id === 'string' && ENTITY_ID_PATTERN.test(id)).slice(0, 200);
+    return unique.flatMap(id => {
+      const row = this.db.getRow(collection, id);
+      return row && this.visible(auth, row) ? [this.readableRow(auth, row)] : [];
+    });
+  }
+
+  /** An opened rundown gets its complete child-story context without fetching every bulletin. */
+  collectionContext(auth: AuthContext, collection: 'episodes' | 'bulletins', id: string) {
+    const parent = this.db.getRow(collection, id);
+    if (!parent || !this.visible(auth, parent)) return null;
+    const parentRow = this.readableRow(auth, parent);
+    const rows = collection === 'bulletins'
+      ? this.db.listCollection('bulletinStories').filter(row => row.d?.bulletinId === id && this.visible(auth, row)).map(row => this.readableRow(auth, row))
+      : [];
+    return { parent: parentRow, rows };
+  }
+
   collectionPage(auth: AuthContext, collection: CollectionName, cursor: string | null, limit = COLLECTION_PAGE_LIMIT, query = '') {
-    this.applySettings();
     if (!PAGED_BOOTSTRAP_COLLECTIONS.has(collection)) return null;
     if (!this.canPageCollection(auth, collection)) return null;
     if (cursor !== null && !isValidCollectionPageCursor(cursor)) return null;
     return this.readCollectionPage(auth, collection, cursor, limit, query);
+  }
+
+  operationalSummary(auth: AuthContext, filters: { days: string; category: string; department: string }) {
+    return operationalReport(this.db, auth, row => this.visible(auth, row), filters);
+  }
+
+  /** Complete workload rows, including archived news, projected through the same read ACL as bootstrap. */
+  workloadSummary(auth: AuthContext) {
+    const settings = this.lookup('settings', SINGLETON_ID);
+    const readable = (collection: CollectionName) => this.db.listCollection(collection)
+      .filter(row => row.d && !row.d.deletedAt && this.visible(auth, row))
+      .map(row => row.d);
+    const users = readable('users').filter(user => user.isActive !== false);
+    return collectWork({
+      cards: readable('productionCards'),
+      tasks: readable('tasks'),
+      requests: readable('requests'),
+      news: readable('news'),
+      users,
+      stepTypes: stepTypesOf(settings),
+      taskCategories: taskCategoriesOf(settings),
+    });
   }
 
   episodeSummaries(auth: AuthContext) {
@@ -869,6 +515,10 @@ export class SyncService {
   }
 
   changes(auth: AuthContext, since: number, knownAccess?: string) {
+    return this.withReadCache(() => this.changesSnapshot(auth, since, knownAccess));
+  }
+
+  private changesSnapshot(auth: AuthContext, since: number, knownAccess?: string) {
     const rev = this.db.currentRev();
     if (knownAccess !== undefined && knownAccess !== this.accessRevision(auth)) return { rev, reset: true as const };
     if (since < this.db.tombstoneFloor() || since > rev) return { rev, reset: true as const };
@@ -879,7 +529,10 @@ export class SyncService {
       rev,
       reset: false as const,
       changes: rows.flatMap((r): EntityRow[] => {
-        if (this.visible(auth, r)) return [this.readableRow(auth, r)];
+        if (this.visible(auth, r, true)) return [this.readableRow(auth, r)];
+        if (r.c === 'requests' && supportTrack(r.d?.type) && r.d.history?.some((entry: { redirectedFromId?: string }) => entry.redirectedFromId === auth.user.id)) {
+          return [{ c: r.c, id: r.id, v: r.v, p: r.p, deleted: true }];
+        }
         // Someone removed from a group stops seeing it: their browser is told the row is gone
         // (only its random id travels), instead of keeping a group they can no longer write to.
         return r.c === 'conversations' && !assignedWorkOnly(auth.can) ? [{ c: r.c, id: r.id, v: r.v, p: r.p, deleted: true }] : [];
@@ -892,7 +545,7 @@ export class SyncService {
    * runs in its own transaction; one rejected op never blocks the others.
    */
   apply(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] {
-    this.applySettings();
+    const beforeRevision = this.db.currentRev();
     const results = ops.map((op): SyncOpResult => {
       const result = this.applyOne(auth, op, ip);
       if (result.ok && ['settings', 'roles', 'users'].includes(op.c)) auth = buildAuthContext(this.db, this.db.getRow('users', auth.user.id)?.d || auth.user, auth.sessionId);
@@ -902,448 +555,41 @@ export class SyncService {
       if (result.ok === false && result.current) return { ...result, current: this.readableRow(auth, result.current) };
       return result;
     });
-    if (ops.some((op) => op?.c === 'settings')) this.applySettings();
-    if (results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev());
+    if (results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
     return results;
   }
 
-  private applyOne(auth: AuthContext, op: SyncOp, ip?: string): SyncOpResult {
-    if (!isPlainObject(op) || !isCollectionName(op.c) || !['upsert', 'delete'].includes(op.op)) {
-      return { ok: false, code: 'INVALID', message: 'عملية مزامنة غير صالحة' };
-    }
-    const collection = op.c;
-    if (collection === 'newsCorrections') return { ok: false, code: 'FORBIDDEN', message: 'سجل التصحيحات يكتب من الخادم فقط' };
-    const id = COLLECTIONS[collection].kind === 'singleton' ? SINGLETON_ID : op.id;
-    if (typeof id !== 'string' || !ENTITY_ID_PATTERN.test(id)) {
-      return { ok: false, code: 'INVALID', message: 'معرّف غير صالح' };
-    }
+  consolidateCards(auth: AuthContext, id: string, choice: Parameters<typeof mergeCardOutputs>[3], ip?: string) {
+    mergeCardOutputs(this.db, auth, id, choice, op => this.applyOne(auth, op, ip));
+    changeBus.emit('rev', this.db.currentRev());
+  }
 
-    try {
-      return this.db.transaction(() => {
-        if (assignedWorkOnly(auth.can) && !SUPPORT_WRITES.has(collection)) {
-          return { ok: false, code: 'FORBIDDEN', message: 'يقتصر هذا الحساب على العمل المسند له' } as SyncOpResult;
-        }
-        const current = this.db.getRow(collection, id);
-        if (collection === 'shiftHandovers' || collection === 'handoverReceipts') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار تسليم الوردية المخصص' } as SyncOpResult;
-        const before = current?.d ?? null;
-        const module = moduleForRecord(collection, id, before, key => !!this.lookup('episodes', key)) ??
-          moduleForRecord(collection, id, op.d, key => !!this.lookup('episodes', key));
-        if (module && (!moduleAllowsRecord(auth, module, collection, before, this.lookup) ||
-          !moduleAllowsRecord(auth, module, collection, op.d, this.lookup))) {
-          return { ok: false, code: 'FORBIDDEN', message: MODULE_UNAVAILABLE } as SyncOpResult;
-        }
-        if (isPrivateRecord(collection)) {
-          const owner = this.db.privateRecordOwner(collection, id);
-          if ((owner && owner !== auth.user.id) || (collection === 'workspacePrefs' && id !== auth.user.id)) {
-            return { ok: false, code: 'FORBIDDEN', message: 'هذا السجل الخاص غير متاح لك' } as SyncOpResult;
-          }
-          if (current && op.op === 'delete' && op.baseV !== current.v) {
-            return { ok: false, code: 'CONFLICT', message: 'تغيّر السجل؛ راجع النسخة الحالية قبل حذفه', current } as SyncOpResult;
-          }
-          if (owner && !current && op.op === 'upsert' && collection !== 'workspacePrefs') {
-            return { ok: false, code: 'CONFLICT', message: 'حُذف هذا السجل؛ أنشئ سجلًا جديدًا' } as SyncOpResult;
-          }
-        }
-        if (current && PRODUCTION_READ_BOUND.has(collection) && !this.visible(auth, current)) {
-          return { ok: false, code: 'FORBIDDEN', message: 'هذه المادة الإنتاجية غير متاحة لك' } as SyncOpResult;
-        }
-        // Story locks: nobody else may change or delete a story while its editor holds the lock.
-        if (LOCKABLE_COLLECTIONS.has(collection) && current) {
-          const lock = this.db.getRow('editLocks', lockIdFor(collection, id))?.d;
-          if (isLockActive(lock) && lock.userId !== auth.user.id) {
-            return {
-              ok: false,
-              code: 'CONFLICT',
-              message: `${collection === 'episodes' ? 'الحلقة' : collection === 'bulletinStories' ? 'قصة النشرة' : 'الخبر'} قيد التحرير الآن لدى ${lock.userName}، لا يمكن حفظ تغييرات عليها حتى ينتهي`,
-              current,
-            } as SyncOpResult;
-          }
-        }
+  createAccount(auth: AuthContext, id: string, profile: Record<string, unknown>, attachCredentials: () => void, ip?: string): SyncOpResult {
+    const result = this.db.transaction(() => {
+      const created = this.applyOne(auth, { c: 'users', op: 'upsert', id, d: profile }, ip);
+      if (created.ok) attachCredentials();
+      return created;
+    });
+    if (result.ok) changeBus.emit('rev', this.db.currentRev());
+    return result;
+  }
 
-        const liveLocked = !!this.db.getRow('broadcastState', SINGLETON_ID)?.d?.liveLock;
-        const lockBlocks = (after: any) =>
-          liveLocked && (collection === 'episodes' || collection === 'programs') && (op.op === 'delete' || (after?.deletedAt && !current?.d?.deletedAt));
-        if (lockBlocks(op.d)) {
-          return { ok: false, code: 'FORBIDDEN', message: 'قفل البث المباشر مفعّل: لا يمكن حذف البرامج أو الحلقات حتى يُرفع القفل', current } as SyncOpResult;
-        }
+  restoreTrash(auth: AuthContext, collection: TrashCollection, id: string, baseV: number, ip?: string): SyncOpResult {
+    const result = this.applyOne(auth, { c: collection, id, op: 'upsert', baseV, d: {} }, ip, true);
+    if (result.ok) changeBus.emit('rev', this.db.currentRev());
+    return result;
+  }
 
-        if (op.op === 'delete') {
-          if (!current) return { ok: true, row: { c: collection, id, v: 0, p: 0, deleted: true } } as SyncOpResult;
-          const denied = POLICIES[collection]({ auth, collection, kind: 'delete', before, after: null, list: this.listData });
-          if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
-          if (collection === 'users') {
-            this.db.deleteCredentials(id);
-            this.db.deleteUserSessions(id);
-            this.db.deleteUserPushSubscriptions(id);
-          }
-          const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
-          if (uploadId) removeUpload(this.db, this.dataDir, uploadId);
-          const row = this.db.deleteRow(collection, id, auth.user.id)!;
-          this.auditAdministration(collection, before, null, auth, ip);
-          return { ok: true, row } as SyncOpResult;
-        }
-
-        if (!isPlainObject(op.d)) return { ok: false, code: 'INVALID', message: 'بيانات غير صالحة' } as SyncOpResult;
-        const size = Buffer.byteLength(JSON.stringify(op.d));
-        if (size > MAX_ENTITY_BYTES) return { ok: false, code: 'INVALID', message: 'حجم السجل يتجاوز الحد المسموح' } as SyncOpResult;
-
-        const kind: WriteKind = current ? 'update' : 'create';
-        // A card written from an older version (offline, or while a colleague saved) is merged when
-        // the two sides touched different things; the merged card then passes the usual rules.
-        let incoming: any = op.d;
-        if (current && op.baseV !== undefined && op.baseV !== current.v && MERGE_COLLECTIONS.has(collection)) {
-          const base = this.db.getHistoryVersion(collection, id, op.baseV);
-          incoming = base ? mergeCardChanges(base, op.d as any, current.d) : null;
-        }
-        if (current && op.baseV !== undefined && op.baseV !== current.v && !(MERGE_COLLECTIONS.has(collection) && incoming)) {
-          return {
-            ok: false,
-            code: 'CONFLICT',
-            message: 'تم تعديل هذا السجل من مستخدم آخر، تم تحميل أحدث نسخة',
-            current,
-          } as SyncOpResult;
-        }
-        if (current && op.baseV === undefined && !APPEND_ONLY_COLLECTIONS.has(collection)) {
-          // Client thought this was new but the id already exists (created elsewhere).
-          return { ok: false, code: 'CONFLICT', message: 'السجل موجود مسبقاً', current } as SyncOpResult;
-        }
-
-        let after: any = { ...incoming };
-        if (COLLECTIONS[collection].kind === 'list') after.id = id;
-        after = stamp(collection, after, auth, ip);
-        const target = collection === 'productionCards' ? after.target : null;
-        if (target && (target.kind === 'episode' || target.kind === 'bulletin') &&
-            (target.kind !== before?.target?.kind || target.id !== before?.target?.id)) {
-          const targetCollection = target.kind === 'episode' ? 'episodes' : 'bulletins';
-          const material = typeof target.id === 'string' ? this.lookup(targetCollection, target.id) : null;
-          if (!material || material.deletedAt || !canRead(auth, targetCollection, material, this.lookup)) {
-            return { ok: false, code: 'FORBIDDEN', message: 'لا تملك صلاحية ربط هذه المادة الإنتاجية' } as SyncOpResult;
-          }
-        }
-        if ((collection === 'bulletinStories' || collection === 'onAir') && !canRead(auth, collection, after, this.lookup)) {
-          return { ok: false, code: 'FORBIDDEN', message: 'المادة الإنتاجية المرتبطة غير متاحة لك' } as SyncOpResult;
-        }
-        if (collection === 'savedNewsFilters') {
-          const now = new Date().toISOString();
-          after = { ...after, ownerId: auth.user.id, createdAt: before?.createdAt || now, updatedAt: now,
-            name: typeof after.name === 'string' ? after.name.trim() : after.name };
-        }
-        if (collection === 'workspacePrefs') {
-          after = { id, ownerId: auth.user.id, workSections: sanitizeWorkSections(after.workSections), updatedAt: new Date().toISOString() };
-        }
-        if (collection === 'personalNotes') {
-          const now = new Date().toISOString();
-          after = { id, ownerId: auth.user.id, title: typeof after.title === 'string' ? after.title.trim() : '',
-            body: after.body, pinned: after.pinned === true, createdAt: before?.createdAt || now, updatedAt: now };
-        }
-        if (collection === 'personalTasks') {
-          try {
-            after = preparePersonalTask(id, auth.user.id, after, before);
-          } catch (error) {
-            throw new SyncReject('INVALID', error instanceof Error ? error.message : 'المهمة الشخصية غير صالحة');
-          }
-        }
-        if (collection === 'pronunciationTerms') {
-          const now = new Date().toISOString();
-          after = { id, term: after.term, pronunciation: after.pronunciation, note: after.note, enabled: after.enabled,
-            createdBy: before?.createdBy || auth.user.id, createdAt: before?.createdAt || now, updatedBy: auth.user.id, updatedAt: now };
-        }
-        if (collection === 'requests' && !after.deletedAt) {
-          after = stampRequest(before, after, auth);
-          if (!before && after.addressedToId) {
-            // A named colleague must be a real, active member of the receiving department.
-            const member = this.db.getRow('users', String(after.addressedToId))?.d;
-            if (!member || member.isActive === false || departmentIdOf(member) !== after.departmentId) {
-              throw new SyncReject('INVALID', 'الزميل المختار ليس من القسم المنفذ للطلب');
-            }
-            after = { ...after, addressedToName: member.fullName };
-          }
-        }
-        if (collection === 'onAir') after = stampOnAir(before, after, auth, findShow(String(after.episodeId), this.listData));
-        if (collection === 'bulletins' && !after.deletedAt) {
-          // The editor's name comes from the directory, never from the client.
-          const editor = after.editorId ? this.db.getRow('users', String(after.editorId))?.d : null;
-          if (after.editorId && (!editor || editor.isActive === false)) throw new SyncReject('INVALID', 'محرر النشرة غير موجود أو موقوف');
-          after = { ...after, editorName: editor?.fullName, createdAt: before?.createdAt ?? after.createdAt ?? new Date().toISOString() };
-        }
-        if (collection === 'bulletinStories' && !after.deletedAt) {
-          const bulletin = this.db.getRow('bulletins', String(after.bulletinId))?.d;
-          after = stampBulletinStory(before, after, auth, bulletin);
-        }
-        if (collection === 'cues') after = stampCue(before, after, auth);
-        if (collection === 'notifications') after = { ...after, senderId: before ? before.senderId : auth.user.id };
-          if (collection === 'tasks') {
-            const member = this.db.getRow('users', String(after.assigneeId || after.assignedToId))?.d;
-            const finished = after.status === 'DONE' || after.status === 'COMPLETED';
-            const now = new Date().toISOString();
-            // Completion time is the server's, so output can be measured per period.
-            after = stampTaskWorkflow(before, { ...after, creatorId: before?.creatorId || auth.user.id, creatorName: before?.creatorName || auth.user.fullName, createdAt: before?.createdAt || now,
-              assigneeName: member?.fullName || after.assigneeName, completedAt: finished ? before?.completedAt || now : undefined }, auth.user.id, now);
-          }
-          if (collection === 'reviewThreads') {
-            const now = new Date().toISOString();
-            after = { ...after, createdById: before?.createdById || auth.user.id, createdAt: before?.createdAt || now,
-              resolvedById: after.resolved ? (before?.resolved && before.resolvedById || auth.user.id) : undefined,
-              resolvedAt: after.resolved ? (before?.resolved && before.resolvedAt || now) : undefined };
-          }
-          if (collection === 'comments' && !before && !after.deletedAt) {
-          const known = new Set(this.listData('users').filter((u: any) => u.isActive !== false).map((u: any) => u.id));
-          after = {
-            ...after,
-            text: String(after.text).trim(),
-            mentions: [...new Set<string>((after.mentions || []).filter((id: string) => known.has(id) && id !== auth.user.id))],
-            authorId: auth.user.id,
-            authorName: auth.user.fullName,
-            createdAt: new Date().toISOString(),
-          };
-        }
-        if (collection === 'roster' && !after.deletedAt) {
-          // The person on duty must be a real, active colleague; their name comes from the server.
-          const member = this.db.getRow('users', String(after.userId))?.d;
-          if (!member || member.isActive === false) {
-            return { ok: false, code: 'INVALID', message: 'الموظف غير موجود أو موقوف' } as SyncOpResult;
-          }
-          after = { ...after, userName: member.fullName, createdBy: before?.createdBy ?? auth.user.id };
-        }
-        if (collection === 'media') {
-          // Ownership decides who may delete a file, so it is set by the server and never changes.
-          const owner = kind === 'create'
-            ? { id: auth.user.id, name: auth.user.fullName }
-            : { id: before?.ownerId ?? before?.uploadedById, name: before?.ownerName ?? before?.uploadedByName };
-          after = { ...after, ownerId: owner.id, ownerName: owner.name, uploadedById: owner.id, uploadedByName: owner.name };
-        }
-
-        if (collection === 'diary' || collection === 'resources' || collection === 'bookings') {
-          const now = new Date().toISOString();
-          after = { ...after, createdAt: before?.createdAt ?? now, updatedAt: now };
-          if (collection === 'diary') after = { ...after, createdById: before?.createdById ?? auth.user.id, createdByName: before?.createdByName ?? auth.user.fullName };
-          if (collection === 'bookings') {
-            after = { ...after, bookedById: before?.bookedById ?? auth.user.id, bookedByName: before?.bookedByName ?? auth.user.fullName };
-            if (!after.assigneeId) after.assigneeId = after.bookedById;
-          }
-        }
-          if (collection === 'productionPeople') {
-            const now = new Date().toISOString();
-            after = { ...after, name: typeof after.name === 'string' ? after.name.trim() : after.name, createdAt: before?.createdAt ?? now, updatedAt: now };
-          }
-          if (collection === 'notificationPrefs') after = { ...after, updatedAt: new Date().toISOString() };
-        if (collection === 'users') {
-          // Sign-in time is the server's record (set at login), never the browser's: empty until the first sign-in.
-          if (before?.lastLogin) after.lastLogin = before.lastLogin;
-          else delete after.lastLogin;
-        }
-        if (collection === 'settings') {
-          // Removed stations keep their name in the archive (history of finished work); browsers cannot rewrite it.
-          after.stationsArchive = archiveRemovedStations(stationsOf(before), stationsOf(after), stationsArchiveOf(before));
-          if (!after.stationsArchive.length) delete after.stationsArchive;
-        }
-
-        if (collection === 'news' || collection === 'requests' || collection === 'productionCards') {
-          if (before?.messageOrigin) after.messageOrigin = before.messageOrigin;
-          else if (after.messageOrigin) {
-            const message = readableActionMessage(this.db, auth, after.messageOrigin.messageId);
-            if (!message) throw new SyncReject('FORBIDDEN', 'مصدر الرسالة غير متاح');
-            after.messageOrigin = messageActionOrigin(message);
-          }
-        }
-        const denied = POLICIES[collection]({ auth, collection, kind, before, after, list: this.listData });
-        if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
-
-        if (collection === 'news' && (before?.digitalPackage !== undefined || after.digitalPackage !== undefined)) {
-          const prepared = prepareDigitalPackage(before, after, { id: auth.user.id, canApprove: auth.can('news.approve'), now: new Date().toISOString() });
-          if (prepared.error) return { ok: false, code: 'FORBIDDEN', message: prepared.error, current } as SyncOpResult;
-          after = { ...after, digitalPackage: prepared.value };
-        }
-        if (collection === 'messages') after = this.stampMessage(after, auth);
-        if (collection === 'conversations') {
-          const now = new Date().toISOString();
-          after = { ...after, name: String(after.name).trim(), ownerId: before?.ownerId || auth.user.id, ownerName: before?.ownerName || auth.user.fullName, createdAt: before?.createdAt || now, updatedAt: now };
-        }
-        if (collection === 'chatReads') after = { id, userId: auth.user.id, seen: after.seen, updatedAt: new Date().toISOString() };
-        if (collection === 'workflowTemplates' && !after.deletedAt) {
-          const now = new Date().toISOString();
-          after = { ...after, name: String(after.name).trim(), builtIn: before?.builtIn === true || undefined, createdById: before?.createdById ?? auth.user.id, createdByName: before?.createdByName ?? auth.user.fullName, createdAt: before?.createdAt ?? now, updatedAt: now };
-        }
-        if (collection === 'productionCards' && !after.deletedAt) {
-          // Stamped after the policy so the rules compare exactly what the browser sent.
-          const users = new Map<string, any>(this.listData('users').map((u: any) => [u.id, u]));
-          // Library items attached to a card must exist; their titles go into the trail.
-          const mediaTitle = (mediaId: string) => {
-            const item = this.db.getRow('media', mediaId)?.d;
-            if (item?.privateMessageMedia) return item.ownerId === auth.user.id && !item.deletedAt ? 'مرفق رسالة خاص' : undefined;
-            return item && !item.deletedAt ? String(item.title || item.originalName || item.fileName || 'ملف') : undefined;
-          };
-          const attached = new Set(before?.mediaIds || []);
-          if ((after.mediaIds || []).some((mid: string) => !attached.has(mid) && !mediaTitle(mid))) throw new SyncReject('INVALID', 'الملف المرفق غير موجود في مكتبة الوسائط');
-          after = stampCard(before, after, auth.user, users, stepTypesOf(this.db.getRow('settings', SINGLETON_ID)?.d), auth.can('cards.manage'), { mediaTitle });
-        }
-        if (collection === 'users') {
-          // 2FA status is owned by the server (enrolment endpoints), never by the client.
-          after.twoFactorEnabled = !!this.db.getCredentials(id)?.totpEnabled;
-          // A station removed later does not block other edits to its former members.
-          const settings = this.db.getRow('settings', SINGLETON_ID)?.d;
-          const stationUnknown = after.stationId && after.stationId !== before?.stationId && !stationsOf(settings).some((s) => s.id === after.stationId);
-          const scopeChanged = JSON.stringify([after.managedStationIds ?? null, after.managedGroupIds ?? null]) !== JSON.stringify([before?.managedStationIds ?? null, before?.managedGroupIds ?? null]);
-          const scopeInvalid = scopeChanged ? managedScopeError(after, stationsOf(settings), stationGroupsOf(settings)) : null;
-          const invalid = stationUnknown ? 'المحطة المختارة غير موجودة' : scopeInvalid || this.validateUser(id, after);
-          if (invalid) return { ok: false, code: 'INVALID', message: invalid, current } as SyncOpResult;
-        }
-
-        let position = typeof op.p === 'number' && Number.isFinite(op.p) ? op.p : undefined;
-        if (position === undefined) {
-          if (current) position = current.p;
-          else position = this.db.positionBounds(collection).max + 1;
-        }
-        if (APPEND_ONLY_COLLECTIONS.has(collection) && !current) {
-          // Newest entries first regardless of what the client asked for.
-          position = this.db.positionBounds(collection).min - 1;
-        }
-
-        if (current && collection === 'settings' && JSON.stringify(before.moduleAccess) !== JSON.stringify(after.moduleAccess)) {
-          this.db.recordHistory(collection, id, current.v, { moduleAccess: before.moduleAccess }, auth.user.id, auth.user.fullName, MERGE_HISTORY_KEEP);
-        }
-        if (current && HISTORY_COLLECTIONS.has(collection)) {
-          this.db.recordHistory(collection, id, current.v, current.d, auth.user.id, auth.user.fullName);
-        }
-        if (current && MERGE_COLLECTIONS.has(collection)) {
-          this.db.recordHistory(collection, id, current.v, current.d, auth.user.id, auth.user.fullName, MERGE_HISTORY_KEEP);
-        }
-        if (collection === 'bookings' && !after.deletedAt) {
-          // Checked inside the write transaction so two desks cannot book the same slot at once.
-          const resource = this.db.getRow('resources', String(after.resourceId))?.d;
-          if (!resource || resource.deletedAt) throw new SyncReject('INVALID', 'المورد غير موجود');
-          if (resource.isActive === false && (!before || before.resourceId !== after.resourceId)) throw new SyncReject('INVALID', `${resource.name} خارج الخدمة حالياً`);
-          const clash = bookingConflicts(after, this.listData('bookings') as Booking[])[0];
-          if (clash) {
-            throw new SyncReject('INVALID', `${resource.name} محجوز في هذا الوقت: «${clash.title}» (${localStamp(clash.start)}–${localStamp(clash.end, false)}) باسم ${clash.bookedByName || 'زميل'}`);
-          }
-        }
-        if (collection === 'diary' && !after.deletedAt && (after.assigneeIds || []).length) {
-          const known = new Set(this.listData('users').filter((u: any) => u.isActive !== false).map((u: any) => u.id));
-          if ((after.assigneeIds as string[]).some((uid) => !known.has(uid))) throw new SyncReject('INVALID', 'أحد المكلفين غير موجود أو موقوف');
-        }
-
-        if (collection === 'episodes' && !after.deletedAt) after = stampGuestBookingTimes(before, after, new Date().toISOString());
-        if (collection === 'onAir' && after.status === 'ENDED') {
-          after = { ...after, archivedPlan: before?.archivedPlan || captureBroadcastPlan(after.episodeId, this.listData, this.lookup) };
-        }
-        if (collection === 'media' && kind === 'create' && !after.deletedAt && this.autoMedia) {
-          const job = newAutoTranscriptionJob(after, this.autoMedia.video);
-          if (job && moduleAllowed(auth, 'transcription', after.stationId)) after.autoTranscriptionJob = job;
-        }
-        const row = this.db.writeRow(collection, id, after, position, auth.user.id);
-        if (collection === 'news' || collection === 'requests' || collection === 'productionCards') {
-          publishMessageWorkAttachments(this.db, collection, id, before, row.d, auth);
-        }
-        if ((collection === 'tasks' || collection === 'productionCards') && (before?.reminderOptions || after.reminderOptions)) {
-          updateWorkReminders(this.db, collection, id, after.deletedAt ? null : row.d);
-        }
-        if (collection === 'requests' && !after.deletedAt) this.notifyRequest(before, after, auth);
-        if (collection === 'productionCards' && !after.deletedAt) {
-          const settings = this.db.getRow('settings', SINGLETON_ID)?.d;
-          for (const n of cardNotices(before, after, auth.user.id, auth.user.fullName, stepTypesOf(settings), this.cardPeople(settings))) {
-            this.notify(n.userId, n.title, n.message, `/cards/${after.id}`, 'assignment', n.urgent, auth.user.id);
-          }
-        }
-        if (collection === 'productionCards' && after.deletedAt && !before?.deletedAt) this.settleCardNotifications(id);
-          if (collection === 'tasks' && !after.deletedAt) {
-            const assignee = after.assigneeId || after.assignedToId;
-            const assigned = assignee && assignee !== (before?.assigneeId || before?.assignedToId);
-            const deadline = before && after.dueDate !== before.dueDate;
-            const status = before && after.status !== before.status && ['BLOCKED', 'IN_REVIEW', 'DONE', 'COMPLETED'].includes(after.status);
-            const recipients = new Set<string>();
-            if ((assigned || deadline) && assignee) recipients.add(assignee);
-            if (status && after.creatorId) recipients.add(after.creatorId);
-            for (const uid of recipients) if (uid !== auth.user.id) this.notify(uid, assigned ? 'مهمة تحريرية جديدة مسندة إليك' : `تحديث التكليف: ${after.title}`, `${after.title} — ${after.status}`, `/tasks/${after.id}`, 'assignment', false, auth.user.id);
-          }
-        if (collection === 'comments' && !before && !after.deletedAt) this.notifyComment(after, auth);
-        if (collection === 'messages' && !before) this.notifyMessage(after);
-        if (collection === 'bulletinStories' && !after.deletedAt) this.notifyBulletinStory(before, after, auth);
-        this.auditLifecycle(collection, before, after, auth, ip);
-        this.auditAdministration(collection, before, after, auth, ip);
-        if (collection === 'news' && !after.deletedAt) {
-          this.notifyNewsWorkflow(before, after, auth);
-          alertForNewsKeywords(this.db, before, row.d);
-        }
-        if (collection === 'diary' && !after.deletedAt) this.notifyDiary(before, after, auth);
-        if (collection === 'bookings' && !after.deletedAt) this.notifyBooking(before, after, auth);
-        if (collection === 'bulletins' && !after.deletedAt && after.editorId && after.editorId !== before?.editorId && after.editorId !== auth.user.id) {
-          this.notify(after.editorId, `أنت محرر النشرة: ${after.title}`, `${after.date} ${after.startTime} — تعتمد قصصها قبل الهواء`, `/bulletins/${after.id}`, 'bulletin');
-        }
-        if (collection === 'onAir') {
-          if (after.status === 'LIVE') recordOneTimeMediaUse(this.db, { showId: after.episodeId, startedAt: after.startedAt, segmentId: after.currentSegmentId, recordedAt: after.segmentStartedAt }, auth.user.id);
-          // The episode (or bulletin) follows the live state: on air while live, broadcast once ended.
-          const ep = this.db.getRow('episodes', String(after.episodeId));
-          const status = after.status === 'LIVE' ? 'ON_AIR' : 'BROADCASTED';
-          if (ep && ep.d.status !== status) {
-            this.db.writeRow('episodes', ep.id, { ...ep.d, status, updatedAt: new Date().toISOString() }, ep.p, null);
-          }
-          const bul = this.db.getRow('bulletins', String(after.episodeId));
-          const bulStatus = after.status === 'LIVE' ? 'ON_AIR' : 'DONE';
-          if (bul && bul.d.status !== bulStatus) {
-            this.db.writeRow('bulletins', bul.id, { ...bul.d, status: bulStatus, updatedAt: new Date().toISOString() }, bul.p, null);
-          }
-        }
-
-        if (collection === 'media') {
-          // Only the uploader's own files may be attached, and each upload to a single record.
-          const uploadId = uploadIdFromMedia(after);
-          if (uploadId && uploadId !== uploadIdFromMedia(before)) {
-            const upload = this.db.getUpload(uploadId);
-            if (!upload || upload.scope === 'chat') throw new SyncReject('INVALID', 'الملف المرفوع غير متاح لمكتبة الوسائط');
-            if (upload.uploadedBy !== auth.user.id && !auth.can('media.delete')) throw new SyncReject('FORBIDDEN', 'لا يمكنك إرفاق ملف رفعه مستخدم آخر');
-            if (upload.scope === 'legacy') {
-              if (upload.uploadedBy !== auth.user.id) throw new SyncReject('FORBIDDEN', 'الملف القديم متاح لمن رفعه');
-              this.db.publishLegacyUpload(uploadId, auth.user.id);
-            }
-          }
-        }
-
-        // Category renames are propagated by the server (system write): the renamer may lack
-        // rights on every story, and stories may be locked by their editors.
-        if (collection === 'categories' && before && before.nameAr !== after.nameAr) {
-          for (const target of ['news', 'stories'] as const) {
-            for (const ref of this.db.listCollection(target)) {
-              if (ref.d?.categoryId === id && ref.d.categoryName !== after.nameAr) {
-                this.db.writeRow(target, ref.id, { ...ref.d, categoryName: after.nameAr }, ref.p, null);
-              }
-            }
-          }
-        }
-        // Source renames follow the same rule: news and agency wires carry the name for display.
-        if (collection === 'sources' && before && before.name !== after.name && typeof after.name === 'string') {
-          for (const target of ['news', 'wires'] as const) {
-            for (const ref of this.db.listCollection(target)) {
-              if (ref.d?.sourceId === id && ref.d.sourceName !== after.name) {
-                this.db.writeRow(target, ref.id, { ...ref.d, sourceName: after.name }, ref.p, null);
-              }
-            }
-          }
-        }
-        if (collection === 'programTypes' && before && before.nameAr !== after.nameAr && typeof after.nameAr === 'string') {
-          for (const ref of this.db.listCollection('programs')) {
-            if (ref.d?.typeId === id && ref.d.typeName !== after.nameAr) {
-              this.db.writeRow('programs', ref.id, { ...ref.d, typeName: after.nameAr }, ref.p, null);
-            }
-          }
-        }
-
-        if (collection === 'users') {
-          if (before && before.email !== after.email) this.db.updateCredentialEmail(id, String(after.email).toLowerCase());
-          if (after.isActive === false || after.deletedAt) {
-            this.db.deleteUserSessions(id);
-            this.db.deleteUserPushSubscriptions(id);
-          }
-        }
-        return { ok: true, row } as SyncOpResult;
-      });
-    } catch (err: any) {
-      if (err instanceof SyncReject) return { ok: false, code: err.code, message: err.message, current: this.db.getRow(collection, id) };
-      if (String(err?.message).includes('UNIQUE constraint failed: user_credentials.email')) {
-        return { ok: false, code: 'INVALID', message: 'البريد الإلكتروني مستخدم لحساب آخر' };
-      }
-      throw err;
-    }
+  private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false): SyncOpResult {
+    return applySyncMutation({
+      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia,
+      lookup: this.lookup, listData: this.listData,
+      visible: (actor, row, includeTrash) => this.visible(actor, row, includeTrash),
+      readableRow: (actor, row) => this.readableRow(actor, row),
+      validateUser: (id, user) => this.validateUser(id, user),
+      auditLifecycle: (collection, before, after, actor, address) => this.auditLifecycle(collection, before, after, actor, address),
+      auditAdministration: (collection, before, after, actor, address) => this.auditAdministration(collection, before, after, actor, address),
+    }, auth, op, ip, restore);
   }
 
   private validateUser(id: string, user: any): string | null {

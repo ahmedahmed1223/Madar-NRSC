@@ -26,6 +26,18 @@ describe('tomorrow shift gaps', () => {
     ]);
   });
 
+  it('uses actual custom shift times and accepts coverage from adjacent shifts', () => {
+    const input = { date, stations: [station], users: [user('editor', 'newsroom'), user('control', 'control'),
+      user('helper', 'control'), user('montage', 'montage')],
+      bulletins: [{ ...main, startTime: '17:00', plannedSeconds: 3600 }], episodes: [], tasks: [], cards: [] };
+    const first = { ...entry('control', 'control', date, 'EVENING'), startTime: '16:00', endTime: '17:30', shiftLabel: 'النصف الأول' };
+    const nearby = [entry('editor', 'newsroom', date, 'EVENING'), entry('montage', 'montage', date, 'EVENING'), first];
+    const partial = shiftCoverageGaps({ ...input, roster: nearby });
+    expect(partial.map(gap => gap.departmentId)).toEqual(['control']);
+    const next = { ...entry('helper', 'control', date, 'EVENING'), startTime: '17:30', endTime: '18:00', shiftLabel: 'النصف الثاني' };
+    expect(shiftCoverageGaps({ ...input, roster: [...nearby, next] })).toEqual([]);
+  });
+
   it('notifies the supervisors responsible for the affected station', () => {
     const people = [user('local', 'newsroom', { role: 'STATION_MANAGER' }), user('elsewhere', 'newsroom', { role: 'STATION_MANAGER', stationId: 'other' }),
       user('region', 'newsroom', { role: 'GENERAL_MANAGER', stationId: 'other', managedGroupIds: ['group'] })];

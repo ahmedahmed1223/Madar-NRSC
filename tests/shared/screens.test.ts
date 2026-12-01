@@ -1,12 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { QUICK_SCREENS } from '../../src/shared/commandPalette';
-import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
+import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS, WORK_ONLY_ROLE_PRESETS } from '../../src/shared/rbac';
 import { ASSIGNABLE_SCREENS, canOpenScreen, roleOpensScreen, screensError } from '../../src/shared/screens';
 import { DEPARTMENTS } from '../../src/shared/departments';
 import { REQUEST_TYPES } from '../../src/shared/production';
+import { screenNeedsCollectionRefresh } from '../../src/shared/screenCollections';
 
 const role = (code: string) => DEFAULT_ROLE_DEFINITIONS.find((r) => r.roleCode === code)!;
 const canOf = (code: string) => (permission: string) => role(code).permissions.includes(permission);
+
+describe('active screen collection refreshes', () => {
+  it('refreshes direct readers only for collections used by the active screen', () => {
+    expect(screenNeedsCollectionRefresh('messages', new Set(['messages']))).toBe(true);
+    expect(screenNeedsCollectionRefresh('dashboard', new Set(['messages']))).toBe(false);
+    expect(screenNeedsCollectionRefresh('dashboard', new Set(['notifications']))).toBe(false);
+    expect(screenNeedsCollectionRefresh('requests', new Set(['requests']))).toBe(true);
+    expect(screenNeedsCollectionRefresh('requests', new Set(['announcements']))).toBe(false);
+  });
+});
 
 describe('screens a role opens', () => {
   it('opens everything when the role has no list, and only its list otherwise', () => {
@@ -35,6 +46,15 @@ describe('screens a role opens', () => {
     expect(canOpenScreen('users', { screens: [] }, () => true)).toBe(false);
     expect(canOpenScreen('users', { screens: [] }, () => true, true)).toBe(true);
     expect(canOpenScreen('database', {}, (p) => p !== 'system.settings')).toBe(false);
+  });
+
+  it('strictly restricts tests diagnostics screen to SUPER_ADMIN or system.database_manage', () => {
+    expect(canOpenScreen('tests', role('SUPER_ADMIN'), canOf('SUPER_ADMIN'), true)).toBe(true);
+    expect(canOpenScreen('tests', { screens: [] }, (p) => p === 'system.database_manage')).toBe(true);
+    expect(canOpenScreen('tests', { screens: ['settings'] }, (p) => p === 'system.settings' || p === 'system.self_healing')).toBe(false);
+    expect(canOpenScreen('tests', role('MAIN_STATION_MANAGER'), canOf('MAIN_STATION_MANAGER'))).toBe(false);
+    expect(canOpenScreen('tests', role('EDITOR'), canOf('EDITOR'))).toBe(false);
+    expect(canOpenScreen('tests', role('JOURNALIST'), canOf('JOURNALIST'))).toBe(false);
   });
 
   it('validates a stored list', () => {
@@ -93,6 +113,20 @@ describe('default roles', () => {
   it('never list a screen whose permission the role lacks', () => {
     for (const r of DEFAULT_ROLE_DEFINITIONS) {
       for (const nav of r.screens || []) expect(canOpenScreen(nav, r, (p) => r.permissions.includes(p)), `${r.roleCode}: ${nav}`).toBe(true);
+    }
+  });
+
+  it('ships valid work-only role presets for executors and operational coordinators', () => {
+    expect(WORK_ONLY_ROLE_PRESETS.map((p) => p.id)).toEqual(['WORK_EXECUTOR', 'WORK_COORDINATOR']);
+    const knownPermissions = new Set(ALL_PERMISSIONS.map((p) => p.code));
+    for (const preset of WORK_ONLY_ROLE_PRESETS) {
+      expect(screensError(preset.screens), preset.id).toBeNull();
+      for (const perm of preset.permissions) {
+        expect(knownPermissions.has(perm), `${preset.id}: ${perm}`).toBe(true);
+      }
+      for (const nav of preset.screens) {
+        expect(canOpenScreen(nav, preset, (p) => preset.permissions.includes(p)), `${preset.id}: ${nav}`).toBe(true);
+      }
     }
   });
 });

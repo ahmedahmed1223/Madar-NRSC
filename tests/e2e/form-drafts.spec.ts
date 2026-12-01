@@ -40,7 +40,7 @@ test('failed local recovery storage warns before leaving and can keep the draft 
       return original.call(this, key, value);
     };
   });
-  await page.getByRole('button', { name: 'تكليف بمهمة', exact: true }).click();
+  await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();
   await page.locator('#task-title-input').fill('تغييرات يجب حمايتها عند تعذر التخزين');
   await expect(page.getByRole('alert').filter({ hasText: 'تعذر حفظ نسخة الاستعادة' })).toBeVisible();
   await page.locator('#form-page-root').getByRole('button', { name: 'رجوع', exact: true }).click();

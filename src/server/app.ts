@@ -1,24 +1,21 @@
-import { sanitizeDateSettings } from '../shared/dateFormat';
+import { databaseAdministrationRouter } from './databaseAdministrationRouter';
+import { authenticationRouter } from './authenticationRouter';
+import { newsArchiveRouter } from './newsArchiveRouter';
+import { announcementsRouter } from './announcements';
+import { dataReadRouter } from './dataRead';
 import { APP_VERSION } from '../shared/releaseVersion';
 import { correctionTarget, createNewsCorrection, NewsCorrectionError } from './newsCorrections';
 import { shiftHandoverRouter } from './shiftHandovers';
-import { permissionsWorkspaceRouter } from './permissionsWorkspace';
 import express, { NextFunction, Request, Response } from 'express';
 import compression from 'compression';
 import crypto from 'crypto';
 import type { AuditLog, Episode, User } from '../types/index';
-import { DEMO_COLLECTIONS, createDemoAccountReader, demoInventory, demoUsersPresent, removeDemoData, seedDatabase } from './seed';
-import { createFirstAdministrator, loginSetupMode } from './loginSetup';
 import { AI_PROVIDERS, type AiProvider, type AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
-import { logger, getRecentErrors, errorJournalHealth } from './logger';
+import { logger } from './logger';
 import { withRequestCorrelation, currentCorrelationId } from './requestCorrelation';
-import { backupStatus } from './databaseDiagnostics';
-import { databaseOperationLock, DatabaseOperationBusy, rehearseBackup } from './databaseRecovery';
-import { DatabaseConfirmations, ConfirmationFailures } from './databaseConfirmation';
-import { reconcileBackupIncidents } from './backupIncidents';
 import { createRateLimiter } from './rateLimit';
-import { changeBus, isValidCollectionPageCursor, MAX_OPS_PER_REQUEST, SyncService } from './sync';
+import { changeBus, createRevCoalescer, MAX_OPS_PER_REQUEST, SyncService } from './sync';
 import { canRead } from './policy';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { canPinAnnouncement, canonicalMessageChannel } from '../shared/chat';
@@ -27,57 +24,51 @@ import { generateBulletinMosXml, generateEpisodeMosXml } from './mos';
 import { evaluateBulletinReadiness } from '../shared/bulletinReadiness';
 import { firstMediaRightsBlocker, plannedMediaAirAt, segmentMediaIds } from '../shared/mediaEditorial';
 import type { Bulletin, BulletinStory } from '../shared/bulletins';
+import { BulletinMediaReviewError, decideBulletinMediaReview } from './bulletinMediaReview';
+import { reportPrompterCorrection } from './prompterCorrections';
+import { addBroadcastCorrectionRequest } from './broadcastCorrectionRequests';
+import { bulletinStoryVersionAccess, restoreBulletinStoryDraft } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
 import { moduleAllowed, requireModule } from './moduleAccess';
-import { canDownloadLinkedMedia } from './linkedMedia';
+import { downloadableMediaUpload } from './linkedMedia';
 import { MODULE_UNAVAILABLE, moduleForScreen } from '../shared/moduleAccess';
 import { createAiBudget } from './aiBudget';
-import { generateTotpSecret, otpauthUrl, verifyTotp } from './totp';
 import { OfflineAirError, prepareOfflinePacket } from './offlineAir';
 import { importOfflineSession } from './offlineAirSessions';
 import { applyOfflineDraft, offlineDraftTarget } from './offlineAirDrafts';
-import { MEDIA_FILE_URL_PREFIX, UploadError, receiveUpload, uploadsDir } from './uploads';
+import { MEDIA_FILE_URL_PREFIX, UploadError, mediaUploadIsTrashed, receiveUpload, sendErrorAfterDrain, uploadsDir } from './uploads';
 import { externalIntakeRouter } from './externalIntake';
-import { databaseEngineStatus, readDatabaseEngineState, scheduleDatabaseEngine } from './databaseEngineState';
 import { createResumableUploadRouter } from './resumableUploads';
 import { mediaTranscriptionRouter } from './mediaTranscription';
 import { messageActionsRouter } from './messageActions';
-import { queueCopiesForUpload, registerStorageRoutes, sendStoredFile } from './storage';
+import { workDeliverablesRouter } from './workDeliverables';
+import { cgBridgeRouter } from './cgBridgeRouter';
+import { workLogRouter } from './workLog';
+import { myRosterRouter } from './myRoster';
+import { bulletinImportRouter } from './bulletinImportRouter';
+import { mediaUploadPersistence, queueCopiesForUpload, registerStorageRoutes, sendStoredFile } from './storage';
 import path from 'path';
 import fs from 'fs';
 import {
   CSRF_HEADER,
-  LOCKOUT_MS,
-  MAX_FAILED_LOGINS,
   buildAuthContext,
-  clearSessionCookie,
   csrfGuard,
-  getDummyHash,
-  hashPassword,
-  markTemporaryPassword,
   parseCookies,
   passwordChangeGuard,
   SESSION_COOKIE,
-  temporaryPasswordExpired,
-  newSessionToken,
   requireAuth,
   requirePermission,
   sessionIdFromToken,
   sessionMiddleware,
-  setSessionCookie,
-  validatePasswordStrength,
-  verifyPassword,
 } from './auth';
 import { fetchFeed, getFeedStatus, parseFeed, pollWires } from './wires';
 import { mailEnabled, notificationEmail, sendEmail, sendPush, vapidKeys } from './delivery';
+import { allowedPushEndpoint } from './networkDestinations';
 import { newId } from '../shared/ids';
-import { HISTORY_COLLECTIONS, PAGED_BOOTSTRAP_COLLECTIONS, SINGLETON_ID, isCollectionName } from '../shared/collections';
+import { HISTORY_COLLECTIONS, SINGLETON_ID } from '../shared/collections';
 import { adminOverview } from './adminOverview';
-import { createFullBackup, lastVerifiedExternalBackup } from './backupDelivery';
+import { lastVerifiedExternalBackup } from './backupDelivery';
 import { removeStation, StationRemovalError, stationUsage } from './stationRemoval';
-import { applyDepartmentSettings } from '../shared/departments';
-import { rememberStationSettings, stationsOf } from '../shared/stations';
-import { searchArchive } from './archiveSearch';
 import { listNewsReportRecords, summarizeNewsReport } from './newsReport';
 import { readDepartmentWork } from './departmentWork';
 import { canOpenScreen } from '../shared/screens';
@@ -86,6 +77,11 @@ import { createAppUpdates } from './appUpdates';
 import { isNewerVersion, type AppUpdateStatus } from '../shared/appUpdates';
 import { CHAT_UPLOAD_TYPES, canReadMessage, isInlineChatType, parseChannel } from '../shared/chat';
 import type { CollectionName, SyncOp } from '../shared/collections';
+import { mayManageTemplate, publishedWorkflow, type PublishedWorkflow } from '../shared/workflowPublication';
+import { CardMergeError, cardMergeCandidates } from './cardConsolidation';
+import { isTrashCollection, isTrashScreen, TRASH_SECTIONS } from '../shared/trash';
+import { decodeTrashCursor, readTrashPage, trashFiltersSchema } from './trash';
+import { initializeTrashRetention, readTrashRetention } from './retention';
 
 export { APP_VERSION };
 
@@ -139,9 +135,7 @@ function securityHeaders(config: AppConfig) {
 
 export function createApp(db: NewsroomDatabase, config: AppConfig) {
   const app = express();
-  // Shared helpers (department names, station archive and groups) follow the stored settings.
-  applyDepartmentSettings(db.getRow('settings', 'singleton')?.d);
-  rememberStationSettings(db.getRow('settings', 'singleton')?.d);
+  initializeTrashRetention(db);
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
     config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined);
   const updates = createAppUpdates(config.updates, db);
@@ -151,7 +145,6 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.locals.beginShutdown = () => {
     draining = true;
     for (const stream of streams) stream.end();
-    streams.clear();
   };
 
   app.disable('x-powered-by');
@@ -350,254 +343,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // --- Authentication ------------------------------------------------------
 
-  const publicUser = (user: User, mustChangePassword: boolean, permissions: string[]) => ({
-    user,
-    mustChangePassword,
-    permissions,
-    setupReviewId: permissions.includes('system.settings') ? db.getMeta('setup_review') || undefined : undefined,
-  });
-
-  app.post(
-    '/api/v1/auth/login',
-    loginIpLimiter,
-    loginAccountLimiter,
-    wrap(async (req, res) => {
-      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-      const password = typeof req.body?.password === 'string' ? req.body.password : '';
-      if (!email || !password) throw new HttpError(400, 'البريد الإلكتروني وكلمة المرور مطلوبان');
-
-      const cred = db.getCredentialsByEmail(email);
-      const invalid = new HttpError(401, 'البريد الإلكتروني أو كلمة المرور غير صحيحة', 'INVALID_CREDENTIALS');
-      if (!cred) {
-        await verifyPassword(password, await getDummyHash());
-        throw invalid;
-      }
-      if (cred.lockedUntil && new Date(cred.lockedUntil).getTime() > Date.now()) {
-        throw new HttpError(423, 'تم قفل الحساب مؤقتاً بسبب محاولات دخول فاشلة متكررة، حاول بعد 15 دقيقة', 'LOCKED');
-      }
-      const ok = await verifyPassword(password, cred.passwordHash);
-      const user = db.getRow('users', cred.userId)?.d as User | undefined;
-      if (!ok) {
-        db.recordFailedLogin(cred.userId, MAX_FAILED_LOGINS, LOCKOUT_MS);
-        audit(user ?? null, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `محاولة دخول فاشلة للحساب ${email}`, req.ip);
-        throw invalid;
-      }
-      if (!user || user.isActive === false || user.deletedAt) throw new HttpError(403, 'الحساب موقوف، يرجى مراجعة مدير النظام', 'INACTIVE');
-      if (cred.mustChangePassword && temporaryPasswordExpired(db, cred.userId)) {
-        audit(user, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `كلمة مرور مؤقتة منتهية الصلاحية للحساب ${email}`, req.ip);
-        throw new HttpError(401, `انتهت صلاحية كلمة المرور المؤقتة (${config.tempPasswordHours} ساعة)؛ اطلب من مدير النظام إصدار كلمة جديدة`, 'TEMP_PASSWORD_EXPIRED');
-      }
-
-      if (cred.totpEnabled && cred.totpSecret) {
-        const code = typeof req.body?.totp === 'string' ? req.body.totp : '';
-        if (!code) throw new HttpError(401, 'أدخل رمز التحقق من تطبيق المصادقة', 'TOTP_REQUIRED');
-        const counter = verifyTotp(cred.totpSecret, code, cred.totpLastCounter);
-        if (counter === null) {
-          db.recordFailedLogin(cred.userId, MAX_FAILED_LOGINS, LOCKOUT_MS);
-          audit(user, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `رمز تحقق ثنائي خاطئ للحساب ${email}`, req.ip);
-          throw new HttpError(401, 'رمز التحقق غير صحيح أو مستخدم مسبقاً', 'TOTP_INVALID');
-        }
-        db.setTotpLastCounter(cred.userId, counter);
-      }
-
-      db.resetFailedLogins(cred.userId);
-      const token = newSessionToken();
-      const session = db.createSession(sessionIdFromToken(token), user.id, config.sessionTtlMs, req.ip, req.get('user-agent'));
-      // At most MAX_SESSIONS_PER_USER devices: the least recently used sign-ins are ended.
-      db.listSessions(new Date().toISOString()).filter((s) => s.userId === user.id && s.id !== session.id).slice(MAX_SESSIONS_PER_USER - 1).forEach((s) => db.deleteSession(s.id));
-      const updatedUser = { ...user, lastLogin: new Date().toISOString() };
-      db.writeRow('users', user.id, updatedUser, db.getRow('users', user.id)!.p, user.id);
-      audit(user, 'LOGIN', 'USER', user.id, 'INFO', `تسجيل دخول ناجح: ${user.fullName}`, req.ip);
-      setSessionCookie(res, token, config);
-      const ctx = buildAuthContext(db, updatedUser, session.id);
-      res.json({ success: true, ...publicUser(updatedUser, cred.mustChangePassword, ctx.permissions), trashRetentionDays: config.retention.trashDays });
-    })
-  );
-
-  app.post('/api/v1/auth/logout', (req, res) => {
-    if (req.auth) {
-      db.deleteSession(req.auth.sessionId);
-      audit(req.auth.user, 'LOGOUT', 'USER', req.auth.user.id, 'INFO', `تسجيل خروج: ${req.auth.user.fullName}`, req.ip);
-    }
-    clearSessionCookie(res, config);
-    res.json({ success: true });
-  });
-
-  const demoAccounts = createDemoAccountReader(db, config.demoUserPassword);
-  app.get('/api/v1/auth/setup', wrap(async (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const mode = await loginSetupMode(db, config, async () => (await demoAccounts()).some((user) => user.canStartSetup));
-    res.json({ success: true, data: { mode } });
-  }));
-
-  const setupLimiter = createRateLimiter({
-    windowMs: 15 * 60_000,
-    max: 10,
-    key: (req) => `setup:${req.ip}`,
-    message: 'محاولات إعداد كثيرة من هذا العنوان، يرجى الانتظار 15 دقيقة',
-  });
-  app.post('/api/v1/auth/setup/administrator', setupLimiter, wrap(async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const result = await createFirstAdministrator(db, config, req.body, (user) => {
-      audit(user, 'USER_CREATED', 'USER', user.id, 'SECURITY', 'إنشاء حساب المسؤول الأول', req.ip);
-    });
-    if ('error' in result) throw new HttpError(result.status, result.error);
-    res.status(result.status).json({ success: true });
-  }));
-
-  // Demo installations only: which accounts can be tried (never listed when demo data is off or removed).
-  app.get('/api/v1/auth/demo-accounts', wrap(async (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const accounts = config.seedDemoData ? await demoAccounts() : [];
-    res.json({ success: true, data: accounts.length ? { password: config.demoUserPassword, accounts } : { accounts } });
-  }));
-
-  /** Public: the station's name, time zone and date/time conventions (clock on the sign-in screen). */
-  app.get('/api/v1/auth/station', (_req, res) => {
-    const settings = (db.getRow('settings', 'singleton')?.d as any) || {};
-    res.setHeader('Cache-Control', 'no-cache');
-    res.json({
-      success: true,
-      data: {
-        organizationName: typeof settings.organizationName === 'string' ? settings.organizationName : '',
-        defaultTimezone: typeof settings.defaultTimezone === 'string' ? settings.defaultTimezone : '',
-        dateTime: sanitizeDateSettings(settings.dateTime),
-      },
-    });
-  });
-
-  app.get('/api/v1/auth/me', (req, res, next) => {
-    // The sign-in screen asks with ?optional=1: «nobody signed in» is an answer, not an error (no 401 in the console).
-    if (!req.auth && req.query.optional === '1') {
-      res.setHeader('Cache-Control', 'no-store');
-      return res.json({ success: true, user: null });
-    }
-    next();
-  }, requireAuth, (req, res) => {
-    const cred = db.getCredentials(req.auth!.user.id);
-    res.json({ success: true, ...publicUser(req.auth!.user, !!cred?.mustChangePassword, req.auth!.permissions), trashRetentionDays: config.retention.trashDays });
-  });
-
-  app.post(
-    '/api/v1/auth/change-password',
-    requireAuth,
-    wrap(async (req, res) => {
-      const { currentPassword, newPassword } = req.body ?? {};
-      const user = req.auth!.user;
-      const cred = db.getCredentials(user.id);
-      if (!cred || typeof currentPassword !== 'string' || !(await verifyPassword(currentPassword, cred.passwordHash))) {
-        throw new HttpError(400, 'كلمة المرور الحالية غير صحيحة');
-      }
-      const weak = validatePasswordStrength(newPassword);
-      if (weak) throw new HttpError(400, weak);
-      if (newPassword === currentPassword) throw new HttpError(400, 'يجب أن تختلف كلمة المرور الجديدة عن الحالية');
-      db.setPassword(user.id, cred.email, await hashPassword(newPassword), false);
-      markTemporaryPassword(db, user.id, 0);
-      db.deleteUserSessions(user.id, req.auth!.sessionId);
-      audit(user, 'PASSWORD_CHANGE', 'USER', user.id, 'SECURITY', `قام ${user.fullName} بتغيير كلمة المرور`, req.ip);
-      res.json({ success: true });
-    })
-  );
-
-  app.post(
-    '/api/v1/users/:id/password',
-    requirePermission('users.create'),
-    wrap(async (req, res) => {
-      const target = db.getRow('users', req.params.id)?.d as User | undefined;
-      if (!target) throw new HttpError(404, 'المستخدم غير موجود');
-      if (target.role === 'SUPER_ADMIN' && req.auth!.user.role !== 'SUPER_ADMIN') {
-        throw new HttpError(403, 'فقط مدير النظام العام يمكنه تعيين كلمة مرور مدير عام');
-      }
-      const weak = validatePasswordStrength(req.body?.password);
-      if (weak) throw new HttpError(400, weak);
-      const owner = db.getCredentialsByEmail(target.email.toLowerCase());
-      if (owner && owner.userId !== target.id) throw new HttpError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
-      db.setPassword(target.id, target.email.toLowerCase(), await hashPassword(req.body.password), true);
-      markTemporaryPassword(db, target.id, config.tempPasswordHours);
-      db.deleteUserSessions(target.id);
-      audit(req.auth!.user, 'PASSWORD_RESET', 'USER', target.id, 'SECURITY', `إصدار كلمة مرور مؤقتة للمستخدم ${target.fullName} (تنتهي بعد ${config.tempPasswordHours} ساعة)`, req.ip);
-      res.json({ success: true });
-    })
-  );
-
-  // --- Two-factor authentication (TOTP) --------------------------------------
-
-  /** Keeps the user record's twoFactorEnabled flag in step with the credentials table. */
-  const setTwoFactorFlag = (userId: string, enabled: boolean, actorId: string) => {
-    const row = db.getRow('users', userId);
-    if (row) {
-      db.writeRow('users', userId, { ...row.d, twoFactorEnabled: enabled }, row.p, actorId);
-      changeBus.emit('rev', db.currentRev());
-    }
-  };
-
-  const requireCurrentPassword = async (userId: string, password: unknown) => {
-    const cred = db.getCredentials(userId);
-    if (!cred || typeof password !== 'string' || !(await verifyPassword(password, cred.passwordHash))) {
-      throw new HttpError(400, 'كلمة المرور الحالية غير صحيحة');
-    }
-    return cred;
-  };
-
-  app.post(
-    '/api/v1/auth/2fa/setup',
-    requireAuth,
-    wrap(async (req, res) => {
-      const user = req.auth!.user;
-      const cred = await requireCurrentPassword(user.id, req.body?.password);
-      if (cred.totpEnabled) throw new HttpError(409, 'التحقق بخطوتين مفعّل مسبقاً');
-      const secret = generateTotpSecret();
-      db.setTotp(user.id, secret, false);
-      const issuer = (db.getRow('settings', 'singleton')?.d as any)?.organizationNameEn || 'Madar NRCS';
-      res.json({ success: true, secret, otpauthUrl: otpauthUrl(secret, cred.email, issuer) });
-    })
-  );
-
-  app.post('/api/v1/auth/2fa/enable', requireAuth, (req, res) => {
-    const user = req.auth!.user;
-    const cred = db.getCredentials(user.id);
-    if (!cred?.totpSecret) throw new HttpError(400, 'ابدأ إعداد التحقق بخطوتين أولاً');
-    if (cred.totpEnabled) throw new HttpError(409, 'التحقق بخطوتين مفعّل مسبقاً');
-    const counter = verifyTotp(cred.totpSecret, String(req.body?.code || ''));
-    if (counter === null) throw new HttpError(400, 'رمز التحقق غير صحيح، تأكد من ضبط وقت الجهاز');
-    db.setTotp(user.id, cred.totpSecret, true);
-    db.setTotpLastCounter(user.id, counter);
-    db.deleteUserSessions(user.id, req.auth!.sessionId);
-    setTwoFactorFlag(user.id, true, user.id);
-    audit(user, '2FA_ENABLED', 'USER', user.id, 'SECURITY', `تفعيل التحقق بخطوتين للحساب ${user.fullName}`, req.ip);
-    res.json({ success: true });
-  });
-
-  app.post(
-    '/api/v1/auth/2fa/disable',
-    requireAuth,
-    wrap(async (req, res) => {
-      const user = req.auth!.user;
-      const cred = await requireCurrentPassword(user.id, req.body?.password);
-      if (!cred.totpEnabled || !cred.totpSecret) throw new HttpError(400, 'التحقق بخطوتين غير مفعّل');
-      if (verifyTotp(cred.totpSecret, String(req.body?.code || ''), cred.totpLastCounter) === null) {
-        throw new HttpError(400, 'رمز التحقق غير صحيح');
-      }
-      db.setTotp(user.id, null, false);
-      setTwoFactorFlag(user.id, false, user.id);
-      audit(user, '2FA_DISABLED', 'USER', user.id, 'SECURITY', `إلغاء التحقق بخطوتين للحساب ${user.fullName}`, req.ip);
-      res.json({ success: true });
-    })
-  );
-
-  /** Admin recovery when a user loses their authenticator device. */
-  app.post('/api/v1/users/:id/2fa/reset', requirePermission('users.suspend_delete'), (req: ApiRequest, res) => {
-    const target = db.getRow('users', req.params.id)?.d as User | undefined;
-    if (!target) throw new HttpError(404, 'المستخدم غير موجود');
-    if (target.role === 'SUPER_ADMIN' && req.auth!.user.role !== 'SUPER_ADMIN') {
-      throw new HttpError(403, 'فقط مدير النظام العام يمكنه إعادة ضبط حساب مدير عام');
-    }
-    db.setTotp(target.id, null, false);
-    db.deleteUserSessions(target.id);
-    setTwoFactorFlag(target.id, false, req.auth!.user.id);
-    audit(req.auth!.user, '2FA_RESET', 'USER', target.id, 'SECURITY', `إلغاء التحقق بخطوتين للمستخدم ${target.fullName} من قبل الإدارة`, req.ip);
-    res.json({ success: true });
-  });
+  app.use(authenticationRouter({ db, config, sync, audit, loginIpLimiter, loginAccountLimiter, HttpError,
+    changed: () => changeBus.emit('rev', db.currentRev()), maxSessions: MAX_SESSIONS_PER_USER }));
 
   // --- Media uploads ---------------------------------------------------------
   app.use('/api/v1/external-intake', externalIntakeRouter(db, config));
@@ -605,7 +352,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.use('/api/v1/media', mediaTranscriptionRouter(db, config, () => changeBus.emit('rev', db.currentRev())));
 
   app.use('/api/v1/media/resumable', requirePermission('media.upload'), requireModule('media'),
-    createResumableUploadRouter(db, config.dataDir, config.mediaMaxUploadBytes, (record, req) => queueCopiesForUpload(db, record, req)));
+    createResumableUploadRouter(db, config.dataDir, config.mediaMaxUploadBytes,
+      (record, req) => queueCopiesForUpload(db, record, req),
+      () => mediaUploadPersistence(db, config)));
 
   app.post(
     '/api/v1/media/upload',
@@ -613,7 +362,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     requireModule('media'),
     wrap(async (req, res) => {
       try {
-        const record = await receiveUpload(req, db, config.dataDir, config.mediaMaxUploadBytes, req.auth!.user.id);
+        const record = await receiveUpload(req, db, config.dataDir, config.mediaMaxUploadBytes, req.auth!.user.id,
+          { persistence: mediaUploadPersistence(db, config) });
         // Copied to the connected cloud (and the shared folder, when asked for on the local network).
         queueCopiesForUpload(db, record, req);
         res.status(201).json({
@@ -634,13 +384,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   );
 
   app.get('/api/v1/media/files/:id', requirePermission('media.view'), wrap(async (req, res) => {
-    const record = /^[A-Za-z0-9_\-]+$/.test(req.params.id) ? db.getUpload(req.params.id) : null;
-    if (!record || record.scope === 'chat' || (record.scope === 'legacy' && record.uploadedBy !== req.auth!.user.id)) {
-      throw new HttpError(404, 'الملف غير موجود');
-    }
-    if (!moduleAllowed(req.auth!, 'media') && !canDownloadLinkedMedia(db, req.auth!, record.id)) {
-      throw new HttpError(404, 'الملف غير موجود');
-    }
+    const record = downloadableMediaUpload(db, req.auth!, req.params.id);
+    if (!record) throw new HttpError(404, 'الملف غير موجود');
     // Prevent execution and recheck authorization before reusing a cached asset.
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
     res.setHeader('Cache-Control', record.scope === 'legacy' ? 'private, no-store' : 'private, no-cache');
@@ -648,6 +393,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     // From the server's disk, else from Dropbox/Google Drive/the shared folder (see storage.ts).
     await sendStoredFile(db, config, req, res, record, HttpError);
   }));
+
+  // --- Isolated task/assignment deliverable uploads -------------------------
+  app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
+  app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
+  app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit, undefined, () => changeBus.emit('rev', db.currentRev())));
+  app.use('/api/v1/bulletin-import', requireAuth, bulletinImportRouter(db, () => changeBus.emit('rev', db.currentRev())));
 
   // --- Messaging: files and older history -------------------------------------
 
@@ -674,7 +426,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     if (assignedWorkOnly(req.auth!.can)) throw new HttpError(403, 'المراسلات غير متاحة لهذا الحساب');
     const record = /^[A-Za-z0-9_\-]+$/.test(req.params.id) ? db.getUpload(req.params.id) : null;
     const me = req.auth!.user.id;
-    if (!record || !(record.uploadedBy === me || db.messagesWithUpload(record.id).some((m) => canReadMessage(m, me)))) throw new HttpError(404, 'الملف غير موجود');
+    const ownUpload = record?.uploadedBy === me && (record.scope === 'chat' || !mediaUploadIsTrashed(db, record.id));
+    if (!record || !(ownUpload || db.messagesWithUpload(record.id).some((m) => canReadMessage(m, me)))) throw new HttpError(404, 'الملف غير موجود');
     const filePath = path.join(uploadsDir(config.dataDir), record.storedName);
     if (!fs.existsSync(filePath)) throw new HttpError(404, 'الملف غير موجود');
     // Inert: never executed or sniffed; documents a browser cannot show are downloaded.
@@ -727,32 +480,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     })) });
   });
 
-  app.get('/api/v1/data', requireAuth, (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, dbId: db.dbId, ...sync.bootstrap(req.auth!) });
-  });
-
-  app.get('/api/v1/data/episode-summaries', requireAuth, (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: sync.episodeSummaries(req.auth!) });
-  });
-
-  app.get('/api/v1/data/collections/:collection', requireAuth, (req, res) => {
-    const name = req.params.collection;
-    if (!isCollectionName(name) || !PAGED_BOOTSTRAP_COLLECTIONS.has(name)) throw new HttpError(404, 'المجموعة غير متاحة');
-    const rawCursor = req.query.cursor;
-    const cursor = rawCursor === undefined ? null : typeof rawCursor === 'string' ? rawCursor : '';
-    const requestedLimit = req.query.limit === undefined ? undefined : Number(req.query.limit);
-    const limit = requestedLimit ?? 100;
-    const query = typeof req.query.query === 'string' ? req.query.query.trim() : '';
-    if (cursor !== null && !isValidCollectionPageCursor(cursor)) throw new HttpError(400, 'مؤشر الصفحة غير صالح');
-    if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new HttpError(400, 'حجم الصفحة غير صالح');
-    if (query.length > 120) throw new HttpError(400, 'عبارة البحث طويلة جداً');
-    const page = sync.collectionPage(req.auth!, name, cursor, limit, query);
-    if (!page) throw new HttpError(403, 'لا تملك صلاحية قراءة هذه المجموعة');
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, ...page });
-  });
+  app.use('/api/v1/announcements', announcementsRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message)));
 
   app.get('/api/v1/saved-news-filters', requireAuth, requireModule('news'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -812,6 +541,41 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true, rev: db.currentRev(), dbId: db.dbId, results });
   });
 
+  app.get('/api/v1/trash', requireAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { collection: requestedCollection, section: requestedSection } = req.query;
+    const collection = isTrashCollection(requestedCollection) ? requestedCollection : undefined;
+    const section = isTrashScreen(requestedSection) ? requestedSection : undefined;
+    if ((requestedCollection !== undefined && !collection) || (requestedSection !== undefined && !section) ||
+      (collection && section && TRASH_SECTIONS[collection].screen !== section)) {
+      throw new HttpError(400, 'قسم سلة المحذوفات غير صالح');
+    }
+    const after = decodeTrashCursor(req.query.cursor);
+    if (after === undefined || after && (
+      collection && after.collection !== collection || section && TRASH_SECTIONS[after.collection].screen !== section ||
+      !collection && !section
+    )) throw new HttpError(400, 'مؤشر سلة المحذوفات غير صالح');
+    const filters = trashFiltersSchema.safeParse(req.query);
+    if (!filters.success) throw new HttpError(400, 'فلاتر سلة المحذوفات غير صالحة');
+    const data = readTrashPage(db, req.auth!, { collection, section }, after,
+      readTrashRetention(db, config.retention.trashDays), filters.data);
+    res.json({ success: true, data });
+  });
+
+  app.post('/api/v1/trash/:collection/:id/restore', requireAuth, (req, res) => {
+    const { collection, id } = req.params;
+    if (!isTrashCollection(collection)) throw new HttpError(404, 'القسم غير موجود في سلة المحذوفات');
+    if (typeof id !== 'string') throw new HttpError(400, 'معرّف السجل غير صالح');
+    const baseV: unknown = req.body?.baseV;
+    if (typeof baseV !== 'number' || !Number.isSafeInteger(baseV) || baseV < 1) throw new HttpError(400, 'نسخة السجل غير صالحة');
+    const result = sync.restoreTrash(req.auth!, collection, id, baseV, req.ip);
+    if (result.ok === false) {
+      const status = { INVALID: 400, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409 }[result.code];
+      throw new HttpError(status, result.message, result.code);
+    }
+    res.json({ success: true });
+  });
+
   /**
    * Releases an edit lock only if the caller holds it. Pages call this as they unload, even while
    * their own lock request is unanswered, without risking a colleague's lock (editors may delete
@@ -830,7 +594,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   });
 
   /** Server-Sent Events: tells browsers a new revision exists so they pull changes immediately. */
+  const streamsByUser = new Map<string, number>();
   app.get('/api/v1/data/stream', requireAuth, (req, res) => {
+    const userId = req.auth!.user.id;
+    const count = streamsByUser.get(userId) ?? 0;
+    if (count >= 2 * MAX_SESSIONS_PER_USER) {
+      res.setHeader('Retry-After', '30');
+      throw new HttpError(429, 'عدد اتصالات التحديث المباشر لهذا الحساب بلغ الحد المسموح', 'RATE_LIMITED');
+    }
+    streamsByUser.set(userId, count + 1);
     streams.add(res);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -838,23 +610,73 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    res.write(`retry: 5000\nevent: rev\ndata: ${db.currentRev()}\n\n`);
-    const onRev = (rev: number) => res.write(`event: rev\ndata: ${rev}\n\n`);
-    const heartbeat = setInterval(() => res.write(`: ping\n\n`), 25_000);
-    changeBus.on('rev', onRev);
-    req.on('close', () => {
-      streams.delete(res);
+    const write = (message: string) => {
+      if (!res.destroyed && !res.writableEnded && !res.write(message)) res.destroy();
+    };
+    const revCoalescer = createRevCoalescer((rev, collections) => {
+      write(`event: rev\ndata: ${rev}\n\n`);
+      if (collections) write(`event: collections\ndata: ${JSON.stringify({ rev, collections })}\n\n`);
+    });
+    const onRev = (rev: number, collections?: CollectionName[]) => revCoalescer.push(rev, collections);
+    const heartbeat = setInterval(() => write(': ping\n\n'), 25_000);
+    const cleanup = () => {
+      if (!streams.delete(res)) return;
+      const remaining = (streamsByUser.get(userId) ?? 1) - 1;
+      if (remaining) streamsByUser.set(userId, remaining);
+      else streamsByUser.delete(userId);
+      revCoalescer.cancel();
       clearInterval(heartbeat);
       changeBus.off('rev', onRev);
-    });
+    };
+    changeBus.on('rev', onRev);
+    res.once('close', cleanup);
+    res.once('error', cleanup);
+    write(`retry: 5000\nevent: rev\ndata: ${db.currentRev()}\n\n`);
   });
 
   // --- Revision history -----------------------------------------------------
 
+  app.get('/api/v1/cards/:id/consolidate', requireAuth, requireModule('assignments'), (req, res) => {
+    if (typeof req.params.id !== 'string') throw new HttpError(400, 'معرّف التكليف غير صالح');
+    try {
+      res.json({ success: true, data: cardMergeCandidates(db, req.auth!, req.params.id) });
+    } catch (error) {
+      if (error instanceof CardMergeError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/cards/:id/consolidate', requireAuth, requireModule('assignments'), (req, res) => {
+    const { duplicateId, version, duplicateVersion, reason } = req.body || {};
+    if (typeof req.params.id !== 'string' || typeof duplicateId !== 'string' || duplicateId.length > 128 ||
+      !Number.isSafeInteger(version) || !Number.isSafeInteger(duplicateVersion) || typeof reason !== 'string' ||
+      !reason.trim() || reason.length > 600) throw new HttpError(400, 'اختر التكليف المكرر واكتب سبب الدمج');
+    try {
+      sync.consolidateCards(req.auth!, req.params.id, { duplicateId, version, duplicateVersion, reason: reason.trim() }, req.ip);
+      res.json({ success: true });
+    } catch (error) {
+      if (error instanceof CardMergeError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  });
+
+  app.get('/api/v1/workflow-templates/:id/publications', requireAuth, requireModule('assignments'), (req, res) => {
+    const id = req.params.id;
+    const current = typeof id === 'string' ? db.getRow('workflowTemplates', id) : null;
+    const auth = req.auth!;
+    if (!current || current.d.deletedAt || !mayManageTemplate(auth.user, current.d, auth.can('cards.manage'))) throw new HttpError(404, 'القالب غير موجود');
+    const versions = new Map<number, PublishedWorkflow>();
+    for (const record of [current.d, ...db.listHistory('workflowTemplates', current.id).map(entry => entry.data)]) {
+      const published = publishedWorkflow(record);
+      if (published && !versions.has(published.version)) versions.set(published.version, published);
+    }
+    res.json({ success: true, data: [...versions.values()].sort((a, b) => b.version - a.version) });
+  });
+
   app.get('/api/v1/history/:collection/:id', requirePermission('news.view'), requireModule('news'), (req: ApiRequest, res) => {
     denyAssignedOnlyScope(req.auth!);
     const collection = req.params.collection as CollectionName;
-    if (!HISTORY_COLLECTIONS.has(collection)) throw new HttpError(404, 'لا يوجد سجل نسخ لهذا النوع');
+    if (collection === 'workflowTemplates' || !HISTORY_COLLECTIONS.has(collection)) throw new HttpError(404, 'لا يوجد سجل نسخ لهذا النوع');
     res.setHeader('Cache-Control', 'no-store');
     const record = db.getRow(collection, req.params.id)?.d;
     if (record && !canRead(req.auth!, collection, record)) throw new HttpError(403, MODULE_UNAVAILABLE);
@@ -880,6 +702,53 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="episode_${encodeURIComponent(episode.id)}_mos.xml"`);
     res.send(generateEpisodeMosXml(episode));
+  });
+
+  app.get('/api/v1/bulletins/:id/stories/:storyId/history', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {
+    const access = bulletinStoryVersionAccess(db, req.auth!, req.params.id, req.params.storyId);
+    if (!access) throw new HttpError(404, 'قصة النشرة غير متاحة');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, data: { ...access, versions: db.listHistory('bulletinStories', access.current.id) } });
+  });
+
+  app.post('/api/v1/bulletins/:id/stories/:storyId/history/restore', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {
+    const access = bulletinStoryVersionAccess(db, req.auth!, req.params.id, req.params.storyId);
+    if (!access) throw new HttpError(404, 'قصة النشرة غير متاحة');
+    if (!access.canRestore) throw new HttpError(403, 'استعادة المسودة لمحرر النشرة أو المفوّض');
+    const { baseV, version } = req.body ?? {};
+    if (!Number.isSafeInteger(baseV) || !Number.isSafeInteger(version) || baseV < 1 || version < 1) throw new HttpError(400, 'اختر نسخة صالحة للاستعادة');
+    if (baseV !== access.current.v) throw new HttpError(409, 'تغيرت القصة؛ افتح سجل النسخ مجدداً قبل الاستعادة');
+    const historical = db.getHistoryVersion('bulletinStories', access.current.id, version);
+    if (!historical || historical.deletedAt) throw new HttpError(404, 'النسخة السابقة غير متاحة');
+    const [result] = sync.apply(req.auth!, [{ c: 'bulletinStories', id: access.current.id, op: 'upsert', baseV,
+      d: restoreBulletinStoryDraft(access.current.d, historical) }], req.ip);
+    if (result.ok === false) throw new HttpError(result.code === 'CONFLICT' ? 409 : result.code === 'FORBIDDEN' ? 403 : 400, result.message || 'تعذرت استعادة المسودة');
+    res.json({ success: true, data: result.row });
+  });
+
+  app.post('/api/v1/bulletins/:id/stories/:storyId/media-review', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {
+    try {
+      const before = db.currentRev();
+      const data = decideBulletinMediaReview(db, req.auth!, req.params.id, req.params.storyId, req.body);
+      if (db.currentRev() !== before) changeBus.emit('rev', db.currentRev());
+      res.json({ success: true, data });
+    } catch (error) {
+      if (error instanceof BulletinMediaReviewError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/onair/:id/prompter-correction', requireAuth, (req: ApiRequest, res) => {
+    const result = reportPrompterCorrection(db, req.auth!, String(req.params.id), req.body?.segmentId, req.body?.revision);
+    if ('status' in result) return res.status(result.status).json({ error: result.message });
+    res.json({ success: true, id: result.id });
+  });
+
+  app.post('/api/v1/onair/:id/correction-requests', requireAuth, (req: ApiRequest, res) => {
+    const result = addBroadcastCorrectionRequest(db, req.auth!, String(req.params.id), req.body || {});
+    if (result.error) throw new HttpError(result.status, result.error);
+    if (result.status === 201) changeBus.emit('rev', db.currentRev());
+    res.status(result.status).json({ success: true, data: result.data });
   });
 
   app.get('/api/v1/bulletins/:id/mos', requireAuth, (req: ApiRequest, res) => {
@@ -928,51 +797,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ data: summarizeNewsReport(db, auth, filters) });
   });
 
-  const archiveCutoff = () =>
-    new Date(Date.now() - (config.newsActiveDays > 0 ? config.newsActiveDays : 36500) * 24 * 60 * 60 * 1000).toISOString();
-
-  app.get('/api/v1/archive/news', requirePermission('news.view'), requireModule('news'), (req, res) => {
-    denyAssignedOnlyScope(req.auth!);
-    const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '';
-    const page = Math.max(1, Math.min(1000, Math.trunc(Number(req.query.page) || 1)));
-    const pageSize = 25;
-    const { station, from, to } = req.query;
-    const validDay = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().startsWith(`${value}T`);
-    if ((station !== undefined && (typeof station !== 'string' || station.length > 128)) ||
-        (from !== undefined && !validDay(from)) || (to !== undefined && !validDay(to)) ||
-        (typeof from === 'string' && typeof to === 'string' && from > to)) {
-      throw new HttpError(400, 'فلاتر الأرشيف غير صالحة');
-    }
-    const excluded = stationsOf(db.getRow('settings', SINGLETON_ID)?.d).filter(s => !moduleAllowed(req.auth!, 'news', s.id)).map(s => s.id);
-    const result = searchArchive(db, archiveCutoff(), q, pageSize, (page - 1) * pageSize, {
-      ...(excluded.length ? { excludedStations: excluded } : {}),
-      ...(typeof station === 'string' && station !== 'ALL' && station ? { station } : {}),
-      ...(typeof from === 'string' ? { from } : {}),
-      ...(typeof to === 'string' ? { to } : {}),
-    });
-    res.json({ success: true, data: { ...result, page, pageSize, activeDays: config.newsActiveDays } });
-  });
-
-  app.get('/api/v1/archive/news/:id', requirePermission('news.view'), requireModule('news'), (req, res) => {
-    denyAssignedOnlyScope(req.auth!);
-    const row = db.getRow('news', String(req.params.id));
-    if (!row || row.d?.deletedAt || !moduleAllowed(req.auth!, 'news', row.d.stationId)) throw new HttpError(404, 'الخبر غير موجود في الأرشيف');
-    res.json({ success: true, data: row.d });
-  });
-
-  /** Brings an archived story back into the synced newsroom (e.g. to update or republish it). */
-  app.post('/api/v1/archive/news/:id/reactivate', requirePermission('news.edit_any'), requireModule('news'), (req, res) => {
-    denyAssignedOnlyScope(req.auth!);
-    const id = String(req.params.id);
-    const row = db.getRow('news', id);
-    if (!row || row.d?.deletedAt || !moduleAllowed(req.auth!, 'news', row.d.stationId)) throw new HttpError(404, 'الخبر غير موجود في الأرشيف');
-    const now = new Date().toISOString();
-    db.writeRow('news', id, { ...row.d, updatedAt: now }, row.p, req.auth!.user.id);
-    audit(req.auth!.user, 'NEWS_REACTIVATE', 'NEWS', id, 'INFO', `إعادة خبر من الأرشيف إلى غرفة الأخبار: ${row.d.title}`, req.ip);
+  app.use('/api/v1/archive/news', newsArchiveRouter(db, config.newsActiveDays, (user, id, title, ip) => {
+    audit(user, 'NEWS_REACTIVATE', 'NEWS', id, 'INFO', `إعادة خبر من الأرشيف إلى غرفة الأخبار: ${title}`, ip);
     changeBus.emit('rev', db.currentRev());
-    res.json({ success: true });
-  });
+  }, (status, message) => new HttpError(status, message)));
 
   // --- Agency wire feeds -----------------------------------------------------
 
@@ -1043,7 +871,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     const endpoint = typeof sub?.endpoint === 'string' ? sub.endpoint : '';
     const p256dh = sub?.keys?.p256dh;
     const authKey = sub?.keys?.auth;
-    if (!/^https:\/\//.test(endpoint) || endpoint.length > 1000 || typeof p256dh !== 'string' || typeof authKey !== 'string' || p256dh.length > 200 || authKey.length > 100) {
+    if (!allowedPushEndpoint(endpoint) || typeof p256dh !== 'string' || typeof authKey !== 'string' || p256dh.length > 200 || authKey.length > 100) {
       throw new HttpError(400, 'اشتراك التنبيهات غير صالح');
     }
     if (db.listPushSubscriptions(req.auth!.user.id).length >= 10) throw new HttpError(400, 'سجّلت عشرة أجهزة؛ احذف جهازاً قديماً أولاً');
@@ -1152,323 +980,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // --- Database administration ---------------------------------------------
 
-  const dbAdmin = requirePermission('system.database_manage');
-  const checkBackupIncidents = async () => {
-    try {
-      await reconcileBackupIncidents(db, backupStatus(db, config.backupIntervalHours, config));
-      changeBus.emit('rev', db.currentRev());
-    } catch { logger.warn('backup incident notifications unavailable'); }
-  };
-  const confirmations = new DatabaseConfirmations();
-  const confirmationFailures = new ConfirmationFailures();
-  const currentDatabaseActor = (req: Request) => {
-    const auth = req.auth!;
-    const session = db.getSession(auth.sessionId);
-    const user = db.getRow('users', auth.user.id)?.d as User | undefined;
-    if (!session || Date.parse(session.expiresAt) <= Date.now() || !user || user.isActive === false || user.deletedAt) throw new HttpError(401, 'انتهت صلاحية الجلسة');
-    const current = buildAuthContext(db, user, auth.sessionId);
-    if (!current.can('system.database_manage')) throw new HttpError(403, 'ليس لديك صلاحية إدارة قاعدة البيانات');
-    return current;
-  };
-  const requireAirEnded = (req: Request, operation = 'الاستعادة أو إعادة التهيئة') => {
-    if (broadcastActive()) throw new HttpError(409, `توجد جلسة بث نشطة؛ أنهِ جميع جلسات الهواء قبل ${operation}`, 'AIR_ACTIVE');
-    if (req.body?.localAirEnded !== true) throw new HttpError(400, 'أكد انتهاء جلسات الهواء المحلية غير المتصلة أيضاً', 'LOCAL_AIR_CONFIRMATION');
-  };
-  const authorizeDestructive = (req: Request, action: 'restore' | 'reset', sha256?: string) => {
-    const auth = currentDatabaseActor(req);
-    const token = req.body?.confirmationToken;
-    if (typeof token !== 'string' || !token) throw new HttpError(401, 'أعد تأكيد هويتك لإتمام العملية', 'CONFIRMATION_REQUIRED');
-    requireAirEnded(req);
-    if (!confirmations.consume(token, { actorId: auth.user.id, sessionId: auth.sessionId, action, sha256 })) throw new HttpError(401, 'انتهى التأكيد أو تغيرت النسخة؛ أعد تأكيد هويتك', 'CONFIRMATION_INVALID');
-  };
-  app.post('/api/v1/db/confirm-operation', dbAdmin, wrap(async (req, res) => {
-    const action = req.body?.action;
-    if (!['restore', 'reset', 'download', 'export'].includes(action)) throw new HttpError(400, 'نوع العملية غير صالح');
-    if (action === 'reset' && !config.allowDbReset) throw new HttpError(403, 'إعادة التهيئة معطلة على الخادم', 'DISABLED');
-    const initial = currentDatabaseActor(req);
-    const keys = [`actor:${initial.user.id}`, `ip:${req.ip}`];
-    if (confirmationFailures.blocked(keys)) throw new HttpError(429, 'محاولات تأكيد كثيرة؛ حاول بعد 15 دقيقة', 'RATE_LIMITED');
-    const cred = db.getCredentials(initial.user.id);
-    const password = typeof req.body?.password === 'string' && req.body.password.length <= 200 ? req.body.password : '';
-    const valid = cred && password && await verifyPassword(password, cred.passwordHash);
-    const auth = currentDatabaseActor(req);
-    const currentCred = db.getCredentials(auth.user.id);
-    let counter: number | null = null;
-    if (valid && currentCred?.totpEnabled && currentCred.totpSecret) counter = verifyTotp(currentCred.totpSecret, String(req.body?.totp || ''), currentCred.totpLastCounter);
-    if (!valid || !currentCred || currentCred.passwordHash !== cred?.passwordHash || (currentCred.totpEnabled && counter === null) || confirmationFailures.blocked(keys)) {
-      confirmationFailures.record(keys);
-      audit(auth.user, 'DB_CONFIRM_FAILED', 'DATABASE', 'newsroom', 'SECURITY', 'فشل تأكيد هوية مدير قاعدة البيانات', req.ip);
-      throw new HttpError(401, 'تعذر تأكيد الهوية؛ تحقق من كلمة المرور ورمز المصادقة إن كان مفعلاً', 'CONFIRMATION_AUTH_FAILED');
-    }
-    if (counter !== null) db.setTotpLastCounter(auth.user.id, counter);
-    let sha256: string | undefined;
-    let target: string | undefined;
-    if (action === 'restore') {
-      if (typeof req.body?.fileName !== 'string') throw new HttpError(400, 'اسم النسخة مطلوب');
-      try { sha256 = (await db.verifyBackup(req.body.fileName)).sha256; }
-      catch { throw new HttpError(400, 'تعذر التحقق من النسخة المختارة'); }
-    }
-    if (action === 'download') {
-      if (typeof req.body?.fileName !== 'string') throw new HttpError(400, 'اسم النسخة مطلوب');
-      try { db.backupFilePath(req.body.fileName); } catch { throw new HttpError(400, 'اسم النسخة غير صالح أو ملفها غير موجود'); }
-      target = req.body.fileName;
-    }
-    currentDatabaseActor(req);
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: confirmations.issue({ actorId: auth.user.id, sessionId: auth.sessionId, action, sha256, target }) });
-  }));
-  const databaseWork = async <T,>(work: () => Promise<T>): Promise<T> => {
-    try { return await databaseOperationLock(db).run(work); }
-    catch (error) {
-      if (error instanceof DatabaseOperationBusy) throw new HttpError(409, 'عملية قاعدة بيانات أخرى قيد التنفيذ؛ حاول بعد انتهائها', 'DATABASE_BUSY');
-      throw error;
-    }
-  };
-  app.post('/api/v1/db/backups/rehearse', dbAdmin, wrap(async (req, res) => {
-    const fileName = req.body?.fileName;
-    if (typeof fileName !== 'string') throw new HttpError(400, 'اسم النسخة مطلوب');
-    const result = await databaseWork(async () => {
-      try { return await rehearseBackup(db, fileName, path.join(config.dataDir, 'rehearsals')); }
-      catch { throw new HttpError(400, 'تعذرت تجربة الاستعادة؛ تحقق من سلامة النسخة وتوافق إصدارها'); }
-    });
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: result });
-  }));
-  app.get('/api/v1/db/errors', dbAdmin, (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: getRecentErrors() });
-  });
-  app.get('/api/v1/db/backup-status', dbAdmin, (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: backupStatus(db, config.backupIntervalHours, config) });
-  });
-  app.get('/api/v1/db/diagnostics', dbAdmin, (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: { version: APP_VERSION, generatedAt: new Date().toISOString(),
-      journalHealth: errorJournalHealth(),
-      uptimeSeconds: Math.floor(process.uptime()), ready: !draining && db.isHealthy(),
-      backup: backupStatus(db, config.backupIntervalHours, config), errors: getRecentErrors() } });
-  });
-  app.post('/api/v1/db/backups/verify', dbAdmin, wrap(async (req, res) => {
-    try {
-      if (typeof req.body?.fileName !== 'string') throw new Error();
-      const data = await db.verifyBackup(req.body.fileName);
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({ success: true, data });
-    } catch { throw new HttpError(400, 'تعذر التحقق: النسخة غير موجودة أو تالفة أو غير متوافقة'); }
-  }));
-  /** A file holding every password hash and 2FA secret leaves the server only after the identity is confirmed again. */
-  const requireDownloadConfirmation = (req: Request, action: 'download' | 'export', target?: string) => {
-    const auth = currentDatabaseActor(req);
-    const token = req.query.confirmationToken;
-    if (typeof token !== 'string' || !token) throw new HttpError(401, 'أعد تأكيد هويتك قبل التنزيل', 'CONFIRMATION_REQUIRED');
-    if (!confirmations.consume(token, { actorId: auth.user.id, sessionId: auth.sessionId, action, target })) throw new HttpError(401, 'انتهى التأكيد؛ أعد تأكيد هويتك', 'CONFIRMATION_INVALID');
-    return auth;
-  };
-  app.get('/api/v1/db/backups/download', dbAdmin, (req, res) => {
-    let source: string;
-    const fileName = typeof req.query.fileName === 'string' ? req.query.fileName : '';
-    try {
-      if (!fileName) throw new Error();
-      source = db.backupFilePath(fileName);
-    } catch { throw new HttpError(400, 'اسم النسخة غير صالح أو ملفها غير موجود'); }
-    const auth = requireDownloadConfirmation(req, 'download', fileName);
-    audit(auth.user, 'DB_BACKUP_DOWNLOAD', 'DATABASE', fileName, 'SECURITY', `تنزيل ملف النسخة الاحتياطية ${fileName}`, req.ip);
-    res.setHeader('Cache-Control', 'no-store');
-    res.download(source, path.basename(source), { dotfiles: 'allow' });
-  });
-
-  app.get('/api/v1/db/stats', dbAdmin, (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({
-      success: true,
-      data: { ...db.stats(), sqlConsoleEnabled: config.enableSqlConsole, resetEnabled: config.allowDbReset,
-        confirmationTotpRequired: db.getCredentials(req.auth!.user.id)?.totpEnabled === true },
-    });
-  });
-
-  app.get('/api/v1/db/engine', dbAdmin, (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data: databaseEngineStatus(readDatabaseEngineState(db.dataDir, config.database), config.database) });
-  });
-
-  app.post('/api/v1/db/engine', dbAdmin, (req, res) => {
-    const engine = req.body?.engine;
-    if (engine !== 'sqlite' && engine !== 'postgresql') throw new HttpError(400, 'اختر محرك قاعدة بيانات صالحًا');
-    if (engine === 'postgresql' && !config.database.postgresUrl) throw new HttpError(409, 'اضبط رابط اتصال PostgreSQL في إعدادات الخادم');
-    if (engine !== db.engine) requireAirEnded(req, 'تبديل محرك القاعدة');
-    const data = scheduleDatabaseEngine(db.dataDir, config.database, engine);
-    audit(req.auth!.user, 'DB_ENGINE_SCHEDULED', 'DATABASE', engine, 'SECURITY',
-      data.pending ? 'جدولة التبديل بين محركات قاعدة البيانات عند التشغيل القادم' : 'إلغاء التبديل المجدول لمحرك قاعدة البيانات', req.ip);
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, data });
-  });
-
-  app.get('/api/v1/db/export', dbAdmin, (req, res) => {
-    requireDownloadConfirmation(req, 'export');
-    const buffer = db.serialize();
-    audit(req.auth!.user, 'DB_EXPORT', 'DATABASE', 'newsroom', 'SECURITY', 'تنزيل نسخة كاملة من قاعدة البيانات', req.ip);
-    res.setHeader('Content-Type', 'application/x-sqlite3');
-    res.setHeader('Content-Disposition', `attachment; filename="newsroom_${new Date().toISOString().slice(0, 10)}.sqlite"`);
-    res.setHeader('Content-Length', buffer.length);
-    res.send(buffer);
-  });
-
-  app.post('/api/v1/db/query', dbAdmin, (req, res) => {
-    if (!config.enableSqlConsole) throw new HttpError(403, 'وحدة استعلامات SQL معطلة في بيئة الإنتاج (ENABLE_SQL_CONSOLE)', 'DISABLED');
-    const query = req.body?.query;
-    if (typeof query !== 'string' || !query.trim()) throw new HttpError(400, 'نص الاستعلام مطلوب');
-    try {
-      const result = db.runReadOnlyQuery(query);
-      res.json({ success: true, data: result });
-    } catch (err: any) {
-      res.json({
-        success: false,
-        data: { columns: ['Error'], values: [[err.message]], rowCount: 0, executionTimeMs: 0, error: err.message },
-      });
-    }
-  });
-
-  app.post(
-    '/api/v1/db/reset',
-    dbAdmin,
-    wrap(async (req, res) => {
-      if (!config.allowDbReset) throw new HttpError(403, 'إعادة تهيئة قاعدة البيانات معطلة في بيئة الإنتاج (ALLOW_DB_RESET)', 'DISABLED');
-      try { await databaseWork(async () => {
-      authorizeDestructive(req, 'reset');
-      await db.createBackup('prerestore', config.backupRetention);
-      currentDatabaseActor(req); requireAirEnded(req);
-      db.deleteCollections(DEMO_COLLECTIONS.map(([c]) => c) as CollectionName[]);
-      db.setMeta('demo_seeded', '0');
-      db.setMeta('demo_removed', '0');
-      await seedDatabase(db, config);
-      }); } catch (error) {
-        try { audit(req.auth!.user, 'DB_RESET_FAILED', 'DATABASE', 'newsroom', 'SECURITY', 'تعذر إتمام إعادة تهيئة القاعدة', req.ip); }
-        catch { logger.warn('database operation audit unavailable'); }
-        if (error instanceof HttpError) throw error;
-        throw new HttpError(500, 'تعذرت إعادة التهيئة؛ لم يؤكد الخادم اكتمال العملية');
-      }
-      audit(req.auth!.user, 'DB_RESET', 'DATABASE', 'newsroom', 'SECURITY', 'إعادة تهيئة بيانات المحتوى', req.ip);
-      changeBus.emit('rev', db.currentRev());
-      res.json({ success: true, message: 'تمت إعادة تهيئة قاعدة البيانات بنجاح', data: db.stats() });
-    })
-  );
-
-  // Demo data: what is left of it, and removing it for good.
-  app.post('/api/v1/admin/setup/administrator', requirePermission('system.settings'), requirePermission('users.create'), requirePermission('users.manage_roles_permissions'), wrap(async (req, res) => {
-    const actor = req.auth!.user;
-    const { role, password } = req.body || {};
-    if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'ADMIN') throw new HttpError(403, 'يتطلب إنشاء مسؤول حساب إدارة');
-    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN') throw new HttpError(400, 'حدد دور المسؤول');
-    if (role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') throw new HttpError(403, 'يتطلب إنشاء مدير عام صلاحية مدير عام');
-    const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
-    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    if (!fullName || fullName.length > 120 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'أدخل اسم المسؤول وبريداً إلكترونياً صالحاً');
-    const weak = validatePasswordStrength(password);
-    if (weak) throw new HttpError(400, weak);
-    const hash = await hashPassword(password);
-    const id = newId('usr');
-    db.transaction(() => {
-      if (db.findUserIdByEmail(email) || db.getCredentialsByEmail(email)) throw new HttpError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
-      const user: User = { id, fullName, email, role, avatarUrl: '/icon.svg', jobTitle: 'مسؤول النظام', department: 'غرفة التحرير', departmentId: 'newsroom', isActive: true, createdAt: new Date().toISOString() };
-      db.writeRow('users', id, user, db.positionBounds('users').max + 1, actor.id);
-      db.setPassword(id, email, hash, true);
-      markTemporaryPassword(db, id, config.tempPasswordHours);
-      audit(actor, 'USER_CREATED', 'USER', id, 'SECURITY', `إنشاء حساب مسؤول من معالج الإعداد (${role})`, req.ip);
-    });
-    res.status(201).json({ success: true });
-  }));
-
-  app.post('/api/v1/admin/setup/review-shown', requirePermission('system.settings'), (req, res) => {
-    const id = req.body?.id;
-    if (typeof id !== 'string' || !id) throw new HttpError(400, 'معرّف مراجعة الإعداد مطلوب');
-    db.transaction(() => {
-      if (db.getMeta('setup_review') === id) db.setMeta('setup_review', '');
-    });
-    res.json({ success: true });
-  });
-
-  app.use('/api/v1/admin/permissions', permissionsWorkspaceRouter(db));
-
-  app.get('/api/v1/admin/demo-data', requirePermission('system.settings'), (req, res) => {
-    const inventory = demoInventory(db);
-    res.json({
-      success: true,
-      data: {
-        counts: Object.fromEntries(Object.entries(inventory).map(([c, ids]) => [c, ids!.length])),
-        users: req.auth!.can('users.suspend_delete') ? demoUsersPresent(db, req.auth!.user.id) : [],
-        removed: db.getMeta('demo_removed') === '1',
-      },
-    });
-  });
-
-  app.post(
-    '/api/v1/admin/demo-data/remove',
-    requirePermission('system.settings'),
-    wrap(async (req, res) => {
-      if (req.body?.confirm !== 'حذف') throw new HttpError(400, 'اكتب كلمة «حذف» للتأكيد');
-      if (req.body?.includeUsers === true && !req.auth!.can('users.suspend_delete')) throw new HttpError(403, 'يتطلب حذف الحسابات التجريبية صلاحية حذف المستخدمين');
-      await db.createBackup('prerestore', config.backupRetention);
-      const removed = removeDemoData(db, { includeUsers: req.body?.includeUsers === true, actingUserId: req.auth!.user.id });
-      const total = Object.values(removed).reduce((a, b) => a + b, 0);
-      audit(req.auth!.user, 'DEMO_DATA_REMOVED', 'DATABASE', 'newsroom', 'SECURITY', `حذف البيانات التجريبية (${total} سجلاً)`, req.ip);
-      changeBus.emit('rev', db.currentRev());
-      res.json({ success: true, data: { removed, total, setupReviewId: total ? db.getMeta('setup_review') : undefined } });
-    })
-  );
-
-  app.get('/api/v1/db/backups', dbAdmin, (_req, res) => {
-    res.json({ success: true, data: db.listBackups() });
-  });
-
-  app.post(
-    '/api/v1/db/backups',
-    dbAdmin,
-    wrap(async (req, res) => {
-      // The same full backup as the schedule: database snapshot + uploads + SHA-256 manifest (+ external copies).
-      let full;
-      try { full = await databaseWork(() => createFullBackup(db, config)); }
-      catch (error) {
-        if (error instanceof HttpError) throw error;
-        logger.error('manual backup failed', { error: String((error as Error)?.message || error) });
-        await checkBackupIncidents();
-        audit(req.auth!.user, 'DB_BACKUP_FAILED', 'DATABASE', 'newsroom', 'WARNING', 'تعذر إكمال النسخة الاحتياطية الكاملة (القاعدة والملفات)', req.ip);
-        throw new HttpError(500, 'فشل إنشاء النسخة الاحتياطية الكاملة؛ تحقق من مساحة القرص وصلاحيات التخزين والوجهة الخارجية');
-      }
-      await checkBackupIncidents();
-      const backup = full.file;
-      audit(req.auth!.user, 'DB_BACKUP', 'DATABASE', backup.fileName, 'INFO', `نسخة احتياطية كاملة ${backup.fileName}: القاعدة و${full.uploads} ملفاً مع ملخص SHA-256${config.backupDirectory ? '، ونسخة في المجلد الخارجي' : ''}${config.backupRemote ? '، ونسخة سحابية' : ''}`, req.ip);
-      res.json({ success: true, message: 'تم إنشاء نسخة احتياطية كاملة بنجاح', data: { ...backup, uploads: full.uploads } });
-    })
-  );
-
-  app.post(
-    '/api/v1/db/backups/restore',
-    dbAdmin,
-    wrap(async (req, res) => {
-      const fileName = req.body?.fileName;
-      if (typeof fileName !== 'string' || !fileName) throw new HttpError(400, 'اسم ملف النسخة الاحتياطية مطلوب');
-      const actor = req.auth!.user;
-      try {
-        await databaseWork(async () => {
-          if (typeof req.body?.confirmationToken !== 'string') throw new HttpError(401, 'أعد تأكيد هويتك لإتمام العملية', 'CONFIRMATION_REQUIRED');
-          let sha256: string;
-          try { sha256 = (await db.verifyBackup(fileName)).sha256; }
-          catch { throw new HttpError(400, 'تعذر التحقق من النسخة المختارة'); }
-          authorizeDestructive(req, 'restore', sha256);
-          await db.restoreBackup(fileName, config.backupRetention, sha256, () => { currentDatabaseActor(req); requireAirEnded(req); });
-        });
-      } catch (err: any) {
-        try { audit(actor, 'DB_RESTORE_FAILED', 'DATABASE', 'newsroom', 'SECURITY', 'تعذر إتمام استعادة القاعدة', req.ip); }
-        catch { logger.warn('database operation audit unavailable'); }
-        if (err instanceof HttpError) throw err;
-        throw new HttpError(400, 'تعذرت استعادة النسخة الاحتياطية');
-      }
-      audit(actor, 'DB_RESTORE', 'DATABASE', fileName, 'SECURITY', `استعادة قاعدة البيانات من ${fileName}`, req.ip);
-      changeBus.emit('rev', db.currentRev());
-      res.json({ success: true, message: 'تمت استعادة النسخة الاحتياطية بنجاح', data: db.stats() });
-    })
-  );
+  app.use(databaseAdministrationRouter({ db, config, audit, HttpError, broadcastActive,
+    isDraining: () => draining, changed: () => changeBus.emit('rev', db.currentRev()) }));
 
   // --- Stations: removing one moves its people and open work ---------------------
 
@@ -1482,9 +995,6 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     let result;
     try { result = removeStation(db, req.params.id, replacementId, req.auth!.user); }
     catch (error) { if (error instanceof StationRemovalError) throw new HttpError(error.status, error.message); throw error; }
-    const settings = db.getRow('settings', 'singleton')?.d;
-    applyDepartmentSettings(settings);
-    rememberStationSettings(settings);
     audit(req.auth!.user, 'STATION_REMOVE', 'STATION', result.station.id, 'WARNING',
       `حذف محطة «${result.station.name}»${result.replacement ? `: نُقل ${result.movedUsers} من الزملاء و${result.movedSteps} مهمة مفتوحة إلى «${result.replacement.name}»` : ''}؛ يبقى اسمها في سجل الأعمال المنجزة`, req.ip);
     res.json({ success: true, data: { movedUsers: result.movedUsers, movedSteps: result.movedSteps } });
@@ -1499,16 +1009,19 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   // Central error handler: never leak internals to clients.
   app.use('/api', (err: any, req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof HttpError) {
-      return res.status(err.status).json({ success: false, error: err.message, code: err.code });
+      sendErrorAfterDrain(req, res, err.status, { success: false, error: err.message, code: err.code });
+      return;
     }
     if (err?.type === 'entity.too.large') {
-      return res.status(413).json({ success: false, error: 'حجم الطلب أكبر من المسموح', code: 'TOO_LARGE' });
+      sendErrorAfterDrain(req, res, 413, { success: false, error: 'حجم الطلب أكبر من المسموح', code: 'TOO_LARGE' });
+      return;
     }
     if (err?.type === 'entity.parse.failed') {
-      return res.status(400).json({ success: false, error: 'صيغة JSON غير صالحة', code: 'BAD_JSON' });
+      sendErrorAfterDrain(req, res, 400, { success: false, error: 'صيغة JSON غير صالحة', code: 'BAD_JSON' });
+      return;
     }
     logger.error('unhandled error', { path: req.originalUrl, error: String(err?.stack || err) });
-    res.status(500).json({ success: false, error: 'حدث خطأ داخلي في الخادم', code: 'INTERNAL' });
+    sendErrorAfterDrain(req, res, 500, { success: false, error: 'حدث خطأ داخلي في الخادم', code: 'INTERNAL' });
   });
 
   return { app, limiters: { apiLimiter, loginAccountLimiter, loginIpLimiter, aiLimiter } };

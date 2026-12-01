@@ -14,17 +14,18 @@ export const SCREEN_GROUPS: { label: string; navs: string[] }[] = [
   { label: 'البرامج', navs: ['programs', 'episodes', 'calendar', 'guests'] },
   { label: 'الهواء والاستديو', navs: ['on-air', 'studio-screen'] },
   { label: 'الوسائط', navs: ['media'] },
-  { label: 'الفريق', navs: ['messages', 'cards', 'requests', 'tasks', 'bookings', 'roster'] },
+  { label: 'الفريق', navs: ['messages', 'cards', 'requests', 'tasks', 'bookings', 'roster', 'announcements'] },
   { label: 'الإدارة', navs: ['workload', 'reports', 'audit', 'users', 'settings'] },
 ];
 
 export const ASSIGNABLE_SCREENS: string[] = SCREEN_GROUPS.flatMap((g) => g.navs);
 
 /** Open to everyone: the home page, personal settings and help (the user guide included). */
-const ALWAYS_OPEN = new Set(['dashboard', 'help', 'guide', 'whats-new', 'alerts', 'personal-notes', 'personal-tasks']);
+const ALWAYS_OPEN = new Set(['announcements', 'dashboard', 'help', 'guide', 'whats-new', 'alerts', 'personal-notes', 'personal-tasks', 'work-calendar', 'my-roster']);
 
 /** Pages inside another screen follow that screen. */
 const PARENT_SCREEN: Record<string, string> = {
+  'work-log': 'tasks',
   'news-editor': 'news',
   wallboard: 'news',
   'episode-workspace': 'episodes',
@@ -43,8 +44,14 @@ export function roleOpensScreen(role: Pick<RoleDefinition, 'screens'> | undefine
   return role!.screens!.includes(screen);
 }
 
+/** Screens strictly limited to system administrators (not inheritable via generic settings access). */
+const ADMIN_DIAGNOSTIC_SCREENS = new Set(['tests']);
+
 /** Whether a user opens a screen: the permission the screen needs, and their role's screen list. */
 export function canOpenScreen(nav: string, role: Pick<RoleDefinition, 'screens'> | undefined, can: (permission: string) => boolean, isSuperAdmin = false): boolean {
+  if (ADMIN_DIAGNOSTIC_SCREENS.has(nav)) {
+    return isSuperAdmin || can('system.database_manage');
+  }
   const permission = screenPermission(nav) ?? screenPermission(PARENT_SCREEN[nav] || '');
   if (permission && !can(permission)) return false;
   return isSuperAdmin || roleOpensScreen(role, nav);

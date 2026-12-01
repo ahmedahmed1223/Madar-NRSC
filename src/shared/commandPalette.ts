@@ -52,6 +52,7 @@ export interface QuickScreen {
 
 /** Screens reachable from the search, in sidebar order. */
 export const QUICK_SCREENS: QuickScreen[] = [
+  { nav: 'work-calendar', label: 'تقويم العمل', keywords: 'مواعيد عملي يوم أسبوع شهر calendar' },
   { nav: 'dashboard', label: 'الرئيسية', keywords: 'لوحة القيادة عملي' },
   { nav: 'wires', label: 'المصادر', keywords: 'برقيات وكالات rss خلاصات', permission: 'news.view' },
   { nav: 'news', label: 'الأخبار', keywords: 'غرفة الأخبار' },
@@ -72,12 +73,19 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'requests', label: 'طلبات الأقسام' },
   { nav: 'tasks', label: 'المهام' },
   { nav: 'bookings', label: 'حجز الموارد' },
-  { nav: 'roster', label: 'المناوبات', keywords: 'الورديات' },
+  { nav: 'my-roster', label: 'جدول دوامي', keywords: 'عملي ساعات دوام مناوباتي وردياتي' },
+  { nav: 'roster', label: 'جدول الدوام', keywords: 'المناوبات الورديات' },
+  { nav: 'work-log', label: 'سجل العمل', permission: 'tasks.view', keywords: 'إنجاز تسجيل يومي' },
+  { nav: 'work-log-reports', label: 'متابعة سجل العمل', permission: 'tasks.view', keywords: 'إحصائيات إنجاز تقارير الأقسام' },
+  { nav: 'announcements', label: 'التعاميم والإعلانات', keywords: 'إعلان تعميم إدارة' },
   { nav: 'workload', label: 'الأعباء والأداء', keywords: 'ملف انجاز تسليم المناوبة المحطات انتاج' },
   { nav: 'reports', label: 'التقارير', keywords: 'احصائيات' },
+  { nav: 'trash', label: 'سلة المحذوفات' },
   { nav: 'audit', label: 'سجل التدقيق', permission: 'audit.view' },
+  { nav: 'tests', label: 'تشخيص وحالة النظام', keywords: 'مراقبة اختبار فحص جاهزية', permission: 'system.database_manage' },
   { nav: 'users', label: 'المستخدمون والصلاحيات', keywords: 'الادوار', permission: 'users.view' },
   { nav: 'settings', label: 'الإعدادات', permission: 'system.settings' },
+  { nav: 'work-log-settings', label: 'إعدادات سجل العمل', permission: 'tasks.view', keywords: 'قوالب نماذج مهلة صلاحيات' },
   { nav: 'help', label: 'المساعدة', keywords: 'دليل' },
   { nav: 'guide', label: 'دليل الاستخدام', keywords: 'دليل شرح تعليمات كيف' },
   { nav: 'whats-new', label: 'ما الجديد', keywords: 'الاصدار' },

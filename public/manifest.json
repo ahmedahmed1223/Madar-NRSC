@@ -1,23 +1,27 @@
 {
   "id": "/",
-  "name": "مدار · غرفة الأخبار وإعداد البرامج",
+  "name": "مدار · لوحة التحكم للمنصة",
   "short_name": "مدار",
   "description": "منظومة إعلامية تلفزيونية متكاملة لغرفة الأخبار وإعداد وإنتاج البرامج والرانداون والضيوف والمهام وسير النشر.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
+  "background_color": "#0b2930",
+  "theme_color": "#0b2930",
   "dir": "rtl",
   "lang": "ar",
   "categories": ["news", "productivity", "utilities", "business"],
   "icons": [
     {
-      "src": "/icon.svg",
-      "sizes": "192x192 512x512",
-      "type": "image/svg+xml",
-      "purpose": "any"
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
     }
   ],
   "shortcuts": [
@@ -25,15 +29,15 @@
       "name": "محرر الأخبار",
       "short_name": "الأخبار",
       "description": "صياغة وتحرير الأخبار العاجلة والنشرات",
-      "url": "/#news",
-      "icons": [{ "src": "/icon.svg", "sizes": "192x192" }]
+      "url": "/news",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "إدارة الرانداون",
       "short_name": "الرانداون",
       "description": "تسلسل وتوقيت فقرات البث المباشر",
-      "url": "/#episodes",
-      "icons": [{ "src": "/icon.svg", "sizes": "192x192" }]
+      "url": "/episodes",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

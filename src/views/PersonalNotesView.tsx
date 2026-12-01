@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Copy, FileText, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
 import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
@@ -22,12 +22,12 @@ const order = (a: PersonalNote, b: PersonalNote) =>
 type NoteDraft = Pick<PersonalNote, 'id' | 'title' | 'body' | 'pinned'>;
 type Feedback = { kind: 'error' | 'pending' | 'success'; text: string };
 
-export function PersonalNotesView({ currentUser }: { currentUser: User }) {
-  return <AccountNotes key={currentUser.id} userId={currentUser.id} />;
+export function PersonalNotesView({ currentUser, focusId, onClearFocus }: { currentUser: User; focusId?: string | null; onClearFocus?: () => void }) {
+  return <AccountNotes key={currentUser.id} userId={currentUser.id} focusId={focusId} onClearFocus={onClearFocus} />;
 }
 
-function AccountNotes({ userId }: { userId: string }) {
-  useLiveData(['personalNotes']);
+function AccountNotes({ userId, focusId, onClearFocus }: { userId: string; focusId?: string | null; onClearFocus?: () => void }) {
+  const revision = useLiveData(['personalNotes']);
   const [query, setQuery] = useState('');
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [draft, setDraft] = useState<NoteDraft | null>(null);
@@ -72,6 +72,14 @@ function AccountNotes({ userId }: { userId: string }) {
     setDraft(note ? { ...note } : { id: newId('note'), title: '', body: '', pinned: false });
   };
 
+  useEffect(() => {
+    if (!focusId) return;
+    const note = records.find(record => record.id === focusId);
+    if (!note) return;
+    begin(note);
+    onClearFocus?.();
+  }, [focusId, userId, revision]);
+
   const save = (event: React.FormEvent) => {
     event.preventDefault();
     if (!draft || !draft.title.trim()) return;
@@ -82,8 +90,8 @@ function AccountNotes({ userId }: { userId: string }) {
     const confirmed = await confirmDialog({ title: 'حذف الملاحظة', message: `حذف «${note.title}»؟`, confirmLabel: 'حذف', danger: true });
     if (confirmed) void run(note.id, () => apiService.deletePersonalNote(note.id), 'حُذفت الملاحظة.');
   };
-  const copyNote = async (note: PersonalNote) => {
-    const copied = await copyTextToClipboard([note.title, note.body].filter(Boolean).join('\n\n'));
+  const copyNote = async (note: PersonalNote, trigger: HTMLButtonElement) => {
+    const copied = await copyTextToClipboard([note.title, note.body].filter(Boolean).join('\n\n'), trigger);
     setFeedback({ kind: copied ? 'success' : 'error', text: copied ? 'نُسخ محتوى الملاحظة.' : 'تعذّر النسخ إلى الحافظة.' });
   };
 
@@ -94,7 +102,7 @@ function AccountNotes({ userId }: { userId: string }) {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1>ملاحظاتي</h1>
-          <p className="mt-2 text-sm text-slate-600">ملاحظات خاصة بحسابك.</p>
+          <p className="mt-2 text-sm text-slate-600">ملاحظات خاصة بحسابك. تظهر المثبتة في «الملصقات» أثناء التنقل.</p>
         </div>
         <button type="button" onClick={() => begin()} className={`${action} bg-blue-600 text-white hover:bg-blue-700`}><Plus className="size-4" aria-hidden="true" /> ملاحظة جديدة</button>
       </header>
@@ -136,7 +144,7 @@ function AccountNotes({ userId }: { userId: string }) {
                   {note.pinned ? <PinOff className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
                   {note.pinned ? 'إلغاء التثبيت' : 'تثبيت'}
                 </button>
-                <button type="button" disabled={busy || pending(note.id)} onClick={() => void copyNote(note)} aria-label={`نسخ ${note.title}`} className={`${secondary} min-w-11 justify-center`}>
+                <button type="button" disabled={busy || pending(note.id)} onClick={(event) => void copyNote(note, event.currentTarget)} aria-label={`نسخ ${note.title}`} className={`${secondary} min-w-11 justify-center`}>
                   <Copy className="size-4" aria-hidden="true" />
                 </button>
                 <button type="button" disabled={busy || pending(note.id)} onClick={() => void remove(note)} aria-label={`حذف ${note.title}`} className={`${secondary} min-w-11 justify-center`}>
@@ -158,7 +166,7 @@ function AccountNotes({ userId }: { userId: string }) {
             <textarea className={input} rows={7} value={draft.body} maxLength={PERSONAL_NOTE_BODY_LIMIT} onChange={event => setDraft({ ...draft, body: event.target.value })} />
           </label>
           <label className="flex min-h-11 items-center gap-2 text-sm">
-            <input type="checkbox" checked={draft.pinned} onChange={event => setDraft({ ...draft, pinned: event.target.checked })} /> تثبيت في أعلى القائمة
+            <input type="checkbox" checked={draft.pinned} onChange={event => setDraft({ ...draft, pinned: event.target.checked })} /> تثبيت في القائمة وإظهارها في الملصقات
           </label>
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
             <button type="button" disabled={busy} onClick={() => setDraft(null)} className={secondary}>

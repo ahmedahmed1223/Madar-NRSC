@@ -4,14 +4,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarClock, ChevronLeft, ChevronRight, Copy, Crown, Plus, UserCheck, X } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
-import { dataStore } from '../services/dataStore';
+import { confirmSaved } from '../services/confirmSave';
 import { RbacService } from '../services/rbacService';
-import { DEPARTMENTS, departmentIdOf, departmentName } from '../shared/departments';
+import { departmentsOf, departmentIdOf, departmentName, departmentStationIds } from '../shared/departments';
 import { onDutyAt, SHIFTS, ShiftId, RosterEntry } from '../shared/roster';
-import { addDaysIso, arabicDate, localDateString } from '../shared/dates';
+import { addDaysIso, arabicDate, stationTimeZone } from '../shared/dates';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { ShiftHandovers } from '../components/roster/ShiftHandovers';
+import { stationsOf, stationScope, stationGroupsOf } from '../shared/stations';
+import { RosterPlanningPanel } from '../components/roster/RosterPlanningPanel';
 import { ShiftGapPanel } from '../components/roster/ShiftGapPanel';
+import { stationWall } from '../shared/stationTime';
+import { rosterScope } from '../shared/rosterScope';
+import { useLiveData } from '../hooks/useLiveData';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 
 interface RosterViewProps {
@@ -24,6 +29,11 @@ interface RosterViewProps {
 const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
 const addDays = addDaysIso;
+
+function getShiftTimes(entry: RosterEntry) {
+  const standard = SHIFTS.find(shift => shift.id === entry.shift);
+  return { name: entry.shiftLabel || standard?.name || entry.shift, start: entry.startTime || standard?.start || '', end: entry.endTime || standard?.end || '' };
+}
 
 /** «الخميس 19/11» for a YYYY-MM-DD day. */
 const dayLabel = (iso: string) => {
@@ -50,32 +60,43 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
     setTab(next);
     onNavigate(next === 'handover' ? '/roster/handover' : '/roster');
   };
-  const canManage = RbacService.hasPermission(currentUser, 'roster.manage');
+  useLiveData(['settings', 'roles', 'roster', 'rosterPlans']);
+  const settings = apiService.getSettings();
+  const departments = departmentsOf(settings).filter(department => !department.archived);
+  const can = (permission: string) => RbacService.hasPermission(currentUser, permission);
+  const scope = rosterScope(currentUser, can, settings);
+  const managed = departments.filter(item => scope.canManageDepartment(item.id));
+  const visibleDepartments = managed.length ? managed : departments;
+  const zone = stationTimeZone(settings.defaultTimezone) ?? 'UTC';
+  const initialToday = stationWall(Date.now(), zone).date;
+  const [period, setPeriod] = useState<'day' | 'week' | 'month'>('week');
+  const [employeeId, setEmployeeId] = useState('');
+  const [month, setMonth] = useState(initialToday.slice(0, 7));
+  const [rosterDate, setRosterDate] = useState(initialToday);
   const labelDepartment = createDepartmentLabeler();
-  const [entries, setEntries] = useState<RosterEntry[]>(() => apiService.getRoster());
-  const [weekStart, setWeekStart] = useState(() => weekStartOf(localDateString()));
+  const [planning, setPlanning] = useState(false);
+  const [weekStart, setWeekStart] = useState(() => weekStartOf(initialToday));
   const [dayIndex, setDayIndex] = useState<number | null>(null);
-  const [departmentId, setDepartmentId] = useState<string>(() => departmentIdOf(currentUser));
+  const [selectedDepartment, setSelectedDepartment] = useState<string>(() => departmentIdOf(currentUser, departments));
+  const departmentId = visibleDepartments.some(item => item.id === selectedDepartment) ? selectedDepartment : visibleDepartments[0]?.id;
+  const setDepartmentId = (id: string) => {
+    setSelectedDepartment(id);
+    setEmployeeId('');
+    setAdding(null);
+  };
+  const canManage = !!departmentId && scope.canManageDepartment(departmentId);
   const [adding, setAdding] = useState<string | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
-    const unsubscribe = dataStore.subscribe((evt) => {
-      if (evt.type === 'data-changed' && evt.collections.includes('roster')) setEntries(apiService.getRoster());
-    });
     const t = setInterval(() => setNow(Date.now()), 60_000);
-    return () => {
-      unsubscribe();
-      clearInterval(t);
-    };
+    return () => clearInterval(t);
   }, []);
 
-  const refresh = () => setEntries(apiService.getRoster());
   const run = (fn: () => void, ok?: string) => {
     try {
       fn();
-      refresh();
       if (ok) setMessage({ ok: true, text: ok });
     } catch (err: any) {
       setMessage({ ok: false, text: err?.message || 'تعذر حفظ التعديل' });
@@ -83,27 +104,62 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
   };
 
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
-  const today = localDateString();
+  const today = stationWall(now, zone).date;
   const selectedDay = days[dayIndex ?? Math.max(0, days.indexOf(today))];
+  const monthBegin = month + '-01';
+  const monthLength = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+  const rangeStart = period === 'day' ? rosterDate : period === 'month' ? monthBegin : days[0];
+  const rangeEnd = period === 'day' ? rosterDate : period === 'month' ? addDays(monthBegin, monthLength - 1) : days[6];
+  const entries = apiService.getRoster(rangeStart, rangeEnd);
+  const liveEntries = apiService.getRoster(addDays(today, -1), addDays(today, 1));
   const changeWeek = (start: string) => {
     setWeekStart(start);
     setDayIndex(null);
     setAdding(null);
   };
-  const activeUsers = users.filter((u) => u.isActive !== false);
-  const members = activeUsers.filter((u) => departmentIdOf(u) === departmentId);
-  const others = activeUsers.filter((u) => departmentIdOf(u) !== departmentId);
-  const onDutyNow = onDutyAt(entries, now);
+  const selectable = users.filter(user => departmentId && (!employeeId || user.id === employeeId) && scope.canManageMember(departmentId, user));
+  const members = selectable.filter(user => departmentIdOf(user, departments) === departmentId);
+  const others = selectable.filter(user => departmentIdOf(user, departments) !== departmentId);
+  const memberById = new Map(users.map(user => [user.id, user]));
+  const manageableEntry = (entry: RosterEntry, adding = true) =>
+    scope.canManageMember(entry.departmentId, memberById.get(entry.userId), adding);
+  const eligibleEntries = managed.length ? entries.filter(entry => manageableEntry(entry, false)) : entries;
+  const visibleNow = managed.length ? liveEntries.filter(entry => manageableEntry(entry, false)) : liveEntries;
+  const onDutyNow = onDutyAt(visibleNow, now, undefined, zone);
+  const department = departments.find(item => item.id === departmentId);
+  const stationList = stationsOf(settings);
+  const stationNameFor = (entry: RosterEntry) => stationList.find(station => station.id === (entry.stationId ?? memberById.get(entry.userId)?.stationId))?.name;
+  const stationIds = stationScope(stationList, currentUser, stationGroupsOf(settings));
+  const departmentStations = department ? departmentStationIds(department, departments) : undefined;
+  const planningStations = stationList.filter(station => (!departmentStations || departmentStations.includes(station.id)) &&
+    (currentUser.role === 'SUPER_ADMIN' || can('system.settings') || stationIds.has(station.id)));
+  const planningUsers = users.filter(user => departmentId && departmentIdOf(user, departments) === departmentId && scope.canManageMember(departmentId, user));
+  const employeeOptions = [...new Map([
+    ...users.filter(user => departmentId && departmentIdOf(user, departments) === departmentId &&
+      scope.canManageMember(departmentId, user)).map(user => [user.id, user.fullName] as const),
+    ...eligibleEntries.filter(entry => entry.departmentId === departmentId)
+      .map(entry => [entry.userId, memberById.get(entry.userId)?.fullName || entry.userName] as const),
+  ]).entries()]
+    .sort((a, b) => a[1].localeCompare(b[1], 'ar'));
+  const monthEntries = eligibleEntries.filter(entry => entry.departmentId === departmentId &&
+    entry.date.startsWith(month + '-') && (!employeeId || entry.userId === employeeId))
+    .sort((a, b) => a.date.localeCompare(b.date) || getShiftTimes(a).start.localeCompare(getShiftTimes(b).start));
 
   const cell = (date: string, shift: ShiftId) =>
-    entries.filter((e) => e.date === date && e.shift === shift && e.departmentId === departmentId);
+    eligibleEntries.filter((e) => e.date === date && e.shift === shift && e.departmentId === departmentId && (!employeeId || e.userId === employeeId));
 
   const renderShiftEntries = (date: string, s: (typeof SHIFTS)[number], view: 'day' | 'week') => {
     const list = cell(date, s.id);
+    const selectableMembers = members.filter(user => !entries.some(entry => !entry.generatedFrom && entry.date === date && entry.shift === s.id && entry.departmentId === departmentId && entry.userId === user.id));
+    const selectableOthers = others.filter(user => !entries.some(entry => !entry.generatedFrom && entry.date === date && entry.shift === s.id && entry.departmentId === departmentId && entry.userId === user.id));
     const key = `${view}|${date}|${s.id}`;
     return (
       <div className="flex flex-col gap-1">
-        {list.map((e) => (
+        {list.map((e) => e.generatedFrom ? <div key={e.id} className="min-w-0 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-blue-950">
+          <span className="block break-words font-semibold">{e.userName}</span>
+          <span className="block break-words text-xs">{getShiftTimes(e).name} · <bdi className="tabular-nums">{getShiftTimes(e).start} – {getShiftTimes(e).end}</bdi></span>
+          <span className="text-2xs font-semibold">{['خطة متكررة', stationNameFor(e), getShiftTimes(e).end < getShiftTimes(e).start && 'حتى اليوم التالي'].filter(Boolean).join(' · ')}</span>
+        </div> : (
           <span
             key={e.id}
             className={`inline-flex items-center justify-between gap-1 px-2 py-1 rounded-lg border ${
@@ -112,27 +168,22 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           >
             <button
               type="button"
-              disabled={!canManage}
-              aria-pressed={canManage ? e.isLead === true : undefined}
+              disabled={!manageableEntry(e)}
+              aria-pressed={manageableEntry(e) ? e.isLead === true : undefined}
               onClick={() => run(() => apiService.updateRosterEntry(e.id, { isLead: !e.isLead }))}
-              title={canManage ? (e.isLead ? 'إلغاء تعيينه مسؤول الوردية' : 'تعيينه مسؤول الوردية') : undefined}
+              title={manageableEntry(e) ? (e.isLead ? 'إلغاء تعيينه مسؤول الوردية' : 'تعيينه مسؤول الوردية') : undefined}
               className="inline-flex items-center gap-1 min-w-0 max-lg:min-h-11 truncate disabled:cursor-default"
             >
               {e.isLead && <Crown className="w-3 h-3 text-amber-500 shrink-0" />}
               <span className="truncate">{e.userName}</span>
             </button>
-            {canManage && (
+            {manageableEntry(e, false) && (
               <button
                 type="button"
                 onClick={async () => {
-                  if (!(await confirmDialog({
-                    title: 'إزالة مناوب من الوردية',
-                    message: `هل تريد إزالة «${e.userName}» من هذه الوردية؟`,
-                    confirmLabel: 'إزالة',
-                    cancelLabel: 'إلغاء',
-                    danger: true,
-                  }))) return;
+                  if (!await confirmDialog({ title: 'إزالة مناوبة يدوية', message: 'إزالة مناوبة «' + e.userName + '» يوم ' + arabicDate(e.date) + '؟', confirmLabel: 'إزالة المناوبة', danger: true })) return;
                   run(() => apiService.removeRosterEntry(e.id));
+                  await confirmSaved('roster', e.id, 'أُزيلت المناوبة اليدوية');
                 }}
                 aria-label={`إزالة ${e.userName} من الوردية`}
                 className="max-lg:min-h-11 max-lg:min-w-11 inline-flex items-center justify-center p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-white"
@@ -142,7 +193,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
             )}
           </span>
         ))}
-        {canManage &&
+        {canManage && (selectableMembers.length > 0 || selectableOthers.length > 0) &&
           (adding === key ? (
             <select
               autoFocus
@@ -152,27 +203,27 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
               onChange={(ev) => {
                 const userId = ev.target.value;
                 setAdding(null);
-                if (userId) run(() => apiService.addRosterEntry({ date, departmentId, shift: s.id, userId }));
+                if (userId && departmentId) run(() => apiService.addRosterEntry({ date, departmentId, shift: s.id, userId }));
               }}
               className="w-full min-w-0 max-lg:min-h-11 text-xs px-2 py-1 border border-slate-300 rounded-lg bg-white"
             >
               <option value="" disabled>
                 اختر…
               </option>
-              <optgroup label={departmentName(departmentId)}>
-                {members.map((u) => (
+              <optgroup label={departmentName(departmentId, departments)}>
+                {selectableMembers.map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.fullName}
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="أقسام أخرى">
-                {others.map((u) => (
+              {selectableOthers.length > 0 && <optgroup label="أقسام أخرى">
+                {selectableOthers.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.fullName} — {departmentName(departmentIdOf(u))}
+                    {u.fullName} — {departmentName(departmentIdOf(u, departments), departments)}
                   </option>
                 ))}
-              </optgroup>
+              </optgroup>}
             </select>
           ) : (
             <button
@@ -185,7 +236,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
               <span className="lg:hidden">إضافة مناوب</span>
             </button>
           ))}
-        {!canManage && list.length === 0 && <p className="text-slate-600 lg:text-center">{view === 'day' ? 'لا مناوبين في هذه الوردية.' : '—'}</p>}
+        {list.length === 0 && !adding && <p className="text-slate-600 lg:text-center">{view === 'day' ? 'لا مناوبين في هذه الوردية.' : '—'}</p>}
       </div>
     );
   };
@@ -197,9 +248,9 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
       <div className="space-y-4">
         <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
           <CalendarClock className="w-5 h-5 text-blue-600" />
-          جدول المناوبات وتسليم الوردية
+          جدول الدوام وتسليم الوردية
         </h1>
-        <FilterTabs<'roster' | 'handover'> label="عرض المناوبات" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول المناوبات' }, { id: 'handover', label: 'تسليم الوردية' }]} />
+        <FilterTabs<'roster' | 'handover'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول الدوام' }, { id: 'handover', label: 'تسليم الوردية' }]} />
         <ShiftHandovers currentUser={currentUser} onNavigate={onNavigate} focusId={handoverId} />
       </div>
     );
@@ -207,18 +258,22 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
 
   return (
     <div className="space-y-5">
-      <FilterTabs<'roster' | 'handover'> label="عرض المناوبات" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول المناوبات' }, { id: 'handover', label: 'تسليم الوردية' }]} />
+      <FilterTabs<'roster' | 'handover'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول الدوام' }, { id: 'handover', label: 'تسليم الوردية' }]} />
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <CalendarClock className="w-5 h-5 text-blue-600" />
-            جدول المناوبات
+            جدول الدوام
           </h1>
           <p className="text-xs text-slate-500 mt-1">
             من المناوب في كل قسم وكل وردية؛ تُوجَّه طلبات الأقسام وتنبيهات الهواء إلى المناوبين.
           </p>
         </div>
-        <div role="group" aria-label="أسبوع المناوبات" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
+        {canManage && planningStations.length > 0 && <button type="button" className="min-h-11 self-start rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50"
+          aria-expanded={planning} aria-controls={planning ? 'roster-planning' : undefined} onClick={() => setPlanning(!planning)}>
+          {planning ? 'إغلاق إعداد الدوام' : 'إعداد الدوام المتكرر'}
+        </button>}
+        {period === 'week' && <div role="group" aria-label="أسبوع المناوبات" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
           <button type="button" onClick={() => changeWeek(addDays(weekStart, -7))} className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="الأسبوع السابق">
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -242,21 +297,20 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
               <button
                 type="button"
                 onClick={async () => {
-                  if (!(await confirmDialog('نسخ مناوبات هذا الأسبوع (كل الأقسام) إلى الأسبوع التالي؟'))) return;
-                  let n = 0;
+                  if (!(await confirmDialog('نسخ مناوبات القسم المحدد إلى الأسبوع التالي؟'))) return;
                   run(() => {
-                    n = apiService.copyRosterWeek(weekStart);
+                    const count = apiService.copyRosterWeek(weekStart, departmentId);
+                    setMessage({ ok: true, text: count ? 'أُضيفت المناوبات للنسخ والمزامنة.' : 'لا توجد مناوبات جديدة للنسخ' });
                   });
-                  setMessage({ ok: true, text: n ? `نُسخت ${n} مناوبة إلى الأسبوع التالي` : 'لا شيء جديد للنسخ' });
                 }}
-                className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold"
+                className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-10 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
               >
                 <Copy className="w-3.5 h-3.5" />
                 نسخ للأسبوع التالي
               </button>
             )}
           </div>
-        </div>
+        </div>}
       </div>
 
       {message && (
@@ -268,31 +322,54 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
         </div>
       )}
 
-      <ShiftGapPanel currentUser={currentUser} users={users} roster={entries} canManage={canManage} />
+      <ShiftGapPanel currentUser={currentUser} users={users} roster={liveEntries} canManage={canManage} canManageDepartment={scope.canManageDepartment} />
 
-      {/* Department selector */}
-      <FilterTabs<string>
-        label="الأقسام"
-        active={departmentId}
-        onChange={setDepartmentId}
-        tabs={DEPARTMENTS.map((d) => ({ id: d.id, label: labelDepartment(d), tone: 'blue' as const }))}
-      />
+      <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3">
+        <label className="grid gap-1 text-sm font-semibold">القسم
+          <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" value={departmentId ?? ''} disabled={planning} onChange={event => setDepartmentId(event.target.value)}>
+            {visibleDepartments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm font-semibold">الموظف
+          <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" value={employeeId} onChange={event => setEmployeeId(event.target.value)}>
+            <option value="">جميع موظفي القسم</option>
+            {employeeOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm font-semibold">الفترة
+          <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" value={period} onChange={event => {
+            const next = event.target.value;
+            if (next === 'day' || next === 'week' || next === 'month') setPeriod(next);
+            setAdding(null);
+          }}>
+            <option value="day">يوم</option><option value="week">أسبوع</option><option value="month">شهر</option>
+          </select>
+        </label>
+      </div>
 
-      <section aria-label="مناوبات اليوم المختار" className="lg:hidden space-y-3">
-        <div className="grid gap-1">
-          <label htmlFor="roster-day" className="text-xs font-semibold text-slate-700">يوم المناوبة</label>
-          <select
-            id="roster-day"
-            value={selectedDay}
-            onChange={(event) => {
+      {planning && department && <div id="roster-planning">
+        <RosterPlanningPanel key={department.id} departmentId={department.id} departmentName={labelDepartment(department)} today={today}
+          stations={planningStations} preferredStationId={currentUser.stationId} users={planningUsers} />
+      </div>}
+
+      {(period === 'day' || period === 'week') && <section aria-label="مناوبات اليوم المختار" className={period === 'week' ? 'lg:hidden space-y-3' : 'space-y-3'}>
+        {period === 'day' ? (
+          <label className="grid max-w-xs gap-1 text-sm font-semibold">يوم المناوبة
+            <input type="date" value={rosterDate} onChange={event => {
+              if (event.target.value) setRosterDate(event.target.value);
+              setAdding(null);
+            }} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" />
+          </label>
+        ) : (
+          <label className="grid gap-1 text-sm font-semibold">يوم المناوبة
+            <select value={selectedDay} onChange={event => {
               setDayIndex(days.indexOf(event.target.value));
               setAdding(null);
-            }}
-            className="w-full min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-sm"
-          >
-            {days.map((date) => <option key={date} value={date}>{dayLabel(date)}{date === today ? ' (اليوم)' : ''}</option>)}
-          </select>
-        </div>
+            }} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3">
+              {days.map(date => <option key={date} value={date}>{dayLabel(date)}</option>)}
+            </select>
+          </label>
+        )}
         <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-200">
           {SHIFTS.map((s) => (
             <section key={s.id} aria-label={s.name} className="space-y-2 p-3">
@@ -300,11 +377,28 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
                 {s.name}
                 <span dir="ltr" className="text-xs font-normal tabular-nums text-slate-600">{s.start} – {s.end}</span>
               </h2>
-              {renderShiftEntries(selectedDay, s, 'day')}
+              {renderShiftEntries(period === 'day' ? rosterDate : selectedDay, s, 'day')}
             </section>
           ))}
         </div>
-      </section>
+      </section>}
+      {period === 'month' && <section className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4" aria-label="مناوبات الشهر">
+        <label className="grid max-w-xs gap-1 text-sm font-semibold">الشهر
+          <input className="min-h-11 rounded-lg border border-slate-300 px-3" type="month" value={month}
+            onChange={event => { if (event.target.value) setMonth(event.target.value); }} />
+        </label>
+        {!monthEntries.length && <p className="text-sm text-slate-600">لا توجد مناوبات لهذا الشهر.</p>}
+        <ul className="divide-y divide-slate-200">
+          {monthEntries.map(entry => <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <span className="min-w-0 break-words">{entry.userName} · {getShiftTimes(entry).name}
+              {' · '}<bdi className="tabular-nums">{getShiftTimes(entry).start} – {getShiftTimes(entry).end}</bdi>
+              {entry.generatedFrom && ' · خطة متكررة'}{stationNameFor(entry) && ' · ' + stationNameFor(entry)}
+              {getShiftTimes(entry).end < getShiftTimes(entry).start && ' · حتى اليوم التالي'}</span>
+            <button type="button" className="min-h-11 rounded-lg px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50"
+              onClick={() => { setRosterDate(entry.date); setPeriod('day'); }}>{arabicDate(entry.date)}</button>
+          </li>)}
+        </ul>
+      </section>}
 
       {/* On duty right now */}
       <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-label="المناوبون الآن">
@@ -313,7 +407,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           المناوبون الآن
         </h2>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2">
-          {DEPARTMENTS.map((d) => {
+          {visibleDepartments.map((d) => {
             const people = onDutyNow.filter((e) => e.departmentId === d.id);
             const chosen = d.id === departmentId;
             return (
@@ -321,6 +415,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
                 key={d.id}
                 type="button"
                 aria-pressed={chosen}
+                disabled={planning}
                 title={`عرض مناوبات ${labelDepartment(d)}`}
                 onClick={() => setDepartmentId(d.id)}
                 className={`text-right p-2.5 rounded-xl border text-xs transition-colors ${
@@ -338,9 +433,9 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
       </section>
 
       {/* Week grid for the department */}
-      <div role="region" aria-label="جدول المناوبات الأسبوعي" tabIndex={0} className="hidden lg:block bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+      {period === 'week' && <div role="region" aria-label="جدول الدوام الأسبوعي" tabIndex={0} className="hidden lg:block bg-white border border-slate-200 rounded-2xl overflow-x-auto">
         <table className="w-full min-w-[860px] text-xs">
-          <caption className="sr-only">مناوبات {departmentName(departmentId)} للأسبوع {weekLabel}</caption>
+          <caption className="sr-only">مناوبات {departmentName(departmentId, departments)} للأسبوع {weekLabel}</caption>
           <thead>
             <tr className="bg-slate-50 text-slate-600">
               <th scope="col" className="p-3 text-right min-w-32 sticky start-0 z-10 bg-slate-50">الوردية</th>
@@ -373,7 +468,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
       {canManage && <p className="text-2xs text-slate-500">اضغط على اسم المناوب لتعيينه مسؤولاً عن الوردية (يظهر بتاج).</p>}
     </div>
   );

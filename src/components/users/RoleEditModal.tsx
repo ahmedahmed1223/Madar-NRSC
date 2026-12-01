@@ -2,6 +2,8 @@ import { FormPage } from '../common/FormPage';
 import React, { useState, useEffect } from 'react';
 import {
   RoleDefinition,
+  RolePreset,
+  WORK_ONLY_ROLE_PRESETS,
   ALL_PERMISSIONS,
   PERMISSION_CATEGORIES,
   PermissionCategory,
@@ -77,6 +79,27 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
     setErrors({});
   }, [roleToEdit, isOpen]);
 
+  const applyPreset = (preset: RolePreset) => {
+    const isPresetName = !nameAr.trim() || WORK_ONLY_ROLE_PRESETS.some((p) => p.nameAr === nameAr.trim());
+    const isDefaultOrPresetCode =
+      !roleCode.trim() ||
+      /^CUSTOM_ROLE_\d+$/.test(roleCode.trim()) ||
+      WORK_ONLY_ROLE_PRESETS.some((p) => p.roleCode === roleCode.trim());
+    if (isPresetName) {
+      setNameAr(preset.nameAr);
+      setNameEn(preset.nameEn);
+    }
+    if (isDefaultOrPresetCode) {
+      setRoleCode(preset.roleCode);
+    }
+    setDescription(preset.description);
+    const foundColor = PRESET_ROLE_COLORS.find((c) => c.hex === preset.color);
+    if (foundColor) setSelectedColor(foundColor);
+    setSelectedPermissions([...preset.permissions]);
+    setScreens([...preset.screens]);
+    setErrors({});
+  };
+
   const togglePermission = (code: string) => {
     setSelectedPermissions((prev) =>
       prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
@@ -138,6 +161,27 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
       size="xl"
     >
       <form onSubmit={handleSubmit} className="space-y-5 text-right font-sans" dir="rtl">
+        {!roleToEdit && (
+          <div data-testid="work-role-presets" className="bg-blue-50/60 border border-blue-200 rounded-2xl p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-xs font-bold text-slate-800">قوالب جاهزة لأدوار المهام والتكليفات المستقلة (بنقرة واحدة)</p>
+              <span className="text-2xs text-slate-600">تضبط الصلاحيات والصفحات المتاحة دون الحاجة لغرفة الأخبار أو البرامج</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {WORK_ONLY_ROLE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className="min-h-9 px-3 py-1.5 rounded-xl bg-white hover:bg-blue-50 border border-blue-200 text-xs font-bold text-slate-800 shadow-2xs transition-colors cursor-pointer text-right"
+                >
+                  {preset.nameAr}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Role Identity Details */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
           <div>
@@ -262,9 +306,9 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
             <button
               type="button"
               onClick={() => setActiveCategory('ALL')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+              className={`min-h-11 sm:min-h-9 px-3 py-1 rounded-lg text-xs font-bold transition-all ${
                 activeCategory === 'ALL'
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-blue-600 text-white shadow-xs'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
               }`}
             >

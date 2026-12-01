@@ -66,6 +66,7 @@ interface CollectionSearchWindow extends CollectionPageResponse {
 /** Said to the user when a write waits on this device for the connection to come back. */
 export const QUEUED_MESSAGE = 'محفوظ على جهازك — سيُرسل تلقائياً عند عودة الاتصال.';
 const QUEUED_OUTCOME: WriteOutcome = { ok: false, pending: true, queued: true, message: QUEUED_MESSAGE };
+const PENDING_STORAGE_WARNING = 'تعذّر حفظ التعديلات على هذا الجهاز. أبقِ الصفحة مفتوحة حتى يعود الاتصال ويكتمل إرسالها.';
 
 /** Browser connectivity as seen by the sync layer; injectable for tests. */
 export interface Connectivity {
@@ -114,6 +115,24 @@ interface PersistedPending {
 
 const PENDING_KEY = 'nrcs_pending_sync_v3';
 const JOURNAL_KEY = 'nrcs_recent_writes_v1';
+const accountStorageKey = (key: string, userId: string) => `${key}:${userId}`;
+
+function readAccountStorage<T extends { userId: string }>(key: string, userId: string): T | null {
+  const accountKey = accountStorageKey(key, userId);
+  const value: T | null = JSON.parse(localStorage.getItem(accountKey) || 'null');
+  if (value?.userId === userId) return value;
+  const legacy = localStorage.getItem(key);
+  const previous: T | null = JSON.parse(legacy || 'null');
+  if (previous?.userId !== userId) return null;
+  // A failed migration must leave the only durable copy available for this employee.
+  try {
+    localStorage.setItem(accountKey, legacy!);
+    localStorage.removeItem(key);
+  } catch {
+    // Recovery can proceed in memory, even when the browser refuses the new key.
+  }
+  return previous;
+}
 /** Writes the server confirmed recently, kept to resend if it later answers from older data. */
 const JOURNAL_MS = 30 * 60_000;
 const JOURNAL_MAX = 300;
@@ -139,7 +158,15 @@ interface PersistedJournal {
 const BATCH_SIZE = 200;
 const POLL_FALLBACK_MS = 30_000;
 
-const clone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+const EMPTY_LIST: readonly unknown[] = Object.freeze([]);
+const clone = <T>(v: T): T => {
+  if (v === undefined || v === null || typeof v !== 'object') return v;
+  try {
+    return structuredClone(v);
+  } catch {
+    return JSON.parse(JSON.stringify(v));
+  }
+};
 const keyOf = (c: CollectionName, id: string) => `${c}\u0000${id}`;
 
 /**
@@ -166,10 +193,11 @@ export class DataStore {
   private data = new Map<CollectionName, any>();
   private meta = new Map<CollectionName, Map<string, RowMeta>>();
   private collectionWindows = new Map<CollectionName, CollectionWindow>();
+  private collectionHydrations = new Map<CollectionName, Promise<void>>();
   private collectionSearchWindows = new Map<CollectionName, CollectionSearchWindow>();
   private searchGenerations = new Map<CollectionName, number>();
-  private dirty = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete' }>();
-  private inFlight = new Set<string>();
+  private dirty = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete'; baseV?: number }>();
+  private inFlight = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete'; baseV?: number }>();
   private listeners = new Set<Listener>();
   private rev = 0;
   private accessRevision?: string;
@@ -214,7 +242,7 @@ export class DataStore {
     const k = keyOf(c, id);
     if (!this.hasPendingWrite(c, id)) return Promise.resolve({ ok: true });
     // No connection: say so at once instead of waiting; the write stays queued on this device.
-    if (this.waitingForConnection()) return Promise.resolve({ ...QUEUED_OUTCOME });
+    if (this.waitingForConnection()) return Promise.resolve(this.offlineWriteOutcome());
     return new Promise((resolve) => {
       const done = (o: WriteOutcome) => {
         clearTimeout(timer);
@@ -244,7 +272,13 @@ export class DataStore {
 
   /** Every write still waiting is kept on this device: tell its form now. */
   private settleAllWaitersQueued() {
-    for (const k of [...this.waiters.keys()]) this.settleWaiters(k, { ...QUEUED_OUTCOME });
+    for (const k of [...this.waiters.keys()]) this.settleWaiters(k, this.offlineWriteOutcome());
+  }
+
+  private offlineWriteOutcome(): WriteOutcome {
+    return this.pendingStorageFailed
+      ? { ok: false, pending: true, message: PENDING_STORAGE_WARNING }
+      : { ...QUEUED_OUTCOME };
   }
 
   /** True while writes cannot reach the server: the browser is offline or the last attempt hit the network. */
@@ -323,6 +357,25 @@ export class DataStore {
     return this.collectionWindows.get(collection)?.hasMore ?? false;
   }
 
+  /** Hydrate a complete workspace collection for screens whose totals must cover full history. */
+  async loadAllCollection(collection: CollectionName, onPage?: (loadedPages: number) => void): Promise<void> {
+    const active = this.collectionHydrations.get(collection);
+    if (active) return active;
+    const task = async () => {
+      let loadedPages = 0;
+      while (this.isReady() && this.collectionHasMore(collection)) {
+        const loaded = await this.loadMoreCollection(collection);
+        if (!loaded) break;
+        loadedPages += 1;
+        onPage?.(loadedPages);
+      }
+      if (this.collectionHasMore(collection)) throw new Error('لم يكتمل تحميل المجموعة. أعد المحاولة عند استقرار الاتصال.');
+    };
+    const pending = task();
+    this.collectionHydrations.set(collection, pending);
+    try { await pending; } finally { if (this.collectionHydrations.get(collection) === pending) this.collectionHydrations.delete(collection); }
+  }
+
   async loadMoreCollection(collection: CollectionName): Promise<boolean> {
     const window = this.collectionWindows.get(collection);
     if (!window?.hasMore || window.cursor === null || !this.userId) return false;
@@ -335,12 +388,57 @@ export class DataStore {
       { signal }
     );
     if (!this.isCurrent(lifecycle, userId)) return false;
-    const touched = this.mergeCollectionRows(result.rows);
+    const changed = this.mergeCollectionRows(result.rows);
     this.collectionWindows.set(collection, { cursor: result.cursor, hasMore: result.hasMore });
-    if (touched) this.emit({ type: 'data-changed', collections: [collection], remote: true });
+    if (changed.length) this.emit({ type: 'data-changed', collections: changed, remote: true });
     return result.rows.length > 0;
   }
 
+  /** Load referenced rows independently of the visible list window (e.g. open rundown/media links). */
+  async loadReferences(collection: CollectionName, ids: string[]): Promise<EntityRow[]> {
+    const unique = [...new Set(ids)].filter(id => typeof id === 'string' && id.length > 0);
+    if (!unique.length || !this.userId) return [];
+    const lifecycle = this.lifecycle;
+    const userId = this.userId;
+    const rows: EntityRow[] = [];
+    for (let offset = 0; offset < unique.length; offset += 200) {
+      const result = await this.request<{ success: boolean; rows: EntityRow[] }>(
+        '/api/v1/data/references',
+        { method: 'POST', json: { collection, ids: unique.slice(offset, offset + 200) }, signal: this.lifecycleController?.signal },
+      );
+      if (!this.isCurrent(lifecycle, userId)) return [];
+      rows.push(...result.rows);
+      const changed = this.mergeCollectionRows(result.rows);
+      if (changed.length) this.emit({ type: 'data-changed', collections: changed, remote: true });
+    }
+    return rows;
+  }
+  /** Load the complete bounded child context for an opened rundown without paging other bulletins. */
+  async loadCollectionContext(collection: 'episodes' | 'bulletins', id: string): Promise<EntityRow[]> {
+    if (!id || !this.userId) return [];
+    const lifecycle = this.lifecycle;
+    const userId = this.userId;
+    const result = await this.request<{ success: boolean; parent: EntityRow; rows: EntityRow[] }>(
+      '/api/v1/data/context',
+      { method: 'POST', json: { collection, id }, signal: this.lifecycleController?.signal },
+    );
+    if (!this.isCurrent(lifecycle, userId)) return [];
+    const rows = [result.parent, ...result.rows];
+    const changed = this.mergeCollectionRows(rows);
+    if (changed.length) this.emit({ type: 'data-changed', collections: changed, remote: true });
+    const mediaIds = new Set<string>();
+    for (const row of rows) {
+      const data = row.d;
+      if (Array.isArray(data?.mediaIds)) data.mediaIds.forEach((mediaId: unknown) => typeof mediaId === 'string' && mediaIds.add(mediaId));
+      if (Array.isArray(data?.sourceMediaIds)) data.sourceMediaIds.forEach((mediaId: unknown) => typeof mediaId === 'string' && mediaIds.add(mediaId));
+      if (data?.resultMediaId) mediaIds.add(data.resultMediaId);
+      if (data?.clipMediaId) mediaIds.add(data.clipMediaId);
+      if (Array.isArray(data?.videos)) for (const video of data.videos) if (video?.kind === 'library' && video.mediaId) mediaIds.add(video.mediaId);
+      if (Array.isArray(data?.rundown)) for (const segment of data.rundown) if (Array.isArray(segment?.mediaIds)) segment.mediaIds.forEach((mediaId: unknown) => typeof mediaId === 'string' && mediaIds.add(mediaId));
+    }
+    if (mediaIds.size) await this.loadReferences('media', [...mediaIds]);
+    return this.isCurrent(lifecycle, userId) ? rows : [];
+  }
   /** Full-history search is requested only when the user searches; the server filters rows first. */
   async searchCollection(collection: CollectionName, query: string, signal?: AbortSignal): Promise<EntityRow[]> {
     const text = query.trim();
@@ -390,21 +488,29 @@ export class DataStore {
     for (const row of rows) {
       const key = keyOf(row.c, row.id);
       if (this.dirty.has(key) || this.inFlight.has(key)) continue;
+      if ((this.meta.get(row.c)?.get(row.id)?.v ?? 0) > row.v) continue;
       this.replaceLocal(row.c, row, true);
       touched.add(row.c);
     }
     if (touched.size) this.emit({ type: 'data-changed', collections: [...touched], remote: true });
   }
 
-  private mergeCollectionRows(rows: EntityRow[]): boolean {
-    let touched = false;
+  private mergeCollectionRows(rows: EntityRow[]): CollectionName[] {
+    const changed = new Set<CollectionName>();
     for (const row of rows) {
       const key = keyOf(row.c, row.id);
       if (this.dirty.has(key) || this.inFlight.has(key)) continue;
+      const json = JSON.stringify(row.d);
+      const prior = this.meta.get(row.c)?.get(row.id);
+      if (prior && prior.v > row.v) continue;
+      // Keep referenced reads quiet when the server returns the same canonical row again.
+      if (prior && prior.v === row.v && prior.p === row.p && prior.json === json) continue;
+      const before = prior && { v: prior.v, p: prior.p, json: prior.json };
       this.replaceLocal(row.c, row, true);
-      touched = true;
+      const after = this.meta.get(row.c)?.get(row.id);
+      if (after && (!before || before.v !== after.v || before.p !== after.p || before.json !== after.json)) changed.add(row.c);
     }
-    return touched;
+    return [...changed];
   }
 
   private allowsLocalRecord(collection: CollectionName, id?: string, data?: unknown): boolean {
@@ -417,6 +523,8 @@ export class DataStore {
   // --- Lifecycle -------------------------------------------------------------
 
   private starting: Promise<void> | null = null;
+  private pendingLoaded = false;
+  private pendingStorageFailed = false;
 
   /** Idempotent per user (React StrictMode mounts effects twice in development). */
   start(userId: string): Promise<void> {
@@ -431,6 +539,7 @@ export class DataStore {
       this.watchConnectivity();
       await this.bootstrap(lifecycle, userId);
       if (!this.isCurrent(lifecycle, userId)) return;
+      this.pendingLoaded = true;
       this.replayPersistedPending();
       this.connectRealtime();
     })().catch((err) => {
@@ -446,7 +555,7 @@ export class DataStore {
   }
 
   stop() {
-    if (this.userId) this.persistPending();
+    if (this.pendingLoaded && this.pendingCount() > 0) this.persistPending();
     this.lifecycle++;
     this.lifecycleController?.abort();
     this.lifecycleController = null;
@@ -467,6 +576,7 @@ export class DataStore {
     this.data.clear();
     this.meta.clear();
     this.collectionWindows.clear();
+    this.collectionHydrations.clear();
     this.collectionSearchWindows.clear();
     this.searchGenerations.clear();
     this.dirty.clear();
@@ -477,6 +587,8 @@ export class DataStore {
     this.ready = false;
     this.userId = null;
     this.starting = null;
+    this.pendingLoaded = false;
+    this.pendingStorageFailed = false;
     this.rev = 0;
     this.accessRevision = undefined;
     this.modules = undefined;
@@ -492,7 +604,7 @@ export class DataStore {
     this.modules = res.modules;
     this.collectionWindows = new Map(Object.entries(res.windows || {}) as [CollectionName, CollectionWindow][]);
     // Unsent local edits survive a full reload: they are laid back over the server copy.
-    const pendingKeys = [...this.dirty.keys(), ...this.inFlight];
+    const pendingKeys = [...new Set([...this.dirty.keys(), ...this.inFlight.keys()])];
     const pending = pendingKeys
       .map((k) => {
         const [c, id] = k.split('\u0000') as [CollectionName, string];
@@ -605,6 +717,40 @@ export class DataStore {
 
   // --- Synchronous access (used by ApiService) ------------------------------
 
+  confirmedRow(collection: CollectionName, id: string): EntityRow | null {
+    const meta = this.meta.get(collection)?.get(id);
+    if (!meta?.v || this.hasPendingWrite(collection, id)) return null;
+    return { c: collection, id, v: meta.v, p: meta.p, d: JSON.parse(meta.json) };
+  }
+
+  /** Queues an edit against the confirmed revision opened by the form. */
+  queueVersionedRow(row: EntityRow) {
+    const { c, id, v, d } = row;
+    if (!this.ready) throw new Error('البيانات لم تُحمّل بعد من الخادم');
+    const current = this.meta.get(c)?.get(id);
+    if (!current || !Number.isSafeInteger(v) || v < 1) throw new Error('تعذر تحديد النسخة التي بُني عليها التعديل');
+    if (this.hasPendingWrite(c, id)) throw new Error('انتظر تأكيد الحفظ السابق لهذه القصة');
+    if (!this.allowsLocalRecord(c, id, d)) throw new Error(MODULE_UNAVAILABLE);
+    this.replaceLocal(c, { ...row, p: current.p });
+    this.markDirty(c, id, 'upsert');
+    this.afterLocalChange(c);
+  }
+
+  /** Zero-copy read snapshot; callers MUST NOT mutate the returned collection in place. */
+  getSnapshot<T>(storageKey: string, fallback: T): T {
+    const c = collectionForStorageKey(storageKey);
+    if (!c) return fallback;
+    const module = moduleForCollection(c);
+    if (module && c !== 'media' && this.modules?.[module] === false) {
+      return COLLECTIONS[c].kind === 'list' ? (EMPTY_LIST as unknown as T) : fallback;
+    }
+    const value = this.data.get(c);
+    if (value === undefined || value === null) {
+      return COLLECTIONS[c].kind === 'list' ? (EMPTY_LIST as unknown as T) : fallback;
+    }
+    return value as T;
+  }
+
   /** Deep copy, so callers may mutate freely before calling set(). */
   get<T>(storageKey: string, fallback: T): T {
     const c = collectionForStorageKey(storageKey);
@@ -672,10 +818,14 @@ export class DataStore {
 
     for (const id of [...metaMap.keys()]) {
       if (seen.has(id)) continue;
+      const known = metaMap.get(id);
       metaMap.delete(id);
       // Logs are append-only on the server; trimming them locally is purely cosmetic.
-      if (!APPEND_ONLY_COLLECTIONS.has(c)) this.markDirty(c, id, 'delete');
-      else this.dirty.delete(keyOf(c, id));
+      if (!APPEND_ONLY_COLLECTIONS.has(c)) {
+        this.markDirty(c, id, 'delete', known && known.v > 0 ? known.v : undefined);
+      } else {
+        this.dirty.delete(keyOf(c, id));
+      }
     }
 
     this.data.set(c, clone(next));
@@ -689,8 +839,8 @@ export class DataStore {
     this.emit({ type: 'data-changed', collections: [c], remote: false });
   }
 
-  private markDirty(c: CollectionName, id: string, op: 'upsert' | 'delete') {
-    this.dirty.set(keyOf(c, id), { c, id, op });
+  private markDirty(c: CollectionName, id: string, op: 'upsert' | 'delete', baseV?: number) {
+    this.dirty.set(keyOf(c, id), baseV !== undefined ? { c, id, op, baseV } : { c, id, op });
   }
 
   // --- Push -----------------------------------------------------------------
@@ -809,9 +959,12 @@ export class DataStore {
     this.emitStatus();
   }
 
-  private buildOp(c: CollectionName, id: string, op: 'upsert' | 'delete'): SyncOp {
+  private buildOp(c: CollectionName, id: string, op: 'upsert' | 'delete', explicitBaseV?: number): SyncOp {
     const m = this.meta.get(c)?.get(id);
-    if (op === 'delete') return { c, op, id, baseV: undefined };
+    if (op === 'delete') {
+      const baseV = explicitBaseV ?? this.dirty.get(keyOf(c, id))?.baseV ?? (m && m.v > 0 ? m.v : undefined);
+      return { c, op, id, baseV };
+    }
     const baseV = m && m.v > 0 ? m.v : undefined;
     return { c, op, id, d: m ? JSON.parse(m.json) : undefined, p: m?.p, baseV };
   }
@@ -858,10 +1011,10 @@ export class DataStore {
     const entries = [...this.dirty.entries()].slice(0, this.singleOps > 0 ? 1 : BATCH_SIZE);
     if (entries.length === 0) return 'idle';
 
-    const ops = entries.map(([, e]) => this.buildOp(e.c, e.id, e.op));
-    entries.forEach(([k]) => {
+    const ops = entries.map(([, e]) => this.buildOp(e.c, e.id, e.op, e.baseV));
+    entries.forEach(([k, e]) => {
       this.dirty.delete(k);
-      this.inFlight.add(k);
+      this.inFlight.set(k, e);
     });
 
     try {
@@ -913,7 +1066,10 @@ export class DataStore {
       if (this.connectivity.isOnline() && Date.now() - this.lastErrorAt > 60_000 && entries[0]) {
         this.lastErrorAt = Date.now();
         const reason = err instanceof ApiError ? err.message : 'تعذر الاتصال بالخادم';
-        this.emit({ type: 'sync-error', code: 'RETRY', message: `${reason} — تعديلاتك محفوظة على جهازك وستُرسل تلقائياً عند استجابة الخادم.`, collection: entries[0][1].c });
+        const message = this.pendingStorageFailed
+          ? PENDING_STORAGE_WARNING
+          : `${reason} — تعديلاتك محفوظة على جهازك وستُرسل تلقائياً عند استجابة الخادم.`;
+        this.emit({ type: 'sync-error', code: 'RETRY', message, collection: entries[0][1].c });
       }
       return network ? 'network' : 'server';
     } finally {
@@ -1023,23 +1179,25 @@ export class DataStore {
       this.data.set(c, clone(row.d));
       return;
     }
-    const list: any[] = this.data.get(c) || [];
-    const idx = list.findIndex((it) => it.id === row.id);
+    const prev: any[] = this.data.get(c) || [];
+    const next = prev.slice();
+    const idx = next.findIndex((it) => it.id === row.id);
     if (idx !== -1) {
-      list[idx] = clone(row.d);
+      next[idx] = clone(row.d);
+      this.data.set(c, next);
       return;
     }
     // Insert by position.
-    let at = list.length;
-    for (let i = 0; i < list.length; i++) {
-      const p = metaMap.get(list[i].id)?.p ?? 0;
+    let at = next.length;
+    for (let i = 0; i < next.length; i++) {
+      const p = metaMap.get(next[i].id)?.p ?? 0;
       if (p > row.p) {
         at = i;
         break;
       }
     }
-    list.splice(at, 0, clone(row.d));
-    this.data.set(c, list);
+    next.splice(at, 0, clone(row.d));
+    this.data.set(c, next);
   }
 
   private removeLocal(c: CollectionName, id: string) {
@@ -1085,16 +1243,16 @@ export class DataStore {
     this.pruneJournal();
     try {
       const payload: PersistedJournal = { userId: this.userId, dbId: this.journalDbId, rev: this.journalRev, entries: [...this.journal.values()] };
-      localStorage.setItem(JOURNAL_KEY, JSON.stringify(payload));
+      localStorage.setItem(accountStorageKey(JOURNAL_KEY, this.userId), JSON.stringify(payload));
     } catch {
       // Storage full or disabled: the journal still protects this tab.
     }
   }
 
   private loadJournal() {
-    if (typeof localStorage === 'undefined') return;
+    if (typeof localStorage === 'undefined' || !this.userId) return;
     try {
-      const saved: PersistedJournal | null = JSON.parse(localStorage.getItem(JOURNAL_KEY) || 'null');
+      const saved = readAccountStorage<PersistedJournal>(JOURNAL_KEY, this.userId);
       if (!saved || saved.userId !== this.userId || !Array.isArray(saved.entries)) return;
       this.journal = new Map(saved.entries.filter(e => e.c !== 'editLocks').map((e) => [keyOf(e.c, e.id), e]));
       this.journalDbId = saved.dbId;
@@ -1124,7 +1282,7 @@ export class DataStore {
       if (e.op === 'delete') {
         if (!known || known.v >= e.v) continue;
         this.removeLocal(e.c, e.id);
-        this.markDirty(e.c, e.id, 'delete');
+        this.markDirty(e.c, e.id, 'delete', known.v > 0 ? known.v : undefined);
       } else {
         if (known && known.v >= e.v) continue;
         // Based on this copy's version (or new here), so the server accepts it as the latest edit.
@@ -1150,30 +1308,40 @@ export class DataStore {
   private persistPending() {
     if (typeof localStorage === 'undefined' || !this.userId) return;
     try {
-      const keys = [...this.dirty.values(), ...[...this.inFlight].map((k) => {
-        const [c, id] = k.split('\u0000') as [CollectionName, string];
-        return { c, id, op: this.meta.get(c)?.has(id) ? ('upsert' as const) : ('delete' as const) };
-      })].filter(e => e.c !== 'editLocks' || e.op === 'delete');
+      const storageKey = accountStorageKey(PENDING_KEY, this.userId);
+      const keys = [
+        ...this.dirty.values(),
+        ...[...this.inFlight.entries()].filter(([k]) => !this.dirty.has(k)).map(([, e]) => e),
+      ].filter(e => e.c !== 'editLocks' || e.op === 'delete');
       if (keys.length === 0) {
-        localStorage.removeItem(PENDING_KEY);
+        // The scoped queue is empty after acknowledgement. Remove a legacy copy only if owned.
+        const legacy: PersistedPending | null = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
+        if (legacy?.userId === this.userId) localStorage.removeItem(PENDING_KEY);
+        localStorage.removeItem(storageKey);
+        this.pendingStorageFailed = false;
         return;
       }
-      const payload: PersistedPending = { userId: this.userId, ops: keys.map((e) => this.buildOp(e.c, e.id, e.op)) };
-      localStorage.setItem(PENDING_KEY, JSON.stringify(payload));
+      const payload: PersistedPending = { userId: this.userId, ops: keys.map((e) => this.buildOp(e.c, e.id, e.op, e.baseV)) };
+      localStorage.setItem(storageKey, JSON.stringify(payload));
+      this.pendingStorageFailed = false;
     } catch {
-      // Storage full or disabled: changes are still retried while the tab stays open.
+      if (this.pendingStorageFailed) return;
+      this.pendingStorageFailed = true;
+      this.emit({
+        type: 'storage-warning',
+        message: PENDING_STORAGE_WARNING,
+      });
     }
   }
 
   private replayPersistedPending() {
-    if (typeof localStorage === 'undefined') return;
+    if (typeof localStorage === 'undefined' || !this.userId) return;
     let saved: PersistedPending | null = null;
     try {
-      saved = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
+      saved = readAccountStorage<PersistedPending>(PENDING_KEY, this.userId);
     } catch {
       saved = null;
     }
-    localStorage.removeItem(PENDING_KEY);
     if (!saved || saved.userId !== this.userId || !Array.isArray(saved.ops) || saved.ops.length === 0) return;
 
     const touched = new Set<CollectionName>();
@@ -1186,12 +1354,13 @@ export class DataStore {
       if (op.op === 'delete') {
         if (!known) continue;
         this.removeLocal(op.c, op.id);
+        this.markDirty(op.c, op.id, 'delete', op.baseV ?? (known.v > 0 ? known.v : undefined));
       } else {
         // Keep the version the edit was based on so stale edits surface as conflicts.
         const row: EntityRow = { c: op.c, id: op.id, v: op.baseV ?? 0, p: op.p ?? known?.p ?? 0, d: op.d };
         this.replaceLocal(op.c, row);
+        this.markDirty(op.c, op.id, 'upsert');
       }
-      this.markDirty(op.c, op.id, op.op);
       touched.add(op.c);
     }
     if (touched.size) {

@@ -1,7 +1,9 @@
+import { POSTGRES_WORK_LOG_FIELDS } from '../dbWorkLogFields';
+import { POSTGRES_PERFORMANCE_MIGRATION } from '../dbPerformanceMigration';
 import { SETTLED_NEWS_STATUSES } from '../../shared/collections';
 import type { PostgresDatabase } from './driver';
 
-export const POSTGRES_SCHEMA_VERSION = 1;
+export const POSTGRES_SCHEMA_VERSION = 9;
 
 // Keep raw payloads and timestamps reversible. SQLite BINARY and PostgreSQL C
 // both compare UTF-8 byte order, which also keeps transfer pagination stable.
@@ -193,6 +195,60 @@ const baseline = `
     EXECUTE FUNCTION madar_delete_work_reminders();
 `;
 
+export const POSTGRES_MIGRATIONS = [
+  baseline,
+  `CREATE INDEX idx_news_scheduled ON entities(position, id)
+    WHERE collection = 'news' AND deleted = 0 AND (data::json ->> 'status') = 'SCHEDULED';`,
+  `ALTER TABLE uploads ADD COLUMN remote_primary SMALLINT NOT NULL DEFAULT 0
+    CHECK (remote_primary IN (0, 1));`,
+  `CREATE INDEX IF NOT EXISTS idx_bookings_resource_window ON entities
+    ((data::json ->> 'resourceId'), (data::json ->> 'start'), (data::json ->> 'end'))
+    WHERE collection = 'bookings' AND deleted = 0;
+  CREATE INDEX IF NOT EXISTS idx_entities_category_id ON entities
+    (collection, (data::json ->> 'categoryId'))
+    WHERE collection IN ('news', 'stories') AND deleted = 0;
+  CREATE INDEX IF NOT EXISTS idx_entities_source_id ON entities
+    (collection, (data::json ->> 'sourceId'))
+    WHERE collection IN ('news', 'wires') AND deleted = 0;
+  CREATE INDEX IF NOT EXISTS idx_entities_program_type_id ON entities
+    ((data::json ->> 'typeId'))
+    WHERE collection = 'programs' AND deleted = 0;`,
+  `CREATE TABLE IF NOT EXISTS work_uploads (
+    id TEXT COLLATE "C" PRIMARY KEY,
+    stored_name TEXT COLLATE "C" NOT NULL,
+    original_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes BIGINT NOT NULL,
+    uploaded_by TEXT COLLATE "C" NOT NULL,
+    created_at TEXT COLLATE "C" NOT NULL
+  );`,
+  `UPDATE entities SET data = jsonb_set(data::jsonb, '{assigneeId}', data::jsonb -> 'assignedToId')::text
+    WHERE collection = 'tasks' AND deleted = 0 AND COALESCE(data::jsonb ->> 'assigneeId', '') = ''
+      AND jsonb_typeof(data::jsonb -> 'assignedToId') = 'string' AND data::jsonb ->> 'assignedToId' <> '';
+  UPDATE entities SET data = jsonb_set(data::jsonb, '{assigneeName}', data::jsonb -> 'assignedToName')::text
+    WHERE collection = 'tasks' AND deleted = 0 AND COALESCE(data::jsonb ->> 'assigneeName', '') = ''
+      AND jsonb_typeof(data::jsonb -> 'assignedToName') = 'string' AND data::jsonb ->> 'assignedToName' <> '';
+  UPDATE entities SET data = (data::jsonb - 'assignedToId' - 'assignedToName')::text
+    WHERE collection = 'tasks' AND deleted = 0 AND (data::jsonb ? 'assignedToId' OR data::jsonb ? 'assignedToName');
+  UPDATE entities SET data = jsonb_set(data::jsonb, '{status}', '"COMPLETED"'::jsonb)::text
+    WHERE collection = 'tasks' AND deleted = 0 AND data::jsonb ->> 'status' = 'DONE';
+  CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON entities ((data::jsonb ->> 'assigneeId'), id)
+    WHERE collection = 'tasks' AND deleted = 0 AND NULLIF(data::jsonb ->> 'deletedAt', '') IS NULL;`,
+  `-- Preserve revisions, timestamps, tombstones and history rows while normalizing live payloads.
+  UPDATE entities SET data = jsonb_set(data::jsonb - 'fileUrl', '{url}', to_jsonb(COALESCE(NULLIF(data::jsonb ->> 'url', ''), data::jsonb ->> 'fileUrl')))::text
+    WHERE collection = 'media' AND deleted = 0 AND jsonb_typeof(data::jsonb -> 'fileUrl') = 'string' AND data::jsonb ->> 'fileUrl' <> '';
+  UPDATE entities SET data = (data::jsonb - 'fileUrl')::text
+    WHERE collection = 'media' AND deleted = 0 AND data::jsonb ? 'fileUrl';
+  UPDATE entities SET data = jsonb_set(data::jsonb - 'videoUrl', '{videos}', jsonb_build_array(jsonb_build_object(
+      'id', 'vid-legacy', 'title', 'المقطع', 'kind', 'link', 'url', data::jsonb ->> 'videoUrl')))::text
+    WHERE collection = 'news' AND deleted = 0 AND jsonb_typeof(data::jsonb -> 'videoUrl') = 'string'
+      AND data::jsonb ->> 'videoUrl' <> '' AND (NOT (data::jsonb ? 'videos') OR data::jsonb -> 'videos' = 'null'::jsonb);
+  UPDATE entities SET data = (data::jsonb - 'videoUrl')::text
+    WHERE collection = 'news' AND deleted = 0 AND data::jsonb ? 'videoUrl';`,
+  POSTGRES_PERFORMANCE_MIGRATION,
+  POSTGRES_WORK_LOG_FIELDS,
+];
+
 export function initializePostgresSchema(db: PostgresDatabase): void {
   db.transaction(() => {
     // Existing schemas can be used by roles without CREATE on the database.
@@ -200,11 +256,12 @@ export function initializePostgresSchema(db: PostgresDatabase): void {
     if (!exists) db.exec(`CREATE SCHEMA "${db.schema}"`);
     db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
     const { rows } = db.query<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version');
-    if (rows.length === 0) {
-      db.exec(baseline);
-      db.query('INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)', [POSTGRES_SCHEMA_VERSION, new Date().toISOString()]);
-    } else if (rows.length !== 1 || rows[0].version !== POSTGRES_SCHEMA_VERSION) {
+    if (rows.length > POSTGRES_SCHEMA_VERSION || rows.some(({ version }, index) => version !== index + 1)) {
       throw new Error('Incompatible PostgreSQL schema version');
+    }
+    for (let index = rows.length; index < POSTGRES_SCHEMA_VERSION; index++) {
+      db.exec(POSTGRES_MIGRATIONS[index]);
+      db.query('INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)', [index + 1, new Date().toISOString()]);
     }
     const operator = db.query<{ operator_class: string }>(`
       SELECT pg_catalog.format('%I.gin_trgm_ops', n.nspname) AS operator_class

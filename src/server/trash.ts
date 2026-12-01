@@ -1,0 +1,98 @@
+import { z } from 'zod';
+import { matchesQuery } from '../shared/search';
+import { stationWall } from '../shared/stationTime';
+import { stationTimeZone } from '../shared/dates';
+import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
+import { moduleForCollection } from '../shared/moduleAccess';
+import { findUserRole } from '../shared/rbac';
+import { canOpenScreen } from '../shared/screens';
+import { isTrashCollection, mayManageTrashCollection, TRASH_COLLECTIONS, TRASH_SECTIONS, type TrashCollection, type TrashFilters, type TrashItem, type TrashPage, type TrashScreen } from '../shared/trash';
+import type { AuthContext } from './auth';
+import type { NewsroomDatabase, TrashPagePosition } from './db';
+import { moduleAllowed } from './moduleAccess';
+import { canRead, POLICIES, type PolicyInput } from './policy';
+import type { TrashRetentionPolicy } from './retention';
+
+export const trashFiltersSchema = z.object({
+  q: z.string().trim().max(120).optional(),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  order: z.enum(['newest', 'oldest']).optional(),
+  limit: z.enum(['25', '50']).transform(value => value === '25' ? 25 as const : 50 as const).optional(),
+}).refine(value => !value.from || !value.to || value.from <= value.to);
+const SCAN_SIZE = 100;
+
+export function trashScope(auth: AuthContext): TrashCollection[] {
+  const role = findUserRole(auth.user, auth.roles);
+  const leadsTasks = !!auth.departmentTaskMembers?.();
+  return TRASH_COLLECTIONS.filter(collection => {
+    const { screen } = TRASH_SECTIONS[collection];
+    const module = moduleForCollection(collection);
+    return mayManageTrashCollection(collection, auth.can, leadsTasks) && (!module || moduleAllowed(auth, module)) &&
+      (screen === 'tasks' && leadsTasks || canOpenScreen(screen, role, auth.can, auth.user.role === 'SUPER_ADMIN'));
+  });
+}
+
+export function canRestoreTrashRecord(auth: AuthContext, collection: TrashCollection, data: PolicyInput['before'],
+  lookup: (collection: CollectionName, id: string) => unknown, list: NonNullable<PolicyInput['list']>): boolean {
+  if (collection === 'media' && data?.privateMessageMedia) return false;
+  return canRead(auth, collection, data, lookup) &&
+    !POLICIES[collection]({ auth, collection, kind: 'delete', before: data, after: null, list });
+}
+
+export function decodeTrashCursor(value: unknown): (TrashPagePosition & { collection: TrashCollection }) | null | undefined {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || value.length > 450 || !/^[A-Za-z0-9_-]+$/.test(value)) return undefined;
+  const [deletedAt = '', collection, id = '', ...rest] = Buffer.from(value, 'base64url').toString('utf8').split('~');
+  if (rest.length || !Number.isFinite(Date.parse(deletedAt)) || !isTrashCollection(collection) || !ENTITY_ID_PATTERN.test(id)) return undefined;
+  return { deletedAt, collection, id };
+}
+
+export function readTrashPage(db: NewsroomDatabase, auth: AuthContext, scope: { collection?: TrashCollection; section?: TrashScreen },
+  after: TrashPagePosition | null, retention: TrashRetentionPolicy, filters: TrashFilters = {}): TrashPage {
+  const collections = trashScope(auth);
+  const { section, collection } = scope;
+  if (!section && !collection) return { items: [], collections, nextCursor: null, retentionDays: retention.defaultDays };
+  const selected = collections.filter(item => (!section || TRASH_SECTIONS[item].screen === section) && (!collection || item === collection));
+  const items: TrashItem[] = [];
+  const recordsByCollection = new Map<CollectionName, ReturnType<NonNullable<PolicyInput['list']>>>();
+  const list = (target: CollectionName) => {
+    let records = recordsByCollection.get(target);
+    if (!records) {
+      records = db.listCollection(target).map(row => row.d);
+      recordsByCollection.set(target, records);
+    }
+    return records;
+  };
+  const lookup = (target: CollectionName, id: string) => db.getRow(target, id)?.d;
+  const { q = '', from, to, order, limit = 50 } = filters;
+  const zone = stationTimeZone(db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC';
+  let cursor = after;
+  while (items.length <= limit) {
+    const rows = db.listTrashPageAfter(selected, cursor, SCAN_SIZE, order);
+    for (const { row, deletedAt } of rows) {
+      cursor = { collection: row.c, id: row.id, deletedAt };
+      const deletedAtMs = Date.parse(deletedAt);
+      if (!isTrashCollection(row.c) || !Number.isFinite(deletedAtMs)) continue;
+      if (from || to) {
+        const day = stationWall(deletedAtMs, zone).date;
+        if ((from && day < from) || (to && day > to)) continue;
+      }
+      const title = [row.d.title, row.d.name, row.d.fullName, row.d.originalName, row.d.fileName].find(value => typeof value === 'string' && value.trim());
+      if (!matchesQuery(q, title || row.id) || !canRestoreTrashRecord(auth, row.c, row.d, lookup, list)) continue;
+      const { days, activeSince } = retention.byCollection[row.c];
+      const retentionDays = activeSince && deletedAt < activeSince ? 0 : days;
+      items.push({ collection: row.c, id: row.id, title: title?.trim() || row.id,
+        deletedAt, version: row.v, retentionDays });
+      if (items.length > limit) break;
+    }
+    if (rows.length < SCAN_SIZE) break;
+  }
+  let nextCursor: string | null = null;
+  if (items.length > limit) {
+    items.pop();
+    const last = items[items.length - 1];
+    nextCursor = Buffer.from(`${last.deletedAt}~${last.collection}~${last.id}`).toString('base64url');
+  }
+  return { items, collections: section ? selected : collections, nextCursor, retentionDays: retention.defaultDays };
+}
