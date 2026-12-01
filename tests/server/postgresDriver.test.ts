@@ -101,10 +101,10 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
       const tables = db.query<{ tablename: string }>(
         'SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = $1 ORDER BY tablename', [schema],
       ).rows.map(row => row.tablename);
-      expect(tables).toEqual([
+      expect([...tables].sort()).toEqual([
         'entities', 'entity_history', 'meta', 'news_archive_index', 'push_subscriptions', 'schema_migrations',
-        'sessions', 'share_fetches', 'share_index', 'upload_copies', 'uploads', 'user_credentials', 'work_reminders',
-        'work_log_field_index', 'work_uploads',
+        'sessions', 'share_fetches', 'share_index', 'upload_copies', 'uploads', 'user_credentials', 'work_log_field_index',
+        'work_reminders', 'work_uploads',
       ]);
       expect(db.query('SELECT department_id, template_id, field_id, entry_id FROM work_log_field_index').rows)
         .toEqual([{ department_id: 'editorial', template_id: 'legacy-form', field_id: 'note', entry_id: 'old-work' }]);
