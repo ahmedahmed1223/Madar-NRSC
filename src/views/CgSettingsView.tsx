@@ -12,7 +12,7 @@ export function CgSettingsView() {
       <h1 className="strap text-xl font-bold text-slate-900">إعدادات جسر الجرافيك</h1>
       <p className="text-sm text-slate-600">اضبط الاتصال والوحدات وأوامر البث لكل محطة.</p>
     </header>
-    <CgError error={index.error} />
+    {index.error && <div className={cgRow}><CgError error={index.error} /><button type="button" className={cgButton} onClick={() => void index.refresh()}>إعادة المحاولة</button></div>}
     {index.pending && <p role="status">جارٍ تحميل المحطات…</p>}
     {index.data?.canConfigure && station ? <>
       <label className="grid max-w-sm gap-1 text-sm font-semibold">المحطة
@@ -21,13 +21,15 @@ export function CgSettingsView() {
         </select>
       </label>
       <CgStationSettings key={station.id} stationId={station.id} />
-    </> : index.data && <p className="text-sm text-slate-600">إعدادات الجسر متاحة لمسؤولي النظام.</p>}
+    </> : index.data?.canConfigure ? (
+      <p className="text-sm text-slate-600">لا توجد محطات مضافة بعد. أضف محطة من إعدادات النظام أولاً.</p>
+    ) : index.data && <p className="text-sm text-slate-600">إعدادات الجسر متاحة لمسؤولي النظام.</p>}
   </section>;
 }
 
 function CgStationSettings({ stationId }: { stationId: string }) {
   const settings = useCgQuery<CgSettings>(bridgePath(stationId, '/settings'));
-  return <><CgError error={settings.error} />
+  return <>{settings.error && <div className={cgRow}><CgError error={settings.error} /><button type="button" className={cgButton} onClick={() => void settings.refresh()}>إعادة المحاولة</button></div>}
     {settings.pending && <p role="status">جارٍ تحميل إعدادات المحطة…</p>}
     {settings.data && <CgStationSettingsForm stationId={stationId} initial={settings.data} />}
   </>;
@@ -65,7 +67,7 @@ function CgStationSettingsForm({ stationId, initial }: { stationId: string; init
         <span className="text-xs font-normal text-slate-600">يمكن لصق عنوان الموقع أو رابط API الأساسي للتكامل.</span>
       </label>
       <label className="grid gap-1 text-sm font-semibold">رمز API
-        <input className={cgInput} type="password" dir="ltr" autoComplete="new-password" minLength={64} maxLength={64} pattern="[a-fA-F0-9]{64}" value={token} required={!settings.hasToken || originChanged} placeholder={settings.hasToken ? 'محفوظ، اتركه فارغًا للإبقاء عليه' : 'أدخل رمز الربط'} onChange={event => setToken(event.target.value)} />
+        <input className={cgInput} type="password" dir="ltr" autoComplete="new-password" minLength={64} maxLength={64} pattern="[a-fA-F0-9]{64}" value={token} required={!settings.hasToken || originChanged} placeholder={originChanged ? 'أدخل رمز الربط للعنوان الجديد' : settings.hasToken ? 'محفوظ، اتركه فارغًا للإبقاء عليه' : 'أدخل رمز الربط'} onChange={event => setToken(event.target.value)} />
       </label>
     </div>
     <fieldset className="space-y-2">

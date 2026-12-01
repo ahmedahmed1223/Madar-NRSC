@@ -457,6 +457,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
             return;
           }
           setImporting(false);
+          if (result.tasks > 0) void dataStore.pull();
           flash(true, `استوردت ${result.stories} فقرة و${result.tasks} تكليفاً.`);
           onOpenBulletin(result.id);
         }} />}

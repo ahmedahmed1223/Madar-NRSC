@@ -52,7 +52,10 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 	const [composerOpen, setComposerOpen] = useState(false);
 	const [detail, setDetail] = useState<AnnouncementRecord | null>(null);
 	const [report, setReport] = useState<AnnouncementReport | null>(null);
-	const [reportBusy, setReportBusy] = useState(false);
+	const [reportBusyId, setReportBusyId] = useState<string | null>(null);
+	const [archivingId, setArchivingId] = useState<string | null>(null);
+	const [ackBusy, setAckBusy] = useState(false);
+	const [detailError, setDetailError] = useState("");
 	const [error, setError] = useState("");
 	const [query, setQuery] = useState("");
 	const [showArchived, setShowArchived] = useState(false);
@@ -123,24 +126,26 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 	};
 	const openRecord = async (row: AnnouncementRecord) => {
 		setDetail(row);
+		setDetailError("");
 		setError("");
 		if (row.isRecipient && !announcementExpired(row)) {
 			try {
 				await announcementsApi.open(row.id);
 			} catch (failure: any) {
-				setError(failure?.message || "تعذر تسجيل فتح التعميم");
+				setDetailError(failure?.message || "تعذر تسجيل فتح التعميم");
 			}
 		}
 	};
 	const showReport = async (row: AnnouncementRecord) => {
-		setReportBusy(true);
+		if (reportBusyId) return;
+		setReportBusyId(row.id);
 		setError("");
 		try {
 			setReport(await announcementsApi.report(row.id));
 		} catch (failure: any) {
 			setError(failure?.message || "تعذر تحميل تقرير التعميم");
 		} finally {
-			setReportBusy(false);
+			setReportBusyId(null);
 		}
 	};
 	const exportReport = () => {
@@ -170,6 +175,8 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 		]);
 	};
 	const toggleArchive = async (row: AnnouncementRecord) => {
+		if (archivingId) return;
+		setArchivingId(row.id);
 		try {
 			await announcementsApi.archive(row.id);
 			await refresh();
@@ -179,6 +186,8 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 			});
 		} catch (failure: any) {
 			setError(failure?.message || "تعذر تحديث التعميم");
+		} finally {
+			setArchivingId(null);
 		}
 	};
 	return (
@@ -218,9 +227,27 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 				}}
 			/>
 			{error && (
-				<p role="alert" className="text-sm text-rose-700">
-					{error}
-				</p>
+				<div
+					role="alert"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800"
+				>
+					<span>{error}</span>
+					<button
+						type="button"
+						onClick={() => {
+							setError("");
+							setLoading(true);
+							void refresh()
+								.catch((failure: any) =>
+									setError(failure?.message || "تعذر تحميل سجل التعاميم"),
+								)
+								.finally(() => setLoading(false));
+						}}
+						className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+					>
+						إعادة المحاولة
+					</button>
+				</div>
 			)}
 			<section aria-label="سجل التعاميم" className="space-y-3">
 				<div className="flex flex-wrap items-center justify-between gap-3">
@@ -248,10 +275,9 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 						جارٍ تحميل التعاميم…
 					</p>
 				)}
-				{!loading && visibleRows.length === 0 && (
+				{!loading && !error && visibleRows.length === 0 && (
 					<p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600">
-						{error ||
-							(query ? "لا توجد نتائج تطابق البحث." : "لا توجد تعاميم محفوظة.")}
+						{query ? "لا توجد نتائج تطابق البحث." : "لا توجد تعاميم محفوظة."}
 					</p>
 				)}
 				{visibleRows.map((row) => (
@@ -296,7 +322,7 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 									</span>
 								)}
 								{row.acknowledgedCount !== undefined && (
-									<span className="rounded-full bg-teal-50 px-3 py-1 text-xs text-teal-900">
+									<span className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-900">
 										أكد {row.acknowledgedCount} من {row.recipientCount}
 									</span>
 								)}
@@ -310,31 +336,32 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 							<button
 								type="button"
 								onClick={() => void openRecord(row)}
-								className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700"
+								className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
 							>
-								<Eye size={16} /> فتح التعميم
+								<Eye size={16} aria-hidden="true" /> فتح التعميم
 							</button>
 							{canPublish && (
 								<>
 									<button
 										type="button"
-										disabled={reportBusy}
+										disabled={reportBusyId === row.id}
 										onClick={() => void showReport(row)}
-										className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700"
+										className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
 									>
-										<BellRing size={16} />
-										{reportBusy ? "جارٍ تحميل التقرير…" : "تقرير الاطلاع"}
+										<BellRing size={16} aria-hidden="true" />
+										{reportBusyId === row.id ? "جارٍ تحميل التقرير…" : "تقرير الاطلاع"}
 									</button>
 									<button
 										type="button"
+										disabled={archivingId === row.id}
 										onClick={() => void toggleArchive(row)}
-										className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700"
+										className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
 									>
 										{row.archivedAt ? (
 											"إعادة النشر"
 										) : (
 											<>
-												<Archive size={15} /> أرشفة
+												<Archive size={15} aria-hidden="true" /> أرشفة
 											</>
 										)}
 									</button>
@@ -346,7 +373,10 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 			</section>
 			<Modal
 				isOpen={!!detail}
-				onClose={() => setDetail(null)}
+				onClose={() => {
+					setDetail(null);
+					setDetailError("");
+				}}
 				title={detail?.title || "التعميم"}
 				subtitle={
 					detail
@@ -357,6 +387,11 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 			>
 				{detail && (
 					<div className="space-y-5">
+						{detailError && (
+							<p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+								{detailError}
+							</p>
+						)}
 						<p className="text-xs text-slate-600">
 							الجمهور: {audienceName(detail)}
 						</p>
@@ -367,7 +402,11 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 						{detail.isRecipient && !detail.acknowledgedAt && (
 							<button
 								type="button"
-								onClick={() =>
+								disabled={ackBusy}
+								onClick={() => {
+									if (ackBusy) return;
+									setAckBusy(true);
+									setDetailError("");
 									void announcementsApi
 										.acknowledge(detail.id)
 										.then(async () => {
@@ -375,10 +414,11 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 											setDetail(null);
 										})
 										.catch((failure: any) =>
-											setError(failure?.message || "تعذر تسجيل الاطلاع"),
+											setDetailError(failure?.message || "تعذر تسجيل الاطلاع"),
 										)
-								}
-								className="min-h-11 rounded-lg bg-blue-600 px-5 text-sm font-bold text-white"
+										.finally(() => setAckBusy(false));
+								}}
+								className="min-h-11 rounded-lg bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
 							>
 								تم الاطلاع
 							</button>

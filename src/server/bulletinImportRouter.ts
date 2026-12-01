@@ -135,11 +135,13 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
             const taskId = newId('tsk');
             const status = payload.taskMode;
             const completedAt = status === 'COMPLETED' ? date : undefined;
+            const workDate = status === 'COMPLETED' ? payload.date : undefined;
             const task = { id: taskId, title: action + ' · ' + story.slug, priority: 'MEDIUM', status,
               assigneeId: person.id, assigneeName: person.fullName, creatorId: auth.user.id, creatorName: auth.user.fullName,
-              departmentId: findDepartmentId(person, scope.departments), stationId: person.stationId,
+              departmentId: findDepartmentId(person, scope.departments) || person.departmentId || findDepartmentId(auth.user, scope.departments),
+              stationId: person.stationId,
               relatedEntityType: 'BULLETIN_STORY', relatedEntityId: story.id, relatedEntityTitle: story.slug,
-              createdAt: now, completedAt,
+              createdAt: now, completedAt, workDate,
               statusHistory: [{ status, at: completedAt ?? now, byId: auth.user.id, reason: 'استيراد إعداد النشرة' }] };
             db.writeRow('tasks', taskId, task, 0, auth.user.id);
             recordWorkLogCompletion(db, 'tasks', task);

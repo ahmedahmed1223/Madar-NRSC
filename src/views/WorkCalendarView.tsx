@@ -627,6 +627,7 @@ export function WorkCalendarView({
 							events={visible.filter((e) => calendarEventOnDay(e, d, timezone))}
 							onNavigate={onNavigate}
 							canReschedule={canCreateTask}
+							canCreate={canOpen("personal-tasks") || canCreateTask}
 							onDrag={setDragged}
 							onDrop={(droppedDay) => void reschedule(droppedDay)}
 							onChoose={(chosenDay) => {
@@ -653,6 +654,7 @@ function CalendarDay({
 	events,
 	onNavigate,
 	canReschedule,
+	canCreate,
 	onDrag,
 	onDrop,
 	onChoose,
@@ -663,6 +665,7 @@ function CalendarDay({
 	events: WorkCalendarEvent[];
 	onNavigate: (path: string) => void;
 	canReschedule: boolean;
+	canCreate: boolean;
 	onDrag: (id: string | null) => void;
 	onDrop: (day: string) => void;
 	onChoose: (day: string) => void;
@@ -676,6 +679,12 @@ function CalendarDay({
 				: open
 					? "bg-blue-50/40"
 					: "bg-white";
+	const dayLabel = new Intl.DateTimeFormat("ar", {
+		timeZone: "UTC",
+		weekday: "short",
+		day: "numeric",
+		month: "short",
+	}).format(new Date(`${day}T12:00:00Z`));
 	return (
 		<section
 			aria-label={day}
@@ -689,19 +698,18 @@ function CalendarDay({
 			className={`min-w-0 rounded-xl border p-2 ${heat} ${day === today ? "border-blue-400" : "border-slate-200"}`}
 		>
 			<h2 className="mb-2 text-sm font-bold">
-				<button
-					type="button"
-					onClick={() => onChoose(day)}
-					title="استخدم هذا اليوم لموعد المهمة الجديدة"
-					className="min-h-11 rounded-md text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-				>
-					{new Intl.DateTimeFormat("ar", {
-						timeZone: "UTC",
-						weekday: "short",
-						day: "numeric",
-						month: "short",
-					}).format(new Date(`${day}T12:00:00Z`))}
-				</button>
+				{canCreate ? (
+					<button
+						type="button"
+						onClick={() => onChoose(day)}
+						title="استخدم هذا اليوم لموعد المهمة الجديدة"
+						className="min-h-11 rounded-md text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+					>
+						{dayLabel}
+					</button>
+				) : (
+					<span className="inline-flex min-h-11 items-center">{dayLabel}</span>
+				)}
 				<span className="text-xs text-slate-500"> ({events.length})</span>
 			</h2>
 			<p className="mb-2 text-xs text-slate-500">

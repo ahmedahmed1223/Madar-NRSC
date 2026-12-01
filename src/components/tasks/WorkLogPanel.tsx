@@ -228,12 +228,12 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
         values={{ ...entry.values, ...reviewFields[reviewDraftKey] }} employeeId={entry.employeeId} entryId={entry.id} manager
         onChange={(id, value) => setReviewFields(current => ({ ...current, [reviewDraftKey]: patchWorkLogValues(entry.templateSnapshot, current[reviewDraftKey] ?? {}, id, value) }))} />}
       <label className="grid min-w-0 gap-1 text-sm font-semibold">سبب الإرجاع
-        <input className={input} value={notes[reviewDraftKey] || ''} maxLength={2000} onChange={event => setNotes(current => ({ ...current, [reviewDraftKey]: event.target.value }))} />
+        <input className={input} placeholder="أدخل سبب الإرجاع لتفعيل الإرجاع" value={notes[reviewDraftKey] || ''} maxLength={2000} onChange={event => setNotes(current => ({ ...current, [reviewDraftKey]: event.target.value }))} />
       </label>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} disabled={busy} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
+        <button type="button" className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={busy} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
           { status: 'approved', version: entry.version, values: reviewFields[reviewDraftKey] }), 'اعتمد الإنجاز.')}>اعتماد</button>
-        <button type="button" className={button} disabled={busy || !notes[reviewDraftKey]?.trim()} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
+        <button type="button" className="min-h-11 rounded-lg border border-rose-200 bg-white px-4 font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50" disabled={busy || !notes[reviewDraftKey]?.trim()} onClick={() => void run(() => request('/entries/' + entry.id + '/review',
           { status: 'returned', version: entry.version, note: notes[reviewDraftKey], values: reviewFields[reviewDraftKey] }), 'أعيد الإنجاز.')}>إرجاع</button>
       </div>
     </div>}
@@ -272,7 +272,16 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       <h1 id="work-log-title" className="text-xl font-bold">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
     </header>
-    {error && <p role="alert" className="text-rose-700">{error}</p>}
+    {error && (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-rose-800">
+        <span>{error}</span>
+        {!data && (
+          <button type="button" className={button} onClick={() => { setError(''); void refresh().catch(err => setError(err instanceof Error ? err.message : 'تعذّر تحميل سجل العمل.')); }}>
+            إعادة المحاولة
+          </button>
+        )}
+      </div>
+    )}
     {message && <p role="status">{message}</p>}
     {!data && !error && <p role="status">جارٍ تحميل سجل العمل…</p>}
     {reportOnly ? records : <WorkLogTabs label="أقسام سجل العمل"
@@ -293,7 +302,12 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       {delegated && <WorkLogRecipientPicker selected={recipient?.employee ?? null} disabled={busy || switching}
         onSelect={employee => void changeBeneficiary(employee)} />}
     </section>}
-    {!reportOnly && !delegated && data && !configuration && <p role="status" className="rounded-lg border border-slate-200 p-4">يرتبط التسجيل اليدوي بقسم إداري. يمكنك مراجعة إنجازاتك المسجّلة أدناه.</p>}
+    {!reportOnly && !delegated && data && !configuration && (
+      <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
+        <p>يرتبط التسجيل اليدوي بقسم إداري. يمكنك مراجعة إنجازاتك المسجّلة في تبويب «الإنجازات السابقة».</p>
+        <button type="button" className={button} onClick={() => setTab('history')}>عرض الإنجازات السابقة</button>
+      </div>
+    )}
     {!reportOnly && configuration && <form aria-labelledby="record-achievement" onSubmit={submit} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="record-achievement" className="text-base font-bold">تسجيل إنجاز جديد</h2>
@@ -332,7 +346,7 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
           onChange={(fieldId, value) => patchEntry(index, { ...entry, values: patchWorkLogValues(template, entry.values, fieldId, value) })} />}
         {!template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} value={entry.source} employeeId={recipient?.employee.id}
           onChange={source => patchEntry(index, { ...entry, source })} />}
-        <button type="button" className={button} onClick={() => setEntries(items => items.filter((_, i) => i !== index))}>إزالة البند</button>
+        <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => setEntries(items => items.filter((_, i) => i !== index))}>إزالة البند</button>
       </fieldset>})}
       {entries.length > 0 && <div className="flex justify-end border-t border-slate-200 pt-3">
         <button className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={busy || switching}>حفظ الدفعة</button>

@@ -134,7 +134,8 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
           {showReviewFilter ? 'الإنجازات المسجّلة' : 'الإنجازات السابقة'}
         </h2>
         {actions}
-        {showReviewFilter && pending > 0 && <button type="button" className={button}
+        {showReviewFilter && pending > 0 && <button type="button" aria-pressed={ownReview}
+          className={ownReview ? 'min-h-11 rounded-lg border border-blue-200 bg-blue-50 px-3 font-semibold text-blue-700' : button}
           onClick={() => { resetFilters(); setPeriod('all'); setSource('manual'); setStatus('pending'); setOwnReview(true); }}>
           بانتظار اعتمادك · {count.format(pending)}
         </button>}
@@ -198,7 +199,10 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
       <details className="min-w-0 rounded-lg border border-slate-200 bg-slate-50">
         <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-sm font-semibold text-slate-800">
           <SlidersHorizontal size={16} aria-hidden="true" />تصفية إضافية
-          {!!Object.values(groupsFilter).filter(Boolean).length && <span>· {count.format(Object.values(groupsFilter).filter(Boolean).length)}</span>}
+          {(() => {
+            const extraCount = Object.values(groupsFilter).filter(Boolean).length + (time.timeFrom ? 1 : 0) + (time.timeTo ? 1 : 0) + (photographyOnly ? 1 : 0);
+            return extraCount > 0 ? <span>· {count.format(extraCount)}</span> : null;
+          })()}
           <ChevronDown size={16} aria-hidden="true" className="ms-auto" />
         </summary>
         <div className="grid gap-3 border-t border-slate-200 p-3">

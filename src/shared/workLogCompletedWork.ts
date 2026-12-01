@@ -24,7 +24,7 @@ export function completedTaskWorkLog(task: EditorialTask): CompletedWorkLogItem 
     employeeId,
     title: task.title,
     completedAt: task.completedAt,
-    workDate: task.cgEvidence?.date,
+    workDate: (task as EditorialTask & { workDate?: string }).workDate || task.cgEvidence?.date,
     ...(task.cgOrigin && task.cgEvidence?.manual && { reviewStatus: 'approved' as const }),
     departmentId: task.departmentId,
     stationId: task.stationId,

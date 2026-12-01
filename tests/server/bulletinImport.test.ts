@@ -32,6 +32,10 @@ it('imports the rundown and assigned completions atomically, and makes retries i
     expect(task).toHaveLength(1);
     expect(task[0].d).toMatchObject({ status: 'COMPLETED', assigneeId: journalist.id });
     expect(server.db.listCollection('workLogCompletions').some(row => row.d.source.id === task[0].id)).toBe(true);
+    const employeeRows = await employee.get('/api/v1/work-log/rows').query({ view: 'personal', from: '2025-10-01', to: '2025-10-01' }).expect(200);
+    expect(employeeRows.body.items.some((row: any) => row.completion?.source?.id === task[0].id && row.workDate === '2025-10-01')).toBe(true);
+    const adminRows = await admin.get('/api/v1/work-log/rows').query({ view: 'reports', from: '2025-10-01', to: '2025-10-01' }).expect(200);
+    expect(adminRows.body.items.some((row: any) => row.completion?.source?.id === task[0].id && row.workDate === '2025-10-01')).toBe(true);
   } finally {
     server.close();
   }

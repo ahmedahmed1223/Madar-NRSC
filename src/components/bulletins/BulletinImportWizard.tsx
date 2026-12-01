@@ -11,7 +11,8 @@ const fieldLabels: Record<BulletinImportField, string> = {
   duration: 'مدة الفقرة أو المقطع (اختياري)',
 };
 const input = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
-const button = 'min-h-11 rounded-lg border border-slate-300 px-4 font-bold disabled:opacity-50';
+const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-4 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
+const primaryButton = 'min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50';
 type Options = { staff: { id: string; fullName: string; stationId?: string }[]; tasksEnabled: boolean;
   programmes: { id: string; title: string }[] };
 type Result = { id: string; stories: number; tasks: number };
@@ -36,6 +37,7 @@ async function importRequest<T>(suffix: string, body?: unknown): Promise<T> {
 
 export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate: string; onImported: (result: Result) => Promise<void> }) {
   const [options, setOptions] = useState<Options | null>(null);
+  const [optionsAttempt, setOptionsAttempt] = useState(0);
   const [book, setBook] = useState<Awaited<ReturnType<typeof readBulletinWorkbook>> | null>(null);
   const [fileName, setFileName] = useState('');
   const [showSheet, setShowSheet] = useState(false);
@@ -55,10 +57,11 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
   const [key, setKey] = useState(() => crypto.randomUUID());
   useEffect(() => {
     let active = true;
+    setError('');
     void importRequest<Options>('/options').then(value => { if (active) setOptions(value); })
       .catch(err => { if (active) setError(err.message); });
     return () => { active = false; };
-  }, []);
+  }, [optionsAttempt]);
   const columns = useMemo(() => [...new Set(rows.flatMap(row => Object.keys(row.cells)))].sort((a, b) =>
     a.length - b.length || a.localeCompare(b)), [rows]);
   const preview = useMemo(() => mapBulletinSheet(rows, mapping, firstRow), [rows, mapping, firstRow]);
@@ -82,6 +85,23 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
     return manual ?? resolveImportedColleague(row.values[role] || '', options?.staff ?? []) ?? '';
   };
   const typeFor = (row: typeof preview[number]) => choices[row.row]?.type ?? storyType(row.values.format);
+  const matchedTaskCount = selected.reduce((sum, row) => sum + (matched(row, 'editor') ? 1 : 0) + (matched(row, 'montage') ? 1 : 0), 0);
+  const step1DisabledReason = !rows.length ? 'اختر ملف Excel أولاً.'
+    : !target.title.trim() ? 'أدخل عنوان النشرة للمتابعة.'
+    : !target.date || !target.time ? 'حدد تاريخ النشرة ووقتها.'
+    : !(target.minutes >= 1 && target.minutes <= 360) ? 'المدة يجب أن تكون بين 1 و360 دقيقة.'
+    : '';
+  const step3DisabledReason = !selected.length ? 'حدد فقرة واحدة على الأقل للاستيراد.'
+    : selected.length > 150 ? 'الحد الأقصى للاستيراد هو 150 فقرة في المرة الواحدة.'
+    : selected.some(row => !row.values.slug && !row.values.headline) ? 'توجد فقرة محددة بلا عنوان أو اسم فقرة.'
+    : '';
+  const toggleAllRows = (selectAll: boolean) => {
+    setChoices(prev => {
+      const next = { ...prev };
+      for (const row of preview) next[row.row] = { ...next[row.row], skip: !selectAll };
+      return next;
+    });
+  };
   const submit = () => perform(async () => {
     const rowsToImport = selected.map(row => {
       const { values } = row;
@@ -99,7 +119,16 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
   });
   return <div className="grid gap-4 text-sm" dir="rtl">
     <p aria-live="polite">الخطوة {step} من ٣ · {['الملف والنشرة', 'مطابقة الأعمدة', 'المعاينة والحفظ'][step - 1]}</p>
-    {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-rose-800">{error}</p>}
+    {error && (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 p-3 text-rose-800">
+        <span>{error}</span>
+        {!options && (
+          <button type="button" className={button} onClick={() => setOptionsAttempt(n => n + 1)}>
+            إعادة المحاولة
+          </button>
+        )}
+      </div>
+    )}
     {step === 1 && <div className="grid gap-3 sm:grid-cols-2">
       <label>ملف إعداد النشرة<input className={input} type="file" accept=".xlsx" disabled={busy || !options} onChange={event => {
         const file = event.target.files?.[0];
@@ -145,11 +174,27 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
       </select></label>)}
     </div>}
     {step === 3 && <>
-      <label>طريقة توثيق التكليفات<select className={input} value={mode} onChange={event => setMode(event.target.value as TaskMode)}>
+      <label className="grid gap-1">طريقة توثيق التكليفات<select className={input} value={mode} onChange={event => setMode(event.target.value as TaskMode)}>
         <option value="none">استيراد الفقرات فقط</option>
         <option value="TODO" disabled={!options?.tasksEnabled}>إنشاء تكليفات مفتوحة</option>
         <option value="COMPLETED" disabled={!options?.tasksEnabled}>توثيقها كتكليفات منجزة</option>
-      </select></label>
+      </select>
+        <span className="text-xs text-slate-600">
+          {mode === 'COMPLETED'
+            ? `سيُوثَّق ${matchedTaskCount} تكليفاً منجزاً وتظهر مباشرةً في «سجل العمل» بتاريخ ${target.date}.`
+            : mode === 'TODO'
+              ? `سيُنشأ ${matchedTaskCount} تكليفاً مفتوحاً في «المهام» وتظهر في «سجل العمل» بعد إتمامها.`
+              : 'لن تُنشأ تكليفات أو سجلات في «سجل العمل» ما لم تختر إنشاء التكليفات أو توثيقها.'}
+        </span>
+      </label>
+      {mode === 'none' && options?.tasksEnabled && matchedTaskCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+          <span>تمت مطابقة {matchedTaskCount} تكليف (تحرير/مونتاج) في الملف. لتظهر في «سجل العمل» اختر «توثيقها كتكليفات منجزة».</span>
+          <button type="button" className={button} onClick={() => setMode('COMPLETED')}>
+            تفعيل التوثيق في سجل العمل
+          </button>
+        </div>
+      )}
       <label className="grid max-w-xs gap-1">حالة النشرة عند الحفظ
         <select className={input} value={bulletinStatus} disabled={busy}
           onChange={event => setBulletinStatus(event.target.value as BulletinImportStatus)}>
@@ -170,10 +215,18 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
             : 'لاحتساب مدد الفيديو، ارجع إلى مطابقة الأعمدة وحدد عمود المدة. تُحتسب مدة قراءة المذيع من النص.'}
         </p>
       </div>
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3" role="status">
-        <strong>{target.title}</strong>
-        <p>{target.date} · {target.time} · {target.minutes} دقيقة</p>
-        <p>{selected.length} فقرة محددة · {preview.length - selected.length} مستبعدة</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3" role="status">
+        <div>
+          <strong>{target.title}</strong>
+          <p>{target.date} · {target.time} · {target.minutes} دقيقة</p>
+          <p>{selected.length} فقرة محددة · {preview.length - selected.length} مستبعدة</p>
+        </div>
+        {preview.length > 1 && (
+          <div className="flex gap-2">
+            <button type="button" className={button} disabled={selected.length === preview.length} onClick={() => toggleAllRows(true)}>تحديد الكل</button>
+            <button type="button" className={button} disabled={selected.length === 0} onClick={() => toggleAllRows(false)}>إلغاء التحديد</button>
+          </div>
+        )}
       </div>
       <div className="grid max-h-[58vh] gap-2 overflow-auto">
         {preview.map(row => {
@@ -199,7 +252,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
               <select className={input} value={matched(row, role)}
                 onChange={event => update(row.row, { [role === 'editor' ? 'editorId' : 'montageId']: event.target.value })}>
                 <option value="">بدون تكليف لهذا الدور</option>
-                {options?.staff.map(person => <option key={person.id} value={person.id}>{person.fullName}{person.stationId ? ' · ' + person.stationId : ''}</option>)}
+                {options?.staff.map(person => <option key={person.id} value={person.id}>{person.fullName}</option>)}
               </select></label>)}
             {!!row.issues.length && <p className="text-amber-800">{row.issues.join(' · ')}</p>}
             {row.values.script && <details><summary>معاينة النص</summary><p className="whitespace-pre-wrap">{row.values.script}</p></details>}
@@ -207,12 +260,15 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         })}
       </div>
     </>}
+    {(step < 3 ? step1DisabledReason : step3DisabledReason) && (
+      <p className="text-xs text-slate-600">{step < 3 ? step1DisabledReason : step3DisabledReason}</p>
+    )}
     <div className="flex flex-wrap gap-2">
       {step > 1 && <button type="button" className={button} disabled={busy} onClick={() => setStep(step - 1)}>السابق</button>}
-      {step < 3 ? <button type="button" className={button}
-        disabled={busy || !rows.length || !target.title.trim() || !target.date || !target.time || !(target.minutes >= 1 && target.minutes <= 360)}
+      {step < 3 ? <button type="button" className={primaryButton}
+        disabled={busy || Boolean(step1DisabledReason)}
         onClick={() => setStep(step + 1)}>التالي</button> :
-        <button type="button" className={button} disabled={busy || !selected.length || selected.length > 150 || selected.some(row => !row.values.slug && !row.values.headline)}
+        <button type="button" className={primaryButton} disabled={busy || Boolean(step3DisabledReason)}
           onClick={() => void submit()}>{busy ? 'جارٍ الحفظ…' : 'حفظ النشرة والتكليفات'}</button>}
     </div>
     <Modal isOpen={showSheet} onClose={() => setShowSheet(false)} title="معاينة ورقة العمل" subtitle={book?.names[sheet]} maxWidth="6xl">

@@ -584,10 +584,12 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       !recipient(auth, lookup('users', employeeId!), list, settingsForWork())) {
       res.status(404).json({ error: 'سجل الموظف غير متاح.' }); return;
     }
+    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role);
     const allowed = (entry: { employeeId: string; departmentId?: string; stationId?: string }) => {
       if (employeeId && entry.employeeId !== employeeId) return false;
       if (entry.employeeId === auth.user.id) return true;
-      return !!entry.departmentId && reviewable(auth, { ...entry, departmentId: entry.departmentId }, list);
+      if (entry.departmentId) return reviewable(auth, { ...entry, departmentId: entry.departmentId }, list);
+      return isAdmin && moduleAllowed(auth, 'tasks', entry.stationId);
     };
     const manual = db.listCollection('workLogEntries').filter(row => allowed(row.d));
     const pending = manual.filter(({ d }) => d.status === 'pending' && reviewable(auth, d, list)).length;
@@ -666,10 +668,11 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const candidates = indexed ? db.listWorkLogEntriesWithField(departmentId, templateId, fieldId) : db.listCollection('workLogEntries');
     const entries = candidates.map(row => row.d).filter(allowed)
       .map(entry => redactReferenceFields(auth, entry, list));
+    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role);
     const completed = indexed && includeRows === '0' ? [] : completions(auth, entry =>
       moduleAllowed(auth, 'tasks', entry.stationId) &&
       (entry.employeeId === auth.user.id || (
-        !!entry.departmentId && canManage(auth, { departmentId: entry.departmentId, stationId: entry.stationId }, list)
+        entry.departmentId ? canManage(auth, { departmentId: entry.departmentId, stationId: entry.stationId }, list) : isAdmin
       )));
     const timeZone = zone();
     const automaticReportRows = completed.filter(entry => entry.departmentId &&

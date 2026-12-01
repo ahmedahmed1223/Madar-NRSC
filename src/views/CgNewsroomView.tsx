@@ -5,6 +5,7 @@ import { CgError, cgButton, cgInput, cgPanel, cgRow } from '../components/cg/CgC
 import { CgUrgents } from '../components/cg/CgUrgents';
 import { CgBulletins } from '../components/cg/CgBulletins';
 import { CgTicker } from '../components/cg/CgTicker';
+import { navigateTo } from '../services/uiEvents';
 import { CgBroadcastCaptureLink } from '../components/cg/CgScreenCapture';
 
 type Tab = CgModule | 'local';
@@ -16,12 +17,22 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const [connection, setConnection] = useState<CgConnection>();
   const station = index.data?.stations.find(item => item.id === stationId && item.configured)
     ?? index.data?.stations.find(item => item.configured);
-  if (!station) return <div className="space-y-4">
+  if (!station) return <section className="space-y-4">
+    {!legacy && <header><h1 className="text-xl font-bold">التحكم بالجرافيك</h1><p className="mt-1 text-sm text-slate-600">إدارة العواجل والموجز وشريط الأخبار للمحطة.</p></header>}
     {index.pending && <p role="status">جارٍ تحميل إعدادات جسر الجرافيك…</p>}
     {index.error && <div className={cgPanel}><CgError error={index.error} /><button type="button" className={cgButton} onClick={() => void index.refresh()}>إعادة المحاولة</button></div>}
-    {index.data && !legacy && <p className={cgPanel}>لم يُضبط جسر جرافيك لمحطة متاحة لك.</p>}
+    {index.data && !legacy && (
+      <div className={cgPanel + ' flex flex-wrap items-center justify-between gap-3'}>
+        <p>لم يُضبط جسر جرافيك لمحطة متاحة لك.</p>
+        {index.data.canConfigure && (
+          <button type="button" className={cgButton} onClick={() => navigateTo.emit('/cg-settings')}>
+            ضبط جسر الجرافيك
+          </button>
+        )}
+      </div>
+    )}
     {!index.pending && legacy}
-  </div>;
+  </section>;
 
   const modules = cgModules.filter(item => station.modules.includes(item.id));
   const tabs = [...modules, ...(legacy ? [{ id: 'local' as const, label: 'عاجل مدار' }] : [])];

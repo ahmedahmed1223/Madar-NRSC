@@ -19,22 +19,26 @@ export function TrashView({ focusId, user, onOpen }: { focusId?: string | null; 
     <section aria-labelledby="trash-title" className="mx-auto w-full max-w-6xl space-y-5">
       <h1 id="trash-title" className="text-2xl font-bold text-slate-900">سلة المحذوفات</h1>
       {focusId && <p role="alert" className="text-sm text-slate-700">سلة هذا القسم غير متاحة لحسابك.</p>}
-      <ul aria-label="سلال المحذوفات حسب القسم" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-        {[...available].map(screen => (
-          <li key={screen}>
-            <TrashLink path={'/trash/' + screen} onOpen={onOpen} className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-600">
-              <Trash2 className="size-4 shrink-0" aria-hidden="true" /> محذوفات {TRASH_SCREEN_LABELS[screen]}
-            </TrashLink>
-          </li>
-        ))}
-      </ul>
+      {available.size === 0 ? (
+        <p role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">لا تتوفر سلال محذوفات متاحة لصلاحيات حسابك.</p>
+      ) : (
+        <ul aria-label="سلال المحذوفات حسب القسم" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {[...available].map(screen => (
+            <li key={screen}>
+              <TrashLink path={'/trash/' + screen} onOpen={onOpen} className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-600">
+                <Trash2 className="size-4 shrink-0" aria-hidden="true" /> محذوفات {TRASH_SCREEN_LABELS[screen]}
+              </TrashLink>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
 
 const initialFilters = { q: '', from: '', to: '', order: 'newest', limit: 25 } satisfies TrashFilters;
 const filterInput = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-sm focus-visible:ring-2 focus-visible:ring-blue-600';
-const filterButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 disabled:opacity-50';
+const filterButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
 
 function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (path: string) => void }) {
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -135,7 +139,7 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
           </select>
         </label>
         <div className="flex flex-wrap gap-2 md:col-span-3">
-          <button type="submit" className={filterButton} disabled={rangeInvalid || !!restoring}>تطبيق التصفية</button>
+          <button type="submit" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={rangeInvalid || !!restoring}>تطبيق التصفية</button>
           <button type="button" className={filterButton} disabled={!!restoring} onClick={() => {
             setDraft(initialFilters);
             setFilters(initialFilters);
@@ -145,7 +149,12 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
       </form>
       <div className="rounded-2xl border border-slate-200 bg-white" aria-busy={loading}>
         {feedback && <p role={feedback.ok ? 'status' : 'alert'} className={`mx-4 mt-3 rounded-lg px-3 py-2 text-sm ${feedback.ok ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-800'}`}>{feedback.message}</p>}
-        {listError && <p role="alert" className="m-4 text-sm text-rose-800">{listError}</p>}
+        {listError && (
+          <div role="alert" className="m-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+            <span>{listError}</span>
+            <button type="button" className={filterButton} onClick={() => refresh()}>إعادة المحاولة</button>
+          </div>
+        )}
         {loading && <p role="status" className="px-4 py-5 text-sm text-slate-600">جارٍ تحميل السجلات المحذوفة…</p>}
         {!loading && !listError && page?.items.length === 0 && <p className="px-4 py-8 text-sm font-semibold text-slate-700">{filtered ? 'لا توجد سجلات تطابق البحث والفترة المحددين.' : 'لا توجد سجلات في هذا القسم من السلة.'}</p>}
 
