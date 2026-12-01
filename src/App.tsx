@@ -919,6 +919,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
         />
 
         {/* Center Content Area */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         <div ref={workspaceScroll} inert={isMobileSidebarOpen || undefined} className="app-scroll flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto">
           {/* Topbar */}
           <Topbar
@@ -945,7 +946,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
               تحذير تخزين: {storageWarning}
             </div>
           )}
-          <main id="app-main" tabIndex={-1} className="workspace-content flex-1 w-full mx-auto pb-24 md:pb-12">
+          <main id="app-main" tabIndex={-1} className="workspace-content flex-1 w-full mx-auto pb-12">
             <ViewErrorBoundary key={`${activeNav}:${activeBulletinId || ''}:${selectedEpisodeId || ''}`} onHome={() => setActiveNav('dashboard')}>
             <Suspense
               fallback={<div role="status" className="workspace-loading text-sm font-semibold text-slate-600">جارٍ تحميل {screenTitle(activeNav).split(' · ')[0]}…</div>}
@@ -1353,14 +1354,16 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
             </Suspense>
             </ViewErrorBoundary>
           </main>
-          <div id="form-page-root" className="workspace-content flex-1 pb-24 md:pb-12 w-full empty:hidden" />
-          {!['on-air', 'studio-screen', 'wallboard'].includes(activeNav) && (
+          <div id="form-page-root" className="workspace-content flex-1 pb-12 w-full empty:hidden" />
+        </div>
+          {!['news-editor', 'on-air', 'studio-screen', 'wallboard'].includes(activeNav) && (
             <MobileBottomNav
               currentUser={currentUser}
               activeNav={activeNav}
               onNavigate={(navId) => openLink(`/${navId}`)}
               onOpenMenu={() => setIsMobileSidebarOpen(true)}
               badgeCounts={personalBadgeCounts(currentUser, newsList, tasks, episodes)}
+              inert={isMobileSidebarOpen}
             />
           )}
         </div>
