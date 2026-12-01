@@ -1,3 +1,4 @@
+import { SQLITE_WORK_LOG_FIELDS } from './dbWorkLogFields';
 import { SQLITE_PERFORMANCE_MIGRATION } from './dbPerformanceMigration';
 import { SETTLED_NEWS_STATUSES } from '../shared/collections';
 
@@ -339,4 +340,5 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   { version: 16, sql: SQLITE_PERFORMANCE_MIGRATION },
+  { version: 17, sql: SQLITE_WORK_LOG_FIELDS },
 ];

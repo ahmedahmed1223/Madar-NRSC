@@ -106,6 +106,10 @@ export const PersonalTasksView = lazyWithRetry(() =>
 export const RequestsView = lazyWithRetry(() =>
 	import("../../views/RequestsView").then((m) => ({ default: m.RequestsView })),
 );
+export const MyRosterView = lazyWithRetry(() =>
+  import('../../views/MyRosterView').then(module => ({ default: module.MyRosterView })),
+);
+
 export const RosterView = lazyWithRetry(() =>
 	import("../../views/RosterView").then((m) => ({ default: m.RosterView })),
 );

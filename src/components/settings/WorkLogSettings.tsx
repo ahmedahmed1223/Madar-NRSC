@@ -60,6 +60,7 @@ function normalizedField(field: WorkLogField, id = field.id): WorkLogField {
   return { id, label: field.label.trim(), kind: field.kind, required: Boolean(field.required),
     ...(hasOptions(field) && { options: cleanOptions(field) }),
     ...((field.kind === 'reference' || field.kind === 'referenceList') && { referenceKind: field.referenceKind }),
+    ...(field.kind === 'reference' && field.allowNoReference && { allowNoReference: true }),
     ...(field.section?.trim() && { section: field.section.trim() }),
     ...(field.visibleWhen && { visibleWhen: field.visibleWhen }),
     ...(field.managerOnly && { managerOnly: true }),

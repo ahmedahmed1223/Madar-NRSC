@@ -89,6 +89,7 @@ export function PersonalWorkLogReport() {
     load({ ...applied, query: params.toString(), source: '' });
   };
   return <div className="grid min-w-0 gap-4">
+    <h2 className="text-base font-bold">تقرير إنجازي</h2>
     <form aria-label="تصفية تقرير الإنجاز" className="grid min-w-0 items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 sm:p-5"
       onSubmit={event => { event.preventDefault(); if (!loading && !invalidTime) load(reportRequest(filters)); }}>
       <label className="grid min-w-0 gap-1 font-semibold">الفترة

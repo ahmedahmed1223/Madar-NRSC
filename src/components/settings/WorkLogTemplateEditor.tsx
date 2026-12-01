@@ -101,6 +101,11 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseF
                 {Object.entries(WORK_LOG_REFERENCE_LABELS).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
               </select>
             </label>}
+            {field.kind === 'reference' && <label className="flex min-h-11 items-center gap-2 text-sm sm:col-span-2">
+              <input type="checkbox" checked={Boolean(field.allowNoReference)}
+                onChange={event => patchField(field.id, { allowNoReference: event.target.checked })} />
+              إتاحة خيار «بدون»
+            </label>}
             {hasOptions(field) && <div className="grid min-w-0 gap-2 sm:col-span-2">
               <label className={formLabel}>الخيارات
               <span className="font-normal text-slate-600">خيار واحد في كل سطر. الحد الأقصى {workLogLimit} خيارًا.</span>

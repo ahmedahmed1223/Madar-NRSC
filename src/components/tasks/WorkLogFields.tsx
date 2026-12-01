@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Maximize2, Plus, X } from 'lucide-react';
 import { apiFetch } from '../../services/http';
 import { normalizeWorkLogTags, WORK_LOG_LONG_TEXT_MAX, WORK_LOG_REFERENCE_LIST_MAX, WORK_LOG_TAG_MAX, WORK_LOG_TAGS_MAX, type WorkLogFieldValue, type WorkLogSource } from '../../shared/workLogBatch';
-import type { WorkLogField, WorkLogReferenceKind } from '../../shared/workLogTemplates';
+import { WORK_LOG_NO_REFERENCE, WORK_LOG_NO_REFERENCE_LABEL, type WorkLogField, type WorkLogReferenceKind } from '../../shared/workLogTemplates';
 import { Modal } from '../common/Modal';
 
 const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
@@ -28,7 +28,8 @@ export function WorkLogEntryField({ field, value, employeeId, context, onChange 
   if (field.kind === 'attachment') return <RecordPicker kind="media" label={label}
     required={field.required} employeeId={employeeId} context={context} value={String(value ?? '')} onChange={onChange} />;
   if (field.kind === 'reference' && field.referenceKind) return <RecordPicker key={field.referenceKind} kind={field.referenceKind}
-    label={label} required={field.required} employeeId={employeeId} context={context} value={String(value ?? '')} onChange={onChange} />;
+    label={label} required={field.required} allowNoReference={field.allowNoReference} employeeId={employeeId}
+    context={context} value={String(value ?? '')} onChange={onChange} />;
   if (field.kind === 'multiChoice') {
     const selected = Array.isArray(value) ? value : [];
     return <fieldset><legend>{label}</legend>{field.options?.map(option =>
@@ -123,9 +124,9 @@ function TagsField({ label, required, value, onChange }: {
   </div>;
 }
 
-function RecordPicker({ kind, label, value, employeeId, required, context, exclude, onChange, onPick, onResults }: {
+function RecordPicker({ kind, label, value, employeeId, required, allowNoReference, context, exclude, onChange, onPick, onResults }: {
   kind: WorkLogReferenceKind; label: string; value: string; employeeId?: string;
-  required?: boolean; context?: 'photography'; exclude?: readonly string[]; onChange: (id: string) => void;
+  required?: boolean; allowNoReference?: boolean; context?: 'photography'; exclude?: readonly string[]; onChange: (id: string) => void;
   onPick?: (row: SourceRow) => void; onResults?: (rows: SourceRow[]) => void;
 }) {
   const [term, setTerm] = useState('');
@@ -150,7 +151,7 @@ function RecordPicker({ kind, label, value, employeeId, required, context, exclu
     }, 250);
     return () => { window.clearTimeout(timer); request.abort(); };
   }, [query, attempt]);
-  const pinned = value && !rows.some(row => row.id === value);
+  const pinned = value && value !== WORK_LOG_NO_REFERENCE && !rows.some(row => row.id === value);
   return <div className="grid min-w-0 gap-2">
     <label className="grid gap-1 text-sm font-semibold">البحث عن {label.replace(/ \*$/, '')}
       <input type="search" dir="auto" className={input} value={term} maxLength={120} onChange={event => setTerm(event.target.value)} />
@@ -163,6 +164,7 @@ function RecordPicker({ kind, label, value, employeeId, required, context, exclu
         if (picked) onPick?.(picked);
       }}>
         <option value="">اختر سجلًا</option>
+        {allowNoReference && <option value={WORK_LOG_NO_REFERENCE}>{WORK_LOG_NO_REFERENCE_LABEL}</option>}
         {pinned && <option value={value}>{selected?.id === value ? selected.title : 'السجل المحدد'}</option>}
         {rows.map(row => <option key={row.id} value={row.id} dir="auto">{row.title}</option>)}
       </select>
@@ -225,6 +227,7 @@ export function WorkLogFieldDisplay({ field, value, referenceLabel, referenceLis
   if (field.kind === 'referenceList' && Array.isArray(value)) return <span dir="auto">
     {value.length ? value.map(id => referenceListLabels?.[id] || 'مرجع مرتبط').join('، ') : '—'}
   </span>;
+  if (field.kind === 'reference' && value === WORK_LOG_NO_REFERENCE) return WORK_LOG_NO_REFERENCE_LABEL;
   if (field.kind === 'reference' || field.kind === 'attachment') return <bdi>{referenceLabel || (value ? 'مرجع مرتبط' : '—')}</bdi>;
   if (field.kind === 'tags' && Array.isArray(value) && value.length) return <ul className="flex min-w-0 flex-wrap gap-1.5">
     {value.map(tag => <li key={tag} className="max-w-full rounded-md bg-slate-100 px-2 py-1 text-sm text-slate-800 [overflow-wrap:anywhere]"><bdi>{tag}</bdi></li>)}

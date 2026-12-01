@@ -24,7 +24,7 @@ describe('quick screens', () => {
   it('matches Arabic names and keywords and hides screens the user may not open', () => {
     const all = () => true;
     expect(matchScreens('الاعدادات', all).map((s) => s.nav)).toEqual(['settings', 'work-log-settings']);
-    expect(matchScreens('الورديات', all).map((s) => s.nav)).toEqual(['roster']);
+    expect(matchScreens('الورديات', all).map((s) => s.nav)).toEqual(['my-roster', 'roster']);
     expect(matchScreens('الإعدادات', () => false)).toEqual([]);
     expect(matchScreens('', () => false).some((s) => s.nav === 'users')).toBe(false);
     expect(matchScreens('', all).length).toBeGreaterThan(20);

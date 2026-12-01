@@ -438,3 +438,55 @@ it('pages scoped rows on the server and computes personal and manager totals bef
     server.close();
   }
 });
+
+it('indexes custom fields in the department model and accepts an explicit no-reference answer when enabled', async () => {
+  const server = await createTestServer();
+  try {
+    const employee = server.db.getRow('users', 'usr-3')!;
+    server.db.writeRow('users', employee.id, { ...employee.d, departmentId: 'montage', stationId: 'gaza' }, employee.p, null);
+    const admin = server.db.listCollection('users').find(row => ['ADMIN', 'SUPER_ADMIN'].includes(row.d.role))!;
+    const staff = await loginAgent(server.app, employee.d.email);
+    const manager = await loginAgent(server.app, admin.d.email);
+    const api = '/api/v1/work-log';
+    const headers = { 'X-NRCS-Client': 'web' };
+    const departmentId = 'montage';
+    const templateId = 'delivery';
+    const fields = [
+      { id: 'subject', label: 'العمل', kind: 'text', required: true },
+      { id: 'delivery', label: 'تم التسليم لقسم', kind: 'reference', referenceKind: 'department', required: true, allowNoReference: true },
+      { id: 'memo', label: 'ملاحظة', kind: 'longText' },
+    ];
+    await manager.put(api + '/configuration').set(headers).send({
+      departmentId, graceDays: 2, templates: [{ id: templateId, title: 'تسليم المونتاج', reviewRequired: false, fields }],
+    }).expect(200);
+    const workDate = stationWall(Date.now(), stationTimeZone(server.db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC').date;
+    const create = (values: object) => staff.post(api + '/entries').set(headers).send({ workDate, entries: [{ templateId, values }] });
+    await create({ subject: 'يجب تأكيد جهة التسليم' }).expect(400);
+    await create({ subject: 'بلا مستلم', delivery: '@none', memo: 'أُنجز المونتاج في الاستديو' }).expect(201);
+    await create({ subject: 'سجل مستقل', delivery: '@none' }).expect(201);
+
+    const indexed = server.db.listWorkLogEntriesWithField(departmentId, templateId, 'memo');
+    expect(indexed).toHaveLength(1);
+    const { id, v } = indexed[0];
+    const reportQuery = { departmentId, templateId, includeRows: '0' };
+    const result = await manager.get(api).query({ ...reportQuery, fieldId: 'memo', q: 'انجز المونتاج' }).expect(200);
+    expect(result.body.report.totals.counted).toBe(1);
+    const unrelated = await manager.get(api).query({ ...reportQuery, fieldId: 'delivery', q: 'المونتاج' }).expect(200);
+    expect(unrelated.body.report.totals.total).toBe(0);
+    const without = await manager.get(api).query({ ...reportQuery, fieldId: 'delivery', q: 'بدون' }).expect(200);
+    expect(without.body.report.totals.counted).toBe(2);
+    expect(without.body.report.customFields.find((field: { fieldId: string }) => field.fieldId === 'delivery').breakdown)
+      .toEqual([{ value: 'بدون', count: 2 }]);
+    const denied = await staff.get(api).query({ ...reportQuery, fieldId: 'memo' }).expect(200);
+    expect(denied.body.report.totals.total).toBe(0);
+    await manager.get(api).query({ fieldId: 'memo' }).expect(400);
+
+    await staff.patch(api + '/entries/' + id).set(headers).send({ version: v, values: { memo: 'سُلّمت نسخة خاصة' } }).expect(200);
+    const fresh = (await manager.get(api).query({ ...reportQuery, fieldId: 'memo', q: 'نسخة خاصة' }).expect(200)).body;
+    expect(fresh.report.totals.counted).toBe(1);
+    await staff.delete(api + '/entries/' + id).set(headers).send({ version: v + 1 }).expect(200);
+    expect(server.db.listWorkLogEntriesWithField(departmentId, templateId, 'memo')).toEqual([]);
+  } finally {
+    server.close();
+  }
+});

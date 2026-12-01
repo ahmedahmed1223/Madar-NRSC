@@ -236,7 +236,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             التقارير
           </h1>
           <button type="button" className="mt-2 min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-bold"
-            onClick={() => setShowWorkLog(true)}>تحليل سجل العمل</button>
+            onClick={() => setShowWorkLog(true)}>تقارير سجل العمل</button>
           <p className="text-xs text-slate-500 mt-1">
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>

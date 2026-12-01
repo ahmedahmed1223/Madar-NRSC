@@ -5,6 +5,8 @@ export type WorkLogFieldKind = 'text' | 'longText' | 'number' | 'date' | 'choice
 export const WORK_LOG_REFERENCE_KINDS = [
   'task', 'news', 'episode', 'bulletin', 'media', 'productionCard', 'departmentRequest', 'program', 'guest', 'employee', 'resource', 'department',
 ] as const;
+export const WORK_LOG_NO_REFERENCE = '@none';
+export const WORK_LOG_NO_REFERENCE_LABEL = 'بدون';
 export type WorkLogReferenceKind = (typeof WORK_LOG_REFERENCE_KINDS)[number];
 export const WORK_LOG_REFERENCE_LABELS: Record<WorkLogReferenceKind, string> = {
   task: 'مهمة', news: 'خبر', episode: 'حلقة', bulletin: 'نشرة', media: 'مادة وسائط',
@@ -18,6 +20,7 @@ export interface WorkLogField {
   required?: boolean;
   options?: string[];
   referenceKind?: WorkLogReferenceKind;
+  allowNoReference?: boolean;
   section?: string;
   visibleWhen?: { fieldId: string; values: string[] };
   managerOnly?: boolean;

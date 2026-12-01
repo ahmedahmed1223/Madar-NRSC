@@ -44,6 +44,7 @@ import { messageActionsRouter } from './messageActions';
 import { workDeliverablesRouter } from './workDeliverables';
 import { cgBridgeRouter } from './cgBridgeRouter';
 import { workLogRouter } from './workLog';
+import { myRosterRouter } from './myRoster';
 import { bulletinImportRouter } from './bulletinImportRouter';
 import { mediaUploadPersistence, queueCopiesForUpload, registerStorageRoutes, sendStoredFile } from './storage';
 import path from 'path';
@@ -395,6 +396,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // --- Isolated task/assignment deliverable uploads -------------------------
   app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
+  app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
   app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));
   app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit, undefined, () => changeBus.emit('rev', db.currentRev())));
   app.use('/api/v1/bulletin-import', requireAuth, bulletinImportRouter(db, () => changeBus.emit('rev', db.currentRev())));

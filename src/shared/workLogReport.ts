@@ -4,6 +4,13 @@ import type { WorkLogTemplate } from './workLogTemplates';
 
 export type WorkLogReviewStatus = 'recorded' | 'pending' | 'approved' | 'returned';
 
+export type WorkLogReportTemplate = {
+  departmentId: string;
+  id: string;
+  title: string;
+  fields: { id: string; label: string }[];
+};
+
 export interface WorkLogReportEntry {
   employeeId: string;
   departmentId: string;
@@ -96,7 +103,7 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
     label: string;
     kind: WorkLogTemplate['fields'][number]['kind'];
     filled: number;
-    numbers: number[];
+    numbers: Map<string, { count: number; sum: number }>;
     choices: Map<string, number>;
   }>();
   for (const row of rows) {
@@ -107,7 +114,7 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
       let group = groups.get(key);
       if (!group) {
         group = { departmentId: row.departmentId, templateId: row.templateId, fieldId: field.id,
-          label: field.label, kind: field.kind, filled: 0, numbers: [], choices: new Map() };
+          label: field.label, kind: field.kind, filled: 0, numbers: new Map(), choices: new Map() };
         groups.set(key, group);
       }
       const value = row.values?.[field.id];
@@ -115,7 +122,10 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
           (Array.isArray(value) && !value.length)) continue;
       group.filled++;
       if ((field.kind === 'number' || field.kind === 'duration') && typeof value === 'number' && Number.isFinite(value)) {
-        group.numbers.push(value);
+        const day = group.numbers.get(row.workDate) ?? { count: 0, sum: 0 };
+        day.count++;
+        day.sum += value;
+        group.numbers.set(row.workDate, day);
       }
       const options = field.kind === 'checkbox' && typeof value === 'boolean'
         ? [value ? 'نعم' : 'لا']
@@ -127,10 +137,15 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
     }
   }
   return [...groups.values()].map(({ numbers, choices, ...field }) => {
-    const sum = numbers.reduce((total, value) => total + value, 0);
+    const numericDays = [...numbers].sort(([a], [b]) => a.localeCompare(b)).map(([date, day]) => ({
+      date, count: day.count, sum: day.sum, average: day.sum / day.count,
+    }));
+    const sum = numericDays.reduce((total, day) => total + day.sum, 0);
+    const count = numericDays.reduce((total, day) => total + day.count, 0);
     return {
       ...field,
-      numeric: numbers.length ? { count: numbers.length, sum, average: sum / numbers.length } : null,
+      numeric: count ? { count, sum, average: sum / count } : null,
+      numericDays,
       breakdown: [...choices].map(([value, count]) => ({ value, count })),
     };
   });

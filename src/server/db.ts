@@ -387,6 +387,14 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  listWorkLogEntriesWithField(departmentId: string, templateId: string, fieldId: string): EntityRow[] {
+    const rows = this.db.prepare(`SELECT e.* FROM work_log_field_index f
+      JOIN entities e ON e.collection = 'workLogEntries' AND e.id = f.entry_id AND e.deleted = 0
+      WHERE f.department_id = ? AND f.template_id = ? AND f.field_id = ?
+      ORDER BY e.position, e.id`).all(departmentId, templateId, fieldId) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   private static readonly JSON_FIELD_PREDICATES: Record<'categoryId' | 'sourceId' | 'typeId', {
     expr: string;
     index: string;

@@ -1,6 +1,6 @@
 import { ENTITY_ID_PATTERN } from './collections';
 import { normalizeArabic } from './search';
-import type { WorkLogField, WorkLogTemplate } from './workLogTemplates';
+import { WORK_LOG_NO_REFERENCE, type WorkLogField, type WorkLogTemplate } from './workLogTemplates';
 
 export type WorkLogSource = {
   kind: 'task' | 'news' | 'episode' | 'bulletin' | 'media' | 'productionCard' | 'departmentRequest' | 'cgBulletin' | 'cgDaily';
@@ -116,7 +116,8 @@ export function workLogEntriesError(entries: readonly WorkLogDraftEntry[], templ
             value.every(item => ENTITY_ID_PATTERN.test(item));
           break;
         case 'reference':
-          valid = typeof value === 'string' && value.length <= 160 && ENTITY_ID_PATTERN.test(value);
+          valid = value === WORK_LOG_NO_REFERENCE ? field.allowNoReference === true
+            : typeof value === 'string' && ENTITY_ID_PATTERN.test(value);
           break;
         case 'tags':
           valid = Array.isArray(value) && value.length <= WORK_LOG_TAGS_MAX &&
