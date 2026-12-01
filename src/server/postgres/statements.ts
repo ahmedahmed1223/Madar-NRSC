@@ -7,9 +7,9 @@ function adaptNewsroomSql(text: string): string {
   return text
     // The vocabulary query expects JSON text with the keywords array intact.
     .replace(/json_array\((json_extract\(data, '\$\.title'\), json_extract\(data, '\$\.summary'\)), json_extract\(data, '\$\.keywords'\)\)/g,
-      "(json_build_array($1, data::json -> 'keywords'))::text")
+      "(jsonb_build_array($1, data::jsonb -> 'keywords'))::text")
     .replace(/\bjson_extract\(((?:[a-z_]\w*\.)?\w+),\s*'\$\.(\w+)'\)/gi, (_match, column: string, key: string) =>
-      flags.has(key) ? `madar_json_flag(${column}, '${key}')` : `(${column}::json ->> '${key}')`)
+      flags.has(key) ? `madar_json_flag(${column}, '${key}')` : `(${column}::jsonb ->> '${key}')`)
     .replace(/\s+INDEXED BY \w+\b/g, '')
     .replace(/\binstr\(((?:[a-z_]\w*\.)?data),/gi, 'strpos(CAST($1 AS TEXT),')
     .replace(/\binstr\(/g, 'strpos(')

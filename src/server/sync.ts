@@ -254,7 +254,7 @@ export class SyncService {
         .filter(row => this.visible(auth, row) &&
           (!after || row.p > after.position || (row.p === after.position && row.id > after.id)) &&
           this.matchesCollectionSearch(auth, collection, row.d, query))
-        .sort((a, b) => a.p - b.p || a.id.localeCompare(b.id));
+        .sort((a, b) => a.p - b.p || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const page = matches.slice(0, limit);
       const rows = page.map(row => this.readableRow(auth, row));
       const last = page[page.length - 1];
@@ -264,21 +264,24 @@ export class SyncService {
 
     const rows: EntityRow[] = [];
     let scanAfter = after;
-    while (rows.length < limit) {
+    let hasMore = false;
+    while (rows.length <= limit) {
       const batch = this.db.listCollectionPageAfter(collection, scanAfter, COLLECTION_PAGE_LIMIT);
       if (!batch.length) break;
       for (const row of batch) {
         scanAfter = { position: row.p, id: row.id };
         if (!this.visible(auth, row)) continue;
+        if (rows.length === limit) {
+          hasMore = true;
+          break;
+        }
         rows.push(this.readableRow(auth, row));
-        if (rows.length === limit) break;
       }
-      if (rows.length < limit && batch.length < COLLECTION_PAGE_LIMIT) break;
+      if (hasMore || batch.length < COLLECTION_PAGE_LIMIT) break;
     }
     const last = rows[rows.length - 1];
     const nextCursor = last ? encodeCollectionCursor({ position: last.p, id: last.id }) : cursor;
-    const decodedNext = decodeCollectionCursor(nextCursor);
-    return { rows, cursor: nextCursor, hasMore: decodedNext !== undefined && this.nextVisibleExists(auth, collection, decodedNext) };
+    return { rows, cursor: nextCursor, hasMore };
   }
 
   /** Server-side audit trail for the main records: who created, changed status, deleted or restored what. */
@@ -360,6 +363,10 @@ export class SyncService {
     const collections: Partial<Record<CollectionName, EntityRow[]>> = {};
     const windows: Partial<Record<CollectionName, { cursor: string | null; hasMore: boolean }>> = {};
     for (const name of COLLECTION_NAMES) {
+      if (name === 'shiftHandovers' || name === 'handoverReceipts') {
+        collections[name] = [];
+        continue;
+      }
       let rows: EntityRow[];
       if (PAGED_BOOTSTRAP_COLLECTIONS.has(name)) {
         const page = this.readCollectionPage(auth, name, null, PAGED_BOOTSTRAP_LIMIT);
