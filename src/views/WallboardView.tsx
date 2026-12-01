@@ -1,10 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Maximize2, Minimize2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLiveData } from '../hooks/useLiveData';
 import { useAirConnection } from '../hooks/useAirConnection';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { apiService } from '../services/api';
-import { navigateTo } from '../services/uiEvents';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { stationTimeZone } from '../shared/dates';
 import { isBreakingLive } from '../shared/newsWorkflow';
@@ -16,22 +14,11 @@ import { mmss } from '../shared/bulletins';
 export function WallboardView() {
   const revision = useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'news', 'tasks', 'productionCards', 'settings'], 15_000);
   const connected = useAirConnection();
-  const rootRef = useRef<HTMLElement>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [now, clock] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => clock(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  useEffect(() => {
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
-  }, []);
-  const toggleFullscreen = () => {
-    if (document.fullscreenElement) void document.exitFullscreen?.();
-    else void rootRef.current?.requestFullscreen?.();
-  };
 
   const data = useMemo(() => ({
     shows: apiService.getAirShows(),
@@ -63,29 +50,9 @@ export function WallboardView() {
   });
 
   return (
-    <main ref={rootRef} dir="rtl" className="theme-fixed min-h-dvh bg-slate-950 px-[max(1rem,3vw)] py-[max(1rem,3vh)] text-slate-100">
+    <main dir="rtl" className="theme-fixed min-h-dvh bg-slate-950 px-[max(1rem,3vw)] py-[max(1rem,3vh)] text-slate-100">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="no-strap text-2xl font-bold md:text-4xl">شاشة غرفة الأخبار</h1>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => navigateTo.emit('/')}
-              className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-slate-100 hover:bg-slate-800"
-            >
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              العودة للنظام
-            </button>
-            <button
-              type="button"
-              onClick={toggleFullscreen}
-              className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-slate-100 hover:bg-slate-800"
-            >
-              {isFullscreen ? <Minimize2 className="h-4 w-4" aria-hidden="true" /> : <Maximize2 className="h-4 w-4" aria-hidden="true" />}
-              {isFullscreen ? 'خروج من ملء الشاشة' : 'ملء الشاشة'}
-            </button>
-          </div>
-        </div>
+        <h1 className="no-strap text-2xl font-bold md:text-4xl">شاشة غرفة الأخبار</h1>
         <time dir="ltr" aria-live="off" className="font-mono text-3xl tabular-nums sm:text-5xl">{new Date(now).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'medium' })}</time>
       </header>
       <div className="mt-4">

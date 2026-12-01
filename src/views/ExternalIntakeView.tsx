@@ -71,7 +71,7 @@ function IntakeTicketPage({ token }: { token: string }) {
         xhr.onabort = () => reject(new Error('تم إيقاف رفع الملف.'));
         xhr.send(file);
       });
-      setDone(info.kind === 'work' ? `استلم مدار الملف «${file.name}» وأرفقه بالعمل المطلوب.` : `استلم مدار الملف الأصلي «${file.name}» وأودعه في مكتبة الوسائط.`);
+      setDone(info.kind === 'work' ? 'استلم مدار الملف وأرفقه بالعمل المطلوب.' : 'استلم مدار الملف الأصلي وأودعه في مكتبة الوسائط.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'تعذر رفع الملف.'); }
     finally { xhrRef.current = null; setActivity(null); setUploadProgress(null); }
   };
