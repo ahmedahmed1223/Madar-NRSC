@@ -16,6 +16,7 @@
    * Timecodes and IDs stay monospaced, but Arabic letters inside them take the UI's Arabic face
    * instead of a system monospace fallback (DejaVu, Courier New) that draws Arabic poorly.
    */
+  --font-sans: 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'IBM Plex Sans Arabic', 'Courier New', monospace;
   /*
    * Type scale. Arabic letterforms need more size and leading than Latin at the same nominal

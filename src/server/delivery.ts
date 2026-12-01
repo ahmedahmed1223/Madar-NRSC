@@ -72,7 +72,7 @@ export function openUrl(config: AppConfig, linkUrl: string | undefined): string 
 export function notificationEmail(n: { title: string; message: string; category?: string; linkUrl?: string }, config: AppConfig) {
   const link = openUrl(config, n.linkUrl);
   const absolute = /^https?:\/\//.test(link);
-  const html = `<!doctype html><html lang="ar" dir="rtl"><body style="margin:0;background:#f1f5f9;font-family:Tahoma,Arial,sans-serif">
+  const html = `<!doctype html><html lang="ar" dir="rtl"><body style="margin:0;background:#f1f5f9;font-family:'IBM Plex Sans Arabic',Tahoma,Arial,sans-serif">
 <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:12px;border:1px solid #e2e8f0;overflow:hidden;text-align:right">
 <div style="background:#1e3a8a;color:#fff;padding:14px 20px;font-weight:bold">مدار — ${escapeHtml(categoryName(n.category))}</div>
 <div style="padding:20px">

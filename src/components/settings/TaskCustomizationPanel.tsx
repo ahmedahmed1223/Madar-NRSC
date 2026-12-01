@@ -279,37 +279,36 @@ export function TaskCustomizationPanel() {
           <h3 className="text-sm font-bold text-slate-900">تخصيص المهام والتصنيفات والقوالب</h3>
           <p className="text-xs text-slate-600">اضبط تصنيفات المهام، القوالب السريعة، والحقول المخصصة لتناسب فرق التحرير والتشغيل والدعم.</p>
         </div>
-        <div role="tablist" aria-label="أقسام تخصيص المهام" className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'categories'}
-            onClick={() => setTab('categories')}
-            className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 ${tab === 'categories' ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600'}`}
-          >
-            <FolderKanban className="size-3.5" aria-hidden="true" />
-            التصنيفات ({categories.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'templates'}
-            onClick={() => setTab('templates')}
-            className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 ${tab === 'templates' ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600'}`}
-          >
-            <FileText className="size-3.5" aria-hidden="true" />
-            القوالب ({templates.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'fields'}
-            onClick={() => setTab('fields')}
-            className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 ${tab === 'fields' ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600'}`}
-          >
-            <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-            الحقول المخصصة ({fields.length})
-          </button>
+        <div role="tablist" aria-label="أقسام تخصيص المهام" className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1 text-xs font-bold">
+          {([
+            { id: 'categories', label: `التصنيفات (${categories.length})`, icon: FolderKanban },
+            { id: 'templates', label: `القوالب (${templates.length})`, icon: FileText },
+            { id: 'fields', label: `الحقول المخصصة (${fields.length})`, icon: SlidersHorizontal },
+          ] as const).map((item, index, list) => (
+            <button
+              key={item.id}
+              id={`task-custom-tab-${item.id}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              tabIndex={tab === item.id ? 0 : -1}
+              onClick={() => setTab(item.id)}
+              onKeyDown={(event) => {
+                const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1
+                  : event.key === 'ArrowLeft' ? (index + 1) % list.length
+                  : event.key === 'ArrowRight' ? (index + list.length - 1) % list.length : undefined;
+                if (nextIndex === undefined) return;
+                event.preventDefault();
+                const next = list[nextIndex].id;
+                setTab(next);
+                document.getElementById(`task-custom-tab-${next}`)?.focus();
+              }}
+              className={`inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-lg px-3 ${tab === item.id ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+            >
+              <item.icon className="size-3.5" aria-hidden="true" />
+              {item.label}
+            </button>
+          ))}
         </div>
       </div>
 

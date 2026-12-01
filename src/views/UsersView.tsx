@@ -409,17 +409,29 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
       </div>
 
       {/* Tabs Navigation */}
-      <div role="tablist" aria-label="المستخدمون والأدوار" className="flex items-center gap-1 border-b border-slate-200">
+      <div role="tablist" aria-label="المستخدمون والأدوار" className="flex flex-wrap items-center gap-1 border-b border-slate-200">
         {([
           { id: 'DIRECTORY', label: `الحسابات (${users.length})`, icon: UsersIcon },
           { id: 'WORKSPACE', label: 'مساحة الصلاحيات', icon: KeyRound },
-        ] as const).map((t) => (
+        ] as const).map((t, index, list) => (
           <button
             key={t.id}
+            id={`users-tab-${t.id}`}
             type="button"
             role="tab"
             aria-selected={activeTab === t.id}
+            tabIndex={activeTab === t.id ? 0 : -1}
             onClick={() => void changeActiveTab(t.id)}
+            onKeyDown={(event) => {
+              const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1
+                : event.key === 'ArrowLeft' ? (index + 1) % list.length
+                : event.key === 'ArrowRight' ? (index + list.length - 1) % list.length : undefined;
+              if (nextIndex === undefined) return;
+              event.preventDefault();
+              const next = list[nextIndex].id;
+              void changeActiveTab(next);
+              document.getElementById(`users-tab-${next}`)?.focus();
+            }}
             className={`-mb-px min-h-11 px-4 border-b-2 text-sm font-bold transition-colors flex items-center gap-2 ${
               activeTab === t.id ? 'border-blue-600 text-slate-900' : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}

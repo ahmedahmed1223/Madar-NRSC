@@ -59,12 +59,31 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
           {canControl ? 'أنت تتحكم في البث: الانتقال بين الفقرات يظهر فوراً لدى الاستديو والملقن وكل الأقسام.' : 'متابعة مباشرة لما على الهواء (التحكم للمخرج والكنترول).'}
         </p>
       </div>
-      <div role="tablist" aria-label="وضع الهواء" className="flex gap-2 border-b border-slate-200 pb-2 text-xs font-bold">
+      <div role="tablist" aria-label="وضع الهواء" className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 text-xs font-bold">
         {([
           ['CONTROL', 'التحكم بالبث'],
           ['ASRUN', 'سجل البث الفعلي'],
-        ] as const).map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`min-h-11 px-3 py-2 rounded-xl ${tab === id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+        ] as const).map(([id, label], index, list) => (
+          <button
+            key={id}
+            id={`onair-tab-${id}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            tabIndex={tab === id ? 0 : -1}
+            onClick={() => setTab(id)}
+            onKeyDown={(event) => {
+              const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1
+                : event.key === 'ArrowLeft' ? (index + 1) % list.length
+                : event.key === 'ArrowRight' ? (index + list.length - 1) % list.length : undefined;
+              if (nextIndex === undefined) return;
+              event.preventDefault();
+              const next = list[nextIndex][0];
+              setTab(next);
+              document.getElementById(`onair-tab-${next}`)?.focus();
+            }}
+            className={`min-h-11 px-3 py-2 rounded-xl ${tab === id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+          >
             {label}
           </button>
         ))}
