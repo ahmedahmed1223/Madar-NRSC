@@ -1,12 +1,12 @@
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { DEPARTMENTS, departmentIdOf } from '../../shared/departments';
 import React, { useCallback, useState, useEffect, useRef } from 'react';
-import { Hash, MessagesSquare, Send, X } from 'lucide-react';
+import { Download, FileText, Hash, Link2, MessagesSquare, Send, X } from 'lucide-react';
 import { User as UserType } from '../../types';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { intercomCommand, intercomState, navigateTo, routeChanged } from '../../services/uiEvents';
-import { canonicalMessageChannel, isPrivateChannel, MAX_MESSAGE_CHARS, parseChannel, unreadByChannel } from '../../shared/chat';
+import { CHAT_REF_KINDS, canonicalMessageChannel, chatFileUrl, chatRefLink, isPrivateChannel, MAX_MESSAGE_CHARS, parseChannel, unreadByChannel } from '../../shared/chat';
 import { clearSentMessageDraft, messagePosition, rememberMessagePosition, saveMessageDraft, scrollToMessage, selectPublicMessageChannel, useMessageWorkspace } from '../../services/messageWorkspace';
 import { useLiveData } from '../../hooks/useLiveData';
 import { PinnedAnnouncement, usePinnedAnnouncement } from '../messages/PinnedAnnouncement';
@@ -237,7 +237,36 @@ export const NewsroomIntercomDrawer: React.FC<NewsroomIntercomDrawerProps> = ({
                   </span>
                 </div>
 
-                <p className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.text}</p>
+                {msg.text && <p className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.text}</p>}
+                {msg.ref && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      navigateTo.emit(chatRefLink(msg.ref!));
+                    }}
+                    className="w-full text-right flex items-center gap-2 px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-blue-700 hover:bg-blue-50 text-xs font-bold"
+                  >
+                    <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block text-2xs font-normal text-slate-600">{CHAT_REF_KINDS.find((k) => k.id === msg.ref!.kind)?.name}</span>
+                      <span className="block truncate">{msg.ref.title}</span>
+                    </span>
+                  </button>
+                )}
+                {(msg.attachments || []).map((a) =>
+                  a.mimeType.startsWith('image/') ? (
+                    <a key={a.id} href={chatFileUrl(a)} target="_blank" rel="noopener noreferrer" className="block">
+                      <img src={chatFileUrl(a)} alt={a.name} loading="lazy" className="max-h-48 w-auto rounded-xl border border-black/10" />
+                    </a>
+                  ) : (
+                    <a key={a.id} href={chatFileUrl(a)} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 text-xs">
+                      <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate font-bold">{a.name}</span>
+                      <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    </a>
+                  )
+                )}
               </div>
             ))}
           </div>

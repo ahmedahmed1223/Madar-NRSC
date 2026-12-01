@@ -308,18 +308,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {primaryAction && <button type="button" onClick={primaryAction.run} className="min-h-11 self-start inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700 md:self-end">
-          <primaryAction.Icon className="size-4" aria-hidden="true" />
-          {primaryAction.label}
-        </button>}
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-end">
+          {primaryAction && <button type="button" onClick={primaryAction.run} className="min-h-11 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700">
+            <primaryAction.Icon className="size-4" aria-hidden="true" />
+            {primaryAction.label}
+          </button>}
+          {canOpen('tasks') && RbacService.hasPermission(currentUser, 'tasks.create') && primaryAction?.label !== 'مهمة جديدة' && (
+            <button type="button" onClick={onCreateTask} className="min-h-11 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
+              <CheckSquare className="size-4 text-blue-600" aria-hidden="true" />
+              مهمة جديدة
+            </button>
+          )}
+        </div>
       </header>
 
       {canOpen('news') && criticalNews.length > 0 && (
         <section aria-labelledby="dashboard-critical-title" className="rounded-xl border border-red-200 bg-red-50">
-          <h2 id="dashboard-critical-title" className="flex items-center gap-2 px-4 pt-3 pb-2 text-sm font-bold text-red-800">
-            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-            مواد بأولوية حرجة <span className="font-mono tabular-nums">{criticalNews.length}</span>
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-2">
+            <h2 id="dashboard-critical-title" className="flex items-center gap-2 text-sm font-bold text-red-800">
+              <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+              مواد بأولوية حرجة <span className="font-mono tabular-nums">{criticalNews.length}</span>
+            </h2>
+            {criticalNews.length > 2 && (
+              <button type="button" onClick={() => onNavigate('NEWS')} className="text-xs font-bold text-red-800 hover:underline">
+                عرض الكل ({criticalNews.length})
+              </button>
+            )}
+          </div>
           <ul className="divide-y divide-red-200 border-t border-red-200">
             {criticalNews.slice(0, 2).map(item => (
               <li key={item.id}>
@@ -645,9 +660,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
                 .slice(0, 4)
                 .map((task) => (
-                <div
+                <button
+                  type="button"
                   key={task.id}
-                  className="p-3 rounded-xl bg-slate-50/70 border border-slate-200/60 space-y-1.5"
+                  onClick={() => onNavigate('TASKS')}
+                  className="w-full text-right p-3 rounded-xl bg-slate-50/70 hover:bg-slate-100/80 border border-slate-200/60 space-y-1.5 transition-colors"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-xs font-bold text-slate-800 leading-snug">
@@ -672,7 +689,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       )}
                     </span>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>}
@@ -693,9 +710,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </button>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-2">
               {guests.slice(0, 3).map((guest) => (
-                <div key={guest.id} className="flex items-center gap-3">
+                <button
+                  type="button"
+                  key={guest.id}
+                  onClick={() => onNavigate('GUESTS')}
+                  className="w-full text-right flex items-center gap-3 p-1.5 -mx-1.5 rounded-lg hover:bg-slate-50 transition-colors"
+                >
                   <Avatar src={guest.avatarUrl} name={guest.fullName} className="w-10 h-10 rounded-full ring-1 ring-slate-200" />
                   <div className="truncate flex-1">
                     <span className="text-xs font-bold text-slate-800 block truncate">
@@ -708,7 +730,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span className="text-2xs text-slate-500 shrink-0 tabular-nums">
                     {guest.totalAppearances ? `${guest.totalAppearances} ظهور` : 'جديد'}
                   </span>
-                </div>
+                </button>
               ))}
             </div>
           </div>

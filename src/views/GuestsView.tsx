@@ -301,10 +301,22 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
               {canManage && (guest.phone || guest.email || guest.notes) && (
               <div className="text-xs text-slate-700 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
                 {guest.phone && (
-                  <a href={`tel:${guest.phone.replace(/[^\d+]/g, '')}`} className="flex items-center gap-2 min-h-11 sm:min-h-8 hover:text-blue-700 hover:underline" aria-label={`اتصال بـ ${guest.fullName}: ${guest.phone}`}>
-                    <Phone className="w-3.5 h-3.5 shrink-0 text-slate-500" aria-hidden />
-                    <span dir="ltr" className="min-w-0 tabular-nums [overflow-wrap:anywhere]">{guest.phone}</span>
-                  </a>
+                  <div className="flex items-center justify-between gap-2">
+                    <a href={`tel:${guest.phone.replace(/[^\d+]/g, '')}`} className="flex items-center gap-2 min-h-11 sm:min-h-8 hover:text-blue-700 hover:underline min-w-0" aria-label={`اتصال بـ ${guest.fullName}: ${guest.phone}`}>
+                      <Phone className="w-3.5 h-3.5 shrink-0 text-slate-500" aria-hidden />
+                      <span dir="ltr" className="min-w-0 tabular-nums [overflow-wrap:anywhere]">{guest.phone}</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(guest.phone).catch(() => {});
+                      }}
+                      className="shrink-0 px-2 py-1 rounded-md text-2xs font-bold text-blue-700 hover:bg-blue-50"
+                      aria-label={`نسخ رقم هاتف ${guest.fullName}`}
+                    >
+                      نسخ
+                    </button>
+                  </div>
                 )}
                 {guest.email && (
                   <a href={`mailto:${guest.email}`} className="flex items-center gap-2 min-h-11 sm:min-h-8 hover:text-blue-700 hover:underline" title={guest.email}>
@@ -332,12 +344,6 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
                       : 'عدد الظهور غير متاح لحسابك.'}
                 </p>
               )}
-              {guestSummary?.appearanceHistory.slice(0, 3).map((a) => (
-                <div key={a.episodeId} className="flex items-center justify-between gap-2 text-2xs">
-                  <span className="truncate text-slate-700">{a.programName} — {a.episodeTitle}</span>
-                  <span className="tabular-nums shrink-0">{arabicDate(a.date)}</span>
-                </div>
-              ))}
             </div>
             {canManage && (
               <div className="flex items-center gap-1 border-t border-slate-100 mt-3 pt-2">

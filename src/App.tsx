@@ -164,7 +164,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
   const stories = useCollection(['stories', 'categories'], () => apiService.getStories());
   const newsList = useCollection(['news', 'categories', 'sources'], () => apiService.getNews());
   const [reviewQueueIds, setReviewQueueIds] = useState<string[]>([]);
-  const [newsReturnDesk, setNewsReturnDesk] = useState<'news' | 'breaking'>('news');
+  const [newsReturnDesk, setNewsReturnDesk] = useState<'news' | 'breaking' | 'wires'>('news');
   const [newBreaking, setNewBreaking] = useState(false);
   const [requestSegmentId, setRequestSegmentId] = useState<string | undefined>();
   useEffect(() => {
@@ -443,7 +443,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
   const handleConvertWire = (wire: WireItem) => {
     setNewBreaking(false);
-    setNewsReturnDesk('news');
+    setNewsReturnDesk('wires');
     const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const paragraphs = (wire.summary || '').split('\n').filter(Boolean).map((p) => `<p>${escape(p)}</p>`).join('');
     const known = sources.find((s) => s.id === wire.sourceId);

@@ -26,7 +26,7 @@ export const DriftIndicator: React.FC<{ drift: number; size?: 'panel' | 'wall'; 
       aria-live="off"
       aria-label={`التوقيت: ${st.label}${amount ? ` ${amount}` : ''}`}
       data-drift={st.kind}
-      className={`theme-fixed inline-flex items-center justify-center gap-3 rounded-2xl font-black leading-none ${TONE[st.level]} ${
+      className={`theme-fixed inline-flex items-center justify-center gap-3 rounded-2xl font-bold leading-none ${TONE[st.level]} ${
         big ? 'px-8 py-5 text-5xl xl:text-7xl' : 'px-5 py-3 text-2xl sm:text-3xl'
       } ${className}`}
     >
@@ -34,7 +34,7 @@ export const DriftIndicator: React.FC<{ drift: number; size?: 'panel' | 'wall'; 
         {GLYPH[st.kind]}
       </span>
       <span>{st.label}</span>
-      {amount && <span className="tabular-nums">{amount}</span>}
+      {amount && <span className="font-mono tabular-nums">{amount}</span>}
     </div>
   );
 };

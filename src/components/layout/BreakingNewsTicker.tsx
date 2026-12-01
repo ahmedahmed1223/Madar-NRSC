@@ -99,18 +99,20 @@ export const BreakingNewsTicker: React.FC<BreakingNewsTickerProps> = ({
             <button
               type="button"
               onClick={handlePrev}
-              className="p-1 hover:bg-white/20 rounded transition-colors text-white"
+              className="min-h-9 min-w-9 inline-flex items-center justify-center hover:bg-white/20 rounded transition-colors text-white"
               title="الخبر السابق"
+              aria-label="الخبر السابق"
             >
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={handleNext}
-              className="p-1 hover:bg-white/20 rounded transition-colors text-white"
+              className="min-h-9 min-w-9 inline-flex items-center justify-center hover:bg-white/20 rounded transition-colors text-white"
               title="الخبر التالي"
+              aria-label="الخبر التالي"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -118,20 +120,22 @@ export const BreakingNewsTicker: React.FC<BreakingNewsTickerProps> = ({
         <button
           type="button"
           onClick={() => setIsPaused(!isPaused)}
-          className="p-1.5 hover:bg-white/20 rounded-lg transition-colors text-white"
+          className="min-h-9 min-w-9 inline-flex items-center justify-center hover:bg-white/20 rounded-lg transition-colors text-white"
           title={isPaused ? 'استئناف التمرير التلقائي' : 'إيقاف مؤقت'}
+          aria-label={isPaused ? 'استئناف التمرير التلقائي' : 'إيقاف مؤقت'}
         >
-          {isPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+          {isPaused ? <Play className="w-3.5 h-3.5" aria-hidden="true" /> : <Pause className="w-3.5 h-3.5" aria-hidden="true" />}
         </button>
 
         {onDismiss && (
           <button
             type="button"
             onClick={() => onDismiss(activeItem.id)}
-            className="p-1.5 hover:bg-white/20 rounded-lg transition-colors text-red-200 hover:text-white"
+            className="min-h-9 min-w-9 inline-flex items-center justify-center hover:bg-white/20 rounded-lg transition-colors text-red-200 hover:text-white"
             title="إخفاء من شريط البث"
+            aria-label="إخفاء من شريط البث"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         )}
       </div>

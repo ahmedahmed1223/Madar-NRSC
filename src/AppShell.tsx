@@ -13,7 +13,7 @@ const App = lazy(() => import('./App'));
 type Phase = 'checking' | 'login' | 'change-password' | 'loading-data' | 'ready' | 'error' | 'offline';
 
 const FullScreenMessage: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans text-white" dir="rtl">
+  <div className="theme-fixed min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans text-white" dir="rtl">
     <div className="flex flex-col items-center gap-3 text-sm font-semibold text-center">{children}</div>
   </div>
 );

@@ -1065,6 +1065,28 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 ))}
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setPreviewNews(null)}
+                className="min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold"
+              >
+                إغلاق
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = previewNews.id;
+                  setPreviewNews(null);
+                  onEditNews(targetId);
+                }}
+                className="min-h-11 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+              >
+                <Edit2 className="w-4 h-4" aria-hidden="true" />
+                فتح في المحرر
+              </button>
+            </div>
           </div>
         )}
       </Modal>

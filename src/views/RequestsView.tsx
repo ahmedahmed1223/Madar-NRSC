@@ -515,13 +515,13 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                     إلغاء الطلب
                   </button>
                 )}
-                {isRequester && r.status === 'OPEN' && (
+                {(isRequester || canManage) && r.status === 'OPEN' && (
                   <button type="button" onClick={() => { setEditing(r); setFormOpen(true); }} className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">
                     <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
                     تعديل
                   </button>
                 )}
-                {isRequester && r.status === 'OPEN' && (
+                {(isRequester || canManage) && r.status === 'OPEN' && (
                   <button
                     type="button"
                     onClick={async () => {
@@ -538,6 +538,11 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                 {(isRequester || managesRequest) && r.status === 'DONE' && !r.reviewAccepted && <button type="button" className="min-h-11 rounded-lg bg-emerald-700 px-3 text-xs font-bold text-white" onClick={() => changeStatus(r, { reviewAccepted: true }, 'قُبل التسليم وأُشعر المنفذ')}>قبول التسليم</button>}
                 {(isRequester || managesRequest) && r.status === 'DONE' && (
                   <button type="button" onClick={async () => { const note = await promptDialog({ title: 'إعادة التسليم للتعديل', label: 'ما المطلوب تعديله؟', required: true, multiline: true }); if (note?.trim()) void changeStatus(r, { status: 'ACCEPTED', reviewAccepted: false, reviewNote: note.trim() }, 'أُعيد التسليم للتعديل مع الملاحظة'); }} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600">
+                    إعادة فتح
+                  </button>
+                )}
+                {(isRequester || managesRequest) && ['REJECTED', 'CANCELLED'].includes(r.status) && (
+                  <button type="button" onClick={() => changeStatus(r, { status: 'OPEN' }, 'أُعيد فتح الطلب')} className="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">
                     إعادة فتح
                   </button>
                 )}

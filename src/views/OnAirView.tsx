@@ -20,7 +20,7 @@ import { navigateTo } from '../services/uiEvents';
 import { AsRunPanel } from '../components/onair/AsRunPanel';
 import { segmentGuests } from '../shared/episodePlan';
 import React, { useEffect, useState } from 'react';
-import { ArrowUpRight, ChevronLeft, ChevronRight, Megaphone, MonitorPlay, Play, Search, Square } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, ExternalLink, Lock, Megaphone, MonitorPlay, Play, Search, Square, Unlock } from 'lucide-react';
 import type { Episode, User } from '../types';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
@@ -50,6 +50,7 @@ interface OnAirViewProps {
 export const OnAirView: React.FC<OnAirViewProps> = (props) => {
   const [tab, setTab] = useState<'CONTROL' | 'ASRUN'>('CONTROL');
   const canControl = canControlOnAir(props.currentUser, (p) => RbacService.hasPermission(props.currentUser, p));
+  const liveNow = apiService.getOnAirStates().find((s) => s.status === 'LIVE');
   return (
     <div className="space-y-4">
       <div>
@@ -68,6 +69,14 @@ export const OnAirView: React.FC<OnAirViewProps> = (props) => {
           </button>
         ))}
       </div>
+      {tab === 'ASRUN' && liveNow && (
+        <div role="status" className="theme-fixed flex flex-wrap items-center justify-between gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white">
+          <span>بث مباشر جارٍ الآن: {liveNow.programName ? `${liveNow.programName} — ` : ''}{liveNow.episodeTitle}</span>
+          <button type="button" onClick={() => setTab('CONTROL')} className="min-h-9 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/25">
+            العودة للتحكم بالبث
+          </button>
+        </div>
+      )}
       {tab === 'CONTROL' ? <OnAirControl {...props} /> : <AsRunPanel currentUser={props.currentUser} />}
     </div>
   );
@@ -104,8 +113,10 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const episodeId = selectedShowId ?? defaultShowId;
   const [error, setError] = useState<string | null>(null);
   const [commandPending, setCommandPending] = useState(false);
+  const [shortcutsLocked, setShortcutsLocked] = useState(false);
   const [rundownQuery, setRundownQuery] = useState('');
   const [cueText, setCueText] = useState('');
+  const [cueLevel, setCueLevel] = useState<Cue['level']>('urgent');
   const [cueTargets, setCueTargets] = useState<string[]>([]);
   const [instructionText, setInstructionText] = useState('');
   const [instructionRecipient, setInstructionRecipient] = useState<{ showId: string; userId: string }>();
@@ -187,7 +198,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
 
   // Keyboard: Space/Left = next, Right = previous (RTL), while live.
   useEffect(() => {
-    if (!canControl || !live || !connected) return;
+    if (!canControl || !live || !connected || shortcutsLocked) return;
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || commandPending || document.querySelector('[role=dialog], [role=alertdialog]') || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A', 'SUMMARY'].includes(tag) || (e.target as HTMLElement)?.isContentEditable) return;
@@ -202,6 +213,19 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  const handleSelectShow = async (nextId: string) => {
+    if (live && nextId !== episodeId) {
+      const ok = await confirmDialog({
+        title: 'تبديل العرض أثناء البث المباشر',
+        message: 'يوجد بث مباشر جارٍ حالياً. هل تريد الانتقال لعرض شاشة أخرى؟ (لن يتوقف البث الحالي).',
+        confirmLabel: 'تبديل العرض',
+        cancelLabel: 'البقاء هنا',
+      });
+      if (!ok) return;
+    }
+    onSelectShow(nextId);
+  };
 
   const start = async () => {
     if (!episode || !rundown.length || !connected || bulletinBlocked) return;
@@ -227,6 +251,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
   const remainingCls = !timing ? '' : timing.remaining < 0 ? 'text-red-400' : timing.remaining <= 30 ? 'text-amber-300' : 'text-emerald-300';
   const selectedTitle = episode ? `${episode.programName} — ${episode.title}` : '';
   const nextSegment = timing?.next ?? (!live && state?.status !== 'ENDED' ? rundown[0] : undefined);
+  const canOpenSelectedRundown = Boolean(episode && (isBulletin ? canOpenBulletin : canOpenEpisode));
   const liveStory = live ? bulletinStories.find(story => story.id === state?.currentSegmentId) : undefined;
   const mediaIssue = live ? issues.find(issue => ['VIDEO', 'MEDIA_REVIEW', 'MEDIA_RIGHTS'].includes(issue.code) &&
     (issue.storyId === liveStory?.id || issue.storyId === nextSegment?.id)) : undefined;
@@ -242,7 +267,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
       <div className="flex flex-wrap items-end gap-2 min-w-0">
         <div className="min-w-0 w-full sm:w-80 max-w-full space-y-1">
           <label htmlFor="onair-show" className="block text-xs font-semibold text-slate-700">الحلقة أو النشرة</label>
-          <select id="onair-show" value={episodeId} onChange={(e) => onSelectShow(e.target.value)} title={selectedTitle || undefined} className="min-h-11 px-3 border border-slate-300 rounded-xl text-xs font-semibold bg-white w-full min-w-0 truncate">
+          <select id="onair-show" value={episodeId} onChange={(e) => void handleSelectShow(e.target.value)} title={selectedTitle || undefined} className="min-h-11 px-3 border border-slate-300 rounded-xl text-xs font-semibold bg-white w-full min-w-0 truncate">
             <option value="">{candidates.length ? 'اختر الحلقة أو النشرة' : 'لا توجد حلقات قادمة'}</option>
             {episode && !candidates.some(candidate => candidate.id === episode.id) && <option value={episode.id}>{selectedTitle}</option>}
             {candidates.map((e) => (
@@ -257,6 +282,16 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
             <button type="button" onClick={() => onOpenStudioScreen(episode.id)} className="min-h-11 inline-flex items-center gap-1.5 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700">
               <MonitorPlay className="w-4 h-4" aria-hidden />
               شاشة الاستديو
+            </button>
+          )}
+          {episode && canOpenSelectedRundown && (
+            <button
+              type="button"
+              onClick={() => navigateTo.emit(isBulletin ? `/bulletins/${encodeURIComponent(episode.id)}` : `/episodes/${encodeURIComponent(episode.id)}`)}
+              className="min-h-11 inline-flex items-center gap-1.5 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+            >
+              <ExternalLink className="w-4 h-4" aria-hidden />
+              فتح الرانداون
             </button>
           )}
       </div>
@@ -384,7 +419,18 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                     </button>
                   </>
                 )}
-                {live && <span className="text-xs text-slate-300 self-center">المسافة أو ← للتالي، → للسابق</span>}
+                {live && (
+                  <button
+                    type="button"
+                    onClick={() => setShortcutsLocked((v) => !v)}
+                    aria-pressed={shortcutsLocked}
+                    className={`min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold ${shortcutsLocked ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'}`}
+                  >
+                    {shortcutsLocked ? <Lock className="w-3.5 h-3.5" aria-hidden="true" /> : <Unlock className="w-3.5 h-3.5" aria-hidden="true" />}
+                    {shortcutsLocked ? 'الاختصارات مقفلة' : 'قفل الاختصارات'}
+                  </button>
+                )}
+                {live && !shortcutsLocked && <span className="text-xs text-slate-300 self-center">المسافة أو ← للتالي، → للسابق</span>}
               </fieldset>
             )}
           </section>
@@ -471,7 +517,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                       if (instructionText.trim() && await sendInstruction(instructionText, 'info')) setInstructionText('');
                     }} className="flex gap-2">
                       <input value={instructionText} onChange={e => setInstructionText(e.target.value)} maxLength={120} aria-label="نص توجيه المذيع" placeholder="توجيه قصير…" className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs" />
-                      <button type="submit" disabled={!instructionText.trim()} className="min-h-11 shrink-0 rounded-lg bg-slate-800 px-2 text-xs font-bold text-white disabled:opacity-50">إرسال</button>
+                      <button type="submit" disabled={!instructionText.trim()} className="min-h-11 shrink-0 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 text-xs font-bold text-white disabled:opacity-50">إرسال</button>
                     </form>
                   </fieldset>
                   {!connected && <p role="status" className="text-xs text-slate-600">يتطلب إرسال التوجيهات اتصالاً بالخادم.</p>}
@@ -501,12 +547,31 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (cueText.trim()) sendCue(cueText, 'urgent');
+                      if (cueText.trim()) sendCue(cueText, cueLevel);
                     }}
-                    className="flex gap-2"
+                    className="space-y-2"
                   >
-                    <input value={cueText} onChange={(e) => setCueText(e.target.value)} maxLength={300} placeholder="تنبيه مخصص..." aria-label="نص التنبيه" className="min-h-11 min-w-0 flex-1 px-3 py-2 border border-slate-300 rounded-lg text-xs" />
-                    <button type="submit" disabled={!cueText.trim() || !connected || commandPending} className="min-h-11 shrink-0 px-3 py-2 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700 disabled:opacity-50">إرسال</button>
+                    <div className="flex flex-wrap gap-1" role="group" aria-label="مستوى التنبيه">
+                      {([
+                        ['info', 'عادي'],
+                        ['standby', 'استعداد'],
+                        ['urgent', 'عاجل'],
+                      ] as const).map(([lvl, lbl]) => (
+                        <button
+                          key={lvl}
+                          type="button"
+                          aria-pressed={cueLevel === lvl}
+                          onClick={() => setCueLevel(lvl)}
+                          className={`min-h-9 px-2.5 py-1 rounded-lg text-2xs font-bold border ${cueLevel === lvl ? (lvl === 'urgent' ? 'bg-red-600 text-white border-red-600' : lvl === 'standby' ? 'bg-amber-500 text-black border-amber-500' : 'bg-blue-600 text-white border-blue-600') : 'bg-white border-slate-200 text-slate-600'}`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <input value={cueText} onChange={(e) => setCueText(e.target.value)} maxLength={300} placeholder="تنبيه مخصص..." aria-label="نص التنبيه" className="min-h-11 min-w-0 flex-1 px-3 py-2 border border-slate-300 rounded-lg text-xs" />
+                      <button type="submit" disabled={!cueText.trim() || !connected || commandPending} className={`min-h-11 shrink-0 px-3 py-2 rounded-lg text-xs font-bold disabled:opacity-50 ${cueLevel === 'urgent' ? 'bg-red-600 text-white hover:bg-red-700' : cueLevel === 'standby' ? 'bg-amber-500 text-black hover:bg-amber-400' : 'bg-blue-600 text-white hover:bg-blue-700'}`}>إرسال</button>
+                    </div>
                   </form>
                   <div className="space-y-1.5">
                     {myCues.map((c) => (

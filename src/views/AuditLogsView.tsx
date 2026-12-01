@@ -167,6 +167,14 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
           </div>
           <button
             type="button"
+            onClick={() => window.print()}
+            disabled={shownCount === 0}
+            className="no-print inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            طباعة السجل
+          </button>
+          <button
+            type="button"
             onClick={exportCsv}
             disabled={shownCount === 0}
             className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"

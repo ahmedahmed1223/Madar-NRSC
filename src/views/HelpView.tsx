@@ -125,7 +125,18 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew,
       </div>
 
       {articles.length === 0 ? (
-        <p className="text-center text-xs text-slate-500 py-10 bg-white border border-dashed border-slate-300 rounded-2xl">لا توجد نتائج. جرّب كلمات أخرى.</p>
+        <div className="text-center text-xs text-slate-500 py-10 bg-white border border-dashed border-slate-300 rounded-2xl space-y-2">
+          <p>لا توجد نتائج. جرّب كلمات أخرى.</p>
+          {(query || onlyMine) && (
+            <button
+              type="button"
+              onClick={() => { setQuery(''); setOnlyMine(false); }}
+              className="min-h-11 px-3 text-xs font-bold text-blue-700 hover:underline"
+            >
+              مسح البحث وعرض كل المقالات
+            </button>
+          )}
+        </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <nav aria-label="موضوعات المساعدة" className="bg-white border border-slate-200 rounded-2xl p-2 h-fit space-y-1">
@@ -145,12 +156,21 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew,
           </nav>
           {active && (
             <article className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 space-y-5">
-              <header>
-                <h2 className="text-lg font-bold text-slate-900">{active.title}</h2>
-                <p className="text-xs text-slate-500 mt-1">{active.summary}</p>
-                {active.departments.length > 0 && (
-                  <p className="text-2xs text-slate-500 mt-1">الأقسام: {active.departments.map((id) => departmentName(id, departments)).join('، ')}</p>
-                )}
+              <header className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">{active.title}</h2>
+                  <p className="text-xs text-slate-500 mt-1">{active.summary}</p>
+                  {active.departments.length > 0 && (
+                    <p className="text-2xs text-slate-500 mt-1">الأقسام: {active.departments.map((id) => departmentName(id, departments)).join('، ')}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="no-print min-h-10 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+                >
+                  طباعة الدليل
+                </button>
               </header>
               {active.sections.map((s) => (
                 <section key={s.heading} className="space-y-2">

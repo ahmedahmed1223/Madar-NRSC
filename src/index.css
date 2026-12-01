@@ -139,7 +139,8 @@
    */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not(.input-bare):focus,
   select:focus,
-  textarea:not(.input-bare):focus {
+  textarea:not(.input-bare):focus,
+  [contenteditable="true"]:not(.input-bare):focus {
     outline: none !important;
     border-color: var(--color-blue-500) !important;
     box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-blue-500) 28%, transparent) !important;
@@ -523,12 +524,17 @@ details[open] > summary.flex::after {
 @media (pointer: coarse) {
   main button:not([data-compact]),
   main [role='tab'],
-  main select,
+  main select:not([data-compact]),
+  #form-page-root button:not([data-compact]),
+  #form-page-root select:not([data-compact]),
+  [role='dialog'] button:not([data-compact]),
   header button {
     min-height: 44px;
   }
   header button,
-  main button:not([data-compact]) {
+  main button:not([data-compact]),
+  #form-page-root button:not([data-compact]),
+  [role='dialog'] button:not([data-compact]) {
     min-width: 44px;
   }
   main a:not([data-compact]) {

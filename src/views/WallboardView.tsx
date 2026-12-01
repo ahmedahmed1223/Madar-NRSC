@@ -1,20 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveData } from '../hooks/useLiveData';
+import { useAirConnection } from '../hooks/useAirConnection';
+import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { apiService } from '../services/api';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { stationTimeZone } from '../shared/dates';
 import { isBreakingLive } from '../shared/newsWorkflow';
+import { formatClock, liveTiming } from '../shared/onair';
 import { secondsUntilStart } from '../shared/stationTime';
 import { isTaskClosed } from '../shared/taskWorkflow';
 import { mmss } from '../shared/bulletins';
 
 export function WallboardView() {
   const revision = useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'news', 'tasks', 'productionCards', 'settings'], 15_000);
+  const connected = useAirConnection();
   const [now, clock] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => clock(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
   const data = useMemo(() => ({
     shows: apiService.getAirShows(),
     sessions: apiService.getOnAirStates(),
@@ -25,6 +30,11 @@ export function WallboardView() {
   }), [revision]);
   const live = data.sessions.filter(session => session.status === 'LIVE');
   const liveIds = new Set(live.map(session => session.episodeId));
+  const liveShows = live.map(session => {
+    const show = data.shows.find(item => item.id === session.episodeId);
+    const timing = liveTiming(session, show, now);
+    return { session, show, timing };
+  });
   const next = data.shows.flatMap(show => {
     const remaining = secondsUntilStart(show.broadcastDate, show.startTime, now, data.zone);
     return !show.deletedAt && !liveIds.has(show.id) && !['CANCELLED', 'ARCHIVED', 'BROADCASTED'].includes(show.status) && remaining !== null && remaining >= 0
@@ -40,11 +50,37 @@ export function WallboardView() {
   });
 
   return (
-    <main dir="rtl" className="min-h-dvh bg-slate-950 px-[max(1rem,3vw)] py-[max(1rem,3vh)] text-slate-100">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-800 pb-5">
-        <h1 className="text-2xl font-bold md:text-4xl">شاشة غرفة الأخبار</h1>
+    <main dir="rtl" className="theme-fixed min-h-dvh bg-slate-950 px-[max(1rem,3vw)] py-[max(1rem,3vh)] text-slate-100">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
+        <h1 className="no-strap text-2xl font-bold md:text-4xl">شاشة غرفة الأخبار</h1>
         <time dir="ltr" aria-live="off" className="font-mono text-3xl tabular-nums sm:text-5xl">{new Date(now).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'medium' })}</time>
       </header>
+      <div className="mt-4">
+        <AirSourceStatus connected={connected} />
+      </div>
+      {liveShows.length > 0 && (
+        <section aria-label="على الهواء الآن" className="mt-5 rounded-2xl border border-red-500/60 bg-red-950/40 p-4 sm:p-5">
+          <div className="flex items-center gap-2 text-red-300">
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse" aria-hidden="true" />
+            <h2 className="text-lg font-bold md:text-xl">على الهواء الآن</h2>
+          </div>
+          <ul className="mt-3 divide-y divide-red-900/60">
+            {liveShows.map(({ session, show, timing }) => (
+              <li key={session.id} className="flex flex-wrap items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                <div className="min-w-0">
+                  <strong className="block text-xl font-bold text-white md:text-2xl">{show?.title || session.episodeTitle}</strong>
+                  {timing?.current && <span className="mt-1 block text-sm text-slate-200 md:text-base">الفقرة الحالية: {timing.current.title}</span>}
+                </div>
+                {timing && (
+                  <bdi dir="ltr" aria-live="off" className={`font-mono text-3xl font-bold tabular-nums md:text-4xl ${timing.remaining < 0 ? 'text-red-400' : timing.remaining <= 30 ? 'text-amber-300' : 'text-emerald-300'}`}>
+                    {formatClock(timing.remaining)}
+                  </bdi>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.2fr_1fr]">
         <section className="min-w-0 border-slate-800 lg:border-e lg:pe-6">
           <h2 className="text-lg font-semibold text-slate-300 md:text-2xl">البث القادم</h2>

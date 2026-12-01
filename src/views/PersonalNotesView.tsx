@@ -168,9 +168,14 @@ function AccountNotes({ userId, focusId, onClearFocus }: { userId: string; focus
           <label className="flex min-h-11 items-center gap-2 text-sm">
             <input type="checkbox" checked={draft.pinned} onChange={event => setDraft({ ...draft, pinned: event.target.checked })} /> تثبيت في القائمة وإظهارها في الملصقات
           </label>
-          <button type="submit" disabled={busy || pending(draft.id) || !draft.title.trim()} className={`${action} bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50`}>
-            <FileText className="size-4" aria-hidden="true" /> {busy || pending(draft.id) ? 'بانتظار التأكيد' : 'حفظ الملاحظة'}
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button type="button" disabled={busy} onClick={() => setDraft(null)} className={secondary}>
+              إلغاء
+            </button>
+            <button type="submit" disabled={busy || pending(draft.id) || !draft.title.trim()} className={`${action} bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50`}>
+              <FileText className="size-4" aria-hidden="true" /> {busy || pending(draft.id) ? 'بانتظار التأكيد' : 'حفظ الملاحظة'}
+            </button>
+          </div>
           </fieldset>
         </form>}
       </FormPage>
