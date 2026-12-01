@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CalendarClock, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { useLiveData } from '../hooks/useLiveData';
 import { apiFetch } from '../services/http';

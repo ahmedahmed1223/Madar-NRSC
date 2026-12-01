@@ -56,7 +56,7 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'dashboard', label: 'الرئيسية', keywords: 'لوحة القيادة عملي' },
   { nav: 'wires', label: 'المصادر', keywords: 'برقيات وكالات rss خلاصات', permission: 'news.view' },
   { nav: 'news', label: 'الأخبار', keywords: 'غرفة الأخبار' },
-  { nav: 'breaking', label: 'العاجل', keywords: 'خبر عاجل' },
+  { nav: 'breaking', label: 'العاجل والجرافيك', keywords: 'خبر عاجل جرافيك cg شريط موجز لقطة البث' },
   { nav: 'bulletins', label: 'النشرات', keywords: 'رانداون النشرة' },
   { nav: 'stories', label: 'التغطيات' },
   { nav: 'diary', label: 'أجندة التغطية', keywords: 'الاحداث' },

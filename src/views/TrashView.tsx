@@ -95,9 +95,14 @@ function SectionTrashView({ section, onOpen }: { section: TrashScreen; onOpen: (
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 id="trash-title" className="text-2xl font-bold text-slate-900">محذوفات {TRASH_SCREEN_LABELS[section]}</h1>
-          <TrashLink path={'/' + section} onOpen={onOpen} className="mt-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600">
-            العودة إلى {TRASH_SCREEN_LABELS[section]}
-          </TrashLink>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <TrashLink path={'/' + section} onOpen={onOpen} className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600">
+              العودة إلى {TRASH_SCREEN_LABELS[section]}
+            </TrashLink>
+            <TrashLink path="/trash" onOpen={onOpen} className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-blue-600">
+              كل سلال المحذوفات
+            </TrashLink>
+          </div>
         </div>
         <button type="button" disabled={loading || !!restoring} onClick={() => refresh()} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60">
           <RefreshCw className="size-4" aria-hidden="true" /> تحديث السلة
