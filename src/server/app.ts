@@ -49,10 +49,12 @@ import { bulletinImportRouter } from './bulletinImportRouter';
 import { mediaUploadPersistence, queueCopiesForUpload, registerStorageRoutes, sendStoredFile } from './storage';
 import path from 'path';
 import fs from 'fs';
+import { accountSecurityAdminError } from './permissionChanges';
 import {
   CSRF_HEADER,
   buildAuthContext,
   csrfGuard,
+  loadRoles,
   parseCookies,
   passwordChangeGuard,
   SESSION_COOKIE,
@@ -334,7 +336,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.post('/api/v1/admin/sessions/revoke', requirePermission('users.suspend_delete'), (req: ApiRequest, res) => {
     const target = db.getRow('users', String(req.body?.userId || ''))?.d as User | undefined;
     if (!target) throw new HttpError(404, 'المستخدم غير موجود');
-    if (target.role === 'SUPER_ADMIN' && req.auth!.user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'فقط مدير النظام العام ينهي جلسات مدير عام');
+    const denied = accountSecurityAdminError(req.auth!, target, loadRoles(db), departmentsOf(db.getRow('settings', SINGLETON_ID)?.d));
+    if (denied) throw new HttpError(403, denied);
     // My own other devices are signed out; this one stays.
     db.deleteUserSessions(target.id, target.id === req.auth!.user.id ? req.auth!.sessionId : undefined);
     audit(req.auth!.user, 'SESSIONS_REVOKED', 'USER', target.id, 'SECURITY', `إنهاء كل جلسات: ${target.fullName}`, req.ip);
@@ -679,8 +682,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     if (collection === 'workflowTemplates' || !HISTORY_COLLECTIONS.has(collection)) throw new HttpError(404, 'لا يوجد سجل نسخ لهذا النوع');
     res.setHeader('Cache-Control', 'no-store');
     const record = db.getRow(collection, req.params.id)?.d;
-    if (record && !canRead(req.auth!, collection, record)) throw new HttpError(403, MODULE_UNAVAILABLE);
-    res.json({ success: true, data: db.listHistory(collection, req.params.id) });
+    const history = db.listHistory(collection, req.params.id);
+    const subject = record ?? history[0]?.data;
+    if (subject && !canRead(req.auth!, collection, subject)) throw new HttpError(403, MODULE_UNAVAILABLE);
+    res.json({ success: true, data: history });
   });
 
   // --- Broadcast exports ----------------------------------------------------

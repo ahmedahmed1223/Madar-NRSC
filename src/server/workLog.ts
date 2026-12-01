@@ -659,18 +659,22 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       return;
     }
     const allowed = (entry: { employeeId: string; departmentId: string; stationId?: string }) =>
-      entry.employeeId === auth.user.id || canManage(auth, entry, list);
+      moduleAllowed(auth, 'tasks', entry.stationId) &&
+      (entry.employeeId === auth.user.id || canManage(auth, entry, list));
     const { fieldId, departmentId, templateId, includeRows } = filters.data;
     const indexed = fieldId && departmentId && templateId;
     const candidates = indexed ? db.listWorkLogEntriesWithField(departmentId, templateId, fieldId) : db.listCollection('workLogEntries');
     const entries = candidates.map(row => row.d).filter(allowed)
       .map(entry => redactReferenceFields(auth, entry, list));
-    const completed = indexed && includeRows === '0' ? [] : completions(auth, entry => entry.employeeId === auth.user.id || (
-      !!entry.departmentId && canManage(auth, { departmentId: entry.departmentId, stationId: entry.stationId }, list)
-    ));
+    const completed = indexed && includeRows === '0' ? [] : completions(auth, entry =>
+      moduleAllowed(auth, 'tasks', entry.stationId) &&
+      (entry.employeeId === auth.user.id || (
+        !!entry.departmentId && canManage(auth, { departmentId: entry.departmentId, stationId: entry.stationId }, list)
+      )));
     const timeZone = zone();
-    const automaticReportRows = completed.filter(entry => entry.departmentId && canManage(auth,
-      { departmentId: entry.departmentId, stationId: entry.stationId }, list)).map(entry => ({
+    const automaticReportRows = completed.filter(entry => entry.departmentId &&
+      moduleAllowed(auth, 'tasks', entry.stationId) &&
+      canManage(auth, { departmentId: entry.departmentId, stationId: entry.stationId }, list)).map(entry => ({
       ...entry, departmentId: entry.departmentId!, status: entry.reviewStatus ?? 'recorded' as const,
       templateId: entry.source.kind, workDate: completionDate(entry, timeZone), activityAt: entry.completedAt,
     }));
@@ -685,11 +689,12 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         moduleAllowed(auth, 'tasks', item.stationId) && canManage(auth, { departmentId: item.departmentId, stationId: item.stationId }, list)))) ? [item] : [];
     });
     const pendingReportRows = pendingCg.flatMap(item => item.departmentId &&
+      moduleAllowed(auth, 'tasks', item.stationId) &&
       canManage(auth, { departmentId: item.departmentId, stationId: item.stationId }, list) ? [{
       ...item, departmentId: item.departmentId, status: 'pending' as const, templateId: item.kind,
       source: { kind: item.kind, id: item.id },
     }] : []);
-    const manualReportRows = entries.filter(entry => canManage(auth, entry, list));
+    const manualReportRows = entries.filter(entry => moduleAllowed(auth, 'tasks', entry.stationId) && canManage(auth, entry, list));
     const reportRows = indexed ? manualReportRows : [...manualReportRows, ...automaticReportRows, ...pendingReportRows];
     const reportEmployeeIds = new Set<string>(reportRows.map(entry => entry.employeeId));
     const scopedDepartments = new Set(reportDepartments.map(department => department.id));
@@ -761,6 +766,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       res.status(403).json({ error: 'لا تملك صلاحية إدارة نماذج هذا القسم.' }); return;
     }
     db.writeRow('workLogConfigs', value.departmentId, value, 0, auth.user.id);
+    changed();
     res.json({ success: true });
   });
   router.post('/entries', (req, res) => {

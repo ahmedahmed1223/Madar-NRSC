@@ -236,8 +236,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <BarChart3 className="w-5 h-5 text-blue-600" />
             التقارير
           </h1>
-          <button type="button" className="mt-2 min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-bold"
-            onClick={() => setShowWorkLog(true)}>تقارير سجل العمل</button>
+          {RbacService.canOpenScreen(currentUser, 'work-log-reports') && (
+            <button type="button" className="mt-2 min-h-11 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3 text-xs font-bold text-slate-700"
+              onClick={() => setShowWorkLog(true)}>تقارير سجل العمل</button>
+          )}
           <p className="text-xs text-slate-500 mt-1">
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>

@@ -77,7 +77,7 @@ export function createChatApi(deps: ChatDeps) {
 	// --- GROUP CONVERSATIONS ---
 	function getConversations(): Conversation[] {
 		const me = deps.getCurrentUser().id;
-		return getStored<Conversation[]>(
+		return getSnapshot<Conversation[]>(
 			COLLECTIONS.conversations.storageKey,
 			[],
 		).filter((c) => !c.deletedAt && c.memberIds.includes(me));
@@ -164,7 +164,7 @@ export function createChatApi(deps: ChatDeps) {
 	/** Where I have read up to in each conversation (shared by my devices). */
 	function getChatReads(): ChatReads | undefined {
 		const me = deps.getCurrentUser().id;
-		return getStored<ChatReads[]>(COLLECTIONS.chatReads.storageKey, []).find(
+		return getSnapshot<ChatReads[]>(COLLECTIONS.chatReads.storageKey, []).find(
 			(r) => r.id === me,
 		);
 	}

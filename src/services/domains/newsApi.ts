@@ -66,7 +66,7 @@ export interface NewsRevision {
 
 export function createNewsApi(deps: ApiDomainDeps) {
   function getNewsCorrections(): NewsCorrection[] {
-    return getStored(COLLECTIONS.newsCorrections.storageKey, []);
+    return getSnapshot(COLLECTIONS.newsCorrections.storageKey, []);
   }
 
   async function correctionContext(newsId: string): Promise<{ newsVersion: number; newsTitle: string; newsText: string; records: NewsCorrection[]; historyVersions: number[] }> {
@@ -401,7 +401,7 @@ export function createNewsApi(deps: ApiDomainDeps) {
   }
 
   function getDeletedNews(): NewsItem[] {
-    return getStored<NewsItem[]>(STORAGE_KEYS.NEWS, []).filter((n) => !!n.deletedAt);
+    return getSnapshot<NewsItem[]>(STORAGE_KEYS.NEWS, []).filter((n) => !!n.deletedAt);
   }
 
   function restoreNews(newsId: string): NewsItem {

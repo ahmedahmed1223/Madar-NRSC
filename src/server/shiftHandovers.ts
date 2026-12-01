@@ -43,9 +43,11 @@ export function handoverTarget(db: NewsroomDatabase, auth: AuthContext, referenc
     : reference.collection === 'productionCards' ? auth.can('cards.view') : auth.can('tasks.view');
   return target && !target.deletedAt && permission && canRead(auth, reference.collection, target, (c, id) => db.getRow(c, id)?.d) ? target : null;
 }
-export function projectHandover(db: NewsroomDatabase, auth: AuthContext, row: EntityRow): HandoverRow {
+export function projectHandover(db: NewsroomDatabase, auth: AuthContext, row: EntityRow, receiptsByPublication?: Map<string, any[]>): HandoverRow {
   const { references, lastRemindedAt: _private, ...record } = row.d as ShiftHandover;
-  const receipts = record.state === 'PUBLISHED' ? db.listCollection('handoverReceipts').map(r => r.d).filter(r => r.publicationId === row.id) : [];
+  const receipts = record.state === 'PUBLISHED'
+    ? (receiptsByPublication ? (receiptsByPublication.get(row.id) || []) : db.listCollection('handoverReceipts').map(r => r.d).filter(r => r.publicationId === row.id))
+    : [];
   const recipients = record.state === 'PUBLISHED' ? handoverRosterMembers(db, row.d).map(id => db.getRow('users', id)?.d).filter(u => u && u.isActive && !u.deletedAt).map(u => ({ userId: u.id, userName: u.fullName, received: receipts.some(r => r.userId === u.id) })) : [];
   return { ...row, d: { ...record, references: references.map(ref => {
     const target = handoverTarget(db, auth, ref);
@@ -104,7 +106,15 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
   };
   router.get('/', endpoint(auth => {
     if (!auth.can('handover.view')) deny();
-    return { rows: db.listCollection('shiftHandovers').filter(row => handoverVisible(db, auth, row.d)).sort((a, b) => b.d.updatedAt.localeCompare(a.d.updatedAt)).map(row => projectHandover(db, auth, row)) };
+    const receiptsByPub = new Map<string, any[]>();
+    for (const receiptRow of db.listCollection('handoverReceipts')) {
+      const pubId = receiptRow.d?.publicationId;
+      if (!pubId) continue;
+      const bucket = receiptsByPub.get(pubId);
+      if (bucket) bucket.push(receiptRow.d);
+      else receiptsByPub.set(pubId, [receiptRow.d]);
+    }
+    return { rows: db.listCollection('shiftHandovers').filter(row => handoverVisible(db, auth, row.d)).sort((a, b) => b.d.updatedAt.localeCompare(a.d.updatedAt)).map(row => projectHandover(db, auth, row, receiptsByPub)) };
   }));
   router.get('/:id', endpoint((auth, req) => ({ row: projectHandover(db, auth, accessibleHandover(db, auth, req.params.id)) })));
   router.get('/:id/publication-status', endpoint((auth, req) => {

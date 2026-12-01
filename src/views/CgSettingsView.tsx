@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { cgEndpointOrigin } from '../shared/cgEndpoint';
-import { CgError, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from '../components/cg/CgControls';
+import { CgError, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from '../components/cg/CgControls';
 import { bridgePath, cgCommand, cgModules, defaultCgWorkCounting, type CgIndex, type CgSettings, useCgCommand, useCgQuery } from '../components/cg/cgApi';
 
 export function CgSettingsView() {
@@ -8,7 +8,10 @@ export function CgSettingsView() {
   const [selected, setSelected] = useState('');
   const station = index.data?.stations.find(item => item.id === selected) ?? index.data?.stations[0];
   return <section className={cgPanel}>
-    <CgTitle title="إعدادات جسر الجرافيك" note="اضبط الاتصال والوحدات وأوامر البث لكل محطة." />
+    <header className="space-y-1">
+      <h1 className="strap text-xl font-bold text-slate-900">إعدادات جسر الجرافيك</h1>
+      <p className="text-sm text-slate-600">اضبط الاتصال والوحدات وأوامر البث لكل محطة.</p>
+    </header>
     <CgError error={index.error} />
     {index.pending && <p role="status">جارٍ تحميل المحطات…</p>}
     {index.data?.canConfigure && station ? <>

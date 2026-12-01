@@ -184,12 +184,12 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 	return (
 		<section
 			aria-label="التعاميم والإعلانات"
-			className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6"
+			className="mx-auto max-w-5xl space-y-6"
 			dir="rtl"
 		>
 			<header className="flex items-start gap-3">
 				<div className="rounded-lg border border-slate-200 bg-slate-100 p-3 text-blue-800">
-					<Megaphone />
+					<Megaphone aria-hidden="true" />
 				</div>
 				<div>
 					<h1 className="strap text-xl font-bold">التعاميم والإعلانات</h1>
@@ -204,7 +204,7 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 					className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-5 py-2 text-sm font-bold text-white hover:bg-blue-700"
 					onClick={() => setComposerOpen(true)}
 				>
-					<PenLine size={16} /> تعميم جديد
+					<PenLine size={16} aria-hidden="true" /> تعميم جديد
 				</button>
 			)}
 			<AnnouncementComposer
@@ -237,7 +237,7 @@ export function AnnouncementsView({ currentUser }: { currentUser: User }) {
 							type="button"
 							aria-pressed={showArchived}
 							onClick={() => setShowArchived((value) => !value)}
-							className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold"
+							className={`min-h-11 rounded-lg border px-3 text-sm font-semibold transition-colors ${showArchived ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}
 						>
 							{showArchived ? "إخفاء المؤرشف" : "عرض المؤرشف"}
 						</button>

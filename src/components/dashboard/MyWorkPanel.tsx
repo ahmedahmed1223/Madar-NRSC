@@ -216,7 +216,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
       id: note.id,
       title: note.title,
       meta: note.pinned ? 'مثبتة' : undefined,
-      onClick: () => onNavigate('personal-notes'),
+      onClick: () => onNavigate(`/personal-notes/${encodeURIComponent(note.id)}`),
     }));
 
   const ctx = { requests, media: apiService.getMedia() };
@@ -247,10 +247,11 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
       title: `${c.authorName}: ${c.text}`,
       meta: c.target.title,
       onClick: () => {
-        const [, view, id] = commentLink(c.target).split('/');
+        const link = commentLink(c.target);
+        const [, view, id] = link.split('/');
         if (view === 'news') onOpenNews(id);
         else if (view === 'episodes') onOpenEpisode(id);
-        else onNavigate(view);
+        else onNavigate(link);
       },
     }));
 
@@ -369,11 +370,15 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
           </div>}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {canOpen('roster') && (
-            <span className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs font-semibold ${myDuty ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600'}`}>
+          {(canOpen('roster') || canOpen('my-roster')) && (
+            <button
+              type="button"
+              onClick={() => onNavigate(canOpen('my-roster') ? '/my-roster' : '/roster')}
+              className={`inline-flex min-h-11 items-center gap-1 rounded-md px-2.5 py-1 text-2xs font-semibold transition-colors ${myDuty ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'text-slate-600 hover:bg-slate-100'}`}
+            >
               <UserCheck className="size-3.5 shrink-0" aria-hidden="true" />
               {myDuty ? `مناوب الآن · ${myDuty.shiftLabel ?? shiftName(myDuty.shift)}${myDuty.isLead ? ' (رئيس المناوبة)' : ''}` : 'لست ضمن المناوبة الحالية'}
-            </span>
+            </button>
           )}
           <button type="button" aria-expanded={customizing} aria-controls={customizing ? 'work-section-controls' : undefined} onClick={() => setCustomizing(value => !value)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
             <Settings2 className="size-4" aria-hidden="true" />

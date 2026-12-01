@@ -138,7 +138,11 @@ export function WorkCalendarView({
 			: [],
 		cards: canOpen("cards") ? apiService.getCards() : [],
 		requests: canOpen("requests") ? apiService.getRequests() : [],
-		roster: canOpen("roster") ? apiService.getRoster(addDaysIso(days[0], -1), days[days.length - 1]) : [],
+		roster: canOpen("roster")
+			? apiService.getRoster(addDaysIso(days[0], -1), days[days.length - 1])
+			: RbacService.canOpenScreen(currentUser, "my-roster")
+				? apiService.getRoster(addDaysIso(days[0], -1), days[days.length - 1]).filter((entry) => entry.userId === currentUser.id)
+				: [],
 		bookings: canOpen("bookings") ? apiService.getBookings() : [],
 	};
 	const allEvents = buildWorkCalendar(data, {
@@ -307,7 +311,7 @@ export function WorkCalendarView({
 	};
 	return (
 		<section
-			className="mx-auto max-w-[96rem] space-y-5 p-4 md:p-6"
+			className="mx-auto max-w-[96rem] space-y-5 "
 			dir="rtl"
 			aria-label="تقويم العمل"
 		>

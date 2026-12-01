@@ -114,6 +114,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const usageMap = new Map<string, number>();
   apiService.getNews().forEach((n) => (n.mediaIds || []).forEach((id) => usageMap.set(id, (usageMap.get(id) || 0) + 1)));
   apiService.getEpisodes().forEach((e) => (e.rundown || []).forEach((seg) => (seg.mediaIds || []).forEach((id) => usageMap.set(id, (usageMap.get(id) || 0) + 1))));
+  apiService.getBulletinStories().forEach((s) => { if (s.clipMediaId) usageMap.set(s.clipMediaId, (usageMap.get(s.clipMediaId) || 0) + 1); });
   const usageCount = (id: string) => usageMap.get(id) || 0;
   // Same rule as the server: media.delete, or the owner with upload rights.
   const canDeleteAsset = (a: MediaAsset) =>

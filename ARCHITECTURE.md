@@ -243,3 +243,16 @@ tests/                    اختبارات Vitest (منطق مشترك، API، �
 - خدمات العميل مفصولة إلى `referenceApi/newsApi/productionApi/tasksApi/chatApi/databaseApi`، مع بقاء `ApiService` واجهة توافق للنداءات القائمة.
 - `screenCollections.ts` يحدد مصادر الشاشات التي تقرأ مباشرة؛ لا تجبر كتابة رسالة أو إشعار شاشة غير معنية على تحديث شامل. عدادات الشريط الجانبي مشتركة محليًا.
 - اشتقاق تقرير العبء يجري على الخادم من جميع الصفوف المسموح بها، بما فيها الأخبار المؤرشفة. يلزم اكتمال البيانات قبل تصدير تقارير العميل.
+
+
+## تحديث الوحدات 5.4–5.9 وتدقيق الـ QA
+
+- **سجل العمل وفهرس الحقول (`workLog.ts` و`dbWorkLogFields.ts`):** يدير سجل الإنجاز اليومي والقوالب المخصصة لكل قسم مع فهرس مشتق `work_log_field_index` على SQLite وPostgreSQL، مع فرض `moduleAllowed(auth, 'tasks', stationId)` على مستوى المحطة وإشعار `changed()` عند تحديث القوالب.
+- **جدول دوامي وخطط المناوبات المتكررة (`myRoster.ts` و`rosterPlanPolicy.ts`):** يوفّر مسار `/api/v1/my-roster` المقيّد بورديات الموظف الحالي فقط، مع ربطه في `WorkCalendarView` و`MyWorkPanel` دون اشتراط شاشة `roster` الإدارية.
+- **جسر الجرافيك والمراجعة (`cgBridgeRouter.ts` و`cgWorkReview.ts`):** يتصل بخادم الجرافيك عبر حارس SSRF (`cgBridgeHttp.ts`) ويحفظ الرموز مشفّرة عبر `storedSecrets.ts`، مع استبعاد المهام المحذوفة ناعماً من مراجعة الإنجاز.
+- **استيراد النشرات (`bulletinImportRouter.ts`):** ينشئ النشرة والقصص والمهام المرتبطة ذرياً مع عدم تكرار (idempotency)، والتحقق من `!deletedAt` للبرامج و`moduleAllowed(..., stationId)`.
+- **تقوية الأمان والأداء (QA v5.9):**
+  - حظر تصعيد الصلاحيات إلى `ADMIN` أو لحسابات أعلى صلاحية عبر مسارات إعادة تعيين كلمة المرور و2FA وإنهاء الجلسات (`accountSecurityAdminError`).
+  - تصفية `/api/v1/data/workload-summary` على الخادم وفق `workload.view_all` / `workload.view` / `workload.view_department`، وتقييد تقارير وأرشفة التعاميم بالناشر أو `system.settings`.
+  - تفعيل الفهرس الجزئي `idx_entities_deleted_at` (`IS NOT NULL`)، وإزالة `N+1` في `shiftHandovers` و`findOrphanUploads`، وتوحيد استعلامات PostgreSQL على `JSONB` أصيل مع `SET LOCAL statement_timeout = 0` أثناء الترحيلات وعزل `REPEATABLE READ` في `searchNewsArchiveAsync`.
+  - تحويل دوال القراءة في العميل إلى `getSnapshot`، وتأخير حفظ المسودات المحلية، وتجميع أيقونات `lucide-react` لتقليص الحزم الصغيرة من 201 إلى 141 حزمة.
