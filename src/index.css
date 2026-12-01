@@ -520,6 +520,14 @@ details[open] > summary.flex::after {
   transform: rotate(-135deg);
 }
 
+@media (display-mode: standalone) {
+  body {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    overscroll-behavior-y: none;
+  }
+}
+
 /* Touch controls retain their visual size with a finger-sized hit area. */
 @media (pointer: coarse) {
   main button:not([data-compact]),

@@ -6,8 +6,12 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
   "orientation": "any",
-  "background_color": "#0b2930",
+  "background_color": "#0f172a",
   "theme_color": "#0b2930",
   "dir": "rtl",
   "lang": "ar",
@@ -16,12 +20,26 @@
     {
       "src": "/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "shortcuts": [
@@ -33,10 +51,24 @@
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "إدارة الرانداون",
-      "short_name": "الرانداون",
-      "description": "تسلسل وتوقيت فقرات البث المباشر",
-      "url": "/episodes",
+      "name": "سجل العمل",
+      "short_name": "سجل العمل",
+      "description": "تسجيل الإنجازات اليومية ومتابعة سجل العمل",
+      "url": "/work-log",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "المهام والتكليفات",
+      "short_name": "المهام",
+      "description": "متابعة المهام المسندة والتكليفات اليومية",
+      "url": "/tasks",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "النشرات والرانداون",
+      "short_name": "النشرات",
+      "description": "إعداد النشرات وتسلسل فقرات البث المباشر",
+      "url": "/bulletins",
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]

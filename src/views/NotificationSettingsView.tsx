@@ -7,6 +7,7 @@ import { confirmSaved } from '../services/confirmSave';
 import { currentPushSubscription, disablePush, enablePush, pushSupport } from '../services/push';
 import { useLiveData } from '../hooks/useLiveData';
 import { NotificationHistory } from '../components/layout/NotificationHistory';
+import { PWAInstallButton } from '../components/common/PWAInstallButton';
 import { DEFAULT_CHANNELS, MAX_WATCH_WORDS, normalizeWatchPhrase, NOTIFICATION_CATEGORIES, NotificationCategory, NotificationPrefs, wantsDelivery } from '../shared/notifications';
 
 type Delivery = Awaited<ReturnType<typeof apiService.getDeliveryStatus>>;
@@ -180,6 +181,8 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
         <p className="text-xs text-slate-600">يظهر تنبيه في الجرس فور حفظ خبر جديد أو تحديث يضيف كلمة تتابعها إلى العنوان أو الملخص أو النص أو الوسوم.</p>
         <WatchWordsEditor label="كلمة لمتابعة الأخبار" words={prefs.newsWatchWords || []} disabled={saving} onChange={newsWatchWords => update({ newsWatchWords })} />
       </section>
+
+      <PWAInstallButton variant="card" />
 
       {/* Devices */}
       <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-label="الأجهزة والبريد">
