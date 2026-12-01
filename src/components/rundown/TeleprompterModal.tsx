@@ -344,11 +344,9 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
   return (
     <div ref={modalRef} role="dialog" aria-modal="true" aria-label="الملقّن" className="theme-fixed fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-amber-300" dir="rtl">
       {currentUser.id === userId && <PresenterInstruction user={currentUser} showId={episodeId} mirror={isMirrored} />}
-      {pronNotes.length > 0 && (
-        <div className={isMirrored ? 'scale-x-[-1]' : ''}>
-          <PronunciationPanel notes={pronNotes} floating dark />
-        </div>
-      )}
+      <div className={`h-32 shrink-0 overflow-auto px-3 ${isMirrored ? 'scale-x-[-1]' : ''}`}>
+        <PronunciationPanel notes={pronNotes} dark />
+      </div>
       {storageFailed && <p role="status" className="px-3 text-sm text-amber-300">تعذر حفظ إعدادات القراءة على الجهاز. ستطبق في هذه النافذة.</p>}
       {/* Studio Prompter Top Bar */}
       <div className="p-3 bg-zinc-950 border-b border-zinc-700 flex flex-wrap gap-3 items-center justify-between shrink-0">
