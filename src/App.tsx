@@ -39,7 +39,7 @@ import { Topbar } from './components/layout/Topbar';
 import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
-import { DashboardView, WiresView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
+import { DashboardView, WiresView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
 import { CgNewsroomView, WorkLogView } from './components/layout/appViews';
 import type { SettingsSection } from './views/SettingsView';
 
@@ -1283,6 +1283,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
 
             {activeNav === 'tests' && (currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && <TestingView />}
 
+            {activeNav === 'my-roster' && <MyRosterView key={currentUser.id} currentUser={currentUser} />}
             {activeNav === 'roster' && <RosterView users={allUsers} currentUser={currentUser} onNavigate={openLink} focusId={focusId} />}
 
             {activeNav === 'bulletins' &&

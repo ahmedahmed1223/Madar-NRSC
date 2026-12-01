@@ -4,6 +4,13 @@ import type { WorkLogTemplate } from './workLogTemplates';
 
 export type WorkLogReviewStatus = 'recorded' | 'pending' | 'approved' | 'returned';
 
+export type WorkLogReportTemplate = {
+  departmentId: string;
+  id: string;
+  title: string;
+  fields: { id: string; label: string }[];
+};
+
 export interface WorkLogReportEntry {
   employeeId: string;
   departmentId: string;
@@ -96,18 +103,19 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
     label: string;
     kind: WorkLogTemplate['fields'][number]['kind'];
     filled: number;
-    numbers: number[];
+    numbers: Map<string, { count: number; sum: number }>;
     choices: Map<string, number>;
   }>();
   for (const row of rows) {
     if (row.status !== 'approved' && row.status !== 'recorded') continue;
     for (const field of row.templateSnapshot?.fields ?? []) {
       // Different departments and changed field definitions can carry different units.
-      const key = JSON.stringify([row.departmentId, row.templateId, field.id, field.label, field.kind, field.options, field.referenceKind]);
+      const key = JSON.stringify([row.departmentId, row.templateId, field.id, field.label, field.kind, field.options, field.referenceKind,
+        field.durationFrom, field.durationTo]);
       let group = groups.get(key);
       if (!group) {
         group = { departmentId: row.departmentId, templateId: row.templateId, fieldId: field.id,
-          label: field.label, kind: field.kind, filled: 0, numbers: [], choices: new Map() };
+          label: field.label, kind: field.kind, filled: 0, numbers: new Map(), choices: new Map() };
         groups.set(key, group);
       }
       const value = row.values?.[field.id];
@@ -115,22 +123,30 @@ function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {
           (Array.isArray(value) && !value.length)) continue;
       group.filled++;
       if ((field.kind === 'number' || field.kind === 'duration') && typeof value === 'number' && Number.isFinite(value)) {
-        group.numbers.push(value);
+        const day = group.numbers.get(row.workDate) ?? { count: 0, sum: 0 };
+        day.count++;
+        day.sum += value;
+        group.numbers.set(row.workDate, day);
       }
       const options = field.kind === 'checkbox' && typeof value === 'boolean'
         ? [value ? 'نعم' : 'لا']
         : field.kind === 'choice' || field.kind === 'multiChoice' || field.kind === 'date' || field.kind === 'tags'
           ? Array.isArray(value) ? [...new Set(value)] : typeof value === 'string' ? [value] : []
-          : field.kind === 'reference' && row.referenceLabels?.[field.id] ? [row.referenceLabels[field.id]]
+          : (field.kind === 'reference' || field.kind === 'attachment') && row.referenceLabels?.[field.id] ? [row.referenceLabels[field.id]]
             : field.kind === 'referenceList' ? [...new Set(Object.values(row.referenceListLabels?.[field.id] ?? {}))] : [];
       for (const option of options) group.choices.set(option, (group.choices.get(option) ?? 0) + 1);
     }
   }
-  return [...groups.values()].map(({ numbers, choices, ...field }) => {
-    const sum = numbers.reduce((total, value) => total + value, 0);
+  return [...groups].map(([groupId, { numbers, choices, ...field }]) => {
+    const numericDays = [...numbers].sort(([a], [b]) => a.localeCompare(b)).map(([date, day]) => ({
+      date, count: day.count, sum: day.sum, average: day.sum / day.count,
+    }));
+    const sum = numericDays.reduce((total, day) => total + day.sum, 0);
+    const count = numericDays.reduce((total, day) => total + day.count, 0);
     return {
-      ...field,
-      numeric: numbers.length ? { count: numbers.length, sum, average: sum / numbers.length } : null,
+      ...field, groupId,
+      numeric: count ? { count, sum, average: sum / count } : null,
+      numericDays,
       breakdown: [...choices].map(([value, count]) => ({ value, count })),
     };
   });

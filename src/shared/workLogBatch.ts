@@ -1,6 +1,6 @@
 import { ENTITY_ID_PATTERN } from './collections';
 import { normalizeArabic } from './search';
-import type { WorkLogField, WorkLogTemplate } from './workLogTemplates';
+import { WORK_LOG_NO_REFERENCE, type WorkLogField, type WorkLogTemplate } from './workLogTemplates';
 
 export type WorkLogSource = {
   kind: 'task' | 'news' | 'episode' | 'bulletin' | 'media' | 'productionCard' | 'departmentRequest' | 'cgBulletin' | 'cgDaily';
@@ -26,6 +26,27 @@ export const WORK_LOG_TAG_MAX = 80;
 export const WORK_LOG_REFERENCE_LIST_MAX = 20;
 export const WORK_LOG_MAX_FIELDS = 60;
 
+/** Clear dependent employee selections when the chosen department changes. */
+export function patchWorkLogValues(template: WorkLogTemplate, values: Record<string, WorkLogFieldValue>,
+  fieldId: string, value: WorkLogFieldValue): Record<string, WorkLogFieldValue> {
+  const next = { ...values, [fieldId]: value };
+  if (values[fieldId] !== value) {
+    const controller = template.fields.find(item => item.id === fieldId);
+    for (const field of template.fields) {
+      if (field.referenceDepartmentField === fieldId && Boolean(field.managerOnly) === Boolean(controller?.managerOnly)) next[field.id] = '';
+    }
+  }
+  return next;
+}
+
+export function workLogReferenceDepartment(template: WorkLogTemplate, field: WorkLogField,
+  values: Record<string, WorkLogFieldValue>): string | undefined {
+  const controller = template.fields.find(item => item.id === field.referenceDepartmentField);
+  if (!controller || !workLogFieldVisible(controller, values)) return undefined;
+  const value = values[controller.id];
+  return typeof value === 'string' && ENTITY_ID_PATTERN.test(value) ? value : undefined;
+}
+
 export function normalizeWorkLogTags(tags: readonly string[]) {
   const seen = new Set<string>();
   return tags.map(tag => tag.trim()).filter(tag => {
@@ -40,6 +61,7 @@ export function workLogFieldVisible(field: WorkLogField, values: Readonly<Record
   const condition = field.visibleWhen;
   if (!condition) return true;
   const value = values[condition.fieldId];
+  if (typeof value === 'boolean') return value && condition.values.includes('true');
   return typeof value === 'string' ? condition.values.includes(value)
     : Array.isArray(value) && value.some(item => condition.values.includes(item));
 }
@@ -116,7 +138,8 @@ export function workLogEntriesError(entries: readonly WorkLogDraftEntry[], templ
             value.every(item => ENTITY_ID_PATTERN.test(item));
           break;
         case 'reference':
-          valid = typeof value === 'string' && value.length <= 160 && ENTITY_ID_PATTERN.test(value);
+          valid = value === WORK_LOG_NO_REFERENCE ? field.allowNoReference === true
+            : typeof value === 'string' && ENTITY_ID_PATTERN.test(value);
           break;
         case 'tags':
           valid = Array.isArray(value) && value.length <= WORK_LOG_TAGS_MAX &&

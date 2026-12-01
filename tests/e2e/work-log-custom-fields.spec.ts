@@ -17,6 +17,7 @@ test('staff expands a long draft, records tags and searches for a programme by i
       fields: [
         { id: 'summary', label: 'تفاصيل الإنجاز', kind: 'longText', required: true },
         { id: 'subject', label: 'البرنامج', kind: 'reference', referenceKind: 'program', required: true },
+        { id: 'delivery', label: 'تم التسليم لقسم', kind: 'reference', referenceKind: 'department', required: true, allowNoReference: true },
         { id: 'tags', label: 'وسوم الإنتاج', kind: 'tags', required: true },
       ],
     };
@@ -67,12 +68,17 @@ test('staff expands a long draft, records tags and searches for a programme by i
     await expect(page.getByText('لا توجد سجلات مطابقة ضمن صلاحياتك.')).toBeVisible();
     await expect(reference).toHaveValue(programme.id);
     await expect(reference.getByRole('option', { name: programme.title, exact: true })).toHaveCount(1);
+    const delivery = page.getByRole('combobox', { name: 'تم التسليم لقسم *', exact: true });
+    await expect(delivery).toHaveValue('');
+    await expect(delivery).toHaveAttribute('required', '');
+    await delivery.selectOption({ label: 'بدون' });
     await page.getByRole('button', { name: 'حفظ الدفعة' }).click();
     await expect(page.getByText('حُفظت دفعة الإنجازات.')).toBeVisible();
 
     const row = page.getByRole('row').filter({ hasText: programme.title });
     await row.getByRole('button', { name: 'التفاصيل' }).click();
     await expect(page.getByText('إعداد', { exact: true })).toBeVisible();
+    await expect(page.getByText('بدون', { exact: true })).toBeVisible();
     await expect(page.getByText(body, { exact: true })).toBeHidden();
     await page.getByText('عرض النص الكامل', { exact: true }).click();
     await expect(page.getByText(body, { exact: true })).toBeVisible();

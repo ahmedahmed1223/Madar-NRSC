@@ -8,6 +8,7 @@ import { departmentsOf } from "../../shared/departments";
 import { taskCategoriesOf } from "../../shared/taskCustomization";
 import { stepTypesOf } from "../../shared/productionCards";
 import { summarizeOperationalWork } from "../../shared/operationalReports";
+import { ReportBarChart } from "./ReportBarChart";
 
 type Filters = { days: string; category: string; department: string };
 type Preset = Filters & { name: string };
@@ -33,43 +34,6 @@ function readPresets(key: string): Preset[] {
 		return [];
 	}
 }
-function Bars({
-	title,
-	rows,
-	label = (value) => value,
-}: {
-	title: string;
-	rows: { name: string; count: number }[];
-	label?: (value: string) => string;
-}) {
-	const max = Math.max(1, ...rows.map((row) => row.count));
-	return (
-		<div>
-			<h3 className="text-xs font-bold text-slate-700">{title}</h3>
-			{!rows.length && (
-				<p className="mt-2 text-xs text-slate-500">
-					لا توجد بيانات ضمن الفترة.
-				</p>
-			)}
-			<ul className="mt-2 space-y-2">
-				{rows.map((row) => (
-					<li key={row.name} className="text-xs">
-						<div className="flex justify-between gap-2">
-							<span>{label(row.name)}</span>
-							<b>{row.count}</b>
-						</div>
-						<div aria-hidden="true" className="mt-1 h-2 rounded bg-slate-100">
-							<div
-								className="h-2 rounded bg-blue-600"
-								style={{ width: `${(100 * row.count) / max}%` }}
-							/>
-						</div>
-					</li>
-				))}
-			</ul>
-		</div>
-	);
-}
 export function OperationalReports() {
 	const revision = useLiveData(
 		["tasks", "productionCards", "settings", "users"],
@@ -87,7 +51,9 @@ export function OperationalReports() {
 	);
 	const [name, setName] = useState("");
 	const [error, setError] = useState("");
+	const query = new URLSearchParams(filters).toString();
 	const [report, setReport] = useState<{
+		query: string;
 		summary: ReturnType<typeof summarizeOperationalWork>;
 		departmentIds: string[];
 		categoryIds: string[];
@@ -96,18 +62,18 @@ export function OperationalReports() {
 	useEffect(() => {
 		const controller = new AbortController();
 		setLoading(true);
-		const params = new URLSearchParams(filters);
 		void apiFetch<{
 			data: {
 				summary: ReturnType<typeof summarizeOperationalWork>;
 				departmentIds: string[];
 				categoryIds: string[];
 			};
-		}>(`/api/v1/data/operational-summary?${params}`, {
+		}>(`/api/v1/data/operational-summary?${query}`, {
 			signal: controller.signal,
 		})
 			.then((result) => {
-				setReport(result.data);
+				if (controller.signal.aborted) return;
+				setReport({ query, ...result.data });
 				setError("");
 			})
 			.catch((failure) => {
@@ -120,9 +86,10 @@ export function OperationalReports() {
 				if (!controller.signal.aborted) setLoading(false);
 			});
 		return () => controller.abort();
-	}, [filters.days, filters.category, filters.department, revision]);
+	}, [query, revision]);
 	if (!canTasks && !canCards) return null;
-	const summary = report?.summary || summarizeOperationalWork([]);
+	const currentReport = report?.query === query ? report : undefined;
+	const summary = currentReport?.summary || summarizeOperationalWork([]);
 
 	const labels = new Map([
 		...taskCategoriesOf(settings).map(
@@ -212,7 +179,7 @@ export function OperationalReports() {
 				<button
 					type="button"
 					className={select}
-					disabled={loading || !report}
+					disabled={loading || !currentReport}
 					onClick={() =>
 						downloadCsv("operational-report", [
 							["المؤشر", "القيمة"],
@@ -254,15 +221,29 @@ export function OperationalReports() {
 					<div key={String(title)} className="rounded-lg bg-slate-50 p-3">
 						<dt className="text-xs text-slate-600">{title}</dt>
 						<dd className="mt-1 text-xl font-bold text-slate-900">
-							{loading || !report ? "—" : value}
+							{loading || !currentReport ? "—" : value}
 						</dd>
 					</div>
 				))}
 			</dl>
-			<div className="grid gap-5 sm:grid-cols-2">
-				<Bars title="توزيع التصنيفات" rows={summary.categories} label={label} />
-				<Bars title="أسباب التعطل الحالية" rows={summary.blockedReasons} />
-			</div>
+			{currentReport && (
+				<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+					<ReportBarChart title="الأعمال حسب حالة الإنجاز" rows={[
+						{ id: "completed", label: "مكتملة", value: summary.completed },
+						{ id: "other", label: "غير مكتملة", value: summary.total - summary.completed },
+					]} />
+					<ReportBarChart title="عدد الأعمال حسب التصنيف" rows={summary.categories.map((row) => ({
+						id: row.name,
+						label: label(row.name),
+						value: row.count,
+					}))} />
+					<ReportBarChart title="عدد الأعمال حسب سبب التعطل" rows={summary.blockedReasons.map((row) => ({
+						id: row.name,
+						label: row.name,
+						value: row.count,
+					}))} />
+				</div>
+			)}
 			<div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
 				<input
 					aria-label="اسم التقرير المحفوظ"

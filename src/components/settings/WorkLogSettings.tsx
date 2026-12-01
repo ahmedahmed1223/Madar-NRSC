@@ -44,10 +44,17 @@ function validate(config: Config) {
         .some(item => item?.kind !== 'time' || Boolean(item.managerOnly) !== Boolean(field.managerOnly))) {
         return { templateId: template.id, error: 'حقل مدة «' + field.label + '» يحتاج إلى وقتَي بدء وانتهاء ضمن نطاق التعبئة نفسه.' };
       }
+      if (field.referenceScope === 'visibleStations' && field.referenceDepartmentField) {
+        const controller = lookup(field.referenceDepartmentField);
+        if (controller?.kind !== 'reference' || controller.referenceKind !== 'department' || (controller.managerOnly && !field.managerOnly)) {
+          return { templateId: template.id, error: 'اختر حقل قسم متاحًا لحقل «' + field.label + '» أو أزل الربط.' };
+        }
+      }
       if (field.visibleWhen) {
         const controlling = lookup(field.visibleWhen.fieldId);
-        if (!controlling || !hasOptions(controlling) || controlling.visibleWhen || (controlling.managerOnly && !field.managerOnly) ||
-          !field.visibleWhen.values.length || field.visibleWhen.values.some(value => !cleanOptions(controlling).includes(value))) {
+        const options = controlling?.kind === 'checkbox' ? ['true'] : controlling && hasOptions(controlling) ? cleanOptions(controlling) : [];
+        if (!controlling || controlling.visibleWhen || (controlling.managerOnly && !field.managerOnly) ||
+          !field.visibleWhen.values.length || field.visibleWhen.values.some(value => !options.includes(value))) {
           return { templateId: template.id, error: 'راجع شرط ظهور الحقل «' + field.label + '» واختر إجابة صالحة.' };
         }
       }
@@ -60,6 +67,11 @@ function normalizedField(field: WorkLogField, id = field.id): WorkLogField {
   return { id, label: field.label.trim(), kind: field.kind, required: Boolean(field.required),
     ...(hasOptions(field) && { options: cleanOptions(field) }),
     ...((field.kind === 'reference' || field.kind === 'referenceList') && { referenceKind: field.referenceKind }),
+    ...(field.kind === 'reference' && field.allowNoReference && { allowNoReference: true }),
+    ...(field.kind === 'reference' && ['department', 'employee'].includes(field.referenceKind ?? '') && field.referenceScope &&
+      { referenceScope: field.referenceScope }),
+    ...(field.kind === 'reference' && field.referenceKind === 'employee' && field.referenceScope && field.referenceDepartmentField &&
+      { referenceDepartmentField: field.referenceDepartmentField }),
     ...(field.section?.trim() && { section: field.section.trim() }),
     ...(field.visibleWhen && { visibleWhen: field.visibleWhen }),
     ...(field.managerOnly && { managerOnly: true }),
@@ -72,7 +84,7 @@ function normalizedField(field: WorkLogField, id = field.id): WorkLogField {
 function normalize(config: Config): Config {
   return { ...configValue(config), templates: config.templates.map(template => ({
     ...template, title: template.title.trim(), fields: template.fields.map(field => normalizedField(field)),
-  })), ...(config.fieldPresets && { fieldPresets: config.fieldPresets.map(field => normalizedField(field)) }) };
+  })), ...(config.fieldPresets && { fieldPresets: config.fieldPresets.map(field => normalizedField({ ...field, referenceDepartmentField: undefined })) }) };
 }
 
 function configValue({ departmentId, graceDays, templates, requireApproval, fieldPresets }: Config): Config {
@@ -118,7 +130,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
 
   function saveFieldPreset(field: WorkLogField) {
     if (!editing || library.length >= workLogLimit || field.kind === 'duration') return;
-    field = { ...field, visibleWhen: undefined };
+    field = { ...field, visibleWhen: undefined, referenceDepartmentField: undefined };
     const issue = validateField(field);
     if (issue) { setError(issue); return; }
     const existing = library.some(item => JSON.stringify(normalizedField(item, '')) === JSON.stringify(normalizedField(field, '')));
@@ -146,6 +158,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
     const fieldIds = new Map(source.fields.map(field => [field.id, source.profile ? field.id : crypto.randomUUID()]));
     const fields = source.fields.map(field => normalizedField({
       ...field, ...(field.visibleWhen && { visibleWhen: { ...field.visibleWhen, fieldId: fieldIds.get(field.visibleWhen.fieldId)! } }),
+      referenceDepartmentField: field.referenceDepartmentField && fieldIds.get(field.referenceDepartmentField),
       durationFrom: field.durationFrom && fieldIds.get(field.durationFrom),
       durationTo: field.durationTo && fieldIds.get(field.durationTo),
     }, fieldIds.get(field.id)!));

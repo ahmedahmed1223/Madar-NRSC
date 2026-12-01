@@ -5,7 +5,7 @@ import { CgError, cgButton, cgInput, cgPanel, cgRow } from '../components/cg/CgC
 import { CgUrgents } from '../components/cg/CgUrgents';
 import { CgBulletins } from '../components/cg/CgBulletins';
 import { CgTicker } from '../components/cg/CgTicker';
-import { CgScreenCapture } from '../components/cg/CgScreenCapture';
+import { CgBroadcastCaptureLink } from '../components/cg/CgScreenCapture';
 
 type Tab = CgModule | 'local';
 
@@ -45,7 +45,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
           {new Date(status.checkedAt).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
         </time></>}
       </div>
-      <CgScreenCapture bridgeLiveUrl={active === 'urgent' ? undefined : station.bridgeLiveUrl} />
+      {active !== 'urgent' && station.bridgeLiveUrl && <CgBroadcastCaptureLink bridgeLiveUrl={station.bridgeLiveUrl} />}
     </div>}
     {!station.allowAir && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">أوامر البث معطّلة لهذه المحطة.</p>}
     {active && <FilterTabs<Tab> tabs={tabs} active={active} onChange={setSection} label="أقسام غرفة الأخبار" />}

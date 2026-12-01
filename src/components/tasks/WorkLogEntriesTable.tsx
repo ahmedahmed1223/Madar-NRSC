@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Eye, Link2, Search, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Eye, Link2, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
 import { appLocale } from '../../shared/dateFormat';
 import { stationWall } from '../../shared/stationTime';
@@ -52,7 +52,7 @@ type GroupOptions = { departments: { id: string; name: string }[]; employees: { 
 const emptyGroups = { departmentId: '', employeeId: '', stationId: '' };
 
 export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone,
-  originalPath, linkedWork, onOpenLink, renderDetails, actions }: {
+  originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, busy, actions }: {
   employeeId?: string;
   groups?: GroupOptions;
   refreshVersion: number;
@@ -64,6 +64,9 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   linkedWork: (entry: RecordEntry) => { path: string; label: string } | undefined;
   onOpenLink: (path: string) => void;
   renderDetails: (entry: RecordEntry) => ReactNode;
+  onEdit: (entry: RecordEntry) => void;
+  onDelete: (entry: RecordEntry, title: string) => void;
+  busy: boolean;
   actions?: ReactNode;
 }) {
   const [period, setPeriod] = useState<Period>('week');
@@ -127,7 +130,9 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-labelledby="work-log-entries-title" aria-busy={canQuery && !invalidRange && !current}>
     <header className="grid gap-3 px-3 py-4 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="work-log-entries-title" className="text-base font-bold">الإنجازات المسجّلة</h2>
+        <h2 id="work-log-entries-title" className="text-base font-bold">
+          {showReviewFilter ? 'الإنجازات المسجّلة' : 'الإنجازات السابقة'}
+        </h2>
         {actions}
         {showReviewFilter && pending > 0 && <button type="button" className={button}
           onClick={() => { resetFilters(); setPeriod('all'); setSource('manual'); setStatus('pending'); setOwnReview(true); }}>
@@ -152,7 +157,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
       </div>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))]">
         <div className="grid min-w-0 gap-2 sm:col-span-2 lg:col-span-1">
-          <FilterTabs label="عرض سجل العمل" tabs={periods} active={period} onChange={next => { setPeriod(next); setPage(1); }} />
+          <FilterTabs<Period> label="عرض سجل العمل" tabs={periods} active={period} onChange={next => { setPeriod(next); setPage(1); }} />
           {period === 'custom' && <div className="grid min-w-0 gap-2 sm:grid-cols-2">
             <label className="grid min-w-0 gap-1 text-xs font-semibold">بداية الفترة
               <input type="date" className={control} value={custom.from} max={custom.to || undefined}
@@ -233,7 +238,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
           <th scope="col" className={wide + ' w-32 text-start'}>النوع</th>
           <th scope="col" className={wide + ' w-32 text-start'}>الحالة</th>
           <th scope="col" className={wide + ' w-32 text-start'}>تاريخ العمل</th>
-          <th scope="col" className="w-28 px-2 py-3 text-start">الإجراء</th>
+          <th scope="col" className="w-28 px-2 py-3 text-start">الإجراءات</th>
         </tr>
       </thead>
       {pageRows.map(row => {
@@ -274,6 +279,12 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
                   onClick={() => setExpanded(current => current === row.key ? null : row.key)}>
                   {needsReview ? <ClipboardCheck size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
                 </button>}
+                {row.entry?.canChange && row.entry.version !== undefined && <>
+                  <button type="button" className={iconAction} disabled={busy} aria-label="تعديل الإنجاز" title="تعديل الإنجاز"
+                    onClick={() => onEdit(row.entry!)}><Pencil size={17} aria-hidden="true" /></button>
+                  <button type="button" className={iconAction.replace('text-blue-800 hover:bg-blue-50', 'text-rose-700 hover:bg-rose-50')} disabled={busy} aria-label="حذف الإنجاز" title="حذف الإنجاز"
+                    onClick={() => onDelete(row.entry!, row.title)}><Trash2 size={17} aria-hidden="true" /></button>
+                </>}
                 {path && <button type="button" className={iconAction} aria-label={linked?.label ?? 'فتح الأصل'} title={linked?.label ?? 'فتح الأصل'}
                   onClick={() => onOpenLink(path)}><Link2 size={18} aria-hidden="true" /></button>}
               </div>

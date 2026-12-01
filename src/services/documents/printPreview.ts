@@ -18,8 +18,7 @@ export function onPrintPreview(open: (preview: PrintablePreview) => void) {
 }
 
 /** Capture the report or guide after its active filters and print-only sections have rendered. */
-export function previewWorkspacePage(title: string) {
-  const main = document.getElementById('app-main');
+export function previewWorkspacePage(title: string, main = document.getElementById('app-main')) {
   if (!main) return;
   const doc = document.implementation.createHTMLDocument(title);
   doc.documentElement.lang = 'ar';

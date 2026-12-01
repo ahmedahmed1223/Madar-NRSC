@@ -69,7 +69,7 @@ test('the daily roster and weekly grid share the same shift assignments', async 
     expect(await daily.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
     await page.screenshot({ path: testInfo.outputPath('roster-mobile.png') });
     await page.setViewportSize(desktop);
-    const weekly = page.getByRole('region', { name: 'جدول المناوبات الأسبوعي' });
+    const weekly = page.getByRole('region', { name: 'جدول الدوام الأسبوعي' });
     await expect(weekly.getByRole('button', { name: user.fullName, exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(weekly.getByRole('rowheader', { name: /الصباحية/ })).toHaveCSS('position', 'sticky');
     await page.screenshot({ path: testInfo.outputPath('roster-desktop.png') });

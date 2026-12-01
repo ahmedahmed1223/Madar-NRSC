@@ -5,6 +5,7 @@ import { stationWall } from '../../shared/stationTime';
 import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
 import { WORK_LOG_SEARCH_LIMIT, workLogClock, workLogPeriodBounds, type WorkLogPageSize, type WorkLogSort } from '../../shared/workLogListFilters';
+import { ReportBarChart } from '../reports/ReportBarChart';
 import { WorkLogPagination } from './WorkLogPagination';
 import { WorkLogTimeFields } from './WorkLogTimeFields';
 import type { PersonalWorkLog, PersonalWorkLogItem } from '../../shared/personalWorkLog';
@@ -89,6 +90,7 @@ export function PersonalWorkLogReport() {
     load({ ...applied, query: params.toString(), source: '' });
   };
   return <div className="grid min-w-0 gap-4">
+    <h2 className="text-base font-bold">تقرير إنجازي</h2>
     <form aria-label="تصفية تقرير الإنجاز" className="grid min-w-0 items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 sm:p-5"
       onSubmit={event => { event.preventDefault(); if (!loading && !invalidTime) load(reportRequest(filters)); }}>
       <label className="grid min-w-0 gap-1 font-semibold">الفترة
@@ -143,6 +145,10 @@ export function PersonalWorkLogReport() {
       <p role="alert">{state.message}</p>
       <button type="button" onClick={() => load(applied)} className="min-h-11 rounded-lg border border-rose-200 bg-white px-3 font-semibold text-rose-800 hover:border-rose-400">إعادة المحاولة</button>
     </div>}
+    {report?.days?.some(day => day.counted > 0) && <ReportBarChart title="الإنجازات المحتسبة حسب اليوم"
+      rows={[...report.days].sort((a, b) => a.id.localeCompare(b.id)).map(day => ({
+        id: day.id, label: arabicDate(day.id), value: day.counted,
+      }))} />}
     {report && <ReportResults report={report} applied={applied} busy={loading}
       onPageChange={changePage} onClearSource={clearSource} />}
   </div>;

@@ -86,6 +86,8 @@ test('employee sees pending credit and the decision after a manager approves it'
     await admin.page.getByRole('button', { name: 'اعتماد', exact: true }).click();
     await expect(admin.page.getByText('اعتمد الإنجاز.')).toBeVisible();
     await expect(staffRow.getByText('معتمد', { exact: true }).last()).toBeVisible();
+    await expect(staffRow.getByRole('button', { name: 'تعديل الإنجاز' })).toHaveCount(0);
+    await expect(staffRow.getByRole('button', { name: 'حذف الإنجاز' })).toHaveCount(0);
     const { collections } = await (await staff.page.request.get('/api/v1/data')).json();
     expect(collections.notifications).toEqual(expect.arrayContaining(
       [expect.objectContaining({ d: expect.objectContaining({ title: 'اعتُمد إنجازك', linkUrl: '/work-log' }) })]));

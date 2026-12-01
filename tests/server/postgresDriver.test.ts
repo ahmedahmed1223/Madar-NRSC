@@ -76,7 +76,7 @@ const testUrl = process.env.POSTGRES_TEST_URL;
 describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
   it('creates authoritative tables and recovers the outer transaction after a savepoint error', async () => {
     const { PostgresDatabase } = await import('../../src/server/postgres/driver');
-    const { initializePostgresSchema } = await import('../../src/server/postgres/schema');
+    const { initializePostgresSchema, POSTGRES_SCHEMA_VERSION } = await import('../../src/server/postgres/schema');
     const schema = 'madar_driver_test_' + randomBytes(8).toString('hex');
     const db = new PostgresDatabase(testUrl!, { schema });
     try {
@@ -85,10 +85,13 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
         INSERT INTO meta(key, value) VALUES ('migration-check', 'preserve');
         INSERT INTO uploads(id, stored_name, original_name, mime_type, size_bytes, uploaded_by, created_at)
           VALUES ('old-upload', 'stored.mp4', 'original.mp4', 'video/mp4', 20, 'test', '2026-01-01');
+        INSERT INTO entities(collection, id, data, rev, created_at, updated_at)
+          VALUES ('workLogEntries', 'old-work', '{"departmentId":"editorial","templateId":"legacy-form","values":{"note":"بيان محفوظ"}}',
+            1, '2026-01-01', '2026-01-01');
       `);
       initializePostgresSchema(db);
       expect(db.query('SELECT version FROM schema_migrations ORDER BY version').rows)
-        .toEqual(Array.from({ length: 8 }, (_, index) => ({ version: index + 1 })));
+        .toEqual(Array.from({ length: POSTGRES_SCHEMA_VERSION }, (_, index) => ({ version: index + 1 })));
       expect(db.query("SELECT value FROM meta WHERE key = 'migration-check'").rows).toEqual([{ value: 'preserve' }]);
       expect(db.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN (
         'idx_news_scheduled', 'idx_bookings_resource_window', 'idx_entities_category_id',
@@ -98,11 +101,15 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
       const tables = db.query<{ tablename: string }>(
         'SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = $1 ORDER BY tablename', [schema],
       ).rows.map(row => row.tablename);
-      expect(tables).toEqual([
+      expect([...tables].sort()).toEqual([
         'entities', 'entity_history', 'meta', 'news_archive_index', 'push_subscriptions', 'schema_migrations',
-        'sessions', 'share_fetches', 'share_index', 'upload_copies', 'uploads', 'user_credentials', 'work_reminders',
-        'work_uploads',
+        'sessions', 'share_fetches', 'share_index', 'upload_copies', 'uploads', 'user_credentials', 'work_log_field_index',
+        'work_reminders', 'work_uploads',
       ]);
+      expect(db.query('SELECT department_id, template_id, field_id, entry_id FROM work_log_field_index').rows)
+        .toEqual([{ department_id: 'editorial', template_id: 'legacy-form', field_id: 'note', entry_id: 'old-work' }]);
+      db.exec("UPDATE entities SET deleted = 1 WHERE collection = 'workLogEntries' AND id = 'old-work'");
+      expect(db.query('SELECT entry_id FROM work_log_field_index').rows).toEqual([]);
 
       db.transaction(() => {
         const insert = db.prepare('INSERT INTO meta(key, value) VALUES (@key, @value)');

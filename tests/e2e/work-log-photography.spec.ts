@@ -53,10 +53,7 @@ test('photography logs reuse an assignment, keep drafts and support scoped revie
     await expect(row.getByText('35 دقيقة', { exact: true })).toBeVisible();
     await page.getByText('تصفية إضافية', { exact: true }).click();
     await page.getByLabel('سجل التصوير فقط').check();
-    for (const period of ['day', 'week', 'month']) {
-      await page.getByRole('combobox', { name: 'عرض سجل العمل', exact: true }).selectOption(period);
-      await expect(row).toBeVisible();
-    }
+    await expect(row).toBeVisible();
 
     await manager.page.goto('/work-log-reports');
     await manager.page.getByRole('button', { name: /بانتظار اعتمادك/ }).click();

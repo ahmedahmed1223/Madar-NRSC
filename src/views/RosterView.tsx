@@ -243,16 +243,16 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
 
   const weekLabel = `${days[0]} — ${days[6]}`;
 
-  if (tab === 'handover') return <div className="space-y-4"><FilterTabs<'roster' | 'handover'> label="عرض المناوبات" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول المناوبات' }, { id: 'handover', label: 'تسليم الوردية' }]} /><ShiftHandovers currentUser={currentUser} onNavigate={onNavigate} focusId={handoverId} /></div>;
+  if (tab === 'handover') return <div className="space-y-4"><FilterTabs<'roster' | 'handover'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول الدوام' }, { id: 'handover', label: 'تسليم الوردية' }]} /><ShiftHandovers currentUser={currentUser} onNavigate={onNavigate} focusId={handoverId} /></div>;
 
   return (
     <div className="space-y-5">
-      <FilterTabs<'roster' | 'handover'> label="عرض المناوبات" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول المناوبات' }, { id: 'handover', label: 'تسليم الوردية' }]} />
+      <FilterTabs<'roster' | 'handover'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول الدوام' }, { id: 'handover', label: 'تسليم الوردية' }]} />
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <CalendarClock className="w-5 h-5 text-blue-600" />
-            جدول المناوبات
+            جدول الدوام
           </h1>
           <p className="text-xs text-slate-500 mt-1">
             من المناوب في كل قسم وكل وردية؛ تُوجَّه طلبات الأقسام وتنبيهات الهواء إلى المناوبين.
@@ -419,7 +419,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
       </section>
 
       {/* Week grid for the department */}
-      {period === 'week' && <div role="region" aria-label="جدول المناوبات الأسبوعي" tabIndex={0} className="hidden lg:block bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+      {period === 'week' && <div role="region" aria-label="جدول الدوام الأسبوعي" tabIndex={0} className="hidden lg:block bg-white border border-slate-200 rounded-2xl overflow-x-auto">
         <table className="w-full min-w-[860px] text-xs">
           <caption className="sr-only">مناوبات {departmentName(departmentId, departments)} للأسبوع {weekLabel}</caption>
           <thead>

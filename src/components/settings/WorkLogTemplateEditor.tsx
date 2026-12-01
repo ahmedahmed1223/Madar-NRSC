@@ -96,11 +96,36 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseF
             </label>
             {(field.kind === 'reference' || field.kind === 'referenceList') && <label className={formLabel + ' sm:col-span-2'}>نوع السجل المرتبط
               <select className={input} required value={field.referenceKind ?? ''}
-                onChange={event => patchField(field.id, { referenceKind: event.target.value as WorkLogField['referenceKind'] })}>
+                onChange={event => patchField(field.id, { referenceKind: event.target.value as WorkLogField['referenceKind'],
+                  referenceScope: undefined, referenceDepartmentField: undefined })}>
                 <option value="">اختر نوع السجل</option>
                 {Object.entries(WORK_LOG_REFERENCE_LABELS).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
               </select>
             </label>}
+            {field.kind === 'reference' && <label className="flex min-h-11 items-center gap-2 text-sm sm:col-span-2">
+              <input type="checkbox" checked={Boolean(field.allowNoReference)}
+                onChange={event => patchField(field.id, { allowNoReference: event.target.checked })} />
+              إتاحة خيار «بدون»
+            </label>}
+            {field.kind === 'reference' && (field.referenceKind === 'employee' || field.referenceKind === 'department') &&
+              <div className="grid min-w-0 gap-2 sm:col-span-2">
+                <label className="flex min-h-11 items-center gap-2 text-sm">
+                  <input type="checkbox" checked={field.referenceScope === 'visibleStations'} onChange={event =>
+                    patchField(field.id, { referenceScope: event.target.checked ? 'visibleStations' : undefined,
+                      ...(!event.target.checked && { referenceDepartmentField: undefined }) })} />
+                  الاختيار من الأقسام والمحطات المتاحة
+                </label>
+                {field.referenceKind === 'employee' && field.referenceScope === 'visibleStations' &&
+                  <label className={formLabel}>تصفية الموظفين حسب حقل القسم
+                    <select className={input} value={field.referenceDepartmentField ?? ''}
+                      onChange={event => patchField(field.id, { referenceDepartmentField: event.target.value || undefined })}>
+                      <option value="">اختيار القسم من القائمة مباشرة</option>
+                      {template.fields.filter(other => other.kind === 'reference' && other.referenceKind === 'department' &&
+                        (!other.managerOnly || field.managerOnly)).map(other =>
+                        <option key={other.id} value={other.id}>{other.label}</option>)}
+                    </select>
+                  </label>}
+              </div>}
             {hasOptions(field) && <div className="grid min-w-0 gap-2 sm:col-span-2">
               <label className={formLabel}>الخيارات
               <span className="font-normal text-slate-600">خيار واحد في كل سطر. الحد الأقصى {workLogLimit} خيارًا.</span>
@@ -132,7 +157,7 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseF
 function WorkLogFieldAdvanced({ field, fields, patch }: {
   field: WorkLogField; fields: WorkLogField[]; patch: (value: Partial<WorkLogField>) => void;
 }) {
-  const controls = fields.filter(item => item.id !== field.id && !item.visibleWhen && hasOptions(item) && (!item.managerOnly || field.managerOnly));
+  const controls = fields.filter(item => item.id !== field.id && !item.visibleWhen && (item.kind === 'checkbox' || hasOptions(item)) && (!item.managerOnly || field.managerOnly));
   const controlling = controls.find(item => item.id === field.visibleWhen?.fieldId);
   const timeFields = fields.filter(item => item.kind === 'time' && Boolean(item.managerOnly) === Boolean(field.managerOnly));
   return <details className="min-w-0">
@@ -161,14 +186,16 @@ function WorkLogFieldAdvanced({ field, fields, patch }: {
         </select></label>
       </>}
       {(controls.length > 0 || field.visibleWhen) && <label className={formLabel + ' sm:col-span-2'}>إظهار الحقل حسب إجابة
-        <select className={input} value={field.visibleWhen?.fieldId ?? ''} onChange={event => patch({
-          visibleWhen: event.target.value ? { fieldId: event.target.value, values: [] } : undefined,
-        })}>
+        <select className={input} value={field.visibleWhen?.fieldId ?? ''} onChange={event => {
+          const controller = controls.find(item => item.id === event.target.value);
+          patch({ visibleWhen: controller ? { fieldId: controller.id, values: controller.kind === 'checkbox' ? ['true'] : [] } : undefined });
+        }}>
           <option value="">يظهر دائمًا</option>{field.visibleWhen && !controlling && <option value={field.visibleWhen.fieldId}>الحقل السابق غير متاح</option>}
           {controls.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
       </label>}
-      {controlling && field.visibleWhen && <fieldset className="sm:col-span-2">
+      {controlling?.kind === 'checkbox' && <p className="text-xs text-slate-700 sm:col-span-2">يظهر الحقل عند تحديد «{controlling.label}».</p>}
+      {controlling && controlling.kind !== 'checkbox' && field.visibleWhen && <fieldset className="sm:col-span-2">
         <legend className="font-semibold">الإجابات التي تُظهر الحقل</legend>
         {cleanOptions(controlling).map((value, index) => <label key={value + '/' + index} className="flex min-h-11 items-center gap-2">
           <input type="checkbox" checked={field.visibleWhen?.values.includes(value)} onChange={event => {

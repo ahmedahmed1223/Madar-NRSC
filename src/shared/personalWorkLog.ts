@@ -16,5 +16,6 @@ export interface PersonalWorkLog {
   items: PersonalWorkLogItem[];
   totals: ReturnType<typeof workLogReport>['totals'];
   cgCount: number;
+  days?: { id: string; counted: number }[];
   pagination?: WorkLogPage;
 }

@@ -1,4 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { addDaysIso } from '../../src/shared/dates';
 import { signIn } from './helpers';
 
 test('an employee records several achievements in one daily batch', async ({ browser }) => {
@@ -47,16 +49,12 @@ test('an employee records several achievements in one daily batch', async ({ bro
     await expect(table.getByRole('row').filter({ hasText: 'مهمة مكتملة في الجدول' })).toBeVisible();
     await expect(table.getByRole('row').filter({ hasText: 'الإنجاز التجريبي الثاني' })).toHaveCount(0);
     await page.setViewportSize({ width: 320, height: 800 });
-    await page.getByRole('combobox', { name: 'عرض سجل العمل', exact: true }).selectOption('month');
     await page.getByRole('combobox', { name: 'نوع العمل', exact: true }).selectOption('manual');
     await expect(table.getByRole('row').filter({ hasText: 'الإنجاز التجريبي الثاني' })).toBeVisible();
     expect(await table.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    const listing = page.getByRole('region', { name: 'الإنجازات المسجّلة' });
-    await listing.getByRole('combobox', { name: 'عرض سجل العمل', exact: true }).selectOption('custom');
-    await listing.getByLabel('بداية الفترة', { exact: true }).fill(today);
-    await listing.getByLabel('نهاية الفترة', { exact: true }).fill(today);
+    const listing = page.getByRole('region', { name: 'الإنجازات السابقة' });
     const search = listing.getByLabel('البحث في سجل العمل', { exact: true });
     await search.fill('الانجاز التجريبي الثاني');
     await expect(listing.getByText('الإنجاز التجريبي الثاني', { exact: true })).toBeVisible();
@@ -70,7 +68,7 @@ test('an employee records several achievements in one daily batch', async ({ bro
     await listing.getByRole('button', { name: 'مسح التصفية', exact: true }).click();
     await expect(search).toHaveValue('');
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await page.getByRole('button', { name: 'تقرير إنجازي', exact: true }).click();
+    await page.getByRole('tab', { name: 'تقرير إنجازي', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'تقرير إنجازي', exact: true })).toBeVisible();
     await page.getByRole('combobox', { name: 'الفترة', exact: true }).selectOption('custom');
     await page.getByLabel('من تاريخ', { exact: true }).fill(today);
@@ -117,6 +115,7 @@ test('a manager records an achievement using the employee department form', asyn
     await manager.page.getByRole('button', { name: 'حفظ الدفعة', exact: true }).click();
     await expect(manager.page.getByRole('status').filter({ hasText: 'حُفظت دفعة الإنجازات للموظف' })).toBeVisible();
     await employee.page.reload();
+    await employee.page.getByRole('tab', { name: 'الإنجازات السابقة', exact: true }).click();
     await expect(employee.page.getByText('إنجاز وثّقه مدير القسم', { exact: true })).toBeVisible();
   } finally {
     await employee.close();
@@ -143,7 +142,8 @@ test('work log requests real pages and keeps personal totals across page sizes',
     expect(submitted.status(), await submitted.text()).toBe(201);
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/work-log');
-    const listing = page.getByRole('region', { name: 'الإنجازات المسجّلة' });
+    await page.getByRole('tab', { name: 'الإنجازات السابقة', exact: true }).click();
+    const listing = page.getByRole('region', { name: 'الإنجازات السابقة' });
     await listing.getByRole('searchbox', { name: 'البحث في سجل العمل' }).fill(title);
     await expect(listing.getByRole('rowheader')).toHaveCount(25);
     const nextPage = listing.getByRole('button', { name: 'الصفحة التالية' });
@@ -154,7 +154,7 @@ test('work log requests real pages and keeps personal totals across page sizes',
     await expect(listing.getByRole('rowheader')).toHaveCount(26);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 
-    await page.getByRole('button', { name: 'تقرير إنجازي', exact: true }).click();
+    await page.getByRole('tab', { name: 'تقرير إنجازي', exact: true }).click();
     await page.getByRole('combobox', { name: 'مصدر الإنجاز' }).selectOption('manual');
     await page.getByRole('searchbox', { name: 'بحث تقرير الإنجاز' }).fill(title);
     await page.getByRole('button', { name: 'عرض التقرير' }).click();
@@ -166,5 +166,165 @@ test('work log requests real pages and keeps personal totals across page sizes',
     await expect(details.getByRole('definition').filter({ hasText: /^(26|٢٦)$/ })).toBeVisible();
   } finally {
     await staff.close();
+  }
+});
+
+test('an employee edits and removes a manual achievement, with ownership and stale-version checks', async ({ browser }) => {
+  const staff = await signIn(browser, 'journalist@akhbar.tv');
+  const other = await signIn(browser, 'admin@akhbar.tv');
+  try {
+    const { page } = staff;
+    const headers = { 'X-NRCS-Client': 'web' };
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const { configuration } = await (await page.request.get('/api/v1/work-log?metadataOnly=1')).json();
+    const title = 'إنجاز يدوي قابل للتعديل ' + Date.now();
+    const created = await page.request.post('/api/v1/work-log/entries', { headers, data: {
+      workDate: today, entries: [{ templateId: configuration.templates[0].id, values: { subject: 'مادة للتجربة', result: title } }],
+    } });
+    expect(created.status(), await created.text()).toBe(201);
+    const listing = await (await page.request.get('/api/v1/work-log/rows?q=' + encodeURIComponent(title))).json();
+    const entry = listing.items[0].entry;
+    const path = '/api/v1/work-log/entries/' + entry.id;
+    expect((await other.page.request.delete(path, { headers, data: { version: entry.version } })).status()).toBe(404);
+    expect((await other.page.request.patch(path, { headers, data: { version: entry.version, values: { result: 'تعديل غير مسموح' } } })).status()).toBe(404);
+
+    await page.goto('/work-log');
+    const row = page.getByRole('row').filter({ hasText: title });
+    await expect(page.getByRole('heading', { name: 'تسجيل إنجاز جديد' })).toBeVisible();
+    await page.getByRole('tab', { name: 'الإنجازات السابقة', exact: true }).click();
+    await row.getByRole('button', { name: 'تعديل الإنجاز' }).click();
+    const editor = page.getByRole('dialog', { name: 'تعديل الإنجاز' });
+    const updated = 'إنجاز تم تعديله ' + Date.now();
+    await editor.getByLabel('ملخص الإنجاز *', { exact: true }).fill(updated);
+    await editor.getByRole('button', { name: 'حفظ التعديل' }).click();
+    await expect(page.getByRole('row').filter({ hasText: updated })).toBeVisible();
+    expect((await page.request.delete(path, { headers, data: { version: entry.version } })).status()).toBe(409);
+    await page.getByRole('row').filter({ hasText: updated }).getByRole('button', { name: 'حذف الإنجاز' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'حذف الإنجاز' }).click();
+    await expect(page.getByRole('row').filter({ hasText: updated })).toHaveCount(0);
+    const absent = await (await page.request.get('/api/v1/work-log/rows?q=' + encodeURIComponent(updated))).json();
+    expect(absent.items).toEqual([]);
+  } finally {
+    await staff.close();
+    await other.close();
+  }
+});
+
+test('a manager builds a scoped report from department fields, exports its values and previews the printout', async ({ browser }, info) => {
+  const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1280, height: 940 } });
+  const staff = await signIn(browser, 'journalist@akhbar.tv');
+  try {
+    const { page } = manager;
+    const headers = { 'X-NRCS-Client': 'web' };
+    const { configuration } = await (await staff.page.request.get('/api/v1/work-log?metadataOnly=1')).json();
+    const template = { id: 'report-test-model', title: 'تغطيات اليوم', reviewRequired: false, fields: [
+      { id: 'subject', label: 'العنوان', kind: 'text', required: true },
+      { id: 'coverage', label: 'نوع التغطية', kind: 'choice', options: ['ميدانية', 'استديو'], required: true },
+      { id: 'clips', label: 'عدد المواد', kind: 'number' },
+    ] };
+    const updatedConfig = await page.request.put('/api/v1/work-log/configuration', { headers, data: {
+      departmentId: configuration.departmentId, graceDays: 2, templates: [...configuration.templates, template],
+    } });
+    expect(updatedConfig.status(), await updatedConfig.text()).toBe(200);
+    const workDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const submitted = await staff.page.request.post('/api/v1/work-log/entries', { headers, data: { workDate, entries: [
+      { templateId: template.id, values: { subject: 'تغطية تجريبية أولى', coverage: 'ميدانية', clips: 7 } },
+      { templateId: template.id, values: { subject: 'تغطية تجريبية ثانية', coverage: 'استديو', clips: 5 } },
+    ] } });
+    expect(submitted.status(), await submitted.text()).toBe(201);
+    const staffReport = await (await staff.page.request.get('/api/v1/work-log?includeRows=0&templateId=' + template.id)).json();
+    expect(staffReport.canReport).toBe(false);
+    expect(staffReport.report.customFields).toEqual([]);
+
+    await page.goto('/work-log-reports');
+    const filters = page.getByRole('form', { name: 'تصفية تحليل سجل العمل' });
+    await filters.getByRole('combobox', { name: 'القسم', exact: true }).selectOption(configuration.departmentId);
+    await filters.getByRole('combobox', { name: 'نموذج الإنجاز' }).selectOption(template.id);
+    await filters.getByRole('button', { name: 'عرض التقرير' }).click();
+    const graph = page.getByRole('combobox', { name: 'عرض الرسم البياني حسب' });
+    const results = page.getByRole('region', { name: 'نتائج تقرير سجل العمل' });
+    for (const [group, label] of [['departments', 'حسب القسم'], ['employees', 'حسب الموظف'], ['stations', 'حسب المحطة']]) {
+      await graph.selectOption(group);
+      await expect(results.getByRole('figure', { name: label }).getByRole('definition')).toHaveText(/^(2|٢)$/);
+    }
+    const category = graph.getByRole('option', { name: /نوع التغطية/ });
+    await graph.selectOption(await category.getAttribute('value') ?? '');
+    await expect(results.getByText('ميدانية', { exact: true })).toBeVisible();
+    await expect(results.getByText('استديو', { exact: true })).toBeVisible();
+    await results.screenshot({ path: info.outputPath('work-log-report-chart.png') });
+    const numeric = graph.getByRole('option', { name: /عدد المواد/ });
+    await graph.selectOption(await numeric.getAttribute('value') ?? '');
+    await page.getByRole('combobox', { name: 'الحساب الرقمي' }).selectOption('average');
+    await expect(results.getByRole('figure', { name: /المتوسط اليومي/ })).toBeVisible();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'تصدير CSV' }).click();
+    const csv = await readFile((await (await download).path())!, 'utf8');
+    expect(csv).toContain('"المتوسط","6"');
+    expect(csv).toContain('"تغطيات اليوم"');
+    await page.getByRole('button', { name: 'معاينة الطباعة' }).click();
+    await expect(page.getByRole('dialog', { name: 'معاينة الطباعة' })).toBeVisible();
+    await expect(page.frameLocator('iframe[title="معاينة المستند — تقرير سجل العمل"]').getByText('نتائج تقرير سجل العمل')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await filters.getByRole('combobox', { name: 'الحقل المخصص' }).selectOption('coverage');
+    await filters.getByRole('searchbox', { name: 'البحث في الحقل المحدد' }).fill('ميدانية');
+    await filters.getByRole('button', { name: 'عرض التقرير' }).click();
+    const categoryAfterFilter = graph.getByRole('option', { name: /نوع التغطية/ });
+    await graph.selectOption(await categoryAfterFilter.getAttribute('value') ?? '');
+    await expect(results.getByText('ميدانية', { exact: true })).toBeVisible();
+    await expect(results.getByText('استديو', { exact: true })).toHaveCount(0);
+  } finally {
+    await manager.close();
+    await staff.close();
+  }
+});
+
+test('the three mobile tabs separate entry, saved achievements, and the personal report', async ({ browser }) => {
+  const employee = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 320, height: 820 } });
+  try {
+    const { page } = employee;
+    const { configuration } = await (await page.request.get('/api/v1/work-log?metadataOnly=1')).json();
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const yesterday = addDaysIso(today, -1);
+    const captions = ['إنجاز اليوم في تبويب مستقل', 'إنجاز الأمس في تبويب مستقل'];
+    for (const [index, date] of [today, yesterday].entries()) {
+      const response = await page.request.post('/api/v1/work-log/entries', { headers: { 'X-NRCS-Client': 'web' }, data: {
+        workDate: date, entries: [{ templateId: configuration.templates[0].id, values: { subject: 'بيانات اختبار التبويبات', result: captions[index] } }],
+      } });
+      expect(response.status(), await response.text()).toBe(201);
+    }
+    await page.goto('/work-log');
+    const logTabs = page.getByRole('tablist', { name: 'أقسام سجل العمل' });
+    const add = logTabs.getByRole('tab', { name: 'إضافة إنجاز', exact: true });
+    const history = logTabs.getByRole('tab', { name: 'الإنجازات السابقة', exact: true });
+    const personal = logTabs.getByRole('tab', { name: 'تقرير إنجازي', exact: true });
+    await expect(logTabs.getByRole('tab')).toHaveText(['إضافة إنجاز', 'الإنجازات السابقة', 'تقرير إنجازي']);
+    for (const tab of [add, history, personal]) await expect(tab).toBeVisible();
+    await expect(add).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('button', { name: 'إضافة إنجاز', exact: true })).toBeVisible();
+    await add.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(history).toBeFocused();
+    const selector = page.getByRole('combobox', { name: 'عرض سجل العمل' });
+    await selector.selectOption('all');
+    await page.getByRole('searchbox', { name: 'البحث في سجل العمل' }).fill('في تبويب مستقل');
+    await expect(page.getByText(captions[0], { exact: true })).toBeVisible();
+    await expect(page.getByText(captions[1], { exact: true })).toBeVisible();
+    await selector.selectOption('custom');
+    await page.getByLabel('بداية الفترة', { exact: true }).fill(yesterday);
+    await page.getByLabel('نهاية الفترة', { exact: true }).fill(yesterday);
+    await expect(page.getByText(captions[1], { exact: true })).toBeVisible();
+    await expect(page.getByText(captions[0], { exact: true })).toHaveCount(0);
+
+    await personal.click();
+    await expect(personal).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('heading', { name: 'تقرير إنجازي', exact: true })).toBeVisible();
+    await page.getByRole('combobox', { name: 'الفترة', exact: true }).selectOption('today');
+    await page.getByRole('searchbox', { name: 'بحث تقرير الإنجاز' }).fill('في تبويب مستقل');
+    await page.getByRole('button', { name: 'عرض التقرير' }).click();
+    await expect(page.getByText(captions[0], { exact: true })).toBeVisible();
+    await expect(page.getByText(captions[1], { exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  } finally {
+    await employee.close();
   }
 });
