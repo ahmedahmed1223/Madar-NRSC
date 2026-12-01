@@ -38,7 +38,7 @@ const SHORTCUTS: ShortcutItem[] = [
 const CATEGORY_MAP = {
   NAVIGATION: { label: 'التنقل والبحث', color: 'text-blue-600 bg-blue-50 border-blue-200' },
   EDITORIAL: { label: 'التحرير وغرفة الأخبار', color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
-  BROADCAST: { label: 'الاستوديو والبث المباشر', color: 'text-purple-600 bg-purple-50 border-purple-200' },
+  BROADCAST: { label: 'الاستوديو والبث المباشر', color: 'text-violet-600 bg-violet-50 border-violet-200' },
   GENERAL: { label: 'عام والنظام', color: 'text-slate-600 bg-slate-50 border-slate-200' },
 };
 

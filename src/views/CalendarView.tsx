@@ -191,7 +191,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               : slot.kind === 'scheduled-bulletin'
               ? 'bg-white border-dashed border-indigo-300 hover:border-indigo-500'
               : isBulletin
-              ? 'bg-indigo-50/60 border-indigo-200 hover:border-indigo-500'
+              ? 'bg-sky-50/60 border-sky-200 hover:border-sky-500'
               : 'bg-white border-slate-200 hover:border-blue-500 hover:shadow-md'
           }`}
         >

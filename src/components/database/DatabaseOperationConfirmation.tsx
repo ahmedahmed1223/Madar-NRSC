@@ -78,7 +78,7 @@ export function DatabaseOperationConfirmation({ action, fileName, totpRequired, 
       {busy && <p role="status" className="text-sm">{isDownload ? 'جارٍ التحقق من هويتك…' : 'جار التحقق وتنفيذ العملية؛ انتظر تأكيد الخادم...'}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" onClick={close} disabled={busy} className="min-h-11 px-4 border border-slate-300 rounded-md text-sm disabled:opacity-50">إلغاء</button>
-        <button type="submit" disabled={busy || !password || (!isDownload && !airEnded) || (totpRequired && totp.length !== 6)} className={`min-h-11 px-4 ${isDownload ? 'bg-indigo-700' : 'bg-red-700'} text-white rounded-md inline-flex items-center gap-2 text-sm disabled:opacity-50`}><ShieldCheck size={18}/>{action === 'restore' ? 'تأكيد وتنفيذ الاستعادة' : action === 'reset' ? 'تأكيد وتنفيذ إعادة التهيئة' : 'تأكيد الهوية والتنزيل'}</button>
+        <button type="submit" disabled={busy || !password || (!isDownload && !airEnded) || (totpRequired && totp.length !== 6)} className={`min-h-11 px-4 ${isDownload ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-700 hover:bg-red-800'} text-white rounded-md inline-flex items-center gap-2 text-sm disabled:opacity-50`}><ShieldCheck size={18}/>{action === 'restore' ? 'تأكيد وتنفيذ الاستعادة' : action === 'reset' ? 'تأكيد وتنفيذ إعادة التهيئة' : 'تأكيد الهوية والتنزيل'}</button>
       </div>
     </form>
   </Modal>, document.body);

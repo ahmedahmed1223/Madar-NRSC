@@ -31,7 +31,7 @@ interface Draft {
 const KIND_TONE: Record<string, string> = {
   MAIN: 'bg-blue-50 text-blue-700',
   BACKUP: 'bg-slate-100 text-slate-600',
-  FOLLOWUP: 'bg-purple-50 text-purple-700',
+  FOLLOWUP: 'bg-violet-50 text-violet-700',
 };
 
 export const EpisodeQuestionsPanel: React.FC<Props> = ({ episode, canEdit, onSaveEpisode, focusSegment }) => {
