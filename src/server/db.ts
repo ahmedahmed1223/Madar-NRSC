@@ -564,7 +564,7 @@ export class NewsroomDatabase {
     const total = (await session.all<{ n: number }>(`SELECT COUNT(*) AS n FROM entities AS e INDEXED BY idx_news_archive_updated WHERE ${where}`, params))[0].n;
     const rows = await session.all<{ id: string; data: string; updated_at: string }>(`SELECT id, data, updated_at FROM entities AS e INDEXED BY idx_news_archive_updated WHERE ${where} ORDER BY updated_at DESC, id LIMIT @limit OFFSET @offset`, params);
     const refRows = rows.length
-      ? await session.all<{ collection: string; id: string; data: string }>(`SELECT collection, id, data FROM entities WHERE collection IN ('users', 'categories', 'sources') AND deleted = 0`, {})
+      ? await session.all<{ collection: string; id: string; data: string }>(`SELECT collection, id, data FROM entities WHERE collection IN ('users', 'categories', 'sources') AND deleted = 0`)
       : [];
     const refMap = new Map<string, any>();
     for (const ref of refRows) refMap.set(`${ref.collection}:${ref.id}`, JSON.parse(ref.data));
