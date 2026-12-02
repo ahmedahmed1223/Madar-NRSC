@@ -447,15 +447,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
+      {!isCollapsed && <div role="group" aria-label={isSmallScreen ? "وضع واجهة الجوال" : "وضع قائمة سطح المكتب"} className="mx-2 mt-3 flex shrink-0 gap-1 rounded-lg bg-slate-800 p-1">
+        {(['simple', 'professional'] as const).map(mode => <button key={mode} type="button"
+          className={`min-h-11 flex-1 rounded-md px-2 text-sm font-semibold ${navigationMode === mode ? 'bg-white text-slate-900' : 'text-slate-200'}`}
+          aria-pressed={navigationMode === mode} onClick={() => changeNavigationMode(mode)}>
+          {mode === 'simple' ? 'مبسّط' : 'احترافي'}
+        </button>)}
+      </div>}
       {/* Navigation List */}
       <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5" aria-label="التنقل">
-        {!isCollapsed && <div role="group" aria-label={isSmallScreen ? "وضع واجهة الجوال" : "وضع قائمة سطح المكتب"} className="mb-3 flex gap-1 rounded-lg bg-slate-800 p-1">
-          {(['simple', 'professional'] as const).map(mode => <button key={mode} type="button"
-            className={`min-h-11 flex-1 rounded-md px-2 text-sm font-semibold ${navigationMode === mode ? 'bg-white text-slate-900' : 'text-slate-200'}`}
-            aria-pressed={navigationMode === mode} onClick={() => changeNavigationMode(mode)}>
-            {mode === 'simple' ? 'مبسّط' : 'احترافي'}
-          </button>)}
-        </div>}
         {canSeeNav('dashboard') && navButton(ITEMS.dashboard)}
         {navGroups.map((group) => {
           const items = group.entries.filter((item) => canSeeNav(item.id) && (!simpleNavigation || SIMPLE_NAV_ITEMS.has(item.id) || item.id === activeIdentifier));
