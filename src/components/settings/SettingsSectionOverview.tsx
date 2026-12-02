@@ -1,0 +1,59 @@
+import { ArrowDown } from 'lucide-react';
+import type { ReactNode } from 'react';
+import type { SettingsSection } from './SettingsNav';
+
+const context: Record<SettingsSection, string> = {
+  station: 'بيانات المؤسسة مشتركة بين المحطات. راجع الحسابات من إدارة المستخدمين والأدوار.',
+  stations: 'عدّل بيانات كل محطة وروابطها، واضبط أنواع خطوات التكليفات المستخدمة في المؤسسة.',
+  departments: 'اضبط تبعية القسم ومحطاته ورئيسه. اختر قسمًا في المخطط لعرض تفاصيله وتعديلها.',
+  structure: 'راجع ترابط المحطات والأقسام. استخدم إجراءات المخطط للانتقال إلى إعدادات العنصر.',
+  workLog: 'اختر قسمًا أو قالبًا مؤسسيًا لإدارة نماذج الإنجاز والحقول والمهلة والاعتماد.',
+  editorial: 'اضبط القيم الافتراضية للأخبار وقوالب الكتابة والمصطلحات المعتمدة قبل النشر.',
+  categories: 'اجمع المواضيع المتقاربة تحت تصنيف رئيسي. تساعد ألوان التصنيفات على تمييزها في مكتب الأخبار.',
+  sources: 'حرّر بيانات الوكالة أو افتح إعدادات RSS في صفها لاختبار الخلاصة.',
+  production: 'اضبط سير التكليفات والقوائم التي تُستخدم عند إعداد البرامج والحلقات والنشرات.',
+  airDisplay: 'تسري افتراضات الكنترول والاستديو على العرض التشغيلي. مراجعة تعديلات النص المحلي تتم عند عودة الاتصال.',
+  datetime: 'اضبط تنسيق التاريخ والتقويم والساعة للمحطة. المنطقة الزمنية في قسم المؤسسة والفريق.',
+  monitor: 'راجع حالة الخادم والتخزين والجلسات النشطة والمهام الدورية.',
+  modules: 'راجع نطاق الإتاحة قبل الحفظ. يمكن تطبيق القاعدة على المؤسسة أو تخصيصها لمحطة أو قسم.',
+  cg: 'اختر المحطة قبل ضبط جسر الجرافيك. اختبار الاتصال يستخدم بيانات الربط المحفوظة.',
+  system: 'راجع الأمان والنسخ الاحتياطي وتحديثات خادم المؤسسة.',
+  storage: 'اضبط وجهة الوسائط ووجهة النسخ الاحتياطي كلًا على حدة، ثم راجع إعدادات روابط الرفع.',
+  data: 'اضبط الاحتفاظ بالمحذوفات. راجع ملف التصدير والبيانات التجريبية قبل أي إجراء حذف أو استيراد.',
+  preferences: 'تُطبّق تفضيلات العرض فورًا في هذا المتصفح.',
+};
+
+type Target = readonly [id: string, label: string];
+const destinations: Partial<Record<SettingsSection, readonly Target[]>> = {
+  station: [['identity', 'بيانات البث'], ['directory', 'الفريق والصلاحيات']],
+  editorial: [['identity', 'الافتراضات التحريرية'], ['news-templates', 'قوالب الأخبار'], ['stylebook', 'دليل الأسلوب والنشر'], ['pronunciation', 'قاموس النطق']],
+  production: [['workflow', 'سير عمل التكليفات'], ['production-lists', 'الموارد والأسماء'], ['programme-types', 'أنواع البرامج']],
+  system: [['security', 'الأمان والخادم'], ['backup', 'النسخ والاستعادة'], ['updates', 'تحديثات مدار']],
+  storage: [['providers', 'وجهات التخزين'], ['drop-links', 'روابط الرفع']],
+  data: [['trash', 'مدد الاحتفاظ'], ['import-export', 'التصدير والاستعادة'], ['demo-data', 'البيانات التجريبية']],
+};
+
+export function SettingsSectionOverview({ section, omit = [] }: { section: SettingsSection; omit?: string[] }) {
+  const targets = destinations[section]?.filter(([id]) => !omit.includes(id));
+  const jump = (id: string) => {
+    const target = document.getElementById('settings-panel-' + id);
+    if (!target) return;
+    target.scrollIntoView({ block: 'start' });
+    target.focus({ preventScroll: true });
+  };
+  return <div className="grid gap-2 border-b border-slate-200 pb-3">
+    <p className="max-w-prose text-sm leading-relaxed text-slate-700">{context[section]}</p>
+    {targets && targets.length > 1 && <nav aria-label="الانتقال داخل القسم" className="flex flex-wrap gap-x-2 gap-y-1">
+      {targets.map(([id, label]) => <button type="button" key={id} onClick={() => jump(id)}
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600">
+        {label}<ArrowDown size={14} aria-hidden="true" className="shrink-0" />
+      </button>)}
+    </nav>}
+  </div>;
+}
+
+export function SettingsPanelTarget({ id, children }: { id: string; children: ReactNode }) {
+  return <div id={'settings-panel-' + id} tabIndex={-1} className="min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-blue-600">
+    {children}
+  </div>;
+}

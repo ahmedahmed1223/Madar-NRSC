@@ -232,7 +232,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice }) => {
               className="mt-0.5 size-5 shrink-0 accent-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" />
             <span className="grid min-w-0 gap-0.5">
               <span id="remember-login-label" className="font-semibold">تذكّرني على هذا الجهاز</span>
-              <span id="remember-login-hint" className="text-xs text-slate-600">للأجهزة الخاصة</span>
+              <span id="remember-login-hint" className="text-xs text-slate-600">للأجهزة الخاصة. يفتح مدار جلستك المحفوظة ما دامت صالحة.</span>
             </span>
           </label>}
 

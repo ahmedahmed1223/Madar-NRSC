@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { useEffect, useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -389,15 +390,13 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
         )}
       </fieldset>
 
-      <div className="sticky bottom-0 z-10 -mx-1 px-1 py-3 bg-slate-100/95 border-t border-slate-200 flex flex-wrap items-center gap-3">
+      {error && <p role="alert" className="text-sm font-bold text-rose-700">{error}</p>}
+      <FormSaveBar saving={saving} status={saved ? 'حُفظت المحطات والمجموعات وأنواع المهام' : dirty ? 'تعديلات بانتظار الحفظ' : undefined}>
         <button type="submit" disabled={!dirty || saving} className="min-h-11 px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold inline-flex items-center gap-2 disabled:opacity-50">
           <Save className="w-4 h-4" aria-hidden="true" />
           {saving ? 'جارٍ الحفظ…' : 'حفظ'}
         </button>
-        {error && <p role="alert" className="text-sm font-bold text-rose-700">{error}</p>}
-        {saved && <p role="status" className="text-sm font-bold text-emerald-700">حُفظت المحطات والمجموعات وأنواع المهام</p>}
-        {dirty && !saving && !error && <p className="text-sm text-amber-800">لديك تعديلات غير محفوظة.</p>}
-      </div>
+      </FormSaveBar>
     </form>
   );
 }

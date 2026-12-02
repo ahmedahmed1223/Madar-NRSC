@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { confirmNamedChanges } from '../../services/dialogs';
 import { useEffect, useMemo, useState } from 'react';
 import { GitBranch, List, Plus, Save } from 'lucide-react';
@@ -174,12 +175,12 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
           </button>
         )}
       </fieldset>
-      <div className="sticky bottom-0 z-10 -mx-1 px-1 py-3 bg-slate-100/95 border-t border-slate-200 flex flex-wrap items-center gap-3">
+      {error && <p role="alert" className="text-sm font-bold text-rose-700">{error}</p>}
+      <FormSaveBar saving={saving} status={saved ? 'حُفظت الأقسام الإدارية' : dirty ? 'تعديلات بانتظار الحفظ' : undefined}>
         <button type="submit" disabled={!dirty || saving} className="min-h-11 px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold inline-flex items-center gap-2 disabled:opacity-50">
           <Save className="w-4 h-4" aria-hidden="true" />
           {saving ? 'جارٍ الحفظ…' : 'حفظ الأقسام'}
         </button>
-        {error && <p role="alert" className="text-sm font-bold text-rose-700">{error}</p>}
         {conflict && <button type="button" className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" onClick={() => {
           const latest = departmentsOf(apiService.getSettings());
           setList(latest);
@@ -187,9 +188,7 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
           setConflict(false);
           setError('');
         }}>تجاهل مسودتي وتحميل النسخة الحالية</button>}
-        {saved && <p role="status" className="text-sm font-bold text-emerald-700">حُفظت الأقسام الإدارية</p>}
-        {dirty && !saving && !error && <p className="text-sm text-amber-800">لديك تعديلات غير محفوظة.</p>}
-      </div>
+      </FormSaveBar>
     </form>
   );
 }

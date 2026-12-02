@@ -20,17 +20,25 @@ async function deriveKey(secret: string, salt: Uint8Array<ArrayBuffer>): Promise
 export async function encryptOfflineValue(value: unknown, secret: string) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await deriveKey(secret, salt);
+  return { key, record: await encryptWithKey(value, key, salt) };
+}
+
+export async function encryptWithKey(value: unknown, key: CryptoKey, salt: OfflineEncryptedValue['salt']): Promise<OfflineEncryptedValue> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(value)),
   ));
-  return { key, record: { version: 1 as const, salt, iv, ciphertext } };
+  return { version: 1, salt, iv, ciphertext };
 }
 
 export async function decryptOfflineValue(record: OfflineEncryptedValue, secret: string): Promise<unknown> {
+  return (await openEncryptedOfflineValue(record, secret)).value;
+}
+
+export async function openEncryptedOfflineValue(record: OfflineEncryptedValue, secret: string) {
   if (record.version !== 1 || record.iv.length !== 12 || record.salt.length !== 16) throw new Error('نسخة محلية غير صالحة');
   const key = await deriveKey(secret, record.salt);
-  return decryptWithKey(record, key);
+  return { key, value: await decryptWithKey(record, key) };
 }
 
 export async function decryptWithKey(record: OfflineEncryptedValue, key: CryptoKey): Promise<unknown> {

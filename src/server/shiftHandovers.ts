@@ -11,7 +11,7 @@ import { departmentsOf, isDepartmentId } from '../shared/departments';
 import { handoverDraftError, handoverPlainText, shiftHandoverPath, type HandoverDraftInput, type HandoverReference, type HandoverRow, type ShiftHandover } from '../shared/shiftHandovers';
 import { canRead } from './policy';
 import { moduleAllowed, requireModule } from './moduleAccess';
-import { handoverWork } from '../shared/handoverWork';
+import { handoverTaskWork, handoverWork } from '../shared/handoverWork';
 import { stepTypesOf } from '../shared/productionCards';
 
 class HandoverError extends Error {
@@ -52,7 +52,8 @@ export function projectHandover(db: NewsroomDatabase, auth: AuthContext, row: En
   return { ...row, d: { ...record, references: references.map(ref => {
     const target = handoverTarget(db, auth, ref);
     return target ? { ...ref, available: true as const, title: String(target.title || target.slug || target.name || 'مرجع'),
-      ...(ref.collection === 'productionCards' ? { work: handoverWork(target, stepTypesOf(db.getRow('settings', 'singleton')?.d)) } : {}) } : { available: false as const };
+      ...(ref.collection === 'productionCards' ? { work: handoverWork(target, stepTypesOf(db.getRow('settings', 'singleton')?.d)) }
+        : ref.collection === 'tasks' ? { work: handoverTaskWork(target) } : {}) } : { available: false as const };
   }) }, receipts, recipients,
     canAcknowledge: record.state === 'PUBLISHED' && record.authorId !== auth.user.id && handoverRosterMembers(db, row.d).includes(auth.user.id),
     canPublish: record.state === 'DRAFT' && record.authorId === auth.user.id && auth.can('handover.publish') && (canSource(db, auth, row.d) || !!record.supersedesId && auth.can('handover.manage')),

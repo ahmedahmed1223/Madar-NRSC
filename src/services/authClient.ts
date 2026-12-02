@@ -1,5 +1,5 @@
 import type { User } from '../types';
-import { apiFetch } from './http';
+import { ApiError, apiFetch } from './http';
 import { listPacketMetadata, purgeUser } from './offlineAirStore';
 import { confirmDialog } from './dialogs';
 
@@ -27,7 +27,7 @@ export const authClient = {
     session = next;
   },
 
-  async fetchSession(): Promise<SessionInfo | null> {
+  async fetchSession(reportConnectionError = false): Promise<SessionInfo | null> {
     try {
       // A slow or stuck first request must not leave the screen waiting forever.
       // ?optional=1: nobody signed in yet is a normal answer (200, user null), so the sign-in screen logs no 401.
@@ -38,7 +38,8 @@ export const authClient = {
       }
       session = { user: res.user, permissions: res.permissions, mustChangePassword: res.mustChangePassword, trashRetentionDays: res.trashRetentionDays, setupReviewId: res.setupReviewId };
       return session;
-    } catch {
+    } catch (error) {
+      if (reportConnectionError && (!(error instanceof ApiError) || error.status >= 500)) throw error;
       session = null;
       return null;
     }

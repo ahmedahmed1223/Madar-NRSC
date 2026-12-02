@@ -21,6 +21,8 @@ export interface HandoverWorkSummary {
   open: boolean;
   openSteps: number;
   openWork: string[];
+  completedWork?: string[];
+  attachments?: { id: string; name: string; url: string }[];
   latestUpdate?: string;
   nearestDueAt?: string;
   decision?: string;

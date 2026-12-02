@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { useEffect, useState } from 'react';
 import { CopyPlus, Plus, Trash2 } from 'lucide-react';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -275,11 +276,10 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
         {editing && <WorkLogFieldLibrary fields={library} onRemove={id =>
           patch({ ...editing, fieldPresets: library.filter(field => field.id !== id) })} />}
       </fieldset>
-      {editing && <div className={shell + ' flex flex-wrap items-center justify-between gap-3 p-3 sm:px-5'}>
-        <div className="min-w-0"><p role="status" className="text-slate-600">{scopeDirty ? 'لديك تعديلات غير محفوظة في هذا النطاق.' : 'الإعدادات مطابقة للنسخة المحفوظة.'}</p>
-          {error && <p role="alert" className="mt-1 text-rose-800">{error}</p>}</div>
-        <button type="submit" className={primary} disabled={busy || !scopeDirty}>{busy ? 'جارٍ الحفظ…' : 'حفظ الإعدادات'}</button>
-      </div>}
+      {error && <p role="alert" className="text-rose-800">{error}</p>}
+      {editing && <FormSaveBar saving={busy} status={scopeDirty ? 'لديك تعديلات غير محفوظة في هذا النطاق.' : 'الإعدادات مطابقة للنسخة المحفوظة.'}>
+        <button type="submit" className={primary} disabled={busy || !scopeDirty}>حفظ الإعدادات</button>
+      </FormSaveBar>}
       <p role="status" className="sr-only">{announcement}</p>
     </form>}
     {reuse && preset && presets && <WorkLogReuseDialog mode={reuse} scopes={presets} currentScope={scope}

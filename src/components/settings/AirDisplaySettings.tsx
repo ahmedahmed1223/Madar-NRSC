@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { useState } from 'react';
 import { Save } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -37,8 +38,7 @@ export function AirDisplaySettings() {
       </fieldset>
       <label className="flex items-center gap-2 min-h-11 text-sm"><input type="checkbox" disabled={saving} checked={!!values.allowOfflineScriptEdits} onChange={e => { setValues(old => ({ ...old, allowOfflineScriptEdits: e.target.checked })); setSaved(false); }}/>السماح بتعديل نسخة النص محلياً دون اتصال</label>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-      {saved && <p role="status" className="text-sm text-emerald-700">حُفظت إعدادات العرض</p>}
-      <div className="flex flex-wrap gap-3"><button type="submit" disabled={!dirty || saving} className="min-h-11 px-4 rounded-lg bg-blue-600 text-white inline-flex items-center gap-2 disabled:opacity-50"><Save className="w-4 h-4" />{saving ? 'جارٍ الحفظ...' : 'حفظ إعدادات العرض'}</button><button type="button" disabled={saving} onClick={() => { setValues({ onAirDisplayMode: 'OPERATIONAL', studioDisplayMode: 'TEXT', allowOfflineScriptEdits: false }); setError(''); setSaved(false); }} className="min-h-11 px-3 text-blue-700">استعادة العرض الافتراضي</button></div>
+      <FormSaveBar draft={draft} saving={saving} status={saved ? 'حُفظت إعدادات العرض' : undefined}><button type="submit" disabled={!dirty || saving} className="min-h-11 px-4 rounded-lg bg-blue-600 text-white inline-flex items-center gap-2 disabled:opacity-50"><Save className="w-4 h-4" />{saving ? 'جارٍ الحفظ...' : 'حفظ إعدادات العرض'}</button><button type="button" disabled={saving} onClick={() => { setValues({ onAirDisplayMode: 'OPERATIONAL', studioDisplayMode: 'TEXT', allowOfflineScriptEdits: false }); setError(''); setSaved(false); }} className="min-h-11 px-3 text-blue-700">استعادة العرض الافتراضي</button></FormSaveBar>
     </form>
   </section>;
 }

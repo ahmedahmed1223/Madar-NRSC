@@ -1,3 +1,5 @@
+import { SettingsPanelTarget, SettingsSectionOverview } from '../components/settings/SettingsSectionOverview';
+import { FormSaveBar } from '../components/common/FormSaveBar';
 import { sourceTypeLabel, SOURCE_TYPE_SUGGESTIONS, RELIABILITY_OPTIONS, sameName } from '../shared/sourceLabels';
 import { StationDateTimeSettings } from '../components/common/DateTimePrefs';
 import { RbacService } from '../services/rbacService';
@@ -6,13 +8,13 @@ import { notify } from '../services/notify';
 import { FormPage } from '../components/common/FormPage';
 import { CgSettingsView } from './CgSettingsView';
 import { WorkLogSettings } from '../components/layout/appViews';
-import { SettingsNav, GENERAL_LABEL, GENERAL_INPUT, isSettingsSection, SETTINGS_SECTION_KEY, SETTINGS_SECTION_SCOPE, type SettingsSection } from '../components/settings/SettingsNav';
+import { SettingsNav, GENERAL_LABEL, GENERAL_INPUT, isSettingsSection, settingsSectionLabel, SETTINGS_SECTION_KEY, type SettingsSection } from '../components/settings/SettingsNav';
 export type { SettingsSection } from '../components/settings/SettingsNav';
 import { matchesQuery } from '../shared/search';
 import { Avatar } from '../components/common/Avatar';
 import { DataLifecycleSettingsPanel } from '../components/settings/DataLifecycleSettingsPanel';
 import { stationTimeZone } from '../shared/dates';
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { confirmSaved } from '../services/confirmSave';
 import { SINGLETON_ID } from '../shared/collections';
 import { settingsError } from '../shared/settings';
@@ -160,9 +162,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       // Private mode: the choice lasts for this visit only.
     }
   }, [initialSection]);
+  const settingsContent = useRef<HTMLDivElement>(null);
   const chooseSection = async (next: SettingsSection) => {
-    if (saving || next === section || workLogOnly || (next === 'workLog' && !canManageWorkLog)) return;
-    if ((dirty || (section === 'workLog' && workLogDirty)) && !await confirmDialog({ title: 'تغييرات غير محفوظة', message: 'الانتقال دون حفظ التغييرات؟', confirmLabel: 'تجاهل التغييرات' })) return;
+    if (saving || (workLogOnly && next !== 'workLog') || (next === 'workLog' && !canManageWorkLog)) return false;
+    if (next === section) return true;
+    if ((dirty || (section === 'workLog' && workLogDirty)) && !await confirmDialog({ title: 'تغييرات غير محفوظة', message: 'الانتقال دون حفظ التغييرات؟', confirmLabel: 'تجاهل التغييرات' })) return false;
     if (dirty) resetGeneral();
     setSection(next);
     onSectionChange?.(next);
@@ -171,6 +175,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } catch {
       // Private mode: the choice lasts for this visit only.
     }
+    return true;
   };
   const initialSettings = useMemo(() => apiService.getSettings(), []);
   const [stationName, setStationName] = useState(initialSettings.organizationName || '');
@@ -602,21 +607,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-[15rem_minmax(0,1fr)] gap-5 lg:gap-6 items-start">
       <SettingsNav
         section={section}
-        onChange={(next) => { setSettingsSearch(''); void chooseSection(next); }}
+        onChange={async (next) => {
+          if (!await chooseSection(next) || !settingsSearch.trim()) return;
+          setSettingsSearch('');
+          requestAnimationFrame(() => {
+            settingsContent.current?.scrollIntoView({ block: 'nearest' });
+            settingsContent.current?.focus({ preventScroll: true });
+          });
+        }}
         canManageWorkLog={canManageWorkLog}
         workLogOnly={workLogOnly}
         counts={{ categories: categories.length, sources: sources.length }}
         query={settingsSearch}
         onQuery={setSettingsSearch}
       />
-      <div className="min-w-0 space-y-5">
+      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 space-y-5 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
       {isSaved && !dirty && (section === 'station' || section === 'editorial') && (
         <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
           <span>تم حفظ إعدادات النظام وتطبيقها بنجاح على غرفة الأخبار ولوحة التحكم.</span>
         </div>
       )}
-      {SETTINGS_SECTION_SCOPE[section] && <p className="text-xs font-semibold text-slate-700">{SETTINGS_SECTION_SCOPE[section]}</p>}
+      <SettingsSectionOverview section={section} omit={[
+        ...(!RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') ? ['stylebook', 'workflow', 'programme-types'] : []),
+        ...(!RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') ? ['programme-types'] : []),
+      ]} />
       {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
         <div>
           <h2 id="settings-preferences-title" className="text-base font-bold text-slate-900">تفضيلات هذا الجهاز</h2>
@@ -634,7 +649,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'workLog' && canManageWorkLog && <WorkLogSettings embedded onDirtyChange={setWorkLogDirty} />}
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
-      {section === 'system' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-system-title">
+      {section === 'system' && <SettingsPanelTarget id="security"><section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-system-title">
         <div>
           <h2 id="settings-system-title" className="text-base font-bold text-slate-900">حالة الأمان والخادم</h2>
           <p className="text-xs text-slate-600 mt-0.5">قيم يضبطها الخادم عند التشغيل؛ للعرض فقط.</p>
@@ -652,14 +667,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ['كوكي الاتصال الآمن', runtime.secureCookie ? 'مفعلة' : 'غير مفعلة', !runtime.secureCookie],
           ] as [string, unknown, boolean][]).map(([key, value, attention]) => <div key={key} className="flex items-baseline justify-between gap-3 border-b border-slate-200 py-2.5"><dt className="text-slate-600">{key}</dt><dd className="font-semibold break-words tabular-nums text-left">{String(value)}{attention && <span className="ms-2 text-2xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">يحتاج ضبطاً</span>}</dd></div>)}
         </dl>}
-      </section>}
-      {section === 'system' && <BackupReadinessSummary canOpenBackups={RbacService.hasPermission(apiService.getCurrentUser(), 'system.database_manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'database')} />}
-      {section === 'system' && <AppUpdatesPanel canManage={RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings')} />}
+      </section></SettingsPanelTarget>}
+      {section === 'system' && <SettingsPanelTarget id="backup"><BackupReadinessSummary canOpenBackups={RbacService.hasPermission(apiService.getCurrentUser(), 'system.database_manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'database')} /></SettingsPanelTarget>}
+      {section === 'system' && <SettingsPanelTarget id="updates"><AppUpdatesPanel canManage={RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings')} /></SettingsPanelTarget>}
 
       {(section === 'station' || section === 'editorial') && (
         <div className={`grid grid-cols-1 gap-6 ${section === 'station' ? 'xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'max-w-2xl'}`}>
         {/* General Station Config */}
-        <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4">
+        <div id="settings-panel-identity" tabIndex={-1} className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4">
           <h2 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
             {section === 'station' ? <Tv className="w-4 h-4 text-blue-600" aria-hidden="true" /> : <FileText className="w-4 h-4 text-blue-600" aria-hidden="true" />}
             <span>{section === 'station' ? 'بيانات المؤسسة والبث' : 'الافتراضات التحريرية'}</span>
@@ -700,19 +715,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </>}
             </fieldset>
             {generalError && <p id="settings-error" role="alert" className="text-rose-700 font-bold">{generalError}</p>}
-            <div className="sticky bottom-0 bg-white border-t border-slate-200 py-3 flex flex-wrap gap-3 items-center">
+            <FormSaveBar draft={draft} saving={saving} status={isSaved ? 'حُفظت الإعدادات على الخادم' : undefined}>
               <button type="submit" disabled={saving || !dirty} className="flex min-h-11 items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold transition-colors disabled:opacity-50">
                 <Save className="w-4 h-4" aria-hidden="true" />
                 <span>{saving ? 'جارٍ الحفظ...' : 'حفظ الإعدادات العامة'}</span>
               </button>
               {dirty && <button type="button" disabled={saving} onClick={resetGeneral} className="min-h-11 px-3 rounded-lg text-slate-700 hover:bg-slate-100 font-bold">إلغاء التغييرات</button>}
-              <span role="status" className={`text-xs ${dirty ? 'text-amber-800 font-bold' : 'text-slate-500'}`}>{saving ? 'بانتظار تأكيد الحفظ' : dirty ? 'تغييرات غير محفوظة' : 'كل التغييرات محفوظة'}</span>
-            </div>
+            </FormSaveBar>
           </form>
         </div>
 
         {/* Team summary: the full directory lives in «المستخدمون والصلاحيات». */}
-        {section === 'station' && <div className="@container bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4 self-start">
+        {section === 'station' && <div id="settings-panel-directory" tabIndex={-1} className="@container bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4 self-start">
           <h2 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
             <Users className="w-4 h-4 text-blue-600" aria-hidden="true" />
             <span>الفريق والصلاحيات</span>
@@ -745,19 +759,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      {section === 'editorial' && <NewsTemplatesSettings />}
-      {section === 'editorial' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <EditorialPublishingSettings />}
-      {section === 'editorial' && <PronunciationSettings />}
+      {section === 'editorial' && <SettingsPanelTarget id="news-templates"><NewsTemplatesSettings /></SettingsPanelTarget>}
+      {section === 'editorial' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <SettingsPanelTarget id="stylebook"><EditorialPublishingSettings /></SettingsPanelTarget>}
+      {section === 'editorial' && <SettingsPanelTarget id="pronunciation"><PronunciationSettings /></SettingsPanelTarget>}
       {section === 'production' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && (
-        <TaskWorkflowSettings
+        <SettingsPanelTarget id="workflow"><TaskWorkflowSettings
           onOpenStepTypes={() => void chooseSection('stations')}
           onOpenTemplates={RbacService.hasPermission(apiService.getCurrentUser(), 'cards.manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'cards')
             ? () => navigateTo.emit('/cards') : undefined}
-        />
+        /></SettingsPanelTarget>
       )}
-      {section === 'production' && <ProductionListsSettings currentUser={apiService.getCurrentUser()} />}
+      {section === 'production' && <SettingsPanelTarget id="production-lists"><ProductionListsSettings currentUser={apiService.getCurrentUser()} /></SettingsPanelTarget>}
       {section === 'production' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
-        RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') && <ProgramTypesSettings currentUser={apiService.getCurrentUser()} />}
+        RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') && <SettingsPanelTarget id="programme-types"><ProgramTypesSettings currentUser={apiService.getCurrentUser()} /></SettingsPanelTarget>}
       {section === 'airDisplay' && <AirDisplaySettings />}
       {section === 'stations' && <StationsSettings />}
       {section === 'departments' && <DepartmentsSettings />}
@@ -765,8 +779,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'monitor' && <SystemMonitor />}
       {section === 'storage' && (
         <div className="space-y-6">
-          <StorageSettings />
-          <ContributorDropLinkSettings />
+          <SettingsPanelTarget id="providers"><StorageSettings /></SettingsPanelTarget>
+          <SettingsPanelTarget id="drop-links"><ContributorDropLinkSettings /></SettingsPanelTarget>
         </div>
       )}
       {section === 'categories' && (
@@ -1121,7 +1135,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             type="button"
                             disabled={reordering || position <= 0}
                             onClick={() => void moveCategory(cat, -1)}
-                            className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-30 disabled:hover:bg-transparent"
+                            className="min-h-11 min-w-11 lg:min-h-9 lg:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-30 disabled:hover:bg-transparent"
                             aria-label={`نقل تصنيف ${cat.nameAr} إلى الأعلى`}
                             title="نقل إلى الأعلى"
                           >
@@ -1131,7 +1145,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             type="button"
                             disabled={reordering || position < 0 || position >= siblings.length - 1}
                             onClick={() => void moveCategory(cat, 1)}
-                            className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-30 disabled:hover:bg-transparent"
+                            className="min-h-11 min-w-11 lg:min-h-9 lg:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-30 disabled:hover:bg-transparent"
                             aria-label={`نقل تصنيف ${cat.nameAr} إلى الأسفل`}
                             title="نقل إلى الأسفل"
                           >
@@ -1141,7 +1155,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             type="button"
                             aria-label={`تعديل تصنيف ${cat.nameAr}`}
                             onClick={() => handleStartEdit(cat)}
-                            className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                            className="min-h-11 min-w-11 lg:min-h-9 lg:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
                             title="تعديل بيانات ولون التصنيف"
                           >
                             <Edit2 className="w-4 h-4" />
@@ -1162,7 +1176,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               }
                               setCategoryToDelete(cat);
                             }}
-                            className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
+                            className="min-h-11 min-w-11 lg:min-h-9 lg:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
                             title="حذف هذا التصنيف"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1296,7 +1310,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleStartEditSource(src)}
-                    className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg"
+                    className="min-h-11 min-w-11 lg:min-h-9 lg:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg"
                     title="تعديل اسم المصدر ونوعه وموثوقيته"
                     aria-label={`تعديل المصدر ${src.name}`}
                   >
@@ -1306,7 +1320,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="button"
                     aria-expanded={feedEditingId === src.id}
                     onClick={() => setFeedEditingId(feedEditingId === src.id ? null : src.id)}
-                    className={`min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg hover:bg-blue-50 ${feedEditingId === src.id ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:text-blue-700'}`}
+                    className={`min-h-11 min-w-11 lg:min-h-9 lg:min-w-9 inline-flex items-center justify-center rounded-lg hover:bg-blue-50 ${feedEditingId === src.id ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:text-blue-700'}`}
                     title="ربط خلاصة RSS للمصادر"
                     aria-label={`خلاصة RSS للمصدر ${src.name}`}
                   >
@@ -1325,7 +1339,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       }
                       if ((await confirmDialog(`حذف المصدر (${src.name}) نهائياً؟`))) onDeleteSource(src.id);
                     }}
-                    className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg"
+                    className="min-h-11 min-w-11 lg:min-h-9 lg:min-w-9 inline-flex items-center justify-center text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg"
                     aria-label={`حذف المصدر ${src.name}`}
                     title="حذف المصدر"
                   >

@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../components/common/FormSaveBar';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bell, CheckCircle2, Circle, Copy, Plus, Search, Trash2 } from 'lucide-react';
 import { FormPage } from '../components/common/FormPage';
@@ -236,11 +237,12 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
             {draft.mode === 'custom' && <label className="block min-w-0 text-sm font-semibold">موعد التذكير
               <input className={field} type="datetime-local" dir="ltr" value={draft.reminder} required onChange={event => setDraft({ ...draft, reminder: event.target.value })} />
             </label>}
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <button type="button" disabled={busy} onClick={() => setDraft(null)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">إلغاء</button>
-              <button type="submit" className={primary} disabled={busy || pending(draft.id) || !draft.title.trim()}>حفظ المهمة</button>
-            </div>
           </fieldset>
+          <FormSaveBar saving={busy}>
+            <button type="button" disabled={busy} onClick={() => setDraft(null)}
+              className="min-h-11 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">إلغاء</button>
+            <button type="submit" className={primary} disabled={busy || pending(draft.id) || !draft.title.trim()}>حفظ المهمة</button>
+          </FormSaveBar>
         </form>}
       </FormPage>
     </div>

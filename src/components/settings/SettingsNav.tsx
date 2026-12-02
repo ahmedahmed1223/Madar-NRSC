@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, Building2, CalendarClock, Cloud, FileText, HardDrive, Layers, Network, NotebookPen, Palette, Rss, Settings, Tv, Users, Workflow } from 'lucide-react';
+import { Activity, Building2, CalendarClock, Cloud, FileText, HardDrive, Layers, Network, NotebookPen, Palette, Rss, Settings, Tv, Users, Workflow, Search, X } from 'lucide-react';
 import { matchesQuery } from '../../shared/search';
 
 export type SettingsSection = 'cg' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
@@ -12,12 +12,12 @@ const GROUPS: { id: SectionGroup; label: string }[] = [
   { id: 'device', label: 'هذا الجهاز' },
 ];
 
-const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint: string; icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }> }[] = [
+const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint: string; keywords?: string; icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }> }[] = [
   { id: 'station', group: 'org', label: 'المؤسسة والفريق', hint: 'اسم القناة والمنطقة الزمنية والفريق', icon: Tv },
   { id: 'stations', group: 'org', label: 'المحطات والتكليفات', hint: 'المحطة الرئيسية والفروع ومجموعات المحطات وارتباطها وأنواع المهام وأوزانها', icon: Network },
   { id: 'departments', group: 'org', label: 'الأقسام الإدارية', hint: 'أقسام المؤسسة ورؤساؤها ومحطاتها (غرفة التحرير، الإنتاج، المونتاج…)', icon: Building2 },
   { id: 'structure', group: 'org', label: 'الهيكل التنظيمي', hint: 'المحطات والمجموعات والأقسام ورؤساؤها وعدد الزملاء', icon: Workflow },
-  { id: 'workLog', group: 'org', label: 'إعدادات سجل العمل', hint: 'نماذج الإنجاز ومهلة التسجيل واعتماد مدير القسم', icon: NotebookPen },
+  { id: 'workLog', group: 'org', label: 'إعدادات سجل العمل', hint: 'نماذج الإنجاز ومهلة التسجيل واعتماد مدير القسم', keywords: 'قوالب الانجازات حقول مخصصة سجل الأعمال', icon: NotebookPen },
   { id: 'editorial', group: 'news', label: 'الأخبار والتحرير', hint: 'قوالب الأخبار وأولوية الخبر ومدة العاجل ومدة الفقرة', icon: FileText },
   { id: 'categories', group: 'news', label: 'تصنيفات الأخبار', hint: 'تصنيفات المواد الإخبارية وألوانها (غير الأقسام الإدارية)', icon: Layers },
   { id: 'sources', group: 'news', label: 'الوكالات والمصادر', hint: 'المصادر وخلاصات المصادر', icon: Rss },
@@ -27,20 +27,17 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'monitor', group: 'system', label: 'مراقبة النظام', hint: 'الجلسات النشطة والتخزين والمهام الدورية وما يحتاج تدخلاً', icon: Activity },
   { id: 'modules', group: 'system', label: 'وحدات النظام', hint: 'إتاحة وحدات العمل والميزات حسب المحطات والأقسام', icon: Settings },
   { id: 'cg', group: 'system', label: 'إدارة الجرافيك', hint: 'اتصال محطات الجرافيك ورمز API واختبار الاتصال وإتاحة البث', icon: Tv },
-  { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الخادم والأمان والنسخ الاحتياطي', icon: Settings },
-  { id: 'storage', group: 'system', label: 'التخزين', hint: 'Dropbox وGoogle Drive والمجلد المشترك وجسر مدار', icon: Cloud },
+  { id: 'system', group: 'system', label: 'حالة النظام', hint: 'الخادم والأمان والنسخ الاحتياطي', keywords: 'تحديث الإصدار نشر النسخة ترقية البرنامج', icon: Settings },
+  { id: 'storage', group: 'system', label: 'التخزين', hint: 'Dropbox وGoogle Drive والمجلد المشترك وجسر مدار', keywords: 'دروب بوكس دروببوكس قوقل جوجل درايف NAS تخزين سحابي', icon: Cloud },
   { id: 'data', group: 'system', label: 'البيانات', hint: 'التصدير والاستعادة والبيانات التجريبية', icon: HardDrive },
-  { id: 'preferences', group: 'device', label: 'تفضيلات هذا الجهاز', hint: 'المظهر وحجم الخط وتقليل الحركة', icon: Palette },
+  { id: 'preferences', group: 'device', label: 'تفضيلات هذا الجهاز', hint: 'المظهر وحجم الخط وتقليل الحركة', keywords: 'الوضع الليلي النهاري الألوان تكبير النص', icon: Palette },
 ];
 
 export const SETTINGS_SECTION_KEY = 'nrcs-settings-section';
-export const SETTINGS_SECTION_SCOPE: Partial<Record<SettingsSection, string>> = {
-  system: 'خادم المؤسسة · الأمان والنسخ والنشر تؤثر في كل المحطات المتصلة بهذا الخادم.',
-  station: 'المؤسسة · الاسم وهوية البث والتوقيت الموحد مشتركة بين المحطات.',
-  stations: 'المحطات · تعديلات سجل المحطة تنطبق على المحطة المختارة.',
-  departments: 'المؤسسة · تحدد هنا بنية الأقسام الإدارية التي تستخدمها المحطات.',
-  preferences: 'هذا الجهاز · يتغير العرض في هذا المتصفح.',
-};
+export function settingsSectionLabel(section: SettingsSection) {
+  return SECTIONS.find(item => item.id === section)?.label ?? '';
+}
+
 export const GENERAL_LABEL = 'block font-bold text-slate-700 mb-1';
 export const GENERAL_INPUT = 'block w-full min-h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-900';
 export const isSettingsSection = (value: unknown): value is SettingsSection => SECTIONS.some(({ id }) => id === value);
@@ -62,14 +59,41 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
     ...group,
     items: SECTIONS.filter((item) => item.group === group.id &&
       (item.id === 'workLog' ? canManageWorkLog : !workLogOnly) &&
-      (!searching || matchesQuery(query, item.label, item.hint))),
+      (!searching || matchesQuery(query, item.label, item.hint, item.keywords ?? '', group.label))),
   })).filter(({ items }) => items.length);
+  const matching = groups.flatMap(group => group.items);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const list = listRef.current;
+    const active = list?.querySelector('[aria-current="page"]');
+    if (searching || !list || !active || list.clientHeight === 0) return;
+    const row = active.getBoundingClientRect();
+    const viewport = list.getBoundingClientRect();
+    if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom + 4;
+    else if (row.top < viewport.top) list.scrollTop -= viewport.top - row.top + 4;
+  }, [section, searching]);
+  const clear = () => { onQuery(''); inputRef.current?.focus(); };
+
   return (
-    <div className="space-y-3 lg:sticky lg:top-4">
-      <div role="search">
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 lg:sticky lg:top-[calc(var(--workspace-toolbar-height)+0.75rem)]">
+      <div role="search" className="mb-3">
         <label htmlFor="settings-search" className="sr-only">البحث في الإعدادات</label>
         <div className="relative">
-          <input id="settings-search" type="search" value={query} onChange={(e) => onQuery(e.target.value)} className="w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-800" placeholder="البحث في الإعدادات" />
+          <Search size={17} aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-slate-500" />
+          <input ref={inputRef} id="settings-search" type="search" value={query}
+            onChange={(event) => onQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'Escape' && searching) { event.preventDefault(); clear(); }
+              if (event.key === 'Enter' && searching && matching.length === 1) { event.preventDefault(); onChange(matching[0].id); }
+            }}
+            className="min-h-11 w-full rounded-lg border border-slate-300 bg-white ps-9 pe-11 text-sm text-slate-900 placeholder:text-slate-600 focus-visible:outline-2 focus-visible:outline-blue-600 [&::-webkit-search-cancel-button]:hidden"
+            placeholder="البحث في الإعدادات" />
+          {searching && <button type="button" onClick={clear} aria-label="مسح البحث" title="مسح البحث"
+            className="absolute end-0 top-0 inline-flex size-11 items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600">
+            <X size={16} aria-hidden="true" />
+          </button>}
         </div>
       </div>
       <nav aria-label="أقسام الإعدادات" className="space-y-3">
@@ -79,17 +103,22 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
             {groups.map(({ id, label, items }) => <optgroup key={id} label={label}>{items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>)}
           </select>
         </div>}
-        {!groups.length && <p role="status" className="text-sm text-slate-600 px-1">لا توجد إعدادات مطابقة</p>}
-        <div className={`space-y-3 ${searching ? '' : 'hidden lg:block'}`}>
+        {searching && <p role="status" className="px-1 text-xs text-slate-700">
+          {matching.length ? `الأقسام المطابقة (${matching.length.toLocaleString('ar')})` : 'لا توجد إعدادات مطابقة. جرّب اسم القسم أو كلمة من وصفه.'}
+        </p>}
+        <div ref={listRef} className={`space-y-3 lg:max-h-[max(12rem,calc(100dvh-23rem))] lg:overflow-y-auto lg:overscroll-contain lg:p-0.5 ${searching ? '' : 'hidden lg:block'}`}>
           {groups.map((group) => <div key={group.id}>
             <h2 className="text-2xs font-bold text-slate-500 px-1 mb-1">{group.label}</h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1">
+            <div className={`grid gap-1 ${searching ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-1'}`}>
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = item.id === section;
-                return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} title={item.hint} onClick={() => onChange(item.id)} className={`text-right min-h-11 lg:min-h-9 px-2.5 py-1.5 rounded-lg border transition-colors flex items-center gap-2 text-sm ${active ? 'bg-blue-50 border-blue-600 text-blue-900 font-bold' : 'bg-white border-slate-200 lg:border-transparent lg:bg-transparent text-slate-700 hover:bg-white hover:border-slate-300'}`}>
+                return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} aria-describedby={searching ? `settings-hint-${item.id}` : undefined} onClick={() => onChange(item.id)} className={`text-start min-h-11 px-2.5 py-1.5 rounded-lg border transition-colors flex items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 ${active ? 'bg-blue-50 border-blue-600 text-blue-900 font-bold' : 'bg-white border-slate-200 lg:border-transparent lg:bg-transparent text-slate-700 hover:bg-white hover:border-slate-300'}`}>
                   <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-500'}`} aria-hidden={true} />
-                  <span className="min-w-0 flex-1 leading-snug">{item.label}</span>
+                  <span className="min-w-0 flex-1 leading-snug">
+                    {item.label}
+                    {searching && <span id={`settings-hint-${item.id}`} aria-hidden="true" className="mt-0.5 block text-xs font-normal text-slate-700">{item.hint}</span>}
+                  </span>
                   {counts[item.id] !== undefined && <span className="text-xs tabular-nums text-slate-600">{counts[item.id]}</span>}
                 </button>;
               })}

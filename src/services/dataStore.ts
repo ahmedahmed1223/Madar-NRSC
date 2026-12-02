@@ -22,6 +22,7 @@ interface RowMeta {
 
 export type DataStoreEvent =
   | { type: 'data-changed'; collections: CollectionName[]; remote: boolean }
+  | { type: 'write-confirmation'; collection: CollectionName; id: string; outcome: WriteOutcome }
   | { type: 'sync-error'; code: string; message: string; collection: CollectionName }
   | {
       type: 'sync-status';
@@ -82,9 +83,14 @@ const browserConnectivity: Connectivity = {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return () => undefined;
     const on = () => listener(true);
     const off = () => listener(false);
+    const resume = () => { if (document.visibilityState === 'visible' && navigator.onLine !== false) on(); };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('pageshow', resume);
     window.addEventListener('online', on);
     window.addEventListener('offline', off);
     return () => {
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('pageshow', resume);
       window.removeEventListener('online', on);
       window.removeEventListener('offline', off);
     };
@@ -264,6 +270,10 @@ export class DataStore {
   }
 
   private settleWaiters(k: string, outcome: WriteOutcome) {
+    if (!outcome.pending) {
+      const separator = k.indexOf('\u0000');
+      this.emit({ type: 'write-confirmation', collection: k.slice(0, separator) as CollectionName, id: k.slice(separator + 1), outcome });
+    }
     const list = this.waiters.get(k);
     if (!list) return;
     this.waiters.delete(k);

@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { SINGLETON_ID } from '../../shared/collections';
@@ -75,8 +76,8 @@ export function EditorialPublishingSettings() {
       </div>
       <div className="space-y-2">
         <h3 className="font-semibold text-sm">العبارات الممنوعة والبدائل</h3>
-        {stylebook.terms.map((rule, index) => <div key={index} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2">
-          <label className="text-xs font-medium">العبارة {index + 1}
+        {stylebook.terms.map((rule, index) => <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+          <label className="col-span-full text-xs font-medium sm:col-span-1">العبارة {index + 1}
             <input className={field} value={rule.term} maxLength={80} onChange={event => update('terms', stylebook.terms.map((item, at) => at === index ? { ...item, term: event.target.value } : item))} />
           </label>
           <label className="text-xs font-medium">البديل {index + 1}
@@ -93,8 +94,10 @@ export function EditorialPublishingSettings() {
       </div>
     </fieldset>
     {error && <p role="alert" className="text-xs text-rose-700">{error}</p>}
-    <button type="button" disabled={saving || !dirty} onClick={() => void save()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50">
+    <FormSaveBar saving={saving} status={dirty ? 'قواعد معدّلة بانتظار الحفظ' : undefined}>
+      <button type="button" disabled={saving || !dirty} onClick={() => void save()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50">
       <Save className="size-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ…' : 'حفظ دليل الأسلوب والوسوم'}
-    </button>
+      </button>
+    </FormSaveBar>
   </section>;
 }

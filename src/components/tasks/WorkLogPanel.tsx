@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { Plus } from 'lucide-react';
 import { stationTimeZone } from '../../shared/dates';
 import { stationWall } from '../../shared/stationTime';
@@ -9,6 +10,7 @@ import { WorkLogFormFields, prefillWorkLogFields } from './WorkLogFormFields';
 import { departmentsOf } from '../../shared/departments';
 import { WorkLogEntriesTable } from './WorkLogEntriesTable';
 import { confirmDialog } from '../../services/dialogs';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { DraftStatus } from '../common/DraftStatus';
 import { WorkLogRecipientPicker, type WorkLogRecipient } from './WorkLogRecipientPicker';
@@ -59,7 +61,7 @@ function keepReportChoices(previous: Data | null, next: Data, query: string): Da
   return { ...next, reportTemplates: [...templates.values()] };
 }
 
-export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onClose?: () => void; onOpenLink?: (path: string) => void; reportOnly?: boolean }) {
+export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = false }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; reportOnly?: boolean }) {
   const account = apiService.getCurrentUser();
   const settings = apiService.getSettings();
   const zone = stationTimeZone(settings.defaultTimezone) ?? 'UTC';
@@ -78,9 +80,11 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
   const [entries, setEntries] = useState<EditableEntry[]>([]);
   const entryKey = useRef(0);
   const [busy, setBusy] = useState(false);
+  const { isOnline } = useOnlineStatus();
   const [editing, setEditing] = useState<RecordEntry>();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [reportFilter, setReportFilter] = useState(initialReportFilter);
   const [appliedReport, setAppliedReport] = useState('');
   const [loadedQuery, setLoadedQuery] = useState<string>();
@@ -95,11 +99,12 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     setLoadedQuery(dataQuery);
   };
   useEffect(() => {
+    if (!isOnline) return;
     let active = true;
     let timer = 0;
     const update = () => void request<Data>(dataQuery)
-      .then(value => { if (active) { setData(previous => keepReportChoices(previous, value, dataQuery)); setLoadedQuery(dataQuery); } })
-      .catch(err => { if (active) setError(err.message); });
+      .then(value => { if (active) { setLoadError(''); setData(previous => keepReportChoices(previous, value, dataQuery)); setLoadedQuery(dataQuery); } })
+      .catch(err => { if (active) setLoadError(err.message); });
     update();
     const unsubscribe = dataStore.subscribe(event => {
       if (event.type !== 'data-changed' || !event.collections.includes('notifications')) return;
@@ -107,7 +112,7 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
       timer = window.setTimeout(() => { setRefreshVersion(value => value + 1); update(); }, 250);
     });
     return () => { active = false; unsubscribe(); window.clearTimeout(timer); };
-  }, [dataQuery]);
+  }, [dataQuery, isOnline]);
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true); setMessage(''); setError('');
     try { const result = await action(); setMessage(typeof result === 'string' ? result : success); await refresh(); }
@@ -154,7 +159,7 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
     setEntries(items => items.map((item, i) => i === index ? entry : item));
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (busy || switching || (delegated && !recipient)) return;
+    if (busy || switching || !isOnline || (delegated && !recipient)) return;
     const draft = entries.map(({ templateId, source, values }) => {
       const fields = templates.find(template => template.id === templateId)?.fields ?? [];
       return { templateId, source, values: Object.fromEntries(fields.flatMap(field => {
@@ -270,20 +275,22 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
   return <section dir="rtl" className="grid min-w-0 gap-5 text-sm" aria-labelledby="work-log-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h1 id="work-log-title" className="text-xl font-bold">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
+      {!reportOnly && onOpenOffline && <button type="button" className={button + ' min-h-11'} onClick={onOpenOffline}>سجل العمل دون اتصال</button>}
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
     </header>
-    {error && (
+    {(error || (isOnline && loadError)) && (
       <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-rose-800">
-        <span>{error}</span>
-        {!data && (
-          <button type="button" className={button} onClick={() => { setError(''); void refresh().catch(err => setError(err instanceof Error ? err.message : 'تعذّر تحميل سجل العمل.')); }}>
+        <span>{error || loadError}</span>
+        {isOnline && !data && (
+          <button type="button" className={button} onClick={() => { setError(''); setLoadError(''); void refresh().catch(err => setLoadError(err instanceof Error ? err.message : 'تعذّر تحميل سجل العمل.')); }}>
             إعادة المحاولة
           </button>
         )}
       </div>
     )}
+    {!isOnline && <p role="status" className="text-xs text-amber-900">يمكنك متابعة إدخال المسودة المفتوحة. احفظ الدفعة عند عودة الاتصال.</p>}
     {message && <p role="status">{message}</p>}
-    {!data && !error && <p role="status">جارٍ تحميل سجل العمل…</p>}
+    {isOnline && !data && !loadError && <p role="status">جارٍ تحميل سجل العمل…</p>}
     {reportOnly ? records : <WorkLogTabs label="أقسام سجل العمل"
       active={tab} change={setTab}>
       {tab === 'primary' ? <>
@@ -323,13 +330,6 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
         <label className="grid min-w-0 grow gap-1 font-semibold sm:w-64 sm:grow-0">تاريخ العمل
           <input type="date" className={input} disabled={busy || switching} required value={date} onChange={event => setDate(event.target.value)} />
         </label>
-        <button type="button" className={(entries.length ? button : 'min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50') + ' inline-flex min-h-11 items-center gap-2'}
-          disabled={busy || switching || entries.length >= 50 || !templates.length}
-          onClick={() => {
-            const key = ++entryKey.current;
-            setEntries(items => [...items, { key, templateId: templates[0].id, values: {} }]);
-            requestAnimationFrame(() => document.getElementById('work-log-entry-' + key)?.focus());
-          }}><Plus size={17} aria-hidden="true" />إضافة إنجاز</button>
       </div>
       <p className="text-xs text-slate-600">مهلة التسجيل {configuration.graceDays} يوم</p>
       {entries.map((entry, index) => {
@@ -348,9 +348,16 @@ export function WorkLogPanel({ onClose, onOpenLink, reportOnly = false }: { onCl
           onChange={source => patchEntry(index, { ...entry, source })} />}
         <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => setEntries(items => items.filter((_, i) => i !== index))}>إزالة البند</button>
       </fieldset>})}
-      {entries.length > 0 && <div className="flex justify-end border-t border-slate-200 pt-3">
-        <button className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={busy || switching}>حفظ الدفعة</button>
-      </div>}
+      <FormSaveBar draft={draftStatus} saving={busy} status={message}>
+        <button type="button" className={(entries.length ? button : 'min-h-11 rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50') + ' inline-flex min-h-11 items-center gap-2'}
+          disabled={busy || switching || entries.length >= 50 || !templates.length}
+          onClick={() => {
+            const key = ++entryKey.current;
+            setEntries(items => [...items, { key, templateId: templates[0].id, values: {} }]);
+            requestAnimationFrame(() => document.getElementById('work-log-entry-' + key)?.focus());
+          }}><Plus size={17} aria-hidden="true" />إضافة إنجاز</button>
+        {entries.length > 0 && <button type="submit" className="min-h-11 rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50" disabled={busy || switching || !isOnline}>حفظ الدفعة</button>}
+      </FormSaveBar>
     </form>}
       </> : tab === 'history' ? records : <PersonalWorkLogReport />}
     </WorkLogTabs>}
