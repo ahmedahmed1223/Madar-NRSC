@@ -108,6 +108,7 @@ export const isInlineChatType = (mimeType: string) => /^(image|video|audio)\//.t
 
 export const CHAT_REF_KINDS = [
   { id: 'news', name: 'خبر' },
+  { id: 'task', name: 'مهمة' },
   { id: 'episode', name: 'حلقة' },
   { id: 'bulletin', name: 'نشرة' },
   { id: 'card', name: 'تكليف' },
@@ -122,7 +123,8 @@ export interface ChatRef {
 }
 
 /** Address of the record a message points at. */
-export const chatRefLink = (ref: ChatRef) => `/${ref.kind === 'card' ? 'cards' : ref.kind === 'episode' ? 'episodes' : ref.kind === 'bulletin' ? 'bulletins' : 'news'}/${encodeURIComponent(ref.id)}`;
+export const chatRefLink = (ref: ChatRef) =>
+  `/${ref.kind === 'card' ? 'cards' : ref.kind === 'task' ? 'tasks' : ref.kind === 'episode' ? 'episodes' : ref.kind === 'bulletin' ? 'bulletins' : 'news'}/${encodeURIComponent(ref.id)}`;
 
 export interface ChatMessage {
   id: string;

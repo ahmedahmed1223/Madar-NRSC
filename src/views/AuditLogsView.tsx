@@ -26,7 +26,7 @@ const ENTITY_LABELS: Record<string, string> = {
   AUTH: 'الدخول', USER: 'مستخدم', NEWS: 'خبر', BREAKING_NEWS: 'عاجل', EPISODE: 'حلقة', PROGRAM: 'برنامج', GUEST: 'ضيف',
   STORY: 'تغطية', TASK: 'مهمة', MEDIA: 'وسائط', BULLETIN: 'نشرة', BULLETIN_FORMAT: 'قالب نشرة', BULLETIN_STORY: 'قصة نشرة',
   DIARY: 'أجندة', BOOKING: 'حجز', RESOURCE: 'مورد', REQUEST: 'طلب قسم', SETTINGS: 'الإعدادات', BACKUP: 'النسخ الاحتياطي',
-  BROADCAST: 'البث', ROLE: 'دور', DATABASE: 'قاعدة البيانات', STATION: 'محطة', DEPARTMENT: 'الأقسام الإدارية', PRODUCTION_CARD: 'تكليف', STORAGE: 'التخزين',
+  BROADCAST: 'البث', ROLE: 'دور', DATABASE: 'قاعدة البيانات', STATION: 'محطة', DEPARTMENT: 'الأقسام الإدارية', PRODUCTION_CARD: 'تكليف', STORAGE: 'التخزين', WORK_LOG: 'سجل العمل',
 };
 const entityName = (e: string) => ENTITY_LABELS[e] || e;
 

@@ -6,6 +6,7 @@ import { canControlOnAir } from '../shared/onair';
 import { OfflineAirError, verifyOfflinePacketProof } from './offlineAir';
 import type { OfflineAirPacket } from '../shared/offlineAir';
 import { canRead } from './policy';
+import { newId } from '../shared/ids';
 const id = z.string().min(1).max(200);
 const schema = z.object({ sessionId: id, packetId: id, dbId: id, showId: id, preparedAt: z.iso.datetime(), proof: z.string().regex(/^[a-f0-9]{64}$/), events: z.array(z.object({ id, sequence: z.number().int().positive(), action: z.enum(['START','NEXT','PREVIOUS','PAUSE','RESUME','END']), at: z.number().int().nonnegative(), segmentId: id })).min(1).max(2000) });
 export function importOfflineSession(db: NewsroomDatabase, auth: AuthContext, body: unknown) {
@@ -35,7 +36,28 @@ export function importOfflineSession(db: NewsroomDatabase, auth: AuthContext, bo
     if (existing.d.contentHash !== hash || existing.d.actorId !== auth.user.id) throw new OfflineAirError(409, 'معرّف السجل مستخدم بمحتوى مختلف');
     return existing.d;
   }
-  const record = { ...value, id: value.sessionId, origin: 'OFFLINE', actorId: auth.user.id, actorName: auth.user.fullName, importedAt: new Date().toISOString(), contentHash: hash };
+  const importedAt = new Date().toISOString();
+  const record = { ...value, id: value.sessionId, origin: 'OFFLINE', actorId: auth.user.id, actorName: auth.user.fullName, importedAt, contentHash: hash };
   db.writeRow('offlineAirSessions', record.id, record, Date.now(), auth.user.id);
+  const auditId = newId('aud');
+  db.writeRow(
+    'auditLogs',
+    auditId,
+    {
+      id: auditId,
+      userId: auth.user.id,
+      userName: auth.user.fullName,
+      userRole: auth.user.role,
+      actionType: 'OFFLINE_AIR_IMPORT',
+      targetEntity: 'BROADCAST',
+      targetId: value.showId,
+      severity: 'INFO',
+      details: `استيراد سجل بث دون اتصال (${value.events.length} أحداث) — ${show.d.title || value.showId}`,
+      ipAddress: 'unknown',
+      timestamp: importedAt,
+    },
+    db.positionBounds('auditLogs').min - 1,
+    auth.user.id
+  );
   return record;
 }

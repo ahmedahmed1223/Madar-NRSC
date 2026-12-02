@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, AtSign, CheckSquare, Download, FileText, Link2, Paperclip, Search, Send, Settings2, X } from 'lucide-react';
+import { ArrowRight, AtSign, CheckSquare, Download, FileText, Link2, Paperclip, Reply, Search, Send, Settings2, X } from 'lucide-react';
 import type { User } from '../../types';
 import { canPinAnnouncement } from '../../shared/chat';
 import { departmentsOf } from '../../shared/departments';
@@ -120,6 +120,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const [pending, setPending] = useState<Pending[]>([]);
   const [ref, setRef] = useState<ChatRef | null>(null);
   const [refOpen, setRefOpen] = useState(false);
+  const [replyTo, setReplyTo] = useState<{ userName: string; excerpt: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sendStatus, setSendStatus] = useState('');
   const [sending, setSending] = useState(false);
@@ -133,6 +134,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const runningUploads = useRef(new Map<string, () => void>());
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   // With the keyboard open the conversation fits above it, and the newest message stays in view.
   const keyboardHeight = useKeyboardSafeHeight(sectionRef, () =>
@@ -238,12 +240,17 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
     setError(null);
     setSendStatus('');
     try {
-      const id = apiService.sendMessage(thread.channel, text.trim() || (ref && !ready.length ? ref.title : ''), urgent, { attachments: ready, ref: ref || undefined });
+      const baseText = text.trim() || (ref && !ready.length ? ref.title : '');
+      const outgoing = replyTo
+        ? `> ${replyTo.userName}: ${replyTo.excerpt}\n${baseText}`.slice(0, MAX_MESSAGE_CHARS)
+        : baseText;
+      const id = apiService.sendMessage(thread.channel, outgoing, urgent, { attachments: ready, ref: ref || undefined });
       const result = await dataStore.awaitWrite('messages', id);
       if (!result.ok && !result.pending) throw new Error(result.message || 'لم يؤكد الخادم إرسال الرسالة.');
       clearSentMessageDraft(me, thread.channel, { text, urgent });
       setPending([]);
       setRef(null);
+      setReplyTo(null);
       setSendStatus(result.ok ? 'أُرسلت الرسالة' : 'الرسالة محفوظة بانتظار المزامنة');
     } catch (err: any) {
       setError(err?.message || 'تعذر إرسال الرسالة');
@@ -348,6 +355,17 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                   )}
                   <div className="flex flex-wrap items-center gap-x-2">
                     <p className={`text-2xs tabular-nums ${mine ? 'text-white' : 'text-slate-500'}`}>{timeOnly(m.timestamp)}</p>
+                    <button
+                      type="button"
+                      className={`min-h-11 inline-flex items-center gap-1 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`}
+                      onClick={() => {
+                        const excerpt = (m.text || m.ref?.title || m.attachments?.[0]?.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+                        setReplyTo({ userName: m.userName || 'زميل', excerpt: excerpt || 'رسالة' });
+                        requestAnimationFrame(() => textareaRef.current?.focus());
+                      }}
+                    >
+                      <Reply className="size-3.5" aria-hidden="true" /> رد
+                    </button>
                     {!dataStore.hasPendingWrite('messages', m.id) && <button type="button" className={`min-h-11 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`} onClick={() => setActionMessage(m)}>إجراءات الرسالة</button>}
                     {canPin && pin?.messageId !== m.id && !dataStore.hasPendingWrite('messages', m.id) && <button type="button" disabled={pinBusy} className={`min-h-11 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`} onClick={() => void updatePin(m.id, false)}>تثبيت البلاغ</button>}
                     {canCreateTask && publicMessageOrigin(thread.channel, m.id) && !dataStore.hasPendingWrite('messages', m.id) && <button type="button" className={`min-h-11 inline-flex items-center gap-1 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`} onClick={() => {
@@ -377,6 +395,18 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
         {error && <p role="alert" className="text-xs font-bold text-rose-700">{error}</p>}
         {sendStatus && <p role="status" className="text-xs text-slate-600">{sendStatus}</p>}
         <fieldset disabled={sending} className="min-w-0 space-y-2">
+        {replyTo && (
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/70 text-xs text-slate-700">
+            <div className="min-w-0 flex items-center gap-1.5">
+              <Reply className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
+              <span className="font-bold text-blue-800 shrink-0">الرد على {replyTo.userName}:</span>
+              <span className="truncate">{replyTo.excerpt}</span>
+            </div>
+            <button type="button" onClick={() => setReplyTo(null)} aria-label="إلغاء الرد" className="p-1 text-slate-500 hover:text-slate-800 shrink-0">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {(pending.length > 0 || ref) && (
           // Many attachments scroll inside this strip instead of pushing the text box off screen.
           <ul aria-label="المرفقات" className="flex flex-wrap gap-2 max-h-20 overflow-y-auto overscroll-contain">
@@ -421,6 +451,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           </button>
           <label htmlFor="chat-text" className="sr-only">نص الرسالة</label>
           <textarea
+            ref={textareaRef}
             id="chat-text"
             rows={1}
             value={text}
@@ -450,29 +481,41 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
       </form>
 
       <RefPicker isOpen={refOpen} onClose={() => setRefOpen(false)} onPick={(picked) => (setRef(picked), setRefOpen(false))}
+        canSeeTasks={RbacService.canUseModule(currentUser, 'tasks') && RbacService.canOpenScreen(currentUser, 'tasks')}
         canSeeCards={RbacService.canUseModule(currentUser, 'assignments') && RbacService.hasPermission(currentUser, 'cards.view')}
         canSeeEpisodes={RbacService.canUseModule(currentUser, 'programmes')} />
     </section>
   );
 };
 
-const RefPicker: React.FC<{ isOpen: boolean; onClose: () => void; onPick: (ref: ChatRef) => void; canSeeCards: boolean; canSeeEpisodes: boolean }> = ({ isOpen, onClose, onPick, canSeeCards, canSeeEpisodes }) => {
+const RefPicker: React.FC<{ isOpen: boolean; onClose: () => void; onPick: (ref: ChatRef) => void; canSeeTasks: boolean; canSeeCards: boolean; canSeeEpisodes: boolean }> = ({ isOpen, onClose, onPick, canSeeTasks, canSeeCards, canSeeEpisodes }) => {
   const [query, setQuery] = useState('');
-  useEffect(() => setQuery(''), [isOpen]);
+  const [kindFilter, setKindFilter] = useState<'all' | ChatRef['kind']>('all');
+  useEffect(() => { setQuery(''); setKindFilter('all'); }, [isOpen]);
   const results = useMemo(() => {
     if (!isOpen) return [];
     const rows: ChatRef[] = [
       ...apiService.getNews().filter((n) => !n.deletedAt).map((n) => ({ kind: 'news' as const, id: n.id, title: n.title || 'خبر بلا عنوان' })),
+      ...(canSeeTasks ? apiService.getTasks().map((t) => ({ kind: 'task' as const, id: t.id, title: t.title })) : []),
       ...(canSeeCards ? apiService.getCards().map((c) => ({ kind: 'card' as const, id: c.id, title: c.title })) : []),
       ...apiService.getBulletins().map((b) => ({ kind: 'bulletin' as const, id: b.id, title: `${b.title} ${b.date || ''}`.trim() })),
       ...(canSeeEpisodes ? apiService.getEpisodes().filter((e) => !e.deletedAt).map((e) => ({ kind: 'episode' as const, id: e.id, title: `${e.programName ? `${e.programName} — ` : ''}${e.title}` })) : []),
     ];
-    return rows.filter((r) => matchesQuery(query, r.title)).slice(0, 30);
-  }, [isOpen, query, canSeeCards, canSeeEpisodes]);
+    return rows.filter((r) => (kindFilter === 'all' || r.kind === kindFilter) && matchesQuery(query, r.title)).slice(0, 30);
+  }, [isOpen, query, kindFilter, canSeeTasks, canSeeCards, canSeeEpisodes]);
+  const availableKinds = CHAT_REF_KINDS.filter((k) =>
+    (k.id !== 'task' || canSeeTasks) && (k.id !== 'card' || canSeeCards) && (k.id !== 'episode' || canSeeEpisodes)
+  );
   return (
     <FormPage isOpen={isOpen} onClose={onClose} title="إشارة إلى مادة" subtitle="يظهر في الرسالة رابط يفتح المادة مباشرة لمن يملك صلاحية رؤيتها" maxWidth="md">
       <div className="space-y-3">
-        <input type="search" data-autofocus aria-label="بحث في الأخبار والبطاقات والنشرات والحلقات" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="عنوان الخبر أو البطاقة أو النشرة أو الحلقة…" className={INPUT} />
+        <input type="search" data-autofocus aria-label="بحث في الأخبار والمهام والتكليفات والنشرات والحلقات" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="عنوان الخبر أو المهمة أو التكليف أو النشرة أو الحلقة…" className={INPUT} />
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="تصفية نوع المادة">
+          <button type="button" aria-pressed={kindFilter === 'all'} onClick={() => setKindFilter('all')} className="min-h-9 px-3 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 aria-pressed:bg-blue-50 aria-pressed:border-blue-300 aria-pressed:text-blue-800">الكل</button>
+          {availableKinds.map((k) => (
+            <button key={k.id} type="button" aria-pressed={kindFilter === k.id} onClick={() => setKindFilter(k.id)} className="min-h-9 px-3 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 aria-pressed:bg-blue-50 aria-pressed:border-blue-300 aria-pressed:text-blue-800">{k.name}</button>
+          ))}
+        </div>
         {results.length === 0 && <p className="text-xs text-slate-500 py-6 text-center">لا مواد تطابق البحث.</p>}
         <ul className="space-y-1">
           {results.map((r) => (

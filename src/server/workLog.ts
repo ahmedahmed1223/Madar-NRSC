@@ -769,6 +769,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       res.status(403).json({ error: 'لا تملك صلاحية إدارة نماذج هذا القسم.' }); return;
     }
     db.writeRow('workLogConfigs', value.departmentId, value, 0, auth.user.id);
+    const configAuditId = newId('aud');
+    db.writeRow('auditLogs', configAuditId, {
+      id: configAuditId, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role,
+      actionType: 'WORK_LOG_CONFIG', targetEntity: 'WORK_LOG', targetId: value.departmentId, severity: 'INFO',
+      details: `تحديث نماذج سجل العمل (${value.templates.length} نموذج)`,
+      ipAddress: req.ip || 'unknown', timestamp: new Date().toISOString(),
+    }, db.positionBounds('auditLogs').min - 1, auth.user.id);
     changed();
     res.json({ success: true });
   });
@@ -841,6 +848,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           employeeId: employee.id, employeeName: employee.fullName }, 'إنجازات بانتظار اعتماد القسم', batchLabel);
         if (delegated) notifyWorkLogPending(db, employee.id, batchLabel);
       }
+      const entryAuditId = newId('aud');
+      db.writeRow('auditLogs', entryAuditId, {
+        id: entryAuditId, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role,
+        actionType: 'WORK_LOG_CREATE', targetEntity: 'WORK_LOG', targetId: batchId, severity: 'INFO',
+        details: `توثيق ${checkedEntries.length} إنجاز لـ ${employee.fullName} بتاريخ ${workDate}`,
+        ipAddress: req.ip || 'unknown', timestamp: new Date().toISOString(),
+      }, db.positionBounds('auditLogs').min - 1, auth.user.id);
       return pending;
     });
     if (pendingCount === null) { res.status(409).json({ error: 'هذه المهمة مرتبطة بإنجاز تصوير لهذا الموظف في التاريخ نفسه.' }); return; }
@@ -961,6 +975,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         reviewedAt: new Date().toISOString() }, 0, auth.user.id);
       notifyWorkLogDecision(db, row.d.employeeId, auth.user.id, status,
         [snapshot.title, row.d.workDate, note].filter(Boolean).join(' · '));
+      const reviewAuditId = newId('aud');
+      db.writeRow('auditLogs', reviewAuditId, {
+        id: reviewAuditId, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role,
+        actionType: 'WORK_LOG_REVIEW', targetEntity: 'WORK_LOG', targetId: row.id, severity: 'INFO',
+        details: `${status === 'approved' ? 'اعتماد' : 'إعادة للتعديل'} إنجاز ${row.d.employeeName || ''} (${row.d.workDate})${note ? ` — ${note}` : ''}`,
+        ipAddress: req.ip || 'unknown', timestamp: new Date().toISOString(),
+      }, db.positionBounds('auditLogs').min - 1, auth.user.id);
       return { code: 200 };
     });
     if (result.code === 200) changed();

@@ -12,6 +12,7 @@ import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { canRead } from './policy';
 import { moduleAllowed } from './moduleAccess';
+import { writeNotification } from './notifications';
 import { recordWorkLogCompletion } from './workLogCompletions';
 
 const memberId = z.string().min(1).max(160);
@@ -145,9 +146,65 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
               statusHistory: [{ status, at: completedAt ?? now, byId: auth.user.id, reason: 'استيراد إعداد النشرة' }] };
             db.writeRow('tasks', taskId, task, 0, auth.user.id);
             recordWorkLogCompletion(db, 'tasks', task);
+            if (status === 'TODO' && person.id !== auth.user.id) {
+              writeNotification(db, {
+                userId: person.id,
+                senderId: auth.user.id,
+                category: 'assignment',
+                title: 'تكليف جديد من إعداد النشرة',
+                message: `${action} · ${story.slug} (${payload.title})`,
+                linkUrl: `/tasks/${encodeURIComponent(taskId)}`,
+              });
+            }
             tasks++;
           }
         }
+        const taskModeSummary =
+          payload.taskMode === 'COMPLETED'
+            ? `، ${tasks} تكليفات موثقة كمنجزة في سجل العمل`
+            : payload.taskMode === 'TODO'
+              ? `، ${tasks} تكليفات جديدة`
+              : '';
+        const auditDetails = `استيراد إعداد نشرة «${payload.title}» (${payload.date} ${payload.time}) — ${stories.length} قصص${taskModeSummary}`;
+        const auditId = newId('aud');
+        db.writeRow(
+          'auditLogs',
+          auditId,
+          {
+            id: auditId,
+            userId: auth.user.id,
+            userName: auth.user.fullName,
+            userRole: auth.user.role,
+            actionType: 'BULLETIN_IMPORT',
+            targetEntity: 'BULLETIN',
+            targetId: id,
+            severity: 'INFO',
+            details: auditDetails,
+            ipAddress: req.ip || 'unknown',
+            timestamp: now,
+          },
+          db.positionBounds('auditLogs').min - 1,
+          auth.user.id
+        );
+        const activityId = newId('act');
+        db.writeRow(
+          'activityLogs',
+          activityId,
+          {
+            id: activityId,
+            userId: auth.user.id,
+            userName: auth.user.fullName,
+            userRole: auth.user.role,
+            action: 'BULLETIN_IMPORT',
+            entityType: 'BULLETIN',
+            entityId: id,
+            entityTitle: payload.title,
+            summaryAr: auditDetails,
+            timestamp: now,
+          },
+          db.positionBounds('activityLogs').min - 1,
+          auth.user.id
+        );
         const saved = { id, stories: stories.length, tasks };
         db.setMeta(receipt, JSON.stringify(saved));
         return saved;
