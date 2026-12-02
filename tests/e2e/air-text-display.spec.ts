@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { signIn, openNav } from './helpers';
 test.use({ actionTimeout: 10_000 });
 test('text-only bulletin airs and follows saved script with configurable screen defaults', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   const id = `text-air-${Date.now()}`;
   const data = await (await page.request.get('/api/v1/data')).json();
   const script = 'نص مذيع فقط دون أي ملف فيديو مرتبط بالنشرة.';
