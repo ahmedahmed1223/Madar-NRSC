@@ -13,13 +13,16 @@ export function cgOrigin(raw: string): string | undefined {
   return origin;
 }
 
-export function cgRequest(origin: string, token: string, route: string, query: string, body?: Buffer, contentType?: string, expiresAt?: number) {
+type CgRequestOptions = { subject?: string; method?: 'POST' };
+
+export function cgRequest(origin: string, token: string, route: string, query: string, body?: Buffer,
+  contentType?: string, expiresAt?: number, options?: CgRequestOptions) {
   const target = new URL(origin);
   target.pathname = CG_INTEGRATION_PATH + route;
   target.search = query;
   return new Promise<{ status: number; contentType: string; body: Buffer }>((resolve, reject) => {
     const req = request(target, {
-      method: body ? 'POST' : 'GET',
+      method: options?.method ?? (body ? 'POST' : 'GET'),
       agent: false,
       lookup: lookupPublicAddress,
       signal: AbortSignal.timeout(12_000),
@@ -27,6 +30,7 @@ export function cgRequest(origin: string, token: string, route: string, query: s
         Authorization: 'Bearer ' + token,
         Accept: 'application/json, image/*',
         ...(body && { 'Content-Type': contentType ?? 'application/json', 'Content-Length': body.length }),
+        ...(options?.subject && { 'X-Newsroom-Subject': options.subject }),
         ...(expiresAt && { 'X-Command-Expires-At': String(expiresAt) }),
       },
     }, res => {

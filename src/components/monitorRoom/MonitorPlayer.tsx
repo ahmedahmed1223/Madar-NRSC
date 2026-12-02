@@ -61,7 +61,7 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       onLoad={() => frame.current?.contentWindow?.postMessage({ kind: 'monitor-ping' }, '*')}
-      allow="autoplay *; fullscreen *"
+      allow="autoplay *; fullscreen *; picture-in-picture *"
       allowFullScreen
       className="block aspect-video w-full border-0 bg-slate-950"
     />

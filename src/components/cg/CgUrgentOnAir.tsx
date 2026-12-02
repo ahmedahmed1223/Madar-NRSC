@@ -1,0 +1,212 @@
+import { EyeOff, LogOut, Pencil } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApiError, apiFetch } from '../../services/http';
+import { Modal } from '../common/Modal';
+import { CgError, CgFields, cgAir, cgButton, cgPrimary, cgRow } from './CgControls';
+import { bridgePath, cgCommand, type CgField, useCgCommand } from './cgApi';
+import { CgUrgentExitTimer } from './CgUrgentExitTimer';
+import { timerClock, timerTimestamp, staleScene } from './cgUrgentTimer';
+
+type Scene = { layer: number; key: string; name: string; at: number; hideAt: number; source: string; by: string };
+export type CgUrgentAir = { layer: number; templateKey: string; tracked: Scene | null; lastReadAt: number; freshUntil: number };
+
+export const airReadingIsFresh = (data?: CgUrgentAir, now = Date.now()) =>
+  Boolean(data && data.lastReadAt > 0 && data.freshUntil > now);
+
+const matchesTemplate = (plan: { layer: number; templateKey: string } | undefined | null, scene: Scene) =>
+  plan?.layer === scene.layer && plan.templateKey === scene.key;
+
+const actions = [
+  { id: 'text', label: 'تصحيح النص على الهواء', icon: Pencil, confirm: 'تأكيد تصحيح النص' },
+  { id: 'hide', label: 'إخفاء العاجل', icon: EyeOff, confirm: 'تأكيد الإخفاء' },
+  { id: 'exit', label: 'إنهاء العاجل بحركة القالب', icon: LogOut, confirm: 'تأكيد الإنهاء' },
+] as const;
+type Action = typeof actions[number]['id'];
+type Values = Record<string, string>;
+type TextField = Omit<CgField, 'maxLength'> & { maxLength: number | null; lastKnownValue: string };
+type TextChange = { name: string; label: string; value: string };
+type TextPlan = { layer: number; templateKey: string; fields: TextField[]; changes?: TextChange[] | null; review?: string | null };
+type TextResult = { plan?: TextPlan | null; accepted?: boolean | null };
+type RemovalResult = { preview?: { layer: number; templateKey: string; operation: string; review: string; expiresAt: number } | null; sent?: boolean | null };
+type Review = { values: Values; changes: TextChange[]; token: string } | { token: string; expiresAt: number };
+
+const sceneChanged = 'تغيّر المشهد أو انتهت المراجعة. حدّث حالة العرض وافتح مراجعة جديدة.';
+const uncertain = 'نتيجة أمر البث قيد التحقق. راجع حالة العرض بعد تحديثها.';
+function controlError(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.code === 'cg_uncertain') return uncertain;
+    if (error.code === 'cg_verify_first') return 'حدّث حالة العرض قبل إصدار مراجعة جديدة.';
+    if (error.status === 403) return 'لا يسمح الجسر بهذا الإجراء للمشغّل الحالي أو للطبقة الحالية.';
+    if (error.code === 'integration_expiry_invalid' || error.code === 'integration_expired') return 'انتهت مهلة أمر البث. حدّث الحالة وافتح مراجعة جديدة.';
+    if (error.code === 'live_text_managed') return 'الجسر يدير هذا المشهد ضمن تشغيل آخر. تصحيح النص غير متاح حاليًا.';
+    if (error.code === 'live_text_no_fields') return 'لا توجد حقول نصية قابلة للتصحيح في المشهد الحالي.';
+    if (error.code?.endsWith('_unverified') || error.code === 'layer_removal_ambiguous') return 'تعذّر التحقق من هوية المشهد الحالي في الجسر.';
+    if (error.code?.endsWith('_stale') || error.status === 409) return sceneChanged;
+  }
+  return error instanceof Error ? error.message : 'تعذّر إتمام العملية.';
+}
+
+export const trackedSceneKey = (scene: Scene) => JSON.stringify([scene.layer, scene.key, scene.at, scene.source, scene.by]);
+export const getTrackedUrgent = (data?: CgUrgentAir) => data?.tracked && data.tracked.layer === data.layer
+  && data.tracked.key === data.templateKey ? data.tracked : undefined;
+
+const elapsedClock = (milliseconds: number) => {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+};
+
+export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, activeRun, blocked, refresh }: {
+  stationId: string; scene: Scene; fresh: boolean; now: number; canEdit: boolean; canAir: boolean;
+  activeRun: boolean; blocked: boolean; refresh: () => Promise<unknown>;
+}) {
+  const [action, setAction] = useState<Action>();
+  const [fields, setFields] = useState<TextField[]>([]);
+  const [values, setValues] = useState<Values>({});
+  const [review, setReview] = useState<Review>();
+  const [timerAvailable, setTimerAvailable] = useState(false);
+  const operation = useCgCommand();
+  const ready = fresh && canEdit && !activeRun && !blocked;
+  const active = actions.find(item => item.id === action);
+  const expiresAt = review && 'expiresAt' in review ? review.expiresAt : undefined;
+  const reviewExpired = expiresAt !== undefined && expiresAt <= now;
+  const target = trackedSceneKey(scene);
+  const verify = useCallback(async (signal?: AbortSignal) => {
+    const data = await apiFetch<CgUrgentAir>(bridgePath(stationId, '/urgent/on-air'), { cache: 'no-store', signal });
+    const latest = getTrackedUrgent(data);
+    if (!airReadingIsFresh(data) || !latest || trackedSceneKey(latest) !== target) throw staleScene();
+  }, [stationId, target]);
+  const valid = useRef(false);
+  const tokenGeneration = useRef(0);
+  valid.current = ready;
+  useEffect(() => () => { valid.current = false; tokenGeneration.current++; }, []);
+  useEffect(() => {
+    if (!fresh || !canEdit || !canAir || activeRun || reviewExpired) {
+      tokenGeneration.current++;
+      setAction(undefined);
+      setReview(undefined);
+    }
+  }, [activeRun, canAir, canEdit, fresh, reviewExpired]);
+
+  const request = (work: (current: () => boolean) => Promise<void>, applying = false) => operation.run(async () => {
+    const generation = ++tokenGeneration.current;
+    const current = () => valid.current && generation === tokenGeneration.current;
+    try {
+      await verify();
+      if (current()) await work(current);
+    } catch (error) {
+      if (current()) {
+        setAction(undefined);
+        setReview(undefined);
+        throw new Error(applying && (!(error instanceof ApiError) || error.code === 'cg_uncertain') ? uncertain : controlError(error));
+      }
+    } finally {
+      await refresh();
+    }
+  });
+  const path = '/urgent/layers/' + scene.layer;
+
+  function open(next: Action) {
+    setAction(next);
+    setFields([]);
+    setReview(undefined);
+    if (next === 'text') {
+      void request(async current => {
+        const result = await cgCommand<TextResult>(stationId, path + '/text', { action: 'inspect' });
+        const plan = result?.plan;
+        if (!matchesTemplate(plan, scene) || !plan?.fields.length) throw staleScene();
+        await verify();
+        if (!current()) return;
+        setFields(plan.fields);
+        setValues(Object.fromEntries(plan.fields.map(field => [field.name, field.lastKnownValue])));
+      });
+      return;
+    }
+    void request(async current => {
+      const result = await cgCommand<RemovalResult>(stationId, path + '/removal', { action: 'preview', operation: next });
+      const plan = result?.preview;
+      if (!matchesTemplate(plan, scene) || plan?.operation !== next || !plan.review || plan.expiresAt <= Date.now()) throw staleScene();
+      await verify();
+      if (current()) setReview({ token: plan.review, expiresAt: plan.expiresAt });
+    });
+  }
+
+  const changed = Object.fromEntries(fields.filter(field => values[field.name] !== field.lastKnownValue)
+    .map(field => [field.name, values[field.name] ?? '']));
+  function previewText() {
+    setReview(undefined);
+    void request(async current => {
+      const result = await cgCommand<TextResult>(stationId, path + '/text', { action: 'preview', values: changed });
+      const plan = result?.plan;
+      if (!matchesTemplate(plan, scene) || !plan?.review || !plan.changes?.length) throw staleScene();
+      await verify();
+      if (current()) setReview({ token: plan.review, values: changed, changes: plan.changes });
+    });
+  }
+
+  function apply() {
+    if (!ready || !canAir || !review || !action || (expiresAt !== undefined && expiresAt <= Date.now())) return;
+    setReview(undefined);
+    void request(async () => {
+      if (expiresAt !== undefined && expiresAt <= Date.now()) throw staleScene();
+      if (action === 'text' && 'values' in review) {
+        const result = await cgCommand<TextResult>(stationId, path + '/text', { action: 'apply', values: review.values, review: review.token });
+        if (result?.accepted !== true) throw new ApiError(502, uncertain, 'cg_uncertain');
+      } else {
+        const result = await cgCommand<RemovalResult>(stationId, path + '/removal', { action: 'apply', operation: action, review: review.token });
+        if (result?.sent !== true) throw new ApiError(502, uncertain, 'cg_uncertain');
+      }
+      setAction(undefined);
+    }, true);
+  }
+
+  const shownAt = timerTimestamp(scene.at);
+  const scheduledAt = timerTimestamp(scene.hideAt);
+  const elapsed = scheduledAt !== undefined && scheduledAt <= now;
+  useEffect(() => {
+    if (elapsed) void refresh();
+  }, [elapsed, refresh]);
+
+  return <div className="space-y-2">
+    <p className="text-sm">الطبقة <bdi>{scene.layer}</bdi> · <bdi className="break-words font-semibold">{scene.name || scene.key}</bdi></p>
+    {shownAt && <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
+      <p>وقت العرض <time dateTime={new Date(shownAt).toISOString()}><bdi>{timerClock(shownAt)}</bdi></time></p>
+      {fresh && <p role="timer" aria-label="مدة عرض العاجل">مدة العرض <bdi dir="ltr">{elapsedClock(now - shownAt)}</bdi></p>}
+    </div>}
+    {scheduledAt && !timerAvailable && <p className="text-sm">
+      {elapsed ? 'بانتظار التحقق من الخروج' : <>الموعد المجدول <time dateTime={new Date(scheduledAt).toISOString()}><bdi>{timerClock(scheduledAt)}</bdi></time>
+        {fresh && <> · <bdi role="timer" aria-label="الوقت المتبقي للعاجل" dir="ltr">{elapsedClock(scheduledAt - now + 999)}</bdi></>}</>}
+    </p>}
+    {canEdit && !activeRun && <CgUrgentExitTimer stationId={stationId} layer={scene.layer} templateKey={scene.key}
+      verifyTarget={verify} statusKnown={fresh} canAir={canAir} blocked={blocked || operation.busy || !!action} refresh={refresh}
+      onDeadline={setTimerAvailable} />}
+    {!activeRun && <div className={cgRow}>
+      {actions.map(item => <button key={item.id} type="button" className={cgButton + ' inline-flex items-center gap-2'}
+        disabled={!ready || !canAir || operation.busy} title={item.label} onClick={() => open(item.id)}>
+        <item.icon size={16} aria-hidden="true" />{item.label}
+      </button>)}
+    </div>}
+    {!canAir && <p className="text-sm text-slate-600">التحكم بالمشهد يتطلب صلاحية البث لهذه المحطة.</p>}
+    <CgError error={operation.error} />
+    <Modal isOpen={Boolean(active && fresh && canEdit && canAir && !activeRun && !reviewExpired)} maxWidth="lg"
+      title={active?.label ?? 'التحكم بالعاجل'} subtitle={'الطبقة ' + scene.layer + ' · ' + (scene.name || scene.key)}
+      onClose={() => { if (!operation.busy) { setAction(undefined); setReview(undefined); } }}>
+      <div className="space-y-3 text-sm">
+        {operation.busy && <p role="status">جارٍ التحقق من المشهد…</p>}
+        {action === 'text' && !!fields.length && <form className="space-y-3" onSubmit={event => { event.preventDefault(); previewText(); }}>
+          <p>تظهر القيم الأخيرة المعروفة للجسر. سيُرسل الجسر الحقول التي تغيّرها فقط.</p>
+          <fieldset disabled={operation.busy}>
+            <CgFields fields={fields.map(field => ({ ...field, maxLength: field.maxLength ?? undefined }))}
+              values={values} onChange={next => { setValues(next); setReview(undefined); }} />
+          </fieldset>
+          <button type="submit" className={cgPrimary} disabled={!ready || operation.busy || !Object.keys(changed).length}>مراجعة التصحيح</button>
+        </form>}
+        {review && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+          {'changes' in review ? <dl>{review.changes.map(change => <div className="break-words" key={change.name}>
+            <dt className="font-semibold">{change.label}</dt><dd dir="auto">{change.value || 'حقل فارغ'}</dd>
+          </div>)}</dl> : <p>{action === 'exit' ? 'سينهي الجسر العرض بحركة خروج القالب.' : 'سيخفي الجسر المشهد من الطبقة.'}</p>}
+          <button type="button" className={cgAir} disabled={!ready || !canAir || operation.busy} onClick={apply}>{active?.confirm}</button>
+        </div>}
+      </div>
+    </Modal>
+  </div>;
+}

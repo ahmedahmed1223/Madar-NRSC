@@ -3,6 +3,7 @@ import { signIn } from './helpers';
 
 const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQKK0EAAGXAP/XeyBSAAAAAElFTkSuQmCC', 'base64');
 const image = { name: 'صورة.png', mimeType: 'image/png', buffer: tinyPng };
+const tinyJpeg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAABv/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8APv/Z', 'base64');
 
 test('bulletin images preserve row text and use a protected revision-bound preview', async ({ browser }) => {
   const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
@@ -30,7 +31,7 @@ test('bulletin images preserve row text and use a protected revision-bound previ
         expect(values).toMatchObject({ id: bulletin.id, revision: '1', field: 'Picture' });
         expect(route.request().headers()['content-type']).toContain('multipart/form-data; boundary=');
         const buffer = route.request().postDataBuffer()!;
-        expect(buffer.includes(tinyPng)).toBe(true);
+        expect(buffer.includes(tinyJpeg)).toBe(true);
         expect(buffer.toString('utf8')).toContain('name="image"');
         expect(buffer.toString('utf8')).toContain('name="values"');
         expect(buffer.toString('utf8')).toContain('عنوان عربي محفوظ');
@@ -82,7 +83,7 @@ test('bulletin images preserve row text and use a protected revision-bound previ
     await expect(add.getByRole('alert')).toContainText('صيغة الصورة غير صالحة');
     await expect(caption).toHaveValue('عنوان عربي محفوظ');
     expect(stages).toEqual([]);
-    await add.getByLabel('الصورة (اختياري)').setInputFiles(image);
+    await add.getByLabel('الصورة (اختياري)').setInputFiles({ name: 'صورة.jpg', mimeType: 'image/jpeg', buffer: tinyJpeg });
     await add.getByRole('button', { name: 'حفظ الصف' }).click();
     await expect(add).toHaveCount(0);
     await expect(page.getByText('عنوان عربي محفوظ', { exact: true })).toBeVisible();

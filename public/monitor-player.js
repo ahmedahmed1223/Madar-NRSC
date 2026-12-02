@@ -1,6 +1,7 @@
 /* The opaque frame receives public stream URLs only. It cannot access the Madar session. */
 const video = document.querySelector('video');
-const playButton = document.querySelector('button');
+const playButton = document.querySelector('#play');
+const pipButton = document.querySelector('#pip');
 const parentOrigin = location.origin;
 let engine;
 let timeout;
@@ -16,6 +17,7 @@ function fail() {
   engine?.destroy();
   engine = undefined;
   video.pause();
+  pipButton.hidden = true;
   status('error');
 }
 
@@ -42,6 +44,7 @@ function stop() {
   video.removeAttribute('src');
   video.load();
   playButton.hidden = true;
+  pipButton.hidden = true;
   current = undefined;
 }
 
@@ -69,8 +72,20 @@ function start(url, format) {
 }
 
 playButton.addEventListener('click', play);
+pipButton.addEventListener('click', async () => {
+  try {
+    if (document.pictureInPictureElement === video) await document.exitPictureInPicture();
+    else await video.requestPictureInPicture();
+  } catch {
+    // Display remains in the monitor if this browser disallows picture-in-picture.
+    pipButton.hidden = true;
+  }
+});
+video.addEventListener('enterpictureinpicture', () => pipButton.setAttribute('aria-pressed', 'true'));
+video.addEventListener('leavepictureinpicture', () => pipButton.setAttribute('aria-pressed', 'false'));
 video.addEventListener('playing', () => {
   clearTimeout(timeout);
+  pipButton.hidden = !document.pictureInPictureEnabled || typeof video.requestPictureInPicture !== 'function';
   status('playing');
 });
 video.addEventListener('waiting', () => { if (current && !video.paused) pending('waiting'); });

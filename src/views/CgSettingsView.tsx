@@ -33,21 +33,23 @@ export function CgSettingsView() {
           {index.data.stations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
-      <CgStationSettings key={station.id} stationId={station.id} onEdit={onEdit} />
+      <CgStationSettings key={station.id} stationId={station.id} onEdit={onEdit} subject={index.data.externalSubject} />
     </> : index.data && <p className="text-sm text-slate-600">{index.data.canConfigure ? 'لا توجد محطات متاحة للربط. أضف محطة من إعدادات المحطات.' : 'إعدادات الجسر متاحة لمسؤولي النظام.'}</p>}
   </section>;
 }
 
 type EditState = (dirty: boolean, busy: boolean) => void;
-function CgStationSettings({ stationId, onEdit }: { stationId: string; onEdit: EditState }) {
+function CgStationSettings({ stationId, onEdit, subject }: { stationId: string; onEdit: EditState; subject?: string }) {
   const settings = useCgQuery<CgSettings>(bridgePath(stationId, '/settings'));
   return <>{settings.error && <div className={cgRow}><CgError error={settings.error} /><button type="button" className={cgButton} onClick={() => void settings.refresh()}>إعادة المحاولة</button></div>}
     {settings.pending && <p role="status">جارٍ تحميل إعدادات المحطة…</p>}
-    {settings.data && <CgStationSettingsForm stationId={stationId} initial={settings.data} onEdit={onEdit} />}
+    {settings.data && <CgStationSettingsForm stationId={stationId} initial={settings.data} onEdit={onEdit} subject={subject} />}
   </>;
 }
 
-function CgStationSettingsForm({ stationId, initial, onEdit }: { stationId: string; initial: CgSettings; onEdit: EditState }) {
+function CgStationSettingsForm({ stationId, initial, onEdit, subject }: {
+  stationId: string; initial: CgSettings; onEdit: EditState; subject?: string;
+}) {
   const [settings, setSettings] = useState(initial);
   const [baseline, setBaseline] = useState(initial);
   const [savedOrigin, setSavedOrigin] = useState(initial.url);
@@ -62,7 +64,9 @@ function CgStationSettingsForm({ stationId, initial, onEdit }: { stationId: stri
   const save = () => command.run(async () => {
     setMessage('');
     const saved = await cgCommand<CgSettings>(stationId, '/settings', {
-      url: settings.url, allowAir: settings.allowAir, modules: settings.modules, workCounting: counting, ...(token.trim() ? { token: token.trim() } : {}),
+      url: settings.url, allowAir: settings.allowAir, modules: settings.modules, workCounting: counting,
+      ...(settings.identityMode && { identityMode: settings.identityMode, captureEnabled: settings.captureEnabled === true }),
+      ...(token.trim() ? { token: token.trim() } : {}),
     }, 'PUT');
     setSettings(saved);
     setBaseline(saved);
@@ -86,6 +90,27 @@ function CgStationSettingsForm({ stationId, initial, onEdit }: { stationId: stri
         <input className={cgInput} type="password" dir="ltr" autoComplete="new-password" minLength={64} maxLength={64} pattern="[a-fA-F0-9]{64}" value={token} required={!settings.hasToken || originChanged} placeholder={originChanged ? 'أدخل رمز الربط للعنوان الجديد' : settings.hasToken ? 'محفوظ، اتركه فارغًا للإبقاء عليه' : 'أدخل رمز الربط'} onChange={event => setToken(event.target.value)} />
       </label>
     </div>
+    <fieldset className="space-y-3 border-t border-slate-200 pt-4">
+      <legend className="text-sm font-bold">حساب مشغّل الجسر</legend>
+      <label className="grid max-w-md gap-1 text-sm font-semibold">طريقة ربط المشغّلين
+        <select className={cgInput} value={settings.identityMode ?? 'service'} onChange={event => setSettings({
+          ...settings, identityMode: event.target.value === 'linked' ? 'linked' : 'service',
+          captureEnabled: event.target.value === 'linked' && settings.captureEnabled === true,
+        })}>
+          <option value="service">مفتاح خدمة المحطة</option>
+          <option value="linked">حساب مشغّل مرتبط لكل مستخدم</option>
+        </select>
+      </label>
+      {settings.identityMode === 'linked' ? <>
+        <p className="text-sm text-slate-600">في جسر Cinegy 9.1.29 أو أحدث، اربط معرّف كل مستخدم بحساب مشغّل ضمن «الحسابات ← مفاتيح API ← الحسابات المرتبطة».</p>
+        {subject && <p className="text-sm text-slate-600">معرّف حسابك في الربط <code dir="ltr" className="select-all break-all rounded bg-slate-100 px-1.5 py-0.5 text-slate-800">{subject}</code></p>}
+        <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={settings.captureEnabled === true}
+            onChange={event => setSettings({ ...settings, captureEnabled: event.target.checked })} />
+          إتاحة التقاط صورة من خرج البث للمخوّلين
+        </label>
+      </> : <p className="text-sm text-slate-600">يواصل الجسر استخدام مفتاح المحطة. استخدم ربط المشغّلين لتتبع الأوامر باسم كل مستخدم وإتاحة الالتقاط داخل مدار.</p>}
+    </fieldset>
     <fieldset className="space-y-2">
       <legend className="text-sm font-bold">الوحدات المتاحة</legend>
       <div className={cgRow}>{cgModules.map(item => <label key={item.id} className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm">

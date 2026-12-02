@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { assignmentScope } from '../shared/assignmentScope';
 import { stationsOf } from '../shared/stations';
 import type { User } from '../types';
 import type { AuthContext } from './auth';
-import { cgCommandAccess, cgModuleFor, cgUploads, CG_MODULES } from './cgBridgeContract';
+import { cgCommandAccess, cgModuleFor, cgUploads, isCgCaptureFile, CG_MODULES } from './cgBridgeContract';
 import { cgOrigin, cgRequest } from './cgBridgeHttp';
 import { cgWorkReviewRouter } from './cgWorkReview';
 import { defaultCgWorkCounting, recordCgWork } from './cgWorkLog';
@@ -16,6 +17,8 @@ const configInput = z.object({
   url: z.url().max(500),
   token: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
   allowAir: z.boolean(),
+  identityMode: z.enum(['service', 'linked']).optional(),
+  captureEnabled: z.boolean().optional(),
   workCounting: z.object({ mode: z.enum(['automatic', 'manual']), urgentThreshold: z.number().int().min(1).max(100), tickerCounts: z.boolean(), bulletinCounts: z.boolean().optional() }).optional(),
   modules: z.array(z.enum(CG_MODULES)).max(CG_MODULES.length),
 }).strict();
@@ -27,11 +30,19 @@ function capabilities(auth: AuthContext) {
   const canConfigure = auth.can('system.settings');
   const canAir = auth.can('cg.air');
   const canEdit = auth.can('cg.edit') || canAir;
-  return { canConfigure, canEdit, canAir, canView: auth.can('cg.view') || canEdit || canConfigure };
+  const canCapture = auth.can('cg.capture');
+  return { canConfigure, canEdit, canAir, canCapture, canView: auth.can('cg.view') || canEdit || canConfigure };
 }
 
+function externalSubject(user: User): string {
+  const id = user.id;
+  if (id.length > 0 && id.length <= 122 && !/[^a-zA-Z0-9_.:@-]/.test(id)) return 'madar:' + id;
+  return 'madar-sha256:' + createHash('sha256').update(id).digest('hex');
+}
+
+const identityMode = (config?: StationConfig) => config?.identityMode ?? 'service';
 const stateFor = (route: string) => {
-  if (route === '/urgent/manual' || route.startsWith('/urgent/layers/')) return 'urgent-manual';
+  if (route === '/urgent/manual' || route === '/urgent/on-air' || route.startsWith('/urgent/layers/')) return 'urgent-manual';
   if (route === '/urgent/playback') return 'urgent-playback';
   if (route === '/urgent/timing') return 'urgent-timing';
   if (route.startsWith('/bulletins/') && route.endsWith('/playback')) return 'bulletin-playback';
@@ -41,23 +52,38 @@ const stateFor = (route: string) => {
   if (route === '/bulletins') return 'bulletin-library';
   return 'ticker';
 };
-const stateReads = new Set(['/urgent/manual', '/urgent/playback', '/urgent/timing', '/bulletins', '/ticker/published']);
+const stateReads = new Set(['/urgent/manual', '/urgent/on-air', '/urgent/playback', '/urgent/timing', '/bulletins', '/ticker/published']);
 const uploadType = /^(multipart\/form-data;|(?:text\/plain|application\/octet-stream)(?:;|$))/i;
 const controlStatus = /^\/bulletins\/[a-zA-Z0-9_-]+\/(playback|schedule)$/;
 const queryFields = new Set(['page', 'search', 'pausedPage', 'id', 'rowId', 'field', 'revision', 'from', 'to', 'actor', 'limit', 'stamp', 'createRow', 'period', 'scope', 'action', 'review']);
+const linkedIdentityError = { code: 'cg_identity_unavailable', error: 'تعذّر اعتماد حسابك في الجسر. اطلب من مسؤول المحطة مراجعة ربط حساب مدار وصلاحية مفتاح التكامل.' };
 const errorMessages: Record<string, string> = {
   integration_air_disabled: 'أوامر البث معطّلة في الجسر.',
   integration_key_scope: 'مفتاح الجسر لا يملك صلاحية هذا الإجراء.',
   live_timer_unverified: 'تعذّر التحقق من هوية المشهد الحالي لضبط المؤقّت.',
   live_timer_stale: 'تغيّر المشهد أو انتهت المراجعة. اقرأ الحالة وراجع المؤقّت من جديد.',
   live_timer_exit_capped: 'تتجاوز المدة موعد الإخفاء المسموح للمشهد الحالي.',
+  live_text_stale: 'تغيّر المشهد أو انتهت المراجعة. حدّث حالة العرض وأعد مراجعة النص.',
+  live_text_conflict: 'تغيّر نص المشهد منذ المراجعة. اقرأ النص الحالي وأعد المراجعة.',
+  live_text_unverified: 'تعذّر التحقق من المشهد الحالي لتعديل نصه.',
+  layer_removal_stale: 'تغيّر المشهد أو انتهت المراجعة. حدّث حالة العرض وأعد مراجعة الإجراء.',
+  layer_removal_unverified: 'تعذّر التحقق من المشهد الحالي.',
+  layer_removal_ambiguous: 'تعذّر تحديد المشهد المقصود. راجع حالة العرض.',
+  capture_disabled: 'التقاط خرج البث معطّل في الجسر.',
+  capture_busy: 'هناك طلب التقاط قيد التنفيذ. انتظر ثم أعد المحاولة.',
+  capture_capacity: 'بلغ الجسر الحد المتاح لطلبات الالتقاط. أعد المحاولة بعد قليل.',
+  capture_actor_capacity: 'بلغ حسابك الحد المتاح لطلبات الالتقاط. أعد المحاولة بعد قليل.',
+  capture_no_source: 'لا يوجد مصدر بث متاح للالتقاط.',
+  capture_no_encoder: 'أداة التقاط الصورة غير متاحة في الجسر.',
+  capture_bad_input: 'تعذّر قراءة مصدر البث لإجراء الالتقاط.',
+  capture_start_failed: 'تعذّر بدء الالتقاط من خرج البث.',
   integration_expired: 'انتهت مهلة أمر البث قبل تنفيذه. حدّث الحالة وأعد المراجعة.',
   integration_expiry_invalid: 'تعذّر اعتماد مهلة الأمر. تحقق من تزامن وقت الخادمين.',
 };
 
 export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = cgRequest, changed: () => void = () => {}): Router {
   const router = Router();
-  const uncertain = new Set<string>();
+  const uncertain = new Map<string, symbol>();
   const pending = new Set<string>();
   const settings = () => db.getRow('settings', 'singleton')?.d;
   const configs = (): Record<string, StationConfig> => JSON.parse(db.getMeta(metaKey) || '{}');
@@ -68,9 +94,11 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       (capabilities(auth).canConfigure || moduleAllowed(auth, 'news', station.id)));
   };
   const chosen = (auth: AuthContext, id: string) => allowedStations(auth).find(station => station.id === id);
-  const presentation = (config?: StationConfig) => config
-    ? { url: config.url, hasToken: !!config.token, allowAir: config.allowAir, modules: config.modules, workCounting: config.workCounting ?? defaultCgWorkCounting }
-    : { url: '', hasToken: false, allowAir: false, modules: [...CG_MODULES], workCounting: defaultCgWorkCounting };
+  const presentation = (config?: StationConfig) => ({
+    url: config?.url ?? '', hasToken: !!config?.token, allowAir: config?.allowAir ?? false,
+    modules: config?.modules ?? [...CG_MODULES], workCounting: config?.workCounting ?? defaultCgWorkCounting,
+    identityMode: identityMode(config), captureEnabled: config?.captureEnabled ?? false,
+  });
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     next();
@@ -81,11 +109,12 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     const access = capabilities(auth);
     if (!access.canView) { res.json({ ...access, stations: [] }); return; }
     const saved = configs();
-    res.json({ ...access, stations: allowedStations(auth).map(station => {
+    res.json({ ...access, externalSubject: externalSubject(auth.user), stations: allowedStations(auth).map(station => {
       const config = saved[station.id];
       const origin = config?.token && access.canAir ? cgOrigin(config.url) : undefined;
       return { id: station.id, name: station.name, configured: !!config?.token,
         allowAir: config?.allowAir ?? false, modules: config?.modules ?? [],
+        identityMode: identityMode(config), captureEnabled: config?.captureEnabled ?? false,
         ...(origin && { bridgeLiveUrl: new URL('/live', origin).href }) };
     }) });
   });
@@ -113,7 +142,12 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       // Changing the destination must never forward an existing secret to a different host.
       const token = result.data.token ?? (old?.url === url ? old.token : undefined);
       if (!token) return undefined;
-      const next = { ...result.data, url, token, modules: [...new Set(result.data.modules)], workCounting: result.data.workCounting ?? old?.workCounting ?? defaultCgWorkCounting };
+      const next = {
+        ...result.data, url, token, modules: [...new Set(result.data.modules)],
+        workCounting: result.data.workCounting ?? old?.workCounting ?? defaultCgWorkCounting,
+        identityMode: result.data.identityMode ?? identityMode(old),
+        captureEnabled: result.data.captureEnabled ?? old?.captureEnabled ?? false,
+      };
       db.setMeta(metaKey, JSON.stringify({ ...current, [stationId]: next }));
       return next;
     });
@@ -131,16 +165,18 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     const config = configs()[stationId];
     if (!config) { res.status(409).json({ error: 'احفظ إعدادات الجسر أولًا.' }); return; }
     let status = 502;
+    const subject = identityMode(config) === 'linked' ? externalSubject(auth.user) : undefined;
+    const route = subject ? '/identity' : '/' + (config.modules[0] ?? 'urgent');
     try {
-      const module = config.modules[0] ?? 'urgent';
-      const reply = await transport(config.url, config.token, '/' + module, '');
+      const reply = await transport(config.url, config.token, route, '', undefined, undefined, undefined, { subject });
       if (reply.status === 200 && /application\/json/i.test(reply.contentType)) {
-        JSON.parse(reply.body.toString('utf8'));
-        status = 200;
+        const identity = JSON.parse(reply.body.toString('utf8'));
+        status = !subject || identity?.subject === subject ? 200 : 424;
       } else if (reply.status < 500) status = 424;
     } catch { /* Report the connection error without exposing credentials. */ }
     audit(auth.user, 'CG_TEST', 'STATION', stationId, status === 200 ? 'INFO' : 'WARNING', 'اختبار اتصال جسر الجرافيك: ' + status, req.ip);
-    res.status(status).json(status === 200 ? { ok: true, connected: true } : { error: 'تعذّر التحقق من الجسر. راجع واجهة التكامل ورمز API وصلاحيات حساب الجسر.' });
+    res.status(status).json(status === 200 ? { ok: true, connected: true } :
+      subject && status === 424 ? linkedIdentityError : { error: 'تعذّر التحقق من الجسر. راجع واجهة التكامل ورمز API وصلاحيات حساب الجسر.' });
   });
   router.all('/:stationId/*target', express.raw({
     type: req => uploadType.test(req.headers['content-type'] ?? ''),
@@ -150,19 +186,28 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     const stationId = req.params.stationId;
     const route = req.path.slice(stationId.length + 1);
     const module = cgModuleFor(route);
+    const identity = route === '/identity';
+    const capture = route.startsWith('/output/captures');
     const access = capabilities(auth);
     const body: Record<string, unknown> = req.body && !Buffer.isBuffer(req.body) && !Array.isArray(req.body) && typeof req.body === 'object' ? req.body : {};
     const command = cgCommandAccess(req.method, route, body);
     if (!access.canView || (route.startsWith('/reports/') && !access.canEdit && !access.canConfigure)) {
       res.status(403).json({ error: 'صلاحياتك لا تسمح بفتح بيانات الجسر المطلوبة.' }); return;
     }
-    if (!module || !command) { res.status(404).json({ error: 'عملية الجسر غير متاحة.' }); return; }
+    if (!command || (!module && !identity && !capture)) { res.status(404).json({ error: 'عملية الجسر غير متاحة.' }); return; }
     if (!chosen(auth, stationId) || !moduleAllowed(auth, 'news', stationId)) {
       res.status(403).json({ error: 'هذه المحطة خارج نطاق صلاحياتك.' }); return;
     }
     const config = configs()[stationId];
-    if (!config || !config.modules.includes(module)) {
+    if (!config || (module && !config.modules.includes(module))) {
       res.status(409).json({ code: 'cg_unconfigured', error: 'اتصال هذه الوحدة غير مفعّل للمحطة.' }); return;
+    }
+    const subject = identityMode(config) === 'linked' ? externalSubject(auth.user) : undefined;
+    if (identity && !subject) {
+      res.status(409).json({ code: 'cg_identity_mode', error: 'تتوفّر هوية المشغّل بعد تفعيل ربط الحسابات في إعدادات المحطة.' }); return;
+    }
+    if (capture && (!subject || !config.captureEnabled || !access.canCapture)) {
+      res.status(403).json({ code: 'cg_capture_disabled', error: 'التقاط صورة البث غير متاح لهذا الحساب أو المحطة.' }); return;
     }
     if ((command === 'edit' && !access.canEdit) || (command === 'air' && (!access.canAir || !config.allowAir))) {
       res.status(403).json({ code: 'cg_air_disabled', error: command === 'air' ? 'أوامر البث غير متاحة لهذا الحساب أو المحطة.' : 'صلاحية تحرير الجسر مطلوبة.' }); return;
@@ -172,29 +217,50 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     if (upload && (!Buffer.isBuffer(req.body) || !uploadType.test(type))) {
       res.status(415).json({ error: 'صيغة رفع الملف غير مدعومة.' }); return;
     }
-    const commandKey = stationId + ':' + stateFor(route);
-    if (command === 'air' && (uncertain.has(commandKey) || pending.has(commandKey))) {
+    const pendingKey = JSON.stringify([stationId, stateFor(route)]);
+    const commandKey = JSON.stringify([stationId, stateFor(route), subject]);
+    const uncertaintyBeforeRead = uncertain.get(commandKey);
+    if (command === 'air' && (uncertaintyBeforeRead || pending.has(pendingKey))) {
       res.status(409).json({ code: 'cg_verify_first', outcome: 'uncertain', error: 'حدّث حالة الجسر قبل إرسال أمر بث آخر.' }); return;
     }
     const query = new URLSearchParams();
-    for (const [key, value] of Object.entries(req.query)) {
-      if (queryFields.has(key) && typeof value === 'string' && value.length <= 500) query.set(key, value);
+    if (!identity && !capture) {
+      for (const [key, value] of Object.entries(req.query)) {
+        if (queryFields.has(key) && typeof value === 'string' && value.length <= 500) query.set(key, value);
+      }
     }
     const action = typeof body.action === 'string' ? body.action : route.split('/').at(-1) ?? '';
-    const target = typeof body.id === 'string' ? body.id : typeof body.itemId === 'string' ? body.itemId : stationId;
-    const safeTarget = /^[a-zA-Z0-9_-]{1,160}$/.test(target) ? target : stationId;
-    const detail = (result: string) => audit(auth.user, 'CG_COMMAND', 'CG', safeTarget,
-      command === 'air' ? 'SECURITY' : 'INFO', [stationId, route, action, result].join(' · '), req.ip);
-    if (command === 'air') pending.add(commandKey);
-    const sent = command === 'read' ? undefined : upload ? req.body as Buffer : Buffer.from(JSON.stringify(body));
+    const file = isCgCaptureFile(route);
+    const pathTarget = route.match(/^\/urgent\/layers\/(\d+)\//)?.[1] ?? (file ? route.split('/')[3] : undefined);
+    const target = pathTarget ?? [body.id, body.itemId, body.runId].find(value => typeof value === 'string');
+    const detail = (result: string, id = target) => audit(auth.user, 'CG_COMMAND', 'CG',
+      typeof id === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(id) ? id : stationId,
+      command === 'air' || capture ? 'SECURITY' : 'INFO', [stationId, route, action, result].join(' · '), req.ip);
+    if (command === 'air') pending.add(pendingKey);
+    const sent = command === 'read' || command === 'capture' ? undefined :
+      upload ? req.body as Buffer : Buffer.from(JSON.stringify(body));
     try {
       const reply = await transport(config.url, config.token, route, query.toString(), sent, upload ? type : undefined,
-        command === 'air' ? Date.now() + 10_000 : undefined);
-      if (reply.status === 204) {
+        command === 'air' ? Date.now() + 10_000 : undefined, { subject, ...(command === 'capture' && { method: 'POST' }) });
+      if (subject && reply.status === 401) {
+        if (command !== 'read' || file) detail('401');
+        res.status(424).json(linkedIdentityError); return;
+      }
+      if (!identity && !capture && reply.status === 204) {
         if (command !== 'read') detail('204');
         res.sendStatus(204); return;
       }
       const successful = reply.status >= 200 && reply.status < 300;
+      if (file && successful) {
+        if (reply.status !== 200 || !/^image\/jpeg(?:;|$)/i.test(reply.contentType) ||
+            reply.body.length < 4 || !reply.body.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
+          detail('invalid JPEG');
+          res.status(502).json({ code: 'cg_capture_invalid', error: 'تعذّر عرض اللقطة لأن الجسر لم يُرجع صورة JPEG سليمة.' }); return;
+        }
+        detail('200');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.type('jpeg').send(reply.body); return;
+      }
       if (successful && /^image\/(png|jpeg|webp|gif|bmp)(?:;|$)/i.test(reply.contentType) && route === '/bulletins/preview-image') {
         res.setHeader('Content-Type', reply.contentType);
         res.send(reply.body); return;
@@ -202,15 +268,26 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       const json = /application\/json/i.test(reply.contentType) ? JSON.parse(reply.body.toString('utf8')) : null;
       if (!successful || !json) {
         const code = typeof json?.code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(json.code) ? json.code : 'cg_bridge_error';
-        const ambiguous = command !== 'read' && (reply.status >= 500 || (successful && !json));
-        if (ambiguous && command === 'air') uncertain.add(commandKey);
-        if (command !== 'read') detail(ambiguous ? 'unconfirmed' : String(reply.status));
+        const ambiguous = command !== 'read' && ((successful && !json) ||
+          (reply.status >= 500 && (command !== 'capture' || !errorMessages[code])));
+        if (ambiguous && command === 'air') uncertain.set(commandKey, Symbol());
+        if (command !== 'read' || file) detail(ambiguous ? 'unconfirmed' : String(reply.status));
         res.status(ambiguous || reply.status < 400 || reply.status >= 500 ? 502 : reply.status === 401 ? 424 : reply.status).json({ ...json, code,
           ...(ambiguous && { outcome: 'uncertain' }),
-          error: ambiguous ? 'النتيجة قيد التحقق. حدّث حالة الجسر قبل المحاولة التالية.' : errorMessages[code] || 'رفض الجسر العملية. راجع الحالة والصلاحيات ثم أعد المراجعة.',
+          error: ambiguous ? 'النتيجة قيد التحقق. حدّث حالة الجسر قبل المحاولة التالية.' :
+            capture && code === 'not_found' ? 'اللقطة غير متاحة لهذا الحساب أو انتهت صلاحيتها.' :
+            errorMessages[code] || 'رفض الجسر العملية. راجع الحالة والصلاحيات ثم أعد المراجعة.',
         }); return;
       }
-      if (command === 'read' && !pending.has(commandKey) && (stateReads.has(route) || controlStatus.test(route))) uncertain.delete(commandKey);
+      if (identity && json.subject !== subject) {
+        res.status(424).json(linkedIdentityError); return;
+      }
+      if (command === 'read' && uncertaintyBeforeRead && uncertain.get(commandKey) === uncertaintyBeforeRead &&
+          !pending.has(pendingKey) && (stateReads.has(route) || controlStatus.test(route))) uncertain.delete(commandKey);
+      if (command === 'capture') {
+        detail(String(reply.status), json.id);
+        res.status(reply.status).json(json); return;
+      }
       if (command !== 'read') {
         try {
           const revision = db.currentRev();
@@ -227,12 +304,12 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       }
       res.json(json);
     } catch {
-      if (command === 'air') uncertain.add(commandKey);
-      if (command !== 'read') detail('unconfirmed');
+      if (command === 'air') uncertain.set(commandKey, Symbol());
+      if (command !== 'read' || file) detail('unconfirmed');
       res.status(502).json(command === 'read' ? { code: 'cg_unavailable', error: 'تعذّر الاتصال بجسر الجرافيك.' } :
         { code: 'cg_uncertain', outcome: 'uncertain', error: 'النتيجة قيد التحقق. حدّث حالة الجسر قبل المحاولة التالية.' });
     } finally {
-      if (command === 'air') pending.delete(commandKey);
+      if (command === 'air') pending.delete(pendingKey);
     }
   });
   return router;

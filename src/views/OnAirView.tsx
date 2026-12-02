@@ -313,6 +313,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
               فتح الرانداون
             </button>
           )}
+        <AirBroadcastCapture key={currentUser.id} stationId={currentUser.stationId} allowService={canControl} />
       </div>
 
       <AirSourceStatus connected={connected} control={canControl} />
@@ -398,7 +399,6 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
 
             <div className="flex flex-wrap items-end justify-between gap-2">
               <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
-              {canControl && <AirBroadcastCapture stationId={currentUser.stationId} />}
             </div>
             {displayMode === 'TEXT' && state?.status !== 'ENDED' && <AirScriptPanel segmentId={timing?.current?.id || rundown[0]?.id} script={timing?.current ? timing.current.scriptText : rundown[0]?.scriptText} live={live} />}
             {liveStory && (liveStory.killed || liveStory.floated) && <p role="status" className="text-sm font-semibold text-amber-200">تغيّر ترتيب البث. يبقى النص الحالي حتى الانتقال.</p>}

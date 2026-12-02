@@ -14,13 +14,26 @@ export interface CgStation {
   allowAir: boolean;
   modules: CgModule[];
   bridgeLiveUrl?: string;
+  identityMode?: 'service' | 'linked';
+  captureEnabled?: boolean;
 }
 export interface CgIndex {
   stations: CgStation[];
   canConfigure: boolean;
   canEdit: boolean;
   canAir: boolean;
+  canCapture?: boolean;
+  externalSubject?: string;
 }
+
+type BridgeScope = 'none' | 'read' | 'edit' | 'air';
+export interface CgIdentity {
+  username: string;
+  subject: string;
+  permissions: Partial<Record<CgModule, BridgeScope>> & { capture?: boolean };
+  airEnabled: boolean;
+}
+
 export interface CgWorkCounting {
   mode: 'automatic' | 'manual';
   urgentThreshold: number;
@@ -34,6 +47,8 @@ export interface CgSettings {
   workCounting?: CgWorkCounting;
   allowAir: boolean;
   modules: CgModule[];
+  identityMode?: 'service' | 'linked';
+  captureEnabled?: boolean;
 }
 export interface CgPanelProps {
   station: CgStation;
