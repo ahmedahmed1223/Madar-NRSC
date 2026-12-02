@@ -113,11 +113,11 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = item.id === section;
-                return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} aria-label={item.label} aria-describedby={searching ? `settings-hint-${item.id}` : undefined} onClick={() => onChange(item.id)} className={`text-start min-h-11 px-2.5 py-1.5 rounded-lg border transition-colors flex items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 ${active ? 'bg-blue-50 border-blue-600 text-blue-900 font-bold' : 'bg-white border-slate-200 lg:border-transparent lg:bg-transparent text-slate-700 hover:bg-white hover:border-slate-300'}`}>
+                return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} aria-describedby={searching ? `settings-hint-${item.id}` : undefined} onClick={() => onChange(item.id)} className={`text-start min-h-11 px-2.5 py-1.5 rounded-lg border transition-colors flex items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 ${active ? 'bg-blue-50 border-blue-600 text-blue-900 font-bold' : 'bg-white border-slate-200 lg:border-transparent lg:bg-transparent text-slate-700 hover:bg-white hover:border-slate-300'}`}>
                   <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-500'}`} aria-hidden={true} />
                   <span className="min-w-0 flex-1 leading-snug">
                     {item.label}
-                    {searching && <span id={`settings-hint-${item.id}`} className="mt-0.5 block text-xs font-normal text-slate-700">{item.hint}</span>}
+                    {searching && <span id={`settings-hint-${item.id}`} aria-hidden="true" className="mt-0.5 block text-xs font-normal text-slate-700">{item.hint}</span>}
                   </span>
                   {counts[item.id] !== undefined && <span className="text-xs tabular-nums text-slate-600">{counts[item.id]}</span>}
                 </button>;

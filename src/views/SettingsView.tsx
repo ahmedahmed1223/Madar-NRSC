@@ -621,7 +621,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         query={settingsSearch}
         onQuery={setSettingsSearch}
       />
-      <div ref={settingsContent} tabIndex={-1} role="region" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 space-y-5 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
+      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 space-y-5 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
       {isSaved && !dirty && (section === 'station' || section === 'editorial') && (
         <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />

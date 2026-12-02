@@ -87,7 +87,7 @@ test('mobile settings search supports Arabic aliases and keeps unsaved input whe
     await search.press('Enter');
     await confirmation.getByRole('button', { name: 'تجاهل التغييرات' }).click();
     await expect(search).toHaveValue('');
-    await expect(page.getByRole('region', { name: 'محتوى قسم التخزين', exact: true })).toBeFocused();
+    await expect(page.getByRole('group', { name: 'محتوى قسم التخزين', exact: true })).toBeFocused();
     await search.fill('اسم بلا مطابق ثخثخثخ');
     await expect(results.getByRole('status')).toContainText('لا توجد إعدادات مطابقة');
     await search.press('Escape');
@@ -117,7 +117,7 @@ test('graphics connection edits survive cancelling a station switch', async ({ b
   try {
     await page.goto('/settings');
     await openSettingsSection(page, 'إدارة الجرافيك');
-    const panel = page.getByRole('region', { name: 'محتوى قسم إدارة الجرافيك' });
+    const panel = page.getByRole('group', { name: 'محتوى قسم إدارة الجرافيك' });
     const stations = panel.getByRole('combobox', { name: 'المحطة', exact: true });
     const before = await stations.inputValue();
     const next = await stations.locator('option').evaluateAll((options, current) =>
