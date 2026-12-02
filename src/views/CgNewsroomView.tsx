@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from 'react';
+import { Tv } from 'lucide-react';
+import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { bridgePath, type CgConnection, type CgIdentity, type CgIndex, type CgModule, cgModules, useCgQuery } from '../components/cg/cgApi';
 import { CgError, cgButton, cgInput, cgPanel, cgRow } from '../components/cg/CgControls';
@@ -53,39 +55,45 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const panel = { station, canEdit, canAir, onConnection: setConnection };
   const operator = apiService.getCurrentUser();
   const canMonitor = RbacService.canOpenScreen(operator, 'monitor-room');
-  return <section className="min-w-0 space-y-4">
-    <header className={cgRow + ' justify-between'}>
-      <div><h1 className="text-xl font-bold">التحكم بالجرافيك</h1><p className="mt-1 text-sm text-slate-600">إدارة العواجل والموجز وشريط الأخبار للمحطة.</p></div>
-      <label className="grid gap-1 text-sm font-semibold">المحطة
-        <select className={cgInput} value={station.id} onChange={event => { setConnection(undefined); setStationId(event.target.value); }}>
-          {index.data?.stations.filter(item => item.configured).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      </label>
-    </header>
-    <div className={cgRow + ' justify-between'}>
-      <div className={cgRow}>
-        {linked && remote?.username && <span className="text-sm text-slate-600">مشغّل الجسر <bdi className="font-semibold">{remote.username}</bdi></span>}
-        {linked && identity.pending && <span role="status" className="text-sm text-slate-600">جارٍ التحقق من صلاحيات مشغّل الجسر…</span>}
-        {canMonitor && <button type="button" className={cgButton}
-          onClick={() => navigateTo.emit('/monitor-room/' + encodeURIComponent(station.id))}>فتح مراقبة المحطة</button>}
+  return <section className="min-w-0 space-y-3">
+    <header className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-bold">التحكم بالجرافيك</h1>
+        <label className="flex min-w-0 max-w-full items-center gap-2 text-xs font-semibold text-slate-700">
+          <span className="shrink-0">المحطة</span>
+          <select className={cgInput + ' max-w-48'} value={station.id} onChange={event => { setConnection(undefined); setStationId(event.target.value); }}>
+            {index.data?.stations.filter(item => item.configured).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
       </div>
-      {(linked || active !== 'urgent') && <CgBroadcastCapture key={operator.id + ':' + station.id} stationId={station.id} stationName={station.name}
-        bridgeLiveUrl={station.bridgeLiveUrl} linked={linked} canCapture={canCapture} />}
-    </div>
+      <div className="flex flex-col gap-2 border-y border-slate-200 py-2 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700">
+          {active && active !== 'local' && <span role="status" className="inline-flex items-center gap-1.5 font-semibold">
+            <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' + (status?.error ? 'bg-amber-600' : status?.checkedAt ? 'bg-emerald-600' : 'bg-slate-400')} />
+            {status?.error ? 'تعذّر تحديث الاتصال بالجسر' : status?.checkedAt ? 'الاتصال بالجسر متاح' : 'جارٍ التحقق من الاتصال بالجسر…'}
+          </span>}
+          {status?.checkedAt && <span>آخر قراءة <time className="tabular-nums" dateTime={new Date(status.checkedAt).toISOString()}>
+            <bdi>{new Date(status.checkedAt).toLocaleTimeString(appLocale(), { ...zoneOptions(), timeStyle: 'medium' })}</bdi>
+          </time></span>}
+          {linked && remote?.username && <span>مشغّل الجسر <bdi className="font-semibold">{remote.username}</bdi></span>}
+          {linked && identity.pending && <span role="status">جارٍ التحقق من صلاحيات مشغّل الجسر…</span>}
+        </div>
+        <div className={cgRow}>
+          {canMonitor && <button type="button" className={cgButton + ' inline-flex items-center gap-1.5'}
+            aria-label="فتح مراقبة المحطة" onClick={() => navigateTo.emit('/monitor-room/' + encodeURIComponent(station.id))}>
+            <Tv size={16} aria-hidden="true" /><span><span className="hidden sm:inline">فتح </span>مراقبة المحطة</span>
+          </button>}
+          {(linked || active !== 'urgent') && <CgBroadcastCapture key={operator.id + ':' + station.id} stationId={station.id} stationName={station.name}
+            bridgeLiveUrl={station.bridgeLiveUrl} linked={linked} canCapture={canCapture} />}
+        </div>
+      </div>
+    </header>
     {linked && identity.error && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
       <CgError error={identity.error} />
       {index.data?.externalSubject && <p className="text-sm text-slate-700">معرّف حسابك لربطه لدى مسؤول الجسر <code dir="ltr" className="select-all break-all font-mono">{index.data.externalSubject}</code></p>}
       <div className={cgRow}>
         <button type="button" className={cgButton} onClick={() => void identity.refresh()}>إعادة التحقق من حساب الجسر</button>
         {index.data?.canConfigure && <button type="button" className={cgButton} onClick={() => navigateTo.emit('/settings/cg')}>إعدادات الجسر</button>}
-      </div>
-    </div>}
-    {active && active !== 'local' && <div className={cgRow + ' justify-between border-y border-slate-200 py-2 text-sm'}>
-      <div className={status?.error ? 'text-amber-900' : 'text-slate-700'}>
-        <span role="status">{status?.error ? 'تعذّر تحديث الاتصال بالجسر' : status?.checkedAt ? 'الاتصال بالجسر متاح' : 'جارٍ التحقق من الاتصال بالجسر…'}</span>
-        {status?.checkedAt && <> · آخر قراءة <time dateTime={new Date(status.checkedAt).toISOString()}>
-          {new Date(status.checkedAt).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-        </time></>}
       </div>
     </div>}
     {(!station.allowAir || linked && remote?.airEnabled === false) && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">أوامر البث معطّلة لهذه المحطة.</p>}

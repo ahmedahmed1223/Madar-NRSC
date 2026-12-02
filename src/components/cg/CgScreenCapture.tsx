@@ -101,9 +101,11 @@ function LinkedBroadcastCapture({ stationId, stationName, className = cgButton }
 
   return <div className="flex flex-wrap items-center gap-2">
     <button type="button" className={className + actionStyle + ' disabled:opacity-50'} title={photoAction}
-      aria-busy={busy} disabled={busy} onClick={() => void takePhoto()}>
+      aria-busy={busy} aria-label={photoAction + (stationName ? ' · ' + stationName : '')}
+      disabled={busy} onClick={() => void takePhoto()}>
       <Camera size={17} aria-hidden="true" />
-      {photoAction}{stationName ? ' · ' + stationName : ''}
+      <span className="sm:hidden">لقطة من البث</span>
+      <span className="hidden sm:inline">{photoAction}{stationName ? ' · ' + stationName : ''}</span>
     </button>
     {busy && <span role="status" className="text-sm">جارٍ التقاط الصورة…</span>}
     <Modal isOpen={Boolean(result)} title="صورة من خرج البث" subtitle={stationName} maxWidth="lg"

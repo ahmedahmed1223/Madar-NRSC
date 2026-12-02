@@ -99,31 +99,38 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
   const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
   const currentPage = Math.min(page, pages - 1);
 
+  const channelPicker = (
+    <fieldset className={narrow && ids.length > 0 ? 'min-w-0 border-t border-slate-200 pt-2' : 'min-w-0'}>
+      <legend className="text-sm font-semibold">القنوات المعروضة <bdi className="tabular-nums">({ids.length}/{MONITOR_SLOTS})</bdi></legend>
+      <div className="flex max-h-48 flex-wrap gap-2 overflow-auto p-1">
+        {channels.map(channel => <label key={channel.id} className={action + (ids.includes(channel.id) ? ' border-blue-500 bg-blue-50 text-blue-900' : '')}>
+          <input type="checkbox" checked={ids.includes(channel.id)} disabled={ids.length >= MONITOR_SLOTS && !ids.includes(channel.id)}
+            onChange={() => select(channel.id)} />{channel.name}
+        </label>)}
+      </div>
+    </fieldset>
+  );
+
   return <div className="space-y-5">
-    <section aria-labelledby="monitor-streams" className={surface + ' space-y-3 p-3 sm:p-4'}>
+    <section aria-labelledby="monitor-streams" className={surface + ' flex min-w-0 flex-col gap-3 p-3 sm:p-4'}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="monitor-streams" className="flex items-center gap-2 font-bold"><Tv size={19} /> البث المباشر</h2>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="تحكم عام بالبث">
           {!narrow && <button type="button" className={action} aria-pressed={layout.compact} onClick={() => {
             setFocus('');
             setSound('');
             updateLayout({ ...layout, compact: !layout.compact });
           }}><Grid2X2 size={16} /> توفير البيانات</button>}
-          <button type="button" className={action} onClick={() => setSound('')}><VolumeX size={17} /> كتم الكل</button>
-          <button type="button" className={action} onClick={pauseAll}><Pause size={17} /> إيقاف الكل</button>
+          <button type="button" className={action + ' min-w-11 px-2 sm:px-3'} onClick={() => setSound('')} disabled={!sound}
+            title="كتم الكل" aria-label="كتم الكل"><VolumeX size={17} aria-hidden="true" /><span className="hidden sm:inline">كتم الكل</span></button>
+          <button type="button" className={action + ' min-w-11 px-2 sm:px-3'} onClick={pauseAll}
+            disabled={!ids.some(id => isPlaying(id) && channels.some(channel => channel.id === id && channel.format !== 'external'))}
+            title="إيقاف الكل" aria-label="إيقاف الكل"><Pause size={17} aria-hidden="true" /><span className="hidden sm:inline">إيقاف الكل</span></button>
         </div>
       </div>
       {channels.length > 0 ? <>
-        <fieldset>
-          <legend className="mb-1 text-sm font-semibold">القنوات المعروضة ({ids.length}/{MONITOR_SLOTS})</legend>
-          <div className="flex max-h-48 flex-wrap gap-2 overflow-auto p-1">
-            {channels.map(channel => <label key={channel.id} className={action + ' has-[:checked]:border-blue-500'}>
-              <input type="checkbox" checked={ids.includes(channel.id)} disabled={ids.length >= MONITOR_SLOTS && !ids.includes(channel.id)}
-                onChange={() => select(channel.id)} />{channel.name}
-            </label>)}
-          </div>
-        </fieldset>
-        {single && ids.length > 1 && <label className="grid max-w-sm gap-1 text-sm">القناة النشطة
+        {(!narrow || ids.length === 0) && channelPicker}
+        {single && ids.length > 1 && <label className="grid max-w-sm gap-1 text-xs font-semibold">القناة النشطة
           <select className={control} value={active} onChange={event => { setFocus(event.target.value); setSound(''); }}>
             {ids.map(id => <option key={id} value={id}>{channels.find(channel => channel.id === id)?.name}</option>)}
           </select>
@@ -138,18 +145,24 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
           const channel = channels.find(item => item.id === id)!;
           const playable = channel.format !== 'external';
           return <article key={id} className={surface + ' min-w-0 overflow-hidden'}>
-            <header className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-3 py-1">
-              <h3 className="font-semibold break-words">{channel.name}</h3>
-              {!single && <button type="button" className={action} title="تركيز على القناة" aria-label={'تركيز على ' + channel.name}
-                onClick={() => { setFocus(id); setSound(''); }}><Maximize2 size={16} /></button>}
+            <header className="flex min-h-12 items-center justify-between gap-2 bg-slate-50 px-3 py-1">
+              <h3 className="min-w-0 font-semibold break-words">{channel.name}</h3>
+              <div className="flex shrink-0 gap-1">
+                {playable && <button type="button" className={(isPlaying(id) ? action : primary) + ' min-w-11 px-2'}
+                  onClick={() => togglePlay(id)} aria-label={(isPlaying(id) ? 'إيقاف ' : 'تشغيل ') + channel.name}
+                  title={isPlaying(id) ? 'إيقاف البث' : 'تشغيل البث'}>
+                  {isPlaying(id) ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
+                  {single && <span>{isPlaying(id) ? 'إيقاف' : 'تشغيل'}</span>}
+                </button>}
+                {!single && <button type="button" className={action + ' min-w-11 px-2'} title="تركيز على القناة" aria-label={'تركيز على ' + channel.name}
+                  onClick={() => { setFocus(id); setSound(''); }}><Maximize2 size={16} aria-hidden="true" /></button>}
+              </div>
             </header>
             {playable && (isPlaying(id) ? <MonitorPlayer key={id + ':' + (reload[id] ?? 0)} channel={channel} muted={sound !== id}
               onStatus={playing => { if (playing) setConnectedAt(previous => ({ ...previous, [id]: new Date().toISOString() })); }} />
               : <div className="grid aspect-video place-items-center bg-slate-950 text-sm text-white">البث متوقف</div>)}
             <div className="flex flex-wrap items-center gap-2 px-3 pb-3 pt-2">
               {playable && <>
-                <button type="button" className={action} onClick={() => togglePlay(id)} aria-label={(isPlaying(id) ? 'إيقاف ' : 'تشغيل ') + channel.name}
-                  title={isPlaying(id) ? 'إيقاف البث' : 'تشغيل البث'}>{isPlaying(id) ? <Pause size={17} /> : <Play size={17} />}</button>
                 <button type="button" className={action} aria-pressed={sound === id} disabled={!isPlaying(id)}
                   aria-label={(sound === id ? 'كتم صوت ' : 'تشغيل صوت ') + channel.name}
                   title={sound === id ? 'كتم الصوت' : 'تشغيل الصوت'}
@@ -163,6 +176,7 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
           </article>;
         })}
       </div>
+      {narrow && ids.length > 0 && channelPicker}
     </section>
 
     <section aria-labelledby="monitor-feeds" className={surface + ' space-y-4 p-3 sm:p-4'}>
@@ -215,19 +229,18 @@ export function MonitorRoomView(props: Props) {
   }, [user.id, version]);
 
   const station = stations?.find(item => item.id === stationId) ?? stations?.[0];
-  return <section aria-labelledby="monitor-room-title" dir="rtl" className="mx-auto min-w-0 max-w-screen-2xl space-y-4 p-3 sm:p-5">
+  return <section aria-labelledby="monitor-room-title" dir="rtl" className="mx-auto min-w-0 max-w-screen-2xl space-y-4">
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <p className="text-sm font-semibold text-blue-700 dark:text-blue-300">غرفة الأخبار</p>
-        <h1 id="monitor-room-title" className="text-2xl font-bold sm:text-3xl">غرفة المراقبة</h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">متابعة بث القنوات وخلاصات الأخبار حسب المحطة.</p>
+        <h1 id="monitor-room-title" className="text-xl font-bold">غرفة المراقبة</h1>
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">بث القنوات وخلاصات الأخبار حسب المحطة.</p>
       </div>
       {station && <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-sm">المحطة<select className={control} value={station.id} disabled={settings}
           onChange={event => setStationId(event.target.value)}>
           {stations?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>
-        {station.canEdit && !settings && <button type="button" className={primary} onClick={() => setSettings(true)}>
+        {station.canEdit && !settings && <button type="button" className={action} onClick={() => setSettings(true)}>
           <Settings2 size={17} /> إعدادات المراقبة
         </button>}
       </div>}
