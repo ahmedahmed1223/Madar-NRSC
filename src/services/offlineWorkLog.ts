@@ -2,12 +2,13 @@ import { ApiError, apiFetch } from './http';
 import { OFFLINE_WORK_LOG_SESSION_COOKIE } from '../shared/offlineWorkLogSession';
 import { encryptOfflineValue, encryptWithKey, openEncryptedOfflineValue, decryptWithKey, type OfflineEncryptedValue } from './offlineAirStore';
 import type { WorkLogDraftEntry } from '../shared/workLogBatch';
-import type { WorkLogConfig } from '../shared/workLogTemplates';
+import type { OfflineWorkLogReferences, WorkLogConfig } from '../shared/workLogTemplates';
 
 interface Profile {
   userId: string;
   dbId: string;
   configuration: WorkLogConfig;
+  offlineReferences?: OfflineWorkLogReferences;
   timeZone: string;
 }
 
@@ -78,14 +79,14 @@ async function verifiedProfile(userId: string) {
   );
   if (me.user?.id !== userId || me.mustChangePassword) throw new Error('سجّل الدخول إلى حساب صاحب السجل للمزامنة.');
   const session = deviceSession();
-  const { configuration, timeZone, dbId, userId: verifiedUserId } = await apiFetch<{
-    configuration: WorkLogConfig | null; timeZone: string; dbId: string; userId: string;
+  const { configuration, timeZone, dbId, userId: verifiedUserId, offlineReferences } = await apiFetch<{
+    configuration: WorkLogConfig | null; timeZone: string; dbId: string; userId: string; offlineReferences?: OfflineWorkLogReferences;
   }>(
-    '/api/v1/work-log?metadataOnly=1', { cache: 'no-store', signal: AbortSignal.timeout(10_000) },
+    '/api/v1/work-log?metadataOnly=1&offlineReferences=1', { cache: 'no-store', signal: AbortSignal.timeout(10_000) },
   );
   if (verifiedUserId !== userId || deviceSession() !== session) throw new Error('سجّل الدخول إلى حساب صاحب السجل للمزامنة.');
   if (!configuration?.templates.length) throw new Error('لا توجد نماذج سجل عمل متاحة لحسابك.');
-  return { profile: { userId, dbId, configuration, timeZone }, session };
+  return { profile: { userId, dbId, configuration, timeZone, offlineReferences }, session };
 }
 
 export async function prepareOfflineWorkLog(protection: OfflineWorkLogProtection, userId: string): Promise<Vault> {
@@ -227,7 +228,7 @@ export async function syncOfflineAchievements(vault: Vault) {
       confirmed++;
       pendingReview += result.pendingCount;
     } catch (error) {
-      if (!(error instanceof ApiError) || ![400, 404, 409, 422].includes(error.status)) throw error;
+      if (!(error instanceof ApiError) || (error.code !== 'work_log_reference_unavailable' && ![400, 404, 409, 422].includes(error.status))) throw error;
       await saveOfflineAchievement(vault, { ...draft, error: error.message });
     }
   }

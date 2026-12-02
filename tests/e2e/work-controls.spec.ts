@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { denyLegacyCopy, embed, fitsViewport, headers, pastedText, selectPersonalStatus, sync } from './work-controls-helpers';
-import { DEMO_PASSWORD, enterWorkspace } from './helpers';
+import { denyLegacyCopy, embed, fitsViewport, headers, pastedText, revealWorkControls, selectPersonalStatus, sync } from './work-controls-helpers';
+import { DEMO_PASSWORD } from './helpers';
 
 // Use the configured page/context fixtures: signIn() creates its own context and
 // would silently discard this matrix's viewport, locale and device timezone.
@@ -9,14 +9,12 @@ test.beforeEach(async ({ page }) => {
   const errors: string[] = [];
   pageErrors.set(page, errors);
   page.on('pageerror', error => errors.push(error.message));
-  // Authenticate before mounting the app so WebKit does not cancel the
-  // sign-in discovery requests during an immediate document reload.
+  // Authenticate without mounting a preliminary page. Each test opens its target
+  // directly so navigation cannot cancel unrelated WebKit startup requests.
   const login = await page.request.post('/api/v1/auth/login', {
     headers, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD },
   });
   expect(login.ok()).toBe(true);
-  await page.goto('/');
-  await enterWorkspace(page);
 });
 
 test.afterEach(async ({ page }) => {
@@ -106,6 +104,7 @@ test('team tasks intersect every filter and reset restores excluded records', as
       dueDate: '2020-01-01T06:00:00.000Z', creatorId: me, ...overrides as object },
   })));
   await page.goto('/tasks');
+  await revealWorkControls(page);
   await page.getByRole('button', { name: 'قائمة', exact: true }).click();
   await page.getByRole('button', { name: /^الفلاتر/ }).click();
   await page.getByRole('searchbox', { name: 'بحث في المهام', exact: true }).fill(prefix);
@@ -195,6 +194,7 @@ for (const scenario of [
       d: { title: 'ملاحظة مثبتة أثناء التحرير', body: 'متابعة المهام', pinned: true } }]);
     await page.clock.setFixedTime(new Date(scenario.now));
     await page.goto('/personal-tasks');
+    await revealWorkControls(page);
     const notes = page.getByRole('complementary', { name: 'ملصقاتي' });
     await expect(notes).toBeVisible();
     await page.getByRole('button', { name: 'مهمة شخصية جديدة', exact: true }).click();

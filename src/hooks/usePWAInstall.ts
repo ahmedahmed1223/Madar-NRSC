@@ -97,11 +97,12 @@ export function usePWAInstall() {
       const { outcome } = await promptEvent.userChoice;
       if (outcome === 'accepted') {
         setIsInstalled(true);
-        notifyPrompt(null);
         return true;
       }
     } catch (e) {
       console.error('PWA installation error:', e);
+    } finally {
+      if (capturedPrompt === promptEvent) notifyPrompt(null);
     }
     return false;
   };

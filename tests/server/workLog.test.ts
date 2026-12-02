@@ -537,6 +537,7 @@ it('limits a dependent employee field to its selected department and allowed sta
         required: true, visibleWhen: whenDelivered },
       { id: 'recipient', label: 'اسم مستلم المواد', kind: 'reference', referenceKind: 'employee', referenceScope: 'visibleStations',
         referenceDepartmentField: 'section', required: true, visibleWhen: whenDelivered },
+      { id: 'deliveryStation', label: 'محطة التسليم', kind: 'reference', referenceKind: 'station' },
       { id: 'deliveredAt', label: 'تاريخ ووقت التسليم', kind: 'dateTime', required: true, visibleWhen: whenDelivered },
     ];
     await admin.put(api + '/configuration').set(headers).send({
@@ -564,6 +565,55 @@ it('limits a dependent employee field to its selected department and allowed sta
       referenceLabels: { section: 'مونتاج التغطيات' },
     });
     expect(entries.find((entry: { values: { delivered: boolean } }) => !entry.values.delivered).values).not.toHaveProperty('deliveredAt');
+
+    const localDepartment = 'delivery-local-montage';
+    const currentSettings = server.db.getRow('settings', 'singleton')!;
+    server.db.writeRow('settings', currentSettings.id, { ...currentSettings.d,
+      departments: [...departmentsOf(currentSettings.d), { id: localDepartment, name: 'مونتاج المحطة', stationIds: [home] }],
+    }, currentSettings.p, null);
+    for (const userId of ['usr-6', 'usr-10']) {
+      const user = server.db.getRow('users', userId)!;
+      server.db.writeRow('users', user.id, { ...user.d, departmentId: localDepartment, stationId: home }, user.p, null);
+    }
+    const restrictedActor = server.db.getRow('users', actor.id)!;
+    server.db.writeRow('users', actor.id, { ...restrictedActor.d,
+      customPermissions: ['tasks.view', '!tasks.create_assign', '!cards.manage', 'work.assigned_only'],
+    }, restrictedActor.p, null);
+    const usualDirectory = (await staff.get('/api/v1/data').expect(200)).body.collections.users;
+    expect(usualDirectory.some((row: { id: string }) => row.id === 'usr-10')).toBe(false);
+    const restrictedFields = fields.map(field => field.id === 'section' || field.id === 'recipient'
+      ? { ...field, referenceScope: 'sameStation', referenceDepartmentIds: [localDepartment],
+        ...(field.id === 'recipient' && { referenceEmployeeIds: ['usr-10'] }) }
+      : field);
+    await admin.put(api + '/configuration').set(headers).send({
+      departmentId: camera, graceDays: 2, templates: [{ id: templateId, title: 'تسليم التصوير', reviewRequired: false, fields: restrictedFields }],
+    }).expect(200);
+    const directory = (await admin.get(api + '/configuration/directory').query({ departmentId: camera }).expect(200)).body;
+    expect(directory.employees.find((employee: { id: string }) => employee.id === 'usr-10')).toMatchObject({ departmentId: localDepartment });
+    expect(directory.employees.find((employee: { id: string }) => employee.id === 'usr-10')).not.toHaveProperty('email');
+    await staff.get(api + '/configuration/directory').query({ departmentId: camera }).expect(403);
+
+    const staffConfig = (await staff.get(api).expect(200)).body.configuration;
+    expect(staffConfig.templates[0].fields.find((field: { id: string }) => field.id === 'recipient')).not.toHaveProperty('referenceEmployeeIds');
+
+    const cache = (await staff.get(api).query({ metadataOnly: '1', offlineReferences: '1' }).expect(200)).body.offlineReferences;
+    const cachedRecipients = cache.lists[cache.fields[templateId].recipient];
+    expect(cache.lists[cache.fields[templateId].deliveryStation]).toEqual([{ id: home, label: 'غزة' }]);
+    expect(cachedRecipients).toEqual([expect.objectContaining({ id: 'usr-10', departmentId: localDepartment, trail: 'مونتاج المحطة · غزة' })]);
+    expect(cachedRecipients[0]).not.toHaveProperty('email');
+
+    const departmentChoices = (await staff.get(api + '/sources').query({
+      templateId, fieldId: 'section', kind: 'department',
+    }).expect(200)).body;
+    expect(departmentChoices.rows.map((row: { id: string }) => row.id)).toEqual([localDepartment]);
+    const staffChoices = (await staff.get(api + '/sources').query({ ...scope, departmentId: localDepartment }).expect(200)).body;
+    expect(staffChoices.rows.map((row: { id: string }) => row.id)).toEqual(['usr-10']);
+    expect(staffChoices.options.stations.map((station: { id: string }) => station.id)).toEqual([home]);
+    const local = { ...base, section: localDepartment, deliveredAt: date + 'T13:20' };
+    await record({ ...local, recipient: 'usr-6' }).expect(403);
+    await record({ ...local, recipient: 'usr-7' }).expect(403);
+    await record({ ...local, recipient: 'usr-10', deliveryStation: away }).expect(403);
+    await record({ ...local, recipient: 'usr-10', deliveryStation: home }).expect(201);
   } finally {
     server.close();
   }

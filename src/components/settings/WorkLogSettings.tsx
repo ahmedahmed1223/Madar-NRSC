@@ -45,7 +45,7 @@ function validate(config: Config) {
         .some(item => item?.kind !== 'time' || Boolean(item.managerOnly) !== Boolean(field.managerOnly))) {
         return { templateId: template.id, error: 'حقل مدة «' + field.label + '» يحتاج إلى وقتَي بدء وانتهاء ضمن نطاق التعبئة نفسه.' };
       }
-      if (field.referenceScope === 'visibleStations' && field.referenceDepartmentField) {
+      if (field.referenceScope && field.referenceDepartmentField) {
         const controller = lookup(field.referenceDepartmentField);
         if (controller?.kind !== 'reference' || controller.referenceKind !== 'department' || (controller.managerOnly && !field.managerOnly)) {
           return { templateId: template.id, error: 'اختر حقل قسم متاحًا لحقل «' + field.label + '» أو أزل الربط.' };
@@ -69,10 +69,15 @@ function normalizedField(field: WorkLogField, id = field.id): WorkLogField {
     ...(hasOptions(field) && { options: cleanOptions(field) }),
     ...((field.kind === 'reference' || field.kind === 'referenceList') && { referenceKind: field.referenceKind }),
     ...(field.kind === 'reference' && field.allowNoReference && { allowNoReference: true }),
-    ...(field.kind === 'reference' && ['department', 'employee'].includes(field.referenceKind ?? '') && field.referenceScope &&
-      { referenceScope: field.referenceScope }),
-    ...(field.kind === 'reference' && field.referenceKind === 'employee' && field.referenceScope && field.referenceDepartmentField &&
-      { referenceDepartmentField: field.referenceDepartmentField }),
+    ...((field.kind === 'reference' || field.kind === 'referenceList') && field.referenceScope &&
+      (field.referenceKind === 'department' || field.referenceKind === 'employee') && {
+        referenceScope: field.referenceScope,
+        ...(field.referenceDepartmentIds?.length && { referenceDepartmentIds: field.referenceDepartmentIds }),
+        ...(field.referenceKind === 'employee' && {
+          ...(field.referenceDepartmentField && { referenceDepartmentField: field.referenceDepartmentField }),
+          ...(field.referenceEmployeeIds?.length && { referenceEmployeeIds: field.referenceEmployeeIds }),
+        }),
+      }),
     ...(field.section?.trim() && { section: field.section.trim() }),
     ...(field.visibleWhen && { visibleWhen: field.visibleWhen }),
     ...(field.managerOnly && { managerOnly: true }),
@@ -269,7 +274,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
               patch({ ...editing, templates: editing.templates.filter(item => item.id !== template.id) });
             }}><Trash2 size={16} aria-hidden="true" />حذف النموذج المحدد</button>
           </aside>
-          <WorkLogTemplateEditor key={editing.departmentId + '/' + template.id} template={template} onAnnounce={setAnnouncement}
+          <WorkLogTemplateEditor key={editing.departmentId + '/' + template.id} template={template} configurationId={editing.departmentId} onAnnounce={setAnnouncement}
             libraryFull={library.length >= workLogLimit} onSaveField={saveFieldPreset} onReuseField={() => setReuse('field')}
             onChange={value => patch({ ...editing, templates: editing.templates.map(item => item.id === value.id ? value : item) })} />
         </div>}

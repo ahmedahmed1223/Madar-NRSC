@@ -167,7 +167,16 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   }, [elapsed, refresh]);
 
   return <div className="space-y-2">
-    <p className="text-sm">الطبقة <bdi>{scene.layer}</bdi> · <bdi className="break-words font-semibold">{scene.name || scene.key}</bdi></p>
+    <dl className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2 border-t border-slate-200 pt-2">
+      <div>
+        <dt className="text-xs text-slate-600">الطبقة</dt>
+        <dd className="text-sm font-semibold tabular-nums"><bdi>{scene.layer}</bdi></dd>
+      </div>
+      <div className="min-w-0 flex-1">
+        <dt className="text-xs text-slate-600">القالب المتتبّع</dt>
+        <dd className="text-sm font-semibold [overflow-wrap:anywhere]"><bdi>{scene.name || scene.key}</bdi></dd>
+      </div>
+    </dl>
     {shownAt && <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
       <p>وقت العرض <time dateTime={new Date(shownAt).toISOString()}><bdi>{timerClock(shownAt)}</bdi></time></p>
       {fresh && <p role="timer" aria-label="مدة عرض العاجل">مدة العرض <bdi dir="ltr">{elapsedClock(now - shownAt)}</bdi></p>}
@@ -186,7 +195,6 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         <item.icon size={16} className="shrink-0" aria-hidden="true" />{item.label}
       </button>)}
     </div>}
-    {!canAir && <p className="text-sm text-slate-600">التحكم بالمشهد يتطلب صلاحية البث لهذه المحطة.</p>}
     <CgError error={operation.error} />
     <Modal isOpen={Boolean(active && fresh && canEdit && canAir && !activeRun && !reviewExpired)} maxWidth="lg"
       title={active?.label ?? 'التحكم بالعاجل'} subtitle={'الطبقة ' + scene.layer + ' · ' + (scene.name || scene.key)}

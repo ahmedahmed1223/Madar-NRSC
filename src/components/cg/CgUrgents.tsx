@@ -45,7 +45,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const [selected, setSelected] = useState<string[]>([]);
   const [manualItem, setManualItem] = useState<{ item: CgItem; liveReview?: string } | null>(null);
   const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 3000, linked ? undefined : onConnection);
-  const onAir = useCgQuery<CgUrgentAir>(linked ? bridgePath(station.id, '/urgent/on-air') : null, 2500, onConnection);
+  const onAir = useCgQuery<CgUrgentAir>(bridgePath(station.id, '/urgent/on-air'), 2500, linked ? onConnection : undefined);
   const playback = useCgQuery<CgUrgentPlaybackState>(bridgePath(station.id, '/urgent/playback'), 4000);
   const board = useCgQuery<CgPage>(bridgePath(station.id, cgPagePath('/urgent', page, search)), edit || rowTiming ? 0 : 5000);
   const command = useCgCommand();
@@ -271,6 +271,7 @@ function CgUrgentManual({ stationId, itemId, title, replaceLive, replacementAvai
     setDuration(data.durations?.[0] ?? 0);
   });
   const requestReview = (rehearsal: boolean) => command.run(async () => {
+    setNotice('');
     const data = await cgCommand<ManualStatus>(stationId, '/urgent/manual', {
       action: rehearsal ? 'rehearse-preview' : 'preview', itemId, autoHideSeconds: rehearsal ? null : duration,
     });
@@ -283,9 +284,11 @@ function CgUrgentManual({ stationId, itemId, title, replaceLive, replacementAvai
       const result = await cgCommand<ManualStatus>(stationId, '/urgent/manual', {
         action: plan.rehearsal ? 'rehearse' : 'show', itemId: plan.itemId, autoHideSeconds: plan.rehearsal ? null : plan.duration, review: plan.plan.review,
       });
-      if (result.autoHideFailed) setNotice('أكد الجسر العرض، وتعذّر تفعيل الإخفاء التلقائي.');
+      if (result.rehearsalStarted && plan.rehearsal) setNotice('بدأت البروفة.');
+      else if (result.sceneConfirmed === true) setNotice(result.autoHideFailed
+        ? 'أكد الجسر العرض، وتعذّر تفعيل الإخفاء التلقائي.' : 'أكد الجسر عرض العاجل.');
+      else if (result.autoHideFailed) setNotice('العرض غير مؤكّد، ولم يُجدول الإخفاء التلقائي. تحقّق من حالة الطبقة.');
       else if (result.sceneConfirmed === false) setNotice('نتيجة العرض غير مؤكدة. تحقّق من حالة الطبقة.');
-      else if (result.sceneConfirmed === true || result.rehearsalStarted) setNotice(plan.rehearsal ? 'بدأت البروفة.' : 'أكد الجسر عرض العاجل.');
     } finally {
       await refresh();
     }

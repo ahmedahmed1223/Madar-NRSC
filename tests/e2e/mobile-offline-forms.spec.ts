@@ -117,23 +117,32 @@ test('a remembered employee records an achievement after reopening offline and r
     await page.reload();
     await unlock();
     await expect(page.getByText('بانتظار المزامنة', { exact: true })).toBeVisible();
-    let requests = 0;
     await page.getByRole('button', { name: 'العودة إلى مدار' }).click();
-    await page.route('**/api/v1/work-log/entries', async route => {
-      requests++;
-      if (requests !== 1) return route.continue();
-      const result = await route.fetch();
-      expect(result.status()).toBe(201);
-      await route.abort();
+    await page.evaluate(() => {
+      const originalFetch = window.fetch.bind(window);
+      let submissions = 0;
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+        const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+        if (url.pathname !== '/api/v1/work-log/entries' || method !== 'POST') return originalFetch(input, init);
+        const attempt = ++submissions;
+        document.body.dataset.workLogSubmissions = String(attempt);
+        const response = await originalFetch(input, init);
+        if (attempt === 1) {
+          document.body.dataset.firstWorkLogStatus = String(response.status);
+          throw new TypeError('Synthetic network interruption after the server saved the entry');
+        }
+        return response;
+      };
     });
     await context.setOffline(false);
-    await expect.poll(() => requests).toBe(1);
+    await expect(page.locator('body')).toHaveAttribute('data-first-work-log-status', '201');
     await expect.poll(async () => {
       const res = await page.request.get('/api/v1/work-log');
       return (await res.json()).entries.filter((row: { values: Record<string, string> }) =>
         Object.values(row.values).includes('إنجاز محفوظ أثناء انقطاع الشبكة')).length;
     }).toBe(1);
-    await expect.poll(() => requests, { timeout: 25_000 }).toBe(2);
+    await expect(page.locator('body')).toHaveAttribute('data-work-log-submissions', '2', { timeout: 25_000 });
     await expect(page.getByRole('status').filter({ hasText: 'أكّد الخادم حفظ 1 من الإنجازات.' })).toBeVisible();
     await page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
     await expect(page.getByRole('button', { name: 'تسجيل إنجاز', exact: true })).toBeVisible();
@@ -162,6 +171,30 @@ test('mobile menu switches between simple and professional and remembers the cho
   } finally { await close(); }
 });
 
+test('desktop remembers its own navigation choice and shows install help when a native prompt is unavailable', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const sidebar = page.locator('#workspace-navigation');
+  const modes = sidebar.getByRole('group', { name: 'وضع قائمة سطح المكتب' });
+  try {
+    await modes.getByRole('button', { name: 'مبسّط', exact: true }).click();
+    await expect(sidebar.getByRole('group', { name: 'إدارة النظام' })).toHaveCount(0);
+    await page.reload();
+    await expect(modes.getByRole('button', { name: 'مبسّط', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await modes.getByRole('button', { name: 'احترافي', exact: true }).click();
+    await expect(sidebar.getByRole('group', { name: 'إدارة النظام' })).toBeVisible();
+    const install = page.getByRole('button', { name: 'طريقة تثبيت تطبيق مدار', exact: true });
+    await install.click();
+    const guide = page.getByRole('dialog', { name: 'تثبيت تطبيق مدار', exact: true });
+    await expect(guide.getByText(/Vivaldi/)).toBeVisible();
+    await expect(guide.getByText(/Opera/)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(guide).toHaveCount(0);
+    await expect(install).toBeFocused();
+  } finally {
+    await close();
+  }
+});
+
 test('device-protected Work Log reopens only for its eligible browser session and retains local drafts', async ({ browser }) => {
   const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 360, height: 800 } });
   const context = page.context();
@@ -170,7 +203,7 @@ test('device-protected Work Log reopens only for its eligible browser session an
   try {
     await page.goto('/work-log');
     await open();
-    await page.getByRole('radio', { name: 'حماية على هذا الجهاز' }).check();
+    await expect(page.getByRole('radio', { name: 'حماية على هذا الجهاز' })).toBeChecked();
     await expect(page.getByLabel('كلمة فتح السجل')).toHaveCount(0);
     await page.getByRole('button', { name: 'تجهيز السجل', exact: true }).click();
     await expect(page.getByRole('button', { name: 'تسجيل إنجاز' })).toBeVisible();

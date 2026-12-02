@@ -10,6 +10,7 @@ on:
 
 permissions:
   actions: read
+  checks: read
   contents: read
 
 concurrency:
@@ -62,11 +63,29 @@ jobs:
           sha="$(git rev-parse HEAD)"
           git merge-base --is-ancestor "$sha" origin/main
           test "$(node -p 'require("./package.json").version')" = "$RELEASE_VERSION"
+          # Check runs are attached to the commit even when the filtered Actions list lags.
+          checks="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?per_page=100" \
+            --jq '.check_runs[] | select(.app.slug == "github-actions") | .details_url')"
+          runs="$(printf '%s\n' "$checks" | sed -nE 's@.*/actions/runs/([0-9]+)(/.*)?$@\1@p' | sort -un)"
+          declare -A results
+          for run_id in $runs; do
+            info="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" \
+              --jq '[.path,.head_sha,.head_branch,.event,(.conclusion // "pending")] | @tsv')"
+            IFS=$'\t' read -r path head branch event conclusion <<< "$info"
+            case "$path" in
+              .github/workflows/ci.yml|.github/workflows/browser-suite.yml|.github/workflows/database-compatibility.yml) ;;
+              *) continue ;;
+            esac
+            if [[ "$head" == "$sha" && "$branch" == main && "$event" == push ]]; then
+              results["$path"]="$conclusion"
+            fi
+          done
           for wf in ci.yml browser-suite.yml database-compatibility.yml; do
-            conclusion="$(gh run list --workflow "$wf" --branch main --commit "$sha" --limit 1 --json conclusion --jq '.[0].conclusion')"
+            conclusion="${results[.github/workflows/$wf]:-missing}"
             echo "$wf: $conclusion"
             test "$conclusion" = success
           done
+          echo "Verified tagged commit $sha"
       - run: npm ci
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
