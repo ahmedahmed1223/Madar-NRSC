@@ -1,3 +1,4 @@
+import { SettingsPanelTarget } from "./SettingsSectionOverview";
 import {
 	AlertTriangle,
 	CheckCircle2,
@@ -22,9 +23,9 @@ export function DataLifecycleSettingsPanel({
 }: DataLifecycleSettingsPanelProps) {
 	return (
 		<div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-			<TrashRetentionSettings />
+			<SettingsPanelTarget id="trash"><TrashRetentionSettings /></SettingsPanelTarget>
 			{/* Production Backup & Disaster Recovery Card */}
-			<div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+			<div id="settings-panel-import-export" tabIndex={-1} className="min-w-0 bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
 				<h3 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-2 flex items-center gap-2">
 					<HardDrive className="w-4 h-4 text-blue-600" aria-hidden="true" />
 					<span>التصدير والاستعادة</span>
@@ -90,7 +91,7 @@ export function DataLifecycleSettingsPanel({
 					</div>
 				</div>
 			</div>
-			<DemoDataCard />
+			<SettingsPanelTarget id="demo-data"><DemoDataCard /></SettingsPanelTarget>
 		</div>
 	);
 }

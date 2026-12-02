@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { departmentHead, departmentsOf, departmentStationIds, findDepartmentId } from '../shared/departments';
@@ -83,6 +84,7 @@ const fieldValues = z.record(z.string().max(160),
   z.union([z.string().max(WORK_LOG_LONG_TEXT_MAX), z.number(), z.boolean(), z.array(z.string().max(128)).max(30)]));
 const batch = z.object({
   employeeId: id.optional(),
+  offline: z.object({ id: z.uuid(), userId: id, departmentId: id, dbId: z.string().min(1).max(160) }).optional(),
   workDate: z.string().length(10),
   entries: z.array(z.object({
     templateId: id,
@@ -649,12 +651,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     if (!filters.success) { res.status(400).json({ error: 'مرشحات السجل غير صالحة.' }); return; }
     const userScope = {
       configuration: own ? configFor(own) : null,
+      timeZone: zone(),
       canRecordForOthers,
       canReport: reportDepartments.length > 0,
       reportDepartments: reportDepartments.map(department => ({ departmentId: department.id, name: department.name })),
     };
     if (filters.data.metadataOnly === '1') {
-      res.json({ ...userScope, manageable: [], entries: [], completed: [], pendingCg: [],
+      res.json({ ...userScope, dbId: db.dbId, manageable: [], entries: [], completed: [], pendingCg: [],
         reportEmployees: [], reportStations: [], report: workLogReport([], {}) });
       return;
     }
@@ -767,7 +770,22 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const auth = req.auth!;
     const parsed = batch.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: 'دفعة الإنجازات غير صالحة.' }); return; }
-    const { workDate, entries, employeeId } = parsed.data;
+    const { workDate, entries, employeeId, offline } = parsed.data;
+    if (offline && (offline.userId !== auth.user.id || employeeId && employeeId !== auth.user.id)) {
+      res.status(403).json({ error: 'سجّل الدخول إلى حساب صاحب الإنجاز قبل المزامنة.' }); return;
+    }
+    if (offline && offline.dbId !== db.dbId) {
+      res.status(409).json({ error: 'تغيّرت قاعدة البيانات منذ تجهيز السجل على الجهاز.' }); return;
+    }
+    const requestKey = offline ? 'work-log:submission:' + createHash('sha256').update(auth.user.id + ':' + offline.id).digest('hex') : null;
+    const fingerprint = offline ? createHash('sha256').update(JSON.stringify(parsed.data)).digest('hex') : '';
+    type Receipt = { fingerprint: string; batchId: string; pendingCount: number };
+    const existingReceipt = requestKey && db.getMeta(requestKey);
+    const sendReceipt = (receipt: Receipt) => {
+      if (receipt.fingerprint !== fingerprint) { res.status(409).json({ error: 'سبق استخدام معرّف هذه الدفعة مع بيانات أخرى.' }); return; }
+      res.json({ batchId: receipt.batchId, pendingCount: receipt.pendingCount });
+    };
+    if (existingReceipt) { sendReceipt(JSON.parse(existingReceipt)); return; }
     const settings = settingsForWork();
     const list = departmentsOf(settings);
     const delegated = employeeId && employeeId !== auth.user.id;
@@ -776,6 +794,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     if (!target) { res.status(404).json({ error: 'الموظف غير متاح للتسجيل بالنيابة.' }); return; }
     const { employee, department } = target;
     if (!department) { res.status(400).json({ error: 'قسم الموظف غير صالح.' }); return; }
+    if (offline && offline.departmentId !== department.id) {
+      res.status(409).json({ error: 'تغيّر قسم الحساب بعد تجهيز النسخة المحلية. راجع البيانات مع مدير القسم.' }); return;
+    }
     const current = configFor(department);
     const templates = current.templates;
     const zone = stationTimeZone(settings?.defaultTimezone) || 'UTC';
@@ -803,7 +824,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const supervisor = supervisorId && lookup('users', supervisorId);
     const eligibleSupervisor = supervisor && supervisor.isActive !== false && !supervisor.deletedAt ? supervisor : undefined;
     const batchId = newId('worklog');
-    const pendingCount = db.transaction(() => {
+    const result = db.transaction(() => {
+      const prior = requestKey && db.lockMeta(requestKey, '');
+      if (prior) return { receipt: JSON.parse(prior) as Receipt, replay: true };
       const taskLinks = checkedEntries.filter(item => item.templateSnapshot.profile === 'photography' && item.entry.source?.kind === 'task')
         .map(item => item.entry.source!.id);
       if (taskLinks.length) {
@@ -832,11 +855,14 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           employeeId: employee.id, employeeName: employee.fullName }, 'إنجازات بانتظار اعتماد القسم', batchLabel);
         if (delegated) notifyWorkLogPending(db, employee.id, batchLabel);
       }
-      return pending;
+      const receipt = { fingerprint, batchId, pendingCount: pending };
+      if (requestKey) db.setMeta(requestKey, JSON.stringify(receipt));
+      return { receipt, replay: false };
     });
-    if (pendingCount === null) { res.status(409).json({ error: 'هذه المهمة مرتبطة بإنجاز تصوير لهذا الموظف في التاريخ نفسه.' }); return; }
+    if (result === null) { res.status(409).json({ error: 'هذه المهمة مرتبطة بإنجاز تصوير لهذا الموظف في التاريخ نفسه.' }); return; }
+    if (result.replay) { sendReceipt(result.receipt); return; }
     changed();
-    res.status(201).json({ batchId, pendingCount });
+    res.status(201).json({ batchId, pendingCount: result.receipt.pendingCount });
   });
   const entryVersion = z.number().int().positive();
   const saveEntry = z.object({ version: entryVersion, values: fieldValues });

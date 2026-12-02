@@ -16,12 +16,13 @@ export function prefillWorkLogFields(
   return next;
 }
 
-export function WorkLogFormFields({ template, values, employeeId, entryId, manager = false, onChange }: {
+export function WorkLogFormFields({ template, values, employeeId, entryId, manager = false, offline = false, onChange }: {
   template: WorkLogTemplate;
   values: Record<string, WorkLogFieldValue>;
   employeeId?: string;
   entryId?: string;
   manager?: boolean;
+  offline?: boolean;
   onChange: (fieldId: string, value: WorkLogFieldValue) => void;
 }) {
   const visible = template.fields.filter(field => Boolean(field.managerOnly) === manager && workLogFieldVisible(field, values));
@@ -37,13 +38,15 @@ export function WorkLogFormFields({ template, values, employeeId, entryId, manag
     {[...groups].map(([section, fields]) => <div className={'grid min-w-0 gap-3' + (section ? ' border-t border-slate-200 pt-3 lg:grid-cols-2' : '')} key={section}>
       {section && <h3 className="font-semibold text-slate-800 lg:col-span-2">{section}</h3>}
       {fields.map(field => <div className={'min-w-0' + (section && ['longText', 'referenceList', 'attachment'].includes(field.kind) ? ' lg:col-span-2' : '')} key={field.id}>
-        <WorkLogEntryField field={field} employeeId={employeeId} context={template.profile}
+        {offline && ['attachment', 'reference', 'referenceList'].includes(field.kind) ?
+          <p className="text-sm text-slate-600">{field.label} · يُستكمل عند الاتصال</p> :
+          <WorkLogEntryField field={field} employeeId={employeeId} context={template.profile}
           referenceContext={field.referenceScope === 'visibleStations' ? {
             templateId: template.id, fieldId: field.id, entryId,
             departmentId: workLogReferenceDepartment(template, field, values),
           } : undefined}
           value={field.kind === 'duration' ? workLogDurationValue(field, visibleValues) ?? undefined : values[field.id] ?? (field.kind === 'checkbox' ? false : undefined)}
-          onChange={value => onChange(field.id, value)} />
+          onChange={value => onChange(field.id, value)} />}
       </div>)}
     </div>)}
   </div>;

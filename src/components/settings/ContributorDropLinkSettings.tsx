@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { useState } from 'react';
 import { Link2 } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -74,11 +75,13 @@ export function ContributorDropLinkSettings() {
         </label>
       </fieldset>
       <p id="drop-link-limit-help" className="mt-2 text-xs text-slate-600">أدخل 0 لإيقاف إنشاء روابط جديدة.</p>
-      <div className="mt-5 flex flex-wrap items-center gap-3">
+      {feedback && !feedback.ok && <p role="alert" className="mt-3 text-sm text-rose-800">{feedback.text}</p>}
+      <div className="mt-5">
+      <FormSaveBar saving={busy} status={feedback?.ok ? feedback.text : changed ? 'تعديلات بانتظار الحفظ' : undefined}>
         <button type="submit" disabled={busy || !changed} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60">
           {busy ? 'جارٍ الحفظ…' : 'حفظ إعدادات الروابط'}
         </button>
-        {feedback && <p role={feedback.ok ? 'status' : 'alert'} className={feedback.ok ? 'text-sm text-emerald-800' : 'text-sm text-rose-800'}>{feedback.text}</p>}
+      </FormSaveBar>
       </div>
     </form>
   );

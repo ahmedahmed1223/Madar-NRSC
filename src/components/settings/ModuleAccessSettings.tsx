@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { useEffect, useState, type FormEvent } from 'react';
 import { LayoutGrid, Save } from 'lucide-react';
 import { useLiveData } from '../../hooks/useLiveData';
@@ -263,7 +264,8 @@ export function ModuleAccessSettings() {
             </li>)}
           </ul>
         </details>}
-        <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 ${dirty || notice ? 'max-sm:sticky max-sm:bottom-0 max-sm:z-20 max-sm:-mx-5 max-sm:border-t max-sm:border-slate-200 max-sm:bg-white max-sm:px-4 max-sm:pt-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]' : ''}`}>
+        {error && <p role="alert" className="text-sm font-bold text-rose-800">{error}</p>}
+        <FormSaveBar saving={saving} status={notice || (dirty ? 'مسودة إتاحة بانتظار الحفظ' : undefined)}>
           <button type="submit" disabled={saving || !dirty} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-bold text-white disabled:opacity-50">
             <Save aria-hidden="true" className="size-4" /> حفظ إتاحة الوحدات
           </button>
@@ -274,9 +276,7 @@ export function ModuleAccessSettings() {
             setNotice('');
             setError('');
           }}>إلغاء المسودة</button>}
-          <p role="status" className={saving || notice ? 'basis-full text-sm text-slate-700 sm:basis-auto' : 'sr-only'}>{saving ? 'بانتظار تأكيد الخادم' : notice}</p>
-          {error && <p role="alert" className="basis-full text-sm font-bold text-rose-800">{error}</p>}
-        </div>
+        </FormSaveBar>
       </form>
     </section>
   );

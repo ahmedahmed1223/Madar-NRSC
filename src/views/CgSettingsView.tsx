@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { FormSaveBar } from '../components/common/FormSaveBar';
+import { confirmDialog } from '../services/dialogs';
 import { cgEndpointOrigin } from '../shared/cgEndpoint';
 import { CgError, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from '../components/cg/CgControls';
 import { bridgePath, cgCommand, cgModules, defaultCgWorkCounting, type CgIndex, type CgSettings, useCgCommand, useCgQuery } from '../components/cg/cgApi';
@@ -6,32 +8,47 @@ import { bridgePath, cgCommand, cgModules, defaultCgWorkCounting, type CgIndex, 
 export function CgSettingsView() {
   const index = useCgQuery<CgIndex>('/api/v1/cg');
   const [selected, setSelected] = useState('');
+  const [editing, setEditing] = useState({ dirty: false, busy: false });
+  const onEdit = useCallback((dirty: boolean, busy: boolean) => setEditing({ dirty, busy }), []);
+  const selectStation = async (id: string) => {
+    if (editing.busy) return;
+    if (editing.dirty && !await confirmDialog({
+      title: 'إعدادات محطة غير محفوظة', message: 'هل تريد تجاهل هذه التغييرات والانتقال إلى محطة أخرى؟',
+      confirmLabel: 'تجاهل التغييرات',
+    })) return;
+    setEditing({ dirty: false, busy: false });
+    setSelected(id);
+  };
   const station = index.data?.stations.find(item => item.id === selected) ?? index.data?.stations[0];
   return <section className={cgPanel}>
     <CgTitle title="إعدادات جسر الجرافيك" note="اضبط الاتصال والوحدات وأوامر البث لكل محطة." />
     <CgError error={index.error} />
+    {index.error && <button type="button" className={cgButton} onClick={index.refresh}>إعادة تحميل المحطات</button>}
     {index.pending && <p role="status">جارٍ تحميل المحطات…</p>}
     {index.data?.canConfigure && station ? <>
       <label className="grid max-w-sm gap-1 text-sm font-semibold">المحطة
-        <select className={cgInput} value={station.id} onChange={event => setSelected(event.target.value)}>
+        <select className={cgInput} value={station.id} disabled={editing.busy} onChange={event => void selectStation(event.target.value)}>
           {index.data.stations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
-      <CgStationSettings key={station.id} stationId={station.id} />
-    </> : index.data && <p className="text-sm text-slate-600">إعدادات الجسر متاحة لمسؤولي النظام.</p>}
+      <CgStationSettings key={station.id} stationId={station.id} onEdit={onEdit} />
+    </> : index.data && <p className="text-sm text-slate-600">{index.data.canConfigure ? 'لا توجد محطات متاحة للربط. أضف محطة من إعدادات المحطات.' : 'إعدادات الجسر متاحة لمسؤولي النظام.'}</p>}
   </section>;
 }
 
-function CgStationSettings({ stationId }: { stationId: string }) {
+type EditState = (dirty: boolean, busy: boolean) => void;
+function CgStationSettings({ stationId, onEdit }: { stationId: string; onEdit: EditState }) {
   const settings = useCgQuery<CgSettings>(bridgePath(stationId, '/settings'));
   return <><CgError error={settings.error} />
+    {settings.error && <button type="button" className={cgButton} onClick={settings.refresh}>إعادة تحميل إعدادات المحطة</button>}
     {settings.pending && <p role="status">جارٍ تحميل إعدادات المحطة…</p>}
-    {settings.data && <CgStationSettingsForm stationId={stationId} initial={settings.data} />}
+    {settings.data && <CgStationSettingsForm stationId={stationId} initial={settings.data} onEdit={onEdit} />}
   </>;
 }
 
-function CgStationSettingsForm({ stationId, initial }: { stationId: string; initial: CgSettings }) {
+function CgStationSettingsForm({ stationId, initial, onEdit }: { stationId: string; initial: CgSettings; onEdit: EditState }) {
   const [settings, setSettings] = useState(initial);
+  const [baseline, setBaseline] = useState(initial);
   const [savedOrigin, setSavedOrigin] = useState(initial.url);
   const originChanged = cgEndpointOrigin(settings.url) !== savedOrigin;
   const [savedThreshold, setSavedThreshold] = useState((initial.workCounting ?? defaultCgWorkCounting).urgentThreshold);
@@ -39,12 +56,15 @@ function CgStationSettingsForm({ stationId, initial }: { stationId: string; init
   const counting = settings.workCounting ?? defaultCgWorkCounting;
   const [message, setMessage] = useState('');
   const command = useCgCommand();
+  const dirty = !!token.trim() || JSON.stringify(settings) !== JSON.stringify(baseline);
+  useEffect(() => onEdit(dirty, command.busy), [dirty, command.busy, onEdit]);
   const save = () => command.run(async () => {
     setMessage('');
     const saved = await cgCommand<CgSettings>(stationId, '/settings', {
       url: settings.url, allowAir: settings.allowAir, modules: settings.modules, workCounting: counting, ...(token.trim() ? { token: token.trim() } : {}),
     }, 'PUT');
     setSettings(saved);
+    setBaseline(saved);
     setSavedOrigin(saved.url);
     setSavedThreshold((saved.workCounting ?? defaultCgWorkCounting).urgentThreshold);
     setToken('');
@@ -99,9 +119,9 @@ function CgStationSettingsForm({ stationId, initial }: { stationId: string; init
     </fieldset>
     <CgError error={command.error} />
     {message && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{message}</p>}
-    <div className={cgRow}>
-      <button type="submit" className={cgPrimary} disabled={command.busy}>حفظ الإعدادات</button>
+    <FormSaveBar status={command.busy ? 'جارٍ تنفيذ الإجراء…' : dirty ? 'تعديلات بانتظار الحفظ' : undefined}>
+      <button type="submit" className={cgPrimary} disabled={command.busy || !dirty}>حفظ الإعدادات</button>
       <button type="button" className={cgButton} disabled={command.busy || !settings.hasToken} onClick={() => void test()}>اختبار الاتصال المحفوظ</button>
-    </div>
+    </FormSaveBar>
   </form>;
 }

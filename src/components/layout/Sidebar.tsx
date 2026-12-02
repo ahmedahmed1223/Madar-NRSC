@@ -121,6 +121,8 @@ export interface SidebarProps {
   };
 }
 
+const SIMPLE_MOBILE_ITEMS = new Set(['work-log', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'help']);
+
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -320,6 +322,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       }
       return next;
     });
+  const mobileModeKey = `madar:mobile-navigation:${currentUser?.id ?? 'guest'}`;
+  const [mobileMode, setMobileMode] = useState<'simple' | 'professional'>(() => {
+    try { return localStorage.getItem(mobileModeKey) === 'simple' ? 'simple' : 'professional'; }
+    catch { return 'professional'; }
+  });
+  const changeMobileMode = (mode: 'simple' | 'professional') => {
+    setMobileMode(mode);
+    try { localStorage.setItem(mobileModeKey, mode); } catch { /* The choice still applies in this app session. */ }
+  };
+  const simpleMobile = isSmallScreen && mobileMode === 'simple';
   const activeSection = sectionOfScreen(activeIdentifier);
   const programmesHidden = !!currentUser && !RbacService.canUseModule(currentUser, 'programmes');
   const navGroups = order.map((id) => ({
@@ -433,18 +445,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Navigation List */}
       <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5" aria-label="التنقل">
+        {isSmallScreen && <div role="group" aria-label="وضع واجهة الجوال" className="mb-3 flex gap-1 rounded-lg bg-slate-800 p-1">
+          {(['simple', 'professional'] as const).map(mode => <button key={mode} type="button"
+            className={`min-h-11 flex-1 rounded-md px-2 text-sm font-semibold ${mobileMode === mode ? 'bg-white text-slate-900' : 'text-slate-200'}`}
+            aria-pressed={mobileMode === mode} onClick={() => changeMobileMode(mode)}>
+            {mode === 'simple' ? 'مبسّط' : 'احترافي'}
+          </button>)}
+        </div>}
         {canSeeNav('dashboard') && navButton(ITEMS.dashboard)}
         {navGroups.map((group) => {
-          const items = group.entries.filter((item) => canSeeNav(item.id));
+          const items = group.entries.filter((item) => canSeeNav(item.id) && (!simpleMobile || SIMPLE_MOBILE_ITEMS.has(item.id) || item.id === activeIdentifier));
           if (!items.length) return null;
           // The section of the open screen never hides it.
-          const open = isCollapsed || !folded.has(group.id) || activeSection === group.id;
+          const open = simpleMobile || isCollapsed || !folded.has(group.id) || activeSection === group.id;
           const waiting = items.reduce((sum, item) => sum + (item.count || 0), 0);
           const listId = `nav-section-${group.id}`;
           return (
             <div key={group.id} className="pt-2" role="group" aria-label={group.label}>
               {isCollapsed ? (
                 <div className="mx-3 my-1.5 border-t border-slate-800" />
+              ) : simpleMobile ? (
+                <p className="px-3 pb-1 text-xs font-semibold text-slate-300">{group.label}</p>
               ) : (
                 <button
                   type="button"

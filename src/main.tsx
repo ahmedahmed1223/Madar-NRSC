@@ -7,12 +7,14 @@ import './index.css';
 import { installArabicValidation } from './services/formValidation';
 import { takeOrphanedLocks } from './services/heldLocks';
 import { apiService } from './services/api';
+import { listenForPWAInstall } from './hooks/usePWAInstall';
 import { registerAppServiceWorker } from './services/serviceWorker';
 
 const ExternalIntakeView = lazy(() => import('./views/ExternalIntakeView').then(module => ({ default: module.ExternalIntakeView })));
 const externalIntake = window.location.pathname.replace(/\/$/, '') === '/intake';
 
 if (!externalIntake) {
+  listenForPWAInstall();
   installArabicValidation();
   registerAppServiceWorker();
 }

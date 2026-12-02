@@ -66,3 +66,73 @@ test('the setup wizard stays open and Back returns to its launching screen', asy
     await close();
   }
 });
+
+test('mobile settings search supports Arabic aliases and keeps unsaved input when navigation is cancelled', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto('/settings');
+    await openSettingsSection(page, 'المؤسسة والفريق');
+    const station = page.locator('#station-name-input');
+    await station.fill('اسم قيد التحرير');
+    const search = page.getByRole('searchbox', { name: 'البحث في الإعدادات' });
+    await search.fill('دروب بوكس');
+    const results = page.getByRole('navigation', { name: 'أقسام الإعدادات' });
+    await expect(results.getByText('Dropbox وGoogle Drive والمجلد المشترك وجسر مدار')).toBeVisible();
+    await search.press('Enter');
+    const confirmation = page.getByRole('alertdialog');
+    await expect(confirmation).toBeVisible();
+    await confirmation.getByRole('button', { name: 'إلغاء' }).click();
+    await expect(search).toHaveValue('دروب بوكس');
+    await expect(station).toHaveValue('اسم قيد التحرير');
+    await search.press('Enter');
+    await confirmation.getByRole('button', { name: 'تجاهل التغييرات' }).click();
+    await expect(search).toHaveValue('');
+    await expect(page.getByRole('region', { name: 'محتوى قسم التخزين', exact: true })).toBeFocused();
+    await search.fill('اسم بلا مطابق ثخثخثخ');
+    await expect(results.getByRole('status')).toContainText('لا توجد إعدادات مطابقة');
+    await search.press('Escape');
+    await expect(search).toHaveValue('');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  } finally { await close(); }
+});
+
+test('settings detail links open their panels by keyboard without changing section', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto('/settings');
+    await openSettingsSection(page, 'الأخبار والتحرير');
+    const menu = page.getByRole('navigation', { name: 'الانتقال داخل القسم' });
+    await menu.getByRole('button', { name: 'قاموس النطق', exact: true }).press('Enter');
+    await expect(page.locator('#settings-panel-pronunciation')).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'قاموس النطق', exact: true })).toBeInViewport();
+    await expect(page.getByRole('combobox', { name: 'قسم الإعدادات' })).toHaveValue('editorial');
+    await openSettingsSection(page, 'البيانات');
+    await menu.getByRole('button', { name: 'البيانات التجريبية', exact: true }).press('Enter');
+    await expect(page.getByTestId('demo-data-card')).toBeInViewport();
+  } finally { await close(); }
+});
+
+test('graphics connection edits survive cancelling a station switch', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  try {
+    await page.goto('/settings');
+    await openSettingsSection(page, 'إدارة الجرافيك');
+    const panel = page.getByRole('region', { name: 'محتوى قسم إدارة الجرافيك' });
+    const stations = panel.getByRole('combobox', { name: 'المحطة', exact: true });
+    const before = await stations.inputValue();
+    const next = await stations.locator('option').evaluateAll((options, current) =>
+      options.map(option => (option as HTMLOptionElement).value).find(value => value !== current), before);
+    expect(next).toBeTruthy();
+    const address = panel.getByRole('textbox', { name: /عنوان الجسر عبر HTTPS/ });
+    await address.fill('https://graphics.example.com');
+    await stations.selectOption(next!);
+    const confirmation = page.getByRole('alertdialog', { name: 'إعدادات محطة غير محفوظة' });
+    await confirmation.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await expect(stations).toHaveValue(before);
+    await expect(address).toHaveValue('https://graphics.example.com');
+    await stations.selectOption(next!);
+    await confirmation.getByRole('button', { name: 'تجاهل التغييرات', exact: true }).click();
+    await expect(stations).toHaveValue(next!);
+    await expect(address).not.toHaveValue('https://graphics.example.com');
+  } finally { await close(); }
+});

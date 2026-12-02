@@ -10,8 +10,13 @@ export function registerAppServiceWorker(): void {
     try {
       await navigator.serviceWorker.register('/sw.js', { scope: '/' });
       const registration = await navigator.serviceWorker.ready;
-      // Download every screen of this build in the background (skipped when already stored).
-      registration.active?.postMessage({ type: 'precache-app' });
+      // Retry preparing the app if the first download was interrupted on a mobile connection.
+      const prepare = () => {
+        if (navigator.onLine !== false) registration.active?.postMessage({ type: 'precache-app' });
+      };
+      window.addEventListener('online', prepare);
+      window.addEventListener('pageshow', event => { if (event.persisted) prepare(); });
+      prepare();
     } catch {
       // Without a service worker the app still works online.
     }

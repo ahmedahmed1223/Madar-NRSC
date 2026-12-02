@@ -61,9 +61,10 @@ import { applyColorPalette } from './services/theme';
 interface AppProps {
   onLogout: () => void;
   onChangePassword: () => void;
+  onOpenOfflineWorkLog: () => void;
 }
 
-export default function App({ onLogout, onChangePassword }: AppProps) {
+export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }: AppProps) {
   const [activeNav, setActiveNavState] = useState('dashboard');
   const activeNavRef = useRef(activeNav);
   activeNavRef.current = activeNav;
@@ -1189,7 +1190,7 @@ export default function App({ onLogout, onChangePassword }: AppProps) {
             )}
 
             {activeNav === 'work-calendar' && <WorkCalendarView currentUser={currentUser} onNavigate={openLink} />}
-            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} onOpenLink={openLink} />}
+            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} onOpenLink={openLink} onOpenOffline={onOpenOfflineWorkLog} />}
             {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} reportOnly />}
             {activeNav === 'announcements' && <AnnouncementsView currentUser={currentUser} />}
             {activeNav === 'calendar' && (

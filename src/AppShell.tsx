@@ -8,6 +8,9 @@ import { LoginView } from './components/auth/LoginView';
 import { ChangePasswordView } from './components/auth/ChangePasswordView';
 import { hasPreparedOfflineShell } from './services/offlineAirShell';
 
+import { hasOfflineWorkLog } from './services/offlineWorkLog';
+
+const OfflineWorkLog = lazy(() => import('./components/tasks/OfflineWorkLog').then(module => ({ default: module.OfflineWorkLog })));
 const App = lazy(() => import('./App'));
 
 type Phase = 'checking' | 'login' | 'change-password' | 'loading-data' | 'ready' | 'error' | 'offline';
@@ -18,7 +21,7 @@ const FullScreenMessage: React.FC<{ children: React.ReactNode }> = ({ children }
   </div>
 );
 
-function OfflineMessage() {
+function OfflineMessage({ retry, workLog }: { retry: () => void; workLog?: () => void }) {
   const [airPrepared, setAirPrepared] = useState(false);
   useEffect(() => {
     let mounted = true;
@@ -30,7 +33,9 @@ function OfflineMessage() {
   return (
     <FullScreenMessage>
       <AlertTriangle className="w-8 h-8 text-amber-400" aria-hidden="true" />
-      <span role="status">غير متصل — سيفتح «مدار» تلقائياً عند عودة الاتصال. ما حفظته على هذا الجهاز باقٍ.</span>
+      <span role="status">غير متصل بالخادم. ستظل مسوداتك المحلية محفوظة، ويعيد مدار التحقق من الجلسة تلقائيًا عند عودة الاتصال.</span>
+      <button type="button" onClick={retry} className="min-h-11 rounded-lg border border-slate-500 px-4">إعادة محاولة الاتصال</button>
+      {workLog && <button type="button" onClick={workLog} className="min-h-11 rounded-lg bg-blue-700 px-4 font-bold text-white">فتح سجل العمل دون اتصال</button>}
       {airPrepared && <a
         href="/offline-air.html"
         className="inline-flex min-h-11 items-center rounded-lg bg-blue-600 px-4 font-semibold text-white hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300"
@@ -49,12 +54,24 @@ export default function AppShell() {
   const [phase, setPhase] = useState<Phase>('checking');
   const phaseRef = useRef<Phase>('checking');
   phaseRef.current = phase;
+  const [workLogOpen, setWorkLogOpen] = useState(false);
+  const [workLogStarted, setWorkLogStarted] = useState(false);
+  const openWorkLog = () => { setWorkLogStarted(true); setWorkLogOpen(true); };
+  const lockWorkLog = () => { setWorkLogOpen(false); setWorkLogStarted(false); };
+  const [workLogReady, setWorkLogReady] = useState(false);
+  useEffect(() => {
+    if (workLogOpen) return;
+    let active = true;
+    void hasOfflineWorkLog().then(ready => { if (active) setWorkLogReady(ready); }).catch(() => {});
+    return () => { active = false; };
+  }, [workLogOpen]);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const logoutPending = useRef(false);
+  const retryBoot = useRef<() => void>(() => undefined);
 
   const enter = useCallback(async (session: SessionInfo) => {
     if (session.mustChangePassword) {
@@ -76,6 +93,7 @@ export default function AppShell() {
       // A 401 on the first session check just means nobody is signed in yet.
       const session = authClient.getSession();
       const trashInterrupted = session && interruptNewsTrashMoves(session);
+      lockWorkLog();
       dataStore.stop();
       authClient.setSession(null);
       if (session) setNotice(trashInterrupted
@@ -89,24 +107,46 @@ export default function AppShell() {
       if (!session) return;
       interruptNewsTrashMoves(session);
       authClient.requirePasswordChange();
+      lockWorkLog();
       dataStore.stop();
       setPhase('change-password');
     });
-    // Opened without a connection (the app itself comes from the offline cache): wait for it.
-    const boot = () => {
+    let checking = false;
+    let disposed = false;
+    const boot = async (showProgress = false) => {
+      if (checking) return;
       if (navigator.onLine === false) return setPhase('offline');
-      setPhase('checking');
-      authClient.fetchSession().then((session) => (session ? enter(session) : setPhase('login')));
+      if (showProgress) setPhase('checking');
+      checking = true;
+      try {
+        const session = await authClient.fetchSession(true);
+        if (!disposed) {
+          if (session) await enter(session);
+          else setPhase('login');
+        }
+      } catch {
+        if (!disposed) setPhase('offline');
+      } finally {
+        checking = false;
+      }
     };
-    const onOnline = () => {
-      if (phaseRef.current === 'offline') boot();
+    retryBoot.current = () => { void boot(true); };
+    const resume = () => {
+      if (phaseRef.current === 'offline' && document.visibilityState === 'visible') void boot();
     };
-    window.addEventListener('online', onOnline);
-    boot();
+    const retryTimer = window.setInterval(resume, 15_000);
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('pageshow', resume);
+    window.addEventListener('online', resume);
+    void boot(true);
     return () => {
+      disposed = true;
+      window.clearInterval(retryTimer);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('pageshow', resume);
       setUnauthorizedHandler(null);
       setPasswordChangeHandler(null);
-      window.removeEventListener('online', onOnline);
+      window.removeEventListener('online', resume);
     };
   }, [enter]);
 
@@ -135,6 +175,7 @@ export default function AppShell() {
           dataStore.stop();
         });
         if (outcome === 'cancelled') return;
+        lockWorkLog();
       } catch {
         setLogoutError('تعذر إكمال تسجيل الخروج. تحقق من الاتصال ثم أعد المحاولة.');
         return;
@@ -159,8 +200,15 @@ export default function AppShell() {
     }
   };
 
+  const offlineWorkLog = workLogStarted && <div hidden={!workLogOpen} className="fixed inset-0 z-[120]">
+    <Suspense fallback={<FullScreenMessage><span role="status">جارٍ فتح السجل المحلي…</span></FullScreenMessage>}>
+      <OfflineWorkLog visible={workLogOpen} currentUserId={phase === 'ready' ? authClient.getSession()?.user.id : undefined} close={() => setWorkLogOpen(false)} />
+    </Suspense>
+  </div>;
+
+  const screen = (content: React.ReactNode) => <><div inert={workLogOpen || undefined}>{content}</div>{offlineWorkLog}</>;
   if (phase === 'checking' || phase === 'loading-data') {
-    return (
+    return screen(
       <FullScreenMessage>
         <Loader2 className="w-8 h-8 animate-spin text-blue-400" aria-hidden="true" />
         <span role="status">{phase === 'checking' ? 'جارٍ التحقق من الجلسة...' : 'جارٍ تحميل بيانات غرفة الأخبار...'}</span>
@@ -168,16 +216,21 @@ export default function AppShell() {
     );
   }
 
-  if (phase === 'offline') return <OfflineMessage />;
+  if (phase === 'offline') return screen(<OfflineMessage retry={() => retryBoot.current()} workLog={workLogReady ? openWorkLog : undefined} />);
 
-  if (phase === 'login') return <LoginView onLogin={handleLogin} notice={notice} />;
+  if (phase === 'login') return screen(<>
+    <LoginView onLogin={handleLogin} notice={notice} />
+    {workLogReady && <div className="flex justify-center bg-slate-50 p-3" dir="rtl">
+      <button type="button" onClick={openWorkLog} className="min-h-11 rounded-lg border border-slate-300 px-4 font-semibold">فتح سجل العمل المحلي</button>
+    </div>}
+  </>);
 
   if (phase === 'change-password') {
-    return <ChangePasswordView forced onSubmit={handleChangePassword} onLogout={handleLogout} loggingOut={loggingOut} logoutError={logoutError} />;
+    return screen(<ChangePasswordView forced onSubmit={handleChangePassword} onLogout={handleLogout} loggingOut={loggingOut} logoutError={logoutError} />);
   }
 
   if (phase === 'error') {
-    return (
+    return screen(
       <FullScreenMessage>
         <AlertTriangle className="w-8 h-8 text-amber-400" aria-hidden="true" />
         <span role="alert">{errorMessage}</span>
@@ -192,7 +245,7 @@ export default function AppShell() {
     );
   }
 
-  return (
+  return screen(
     <>
       {(loggingOut || logoutError) && <div
         role={logoutError ? 'alert' : 'status'}
@@ -213,7 +266,7 @@ export default function AppShell() {
           </FullScreenMessage>
         }
       >
-        <App onLogout={handleLogout} onChangePassword={() => setIsChangingPassword(true)} />
+        <App onLogout={handleLogout} onChangePassword={() => setIsChangingPassword(true)} onOpenOfflineWorkLog={openWorkLog} />
       </Suspense>
       {isChangingPassword && (
         <div className="fixed inset-0 z-[100]">

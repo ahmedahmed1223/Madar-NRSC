@@ -1,3 +1,5 @@
+import { HandoverReferenceStatus } from './HandoverReferenceStatus';
+import { FormSaveBar } from '../common/FormSaveBar';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Plus, Save, Send, Check, RefreshCw, Bell, ExternalLink, Trash2, Square } from 'lucide-react';
@@ -276,16 +278,10 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
           if (ref.collection === 'bulletinStories') { const story = apiService.getBulletinStories().find(s => s.id === ref.id); if (!story) { setMessage('المرجع غير متاح حالياً'); return; } try { sessionStorage.setItem('madar-open-bulletin-story', ref.id); } catch { /* Navigation remains available. */ } onNavigate(`/bulletins/${encodeURIComponent(story.bulletinId)}`); }
           else onNavigate(`/${ref.collection === 'productionCards' ? 'cards' : ref.collection}/${encodeURIComponent(ref.id)}`);
         }}><ExternalLink size={16} />{ref.title}</button><p className="whitespace-pre-wrap">{ref.note}</p>
-          {ref.work && <dl className="mt-1 grid gap-1 text-sm">
-            <div><dt className="inline font-semibold">العمل المفتوح · </dt><dd className="inline">{ref.work.open ? `${ref.work.openSteps} مهام مفتوحة` : 'انتهى العمل على التكليف'}</dd></div>
-            {ref.work.openWork.length > 0 && <div><dt className="sr-only">المهام المتبقية</dt><dd><ul className="list-disc space-y-0.5 ps-5">{ref.work.openWork.map((text, index) => <li key={index}>{text}</li>)}</ul></dd></div>}
-            {ref.work.latestUpdate && <div><dt className="inline font-semibold">آخر إفادة · </dt><dd className="inline">{ref.work.latestUpdate}</dd></div>}
-            {ref.work.nearestDueAt && <div><dt className="inline font-semibold">أقرب موعد · </dt><dd className="inline">{new Date(ref.work.nearestDueAt).toLocaleString('ar')}</dd></div>}
-            {ref.work.decision && <div><dt className="inline font-semibold">يحتاج قراراً · </dt><dd className="inline">{ref.work.decision}</dd></div>}
-          </dl>}</> : <span className="text-slate-500">مرجع غير متاح</span>}</li>)}</ul>
-          {selected.d.state === 'PUBLISHED' && <><h3 className="text-sm font-bold">الاستلام ({selected.receipts.length})</h3>{selected.recipients.map(r => <p key={r.userId} className="text-sm text-slate-600">{r.userName} · {r.received ? 'أكد الاستلام' : 'لم يؤكد الاستلام'}</p>)}{selected.receipts.map(r => <p key={r.id} className="text-sm text-slate-600 break-words">{r.userName} · {new Date(r.createdAt).toLocaleString('ar')} {r.note}</p>)}{receiptState === 'confirmed' && <p className="text-sm font-semibold text-emerald-700">تم تأكيد استلامك.</p>}{receiptState === 'pending' && <label className="block text-sm font-semibold">ملاحظة الاستلام<textarea className={control} maxLength={500} value={receiptNote} disabled={pending || !isOnline} onChange={e => setReceiptNote(e.target.value)} /></label>}</>}
+          {ref.work && <HandoverReferenceStatus work={ref.work} />}</> : <span className="text-slate-500">مرجع غير متاح</span>}</li>)}</ul>
+          {selected.d.state === 'PUBLISHED' && <><h3 className="text-sm font-bold">الاستلام ({selected.receipts.length})</h3>{selected.recipients.map(r => <p key={r.userId} className="text-sm text-slate-600">{r.userName} · {r.received ? 'أكد الاستلام' : 'لم يؤكد الاستلام'}</p>)}{selected.receipts.map(r => <p key={r.id} className="text-sm text-slate-600 break-words">{r.userName} · {new Date(r.createdAt).toLocaleString('ar')} {r.note}</p>)}{receiptState === 'confirmed' && <p className="text-sm font-semibold text-emerald-700">تم تأكيد استلامك.</p>}{receiptState === 'pending' && <p className="text-xs text-slate-600">يُسجَّل تأكيدك في التسليم. تبقى حالة المهام والإنجازات كما هي.</p>}{receiptState === 'pending' && <label className="block text-sm font-semibold">ملاحظة الاستلام<textarea className={control} maxLength={500} value={receiptNote} disabled={pending || !isOnline} onChange={e => setReceiptNote(e.target.value)} /></label>}</>}
         </div>}
-        <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-3">
+        <FormSaveBar draft={draft ? session : undefined} saving={pending} status={selected?.d.state === 'DRAFT' ? 'مسودة محفوظة على الخادم' : undefined}>
           {pending ? <button className={button} onClick={() => abortRef.current?.abort()}><Square size={16} />إيقاف الانتظار</button> : <>
             {draft && <button className={button} disabled={!isOnline || !canPublish || !!handoverDraftError(draft) || conflict} onClick={() => run('save')}><Save size={18} />حفظ المسودة</button>}
             {selected?.d.state === 'DRAFT' && <><button className={button} disabled={!isOnline || !selected.canPublish || session.dirty || conflict} title={session.dirty ? 'احفظ التعديلات أولاً' : !selected.canPublish ? 'لا تتوفر صلاحية أو عضوية الوردية الصادرة' : undefined} onClick={() => run('publish')}><Send size={18} />نشر التسليم</button><button className={button} disabled={!isOnline || conflict} onClick={() => run('delete')}><Trash2 size={18} />حذف المسودة</button></>}
@@ -296,7 +292,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
             }}>إنشاء تصحيح</button>}</>}
             <button ref={reloadRef} className={button} disabled={!isOnline} onClick={reviewCurrent}><RefreshCw size={18} />مراجعة النسخة الحالية</button>
           </>}
-        </div>
+        </FormSaveBar>
         {draft && handoverDraftError(draft) && <p className="text-xs text-slate-600">{handoverDraftError(draft)}</p>}
         {selected?.d.state === 'DRAFT' && !draft && <p className="text-sm text-amber-800">لا يمكن تعديل المسودة مع مراجع غير متاحة؛ لا تُحذف المراجع تلقائياً.</p>}
       </div>

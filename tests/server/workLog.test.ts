@@ -568,3 +568,32 @@ it('limits a dependent employee field to its selected department and allowed sta
     server.close();
   }
 });
+
+it('deduplicates an offline achievement and scopes its receipt and approval notification to its owner', async () => {
+  const server = await createTestServer();
+  try {
+    const employee = server.db.getRow('users', 'usr-3')!;
+    server.db.writeRow('users', employee.id, { ...employee.d, departmentId: 'montage' }, employee.p, null);
+    const admin = server.db.listCollection('users').find(row => ['ADMIN', 'SUPER_ADMIN'].includes(row.d.role))!;
+    const staff = await loginAgent(server.app, employee.d.email);
+    const manager = await loginAgent(server.app, admin.d.email);
+    const headers = { 'X-NRCS-Client': 'web' };
+    const api = '/api/v1/work-log';
+    await manager.put(api + '/configuration').set(headers).send({ departmentId: 'montage', graceDays: 2, requireApproval: true,
+      templates: [{ id: 'offline', title: 'مونتاج ميداني', reviewRequired: false,
+        fields: [{ id: 'minutes', label: 'الدقائق', kind: 'number', required: true }] }] }).expect(200);
+    const workDate = stationWall(Date.now(), stationTimeZone(server.db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC').date;
+    const body = { workDate, entries: [{ templateId: 'offline', values: { minutes: 12 } }],
+      offline: { id: 'ef7cbcb3-0e83-4260-b130-1756be54a1ad', userId: employee.id, departmentId: 'montage', dbId: server.db.dbId } };
+    await manager.post(api + '/entries').set(headers).send(body).expect(403);
+    await staff.post(api + '/entries').set(headers).send({ ...body, offline: { ...body.offline, departmentId: 'newsroom' } }).expect(409);
+    await staff.post(api + '/entries').set(headers).send({ ...body, offline: { ...body.offline, dbId: 'old-db' } }).expect(409);
+    const saved = await staff.post(api + '/entries').set(headers).send(body).expect(201);
+    const retry = await staff.post(api + '/entries').set(headers).send(body).expect(200);
+    expect(retry.body).toEqual(saved.body);
+    await staff.post(api + '/entries').set(headers).send({ ...body, entries: [{ templateId: 'offline', values: { minutes: 40 } }] }).expect(409);
+    expect(server.db.listCollection('workLogEntries')).toHaveLength(1);
+    expect(server.db.listCollection('notifications').filter(row => row.d.userId === admin.id &&
+      row.d.title === 'إنجازات بانتظار اعتماد القسم')).toHaveLength(1);
+  } finally { server.close(); }
+});

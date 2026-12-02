@@ -1,5 +1,6 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { taskAssigneeId } from '../../shared/assignedWork';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { FormPage } from '../common/FormPage';
 import { TaskScheduleFields } from './TaskScheduleFields';
@@ -9,6 +10,7 @@ import { useFormDraft } from '../../hooks/useFormDraft';
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
 import { TaskTemplatePicker } from './TaskTemplatePicker';
 import { confirmDialog } from '../../services/dialogs';
+import { dataStore } from '../../services/dataStore';
 import { apiService } from '../../services/api';
 import type { MessageTaskOrigin } from '../../services/messageWorkspace';
 import { formatAssigneeOptionLabel, type AssigneeLoadInfo } from '../../services/taskBoard';
@@ -106,12 +108,17 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const newTaskId = useRef<string | null>(null);
+  const [queued, setQueued] = useState<{ id: string; snapshot: string } | null>(null);
+  const [confirmedSnapshot, setConfirmedSnapshot] = useState('');
+  const formValues = { pendingTaskId: newTaskId.current ?? undefined, title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds };
+  const snapshot = JSON.stringify(formValues);
 
   const draft = useFormDraft(
     `task:${currentUser.id}:${editingTask?.id || (messageOrigin ? `message:${messageOrigin.channel}:${messageOrigin.messageId}` : 'new')}`,
     isOpen,
-    { title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds },
+    formValues,
     (value) => {
+      newTaskId.current = value.pendingTaskId ?? null;
       setTitle(value.title);
       setDescription(value.description);
       setPriority(value.priority);
@@ -129,6 +136,20 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       setDependsOnTaskIds(Array.isArray(value.dependsOnTaskIds) ? value.dependsOnTaskIds : []);
     },
   );
+
+  useEffect(() => {
+    if (!queued) return;
+    return dataStore.subscribe(event => {
+      if (event.type !== 'write-confirmation' || event.collection !== 'tasks' || event.id !== queued.id) return;
+      setQueued(null);
+      if (event.outcome.ok && queued.snapshot === snapshot) {
+        draft.clearDraft();
+        setConfirmedSnapshot(snapshot);
+      } else if (!event.outcome.ok) {
+        setSaveError(event.outcome.message || 'رفض الخادم حفظ المهمة. راجع التغييرات ثم أعد المحاولة.');
+      }
+    });
+  }, [draft.clearDraft, queued, snapshot]);
 
   const matchingTemplates = templates.filter(template => !template.departmentId || template.departmentId === departmentId);
   const applyTemplate = async (tmpl: TaskTemplateDef) => {
@@ -243,8 +264,10 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       if (saved !== false) {
         draft.clearDraft();
         onClose();
+      } else if (dataStore.hasPendingWrite('tasks', id)) {
+        setQueued({ id, snapshot: JSON.stringify({ ...formValues, pendingTaskId: newTaskId.current ?? undefined }) });
       } else {
-        setSaveError('لم يؤكد الخادم حفظ المهمة. احتفظنا بالبيانات لإعادة المحاولة.');
+        setSaveError('لم يؤكد الخادم حفظ المهمة. راجع الرسالة وأعد المحاولة.');
       }
     } finally {
       setSaving(false);
@@ -538,23 +561,16 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           </div>
 
           <WorkReminderFields value={reminderOptions} onChange={setReminderOptions} />
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => void draft.close(onClose)}
-              className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl"
-            >
-              إلغاء
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-5 py-2 text-xs font-bold bg-blue-600 text-white rounded-xl hover:bg-blue-700 shadow-xs"
-            >
-              {saving ? 'بانتظار تأكيد الخادم…' : 'حفظ المهمة'}
-            </button>
-          </div>
         </fieldset>
+        <FormSaveBar draft={draft} saving={saving}
+          status={confirmedSnapshot === snapshot ? 'حُفظت المهمة على الخادم' : undefined}>
+          <button type="button" disabled={saving} onClick={() => void draft.close(onClose)}
+            className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">إلغاء</button>
+          <button type="submit" disabled={saving || queued?.snapshot === snapshot}
+            className="min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
+            حفظ المهمة
+          </button>
+        </FormSaveBar>
       </form>
     </FormPage>
   );

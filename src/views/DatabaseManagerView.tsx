@@ -308,7 +308,7 @@ export const DatabaseManagerView: React.FC = () => {
       )}
 
       {/* Sub-Navigation Tabs */}
-      <div role="tablist" aria-label="أدوات قاعدة البيانات" className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto" onKeyDown={event => {
+      <div role="tablist" aria-label="أدوات قاعدة البيانات" className="grid grid-cols-2 gap-1 border-b border-slate-200 sm:flex sm:flex-wrap" onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
         const index = tabs.indexOf(event.target as HTMLButtonElement); if (index < 0) return;
@@ -330,16 +330,18 @@ export const DatabaseManagerView: React.FC = () => {
             aria-selected={activeTab === t.id}
             tabIndex={activeTab === t.id ? 0 : -1}
             onClick={() => setActiveTab(t.id)}
-            className={`-mb-px flex items-center gap-2 px-4 min-h-11 border-b-2 text-sm font-bold whitespace-nowrap transition-colors ${
+            className={`flex min-h-11 min-w-0 items-center gap-2 border-b-2 px-2 text-start text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 sm:px-4 ${
               activeTab === t.id ? 'border-blue-600 text-slate-900' : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
-            <t.icon className="w-4 h-4" aria-hidden="true" />
+            <t.icon className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{t.label}</span>
           </button>
         ))}
       </div>
-      {activeTab === 'errors' && <DatabaseErrorsPanel/>}
+      {activeTab === 'errors' && <div role="tabpanel" id="database-errors" aria-labelledby="database-tab-errors" tabIndex={0}>
+        <DatabaseErrorsPanel />
+      </div>}
 
       {activeTab === 'console' && (
         /* Main Grid: Tables Explorer on Left, SQL Console on Right */
@@ -626,7 +628,7 @@ export const DatabaseManagerView: React.FC = () => {
             </div>
 
             {/* Backups Table */}
-            <div className="mt-6 overflow-x-auto border border-slate-200 rounded-md">
+            <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 focus-visible:outline-2 focus-visible:outline-blue-600" role="region" aria-label="جدول نقاط الاستعادة" tabIndex={0}>
               <table className="w-full text-right text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
