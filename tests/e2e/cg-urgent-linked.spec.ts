@@ -95,6 +95,8 @@ for (const identityMode of ['linked', 'service'] as const) {
       await expect(stop).toBeEnabled();
       await stop.click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد', exact: true }).click();
+      await expect.poll(() => requests.at(-1)).toEqual({ action: 'stop', runId: 'cycle-11' });
+      await expect(air.getByText('قيد العرض', { exact: true })).toHaveCount(0);
       await expect(stop).toBeDisabled();
       expect(requests).toEqual([
         { action: 'inspect' },
