@@ -38,6 +38,8 @@ import { importOfflineSession } from './offlineAirSessions';
 import { applyOfflineDraft, offlineDraftTarget } from './offlineAirDrafts';
 import { MEDIA_FILE_URL_PREFIX, UploadError, mediaUploadIsTrashed, receiveUpload, sendErrorAfterDrain, uploadsDir } from './uploads';
 import { externalIntakeRouter } from './externalIntake';
+import { monitorRoomRouter } from './monitorRoomRouter';
+import { monitorPlayerRouter } from './monitorPlayerRouter';
 import { createResumableUploadRouter } from './resumableUploads';
 import { mediaTranscriptionRouter } from './mediaTranscription';
 import { messageActionsRouter } from './messageActions';
@@ -399,6 +401,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // --- Isolated task/assignment deliverable uploads -------------------------
   app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
+  app.use('/api/v1/monitor-player', monitorPlayerRouter(config.isProduction));
+  app.use('/api/v1/monitor-room', requireAuth, monitorRoomRouter(db, audit));
   app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
   app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));
   app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit, undefined, () => changeBus.emit('rev', db.currentRev())));

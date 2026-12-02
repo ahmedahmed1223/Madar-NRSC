@@ -40,7 +40,7 @@ import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
-import { DashboardView, WiresView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
+import { DashboardView, WiresView, MonitorRoomView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
 import { CgNewsroomView, WorkLogView } from './components/layout/appViews';
 import type { SettingsSection } from './views/SettingsView';
 
@@ -166,7 +166,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
   const stories = useCollection(['stories', 'categories'], () => apiService.getStories());
   const newsList = useCollection(['news', 'categories', 'sources'], () => apiService.getNews());
   const [reviewQueueIds, setReviewQueueIds] = useState<string[]>([]);
-  const [newsReturnDesk, setNewsReturnDesk] = useState<'news' | 'breaking' | 'wires'>('news');
+  const [newsReturnDesk, setNewsReturnDesk] = useState<'news' | 'breaking' | 'wires' | 'monitor-room'>('news');
   const [newBreaking, setNewBreaking] = useState(false);
   const [requestSegmentId, setRequestSegmentId] = useState<string | undefined>();
   useEffect(() => {
@@ -445,7 +445,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
 
   const handleConvertWire = (wire: WireItem) => {
     setNewBreaking(false);
-    setNewsReturnDesk('wires');
+    setNewsReturnDesk(activeNav === 'monitor-room' ? 'monitor-room' : 'wires');
     const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const paragraphs = (wire.summary || '').split('\n').filter(Boolean).map((p) => `<p>${escape(p)}</p>`).join('');
     const known = sources.find((s) => s.id === wire.sourceId);
@@ -1015,6 +1015,20 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
             )}
             {activeNav === 'news' && renderNewsDesk('ALL')}
             {activeNav === 'breaking' && <CgNewsroomView legacy={renderNewsDesk('BREAKING')} />}
+
+            {activeNav === 'monitor-room' && (
+              <MonitorRoomView
+                user={currentUser}
+                wires={wires}
+                sources={sources}
+                canCreateNews={RbacService.hasPermission(currentUser, 'news.create')}
+                onConvert={handleConvertWire}
+                onSources={RbacService.canOpenScreen(currentUser, 'settings') ? () => {
+                  setSettingsTarget({ section: 'sources' });
+                  setActiveNav('settings');
+                } : undefined}
+              />
+            )}
 
             {activeNav === 'wires' && (
               <WiresView

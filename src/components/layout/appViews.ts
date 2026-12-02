@@ -5,6 +5,9 @@ export const DashboardView = lazyWithRetry(() =>
 		default: m.DashboardView,
 	})),
 );
+export const MonitorRoomView = lazyWithRetry(() =>
+	import('../../views/MonitorRoomView').then((m) => ({ default: m.MonitorRoomView })),
+);
 export const WiresView = lazyWithRetry(() =>
 	import("../../views/WiresView").then((m) => ({ default: m.WiresView })),
 );

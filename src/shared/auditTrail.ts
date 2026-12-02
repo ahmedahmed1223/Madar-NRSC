@@ -39,6 +39,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   WORK_LOG_CREATE: 'توثيق إنجاز',
   WORK_LOG_REVIEW: 'مراجعة إنجاز',
   WORK_LOG_CONFIG: 'تعديل نماذج سجل العمل',
+  MONITOR_ROOM_SETTINGS: 'تعديل مصادر غرفة المراقبة',
 };
 export const auditActionName = (action: string) => AUDIT_ACTION_LABELS[action] || action;
 

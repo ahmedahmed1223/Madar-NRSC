@@ -128,7 +128,7 @@ const COLLECTION_MODULES: Partial<Record<CollectionName, ModuleId>> = {
 
 const SCREEN_MODULES = new Map<string, ModuleId>(Object.entries({
   programs: 'programmes', 'program-detail': 'programmes', program_detail: 'programmes', episodes: 'programmes', 'episode-workspace': 'programmes',
-  cards: 'assignments', news: 'news', 'news-editor': 'news', wires: 'news', breaking: 'news', stories: 'news', wallboard: 'news',
+  cards: 'assignments', news: 'news', 'news-editor': 'news', wires: 'news', 'monitor-room': 'news', breaking: 'news', stories: 'news', wallboard: 'news',
   'my-roster': 'planning',
   'work-log': 'tasks',
   'work-log-settings': 'tasks',
