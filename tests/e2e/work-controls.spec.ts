@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { denyLegacyCopy, embed, fitsViewport, headers, pastedText, selectPersonalStatus, sync } from './work-controls-helpers';
+import { denyLegacyCopy, embed, fitsViewport, headers, pastedText, revealWorkControls, selectPersonalStatus, sync } from './work-controls-helpers';
 import { DEMO_PASSWORD } from './helpers';
 
 // Use the configured page/context fixtures: signIn() creates its own context and
@@ -104,6 +104,7 @@ test('team tasks intersect every filter and reset restores excluded records', as
       dueDate: '2020-01-01T06:00:00.000Z', creatorId: me, ...overrides as object },
   })));
   await page.goto('/tasks');
+  await revealWorkControls(page);
   await page.getByRole('button', { name: 'قائمة', exact: true }).click();
   await page.getByRole('button', { name: /^الفلاتر/ }).click();
   await page.getByRole('searchbox', { name: 'بحث في المهام', exact: true }).fill(prefix);
@@ -193,6 +194,7 @@ for (const scenario of [
       d: { title: 'ملاحظة مثبتة أثناء التحرير', body: 'متابعة المهام', pinned: true } }]);
     await page.clock.setFixedTime(new Date(scenario.now));
     await page.goto('/personal-tasks');
+    await revealWorkControls(page);
     const notes = page.getByRole('complementary', { name: 'ملصقاتي' });
     await expect(notes).toBeVisible();
     await page.getByRole('button', { name: 'مهمة شخصية جديدة', exact: true }).click();

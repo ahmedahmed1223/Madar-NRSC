@@ -10,6 +10,12 @@ export async function sync(page: Page, ops: Record<string, unknown>[]) {
   expect(result.results.filter((op: { ok: boolean }) => !op.ok)).toEqual([]);
 }
 
+export async function revealWorkControls(surface: Page | FrameLocator) {
+  await expect(surface.locator('main')).toBeVisible();
+  const setup = surface.getByRole('region', { name: 'الإعداد السريع للنظام' });
+  if (await setup.isVisible()) await setup.getByRole('button', { name: /^إكمال الإعداد لاحق/ }).click();
+}
+
 /** A real sandboxed same-origin embed, not an HTML replica of the controls. */
 export async function embed(page: Page, path: string): Promise<FrameLocator> {
   await page.route('**/__work-controls-embed', route => route.fulfill({
@@ -32,7 +38,9 @@ export async function embed(page: Page, path: string): Promise<FrameLocator> {
     });
   });
   await page.goto('/__work-controls-embed');
-  return page.frameLocator('iframe');
+  const app = page.frameLocator('iframe');
+  await revealWorkControls(app);
+  return app;
 }
 
 export async function pastedText(page: Page) {
