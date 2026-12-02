@@ -68,14 +68,17 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
       }
       if (path.endsWith('/urgent/manual')) {
         if (action === 'options') return route.fulfill({ json: { durations: [15] } });
-        if (action === 'preview') return route.fulfill({ json: { preview: {
-          layer: 7, values: urgent.values, autoHideSeconds: 15, review: 'display-' + revision, replacesGraphic: live,
-        } } });
+        if (action === 'preview') {
+          expect(body).toMatchObject({ itemId: urgent.id, autoHideSeconds: 15 });
+          return route.fulfill({ json: { preview: {
+            layer: 7, values: urgent.values, autoHideSeconds: 15, review: 'display-' + revision, replacesGraphic: live,
+          } } });
+        }
         if (action === 'show') {
           expect(body).toMatchObject({ itemId: 'urgent-1', autoHideSeconds: 15, review: 'display-' + revision });
           displayedTitle = urgent.title;
           live = true;
-          return route.fulfill({ json: { sceneConfirmed: true } });
+          return route.fulfill({ json: { sceneConfirmed: revision !== 3, autoHideFailed: revision === 3 } });
         }
         if (action === 'hide') {
           expect(body).toMatchObject({ review: 'hide-4' });
@@ -107,7 +110,8 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await manual.getByRole('button', { name: 'مراجعة العرض' }).click();
     await expect(manual.getByText('الطبقة 7 · 15 ثانية')).toBeVisible();
     await manual.getByRole('button', { name: 'تأكيد العرض على الهواء' }).click();
-    await expect(manual.getByRole('status').filter({ hasText: 'أكد الجسر عرض العاجل' })).toBeVisible();
+    await expect(manual.getByRole('status').filter({ hasText: 'العرض غير مؤكّد، ولم يُجدول الإخفاء التلقائي' })).toBeVisible();
+    await expect(manual.getByText('أكد الجسر عرض العاجل', { exact: false })).toHaveCount(0);
     await manual.getByRole('button', { name: 'إغلاق' }).click();
     const liveStatus = page.getByRole('region', { name: 'حالة العواجل على الهواء' });
     await expect(liveStatus.getByText('عرض يدوي مؤكّد · الطبقة 7')).toBeVisible();
@@ -130,7 +134,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await expect(liveStatus.getByText('عاجل مصحح')).toBeVisible();
     await page.getByRole('button', { name: 'إخفاء العاجل', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد الإخفاء', exact: true }).click();
-    await expect(liveStatus.getByText('لا يبلغ الجسر عن عرض عواجل قابل للمتابعة')).toBeVisible();
+    await expect(liveStatus.getByText('لا يوجد عرض فردي أو دورة قابلة للتحكم من هذا الحساب')).toBeVisible();
     await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('ticker');
     await page.getByRole('button', { name: 'مراجعة النشر' }).click();
     const publication = page.getByRole('dialog', { name: 'مراجعة نشر الشريط' });
@@ -241,7 +245,7 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
     expect(commands).toContainEqual({ action: 'start', selectedIds: [], mode: 'text', review: 'entire-board' });
     await playback.getByRole('button', { name: 'إيقاف الدورة', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد', exact: true }).click();
-    await expect(playback.getByRole('status')).toContainText('لا يبلغ الجسر عن عرض عواجل قابل للمتابعة');
+    await expect(playback.getByRole('status')).toContainText('لا يوجد عرض فردي أو دورة قابلة للتحكم من هذا الحساب');
 
     await page.getByRole('checkbox', { name: 'اختيار العاجل الثاني' }).check();
     await playback.getByRole('combobox', { name: 'نمط الدورة' }).selectOption('auto_hide');

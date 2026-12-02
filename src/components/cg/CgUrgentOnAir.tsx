@@ -186,7 +186,6 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         <item.icon size={16} className="shrink-0" aria-hidden="true" />{item.label}
       </button>)}
     </div>}
-    {!canAir && <p className="text-sm text-slate-600">التحكم بالمشهد يتطلب صلاحية البث لهذه المحطة.</p>}
     <CgError error={operation.error} />
     <Modal isOpen={Boolean(active && fresh && canEdit && canAir && !activeRun && !reviewExpired)} maxWidth="lg"
       title={active?.label ?? 'التحكم بالعاجل'} subtitle={'الطبقة ' + scene.layer + ' · ' + (scene.name || scene.key)}

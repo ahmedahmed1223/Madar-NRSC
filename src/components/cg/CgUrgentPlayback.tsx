@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { EyeOff, Pause, Play, Radio, RefreshCw, SkipForward, Square } from 'lucide-react';
+import { EyeOff, Pause, Pencil, Play, Radio, RefreshCw, SkipForward, Square } from 'lucide-react';
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
@@ -53,18 +53,20 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
   const [review, setReview] = useState<Review | null>(null);
   const [reviewStale, setReviewStale] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const run = playback.data?.run;
+  const live = manual.data?.live;
+  const tracked = getTrackedUrgent(onAir.data);
+  const monitoring = linked || Number.isFinite(onAir.data?.lastReadAt);
   useEffect(() => {
-    if (!linked) return;
+    if (!monitoring) return;
     const update = () => setNow(Date.now());
     update();
     const interval = window.setInterval(update, 500);
     document.addEventListener('visibilitychange', update);
     return () => { window.clearInterval(interval); document.removeEventListener('visibilitychange', update); };
-  }, [linked]);
-  const run = playback.data?.run;
-  const live = manual.data?.live;
-  const tracked = getTrackedUrgent(onAir.data);
+  }, [monitoring]);
   const airFresh = !onAir.error && airReadingIsFresh(onAir.data, now);
+  const showLegacyControls = !linked && !tracked && Boolean(live) && !run;
   const liveLayer = live?.layer;
   const liveItemId = live?.itemId;
   const liveReview = live?.review;
@@ -72,10 +74,12 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
     if (liveLayer === undefined || !liveItemId || !liveReview) throw staleScene();
     return verifyManualUrgent(station.id, { layer: liveLayer, itemId: liveItemId, review: liveReview }, signal);
   }, [liveItemId, liveLayer, liveReview, station.id]);
-  const runStateKnown = !playback.pending && !playback.error && (!linked || airFresh);
+  const runStateKnown = !playback.pending && !playback.error;
   const statusKnown = runStateKnown && !manual.pending && !manual.error;
-  const canPreview = canEdit && boardReady && statusKnown && !run && !command.busy && !hiding;
-  const validReview = review && !run && statusKnown && mode === review.mode && liveIdentity(live) === review.liveIdentity
+  const startStatusKnown = statusKnown && (!monitoring || airFresh);
+  const phaseIdentity = JSON.stringify([liveIdentity(live), tracked ? trackedSceneKey(tracked) : '']);
+  const canPreview = canEdit && boardReady && startStatusKnown && !run && !command.busy && !hiding;
+  const validReview = review && !run && startStatusKnown && mode === review.mode && phaseIdentity === review.liveIdentity
     && (!review.ids.length || JSON.stringify(selected) === JSON.stringify(review.ids));
   useEffect(() => {
     if (review && !validReview) {
@@ -90,7 +94,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
       action: ids.length ? 'preview-selected' : 'preview', selectedIds: ids, mode: mode || null,
     });
     if (!data.preview) throw new Error('الجسر لم يعد معاينة صالحة. حدّث حالة التشغيل وحاول مجددًا.');
-    setReview({ plan: data.preview, ids, mode, liveIdentity: liveIdentity(live) });
+    setReview({ plan: data.preview, ids, mode, liveIdentity: phaseIdentity });
   });
   const send = (path: string, body: object, startedIds?: string[], verify?: () => Promise<void>) => command.run(async () => {
     setReview(null);
@@ -114,11 +118,18 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
 
   const runStatus = run && (run.state === 'stop_unconfirmed' ? 'الإيقاف غير مؤكّد' : run.state === 'paused' ? 'متوقف مؤقتًا' : 'قيد العرض');
   const legacyStatus = playback.pending || manual.pending ? 'جارٍ تحميل حالة العرض…'
-    : !statusKnown ? 'تعذّر التحقق من حالة العرض' : run ? runStatus
-      : live ? 'عرض يدوي مؤكّد · الطبقة ' + live.layer : 'لا يبلغ الجسر عن عرض عواجل قابل للمتابعة';
+    : !statusKnown ? 'تعذّر التحقق من حالة العرض'
+      : live ? 'عرض يدوي مؤكّد · الطبقة ' + live.layer : 'لا يوجد عرض فردي أو دورة قابلة للتحكم من هذا الحساب';
   const checkedAt = timerTimestamp(onAir.data?.lastReadAt);
-  const status = !linked ? legacyStatus : onAir.pending ? 'جارٍ التحقق من حالة العرض…'
-    : !airFresh ? 'العرض غير مؤكّد' : run ? runStatus : tracked ? 'على الهواء' : 'لا يوجد تشغيل مرصود للعواجل';
+  const status = runStateKnown && run ? runStatus
+    : !monitoring ? legacyStatus : onAir.pending ? 'جارٍ التحقق من حالة العرض…'
+      : !airFresh ? 'العرض غير مؤكّد' : tracked ? 'على الهواء' : live && !linked ? legacyStatus : 'لا يوجد تشغيل مرصود للعواجل';
+  const sceneUnavailable = !canAir ? 'التحكم يتطلب صلاحية البث لهذه المحطة.'
+    : run ? 'أوقف الدورة قبل التحكم في مشهد فردي.'
+      : !canEdit && tracked ? 'مراجعة تعديل المشهد تتطلب صلاحية تحرير الجرافيك.'
+        : monitoring && !airFresh ? 'حدّث حالة العرض للتحقق من المشهد.'
+          : !monitoring ? 'لم يُتح الجسر قراءة المشهد. تتوفر أوامر العرض اليدوي عند ظهوره.'
+            : !tracked ? 'لا يوجد مشهد فردي مرصود يمكن التحكم فيه حاليًا.' : '';
   return <section className={cgPanel} aria-label="تشغيل العواجل">
     <CgTitle title="تشغيل العواجل" />
     <section aria-label="حالة العواجل على الهواء" className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -132,8 +143,8 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
         </div>
       </div>
       <div role="status" className="space-y-2">
-        <p className={'text-sm font-semibold ' + (linked && airFresh && tracked && !run ? 'text-red-800' : 'text-slate-800')}>{status}</p>
-        {statusKnown && run && <dl className="grid gap-2 text-sm sm:grid-cols-2">
+        <p className={'text-sm font-semibold ' + (airFresh && tracked && !run ? 'text-red-800' : 'text-slate-800')}>{status}</p>
+        {runStateKnown && run && <dl className="grid gap-2 text-sm sm:grid-cols-2">
           <div className="min-w-0">
             <dt className="font-semibold">الخطوة {run.step + 1} من {run.stepCount}</dt>
             <dd dir="auto" className="break-words">{run.current || 'لم يبلغ الجسر عن نص الخطوة الحالية.'}</dd>
@@ -143,15 +154,15 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
             <dd dir="auto" className="break-words">{run.next || 'لا توجد خطوة تالية معلنة.'}</dd>
           </div>
         </dl>}
-        {linked && checkedAt && <p className="text-xs text-slate-600">آخر قراءة من الجسر <time dateTime={new Date(checkedAt).toISOString()}><bdi>{timerClock(checkedAt)}</bdi></time></p>}
-        {!linked && statusKnown && live && !run && <p className="text-sm">عنوان العنصر في الجدول · <bdi>{liveTitle || 'غير ظاهر في الصفحة الحالية'}</bdi></p>}
+        {monitoring && checkedAt && <p className="text-xs text-slate-600">آخر قراءة من الجسر <time dateTime={new Date(checkedAt).toISOString()}><bdi>{timerClock(checkedAt)}</bdi></time></p>}
+        {showLegacyControls && statusKnown && live && <p className="text-sm">عنوان العنصر في الجدول · <bdi>{liveTitle || 'غير ظاهر في الصفحة الحالية'}</bdi></p>}
       </div>
-      {linked && tracked && <CgUrgentOnAir key={station.id + trackedSceneKey(tracked)} stationId={station.id} scene={tracked}
-        fresh={airFresh} now={now} canEdit={canEdit} canAir={canAir} activeRun={Boolean(run)} blocked={hiding || command.busy || !statusKnown}
+      {tracked && <CgUrgentOnAir key={station.id + trackedSceneKey(tracked)} stationId={station.id} scene={tracked}
+        fresh={airFresh} now={now} canEdit={canEdit} canAir={canAir} activeRun={Boolean(run)} blocked={hiding || command.busy || !runStateKnown}
         refresh={refresh} />}
-      {!linked && live && !run && canEdit && <CgUrgentExitTimer key={JSON.stringify([station.id, live.layer, live.itemId, live.review])}
+      {showLegacyControls && live && canEdit && <CgUrgentExitTimer key={JSON.stringify([station.id, live.layer, live.itemId, live.review])}
         stationId={station.id} layer={live.layer} verifyTarget={verifyLegacyTimer} statusKnown={statusKnown} canAir={canAir} blocked={command.busy || hiding} refresh={refresh} />}
-      {!linked && statusKnown && live && !run && onEditLive && <button type="button" className={cgButton} disabled={command.busy}
+      {showLegacyControls && statusKnown && live && onEditLive && <button type="button" className={cgButton} disabled={command.busy}
         onClick={onEditLive}>تعديل العاجل المعروض</button>}
       {run && <div className={cgRow}>
         {run.state !== 'stop_unconfirmed' && <>
@@ -168,12 +179,25 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           if (await confirmDialog('إيقاف دورة العواجل الجارية؟')) void runCommand(run, 'stop');
         }}><Square size={16} aria-hidden="true" />{run.state === 'stop_unconfirmed' ? 'إعادة محاولة الإيقاف' : 'إيقاف الدورة'}</button>
       </div>}
-      {!linked && live && !run && <div className={cgRow}>
+      {showLegacyControls && live && <div className={cgRow}>
         <button type="button" className={cgAir + ' inline-flex items-center gap-2'} disabled={!canAir || command.busy || hiding || !statusKnown}
           onClick={() => onHideLive(live)}><EyeOff size={16} aria-hidden="true" />إخفاء العاجل</button>
       </div>}
+      <div className={cgRow}>
+        {(!tracked || run) && <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled>
+          <Pencil size={16} aria-hidden="true" />تصحيح النص على الهواء
+        </button>}
+        {(!tracked || run) && !showLegacyControls && <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled>
+          <EyeOff size={16} aria-hidden="true" />إخفاء العاجل
+        </button>}
+        {!run && <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled>
+          <Square size={16} aria-hidden="true" />إيقاف الدورة
+        </button>}
+      </div>
+      {sceneUnavailable && <p className="text-xs text-slate-600">{sceneUnavailable}</p>}
+      {run && !runStateKnown && <p className="text-xs text-slate-600">حدّث حالة الدورة قبل إيقافها.</p>}
     </section>
-    <CgError error={onAir.error || playback.error || manual.error} />
+    <CgError error={(monitoring ? onAir.error : undefined) || playback.error || manual.error} />
     {!review && <CgError error={command.error} />}
     {reviewStale && <p role="status" className="text-sm text-amber-800">{invalidReview}</p>}
     {!run && <div className="grid gap-2 border-t border-slate-200 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:items-end">
@@ -195,17 +219,22 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
       <p className="text-xs text-slate-600 lg:col-span-2">راجع ترتيب العرض في المعاينة قبل تأكيد البث.</p>
     </div>}
     <CgReview title={review?.ids.length ? 'مراجعة تشغيل المحدد' : 'مراجعة تشغيل الكل'} open={Boolean(validReview)}
-      onClose={() => setReview(null)} busy={command.busy} disabled={!canAir || !statusKnown || Boolean(run)}
+      onClose={() => setReview(null)} busy={command.busy} disabled={!canAir || !startStatusKnown || Boolean(run)}
       confirm="تشغيل على الهواء" error={command.error} onConfirm={() => {
         if (!review || !validReview || !canAir) return;
         void send('/urgent/playback', {
           action: review.ids.length ? 'start-selected' : 'start', selectedIds: review.ids, mode: review.mode || null, review: review.plan.review,
         }, review.ids, async () => {
-          const [currentPlayback, currentManual] = await Promise.all([
+          const [currentPlayback, currentManual, reading] = await Promise.all([
             apiFetch<CgUrgentPlaybackState>(bridgePath(station.id, '/urgent/playback'), { cache: 'no-store' }),
             apiFetch<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), { cache: 'no-store' }),
+            monitoring ? apiFetch<CgUrgentAir>(bridgePath(station.id, '/urgent/on-air'), { cache: 'no-store' }) : undefined,
           ]);
-          if (currentPlayback.run || liveIdentity(currentManual.live) !== review.liveIdentity) throw new Error(invalidReview);
+          const scene = getTrackedUrgent(reading);
+          if (currentPlayback.run || (monitoring && !airReadingIsFresh(reading)) ||
+            JSON.stringify([liveIdentity(currentManual.live), scene ? trackedSceneKey(scene) : '']) !== review.liveIdentity) {
+            throw new Error(invalidReview);
+          }
         });
       }}>
       {review && <>
