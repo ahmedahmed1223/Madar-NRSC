@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { departmentIdOf, departmentsOf } from '../../src/shared/departments';
 import { rosterEntryId, type RosterEntry } from '../../src/shared/roster';
-import { openNav, signIn } from './helpers';
+import { openNav, signIn, stationDay } from './helpers';
 
 test('the employee sees only their own shifts through My Work across day, week and month', async ({ browser }) => {
   const manager = await signIn(browser, 'admin@akhbar.tv');
@@ -11,7 +11,7 @@ test('the employee sees only their own shifts through My Work across day, week a
     const { user } = await (await staff.page.request.get('/api/v1/auth/me')).json();
     const other = collections.users.find((row: { d: { email: string } }) => row.d.email === 'editor@akhbar.tv').d;
     const departments = departmentsOf(collections.settings[0].d);
-    const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const date = await stationDay(manager.page);
     const entries = [[user, 'NIGHT'], [other, 'MORNING']].map(([employee, shift]) => {
       const fields = { date, shift, userId: employee.id, departmentId: departmentIdOf(employee, departments),
         userName: employee.fullName, stationId: employee.stationId } as Omit<RosterEntry, 'id'>;

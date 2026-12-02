@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { addDaysIso } from '../../src/shared/dates';
-import { signIn } from './helpers';
+import { signIn, stationDay } from './helpers';
 
 test('an employee records several achievements in one daily batch', async ({ browser }) => {
   const staff = await signIn(browser, 'journalist@akhbar.tv');
@@ -9,7 +9,7 @@ test('an employee records several achievements in one daily batch', async ({ bro
     const page = staff.page;
     await page.goto('/work-log');
     await expect(page.getByRole('heading', { name: 'سجل العمل', exact: true })).toBeVisible();
-    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const today = await stationDay(page);
     const { user } = await (await page.request.get('/api/v1/auth/me')).json();
     // The entry path below uses the real API. Add a completed task to the listing response
     // so the browser contract also covers an automatic row alongside manual entries.
@@ -106,7 +106,7 @@ test('a manager records an achievement using the employee department form', asyn
     await manager.page.getByRole('searchbox', { name: 'ابحث عن موظف' }).fill(user.fullName);
     await manager.page.getByRole('combobox', { name: 'الموظف', exact: true }).selectOption(user.id);
     await expect(manager.page.getByText('تُسجّل لـ ' + user.fullName, { exact: true })).toBeVisible();
-    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const today = await stationDay(manager.page);
     await manager.page.getByLabel('تاريخ العمل').fill(today);
     await manager.page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();
     const row = manager.page.getByRole('group', { name: 'إنجاز 1', exact: true });
@@ -133,7 +133,7 @@ test('work log requests real pages and keeps personal totals across page sizes',
     const { configuration } = await setup.json();
     const template = configuration.templates[0];
     const title = 'اختبار ترقيم سجل العمل ' + Date.now();
-    const workDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const workDate = await stationDay(page);
     const submitted = await page.request.post('/api/v1/work-log/entries', {
       ...filters, data: { workDate, entries: Array.from({ length: 26 }, (_, index) => ({
         templateId: template.id, values: { subject: title + ' ' + String(index + 1).padStart(2, '0'), result: title },
@@ -175,7 +175,7 @@ test('an employee edits and removes a manual achievement, with ownership and sta
   try {
     const { page } = staff;
     const headers = { 'X-NRCS-Client': 'web' };
-    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const today = await stationDay(page);
     const { configuration } = await (await page.request.get('/api/v1/work-log?metadataOnly=1')).json();
     const title = 'إنجاز يدوي قابل للتعديل ' + Date.now();
     const created = await page.request.post('/api/v1/work-log/entries', { headers, data: {
@@ -226,7 +226,7 @@ test('a manager builds a scoped report from department fields, exports its value
       departmentId: configuration.departmentId, graceDays: 2, templates: [...configuration.templates, template],
     } });
     expect(updatedConfig.status(), await updatedConfig.text()).toBe(200);
-    const workDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const workDate = await stationDay(page);
     const submitted = await staff.page.request.post('/api/v1/work-log/entries', { headers, data: { workDate, entries: [
       { templateId: template.id, values: { subject: 'تغطية تجريبية أولى', coverage: 'ميدانية', clips: 7 } },
       { templateId: template.id, values: { subject: 'تغطية تجريبية ثانية', coverage: 'استديو', clips: 5 } },
@@ -283,7 +283,7 @@ test('the three mobile tabs separate entry, saved achievements, and the personal
   try {
     const { page } = employee;
     const { configuration } = await (await page.request.get('/api/v1/work-log?metadataOnly=1')).json();
-    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+    const today = await stationDay(page);
     const yesterday = addDaysIso(today, -1);
     const captions = ['إنجاز اليوم في تبويب مستقل', 'إنجاز الأمس في تبويب مستقل'];
     for (const [index, date] of [today, yesterday].entries()) {

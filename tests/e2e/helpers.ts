@@ -1,4 +1,13 @@
 import { expect, type Browser, type Page } from '@playwright/test';
+import { stationTimeZone } from '../../src/shared/dates';
+import { stationWall } from '../../src/shared/stationTime';
+
+export async function stationDay(page: Page): Promise<string> {
+  const response = await page.request.get('/api/v1/auth/station');
+  expect(response.ok()).toBe(true);
+  const { data } = await response.json();
+  return stationWall(Date.now(), stationTimeZone(data.defaultTimezone) ?? 'UTC').date;
+}
 
 export const DEMO_PASSWORD = 'Madar@Demo2026';
 
