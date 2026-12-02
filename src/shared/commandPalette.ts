@@ -54,6 +54,7 @@ export interface QuickScreen {
 export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'work-calendar', label: 'تقويم العمل', keywords: 'مواعيد عملي يوم أسبوع شهر calendar' },
   { nav: 'dashboard', label: 'الرئيسية', keywords: 'لوحة القيادة عملي' },
+  { nav: 'monitor-room', label: 'غرفة المراقبة', keywords: 'رصد قنوات بث مباشر خلاصات rss', permission: 'news.view' },
   { nav: 'wires', label: 'المصادر', keywords: 'برقيات وكالات rss خلاصات', permission: 'news.view' },
   { nav: 'news', label: 'الأخبار', keywords: 'غرفة الأخبار' },
   { nav: 'breaking', label: 'العاجل والجرافيك', keywords: 'خبر عاجل جرافيك cg شريط موجز لقطة البث' },

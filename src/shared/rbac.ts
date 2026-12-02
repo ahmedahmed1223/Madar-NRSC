@@ -103,6 +103,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   { code: 'handover.manage', nameAr: 'إدارة تسليم الورديات', nameEn: 'Manage Shift Handovers', description: 'الاطلاع عبر الأقسام وإنشاء التصحيحات والتذكير دون انتحال الاستلام', category: 'TASKS', categoryNameAr: 'المهام والتنسيق', riskLevel: 'HIGH' },
   // --- NEWS ---
   {
+    code: 'news.monitor_manage',
+    nameAr: 'إدارة مصادر غرفة المراقبة',
+    nameEn: 'Manage Monitoring Room Sources',
+    description: 'تعديل القنوات والخلاصات الافتراضية للمحطات المعيّنة للحساب',
+    category: 'NEWS',
+    categoryNameAr: 'غرفة الأخبار',
+    riskLevel: 'MEDIUM',
+  },
+  {
     code: 'news.view',
     nameAr: 'عرض الأخبار والتقارير',
     nameEn: 'View News',

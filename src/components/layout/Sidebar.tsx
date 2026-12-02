@@ -265,6 +265,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     cards: { id: 'cards', label: 'التكليفات', icon: ClipboardList, badge: cardsBadge > 0 ? `${cardsBadge}` : null, badgeColor: WAITING, count: cardsBadge },
     requests: { id: 'requests', label: 'طلبات الأقسام', icon: ArrowLeftRight, badge: requestsBadge > 0 ? `${requestsBadge}` : null, badgeColor: WAITING, count: requestsBadge },
     news: { id: 'news', label: 'الأخبار', icon: Newspaper, badge: newsBadgeText, badgeColor: WAITING, count: newsBadge },
+    'monitor-room': { id: 'monitor-room', label: 'غرفة المراقبة', icon: Tv, badge: null },
     wires: { id: 'wires', label: 'المصادر', icon: Rss, badge: null },
     breaking: { id: 'breaking', label: 'العاجل', icon: Flame, badge: breakingCount > 0 ? `${breakingCount}` : null, badgeColor: ON_AIR, count: breakingCount },
     bulletins: { id: 'bulletins', label: 'النشرات', icon: ListVideo, badge: toApprove > 0 ? `${toApprove} اعتماد` : null, badgeColor: WAITING, count: toApprove },

@@ -142,6 +142,7 @@ const TITLES: Record<string, string> = {
   announcements: 'التعاميم والإعلانات',
   dashboard: 'الرئيسية',
   wires: 'المصادر',
+  'monitor-room': 'غرفة المراقبة',
   news: 'الأخبار',
   'news-editor': 'محرر الخبر',
   breaking: 'العاجل',
