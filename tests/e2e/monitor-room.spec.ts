@@ -1,4 +1,6 @@
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 import type { MonitorConfig, MonitorStation } from '../../src/shared/monitorRoom';
@@ -95,6 +97,63 @@ test('station monitoring saves channels, enforces access and keeps one stream on
     expect(reader.errors).toEqual([]);
   } finally {
     await reader.page.context().close();
+    await page.context().close();
+  }
+});
+
+test('monitor room and source settings stay readable in both themes on desktop and mobile', async ({ browser }, testInfo) => {
+  const { page } = await signIn(browser, 'admin@akhbar.tv', { bypassCSP: true, serviceWorkers: 'block' });
+  const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+  try {
+    const { data } = await (await page.request.get(endpoint)).json() as { data: MonitorStation[] };
+    const station = data.find(item => item.canEdit)!;
+    const channel = { id: 'fb0b8085-8a8d-444a-a2da-9c979d45f98a', name: 'قناة اختبار المراقبة', format: 'hls', enabled: true, feedIds: [], url: fixtureHost + 'monitor.m3u8' };
+    const saved = await page.request.put(endpoint + '/' + station.id, {
+      headers, data: { ...station.config, channels: [channel], defaultIds: [channel.id] },
+    });
+    expect(saved.ok()).toBe(true);
+    await page.goto('/monitor-room');
+    await expect(page.getByRole('heading', { name: channel.name, exact: true })).toBeVisible();
+    await page.addScriptTag({ content: axe });
+    const issues: string[] = [];
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await expect.poll(() => page.locator('html').evaluate(node => node.classList.contains('dark'))).toBe(colorScheme === 'dark');
+        for (const screen of ['room', 'settings'] as const) {
+          if (screen === 'settings') await page.getByRole('button', { name: 'إعدادات المراقبة' }).click();
+          else {
+            const luminance = async (element: ReturnType<typeof page.getByRole>) => element.evaluate(node => {
+              const context = document.createElement('canvas').getContext('2d')!;
+              context.fillStyle = getComputedStyle(node).backgroundColor;
+              context.fillRect(0, 0, 1, 1);
+              const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data, value => value / 255);
+              return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            });
+            const panelLight = await luminance(page.getByRole('region', { name: 'البث المباشر' }));
+            if (colorScheme === 'dark') expect(panelLight).toBeLessThan(0.3);
+            else expect(panelLight).toBeGreaterThan(0.8);
+            expect(await luminance(page.getByText('البث متوقف', { exact: true }).locator('..'))).toBeLessThan(0.3);
+          }
+          if (process.env.MADAR_MONITOR_SCREENSHOTS === 'true') await page.screenshot({
+            path: testInfo.outputPath(screen + '-' + colorScheme + '-' + width + '.png'),
+            animations: 'disabled', fullPage: true,
+          });
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+          const found = await page.evaluate(async () => {
+            const result = await (window as unknown as { axe: { run: (scope: string, options: object) => Promise<{
+              violations: { nodes: { target: string[]; failureSummary: string }[] }[];
+            }> } }).axe.run('section[aria-labelledby="monitor-room-title"]', { runOnly: ['color-contrast'] });
+            return result.violations.flatMap(issue => issue.nodes.map(node => node.target.join(' ') + ' ' + node.failureSummary));
+          });
+          issues.push(...found.map(issue => [screen, width, colorScheme, issue].join(' · ')));
+          if (screen === 'settings') await page.getByRole('button', { name: 'رجوع إلى المراقبة' }).click();
+        }
+      }
+    }
+    expect(issues).toEqual([]);
+  } finally {
     await page.context().close();
   }
 });

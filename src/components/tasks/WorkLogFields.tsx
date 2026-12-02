@@ -25,7 +25,7 @@ export function WorkLogEntryField({ field, value, employeeId, context, reference
     <output className={input + ' flex items-center bg-slate-50 tabular-nums'}>{typeof value === 'number' ? value + ' دقيقة' : 'بعد إدخال وقتَي البدء والانتهاء'}</output>
   </label>;
   if (field.kind === 'referenceList' && field.referenceKind) return <ReferenceList kind={field.referenceKind}
-    label={label} required={field.required} employeeId={employeeId} context={context} value={Array.isArray(value) ? value : []} onChange={onChange} />;
+    label={label} required={field.required} employeeId={employeeId} context={context} referenceContext={referenceContext} value={Array.isArray(value) ? value : []} onChange={onChange} />;
   if (field.kind === 'longText') return <LongTextField label={label} required={field.required} value={String(value ?? '')} onChange={onChange} />;
   if (field.kind === 'tags') return <TagsField label={label} required={field.required} value={Array.isArray(value) ? value : []} onChange={onChange} />;
   if (field.kind === 'attachment') return <RecordPicker kind="media" label={label}
@@ -207,8 +207,9 @@ function RecordPicker({ kind, label, value, employeeId, required, allowNoReferen
   </div>;
 }
 
-function ReferenceList({ kind, label, value, employeeId, required, context, onChange }: {
-  kind: WorkLogReferenceKind; label: string; value: string[]; employeeId?: string; required?: boolean; context?: 'photography'; onChange: (ids: string[]) => void;
+function ReferenceList({ kind, label, value, employeeId, required, context, referenceContext, onChange }: {
+  kind: WorkLogReferenceKind; label: string; value: string[]; employeeId?: string; required?: boolean; context?: 'photography';
+  referenceContext?: ReferenceContext; onChange: (ids: string[]) => void;
 }) {
   const [labels, setLabels] = useState<Record<string, string>>({});
   const atLimit = value.length >= WORK_LOG_REFERENCE_LIST_MAX;
@@ -225,7 +226,7 @@ function ReferenceList({ kind, label, value, employeeId, required, context, onCh
       })}
     </ul>}
     <fieldset disabled={atLimit} className="min-w-0">
-      <RecordPicker kind={kind} employeeId={employeeId} context={context} label={label + ' — إضافة سجل'} value="" exclude={value} required={required && !value.length}
+      <RecordPicker kind={kind} employeeId={employeeId} context={context} referenceContext={referenceContext} label={label + ' — إضافة سجل'} value="" exclude={value} required={required && !value.length}
         onChange={id => { if (id && !atLimit) onChange([...value, id]); }}
         onResults={rows => setLabels(current => ({ ...current, ...Object.fromEntries(rows.filter(row => value.includes(row.id)).map(row => [row.id, row.title])) }))}
         onPick={row => setLabels(current => ({ ...current, [row.id]: row.title }))} />

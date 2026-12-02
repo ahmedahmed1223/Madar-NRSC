@@ -1,3 +1,5 @@
+import { AlertCircle, Circle, LoaderCircle, Play } from 'lucide-react';
+import { stage } from './styles';
 import { useEffect, useRef, useState } from 'react';
 import type { MonitorChannel } from '../../shared/monitorRoom';
 
@@ -53,6 +55,9 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
     }, '*');
   }, [channel.url, channel.format, muted, ready]);
 
+  const unavailable = status === 'error' || status === 'unsupported';
+  const waiting = status === 'loading' || status === 'waiting';
+  const Icon = unavailable ? AlertCircle : waiting ? LoaderCircle : status === 'playing' ? Play : Circle;
   return <>
     <iframe
       ref={frame}
@@ -63,8 +68,12 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
       onLoad={() => frame.current?.contentWindow?.postMessage({ kind: 'monitor-ping' }, '*')}
       allow="autoplay *; fullscreen *; picture-in-picture *"
       allowFullScreen
-      className="block aspect-video w-full border-0 bg-slate-950"
+      className={stage + ' block border-0'}
     />
-    <span role="status" className="block px-3 py-2 text-xs text-slate-600 dark:text-slate-300">{STATUSES[status]}</span>
+    <p role="status" className={'flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold ' +
+      (unavailable ? 'text-rose-800' : status === 'playing' ? 'text-red-700' : 'text-slate-700')}>
+      <Icon size={15} aria-hidden="true" className={waiting ? 'shrink-0 motion-safe:animate-spin' : 'shrink-0'} />
+      {STATUSES[status]}
+    </p>
   </>;
 }

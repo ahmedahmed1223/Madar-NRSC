@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, FilePlus2, Grid2X2, Maximize2, Pause, Play, RefreshCw, Rss, Settings2, Tv, Volume2, VolumeX } from 'lucide-react';
 import { MonitorPlayer } from '../components/monitorRoom/MonitorPlayer';
 import { MonitorRoomSettings } from '../components/monitorRoom/MonitorRoomSettings';
-import { action, control, primary, surface } from '../components/monitorRoom/styles';
+import { action, control, primary, stage, surface } from '../components/monitorRoom/styles';
 import { apiFetch } from '../services/http';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { MONITOR_SLOTS, monitorChannelIds, type MonitorConfig, type MonitorLayout, type MonitorStation } from '../shared/monitorRoom';
@@ -103,7 +103,7 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
     <fieldset className={narrow && ids.length > 0 ? 'min-w-0 border-t border-slate-200 pt-2' : 'min-w-0'}>
       <legend className="text-sm font-semibold">القنوات المعروضة <bdi className="tabular-nums">({ids.length}/{MONITOR_SLOTS})</bdi></legend>
       <div className="flex max-h-48 flex-wrap gap-2 overflow-auto p-1">
-        {channels.map(channel => <label key={channel.id} className={action + (ids.includes(channel.id) ? ' border-blue-500 bg-blue-50 text-blue-900' : '')}>
+        {channels.map(channel => <label key={channel.id} className={action + ' has-checked:border-blue-500 has-checked:bg-blue-50 has-checked:text-blue-800 has-disabled:opacity-50'}>
           <input type="checkbox" checked={ids.includes(channel.id)} disabled={ids.length >= MONITOR_SLOTS && !ids.includes(channel.id)}
             onChange={() => select(channel.id)} />{channel.name}
         </label>)}
@@ -138,14 +138,14 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
         {focus && !narrow && !layout.compact && <button type="button" className={action} onClick={() => { setFocus(''); setSound(''); }}>
           <Grid2X2 size={17} /> العودة إلى الشبكة
         </button>}
-        {ids.length === 0 && <p className="text-sm text-slate-600 dark:text-slate-300">اختر حتى ثلاث قنوات من القائمة لعرضها هنا.</p>}
-      </> : <p className="text-sm text-slate-600 dark:text-slate-300">لا توجد قنوات مفعّلة لهذه المحطة.</p>}
+        {ids.length === 0 && <p className="text-sm text-slate-600">اختر حتى ثلاث قنوات من القائمة لعرضها هنا.</p>}
+      </> : <p className="text-sm text-slate-600">لا توجد قنوات مفعّلة لهذه المحطة.</p>}
       <div className={'grid gap-3 ' + (!single && ids.length > 1 ? 'md:grid-cols-2 xl:grid-cols-3' : '')}>
         {shown.map(id => {
           const channel = channels.find(item => item.id === id)!;
           const playable = channel.format !== 'external';
           return <article key={id} className={surface + ' min-w-0 overflow-hidden'}>
-            <header className="flex min-h-12 items-center justify-between gap-2 bg-slate-50 px-3 py-1">
+            <header className="flex min-h-12 items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1">
               <h3 className="min-w-0 font-semibold break-words">{channel.name}</h3>
               <div className="flex shrink-0 gap-1">
                 {playable && <button type="button" className={(isPlaying(id) ? action : primary) + ' min-w-11 px-2'}
@@ -160,7 +160,7 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
             </header>
             {playable && (isPlaying(id) ? <MonitorPlayer key={id + ':' + (reload[id] ?? 0)} channel={channel} muted={sound !== id}
               onStatus={playing => { if (playing) setConnectedAt(previous => ({ ...previous, [id]: new Date().toISOString() })); }} />
-              : <div className="grid aspect-video place-items-center bg-slate-950 text-sm text-white">البث متوقف</div>)}
+              : <div className={stage + ' grid place-items-center text-sm'}><div className="grid justify-items-center gap-2 text-slate-200"><Pause size={20} aria-hidden="true" />البث متوقف</div></div>)}
             <div className="flex flex-wrap items-center gap-2 px-3 pb-3 pt-2">
               {playable && <>
                 <button type="button" className={action} aria-pressed={sound === id} disabled={!isPlaying(id)}
@@ -171,7 +171,7 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
                   onClick={() => setReload(previous => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }))}><RefreshCw size={17} /></button>
               </>}
               <a className={action} target="_blank" rel="noreferrer" href={channel.url}><ExternalLink size={17} /> فتح المصدر</a>
-              {connectedAt[id] && <span className="basis-full text-xs text-slate-600 dark:text-slate-300">آخر اتصال ناجح {clock(connectedAt[id])}</span>}
+              {connectedAt[id] && <span className="basis-full text-xs text-slate-600">آخر اتصال ناجح {clock(connectedAt[id])}</span>}
             </div>
           </article>;
         })}
@@ -181,7 +181,7 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
 
     <section aria-labelledby="monitor-feeds" className={surface + ' space-y-4 p-3 sm:p-4'}>
       <h2 id="monitor-feeds" className="flex items-center gap-2 font-bold"><Rss size={19} /> خلاصات الأخبار</h2>
-      {feeds.length === 0 ? <p className="text-sm text-slate-600 dark:text-slate-300">لا توجد خلاصات مفعّلة مرتبطة بهذه المحطة.</p> : <>
+      {feeds.length === 0 ? <p className="text-sm text-slate-600">لا توجد خلاصات مفعّلة مرتبطة بهذه المحطة.</p> : <>
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <label className="grid gap-1 text-sm">البحث في الخلاصات<input className={control} type="search" value={query}
             onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
@@ -190,12 +190,12 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
             {feeds.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
           </select></label>
         </div>
-        {entries.length === 0 && <p className="text-sm text-slate-600 dark:text-slate-300">لا توجد مواد مطابقة.</p>}
-        <ul className="divide-y divide-slate-200 dark:divide-slate-700">
+        {entries.length === 0 && <p className="text-sm text-slate-600">لا توجد مواد مطابقة.</p>}
+        <ul className="divide-y divide-slate-200">
           {entries.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(wire => <li key={wire.id} className="py-3">
-            <p className="text-xs text-slate-600 dark:text-slate-300">{wire.sourceName} · <time dateTime={wire.publishedAt}>{clock(wire.publishedAt)}</time></p>
+            <p className="text-xs text-slate-600">{wire.sourceName} · <time dateTime={wire.publishedAt}>{clock(wire.publishedAt)}</time></p>
             <h3 className="mt-1 font-semibold break-words">{wire.title}</h3>
-            {wire.summary && <p className="mt-1 line-clamp-2 text-sm break-words text-slate-600 dark:text-slate-300">{wire.summary}</p>}
+            {wire.summary && <p className="mt-1 line-clamp-2 text-sm break-words text-slate-600">{wire.summary}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
               {canCreateNews && <button type="button" className={action} onClick={() => onConvert(wire)}><FilePlus2 size={16} /> تحويل إلى مسودة خبر</button>}
               {wire.link && /^https?:\/\//i.test(wire.link) && <a href={wire.link} target="_blank" rel="noreferrer" className={action}><ExternalLink size={16} /> فتح الخبر</a>}
@@ -233,7 +233,7 @@ export function MonitorRoomView(props: Props) {
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         <h1 id="monitor-room-title" className="text-xl font-bold">غرفة المراقبة</h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">بث القنوات وخلاصات الأخبار حسب المحطة.</p>
+        <p className="mt-1 text-sm text-slate-600">بث القنوات وخلاصات الأخبار حسب المحطة.</p>
       </div>
       {station && <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-sm">المحطة<select className={control} value={station.id} disabled={settings}

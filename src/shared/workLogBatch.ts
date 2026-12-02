@@ -33,7 +33,9 @@ export function patchWorkLogValues(template: WorkLogTemplate, values: Record<str
   if (values[fieldId] !== value) {
     const controller = template.fields.find(item => item.id === fieldId);
     for (const field of template.fields) {
-      if (field.referenceDepartmentField === fieldId && Boolean(field.managerOnly) === Boolean(controller?.managerOnly)) next[field.id] = '';
+      if (field.referenceDepartmentField === fieldId && Boolean(field.managerOnly) === Boolean(controller?.managerOnly)) {
+        next[field.id] = field.kind === 'referenceList' ? [] : '';
+      }
     }
   }
   return next;

@@ -241,7 +241,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
               <input className="mt-1" type="radio" name="work-log-protection" checked={protectionMode === 'device'}
                 aria-labelledby="work-log-device-label" aria-describedby="work-log-device-help" onChange={() => { setProtectionMode('device'); setSecret(''); }} />
               <span><strong id="work-log-device-label">حماية على هذا الجهاز</strong>
-                <span id="work-log-device-help" className="block text-slate-600">لجهازك ومتصفحك الخاصَّين. يبقى مفتاح التشفير في ملف المتصفح، وتفتح جلسة مدار الصالحة السجل بلا عبارة مرور. اختر عبارة مرور إذا كنت تشارك الجهاز أو المتصفح.</span>
+                <span id="work-log-device-help" className="block text-slate-600">لجهازك ومتصفحك الخاصَّين. يُنشئ مدار مفتاح تشفير عشوائيًا في المتصفح. تفتح جلسة حسابك الصالحة السجل بلا عبارة مرور إضافية. اختر عبارة مرور إذا كنت تشارك الجهاز أو المتصفح.</span>
               </span>
             </label>
             <label className="flex min-h-11 items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm">
@@ -296,7 +296,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
             {configuration.templates.map(template => <option key={template.id} value={template.id}>{template.title}</option>)}
           </select>
         </label>
-        {template && <WorkLogFormFields template={template} values={draft.values} offline={!isOnline || !currentUserId}
+        {template && <WorkLogFormFields template={template} values={draft.values} offline={!isOnline || !currentUserId} offlineReferences={vault.profile.offlineReferences}
           onChange={(fieldId, value) => {
             setChanged(true); setDraft({ ...draft, values: patchWorkLogValues(template, draft.values, fieldId, value) });
           }} />}

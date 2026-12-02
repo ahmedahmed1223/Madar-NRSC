@@ -66,6 +66,32 @@ test('a field employee selects the editing department and its recipient, then ad
     await expect(page.getByText(editor.d.fullName, { exact: true })).toBeVisible();
     await expect(page.getByText('مونتاج التغطيات', { exact: true })).toBeVisible();
     await expect(page.getByText(/13:20/)).toBeVisible();
+    await page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
+    await expect(page.getByRole('radio', { name: 'حماية على هذا الجهاز' })).toBeChecked();
+    await page.getByRole('button', { name: 'تجهيز السجل', exact: true }).click();
+    await page.getByRole('button', { name: 'تسجيل إنجاز', exact: true }).click();
+    await page.context().setOffline(true);
+    try {
+      const offlineForm = page.locator('form').last();
+      await offlineForm.getByRole('checkbox', { name: 'تم التسليم للمونتاج', exact: true }).check();
+      const cachedSection = offlineForm.getByRole('combobox', { name: 'قسم التسليم *', exact: true });
+      await expect(cachedSection.getByRole('option', { name: /مونتاج التغطيات/ })).toBeVisible();
+      await cachedSection.selectOption(montage);
+      const cachedRecipient = offlineForm.getByRole('combobox', { name: 'اسم مستلم المواد *', exact: true });
+      await expect(cachedRecipient.getByRole('option')).toHaveCount(2);
+      await cachedRecipient.selectOption(editor.id);
+      await offlineForm.getByLabel('عنوان الإنجاز *', { exact: true }).fill('تسليم ميداني محفوظ بلا اتصال');
+      await offlineForm.getByLabel('تاريخ ووقت التسليم *', { exact: true }).fill(workDate + 'T14:20');
+      await offlineForm.getByRole('button', { name: 'حفظ الإنجاز على الجهاز' }).click();
+      await expect(page.getByText('بانتظار المزامنة', { exact: true })).toBeVisible();
+    } finally {
+      await page.context().setOffline(false);
+    }
+    await expect.poll(async () => {
+      const response = await page.request.get('/api/v1/work-log');
+      return (await response.json()).entries.find((row: { values: Record<string, string> }) =>
+        row.values.subject === 'تسليم ميداني محفوظ بلا اتصال')?.values;
+    }, { timeout: 20_000 }).toMatchObject({ section: montage, employee: editor.id, deliveryTime: workDate + 'T14:20' });
     expect(staff.errors).toEqual([]);
   } finally {
     await staff.close();

@@ -4,6 +4,7 @@ import { WORK_LOG_REFERENCE_LABELS, type WorkLogField, type WorkLogTemplate } fr
 import { GENERAL_INPUT as input } from './SettingsNav';
 import { confirmDialog } from '../../services/dialogs';
 import { moveInArray } from '../dnd/Sortable';
+import { WorkLogReferenceScopeEditor } from './WorkLogReferenceScopeEditor';
 
 export const workLogLimit = 30;
 export const formButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
@@ -31,8 +32,9 @@ export function OrderButtons({ label, position, total, onMove }: {
   </div>;
 }
 
-export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseField, onSaveField, libraryFull }: {
+export function WorkLogTemplateEditor({ template, configurationId, onChange, onAnnounce, onReuseField, onSaveField, libraryFull }: {
   template: WorkLogTemplate;
+  configurationId: string;
   onChange: (value: WorkLogTemplate) => void;
   onAnnounce: (message: string) => void;
   onReuseField: () => void;
@@ -97,7 +99,8 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseF
             {(field.kind === 'reference' || field.kind === 'referenceList') && <label className={formLabel + ' sm:col-span-2'}>نوع السجل المرتبط
               <select className={input} required value={field.referenceKind ?? ''}
                 onChange={event => patchField(field.id, { referenceKind: event.target.value as WorkLogField['referenceKind'],
-                  referenceScope: undefined, referenceDepartmentField: undefined })}>
+                  referenceScope: undefined, referenceDepartmentField: undefined,
+                  referenceDepartmentIds: undefined, referenceEmployeeIds: undefined })}>
                 <option value="">اختر نوع السجل</option>
                 {Object.entries(WORK_LOG_REFERENCE_LABELS).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
               </select>
@@ -107,25 +110,10 @@ export function WorkLogTemplateEditor({ template, onChange, onAnnounce, onReuseF
                 onChange={event => patchField(field.id, { allowNoReference: event.target.checked })} />
               إتاحة خيار «بدون»
             </label>}
-            {field.kind === 'reference' && (field.referenceKind === 'employee' || field.referenceKind === 'department') &&
-              <div className="grid min-w-0 gap-2 sm:col-span-2">
-                <label className="flex min-h-11 items-center gap-2 text-sm">
-                  <input type="checkbox" checked={field.referenceScope === 'visibleStations'} onChange={event =>
-                    patchField(field.id, { referenceScope: event.target.checked ? 'visibleStations' : undefined,
-                      ...(!event.target.checked && { referenceDepartmentField: undefined }) })} />
-                  الاختيار من الأقسام والمحطات المتاحة
-                </label>
-                {field.referenceKind === 'employee' && field.referenceScope === 'visibleStations' &&
-                  <label className={formLabel}>تصفية الموظفين حسب حقل القسم
-                    <select className={input} value={field.referenceDepartmentField ?? ''}
-                      onChange={event => patchField(field.id, { referenceDepartmentField: event.target.value || undefined })}>
-                      <option value="">اختيار القسم من القائمة مباشرة</option>
-                      {template.fields.filter(other => other.kind === 'reference' && other.referenceKind === 'department' &&
-                        (!other.managerOnly || field.managerOnly)).map(other =>
-                        <option key={other.id} value={other.id}>{other.label}</option>)}
-                    </select>
-                  </label>}
-              </div>}
+            {(field.kind === 'reference' || field.kind === 'referenceList') &&
+              (field.referenceKind === 'employee' || field.referenceKind === 'department') &&
+              <WorkLogReferenceScopeEditor field={field} fields={template.fields} configurationId={configurationId}
+                onChange={value => patchField(field.id, value)} />}
             {hasOptions(field) && <div className="grid min-w-0 gap-2 sm:col-span-2">
               <label className={formLabel}>الخيارات
               <span className="font-normal text-slate-600">خيار واحد في كل سطر. الحد الأقصى {workLogLimit} خيارًا.</span>

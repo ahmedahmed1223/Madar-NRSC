@@ -1,79 +1,46 @@
-import React, { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
-import { CheckCircle2, Download, PlusSquare, Share, Smartphone, WifiOff, X } from 'lucide-react';
+import { CheckCircle2, Download, Smartphone, WifiOff } from 'lucide-react';
+import { Modal } from './Modal';
 
-export const PWAInstallButton: React.FC<{ variant?: 'topbar' | 'card' }> = ({ variant = 'topbar' }) => {
+const action = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold disabled:opacity-60';
+
+export function PWAInstallButton({ variant = 'topbar' }: { variant?: 'topbar' | 'card' | 'intro' }) {
   const { isInstallable, isInstalled, isIOS, isOfflineReady, install } = usePWAInstall();
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [installing, setInstalling] = useState(false);
 
-  useEffect(() => {
-    if (!showIOSGuide) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowIOSGuide(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showIOSGuide]);
+  async function openInstall() {
+    if (!isInstallable) { setShowGuide(true); return; }
+    setInstalling(true);
+    try {
+      if (!await install()) setShowGuide(true);
+    } finally { setInstalling(false); }
+  }
 
-  const iosDialog = showIOSGuide ? (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
-      dir="rtl"
-      onClick={(e) => { if (e.target === e.currentTarget) setShowIOSGuide(false); }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="pwa-ios-dialog-title"
-        className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 text-right"
-      >
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <h3 id="pwa-ios-dialog-title" className="text-sm font-bold text-slate-900">تثبيت المنظومة على iPad / iPhone</h3>
-          <button
-            type="button"
-            onClick={() => setShowIOSGuide(false)}
-            aria-label="إغلاق"
-            className="min-w-11 min-h-11 inline-flex items-center justify-center text-slate-500 hover:text-slate-700 rounded-lg"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="mt-4 space-y-3 text-xs text-slate-600">
-          <div className="flex items-start gap-2.5">
-            <div className="w-6 h-6 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">
-              1
-            </div>
-            <p>
-              اضغط على زر <strong>المشاركة (Share)</strong> <Share className="w-3.5 h-3.5 inline mx-1 text-blue-600" aria-hidden="true" /> في شريط أدوات Safari.
-            </p>
-          </div>
-          <div className="flex items-start gap-2.5">
-            <div className="w-6 h-6 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">
-              2
-            </div>
-            <p>
-              مرر للأسفل واضغط على <strong>إضافة إلى الشاشة الرئيسية (Add to Home Screen)</strong> <PlusSquare className="w-3.5 h-3.5 inline mx-1 text-blue-600" aria-hidden="true" />.
-            </p>
-          </div>
-          <div className="flex items-start gap-2.5">
-            <div className="w-6 h-6 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0">
-              3
-            </div>
-            <p>افتح «مدار» من الشاشة الرئيسية كتطبيق مستقل؛ وسيتيح ذلك أيضاً تفعيل تنبيهات الجهاز الفورية على iOS.</p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setShowIOSGuide(false)}
-          className="mt-5 w-full min-h-11 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition-colors"
-        >
-          حسناً، فهمت
-        </button>
-      </div>
+  const guide = <Modal isOpen={showGuide} onClose={() => setShowGuide(false)} title="تثبيت تطبيق مدار" maxWidth="md">
+    <div className="space-y-3 text-sm leading-relaxed text-slate-700">
+      <p>افتح مدار في نافذة عادية وعلى اتصال آمن.</p>
+      {isIOS ? <p>من Safari اضغط «مشاركة» ثم «إضافة إلى الشاشة الرئيسية». فعّل «فتح كتطبيق ويب» إن ظهر الخيار، ثم افتح مدار من شاشتك الرئيسية.</p> :
+        <ul className="list-disc space-y-2 ps-5">
+          <li>في Vivaldi على الحاسوب ابحث عن رمز التثبيت بجانب العنوان، أو افتح قائمة تبويب مدار واختر تطبيقات الويب التقدمية.</li>
+          <li>على Android افتح قائمة الصفحة واختر «تثبيت» أو «إضافة إلى الشاشة الرئيسية» إذا أتاح المتصفح الخيار. في Opera ابحث ضمن خيارات «إضافة إلى».</li>
+          <li>على الحاسوب ابحث عن «تثبيت التطبيق» في قائمة المتصفح أو بجانب عنوان الصفحة. يتغير توفر الخيار حسب المتصفح وإعداداته.</li>
+        </ul>}
+      <p>يمكنك تجهيز سجل العمل دون اتصال من داخل مدار في المتصفح الذي يدعم التخزين المحلي والعمل دون اتصال، حتى قبل التثبيت.</p>
     </div>
-  ) : null;
+  </Modal>;
+
+  const trigger = !isInstalled && <button id={variant === 'topbar' ? 'pwa-install-button' : undefined}
+    type="button" onClick={() => void openInstall()} disabled={installing}
+    className={action + (variant === 'topbar' ? ' min-w-11 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50' : ' bg-blue-600 text-white hover:bg-blue-700')}
+    title={isInstallable ? 'تثبيت تطبيق مدار' : 'طريقة تثبيت تطبيق مدار'}
+    aria-label={installing ? 'جارٍ فتح التثبيت' : isInstallable ? (variant === 'intro' ? 'تثبيت مدار' : 'تثبيت تطبيق مدار') : 'طريقة تثبيت تطبيق مدار'}>
+    <Download size={16} aria-hidden="true" className="shrink-0" />
+    <span className={variant === 'topbar' ? 'hidden md:inline' : undefined}>
+      {installing ? 'جارٍ فتح التثبيت…' : isInstallable ? 'تثبيت التطبيق' : 'طريقة التثبيت'}
+    </span>
+  </button>;
 
   if (variant === 'card') {
     return (
@@ -102,80 +69,12 @@ export const PWAInstallButton: React.FC<{ variant?: 'topbar' | 'card' }> = ({ va
           <p className="text-xs text-slate-600 leading-relaxed">
             ثبّت «مدار» كتطبيق مستقل للحصول على نافذة كاملة بدون شريط متصفح، واختصارات سريعة، وشارة عدد التنبيهات، واستمرارية العمل عند ضعف الاتصال.
           </p>
-          {!isInstalled && (
-            <div className="flex flex-wrap items-center gap-2">
-              {isInstallable ? (
-                <button
-                  type="button"
-                  onClick={() => void install()}
-                  className="inline-flex min-h-11 items-center gap-1.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors"
-                >
-                  <Download className="w-4 h-4" aria-hidden="true" />
-                  تثبيت تطبيق مدار
-                </button>
-              ) : isIOS ? (
-                <button
-                  type="button"
-                  onClick={() => setShowIOSGuide(true)}
-                  className="inline-flex min-h-11 items-center gap-1.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors"
-                >
-                  <Download className="w-4 h-4" aria-hidden="true" />
-                  طريقة التثبيت على iPhone / iPad
-                </button>
-              ) : (
-                <p className="text-2xs text-slate-500">
-                  يمكنك تثبيت التطبيق من قائمة المتصفح (خيار «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»).
-                </p>
-              )}
-            </div>
-          )}
+          {trigger}
         </section>
-        {iosDialog}
+        {guide}
       </>
     );
   }
 
-  // Topbar variant: hide if already running as installed standalone app
-  if (isInstalled) {
-    return null;
-  }
-
-  // Chromium / Desktop / Android flow (visible on mobile AND desktop)
-  if (isInstallable) {
-    return (
-      <button
-        id="pwa-install-button"
-        type="button"
-        onClick={() => void install()}
-        className="inline-flex items-center justify-center gap-1.5 min-w-11 min-h-11 sm:min-h-10 px-2.5 sm:px-3 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold transition-colors"
-        title="تثبيت المنظومة كتطبيق رسمي مستقل على هذا الجهاز"
-        aria-label="تثبيت تطبيق مدار"
-      >
-        <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-blue-600" aria-hidden="true" />
-        <span className="hidden md:inline">تثبيت التطبيق</span>
-      </button>
-    );
-  }
-
-  // iOS Safari / iPadOS flow
-  if (isIOS) {
-    return (
-      <>
-        <button
-          id="pwa-ios-install-button"
-          type="button"
-          onClick={() => setShowIOSGuide(true)}
-          className="inline-flex items-center justify-center gap-1.5 min-w-11 min-h-11 sm:min-h-10 px-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold transition-colors"
-          title="تثبيت التطبيق على أجهزة آبل / آيباد"
-          aria-label="تثبيت التطبيق على آيفون وآيباد"
-        >
-          <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-blue-600" aria-hidden="true" />
-          <span className="hidden sm:inline">تثبيت التطبيق</span>
-        </button>
-        {iosDialog}
-      </>
-    );
-  }
-
-  return null;
-};
+  return <>{trigger}{guide}</>;
+}

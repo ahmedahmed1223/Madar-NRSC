@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 import { departmentIdOf, departmentsOf } from '../../src/shared/departments';
+import { stationsOf } from '../../src/shared/stations';
 import { stationTimeZone } from '../../src/shared/dates';
 import { stationWall } from '../../src/shared/stationTime';
 
@@ -49,6 +50,58 @@ test('retains work-log settings drafts across scopes and saves the keyboard orde
     await expect(page.getByLabel('اسم النموذج', { exact: true })).toHaveValue('نموذج تحقق الترتيب');
     await expect(fields.getByLabel('اسم الحقل', { exact: true }).first()).toHaveValue('وصف المادة');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  } finally {
+    await account.close();
+  }
+});
+
+test('a department-model editor saves a handoff field with permitted colleagues', async ({ browser }) => {
+  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page } = account;
+  try {
+    await page.goto('/settings');
+    await page.getByRole('combobox', { name: 'قسم الإعدادات', exact: true }).selectOption('workLog');
+    const scope = page.getByLabel('اختر القسم أو قالب المؤسسة');
+    await expect.poll(() => scope.getByRole('option').count()).toBeGreaterThan(2);
+    const departmentId = await scope.getByRole('option').nth(1).getAttribute('value');
+    expect(departmentId).toBeTruthy();
+    await scope.selectOption(departmentId!);
+    const snapshot = (await (await page.request.get('/api/v1/data')).json()).collections;
+    const colleague = snapshot.users.find((row: { d: { email: string } }) => row.d.email === 'media@akhbar.tv');
+    const settings = snapshot.settings[0].d;
+    const stationId = stationsOf(settings)[0].id;
+    const department = departmentsOf(settings).find(item => !item.stationIds?.length || item.stationIds.includes(stationId))!;
+    const update = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [
+      { c: 'users', id: colleague.id, op: 'upsert', baseV: colleague.v, d: { ...colleague.d, stationId, departmentId: department.id } },
+    ] } });
+    expect((await update.json()).results[0].ok).toBe(true);
+    const directoryResponse = await page.request.get('/api/v1/work-log/configuration/directory?' + new URLSearchParams({ departmentId: departmentId! }));
+    const directory = await directoryResponse.json();
+    const employee = directory.employees.find((row: { id: string }) => row.id === colleague.id);
+    expect(employee).toMatchObject({ departmentId: department.id });
+    await page.getByRole('button', { name: 'إضافة نموذج', exact: true }).click();
+    await page.getByLabel('اسم النموذج', { exact: true }).fill('تسليم أصل المادة');
+    const fields = page.getByRole('list', { name: 'حقول النموذج بالترتيب' });
+    await fields.getByLabel('اسم الحقل', { exact: true }).first().fill('تم التسليم إلى');
+    await fields.getByRole('combobox', { name: 'نوع الحقل', exact: true }).first().selectOption('reference');
+    await fields.getByRole('combobox', { name: 'نوع السجل المرتبط', exact: true }).selectOption('employee');
+    await fields.getByRole('combobox', { name: 'نطاق الاختيار', exact: true }).selectOption('sameStation');
+    await fields.getByRole('button', { name: 'تحديد الأقسام والموظفين المسموح بهم' }).click();
+    const directoryDialog = page.getByRole('dialog', { name: 'السجلات المسموح بها' });
+    await directoryDialog.getByRole('group', { name: 'الأقسام', exact: true }).getByRole('checkbox', { name: department.name }).check();
+    await directoryDialog.getByRole('group', { name: 'الموظفون', exact: true }).getByRole('checkbox', { name: employee.name }).check();
+    await directoryDialog.getByRole('button', { name: 'العودة إلى النموذج', exact: true }).click();
+    await page.getByRole('button', { name: 'حفظ الإعدادات', exact: true }).click();
+    await expect(page.getByText('الإعدادات مطابقة للنسخة المحفوظة.')).toBeVisible();
+
+    const response = await page.request.get('/api/v1/work-log');
+    const configurations = (await response.json()).manageable;
+    expect(configurations.find((item: { departmentId: string }) => item.departmentId === departmentId).templates)
+      .toEqual(expect.arrayContaining([expect.objectContaining({
+        title: 'تسليم أصل المادة',
+        fields: expect.arrayContaining([expect.objectContaining({ label: 'تم التسليم إلى',
+          referenceScope: 'sameStation', referenceDepartmentIds: [department.id], referenceEmployeeIds: [employee.id] })]),
+      })]));
   } finally {
     await account.close();
   }

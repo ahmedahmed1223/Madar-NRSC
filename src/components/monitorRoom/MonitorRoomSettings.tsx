@@ -11,7 +11,7 @@ import { control, action, primary } from './styles';
 function FeedPicker({ feeds, selected, onChange, label }: {
   feeds: NewsSource[]; selected: string[]; onChange: (ids: string[]) => void; label: string;
 }) {
-  return <details className="rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-700">
+  return <details className="rounded-lg border border-slate-200 px-3 py-2">
     <summary className="cursor-pointer py-1 font-semibold">{label} ({selected.length})</summary>
     {feeds.length === 0 && <p className="py-2 text-sm">أضف روابط RSS أو Atom من إعدادات «المصادر» أولًا.</p>}
     <div className="max-h-48 overflow-auto">
@@ -68,7 +68,7 @@ export function MonitorRoomSettings({ station, sources, onSave, onCancel, onSour
 
   return <form className="space-y-4" onSubmit={event => { event.preventDefault(); if (!saving) void save(); }}>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h2 className="font-bold">إعدادات مصادر المراقبة</h2><p className="text-sm text-slate-600 dark:text-slate-300">{station.name}</p></div>
+      <div><h2 className="font-bold">إعدادات مصادر المراقبة</h2><p className="text-sm text-slate-600">{station.name}</p></div>
       {onSources && <button type="button" onClick={onSources} className={action}>إعدادات RSS وAtom</button>}
     </div>
     <fieldset disabled={saving} className="space-y-4">
@@ -77,7 +77,7 @@ export function MonitorRoomSettings({ station, sources, onSave, onCancel, onSour
         تشغيل القنوات المحددة تلقائيًا دون صوت
       </label>
       <FeedPicker feeds={feeds} selected={draft.feedIds} label="خلاصات مستقلة للمحطة" onChange={feedIds => setDraft(current => ({ ...current, feedIds }))} />
-      {draft.channels.map((channel, index) => <fieldset key={channel.id} className="space-y-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+      {draft.channels.map((channel, index) => <fieldset key={channel.id} className="space-y-3 rounded-xl border border-slate-200 p-3">
         <legend className="px-1 font-semibold">{channel.name || 'قناة جديدة'}</legend>
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
           <label className="grid gap-1 text-sm">اسم القناة<input className={control} required maxLength={80} value={channel.name}
@@ -117,12 +117,12 @@ export function MonitorRoomSettings({ station, sources, onSave, onCancel, onSour
         ...current, channels: [...current.channels, { id: crypto.randomUUID(), name: '', url: '', format: 'hls', enabled: true, feedIds: [] }],
       }))}><Plus size={17} /> إضافة قناة</button>
     </fieldset>
-    {trial && <section className="max-w-lg overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
+    {trial && <section className="max-w-lg overflow-hidden rounded-xl border border-slate-200">
       <div className="flex items-center justify-between px-3"><h3 className="font-bold">اختبار {trial.name}</h3>
         <button type="button" className={action} onClick={() => setTrial(undefined)}>إغلاق الاختبار</button></div>
       <MonitorPlayer key={JSON.stringify(trial)} channel={trial} muted />
     </section>}
-    {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <div className="flex flex-wrap gap-2">
       <button className={primary} type="submit" disabled={saving}><Save size={17} />{saving ? 'جارٍ الحفظ…' : 'حفظ الإعدادات'}</button>
       <button type="button" className={action} disabled={saving} onClick={onCancel}>رجوع إلى المراقبة</button>

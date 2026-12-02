@@ -162,6 +162,30 @@ test('mobile menu switches between simple and professional and remembers the cho
   } finally { await close(); }
 });
 
+test('desktop remembers its own navigation choice and shows install help when a native prompt is unavailable', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const sidebar = page.locator('#workspace-navigation');
+  const modes = sidebar.getByRole('group', { name: 'وضع قائمة سطح المكتب' });
+  try {
+    await modes.getByRole('button', { name: 'مبسّط', exact: true }).click();
+    await expect(sidebar.getByRole('group', { name: 'إدارة النظام' })).toHaveCount(0);
+    await page.reload();
+    await expect(modes.getByRole('button', { name: 'مبسّط', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await modes.getByRole('button', { name: 'احترافي', exact: true }).click();
+    await expect(sidebar.getByRole('group', { name: 'إدارة النظام' })).toBeVisible();
+    const install = page.getByRole('button', { name: 'طريقة تثبيت تطبيق مدار', exact: true });
+    await install.click();
+    const guide = page.getByRole('dialog', { name: 'تثبيت تطبيق مدار', exact: true });
+    await expect(guide.getByText(/Vivaldi/)).toBeVisible();
+    await expect(guide.getByText(/Opera/)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(guide).toHaveCount(0);
+    await expect(install).toBeFocused();
+  } finally {
+    await close();
+  }
+});
+
 test('device-protected Work Log reopens only for its eligible browser session and retains local drafts', async ({ browser }) => {
   const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 360, height: 800 } });
   const context = page.context();
@@ -170,7 +194,7 @@ test('device-protected Work Log reopens only for its eligible browser session an
   try {
     await page.goto('/work-log');
     await open();
-    await page.getByRole('radio', { name: 'حماية على هذا الجهاز' }).check();
+    await expect(page.getByRole('radio', { name: 'حماية على هذا الجهاز' })).toBeChecked();
     await expect(page.getByLabel('كلمة فتح السجل')).toHaveCount(0);
     await page.getByRole('button', { name: 'تجهيز السجل', exact: true }).click();
     await expect(page.getByRole('button', { name: 'تسجيل إنجاز' })).toBeVisible();
