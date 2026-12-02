@@ -30,7 +30,7 @@ import { notifyWorkLogDecision, notifyWorkLogPending, notifyWorkLogReviewers } f
 const sourceCollections = {
   task: 'tasks', news: 'news', episode: 'episodes', bulletin: 'bulletins',
   media: 'media', productionCard: 'productionCards', departmentRequest: 'requests', program: 'programs', guest: 'guests', employee: 'users', resource: 'resources',
-} as const satisfies Record<Exclude<WorkLogReferenceKind, 'department'>, CollectionName>;
+} as const satisfies Record<Exclude<WorkLogReferenceKind, 'department' | 'station'>, CollectionName>;
 const sourceKind = z.enum(['task', 'news', 'episode', 'bulletin', 'media', 'productionCard', 'departmentRequest']);
 const referenceKind = z.enum(WORK_LOG_REFERENCE_KINDS);
 const id = z.string().min(1).max(160);
@@ -214,7 +214,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   };
 
   const lookupReference = (kind: WorkLogReferenceKind, recordId: string, list: readonly Department[]) =>
-    kind === 'department' ? list.find(department => department.id === recordId) : lookup(sourceCollections[kind], recordId);
+    kind === 'department' ? list.find(department => department.id === recordId) :
+      kind === 'station' ? stationsOf(settingsForWork()).find(station => station.id === recordId) : lookup(sourceCollections[kind], recordId);
 
   function mayReference(auth: AuthContext, employeeAuth: AuthContext, kind: WorkLogReferenceKind,
     record: ReferenceRecord | undefined, list: readonly Department[], profile?: WorkLogTemplate['profile']) {
@@ -224,6 +225,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       return !!department && departmentRefVisible(auth, department, list, employeeAuth.user.stationId) &&
         (employeeAuth === auth || departmentRefVisible(employeeAuth, department, list));
     }
+    if (kind === 'station') return referenceStations(auth, employeeAuth).some(station => station.id === record.id);
     if (kind === 'employee') {
       const department = activeDepartment(employeeAuth.user, list);
       return !!department && record.id !== employeeAuth.user.id && record.isActive !== false &&
@@ -296,13 +298,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const fields: Record<string, number> = Object.create(null);
       for (const field of template.fields) {
         const kind = field.referenceKind;
-        if (field.managerOnly || !['reference', 'referenceList'].includes(field.kind) || (kind !== 'employee' && kind !== 'department')) continue;
+        if (field.managerOnly || !['reference', 'referenceList'].includes(field.kind) || (kind !== 'employee' && kind !== 'department' && kind !== 'station')) continue;
         const key = JSON.stringify([kind, field.referenceScope, field.referenceDepartmentIds, field.referenceEmployeeIds]);
         let listIndex = choices.get(key);
         if (listIndex === undefined) {
           const scope = field.referenceScope === 'sameStation' ? sameStation : allowedStations;
           const records: readonly (Department | User)[] = kind === 'employee' ? staff : departments;
-          const rows = records.flatMap((record): OfflineWorkLogReferenceRow[] => {
+          const rows = (kind === 'station' ? stations.map(({ id, name }) => ({ id, label: name })) : records.flatMap((record): OfflineWorkLogReferenceRow[] => {
             const allowed = field.referenceScope ? scopedReferenceVisible(auth, auth.user.id, kind, record, departments, scope, field)
               : mayReference(auth, auth, kind, record, departments);
             if (!allowed) return [];
@@ -313,7 +315,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
             }
             const trail = departmentStationIds(record, departments)?.map(id => stationNames.get(id)).filter(Boolean).join('، ');
             return [{ id: record.id, label: record.name, trail }];
-          }).sort((a, b) => a.label.localeCompare(b.label, 'ar')).slice(0, WORK_LOG_OFFLINE_REFERENCE_LIMIT);
+          })).sort((a, b) => a.label.localeCompare(b.label, 'ar')).slice(0, WORK_LOG_OFFLINE_REFERENCE_LIMIT);
           listIndex = result.lists.push(rows) - 1;
           choices.set(key, listIndex);
         }
@@ -409,7 +411,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         return scopedReferenceVisible(auth, entry.employeeId, kind, record, list, stations, field,
           workLogReferenceDepartment(entry.templateSnapshot, field, entry.values ?? {}));
       }
-      if (kind === 'department') return mayReference(auth, auth, kind, record, list);
+      if (kind === 'department' || kind === 'station') return mayReference(auth, auth, kind, record, list);
       if (kind === 'employee') {
         return record.stationId === entry.stationId && findDepartmentId(record, list) === entry.departmentId &&
           (historicalAccess || canReadReview) && moduleAllowed(auth, 'tasks', entry.stationId);
@@ -561,7 +563,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     }
     const selectedStations = new Set(scopedStations?.filter(station => !stationId || station.id === stationId).map(station => station.id));
     const scopeNames = new Map(scopedStations?.map(station => [station.id, station.name]));
-    const records = kind === 'department' ? list.map(d => ({ id: d.id, d })) : db.listCollection(sourceCollections[kind]);
+    const records = kind === 'department' ? list.map(d => ({ id: d.id, d })) :
+      kind === 'station' ? referenceStations(auth, employeeAuth).map(d => ({ id: d.id, d })) : db.listCollection(sourceCollections[kind]);
     const rows = [];
     for (const row of records) {
       const allowed = scopedField ? scopedReferenceVisible(auth, employeeAuth.user.id, kind, row.d, list, selectedStations, scopedField, departmentId)

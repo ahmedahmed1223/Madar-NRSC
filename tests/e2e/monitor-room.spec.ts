@@ -131,9 +131,10 @@ test('monitor room and source settings stay readable in both themes on desktop a
               const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data, value => value / 255);
               return 0.2126 * r + 0.7152 * g + 0.0722 * b;
             });
-            const panelLight = await luminance(page.getByRole('region', { name: 'البث المباشر' }));
-            if (colorScheme === 'dark') expect(panelLight).toBeLessThan(0.3);
-            else expect(panelLight).toBeGreaterThan(0.8);
+            const panel = page.getByRole('region', { name: 'البث المباشر' });
+            const panelLight = expect.poll(() => luminance(panel));
+            if (colorScheme === 'dark') await panelLight.toBeLessThan(0.3);
+            else await panelLight.toBeGreaterThan(0.8);
             expect(await luminance(page.getByText('البث متوقف', { exact: true }).locator('..'))).toBeLessThan(0.3);
           }
           if (process.env.MADAR_MONITOR_SCREENSHOTS === 'true') await page.screenshot({

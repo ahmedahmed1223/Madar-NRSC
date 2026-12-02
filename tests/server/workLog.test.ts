@@ -537,6 +537,7 @@ it('limits a dependent employee field to its selected department and allowed sta
         required: true, visibleWhen: whenDelivered },
       { id: 'recipient', label: 'اسم مستلم المواد', kind: 'reference', referenceKind: 'employee', referenceScope: 'visibleStations',
         referenceDepartmentField: 'section', required: true, visibleWhen: whenDelivered },
+      { id: 'deliveryStation', label: 'محطة التسليم', kind: 'reference', referenceKind: 'station' },
       { id: 'deliveredAt', label: 'تاريخ ووقت التسليم', kind: 'dateTime', required: true, visibleWhen: whenDelivered },
     ];
     await admin.put(api + '/configuration').set(headers).send({
@@ -597,6 +598,7 @@ it('limits a dependent employee field to its selected department and allowed sta
 
     const cache = (await staff.get(api).query({ metadataOnly: '1', offlineReferences: '1' }).expect(200)).body.offlineReferences;
     const cachedRecipients = cache.lists[cache.fields[templateId].recipient];
+    expect(cache.lists[cache.fields[templateId].deliveryStation]).toEqual([{ id: home, label: 'غزة' }]);
     expect(cachedRecipients).toEqual([expect.objectContaining({ id: 'usr-10', departmentId: localDepartment, trail: 'مونتاج المحطة · غزة' })]);
     expect(cachedRecipients[0]).not.toHaveProperty('email');
 
@@ -610,7 +612,8 @@ it('limits a dependent employee field to its selected department and allowed sta
     const local = { ...base, section: localDepartment, deliveredAt: date + 'T13:20' };
     await record({ ...local, recipient: 'usr-6' }).expect(403);
     await record({ ...local, recipient: 'usr-7' }).expect(403);
-    await record({ ...local, recipient: 'usr-10' }).expect(201);
+    await record({ ...local, recipient: 'usr-10', deliveryStation: away }).expect(403);
+    await record({ ...local, recipient: 'usr-10', deliveryStation: home }).expect(201);
   } finally {
     server.close();
   }

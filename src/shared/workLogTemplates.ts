@@ -3,14 +3,14 @@ import { photographyWorkLogTemplate } from './workLogPhotography';
 export type WorkLogFieldKind = 'text' | 'longText' | 'number' | 'date' | 'choice' | 'multiChoice' | 'checkbox' | 'attachment' | 'tags' | 'reference' | 'referenceList' | 'time' | 'dateTime' | 'duration';
 
 export const WORK_LOG_REFERENCE_KINDS = [
-  'task', 'news', 'episode', 'bulletin', 'media', 'productionCard', 'departmentRequest', 'program', 'guest', 'employee', 'resource', 'department',
+  'task', 'news', 'episode', 'bulletin', 'media', 'productionCard', 'departmentRequest', 'program', 'guest', 'employee', 'resource', 'department', 'station',
 ] as const;
 export const WORK_LOG_NO_REFERENCE = '@none';
 export const WORK_LOG_NO_REFERENCE_LABEL = 'بدون';
 export type WorkLogReferenceKind = (typeof WORK_LOG_REFERENCE_KINDS)[number];
 export const WORK_LOG_REFERENCE_LABELS: Record<WorkLogReferenceKind, string> = {
   task: 'مهمة', news: 'خبر', episode: 'حلقة', bulletin: 'نشرة', media: 'مادة وسائط',
-  productionCard: 'بطاقة إنتاج', departmentRequest: 'طلب قسم', program: 'برنامج', guest: 'ضيف', employee: 'موظف', resource: 'مورد أو معدّة', department: 'قسم',
+  productionCard: 'بطاقة إنتاج', departmentRequest: 'طلب قسم', program: 'برنامج', guest: 'ضيف', employee: 'موظف', resource: 'مورد أو معدّة', department: 'قسم', station: 'محطة أو نقطة',
 };
 
 export interface WorkLogField {
