@@ -84,6 +84,9 @@ test('station monitoring saves channels, enforces access and keeps one stream on
     await expect(page.locator('iframe[src*="monitor-player"]')).toHaveCount(1);
     await expect(page.getByRole('combobox', { name: 'القناة النشطة' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    const primaryControl = await page.getByRole('button', { name: 'إيقاف قناة 1', exact: true }).boundingBox();
+    const channelPicker = await page.getByRole('checkbox', { name: 'قناة 3', exact: true }).boundingBox();
+    expect(primaryControl!.y).toBeLessThan(channelPicker!.y);
     await page.getByRole('checkbox', { name: 'قناة 3', exact: true }).uncheck();
     await page.getByRole('checkbox', { name: 'قناة 4', exact: true }).check();
     await page.reload();

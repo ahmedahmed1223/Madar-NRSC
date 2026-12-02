@@ -17,8 +17,8 @@ test('display filters preserve bridge positions, revision guards and the target 
       const url = new URL(route.request().url());
       const body = route.request().postDataJSON() as Record<string, unknown> | null;
       if (body && body.action !== 'inspectExit') requests.push(body);
-      if (url.pathname === '/api/v1/cg') return route.fulfill({ json: { canEdit: true, canAir: true, canConfigure: true,
-        stations: [{ id: 'gaza', name: 'غزة', configured: true, allowAir: true, modules: ['urgent'], bridgeLiveUrl: 'https://bridge.example.test/live' }],
+      if (url.pathname === '/api/v1/cg') return route.fulfill({ json: { canEdit: true, canAir: true, canCapture: true, canConfigure: true,
+        stations: [{ id: 'gaza', name: 'غزة', configured: true, allowAir: true, modules: ['urgent'], identityMode: 'service', captureEnabled: true }],
       } });
       if (url.pathname.endsWith('/urgent')) {
         if (body?.action === 'up') {
@@ -65,9 +65,8 @@ test('display filters preserve bridge positions, revision guards and the target 
 
     await page.goto('/breaking');
     const air = page.getByRole('region', { name: 'حالة العواجل على الهواء' });
-    const capture = air.getByRole('link', { name: /التقاط صورة من البث/ });
-    await expect(capture).toHaveAttribute('href', 'https://bridge.example.test/live');
-    await expect(capture).toHaveAttribute('target', '_blank');
+    await expect(page.getByRole('button', { name: /التقاط صورة من البث/ })).toHaveCount(1);
+    await expect(page.getByRole('link', { name: /التقاط صورة من البث/ })).toHaveCount(0);
 
     const search = page.getByRole('searchbox', { name: 'بحث العواجل', exact: true });
     await search.fill('نشرة');

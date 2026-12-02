@@ -3,8 +3,7 @@ import { EyeOff, Pause, Play, Radio, RefreshCw, SkipForward, Square } from 'luci
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgReview, CgTitle, cgAir, cgButton, cgPanel, cgPrimary, cgRow } from './CgControls';
-import { CgBroadcastCaptureLink } from './CgScreenCapture';
+import { CgError, CgReview, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
 import { CgUrgentExitTimer } from './CgUrgentExitTimer';
 import { type CgUrgentLive, staleScene, timerClock, timerTimestamp, verifyManualUrgent } from './cgUrgentTimer';
 import { CgUrgentOnAir, type CgUrgentAir, airReadingIsFresh, getTrackedUrgent, trackedSceneKey } from './CgUrgentOnAir';
@@ -126,7 +125,6 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
       <div className={cgRow + ' justify-between'}>
         <h3 className="text-sm font-bold">على الهواء الآن</h3>
         <div className={cgRow}>
-          {!linked && station.bridgeLiveUrl && <CgBroadcastCaptureLink bridgeLiveUrl={station.bridgeLiveUrl} stationName={station.name} />}
           <button type="button" className={cgButton + ' inline-flex items-center gap-2'}
             disabled={command.busy || playback.pending || manual.pending || onAir.pending} onClick={() => void refresh()}>
             <RefreshCw size={16} aria-hidden="true" />تحديث حالة العرض
@@ -134,7 +132,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
         </div>
       </div>
       <div role="status" className="space-y-2">
-        <p className="text-sm">{status}</p>
+        <p className={'text-sm font-semibold ' + (linked && airFresh && tracked && !run ? 'text-red-800' : 'text-slate-800')}>{status}</p>
         {statusKnown && run && <dl className="grid gap-2 text-sm sm:grid-cols-2">
           <div className="min-w-0">
             <dt className="font-semibold">الخطوة {run.step + 1} من {run.stepCount}</dt>
@@ -178,24 +176,24 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
     <CgError error={onAir.error || playback.error || manual.error} />
     {!review && <CgError error={command.error} />}
     {reviewStale && <p role="status" className="text-sm text-amber-800">{invalidReview}</p>}
-    {!run && <>
-      <div className="space-y-1">
-        <p id="cg-playback-mode-label" className="text-sm font-semibold text-slate-700">نمط الدورة</p>
-        <div role="group" aria-labelledby="cg-playback-mode-label" className={cgRow}>
-          {modes.map(option => <button key={option.id} type="button" className={cgButton + (mode === option.id ? ' border-blue-600 bg-blue-50 text-blue-800' : '')}
-            aria-pressed={mode === option.id} disabled={!canPreview} onClick={() => setMode(option.id)}>{option.label}</button>)}
-        </div>
-      </div>
-      <div className={cgRow}>
-        <button type="button" className={cgPrimary + ' inline-flex items-center gap-2'} disabled={!canPreview} onClick={() => void reviewRun([])}>
-          <Play size={17} aria-hidden="true" />مراجعة تشغيل الكل
+    {!run && <div className="grid gap-2 border-t border-slate-200 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:items-end">
+      <label className="grid max-w-sm gap-1 text-xs font-semibold text-slate-700">نمط الدورة
+        <select className={cgInput} value={mode} disabled={!canPreview} onChange={event => setMode(event.target.value as Mode)}>
+          {modes.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+        </select>
+      </label>
+      <div className="grid grid-cols-2 items-stretch gap-2 lg:flex lg:justify-end">
+        <button type="button" className={(selected.length ? cgButton : cgPrimary) + ' inline-flex items-center justify-center gap-1.5'}
+          disabled={!canPreview} onClick={() => void reviewRun([])}>
+          <Play size={16} aria-hidden="true" />مراجعة تشغيل الكل
         </button>
-        <button type="button" className={cgButton} disabled={!canPreview || !selected.length} onClick={() => void reviewRun([...selected])}>
+        <button type="button" className={selected.length ? cgPrimary : cgButton} disabled={!canPreview || !selected.length}
+          onClick={() => void reviewRun([...selected])}>
           مراجعة تشغيل المحدد{selected.length ? ' (' + selected.length + ')' : ''}
         </button>
       </div>
-      <p className="text-xs text-slate-600">تُعرض العناصر بالتتابع حسب ترتيب الجدول. راجع المعاينة قبل تأكيد البث.</p>
-    </>}
+      <p className="text-xs text-slate-600 lg:col-span-2">راجع ترتيب العرض في المعاينة قبل تأكيد البث.</p>
+    </div>}
     <CgReview title={review?.ids.length ? 'مراجعة تشغيل المحدد' : 'مراجعة تشغيل الكل'} open={Boolean(validReview)}
       onClose={() => setReview(null)} busy={command.busy} disabled={!canAir || !statusKnown || Boolean(run)}
       confirm="تشغيل على الهواء" error={command.error} onConfirm={() => {

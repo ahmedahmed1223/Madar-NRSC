@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Download, ExternalLink } from 'lucide-react';
+import { Camera, Download } from 'lucide-react';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { Modal } from '../common/Modal';
 import { CgError, cgButton } from './CgControls';
@@ -9,38 +9,22 @@ const photoAction = 'التقاط صورة من البث';
 const actionStyle = ' inline-flex min-h-11 items-center justify-center gap-2';
 const sourceLabels: Record<string, string> = { primary: 'المصدر الرئيسي', backup: 'المصدر الاحتياطي' };
 
-export function CgBroadcastCaptureLink({ bridgeLiveUrl, className = cgButton, stationName }: {
-  bridgeLiveUrl: string; className?: string; stationName?: string;
-}) {
-  return <a className={className + actionStyle} href={bridgeLiveUrl}
-    target="_blank" rel="noopener noreferrer" title="يفتح الالتقاط من خرج القناة في جسر المحطة">
-    <Camera size={17} aria-hidden="true" />
-    <span>{photoAction}{stationName ? ' · ' + stationName : ''}</span>
-    <ExternalLink size={13} aria-hidden="true" />
-  </a>;
-}
-
 interface BroadcastCaptureProps {
   stationId: string;
   stationName?: string;
-  bridgeLiveUrl?: string;
-  linked?: boolean;
   canCapture?: boolean;
   className?: string;
 }
 
-export function CgBroadcastCapture({ stationId, stationName, bridgeLiveUrl, linked, canCapture, className }: BroadcastCaptureProps) {
-  if (!linked) return bridgeLiveUrl
-    ? <CgBroadcastCaptureLink bridgeLiveUrl={bridgeLiveUrl} stationName={stationName} className={className} />
-    : null;
+export function CgBroadcastCapture({ stationId, stationName, canCapture, className }: BroadcastCaptureProps) {
   if (!canCapture) return null;
-  return <LinkedBroadcastCapture key={stationId} stationId={stationId} stationName={stationName} className={className} />;
+  return <BroadcastCaptureButton key={stationId} stationId={stationId} stationName={stationName} className={className} />;
 }
 
 type CapturePhoto = Awaited<ReturnType<typeof captureBroadcastPhoto>>['capture'];
 type CaptureResult = { photo: CapturePhoto; url: string } | { expired: true } | { error: string };
 
-function LinkedBroadcastCapture({ stationId, stationName, className = cgButton }: Pick<BroadcastCaptureProps, 'stationId' | 'stationName' | 'className'>) {
+function BroadcastCaptureButton({ stationId, stationName, className = cgButton }: Pick<BroadcastCaptureProps, 'stationId' | 'stationName' | 'className'>) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CaptureResult>();
   const request = useRef<AbortController | null>(null);
@@ -101,9 +85,11 @@ function LinkedBroadcastCapture({ stationId, stationName, className = cgButton }
 
   return <div className="flex flex-wrap items-center gap-2">
     <button type="button" className={className + actionStyle + ' disabled:opacity-50'} title={photoAction}
-      aria-busy={busy} disabled={busy} onClick={() => void takePhoto()}>
+      aria-busy={busy} aria-label={photoAction + (stationName ? ' · ' + stationName : '')}
+      disabled={busy} onClick={() => void takePhoto()}>
       <Camera size={17} aria-hidden="true" />
-      {photoAction}{stationName ? ' · ' + stationName : ''}
+      <span className="sm:hidden">لقطة من البث</span>
+      <span className="hidden sm:inline">{photoAction}{stationName ? ' · ' + stationName : ''}</span>
     </button>
     {busy && <span role="status" className="text-sm">جارٍ التقاط الصورة…</span>}
     <Modal isOpen={Boolean(result)} title="صورة من خرج البث" subtitle={stationName} maxWidth="lg"

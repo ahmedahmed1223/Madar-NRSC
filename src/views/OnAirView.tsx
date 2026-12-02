@@ -313,7 +313,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
               فتح الرانداون
             </button>
           )}
-        <AirBroadcastCapture key={currentUser.id} stationId={currentUser.stationId} allowService={canControl} />
+        <AirBroadcastCapture key={currentUser.id} stationId={currentUser.stationId} />
       </div>
 
       <AirSourceStatus connected={connected} control={canControl} />

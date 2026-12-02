@@ -209,8 +209,19 @@ it('uses linked station identities and isolates capture files and uncertain air 
     const config = { url: 'https://bridge.example.net', token, allowAir: true, modules: ['urgent'], captureEnabled: true };
     await client.put(base + '/settings').send(config).expect(200);
     await client.get(base + '/identity').expect(409);
+    const service = await client.post(base + '/output/captures').expect(200);
+    expect(service.body).toMatchObject({ id: captureId, captureReceipt: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(transport.mock.calls.at(-1)?.[7]).toEqual({ subject: undefined, method: 'POST' });
+    const serviceStatus = base + '/output/captures/' + captureId;
+    await client.get(serviceStatus).expect(404);
+    await client.get(serviceStatus + '/file').set('X-Other', 'yes').set('X-NRCS-Capture', service.body.captureReceipt).expect(404);
+    expect(transport).toHaveBeenCalledTimes(1);
+    transport.mockResolvedValueOnce(reply({ id: captureId, state: 'ready' }));
+    await client.get(serviceStatus).set('X-NRCS-Capture', service.body.captureReceipt).expect(200);
+    transport.mockResolvedValueOnce({ status: 200, contentType: 'image/jpeg', body: jpeg });
+    await client.get(serviceStatus + '/file').set('X-NRCS-Capture', service.body.captureReceipt).expect(200);
+    await client.put(base + '/settings').send({ ...config, captureEnabled: false }).expect(200);
     await client.post(base + '/output/captures').expect(403);
-    expect(transport).not.toHaveBeenCalled();
 
     const saved = await client.put(base + '/settings').send({ ...config, identityMode: 'linked' }).expect(200);
     expect(saved.body).toMatchObject({ identityMode: 'linked', captureEnabled: true });

@@ -13,7 +13,6 @@ export interface CgStation {
   configured: boolean;
   allowAir: boolean;
   modules: CgModule[];
-  bridgeLiveUrl?: string;
   identityMode?: 'service' | 'linked';
   captureEnabled?: boolean;
 }
