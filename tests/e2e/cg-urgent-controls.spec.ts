@@ -101,8 +101,9 @@ test('display filters preserve bridge positions, revision guards and the target 
     await expect(air.getByText('مقدمة الدورة')).toBeVisible();
     await air.getByRole('button', { name: 'إيقاف الدورة', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد', exact: true }).click();
+    await expect.poll(() => requests.map(request => request.action)).toEqual(['up', 'up', 'update', 'hide', 'stop']);
+    await expect(air.getByText('مقدمة الدورة')).toHaveCount(0);
     await expect(air.getByRole('button', { name: 'إيقاف الدورة', exact: true })).toBeDisabled();
-    expect(requests.map(request => request.action)).toEqual(['up', 'up', 'update', 'hide', 'stop']);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     expect(errors).toEqual([]);
   } finally {
