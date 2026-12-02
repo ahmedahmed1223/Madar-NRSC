@@ -141,7 +141,7 @@ export function useCgCommand() {
   const locked = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const run = async <T,>(operation: () => Promise<T>): Promise<T | undefined> => {
+  const run = useCallback(async <T,>(operation: () => Promise<T>): Promise<T | undefined> => {
     if (locked.current) return undefined;
     locked.current = true;
     setBusy(true);
@@ -155,7 +155,7 @@ export function useCgCommand() {
       locked.current = false;
       setBusy(false);
     }
-  };
+  }, []);
   return { busy, error, run, clearError: () => setError('') };
 }
 

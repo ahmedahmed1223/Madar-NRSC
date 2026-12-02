@@ -127,7 +127,9 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
   const sceneUnavailable = !canAir ? 'التحكم يتطلب صلاحية البث لهذه المحطة.'
     : run ? 'أوقف الدورة قبل التحكم في مشهد فردي.'
       : !canEdit && tracked ? 'مراجعة تعديل المشهد تتطلب صلاحية تحرير الجرافيك.'
-        : monitoring && !airFresh ? 'حدّث حالة العرض للتحقق من المشهد.'
+        : monitoring && !airFresh ? tracked
+          ? 'القراءة قديمة. يتحقق الجسر من المشهد عند مراجعة الإجراء.'
+          : 'حدّث حالة العرض للتحقق من المشهد.'
           : !monitoring ? 'لم يُتح الجسر قراءة المشهد. تتوفر أوامر العرض اليدوي عند ظهوره.'
             : !tracked ? 'لا يوجد مشهد فردي مرصود يمكن التحكم فيه حاليًا.' : '';
   return <section className={cgPanel} aria-label="تشغيل العواجل">

@@ -65,7 +65,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   const [review, setReview] = useState<Review>();
   const [timerAvailable, setTimerAvailable] = useState(false);
   const operation = useCgCommand();
-  const ready = fresh && canEdit && !activeRun && !blocked;
+  const ready = canEdit && canAir && !activeRun && !blocked;
   const active = actions.find(item => item.id === action);
   const expiresAt = review && 'expiresAt' in review ? review.expiresAt : undefined;
   const reviewExpired = expiresAt !== undefined && expiresAt <= now;
@@ -73,19 +73,23 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   const verify = useCallback(async (signal?: AbortSignal) => {
     const data = await apiFetch<CgUrgentAir>(bridgePath(stationId, '/urgent/on-air'), { cache: 'no-store', signal });
     const latest = getTrackedUrgent(data);
-    if (!airReadingIsFresh(data) || !latest || trackedSceneKey(latest) !== target) throw staleScene();
+    // A stale reading may still identify the intended layer. The bridge's inspect/preview
+    // operation supplies the fresh, action-specific proof for that scene.
+    if ((latest && trackedSceneKey(latest) !== target) || (!latest && (data?.tracked || airReadingIsFresh(data)))) {
+      throw staleScene();
+    }
   }, [stationId, target]);
   const valid = useRef(false);
   const tokenGeneration = useRef(0);
   valid.current = ready;
   useEffect(() => () => { valid.current = false; tokenGeneration.current++; }, []);
   useEffect(() => {
-    if (!fresh || !canEdit || !canAir || activeRun || reviewExpired) {
+    if (!canEdit || !canAir || activeRun || reviewExpired) {
       tokenGeneration.current++;
       setAction(undefined);
       setReview(undefined);
     }
-  }, [activeRun, canAir, canEdit, fresh, reviewExpired]);
+  }, [activeRun, canAir, canEdit, reviewExpired]);
 
   const request = (work: (current: () => boolean) => Promise<void>, applying = false) => operation.run(async () => {
     const generation = ++tokenGeneration.current;
@@ -186,7 +190,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         {fresh && <> · <bdi role="timer" aria-label="الوقت المتبقي للعاجل" dir="ltr">{elapsedClock(scheduledAt - now + 999)}</bdi></>}</>}
     </p>}
     {canEdit && !activeRun && <CgUrgentExitTimer stationId={stationId} layer={scene.layer} templateKey={scene.key}
-      verifyTarget={verify} statusKnown={fresh} canAir={canAir} blocked={blocked || operation.busy || !!action} refresh={refresh}
+      verifyTarget={verify} statusKnown readingFresh={fresh} canAir={canAir} blocked={blocked || operation.busy || !!action} refresh={refresh}
       onDeadline={setTimerAvailable} />}
     {!activeRun && <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
       {actions.map(item => <button key={item.id} type="button"
@@ -196,7 +200,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
       </button>)}
     </div>}
     <CgError error={operation.error} />
-    <Modal isOpen={Boolean(active && fresh && canEdit && canAir && !activeRun && !reviewExpired)} maxWidth="lg"
+    <Modal isOpen={Boolean(active && canEdit && canAir && !activeRun && !reviewExpired)} maxWidth="lg"
       title={active?.label ?? 'التحكم بالعاجل'} subtitle={'الطبقة ' + scene.layer + ' · ' + (scene.name || scene.key)}
       onClose={() => { if (!operation.busy) { setAction(undefined); setReview(undefined); } }}>
       <div className="space-y-3 text-sm">

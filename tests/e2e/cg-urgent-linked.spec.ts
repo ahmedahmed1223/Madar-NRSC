@@ -7,6 +7,7 @@ for (const identityMode of ['linked', 'service'] as const) {
     try {
       const requests: Record<string, unknown>[] = [];
       let stale = false;
+      let rejectInspection = false;
       let run: { id: string; state: string; step: number; stepCount: number } | undefined;
       let scene = { layer: 7, key: 'Urgent', name: 'قالب البث', at: Date.now() - 1000, hideAt: 0, source: 'Web', by: 'Operator' };
       const fields = [
@@ -43,6 +44,9 @@ for (const identityMode of ['linked', 'service'] as const) {
         }
         if (path.endsWith('/text')) {
           if (body) requests.push(body);
+          if (rejectInspection && body?.action === 'inspect') return route.fulfill({
+            status: 409, json: { code: 'live_text_unverified', error: 'المشهد غير مؤكد' },
+          });
           return route.fulfill({ json: { accepted: body?.action === 'apply', plan: { layer: 7, templateKey: 'Urgent', fields,
             changes: [{ name: 'Title', label: 'عنوان القالب', value: 'نص مصحح' }], review: 'text-review',
           } } });
@@ -77,6 +81,9 @@ for (const identityMode of ['linked', 'service'] as const) {
       await page.reload();
       await expect(air.getByRole('timer', { name: 'الوقت المتبقي للخروج' })).toBeVisible();
 
+      stale = true;
+      await expect(air.getByText('العرض غير مؤكّد', { exact: true })).toBeVisible();
+      await expect(air.getByRole('timer', { name: 'الوقت المتبقي للخروج' })).toHaveCount(0);
       await air.getByRole('button', { name: 'إخفاء العاجل', exact: true }).click();
       const hide = page.getByRole('button', { name: 'تأكيد الإخفاء' });
       await expect(hide).toBeVisible();
@@ -87,9 +94,10 @@ for (const identityMode of ['linked', 'service'] as const) {
 
       await air.getByRole('button', { name: 'إنهاء العاجل بحركة القالب' }).click();
       await page.getByRole('button', { name: 'تأكيد الإنهاء' }).click();
-      stale = true;
-      await expect(air.getByText('العرض غير مؤكّد', { exact: true })).toBeVisible();
-      await expect(air.getByRole('button', { name: 'إخفاء العاجل', exact: true })).toBeDisabled();
+      rejectInspection = true;
+      await air.getByRole('button', { name: 'تصحيح النص على الهواء', exact: true }).click();
+      await expect(air.getByText('تعذّر التحقق من هوية المشهد الحالي في الجسر.')).toBeVisible();
+      await expect(air.getByRole('button', { name: 'تحديث حالة العرض', exact: true })).toBeEnabled();
       run = { id: 'cycle-11', state: 'playing', step: 0, stepCount: 2 };
       const stop = air.getByRole('button', { name: 'إيقاف الدورة', exact: true });
       await expect(stop).toBeEnabled();
@@ -107,6 +115,7 @@ for (const identityMode of ['linked', 'service'] as const) {
         { action: 'preview', operation: 'hide' },
         { action: 'preview', operation: 'exit' },
         { action: 'apply', operation: 'exit', review: 'removal-review' },
+        { action: 'inspect' },
         { action: 'stop', runId: 'cycle-11' },
       ]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

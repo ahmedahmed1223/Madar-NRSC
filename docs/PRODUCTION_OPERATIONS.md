@@ -16,7 +16,7 @@ SQLite مؤقتة و50 حسابًا وأربع محطات و5,000 خبر. يقي
 
 افتح مدار عبر HTTPS، وثبّته من تنبيه التثبيت أو قائمة المتصفح. على iPhone وiPad استخدم «مشاركة ← إضافة إلى الشاشة الرئيسية» في Safari. خيار «تذكّرني على هذا الجهاز» مخصص للأجهزة الخاصة ويعيد الجلسة ما دامت صالحة.
 
-1. بحساب موظف لديه سجل عمل، افتح «عملي ← سجل العمل ← سجل العمل دون اتصال». جهّز نسخة الجهاز بكلمة فتح مستقلة قبل فصل الشبكة.
+1. بحساب موظف لديه سجل عمل، افتح «عملي ← سجل العمل ← سجل العمل دون اتصال». جهّز نسخة الجهاز قبل فصل الشبكة. الوضع الافتراضي يشفر النسخة بمفتاح يديره المتصفح ويفتحها بجلسة مدار الصالحة. اختر عبارة مرور منفصلة عند استخدام جهاز مشترك.
 2. أعد فتح التطبيق دون اتصال، وافتح السجل المحلي وسجّل إنجازًا. أعد تحميل الصفحة مجددًا وتحقق من بقائه بانتظار المزامنة.
 3. أعد الاتصال بالحساب نفسه. تحقق من انتقال الإنجاز إلى السجل مرة واحدة ومن ظهور حالة الاعتماد المقرّرة لقسم الموظف. يعيد التطبيق الطلب إذا انقطع الرد بعد الحفظ، ويتعرف الخادم على الطلب المكرر.
 4. افتح «الإعدادات» وابحث عن «دروب بوكس» أو «تحديث الإصدار». تحقق من الوصول للقسم المقصود ومن بقاء البحث والقيم المدخلة عند إلغاء الانتقال من نموذج معدّل.
@@ -140,7 +140,7 @@ on these backups for production recovery.
 
 ## Recovery Drill
 
-Restore into an isolated environment, never over the live database during verification.
+Restore into an isolated environment for verification. For a live recovery, schedule a maintenance window and stop newsroom writes, uploads and background jobs while the original storage is preserved and the recovery decision is recorded.
 Verify every manifest hash, stop the target server, then restore `newsroom.sqlite` and
 `uploads/` together into an empty `DATA_DIR`. Preserve the original live volume first.
 Start the same application version and test login, media access and a newsroom workflow.

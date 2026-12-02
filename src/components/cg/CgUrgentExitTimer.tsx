@@ -14,6 +14,7 @@ interface Props {
   verifyTarget: (signal?: AbortSignal) => Promise<void>;
   onDeadline?: (scheduled: boolean) => void;
   statusKnown: boolean;
+  readingFresh?: boolean;
   canAir: boolean;
   blocked: boolean;
   refresh: () => Promise<unknown>;
@@ -52,7 +53,7 @@ function TimerCountdown({ hideAt, onElapsed }: { hideAt: number; onElapsed: () =
 }
 
 /** Mount once per observed manual scene so a replacement cannot inherit its deadline or review. */
-export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget, onDeadline, statusKnown, canAir, blocked, refresh }: Props) {
+export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget, onDeadline, statusKnown, readingFresh = statusKnown, canAir, blocked, refresh }: Props) {
   const path = '/urgent/layers/' + layer + '/exit-timer';
   const [open, setOpen] = useState(false);
   const [seconds, setSeconds] = useState(15);
@@ -148,8 +149,8 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget,
   });
 
   return <div className="space-y-2">
-    {hideAt && <TimerCountdown key={hideAt} hideAt={hideAt} onElapsed={refresh} />}
-    {hideAt && (!statusKnown || inspectionError) && <p className="text-xs text-slate-700">يظهر آخر موعد مؤكد. تعذّر تحديث حالة العرض.</p>}
+    {hideAt && readingFresh && <TimerCountdown key={hideAt} hideAt={hideAt} onElapsed={refresh} />}
+    {hideAt && (!readingFresh || inspectionError) && <p className="text-xs text-slate-700">يظهر آخر موعد مؤكد. تعذّر تحديث حالة العرض.</p>}
     <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled={!statusKnown || blocked} onClick={() => {
       command.clearError();
       setOpen(true);

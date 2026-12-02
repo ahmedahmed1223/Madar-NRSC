@@ -57,6 +57,7 @@ test('director instructions reach fullscreen prompter and studio independently',
     await mirror.goto(`/studio-screen/${id}`);
     const mirrorWall = mirror.getByTestId('studio-wall');
     for (const display of [wall, mirrorWall]) {
+      await expect(display).toBeVisible();
       await expect(display.getByRole('button', { name: 'صوت التوجيهات' })).toHaveCount(0);
     }
     await admin.page.goto(`/on-air/${id}`);
