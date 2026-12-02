@@ -11,9 +11,11 @@ export async function sync(page: Page, ops: Record<string, unknown>[]) {
 }
 
 export async function revealWorkControls(surface: Page | FrameLocator) {
-  await expect(surface.locator('main')).toBeVisible();
-  const setup = surface.getByRole('region', { name: 'الإعداد السريع للنظام' });
-  if (await setup.isVisible()) await setup.getByRole('button', { name: /^إكمال الإعداد لاحق/ }).click();
+  const main = surface.locator('main:visible');
+  const postpone = surface.getByRole('button', { name: /^إكمال الإعداد لاحق/ });
+  await expect(main.or(postpone).first()).toBeVisible();
+  if (await postpone.isVisible()) await postpone.click();
+  await expect(main).toBeVisible();
 }
 
 /** A real sandboxed same-origin embed, not an HTML replica of the controls. */
