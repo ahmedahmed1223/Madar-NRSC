@@ -78,6 +78,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         const current = context.db.getRow(collection, id);
         if (collection === 'shiftHandovers' || collection === 'handoverReceipts') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار تسليم الوردية المخصص' } as SyncOpResult;
         const before = current?.d ?? null;
+        if (collection === 'notifications' && !current && op.op === 'upsert' &&
+            ((typeof op.baseV === 'number' && op.baseV > 0) || context.db.getRow(collection, id, true))) {
+          return { ok: false, code: 'NOT_FOUND', message: 'لم يعد التنبيه متاحاً' } as SyncOpResult;
+        }
         const taskTrash = isTaskTrashCollection(collection);
         if (collection === 'media' && before?.deletedAt && !restore && op.op === 'upsert') {
           return { ok: false, code: 'FORBIDDEN', message: 'استعد المادة من سلة المحذوفات قبل تعديلها' } as SyncOpResult;

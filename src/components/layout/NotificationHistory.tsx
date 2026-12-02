@@ -8,7 +8,7 @@ import type { User } from '../../types';
 import { NotificationInbox } from './NotificationInbox';
 
 const PAGE_SIZE = 25;
-const FILTERS = [{ id: 'all', label: 'الكل' }, { id: 'unread', label: 'غير المقروءة' }] as const;
+const FILTERS = [{ id: 'all', label: 'الكل' }, { id: 'unread', label: 'غير المقروءة' }, { id: 'read', label: 'المقروءة' }] as const;
 type Filter = typeof FILTERS[number]['id'];
 
 export function NotificationHistory({ currentUser }: { currentUser: User }) {
@@ -20,15 +20,17 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
     ? apiService.getMyNotifications().sort((a, b) =>
       (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || a.id.localeCompare(b.id))
     : [], [userId, revision]);
-  const selected = filter === 'unread' ? notices.filter(notice => !notice.isRead) : notices;
+  const selected = filter === 'all' ? notices : notices.filter(notice => notice.isRead === (filter === 'read'));
   const inbox = {
     ...groupNotifications(selected.slice(0, limit), userId, {}, Date.now()),
     unreadCount: notices.filter(notice => !notice.isRead).length,
   };
 
   return <NotificationInbox
+    key={userId}
     inbox={inbox}
     userId={userId}
+    selectionScope={filter}
     onMarkAllRead={() => { if (apiService.getCurrentUser().id === userId) apiService.markAllNotificationsRead(); }}
     onMarkRead={id => { if (apiService.getCurrentUser().id === userId) apiService.markNotificationRead(id); }}
     pathFor={notice => notificationInboxPath(notice.linkUrl, screen => RbacService.canOpenScreen(currentUser, screen))}

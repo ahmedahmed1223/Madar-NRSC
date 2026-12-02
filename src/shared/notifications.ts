@@ -33,6 +33,14 @@ export function requiresNotificationAcknowledgment(notice: { urgent?: boolean; c
   return !!notice.urgent && ['assignment', 'request', 'bulletin'].includes(notice.category || '');
 }
 
+export function canDeleteNotification(
+  notice: { userId: string; isRead?: boolean; urgent?: boolean; category?: string },
+  userId: string,
+): boolean {
+  return notice.userId === userId && notice.userId !== 'all' &&
+    (notice.isRead === true || !requiresNotificationAcknowledgment(notice));
+}
+
 export type DeliveryChannel = 'email' | 'push';
 
 export interface NotificationPrefs {

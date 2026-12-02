@@ -15,7 +15,7 @@ import { accountSecurityAdminError } from './permissionChanges';
 import {
   LOCKOUT_MS, MAX_FAILED_LOGINS, buildAuthContext, clearSessionCookie, getDummyHash,
   hashPassword, loadRoles, markTemporaryPassword, temporaryPasswordExpired, newSessionToken,
-  requireAuth, requirePermission, sessionIdFromToken, setSessionCookie,
+  refreshOfflineWorkLogSessionCookie, requireAuth, requirePermission, sessionIdFromToken, setSessionCookie,
   validatePasswordStrength, verifyPassword,
 } from './auth';
 
@@ -101,6 +101,7 @@ export function authenticationRouter(options: {
       db.writeRow('users', user.id, updatedUser, db.getRow('users', user.id)!.p, user.id);
       audit(user, 'LOGIN', 'USER', user.id, 'INFO', `تسجيل دخول ناجح: ${user.fullName}`, req.ip);
       setSessionCookie(res, token, config, remembered ? ttl : undefined);
+      refreshOfflineWorkLogSessionCookie(req, res, config, cred.mustChangePassword ? undefined : session, remembered);
       const ctx = buildAuthContext(db, updatedUser, session.id);
       res.json({ success: true, ...publicUser(updatedUser, cred.mustChangePassword, ctx.permissions), trashRetentionDays: config.retention.trashDays });
     })
@@ -112,6 +113,7 @@ export function authenticationRouter(options: {
       audit(req.auth.user, 'LOGOUT', 'USER', req.auth.user.id, 'INFO', `تسجيل خروج: ${req.auth.user.fullName}`, req.ip);
     }
     clearSessionCookie(res, config);
+    refreshOfflineWorkLogSessionCookie(req, res, config, undefined);
     res.json({ success: true });
   });
 
@@ -163,11 +165,16 @@ export function authenticationRouter(options: {
     // The sign-in screen asks with ?optional=1: «nobody signed in» is an answer, not an error (no 401 in the console).
     if (!req.auth && req.query.optional === '1') {
       res.setHeader('Cache-Control', 'no-store');
+      refreshOfflineWorkLogSessionCookie(req, res, config, undefined);
       return res.json({ success: true, user: null });
     }
     next();
   }, requireAuth, (req, res) => {
     const cred = db.getCredentials(req.auth!.user.id);
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.get('X-NRCS-Client') === 'web') {
+      refreshOfflineWorkLogSessionCookie(req, res, config, cred?.mustChangePassword ? undefined : db.getSession(req.auth!.sessionId) ?? undefined);
+    }
     res.json({ success: true, ...publicUser(req.auth!.user, !!cred?.mustChangePassword, req.auth!.permissions), trashRetentionDays: config.retention.trashDays });
   });
 

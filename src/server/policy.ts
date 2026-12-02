@@ -1,7 +1,7 @@
 import { announcementCanRead } from '../shared/announcements';
 import { mayHandleDepartmentRequest, mayReadDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
 import { taskScheduleError, taskDependencyError } from '../shared/taskScheduling';
-import { NEWS_KEYWORD_NOTICE_PREFIX, prefsError } from '../shared/notifications';
+import { canDeleteNotification, NEWS_KEYWORD_NOTICE_PREFIX, prefsError, requiresNotificationAcknowledgment } from '../shared/notifications';
 import { CATEGORY_HAS_CHILDREN, categoryParentError } from '../shared/newsCategories';
 import { savedNewsFilterError } from '../shared/savedNewsFilters';
 import { guestFollowUpError } from '../shared/guestFollowUp';
@@ -628,17 +628,23 @@ const mediaPolicy: Policy = (input) => {
 };
 
 const notificationsPolicy: Policy = ({ auth, kind, before, after }) => {
+  if (kind === 'delete') {
+    if (before?.userId !== auth.user.id) return DENIED;
+    return canDeleteNotification(before, auth.user.id) ? null : 'أقرّ قراءة التنبيه العاجل قبل حذفه';
+  }
+  if (isSoftDelete(before, after) || (before && changed(before, after, 'userId'))) return DENIED;
+  if (before && requiresNotificationAcknowledgment(before) &&
+      (changed(before, after, 'urgent') || changed(before, after, 'category') ||
+        (changed(before, after, 'isRead') && before.userId !== auth.user.id))) return DENIED;
   if (before?.category === 'news-keyword') {
     if (before.userId !== auth.user.id) return DENIED;
-    if (kind === 'delete') return null;
-    const allowed = new Set(['isRead', 'deletedAt']);
+    const allowed = new Set(['isRead']);
     return Object.keys({ ...before, ...after }).some(key => !allowed.has(key) && changed(before, after, key)) ? DENIED : null;
   }
   if (after?.category === 'news-keyword' || after?.id?.startsWith(NEWS_KEYWORD_NOTICE_PREFIX)) return DENIED;
   if (assignedWorkOnly(auth.can)) {
     if (kind === 'create' || before?.userId !== auth.user.id) return DENIED;
-    if (kind === 'delete') return null;
-    const allowed = new Set(['isRead', 'deletedAt']);
+    const allowed = new Set(['isRead']);
     return Object.keys({ ...before, ...after }).some(key => !allowed.has(key) && changed(before, after, key)) ? DENIED : null;
   }
   if (kind === 'create') return null; // any signed-in user may notify a colleague

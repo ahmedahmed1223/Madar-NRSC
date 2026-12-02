@@ -1,12 +1,13 @@
-import { useRef, useState, type ReactNode } from 'react';
-import { Bell, Check, ChevronLeft, Clock, Settings2, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Bell, Check, ChevronLeft, Clock, Settings2, Trash2, X } from 'lucide-react';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
-import { categoryName, requiresNotificationAcknowledgment } from '../../shared/notifications';
+import { canDeleteNotification, categoryName, requiresNotificationAcknowledgment } from '../../shared/notifications';
 import { groupNoticeTargets, type groupNotifications } from '../../shared/notificationInbox';
 import type { AppNotification } from '../../types';
 import { parsePath } from '../../services/router';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
+import { confirmDialog } from '../../services/dialogs';
 import { isRequestClosed } from '../../shared/production';
 import { isStepOpen } from '../../shared/productionCards';
 import { taskAssigneeId } from '../../shared/assignedWork';
@@ -23,6 +24,7 @@ interface NotificationInboxProps {
   pathFor: (notification: AppNotification) => string | null;
   onNavigate: (path: string) => void;
   filters?: ReactNode;
+  selectionScope?: string;
   footer?: ReactNode;
 }
 
@@ -51,15 +53,84 @@ function noticeAction(path: string | null, userId: string) {
 }
 
 export function NotificationInbox({
-  inbox, userId, storageFailed, onClose, onMarkAllRead, onMarkRead, onSnooze, pathFor, onNavigate, filters, footer,
+  inbox, userId, storageFailed, onClose, onMarkAllRead, onMarkRead, onSnooze, pathFor, onNavigate, filters, selectionScope, footer,
 }: NotificationInboxProps) {
   const list = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  const [managing, setManaging] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
+  const deleteInProgress = useRef(false);
+  useEffect(() => setSelected(new Set()), [userId, selectionScope]);
   const sectionId = onClose ? 'notification-inbox' : 'notification-history';
   const titleId = sectionId + '-title';
   const visibleNotices = inbox.groups.flatMap(group => group.items);
   const hasUnread = visibleNotices.some(notice => !notice.isRead && notice.userId === userId && !requiresNotificationAcknowledgment(notice));
   const hasUnacknowledged = visibleNotices.some(notice => !notice.isRead && notice.userId === userId && requiresNotificationAcknowledgment(notice));
+  const canDelete = (notice: AppNotification) => canDeleteNotification(notice, userId) &&
+    (!requiresNotificationAcknowledgment(notice) || !dataStore.hasPendingWrite('notifications', notice.id));
+  const selectable = visibleNotices.filter(canDelete);
+  const selectedNotices = [...selectable, ...inbox.snoozed.filter(canDelete)].filter(notice => selected.has(notice.id));
+  const allShownSelected = selectable.length > 0 && selectable.every(notice => selected.has(notice.id));
+
+  const changeSelection = (ids: string[], checked: boolean) => {
+    setSelected(previous => {
+      const next = new Set(previous);
+      ids.forEach(id => checked ? next.add(id) : next.delete(id));
+      return next;
+    });
+  };
+
+  const deleteNotices = async (notices: AppNotification[]) => {
+    if (!notices.length || deleteInProgress.current) return;
+    const ids = notices.map(notice => notice.id);
+    deleteInProgress.current = true;
+    try {
+      if (!await confirmDialog({
+        title: 'حذف الإشعارات',
+        message: notices.length === 1
+          ? `حذف «${notices[0].title}» من صندوق إشعاراتك؟`
+          : `حذف الإشعارات المحددة من صندوقك؟ العدد ${notices.length}.`,
+        confirmLabel: 'حذف',
+        danger: true,
+      })) return;
+      list.current?.focus({ preventScroll: true });
+      setDeleting(true);
+      setStatus({ text: 'جارٍ حذف الإشعارات…' });
+      const outcomes = await apiService.deleteMyNotifications(userId, ids);
+      const confirmed = outcomes.filter(outcome => outcome.ok).length;
+      const pending = outcomes.filter(outcome => outcome.pending).length;
+      const rejected = outcomes.filter(outcome => !outcome.ok && !outcome.pending);
+      const summaries = [
+        confirmed > 0 ? `تم حذف ${confirmed} من الإشعارات.` : '',
+        pending > 0 ? `${pending} من عمليات الحذف بانتظار المزامنة.` : '',
+        rejected.length > 0 ? `تعذّر حذف ${rejected.length} من الإشعارات. ${rejected[0].message || ''}` : '',
+      ].filter(Boolean);
+      setStatus({ text: summaries.join(' ').trim(), error: rejected.length > 0 });
+      changeSelection(outcomes.filter(outcome => outcome.ok || outcome.pending).map(outcome => outcome.id), false);
+    } catch (error) {
+      setStatus({ text: error instanceof Error ? error.message : 'تعذّر حذف الإشعارات.', error: true });
+    } finally {
+      deleteInProgress.current = false;
+      setDeleting(false);
+    }
+  };
+
+  const selectionControl = (notice: AppNotification) => managing && canDelete(notice) && (
+    <label className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-slate-100">
+      <input type="checkbox" aria-label={`تحديد الإشعار ${notice.title}`} className="size-4 accent-blue-700"
+        disabled={deleting} checked={selected.has(notice.id)}
+        onChange={event => changeSelection([notice.id], event.currentTarget.checked)} />
+    </label>
+  );
+  const deleteControl = (notice: AppNotification) => managing && canDelete(notice) && (
+    <button type="button" aria-label={`حذف الإشعار ${notice.title}`} title="حذف الإشعار"
+      className="grid size-11 shrink-0 place-items-center rounded-md text-rose-700 hover:bg-rose-50 focus-visible:outline-2 disabled:opacity-50"
+      disabled={deleting} onClick={() => void deleteNotices([notice])}>
+      <Trash2 className="size-4" aria-hidden="true" />
+    </button>
+  );
+
   const snooze = (id: string, value: boolean) => {
     list.current?.focus({ preventScroll: true });
     onSnooze?.(id, value);
@@ -92,6 +163,11 @@ export function NotificationInbox({
             <X className="size-4" aria-hidden />
           </button>}
           {filters}
+          <button type="button" aria-pressed={managing} disabled={deleting} className={actionClass}
+            onClick={() => { setManaging(!managing); setSelected(new Set()); }}>
+            <Trash2 className="size-4" aria-hidden="true" />
+            {managing ? 'إنهاء إدارة الإشعارات' : 'إدارة الإشعارات'}
+          </button>
           {hasUnread && (
             <button type="button" onClick={() => { list.current?.focus({ preventScroll: true }); onMarkAllRead(); }} className={`${actionClass} ${onClose ? 'w-full' : ''}`}>
               <Check className="w-3 h-3" aria-hidden="true" />
@@ -99,6 +175,21 @@ export function NotificationInbox({
             </button>
           )}
         </header>
+
+        {managing && <div role="group" aria-label="إدارة حذف الإشعارات" className="shrink-0 border-b border-slate-200 px-3 py-1">
+          <div className="flex flex-wrap items-center gap-x-2">
+            <button type="button" className={`${actionClass} disabled:opacity-50`} disabled={deleting || !selectable.length}
+              onClick={() => changeSelection(selectable.map(notice => notice.id), !allShownSelected)}>
+              {allShownSelected ? 'إلغاء تحديد الظاهر' : 'تحديد الظاهر'}
+            </button>
+            <button type="button" className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-bold text-rose-700 hover:bg-rose-50 focus-visible:outline-2 disabled:opacity-50"
+              disabled={deleting || !selectedNotices.length} onClick={() => void deleteNotices(selectedNotices)}>
+              <Trash2 className="size-4" aria-hidden="true" /> حذف المحدد
+              {selectedNotices.length > 0 && <span className="tabular-nums">({selectedNotices.length})</span>}
+            </button>
+          </div>
+          {hasUnacknowledged && <p className="pb-2 text-xs text-slate-600">يتاح حذف التنبيه العاجل بعد إقرار قراءته.</p>}
+        </div>}
 
         {storageFailed && <p role="status" className="px-4 py-2 text-xs text-amber-800 bg-amber-50">تعذّر حفظ التأجيل على الجهاز. يسري حتى مغادرة الصفحة.</p>}
         {status && <p role={status.error ? 'alert' : 'status'} className={`px-4 py-2 text-xs ${status.error ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-700'}`}>{status.text}</p>}
@@ -121,7 +212,8 @@ export function NotificationInbox({
                   return (
                     <li key={notice.id} className={`px-4 py-2.5 ${notice.isRead ? '' : 'bg-blue-50/40'}`}>
                       {index === 0 && entries.length > 1 && <p className="pb-1 text-xs font-semibold text-slate-700">إشعارات عن المادة نفسها ({entries.length})</p>}
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        {selectionControl(notice)}
                         {path ? <button type="button" className="flex min-h-11 sm:min-h-9 min-w-0 items-center gap-1 rounded-md text-start text-xs font-bold text-blue-700 hover:underline focus-visible:outline-2" onClick={() => {
                           if (markable && !needsAck) onMarkRead(notice.id);
                           onNavigate(path);
@@ -129,7 +221,10 @@ export function NotificationInbox({
                           <span id={noticeTitleId} className="min-w-0 break-words">{notice.title}</span>
                           <ChevronLeft className="w-3 h-3 shrink-0" aria-hidden="true" />
                         </button> : <span id={noticeTitleId} className={`min-w-0 break-words text-xs font-bold ${notice.urgent ? 'text-rose-800' : 'text-slate-800'}`}>{notice.title}</span>}
-                        {!notice.isRead && <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0 mt-1"><span className="sr-only">غير مقروء</span></span>}
+                        <div className="ms-auto flex shrink-0 items-center gap-2">
+                          {!notice.isRead && <span className="size-2 rounded-full bg-blue-600"><span className="sr-only">غير مقروء</span></span>}
+                          {deleteControl(notice)}
+                        </div>
                       </div>
                       <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">{notice.message}</p>
                       {action && <p className="mt-1 break-words text-xs font-semibold text-blue-700">
@@ -163,7 +258,9 @@ export function NotificationInbox({
             <ul className="divide-y divide-slate-100">
               {inbox.snoozed.map((notice) => (
                 <li key={notice.id} className="flex items-center justify-between gap-2 px-4 py-1 text-xs text-slate-700">
-                  <span className="min-w-0 break-words">{notice.title}</span>
+                  {selectionControl(notice)}
+                  <span className="min-w-0 flex-1 break-words">{notice.title}</span>
+                  {deleteControl(notice)}
                   <button type="button" aria-label={`إلغاء التأجيل: ${notice.title}`} className={`${actionClass} shrink-0`} onClick={() => snooze(notice.id, false)}>إلغاء التأجيل</button>
                 </li>
               ))}

@@ -164,6 +164,10 @@ export class SyncService {
     }
     if (row.c === 'shiftHandovers' || row.c === 'handoverReceipts') return false;
     if (isPrivateRecord(row.c) && row.deleted) return this.db.privateRecordOwner(row.c, row.id) === auth.user.id;
+    if (row.c === 'notifications' && row.deleted) {
+      const recipient = this.db.notificationTombstoneRecipient(row.id);
+      return recipient === auth.user.id || recipient === 'all';
+    }
     // A changed assigned-work scope prompts a fresh bootstrap; no hidden IDs travel as tombstones.
     if (row.deleted && assignedWorkOnly(auth.can)) return false;
     if (row.deleted && row.c === 'tasks' && auth.departmentTaskMembers?.()) return false;

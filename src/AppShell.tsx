@@ -75,6 +75,7 @@ export default function AppShell() {
 
   const enter = useCallback(async (session: SessionInfo) => {
     if (session.mustChangePassword) {
+      lockWorkLog();
       setPhase('change-password');
       return;
     }
@@ -122,7 +123,10 @@ export default function AppShell() {
         const session = await authClient.fetchSession(true);
         if (!disposed) {
           if (session) await enter(session);
-          else setPhase('login');
+          else {
+            lockWorkLog();
+            setPhase('login');
+          }
         }
       } catch {
         if (!disposed) setPhase('offline');
@@ -202,7 +206,8 @@ export default function AppShell() {
 
   const offlineWorkLog = workLogStarted && <div hidden={!workLogOpen} className="fixed inset-0 z-[120]">
     <Suspense fallback={<FullScreenMessage><span role="status">جارٍ فتح السجل المحلي…</span></FullScreenMessage>}>
-      <OfflineWorkLog visible={workLogOpen} currentUserId={phase === 'ready' ? authClient.getSession()?.user.id : undefined} close={() => setWorkLogOpen(false)} />
+      <OfflineWorkLog visible={workLogOpen} currentUserId={authClient.getSession()?.user.id}
+        canVerifyOnline={phase === 'ready'} close={() => setWorkLogOpen(false)} />
     </Suspense>
   </div>;
 
@@ -218,12 +223,7 @@ export default function AppShell() {
 
   if (phase === 'offline') return screen(<OfflineMessage retry={() => retryBoot.current()} workLog={workLogReady ? openWorkLog : undefined} />);
 
-  if (phase === 'login') return screen(<>
-    <LoginView onLogin={handleLogin} notice={notice} />
-    {workLogReady && <div className="flex justify-center bg-slate-50 p-3" dir="rtl">
-      <button type="button" onClick={openWorkLog} className="min-h-11 rounded-lg border border-slate-300 px-4 font-semibold">فتح سجل العمل المحلي</button>
-    </div>}
-  </>);
+  if (phase === 'login') return screen(<LoginView onLogin={handleLogin} notice={notice} />);
 
   if (phase === 'change-password') {
     return screen(<ChangePasswordView forced onSubmit={handleChangePassword} onLogout={handleLogout} loggingOut={loggingOut} logoutError={logoutError} />);

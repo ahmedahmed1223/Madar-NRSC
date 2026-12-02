@@ -89,8 +89,15 @@ test('a remembered employee records an achievement after reopening offline and r
     expect((await context.cookies()).some(cookie => cookie.httpOnly && cookie.expires > Date.now() / 1000)).toBe(true);
     await page.goto('/work-log');
     await page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
+    await page.getByRole('radio', { name: /عبارة مرور منفصلة/ }).check();
     await page.getByLabel('كلمة فتح السجل').fill(secret);
     await page.getByRole('button', { name: 'تجهيز السجل', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'تسجيل إنجاز', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'قفل السجل', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'تسجيل إنجاز', exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('كلمة فتح السجل')).toHaveValue('');
+    await page.getByLabel('كلمة فتح السجل').fill(secret);
+    await page.getByRole('button', { name: 'فتح السجل', exact: true }).click();
     await expect(page.getByRole('button', { name: 'تسجيل إنجاز', exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(async () => Boolean(await caches.match('/active-app', { cacheName: 'madar-control-app' })))).toBe(true);
     await context.setOffline(true);
@@ -153,4 +160,86 @@ test('mobile menu switches between simple and professional and remembers the cho
     await menu.getByRole('button', { name: 'احترافي' }).click();
     await expect(page.locator('#workspace-navigation').getByRole('group', { name: 'إدارة النظام' })).toBeVisible();
   } finally { await close(); }
+});
+
+test('device-protected Work Log reopens only for its eligible browser session and retains local drafts', async ({ browser }) => {
+  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 360, height: 800 } });
+  const context = page.context();
+  const open = () => page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
+  const reopen = () => page.getByRole('button', { name: 'فتح سجل العمل دون اتصال', exact: true }).click();
+  try {
+    await page.goto('/work-log');
+    await open();
+    await page.getByRole('radio', { name: 'حماية على هذا الجهاز' }).check();
+    await expect(page.getByLabel('كلمة فتح السجل')).toHaveCount(0);
+    await page.getByRole('button', { name: 'تجهيز السجل', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'تسجيل إنجاز' })).toBeVisible();
+    const storedKey = await page.evaluate(() => new Promise<{ algorithm: string; extractable: boolean }>((resolve, reject) => {
+      const db = indexedDB.open('madar-offline-work-log-v1', 1);
+      db.onerror = () => reject(db.error);
+      db.onsuccess = () => {
+        const tx = db.result.transaction('encrypted', 'readonly');
+        const record = tx.objectStore('encrypted').get('profile');
+        tx.oncomplete = () => {
+          db.result.close();
+          const key = record.result.device.key as CryptoKey;
+          resolve({ algorithm: key.algorithm.name, extractable: key.extractable });
+        };
+        tx.onabort = () => reject(tx.error);
+      };
+    }));
+    expect(storedKey).toEqual({ algorithm: 'AES-GCM', extractable: false });
+    await expect.poll(() => page.evaluate(async () => Boolean(await caches.match('/active-app', { cacheName: 'madar-control-app' })))).toBe(true);
+
+    await context.setOffline(true);
+    await page.reload();
+    await reopen();
+    await page.getByRole('button', { name: 'فتح السجل', exact: true }).click();
+    await page.getByRole('button', { name: 'تسجيل إنجاز' }).click();
+    await page.getByRole('button', { name: 'حفظ الإنجاز على الجهاز' }).click();
+    await expect(page.getByText('مسودة محلية', { exact: true })).toBeVisible();
+    await page.reload();
+    await reopen();
+    await page.getByRole('button', { name: 'فتح السجل', exact: true }).click();
+    await expect(page.getByText('مسودة محلية', { exact: true })).toBeVisible();
+
+    await context.clearCookies();
+    await page.reload();
+    await reopen();
+    await expect(page.getByRole('button', { name: 'فتح السجل', exact: true })).toHaveCount(0);
+    await expect(page.getByText('مسودة محلية', { exact: true })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'العودة إلى مدار' }).click();
+    await context.setOffline(false);
+    await page.reload();
+    await page.locator('#login-email').fill('editor@akhbar.tv');
+    await page.locator('#login-password').fill(DEMO_PASSWORD);
+    await page.locator('button[type=submit]').click();
+    await enterWorkspace(page);
+    await page.goto('/work-log');
+    await open();
+    await page.getByRole('button', { name: 'فتح السجل', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('تخص حسابًا آخر');
+    await expect(page.getByText('مسودة محلية', { exact: true })).toHaveCount(0);
+
+    // The original owner can verify a new session online without overwriting the local vault.
+    await context.clearCookies();
+    await page.reload();
+    await page.locator('#login-email').fill('journalist@akhbar.tv');
+    await page.locator('#login-password').fill(DEMO_PASSWORD);
+    await page.locator('button[type=submit]').click();
+    await enterWorkspace(page);
+    await page.goto('/work-log');
+    await open();
+    await page.getByRole('button', { name: 'فتح السجل', exact: true }).click();
+    await expect(page.getByText('مسودة محلية', { exact: true })).toBeVisible();
+
+    const logout = await page.request.post('/api/v1/auth/logout', { headers: { 'X-NRCS-Client': 'web' } });
+    expect(logout.ok()).toBe(true);
+    await expect(page.getByText('مسودة محلية', { exact: true })).toHaveCount(0);
+    await context.setOffline(true);
+    await page.reload();
+    await reopen();
+    await expect(page.getByRole('button', { name: 'فتح السجل', exact: true })).toHaveCount(0);
+  } finally { await context.close(); }
 });
