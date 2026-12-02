@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Pencil, Plus, RefreshCw, SkipForward, Trash2, Undo2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgField, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
@@ -16,6 +17,7 @@ export interface Bulletin {
 type Designs = { designs: { key: string; label: string }[] };
 type RowEdit = { revision: number; rowId?: string; values: Record<string, string> };
 type NameMode = 'create' | 'copy' | 'rename' | 'design';
+const iconAction = ' inline-flex items-center justify-center gap-1.5';
 
 export function CgBulletins(props: CgPanelProps) {
   const { station, canEdit } = props;
@@ -29,8 +31,8 @@ export function CgBulletins(props: CgPanelProps) {
   if (id) return <CgBulletinEditor key={id} {...props} id={id} onSelect={setId} />;
   return <section className={cgPanel}>
     <CgTitle title="مكتبة الموجز" note={list.data && list.data.total + ' موجز في القائمة'}>
-      <button type="button" className={cgButton} onClick={() => void list.refresh()}>تحديث</button>
-      {canEdit && <button type="button" className={cgPrimary} onClick={() => setCreating(true)}>إنشاء موجز</button>}
+      <button type="button" className={cgButton + iconAction} onClick={() => void list.refresh()}><RefreshCw size={16} aria-hidden="true" />تحديث</button>
+      {canEdit && <button type="button" className={cgPrimary + iconAction} onClick={() => setCreating(true)}><Plus size={16} aria-hidden="true" />إنشاء موجز</button>}
     </CgTitle>
     <form className={cgRow} onSubmit={event => { event.preventDefault(); setSearch(term); setPage(0); }}>
       <input aria-label="بحث الموجز" type="search" className={cgInput + ' sm:max-w-sm'} value={term} onChange={event => setTerm(event.target.value)} />
@@ -96,13 +98,14 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
         <div className={cgRow + ' justify-between'}>
           <h3 className="font-bold">الصف {rank} · {row.skipped ? 'مستبعد من العرض' : 'ضمن العرض'}</h3>
           {canEdit && <div role="group" aria-label={'إجراءات الصف ' + rank} className={cgRow}>
-            <button type="button" className={cgButton} disabled={disabled} onClick={() => setRowEdit({ revision: bulletin.revision, rowId: row.id, values: row.values })}>تعديل الصف</button>
+            <button type="button" className={cgButton + iconAction} disabled={disabled} onClick={() => setRowEdit({ revision: bulletin.revision, rowId: row.id, values: row.values })}><Pencil size={16} aria-hidden="true" />تعديل الصف</button>
             <CgReorderButtons label={'الصف ' + rank} canUp={rank > 1} canDown={rank < bulletin.total} disabled={disabled} onMove={write} />
-            <button type="button" className={cgButton} disabled={disabled} onClick={() => write('skip')}>
+            <button type="button" className={cgButton + iconAction} disabled={disabled} onClick={() => write('skip')}>
+              {row.skipped ? <Undo2 size={16} aria-hidden="true" /> : <SkipForward size={16} aria-hidden="true" />}
               {row.skipped ? 'إعادة للعرض' : 'تخطّي الصف'}
             </button>
-            <button type="button" className={cgRemove} disabled={disabled}
-              onClick={async () => { if (await confirmDialog('حذف الصف من الموجز؟')) write('remove'); }}>إزالة الصف</button>
+            <button type="button" className={cgRemove + iconAction} disabled={disabled}
+              onClick={async () => { if (await confirmDialog('حذف الصف من الموجز؟')) write('remove'); }}><Trash2 size={16} aria-hidden="true" />إزالة الصف</button>
           </div>}
         </div>
         <dl className="grid gap-2 sm:grid-cols-2">{bulletin.fields.map(field => <div className="min-w-0 break-words text-sm" key={field.name}>
