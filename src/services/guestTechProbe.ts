@@ -24,7 +24,7 @@ export async function testGuestDevices(video: HTMLVideoElement): Promise<Omit<Gu
   const result = { camera: false, microphone: false, light: false };
   if (!navigator.mediaDevices?.getUserMedia) return result;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
     try {
       video.srcObject = stream;
       await video.play();

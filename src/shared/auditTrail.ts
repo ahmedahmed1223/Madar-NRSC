@@ -34,6 +34,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   STATION_CHANGE: 'تعديل المحطات', STATION_REMOVE: 'حذف محطة', DEPARTMENT_CHANGE: 'تعديل الأقسام الإدارية',
   BROADCAST_LOCK: 'تفعيل قفل البث', BROADCAST_UNLOCK: 'رفع قفل البث',
   STORAGE_UPDATE: 'تعديل التخزين',
+  BULLETIN_IMPORT: 'استيراد إعداد نشرة',
+  OFFLINE_AIR_IMPORT: 'استيراد سجل بث دون اتصال',
+  WORK_LOG_CREATE: 'توثيق إنجاز',
+  WORK_LOG_REVIEW: 'مراجعة إنجاز',
+  WORK_LOG_CONFIG: 'تعديل نماذج سجل العمل',
 };
 export const auditActionName = (action: string) => AUDIT_ACTION_LABELS[action] || action;
 

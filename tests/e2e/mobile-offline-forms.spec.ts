@@ -67,11 +67,11 @@ test('install guidance reaches a narrow screen and opens the browser install dia
       });
       window.dispatchEvent(event);
     });
-    await expect(page.getByRole('button', { name: 'تثبيت مدار', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'تثبيت مدار', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'تثبيت التطبيق' }).click();
+    const install = page.getByRole('button', { name: 'تثبيت تطبيق مدار', exact: true });
+    await expect(install).toBeVisible();
+    await install.click();
     await expect(page.locator('body')).toHaveAttribute('data-install-prompted', 'true');
-    await expect(page.getByRole('button', { name: 'تثبيت مدار', exact: true })).toHaveCount(0);
+    await expect(install).toHaveCount(0);
   } finally { await close(); }
 });
 

@@ -20,7 +20,7 @@ jobs:
   verify-and-build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     services:
       postgres:
         image: postgres:19.0-trixie
@@ -54,7 +54,7 @@ jobs:
         with:
           node-version: '26.13.1'
           cache: npm
-      - name: Verify the exact commit passed main CI
+      - name: Verify the exact commit passed main CI, browser suite and database compatibility
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
@@ -62,8 +62,11 @@ jobs:
           sha="$(git rev-parse HEAD)"
           git merge-base --is-ancestor "$sha" origin/main
           test "$(node -p 'require("./package.json").version')" = "$RELEASE_VERSION"
-          conclusion="$(gh run list --workflow ci.yml --branch main --commit "$sha" --limit 1 --json conclusion --jq '.[0].conclusion')"
-          test "$conclusion" = success
+          for wf in ci.yml browser-suite.yml database-compatibility.yml; do
+            conclusion="$(gh run list --workflow "$wf" --branch main --commit "$sha" --limit 1 --json conclusion --jq '.[0].conclusion')"
+            echo "$wf: $conclusion"
+            test "$conclusion" = success
+          done
       - run: npm ci
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
@@ -76,7 +79,7 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
       - name: Complete isolated browser suite
         env:
-          E2E_FILE_WORKERS: '2'
+          E2E_FILE_WORKERS: '3'
           POSTGRES_URL: postgresql://madar_candidate:madar_candidate@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_candidate
           DATABASE_ENGINE: sqlite
         run: node tests/e2e/run-isolated.mjs

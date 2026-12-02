@@ -13,6 +13,7 @@ import { Badge } from '../common/Badge';
 import { SegmentModal } from './SegmentModal';
 import { DropEvent, SortableItem, SortableList, SortableScope } from '../dnd/Sortable';
 import { notify } from '../../services/notify';
+import { confirmDialog } from '../../services/dialogs';
 import { ExportMenu, docContext } from '../common/ExportMenu';
 import { episodeRundownDoc, presenterSheetDoc } from '../../services/documents/builders';
 import { autocueDoc, episodePreparationDoc } from '../../services/documents/productionScripts';
@@ -127,10 +128,26 @@ export const RundownTable: React.FC<RundownTableProps> = ({
     moveById(displayedSegments[index].id, displayedSegments[targetIdx].id);
   };
 
-  const handleDelete = (segmentId: string) => {
+  const handleDelete = async (segmentId: string) => {
     if (!canEdit) return;
+    const target = segments.find((s) => s.id === segmentId);
+    if (!target) return;
+    const ok = await confirmDialog({
+      title: 'حذف الفقرة من الرانداون',
+      message: `هل تريد حذف الفقرة «${target.title || 'فقرة بلا عنوان'}»؟`,
+      confirmLabel: 'حذف',
+      cancelLabel: 'إلغاء',
+      danger: true,
+    });
+    if (!ok) return;
+    const previous = segments;
     const filtered = segments.filter((s) => s.id !== segmentId);
     onUpdateRundown(filtered);
+    notify({
+      type: 'info',
+      message: `تم حذف الفقرة «${target.title || 'فقرة بلا عنوان'}»`,
+      action: { label: 'تراجع', run: () => onUpdateRundown(previous) },
+    });
   };
 
   const handleSaveSegment = (segmentData: Partial<RundownSegment>) => {
@@ -604,7 +621,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                             <button
                               type="button"
                               onClick={() => handleMove(idx, 'DOWN')}
-                              disabled={idx === segments.length - 1}
+                              disabled={idx === displayedSegments.length - 1}
                               className="p-1.5 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-md disabled:opacity-30 disabled:hover:bg-transparent"
                               title="تحريك لأسفل"
                             >

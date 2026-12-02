@@ -239,6 +239,8 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
             </label>}
           </fieldset>
           <FormSaveBar saving={busy}>
+            <button type="button" disabled={busy} onClick={() => setDraft(null)}
+              className="min-h-11 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">إلغاء</button>
             <button type="submit" className={primary} disabled={busy || pending(draft.id) || !draft.title.trim()}>حفظ المهمة</button>
           </FormSaveBar>
         </form>}

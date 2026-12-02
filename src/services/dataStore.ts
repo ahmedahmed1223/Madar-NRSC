@@ -494,15 +494,8 @@ export class DataStore {
   }
 
   mergeSearchRows(rows: EntityRow[]) {
-    const touched = new Set<CollectionName>();
-    for (const row of rows) {
-      const key = keyOf(row.c, row.id);
-      if (this.dirty.has(key) || this.inFlight.has(key)) continue;
-      if ((this.meta.get(row.c)?.get(row.id)?.v ?? 0) > row.v) continue;
-      this.replaceLocal(row.c, row, true);
-      touched.add(row.c);
-    }
-    if (touched.size) this.emit({ type: 'data-changed', collections: [...touched], remote: true });
+    const touched = this.mergeCollectionRows(rows);
+    if (touched.length) this.emit({ type: 'data-changed', collections: touched, remote: true });
   }
 
   private mergeCollectionRows(rows: EntityRow[]): CollectionName[] {

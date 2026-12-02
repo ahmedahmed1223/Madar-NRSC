@@ -50,8 +50,8 @@ interface EpisodePlannerProps {
 const TYPE_META: Record<string, { label: string; icon: any; tone: string }> = {
   INTRO: { label: 'مقدمة', icon: Sparkles, tone: 'text-amber-700 bg-amber-50' },
   REPORT: { label: 'تقرير مصور', icon: Film, tone: 'text-blue-700 bg-blue-50' },
-  NEWS_ITEM: { label: 'خبر', icon: Tv, tone: 'text-indigo-700 bg-indigo-50' },
-  LIVE_INTERVIEW: { label: 'مقابلة', icon: Mic, tone: 'text-purple-700 bg-purple-50' },
+  NEWS_ITEM: { label: 'خبر', icon: Tv, tone: 'text-sky-700 bg-sky-50' },
+  LIVE_INTERVIEW: { label: 'مقابلة', icon: Mic, tone: 'text-violet-700 bg-violet-50' },
   DISCUSSION: { label: 'نقاش', icon: Users, tone: 'text-emerald-700 bg-emerald-50' },
   BREAK: { label: 'فاصل', icon: Clock, tone: 'text-slate-600 bg-slate-100' },
   OUTRO: { label: 'ختام', icon: Volume2, tone: 'text-rose-700 bg-rose-50' },

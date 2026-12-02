@@ -1,7 +1,7 @@
 {
   "name": "madar-nrcs",
   "private": true,
-  "version": "5.9.0",
+  "version": "5.10.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit && tsc --project tsconfig.strict.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run lint && npm test && npm run build",
+    "check": "npm run lint && npm test && npm run build && npm run check:bundles",
     "bench:newsroom": "tsx scripts/bench-newsroom.ts",
     "release:version": "node scripts/set-release-version.mjs",
     "test:e2e": "npm run build && node tests/e2e/run-isolated.mjs",

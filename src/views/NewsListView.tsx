@@ -650,7 +650,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       <span className="text-xs text-slate-600 tabular-nums" title={new Date(submitted).toLocaleString(appLocale(), zoneOptions())}>
                         بانتظار المراجعة منذ {minutes < 60 ? countLabel(minutes, { ...AR.minute, zero: 'أقل من دقيقة' }) : countLabel(Math.floor(minutes / 60), AR.hour)}
                       </span>
-                      <button type="button" onClick={() => setPreviewNews(item)} className="min-h-11 min-w-11 flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg" title="معاينة وسجل التدقيق" aria-label={`معاينة: ${item.title}`}>
+                      <button type="button" onClick={() => setPreviewNews(item)} className="min-h-11 min-w-11 flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg" title="معاينة وسجل التدقيق" aria-label="معاينة وسجل التدقيق">
                         <Eye className="w-4 h-4" />
                       </button>
                     </li>
@@ -851,8 +851,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                             onClick={() => setPreviewNews(item)}
                             className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 hidden sm:inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-slate-900 hover:bg-slate-100"
                             title="معاينة وسجل التدقيق"
+                            aria-label="معاينة وسجل التدقيق"
                           >
-                            <Eye className="w-4 h-4" />
+                            <Eye className="w-4 h-4" aria-hidden="true" />
                           </button>
 
                           {/* Edit */}
@@ -861,8 +862,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                             onClick={() => onEditNews(item.id)}
                             className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-blue-700 hover:bg-blue-50"
                             title={lock ? `يحرره الآن ${lock.userName} (فتح للقراءة)` : canEditNewsContent(can, currentUser.id, item) ? 'تحرير الخبر' : 'فتح الخبر للقراءة'}
+                            aria-label={lock ? `يحرره الآن ${lock.userName} (فتح للقراءة)` : canEditNewsContent(can, currentUser.id, item) ? 'تحرير الخبر' : 'فتح الخبر للقراءة'}
                           >
-                            {canEditNewsContent(can, currentUser.id, item) && !lock ? <Edit2 className="w-4 h-4" /> : <BookOpen className="w-4 h-4" />}
+                            {canEditNewsContent(can, currentUser.id, item) && !lock ? <Edit2 className="w-4 h-4" aria-hidden="true" /> : <BookOpen className="w-4 h-4" aria-hidden="true" />}
                           </button>
 
                           {/* Workflow actions offered only when the server will accept them */}
@@ -872,8 +874,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               onClick={() => handleOpenStatusModal(item, 'UNDER_REVIEW')}
                               className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-blue-700 hover:bg-blue-50"
                               title="إرسال للمراجعة"
+                              aria-label="إرسال للمراجعة"
                             >
-                              <Send className="w-4 h-4" />
+                              <Send className="w-4 h-4" aria-hidden="true" />
                             </button>
                           )}
 
@@ -883,8 +886,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               onClick={() => handleOpenStatusModal(item, 'APPROVED')}
                               className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-blue-700 hover:bg-blue-50"
                               title="اعتماد الخبر"
+                              aria-label="اعتماد الخبر"
                             >
-                              <CheckCircle className="w-4 h-4" />
+                              <CheckCircle className="w-4 h-4" aria-hidden="true" />
                             </button>
                           )}
 
@@ -894,8 +898,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               onClick={() => handleOpenStatusModal(item, 'NEEDS_REVISION')}
                               className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-blue-700 hover:bg-blue-50"
                               title="إعادة للكاتب مع ملاحظات"
+                              aria-label="إعادة للكاتب مع ملاحظات"
                             >
-                              <Undo2 className="w-4 h-4" />
+                              <Undo2 className="w-4 h-4" aria-hidden="true" />
                             </button>
                           )}
 
@@ -905,8 +910,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               onClick={() => handleOpenStatusModal(item, 'PUBLISHED')}
                               className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-blue-700 hover:bg-blue-50"
                               title="نشر رسمي الآن"
+                              aria-label="نشر رسمي الآن"
                             >
-                              <Radio className="w-4 h-4" />
+                              <Radio className="w-4 h-4" aria-hidden="true" />
                             </button>
                           )}
 
@@ -1058,6 +1064,28 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                   </div>
                 ))}
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setPreviewNews(null)}
+                className="min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold"
+              >
+                إغلاق
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = previewNews.id;
+                  setPreviewNews(null);
+                  onEditNews(targetId);
+                }}
+                className="min-h-11 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+              >
+                <Edit2 className="w-4 h-4" aria-hidden="true" />
+                فتح في المحرر
+              </button>
             </div>
           </div>
         )}

@@ -20,10 +20,13 @@ export function useCompleteCollections(collections: readonly CollectionName[]): 
   useEffect(() => {
     let active = true;
     let started = false;
-    let unsubscribe = () => {};
+    let unsubscribeStart = () => {};
+    let unsubscribeReset = () => {};
     const start = () => {
       if (started || !dataStore.isReady()) return;
       started = true;
+      unsubscribeStart();
+      unsubscribeStart = () => {};
       setState({ status: 'loading', completed: 0, total: names.length });
       void Promise.allSettled(names.map(async collection => {
         await dataStore.loadAllCollection(collection);
@@ -34,11 +37,21 @@ export function useCompleteCollections(collections: readonly CollectionName[]): 
         setState(failures.length
           ? { status: 'error', completed: names.length - failures.length, total: names.length, error: `لم يكتمل تحميل: ${failures.join('، ')}` }
           : { status: 'ready', completed: names.length, total: names.length });
+        if (!failures.length) {
+          unsubscribeReset = dataStore.subscribe(event => {
+            if (!active || event.type !== 'data-changed') return;
+            if (names.some(name => event.collections.includes(name) && dataStore.collectionHasMore(name))) {
+              unsubscribeReset();
+              unsubscribeReset = () => {};
+              setAttempt(value => value + 1);
+            }
+          });
+        }
       });
     };
     start();
-    if (!started) unsubscribe = dataStore.subscribe(() => start());
-    return () => { active = false; unsubscribe(); };
+    if (!started) unsubscribeStart = dataStore.subscribe(() => start());
+    return () => { active = false; unsubscribeStart(); unsubscribeReset(); };
   }, [key, attempt]);
 
   return { ...state, retry: () => setAttempt(value => value + 1) };

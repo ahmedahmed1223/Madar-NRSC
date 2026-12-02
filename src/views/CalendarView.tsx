@@ -191,7 +191,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               : slot.kind === 'scheduled-bulletin'
               ? 'bg-white border-dashed border-indigo-300 hover:border-indigo-500'
               : isBulletin
-              ? 'bg-indigo-50/60 border-indigo-200 hover:border-indigo-500'
+              ? 'bg-sky-50/60 border-sky-200 hover:border-sky-500'
               : 'bg-white border-slate-200 hover:border-blue-500 hover:shadow-md'
           }`}
         >
@@ -261,6 +261,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <ChevronLeft className="w-4 h-4" />
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="no-print min-h-10 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+          >
+            طباعة الجدول
+          </button>
 
           {/* Mode switch */}
           <div className="flex items-center bg-white border border-slate-200 rounded-xl p-1 shadow-2xs text-xs">

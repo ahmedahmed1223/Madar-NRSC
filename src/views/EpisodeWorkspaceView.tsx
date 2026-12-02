@@ -21,7 +21,8 @@ import { LongTextField } from '../components/common/TextSizeControls';
 import { bookingStatusOf, type Booking } from '../shared/planning';
 import { RbacService } from '../services/rbacService';
 import React, { useState , useRef, useEffect} from 'react';
-import { CalendarPlus, ArrowRight, ListOrdered, HelpCircle, Users, FileText, Clock, Tv, Save, X, Copy, Check, Lock, MessageSquareText, Layers, Edit2 } from 'lucide-react';
+import { CalendarPlus, ArrowRight, ListOrdered, HelpCircle, Users, FileText, Clock, Tv, Save, X, Copy, Check, Lock, MessageSquareText, Layers, Edit2, Radio, Download } from 'lucide-react';
+import { navigateTo } from '../services/uiEvents';
 import { EpisodePlanner } from '../components/episodes/EpisodePlanner';
 import { EpisodeGuestsPanel } from '../components/episodes/EpisodeGuestsPanel';
 import { EpisodeQuestionsPanel } from '../components/episodes/EpisodeQuestionsPanel';
@@ -243,7 +244,10 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
       <Breadcrumbs
         items={[
           { label: 'دليل الحلقات', onClick: onBack },
-          { label: episode.programName },
+          {
+            label: episode.programName,
+            onClick: episode.programId ? () => navigateTo.emit(`/programs/${encodeURIComponent(episode.programId)}`) : undefined,
+          },
           { label: `حلقة ${episode.episodeNumber}` },
         ]}
         statusBadge={{
@@ -293,9 +297,19 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
             </button>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-md">
-                  {episode.programName}
-                </span>
+                {episode.programId ? (
+                  <button
+                    type="button"
+                    onClick={() => navigateTo.emit(`/programs/${encodeURIComponent(episode.programId)}`)}
+                    className="text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 px-2.5 py-0.5 rounded-md"
+                  >
+                    {episode.programName}
+                  </button>
+                ) : (
+                  <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-md">
+                    {episode.programName}
+                  </span>
+                )}
                 <span className="text-xs text-slate-500 tabular-nums">
                   حلقة {episode.episodeNumber} · الموسم {episode.seasonNumber}
                 </span>
@@ -308,6 +322,25 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
 
           {/* Episode Live Status Controller */}
           <div className="flex flex-wrap items-center gap-2 self-start md:self-center">
+            {RbacService.canOpenScreen(currentUser, 'on-air') && (
+              <button
+                type="button"
+                onClick={() => navigateTo.emit(`/on-air/${encodeURIComponent(episode.id)}`)}
+                className={`min-h-11 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-bold ${episode.status === 'ON_AIR' ? 'bg-red-600 hover:bg-red-700 text-white' : 'border border-slate-300 bg-white hover:bg-slate-50 text-slate-700'}`}
+              >
+                <Radio className="w-4 h-4" aria-hidden="true" />
+                وضع الهواء
+              </button>
+            )}
+            <a
+              href={apiService.getMosExportUrl(episode.id)}
+              download
+              className="min-h-11 inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+              title="تصدير الرانداون بصيغة MOS XML"
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+              MOS
+            </a>
             {mayEditEpisode && (
               <button
                 type="button"

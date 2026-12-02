@@ -142,3 +142,25 @@ export function permissionChangeError(input: PolicyInput): string | null {
   }
   return null;
 }
+
+/**
+ * Prevents privilege escalation through account security actions (temporary password reset,
+ * 2FA reset, or session revocation): only SUPER_ADMIN may act on ADMIN/SUPER_ADMIN accounts,
+ * and no actor may reset security controls on an account holding permissions the actor lacks.
+ */
+export function accountSecurityAdminError(
+  actor: { user: User; can: (permission: string) => boolean },
+  target: User,
+  roles: RoleDefinition[],
+  departments: readonly Department[],
+): string | null {
+  if (actor.user.role === 'SUPER_ADMIN' || target.id === actor.user.id) return null;
+  if (target.role === 'SUPER_ADMIN') return 'فقط مدير النظام العام يمكنه تعديل أمان حساب مدير عام';
+  if (target.role === 'ADMIN') return 'فقط مدير النظام العام يمكنه تعديل أمان حساب مدير النظام';
+  const activeTarget = { ...target, isActive: true };
+  if (ALL_PERMISSIONS.some(p => evaluatePermission(activeTarget, p.code, roles, departments) && !actor.can(p.code))) {
+    return 'لا يمكنك تعديل أمان حساب يملك صلاحيات لا تملكها';
+  }
+  return null;
+}
+

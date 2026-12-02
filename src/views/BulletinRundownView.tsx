@@ -682,8 +682,17 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
           <SortableList id="bulletin" as="tbody">
             {visible.length === 0 && (
               <tr>
-                <td colSpan={11} className="p-8 text-center text-slate-500">
-                  النشرة فارغة. أضف قصة أو اسحب أخباراً معتمدة من غرفة الأخبار.
+                <td colSpan={11} className="p-8 text-center text-slate-500 space-y-2">
+                  <p>{rowQuery.trim() || statusFilter !== 'ALL' ? 'لا توجد قصص تطابق البحث أو التصفية الحالية.' : 'النشرة فارغة. أضف قصة أو اسحب أخباراً معتمدة من غرفة الأخبار.'}</p>
+                  {(rowQuery.trim() || statusFilter !== 'ALL') && (
+                    <button
+                      type="button"
+                      onClick={() => { setRowQuery(''); setStatusFilter('ALL'); }}
+                      className="min-h-10 px-3 text-xs font-bold text-blue-700 hover:underline"
+                    >
+                      مسح الفلاتر
+                    </button>
+                  )}
                 </td>
               </tr>
             )}

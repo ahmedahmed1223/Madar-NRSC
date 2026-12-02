@@ -339,10 +339,14 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
     cyan: 'text-cyan-300',
   }[colorTheme];
 
+  const pronNotes = matchingPronunciations(activeSegment?.scriptText || activeSegment?.script || '', apiService.getPronunciationTerms());
+
   return (
     <div ref={modalRef} role="dialog" aria-modal="true" aria-label="الملقّن" className="theme-fixed fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-amber-300" dir="rtl">
       {currentUser.id === userId && <PresenterInstruction user={currentUser} showId={episodeId} mirror={isMirrored} />}
-      <div className="h-32 shrink-0 overflow-auto px-3"><PronunciationPanel notes={matchingPronunciations(activeSegment?.scriptText || activeSegment?.script || '', apiService.getPronunciationTerms())} /></div>
+      <div className={`h-32 shrink-0 overflow-auto px-3 ${isMirrored ? 'scale-x-[-1]' : ''}`}>
+        <PronunciationPanel notes={pronNotes} dark />
+      </div>
       {storageFailed && <p role="status" className="px-3 text-sm text-amber-300">تعذر حفظ إعدادات القراءة على الجهاز. ستطبق في هذه النافذة.</p>}
       {/* Studio Prompter Top Bar */}
       <div className="p-3 bg-zinc-950 border-b border-zinc-700 flex flex-wrap gap-3 items-center justify-between shrink-0">
@@ -524,7 +528,18 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
                   </h1>
                   <div className="mt-2 space-y-1 text-slate-200">
                     <AirSourceStatus connected={connected} />
-                    <p className="text-sm">{followDirector && followId ? 'القراءة تتابع اختيار المخرج' : 'موضع القراءة على هذا الجهاز'}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm">{followDirector && followId ? 'القراءة تتابع اختيار المخرج' : 'موضع القراءة على هذا الجهاز'}</p>
+                      {followId && !followDirector && (
+                        <button
+                          type="button"
+                          onClick={() => setFollowDirector(true)}
+                          className="min-h-9 rounded-lg border border-amber-400 bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-200 hover:bg-amber-500/30"
+                        >
+                          وضع يدوي — العودة لمتابعة المخرج
+                        </button>
+                      )}
+                    </div>
                     {segments[currentSegmentIndex + 1] && <p className="text-sm break-words">التالي · {segments[currentSegmentIndex + 1].title} · {segmentClock(segments[currentSegmentIndex + 1].durationSeconds || 0)}</p>}
                   </div>
                   {activeSegment.presenterName && (
@@ -606,7 +621,7 @@ const OpenTeleprompter: React.FC<TeleprompterModalProps> = ({
                 disabled={!activeSegment}
                 className={`flex items-center gap-2 px-6 py-2 rounded-xl text-sm font-bold shadow-md transition-all ${
                   isPlaying
-                    ? 'bg-amber-700 hover:bg-amber-800 text-black'
+                    ? 'bg-amber-400 hover:bg-amber-300 text-black'
                     : 'bg-blue-600 hover:bg-blue-700 text-white'
                 }`}
               >

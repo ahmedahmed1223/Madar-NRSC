@@ -23,6 +23,8 @@ import { statusLabel } from '../shared/labels';
 import { stepTypesOf } from '../shared/productionCards';
 
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
+import { managerScope } from '../shared/managerToday';
+import { departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { roleAuditEntries, settingsAuditEntries, userAuditEntries, type AuditEntryDraft } from '../shared/auditTrail';
 import { mergeCardOutputs } from './cardConsolidation';
 
@@ -252,7 +254,7 @@ export class SyncService {
         .filter(row => this.visible(auth, row) &&
           (!after || row.p > after.position || (row.p === after.position && row.id > after.id)) &&
           this.matchesCollectionSearch(auth, collection, row.d, query))
-        .sort((a, b) => a.p - b.p || a.id.localeCompare(b.id));
+        .sort((a, b) => a.p - b.p || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const page = matches.slice(0, limit);
       const rows = page.map(row => this.readableRow(auth, row));
       const last = page[page.length - 1];
@@ -262,21 +264,24 @@ export class SyncService {
 
     const rows: EntityRow[] = [];
     let scanAfter = after;
-    while (rows.length < limit) {
+    let hasMore = false;
+    while (rows.length <= limit) {
       const batch = this.db.listCollectionPageAfter(collection, scanAfter, COLLECTION_PAGE_LIMIT);
       if (!batch.length) break;
       for (const row of batch) {
         scanAfter = { position: row.p, id: row.id };
         if (!this.visible(auth, row)) continue;
+        if (rows.length === limit) {
+          hasMore = true;
+          break;
+        }
         rows.push(this.readableRow(auth, row));
-        if (rows.length === limit) break;
       }
-      if (rows.length < limit && batch.length < COLLECTION_PAGE_LIMIT) break;
+      if (hasMore || batch.length < COLLECTION_PAGE_LIMIT) break;
     }
     const last = rows[rows.length - 1];
     const nextCursor = last ? encodeCollectionCursor({ position: last.p, id: last.id }) : cursor;
-    const decodedNext = decodeCollectionCursor(nextCursor);
-    return { rows, cursor: nextCursor, hasMore: decodedNext !== undefined && this.nextVisibleExists(auth, collection, decodedNext) };
+    return { rows, cursor: nextCursor, hasMore };
   }
 
   /** Server-side audit trail for the main records: who created, changed status, deleted or restored what. */
@@ -358,6 +363,10 @@ export class SyncService {
     const collections: Partial<Record<CollectionName, EntityRow[]>> = {};
     const windows: Partial<Record<CollectionName, { cursor: string | null; hasMore: boolean }>> = {};
     for (const name of COLLECTION_NAMES) {
+      if (name === 'shiftHandovers' || name === 'handoverReceipts') {
+        collections[name] = [];
+        continue;
+      }
       let rows: EntityRow[];
       if (PAGED_BOOTSTRAP_COLLECTIONS.has(name)) {
         const page = this.readCollectionPage(auth, name, null, PAGED_BOOTSTRAP_LIMIT);
@@ -437,14 +446,14 @@ export class SyncService {
     return operationalReport(this.db, auth, row => this.visible(auth, row), filters);
   }
 
-  /** Complete workload rows, including archived news, projected through the same read ACL as bootstrap. */
+  /** Complete workload rows, including archived news, projected through the same read ACL as bootstrap and scoped to workload permissions. */
   workloadSummary(auth: AuthContext) {
     const settings = this.lookup('settings', SINGLETON_ID);
     const readable = (collection: CollectionName) => this.db.listCollection(collection)
       .filter(row => row.d && !row.d.deletedAt && this.visible(auth, row))
       .map(row => row.d);
     const users = readable('users').filter(user => user.isActive !== false);
-    return collectWork({
+    const items = collectWork({
       cards: readable('productionCards'),
       tasks: readable('tasks'),
       requests: readable('requests'),
@@ -452,6 +461,27 @@ export class SyncService {
       users,
       stepTypes: stepTypesOf(settings),
       taskCategories: taskCategoriesOf(settings),
+    });
+    const canViewAll = auth.can('workload.view_all');
+    const canViewStation = auth.can('workload.view');
+    const canViewDept = auth.can('workload.view_department');
+    const allStations = stationsOf(settings);
+    const allowedStations = managerScope(auth.user, allStations, canViewAll, stationGroupsOf(settings));
+    if (canViewAll) return items;
+    const departments = departmentsOf(settings);
+    const ledScope = departmentWorkScope(auth.user.id, departments);
+    const ownDeptId = findDepartmentId(auth.user, departments);
+    const usersById = new Map(users.map(user => [user.id, user]));
+    const deptOnly = canViewDept && !canViewStation;
+    return items.filter(item => {
+      if (item.userId === auth.user.id) return true;
+      const person = item.userId ? usersById.get(item.userId) : undefined;
+      const itemStation = item.stationId || person?.stationId;
+      if (itemStation && allowedStations.size > 0 && !allowedStations.has(itemStation)) return false;
+      if (!deptOnly) return true;
+      const itemDept = person ? findDepartmentId(person, departments) : undefined;
+      if (itemDept && ownDeptId && itemDept === ownDeptId) return true;
+      return !!(person && ledScope.departmentFor(person));
     });
   }
 

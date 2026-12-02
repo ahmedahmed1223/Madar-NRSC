@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CalendarClock, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { useLiveData } from '../hooks/useLiveData';
 import { apiFetch } from '../services/http';
@@ -76,11 +76,14 @@ export function MyRosterView({ currentUser }: { currentUser: User }) {
       {!current ? <p role="status" className="border-t border-slate-200 px-4 py-5 text-sm">جارٍ تحميل جدول الدوام…</p>
         : current.error ? <div className="grid justify-items-start gap-2 border-t border-slate-200 px-4 py-5">
           <p role="alert" className="text-sm text-rose-700">{current.error}</p>
-          <button type="button" className={button} onClick={() => setRefresh(value => value + 1)}>إعادة المحاولة</button>
+          <button type="button" className={button} onClick={() => { setResult(undefined); setRefresh(value => value + 1); }}>إعادة المحاولة</button>
         </div> : shifts.length ? <ul aria-label="وردياتي" className="divide-y divide-slate-200 border-t border-slate-200">
         {shifts.map(shift => <li key={shift.id} className="grid min-w-0 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
           <div className="min-w-0">
-            <p className="break-words font-bold">{shift.label}{shift.isLead && ' · مسؤول الوردية'}</p>
+            <p className="flex flex-wrap items-center gap-2 break-words font-bold">
+              <span>{shift.label}{shift.isLead && ' · مسؤول الوردية'}</span>
+              {shift.date === today && <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-700">اليوم</span>}
+            </p>
             <p className="break-words text-xs text-slate-600">{[departmentName(shift.departmentId, departments),
               stations.find(station => station.id === (shift.stationId || currentUser.stationId))?.name].filter(Boolean).join(' · ')}</p>
           </div>

@@ -2,14 +2,14 @@ import { guestKey, guestRoleName, questionKindName, segmentGuests, segmentQuesti
 import { airDisplayDefault, type AirDisplayMode } from '../shared/airDisplay';
 import { AirDisplayControls } from '../components/onair/AirDisplayControls';
 import { AirScriptPanel } from '../components/onair/AirScriptPanel';
-import React, { useRef, useState } from 'react';
-import { Maximize2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Maximize2, Minimize2, Radio } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { useLiveData } from '../hooks/useLiveData';
 import { formatClock, isCueForUser, liveTiming } from '../shared/onair';
 import { PresenterInstruction, PresenterInstructionSound } from '../components/onair/PresenterInstruction';
-import { stationTimeZone } from '../shared/dates';
+import { arabicDate, stationTimeZone } from '../shared/dates';
 import { StudioClock, StudioSegmentTimer, StudioProgrammeTimers, StudioCueBanner } from '../components/onair/StudioTimers';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { useAirConnection } from '../hooks/useAirConnection';
@@ -27,11 +27,23 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
   useLiveData(['onAir', 'episodes', 'bulletins', 'bulletinStories', 'cues', 'requests', 'settings']);
   const connected = useAirConnection();
   const [displayOverride, setDisplayOverride] = useState<AirDisplayMode | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const displayMode = displayOverride || airDisplayDefault(apiService.getSettings(), 'studio');
   const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen?.();
+    else void ref.current?.requestFullscreen?.();
+  };
+
   const shows = apiService.getAirShows();
   const liveStates = apiService.getOnAirStates().filter((s) => s.status === 'LIVE');
   const effectiveId = selectedShowId || liveStates[0]?.episodeId || '';
+  const anotherShowLive = Boolean(selectedShowId && liveStates.length > 0 && !liveStates.some((l) => l.episodeId === selectedShowId));
   const episode = shows.find((e) => e.id === effectiveId);
   const state = effectiveId ? apiService.getOnAir(effectiveId) : null;
   const timing = liveTiming(state, episode);
@@ -58,7 +70,8 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
   const cues = apiService
     .getCues()
     .filter((c) => !c.expiresAt && (!c.episodeId || c.episodeId === effectiveId))
-    .filter((c) => c.targetDepartmentIds.length === 0 || ['studio', 'presenters'].some((d) => c.targetDepartmentIds.includes(d)) || isCueForUser(c, currentUser));
+    .filter((c) => c.targetDepartmentIds.length === 0 || ['studio', 'presenters'].some((d) => c.targetDepartmentIds.includes(d)) || isCueForUser(c, currentUser))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const stationZone = stationTimeZone(apiService.getSettings()?.defaultTimezone);
   const live = state?.status === 'LIVE';
@@ -68,34 +81,56 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle || undefined} className="min-h-11 w-full sm:w-80 min-w-0 max-w-full truncate px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
-          {!effectiveId && <option value="">لا يوجد بث مباشر الآن</option>}
-          {shows
-            .filter((e) => !e.deletedAt && (e.status !== 'BROADCASTED' || liveStates.some((l) => l.episodeId === e.id)))
-            .map((e) => (
-              <option key={e.id} value={e.id}>
-                {liveStates.some((l) => l.episodeId === e.id) ? '● ' : ''}
-                {e.programName} — {e.title}
-              </option>
-            ))}
-        </select>
-        <button type="button" onClick={() => ref.current?.requestFullscreen?.()} className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-blue-700 text-xs font-bold">
-          <Maximize2 className="w-4 h-4" />
-          ملء الشاشة
+        <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+          <select value={effectiveId} onChange={(e) => onSelectShow(e.target.value)} aria-label="الحلقة" title={fullTitle || undefined} className="min-h-11 w-full sm:w-96 min-w-0 max-w-full truncate px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white">
+            {!effectiveId && <option value="">لا يوجد بث مباشر الآن</option>}
+            {shows
+              .filter((e) => !e.deletedAt && (e.status !== 'BROADCASTED' || liveStates.some((l) => l.episodeId === e.id)))
+              .map((e) => (
+                <option key={e.id} value={e.id}>
+                  {liveStates.some((l) => l.episodeId === e.id) ? '● ' : ''}
+                  {e.programName} — {e.title}{e.broadcastDate ? ` (${arabicDate(e.broadcastDate)}${e.startTime ? ` ${e.startTime}` : ''})` : ''}
+                </option>
+              ))}
+          </select>
+          {anotherShowLive && (
+            <button
+              type="button"
+              onClick={() => onSelectShow('')}
+              className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
+            >
+              <Radio className="w-4 h-4" aria-hidden="true" />
+              متابعة البث المباشر
+            </button>
+          )}
+        </div>
+        <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-blue-700 text-xs font-bold">
+          {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
+          {isFullscreen ? 'خروج من ملء الشاشة' : 'ملء الشاشة'}
         </button>
       </div>
 
       <div ref={ref} data-testid="studio-wall" className="theme-fixed bg-black text-white rounded-2xl min-h-[70vh] p-6 sm:p-10 flex flex-col gap-6 overflow-auto">
-        <AirSourceStatus connected={connected} />
-        <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
-        <PresenterInstructionSound user={currentUser} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <AirSourceStatus connected={connected} />
+            <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
+            <PresenterInstructionSound user={currentUser} alwaysShow />
+          </div>
+          {isFullscreen && (
+            <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-600 bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">
+              <Minimize2 className="w-4 h-4" aria-hidden="true" />
+              خروج من ملء الشاشة
+            </button>
+          )}
+        </div>
         <PresenterInstruction user={currentUser} showId={effectiveId} studio />
         <StudioCueBanner cues={cues} />
 
         {/* Top line: what is on, whether it is on air, and the station's wall clock. */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            <span className={`shrink-0 px-4 py-2 rounded-xl text-xl xl:text-3xl font-black ${live ? 'bg-red-600 text-white' : 'bg-slate-700 text-white'}`}>{live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'خارج الهواء'}</span>
+            <span className={`shrink-0 px-4 py-2 rounded-xl text-xl xl:text-3xl font-bold ${live ? 'bg-red-600 text-white' : 'bg-slate-700 text-white'}`}>{live ? 'على الهواء' : state?.status === 'ENDED' ? 'انتهى البث' : 'خارج الهواء'}</span>
             <span className="min-w-0 text-xl sm:text-2xl xl:text-3xl font-bold text-slate-100 break-words">{fullTitle || 'لا يوجد بث'}</span>
           </div>
           <StudioClock zone={stationZone} />
@@ -104,7 +139,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
         <div className="flex-1 grid grid-cols-1 xl:grid-cols-3 gap-6 items-stretch">
           {/* The current segment and its time left */}
           <section aria-label="الفقرة الحالية" className="xl:col-span-2 flex flex-col items-center justify-center text-center gap-4 rounded-3xl border-2 border-slate-700 p-6">
-            <h1 className="no-strap text-4xl sm:text-6xl xl:text-7xl font-black leading-tight">{seg?.title || (state?.status === 'ENDED' ? 'انتهى البث' : 'بانتظار بدء البث')}</h1>
+            <h1 className="no-strap text-4xl sm:text-6xl xl:text-7xl font-bold leading-tight">{seg?.title || (state?.status === 'ENDED' ? 'انتهى البث' : 'بانتظار بدء البث')}</h1>
             <StudioSegmentTimer episode={episode} state={state} zone={stationZone} />
             {guests.length > 0 && (
               <p className="text-2xl xl:text-3xl text-slate-100">

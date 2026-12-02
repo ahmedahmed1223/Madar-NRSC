@@ -182,7 +182,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
     const html = e.clipboardData.getData('text/html');
     const text = e.clipboardData.getData('text/plain');
     const content = html
-      ? sanitizeHtml(html).replace(/\s(style|class|id)="[^"]*"/gi, '')
+      ? sanitizeHtml(html).replace(/\s(style|class|id|dir|align)="[^"]*"/gi, '')
       : text
           .split(/\n{2,}|\r\n\r\n/)
           .map((p) => `<p>${escapeAttr(p).replace(/\n/g, '<br>')}</p>`)

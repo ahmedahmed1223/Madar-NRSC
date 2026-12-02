@@ -20,7 +20,16 @@ export default defineConfig(() => {
       offlineAirManifest(),
       appAssetsManifest(),
     ],
-    build: { rolldownOptions: { input: { app: path.resolve(import.meta.dirname, 'index.html'), offlineAir: path.resolve(import.meta.dirname, 'offline-air.html') } } },
+    build: {
+      rolldownOptions: {
+        input: { app: path.resolve(import.meta.dirname, 'index.html'), offlineAir: path.resolve(import.meta.dirname, 'offline-air.html') },
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/lucide-react')) return 'lucide-icons';
+          },
+        },
+      },
+    },
     define: {
       __APP_VERSION__: JSON.stringify(pkg.version),
     },

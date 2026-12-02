@@ -34,7 +34,10 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
   };
 
   useUnsavedChangesGuard(isDirty, { onBeforeUnload: () => persistRef.current() });
-  useEffect(() => { persistRef.current(); }, [serializedFields, draftKey, baseUpdatedAt, canPersist]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => persistRef.current(), 400);
+    return () => window.clearTimeout(timer);
+  }, [serializedFields, draftKey, baseUpdatedAt, canPersist]);
 
   const clearDraft = () => {
     try { localStorage.removeItem(draftKey); } catch { /* storage may be unavailable */ }

@@ -36,8 +36,9 @@ function archiveScopeSql(filters: NewsArchiveFilters) {
        (${Object.keys(archiveScopeParameters(filters)).map(key => "@" + key).join(", ")})`,
     filters.from && `AND ${publishedDay} >= @from`,
     filters.to && `AND ${publishedDay} <= @to`,
-    filters.station && `AND EXISTS (SELECT 1 FROM entities AS author WHERE author.collection = 'users'
-      AND author.id = json_extract(e.data, '$.authorId') AND json_extract(author.data, '$.stationId') = @station)`,
+    filters.station && `AND COALESCE(json_extract(e.data, '$.stationId'),
+      (SELECT json_extract(author.data, '$.stationId') FROM entities AS author
+       WHERE author.collection = 'users' AND author.id = json_extract(e.data, '$.authorId')), '') = @station`,
   ].filter(Boolean).join(' ');
 }
 
@@ -466,7 +467,7 @@ export class NewsroomDatabase {
     const cursor = after ? `AND (${date} ${comparison} ? OR (${date} = ? AND (collection > ? OR (collection = ? AND id > ?))))` : '';
     const values = after ? [after.deletedAt, after.deletedAt, after.collection, after.collection, after.id] : [];
     const rows = this.db.prepare(`SELECT *, ${date} AS trashed_at FROM entities
-      WHERE collection IN (${scope}) AND deleted = 0 AND ${date} <> '' ${cursor}
+      WHERE collection IN (${scope}) AND deleted = 0 AND ${date} IS NOT NULL ${cursor}
       ORDER BY trashed_at ${order === 'oldest' ? 'ASC' : 'DESC'}, collection ASC, id ASC LIMIT ?`)
       .all(...collections, ...values, limit) as (RawEntityRow & { trashed_at: string })[];
     return rows.map(row => ({ row: this.decodeEntityRow(row), deletedAt: row.trashed_at }));
@@ -562,8 +563,13 @@ export class NewsroomDatabase {
     const params = { before: beforeIso, like, limit, offset, ...filters, ...archiveScopeParameters(filters) };
     const total = (await session.all<{ n: number }>(`SELECT COUNT(*) AS n FROM entities AS e INDEXED BY idx_news_archive_updated WHERE ${where}`, params))[0].n;
     const rows = await session.all<{ id: string; data: string; updated_at: string }>(`SELECT id, data, updated_at FROM entities AS e INDEXED BY idx_news_archive_updated WHERE ${where} ORDER BY updated_at DESC, id LIMIT @limit OFFSET @offset`, params);
+    const refRows = rows.length
+      ? await session.all<{ collection: string; id: string; data: string }>(`SELECT collection, id, data FROM entities WHERE collection IN ('users', 'categories', 'sources') AND deleted = 0`)
+      : [];
+    const refMap = new Map<string, any>();
+    for (const ref of refRows) refMap.set(`${ref.collection}:${ref.id}`, JSON.parse(ref.data));
     const items = rows.map((r) => {
-      const d = this.resolveCurrentNames('news', JSON.parse(r.data));
+      const d = resolveReferenceNames('news', JSON.parse(r.data), (target, id) => refMap.get(`${target}:${id}`));
       return {
         id: r.id,
         title: d.title || '',
@@ -918,7 +924,7 @@ export class NewsroomDatabase {
           AND item.data::jsonb ->> 'assigneeId' = $1
         UNION ALL
         SELECT collection || ':' || id AS key FROM entities AS item
-        WHERE deleted = 0 AND collection = 'productionCards' AND (item.data::jsonb ->> 'ownerId' = $1 OR EXISTS (
+        WHERE deleted = 0 AND collection = 'productionCards' AND NULLIF(item.data::jsonb ->> 'deletedAt', '') IS NULL AND (item.data::jsonb ->> 'ownerId' = $1 OR EXISTS (
           SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(item.data::jsonb -> 'steps') = 'array'
             THEN item.data::jsonb -> 'steps' ELSE '[]'::jsonb END) AS step
           WHERE step.value ->> 'assigneeId' = $1 AND COALESCE(step.value ->> 'status', '') <> 'SKIPPED'
@@ -930,7 +936,7 @@ export class NewsroomDatabase {
           AND json_extract(data, '$.assigneeId') = @user
         UNION ALL
         SELECT collection || ':' || id AS key FROM entities AS item
-        WHERE deleted = 0 AND collection = 'productionCards' AND (json_extract(data, '$.ownerId') = @user OR EXISTS (
+        WHERE deleted = 0 AND collection = 'productionCards' AND NULLIF(json_extract(data, '$.deletedAt'), '') IS NULL AND (json_extract(data, '$.ownerId') = @user OR EXISTS (
           SELECT 1 FROM json_each(item.data, '$.steps') AS step WHERE step.type = 'object'
             AND json_extract(item.data, step.fullkey || '.assigneeId') = @user
             AND COALESCE(json_extract(item.data, step.fullkey || '.status'), '') <> 'SKIPPED'
@@ -1436,7 +1442,7 @@ export class NewsroomDatabase {
       : "EXISTS (SELECT 1 FROM json_each(e.data, '$.attachments') AS attachment WHERE CASE WHEN attachment.type = 'object' THEN json_extract(attachment.value, '$.id') END = u.id)";
     const rows = this.db
       .prepare(
-        `SELECT u.id FROM uploads u
+        `SELECT u.* FROM uploads u
          WHERE u.created_at < ?
            AND NOT EXISTS (
              SELECT 1 FROM entities e
@@ -1447,8 +1453,19 @@ export class NewsroomDatabase {
              WHERE e.collection = 'messages' AND e.deleted = 0 AND ${messageReference}
            )`
       )
-      .all(cutoff) as { id: string }[];
-    return rows.map((r) => this.getUpload(r.id)!).filter(Boolean);
+      .all(cutoff) as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      storedName: r.stored_name,
+      originalName: r.original_name,
+      mimeType: r.mime_type,
+      sizeBytes: r.size_bytes,
+      uploadedBy: r.uploaded_by,
+      createdAt: r.created_at,
+      localEvicted: r.local_evicted === 1,
+      ...(r.remote_primary === 1 && { remotePrimary: true }),
+      scope: r.scope,
+    }));
   }
 
   getCredentialsByEmail(email: string): CredentialRecord | null {

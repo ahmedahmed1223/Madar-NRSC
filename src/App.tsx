@@ -36,6 +36,7 @@ import { Sidebar, personalBadgeCounts } from './components/layout/Sidebar';
 import { cardProductionAssignment } from './shared/productionCards';
 import { assignedWorkOnly } from './shared/assignedWork';
 import { Topbar } from './components/layout/Topbar';
+import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
@@ -165,7 +166,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
   const stories = useCollection(['stories', 'categories'], () => apiService.getStories());
   const newsList = useCollection(['news', 'categories', 'sources'], () => apiService.getNews());
   const [reviewQueueIds, setReviewQueueIds] = useState<string[]>([]);
-  const [newsReturnDesk, setNewsReturnDesk] = useState<'news' | 'breaking'>('news');
+  const [newsReturnDesk, setNewsReturnDesk] = useState<'news' | 'breaking' | 'wires'>('news');
   const [newBreaking, setNewBreaking] = useState(false);
   const [requestSegmentId, setRequestSegmentId] = useState<string | undefined>();
   useEffect(() => {
@@ -444,7 +445,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
 
   const handleConvertWire = (wire: WireItem) => {
     setNewBreaking(false);
-    setNewsReturnDesk('news');
+    setNewsReturnDesk('wires');
     const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const paragraphs = (wire.summary || '').split('\n').filter(Boolean).map((p) => `<p>${escape(p)}</p>`).join('');
     const known = sources.find((s) => s.id === wire.sourceId);
@@ -919,6 +920,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
         />
 
         {/* Center Content Area */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         <div ref={workspaceScroll} inert={isMobileSidebarOpen || undefined} className="app-scroll flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto">
           {/* Topbar */}
           <Topbar
@@ -1354,6 +1356,17 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
             </ViewErrorBoundary>
           </main>
           <div id="form-page-root" className="workspace-content flex-1 pb-12 w-full empty:hidden" />
+        </div>
+          {!['news-editor', 'on-air', 'studio-screen', 'wallboard'].includes(activeNav) && (
+            <MobileBottomNav
+              currentUser={currentUser}
+              activeNav={activeNav}
+              onNavigate={(navId) => openLink(`/${navId}`)}
+              onOpenMenu={() => setIsMobileSidebarOpen(true)}
+              badgeCounts={personalBadgeCounts(currentUser, newsList, tasks, episodes)}
+              inert={isMobileSidebarOpen}
+            />
+          )}
         </div>
       </div>
 

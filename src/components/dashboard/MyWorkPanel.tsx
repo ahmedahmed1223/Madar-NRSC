@@ -61,36 +61,44 @@ const TONES: Record<NonNullable<Row['tone']>, string> = {
 
 interface CardProps { icon: LucideIcon; title: string; rows: Row[]; empty: string; more?: () => void; testId: string }
 
-const Card: React.FC<CardProps> = ({ icon: Icon, title, rows, more, testId }) => (
-  <section data-testid={testId} aria-labelledby={`work-title-${testId}`} className="flex min-w-0 flex-col border-t border-slate-200 bg-white">
-    <header className="flex min-h-12 flex-wrap items-center justify-between gap-x-2 gap-y-0 border-b border-slate-200 px-4">
-      <h3 id={`work-title-${testId}`} className="flex min-w-0 flex-wrap items-center gap-1.5 py-2 text-sm font-bold text-slate-800">
-        <Icon className="size-4 shrink-0 text-blue-700" aria-hidden="true" />
-        <span className="min-w-0">{title}</span>
-        <span className="font-mono text-2xs tabular-nums text-slate-600">{rows.length}</span>
-      </h3>
-      {more && (
-        <button type="button" onClick={more} aria-label={`عرض الكل · ${title}`} className="inline-flex min-h-11 items-center px-1.5 text-2xs font-bold text-blue-700 hover:underline">
-          عرض الكل
-        </button>
-      )}
-    </header>
-    <ul className="divide-y divide-slate-100">
-      {rows.slice(0, 5).map((r) => (
-        <li key={r.id}>
-          <button
-            type="button"
-            onClick={r.onClick}
-            className="flex min-h-11 w-full min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-2 text-start hover:bg-slate-50 focus-visible:outline-offset-[-2px]"
-          >
-            <span className="min-w-0 flex-[1_1_12rem] [overflow-wrap:anywhere] text-xs font-semibold text-slate-800">{r.title}</span>
-            {r.meta && <span className={`max-w-full rounded px-1.5 py-0.5 text-2xs font-bold [overflow-wrap:anywhere] ${TONES[r.tone || 'slate']}`}>{r.meta}</span>}
+const Card: React.FC<CardProps> = ({ icon: Icon, title, rows, more, testId }) => {
+  const [expanded, setExpanded] = React.useState(false);
+  const visible = expanded ? rows : rows.slice(0, 5);
+  return (
+    <section data-testid={testId} aria-labelledby={`work-title-${testId}`} className="flex min-w-0 flex-col border-t border-slate-200 bg-white">
+      <header className="flex min-h-12 flex-wrap items-center justify-between gap-x-2 gap-y-0 border-b border-slate-200 px-4">
+        <h3 id={`work-title-${testId}`} className="flex min-w-0 flex-wrap items-center gap-1.5 py-2 text-sm font-bold text-slate-800">
+          <Icon className="size-4 shrink-0 text-blue-700" aria-hidden="true" />
+          <span className="min-w-0">{title}</span>
+          <span className="font-mono text-2xs tabular-nums text-slate-600">{rows.length}</span>
+        </h3>
+        {more ? (
+          <button type="button" onClick={more} aria-label={`عرض الكل · ${title}`} className="inline-flex min-h-11 items-center px-1.5 text-2xs font-bold text-blue-700 hover:underline">
+            عرض الكل
           </button>
-        </li>
-      ))}
-    </ul>
-  </section>
-);
+        ) : rows.length > 5 ? (
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(v => !v)} className="inline-flex min-h-11 items-center px-1.5 text-2xs font-bold text-blue-700 hover:underline">
+            {expanded ? 'عرض أقل' : `عرض الكل (${rows.length})`}
+          </button>
+        ) : null}
+      </header>
+      <ul className="divide-y divide-slate-100">
+        {visible.map((r) => (
+          <li key={r.id}>
+            <button
+              type="button"
+              onClick={r.onClick}
+              className="flex min-h-11 w-full min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-2 text-start hover:bg-slate-50 focus-visible:outline-offset-[-2px]"
+            >
+              <span className="min-w-0 flex-[1_1_12rem] [overflow-wrap:anywhere] text-xs font-semibold text-slate-800">{r.title}</span>
+              {r.meta && <span className={`max-w-full rounded px-1.5 py-0.5 text-2xs font-bold [overflow-wrap:anywhere] ${TONES[r.tone || 'slate']}`}>{r.meta}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+};
 
 /** Queues with nothing waiting: one quiet line of names (each opens its screen), so work leads. */
 const NothingWaiting: React.FC<{ cards: CardProps[]; after: boolean }> = ({ cards, after }) => (
@@ -216,7 +224,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
       id: note.id,
       title: note.title,
       meta: note.pinned ? 'مثبتة' : undefined,
-      onClick: () => onNavigate('personal-notes'),
+      onClick: () => onNavigate(`/personal-notes/${encodeURIComponent(note.id)}`),
     }));
 
   const ctx = { requests, media: apiService.getMedia() };
@@ -247,10 +255,11 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
       title: `${c.authorName}: ${c.text}`,
       meta: c.target.title,
       onClick: () => {
-        const [, view, id] = commentLink(c.target).split('/');
+        const link = commentLink(c.target);
+        const [, view, id] = link.split('/');
         if (view === 'news') onOpenNews(id);
         else if (view === 'episodes') onOpenEpisode(id);
-        else onNavigate(view);
+        else onNavigate(link);
       },
     }));
 
@@ -369,11 +378,15 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
           </div>}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {canOpen('roster') && (
-            <span className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs font-semibold ${myDuty ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600'}`}>
+          {(canOpen('roster') || canOpen('my-roster')) && (
+            <button
+              type="button"
+              onClick={() => onNavigate(canOpen('my-roster') ? '/my-roster' : '/roster')}
+              className={`inline-flex min-h-11 items-center gap-1 rounded-md px-2.5 py-1 text-2xs font-semibold transition-colors ${myDuty ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'text-slate-600 hover:bg-slate-100'}`}
+            >
               <UserCheck className="size-3.5 shrink-0" aria-hidden="true" />
               {myDuty ? `مناوب الآن · ${myDuty.shiftLabel ?? shiftName(myDuty.shift)}${myDuty.isLead ? ' (رئيس المناوبة)' : ''}` : 'لست ضمن المناوبة الحالية'}
-            </span>
+            </button>
           )}
           <button type="button" aria-expanded={customizing} aria-controls={customizing ? 'work-section-controls' : undefined} onClick={() => setCustomizing(value => !value)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
             <Settings2 className="size-4" aria-hidden="true" />

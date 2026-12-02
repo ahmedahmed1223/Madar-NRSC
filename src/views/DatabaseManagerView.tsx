@@ -404,7 +404,7 @@ export const DatabaseManagerView: React.FC = () => {
                         {table.columns.length > 4 && ` +${table.columns.length - 4}`}
                       </span>
                     </span>
-                    <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-blue-600 transition-transform group-hover:-translate-x-0.5 shrink-0" />
+                    <ChevronRight className="w-4 h-4 rotate-180 text-slate-500 group-hover:text-blue-600 transition-transform group-hover:-translate-x-0.5 shrink-0" aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -648,7 +648,7 @@ export const DatabaseManagerView: React.FC = () => {
                   ) : (
                     backups.map((b) => (
                       <tr key={b.fileName} className="hover:bg-slate-50/70 transition-colors">
-                        <td className="py-3 px-4 font-mono font-bold text-slate-800 dir-ltr text-right">
+                        <td dir="ltr" className="py-3 px-4 font-mono font-bold text-slate-800 text-right">
                           {b.fileName}
                         </td>
                         <td className="py-3 px-4 text-slate-600">

@@ -452,9 +452,9 @@ const DiaryEntryPage: React.FC<{
               <p className="text-xs font-bold text-slate-700">المعدات والطواقم المحجوزة</p>
               {bookings.length === 0 && <p className="text-2xs text-slate-500">لا حجوزات</p>}
               {bookings.map((b) => (
-                <p key={b.id} className="text-xs text-slate-700">
+                <a key={b.id} href="/bookings" className="block text-xs text-blue-700 hover:underline">
                   {resName(b.resourceId)} — {fmtTime(b.start)}–{fmtTime(b.end)}
-                </p>
+                </a>
               ))}
               {(RbacService.hasPermission(currentUser, 'resources.book') || RbacService.hasPermission(currentUser, 'resources.manage')) && (
                 <button

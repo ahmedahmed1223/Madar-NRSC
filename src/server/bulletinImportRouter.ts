@@ -12,6 +12,7 @@ import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { canRead } from './policy';
 import { moduleAllowed } from './moduleAccess';
+import { writeNotification } from './notifications';
 import { recordWorkLogCompletion } from './workLogCompletions';
 
 const memberId = z.string().min(1).max(160);
@@ -50,7 +51,7 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
     const departments = departmentsOf(settings);
     const scope = departmentWorkScope(auth.user.id, departments);
     const admin = ['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role);
-    const allowed = moduleAllowed(auth, 'bulletins') && auth.can('bulletins.manage') &&
+    const allowed = moduleAllowed(auth, 'bulletins', auth.user.stationId) && auth.can('bulletins.manage') &&
       (admin || scope.led.length > 0);
     const eligibility = assignmentScope(auth.user, settings);
     const staff = allowed ? db.listCollection('users').map(row => row.d as User).filter(user =>
@@ -63,9 +64,9 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
     if (!scope.allowed) { res.status(403).json({ error: 'الاستيراد متاح لمسؤول النشرات الذي يدير القسم.' }); return; }
     res.json({
       staff: scope.staff.map(({ id, fullName, stationId }) => ({ id, fullName, stationId })),
-      programmes: db.listCollection('programs').filter(row => canRead(req.auth!, 'programs', row.d))
+      programmes: db.listCollection('programs').filter(row => row.d && !row.d.deletedAt && canRead(req.auth!, 'programs', row.d))
         .map(row => ({ id: row.id, title: row.d.title || row.d.name || row.id })),
-      tasksEnabled: moduleAllowed(req.auth!, 'tasks') && req.auth!.can('tasks.create_assign'),
+      tasksEnabled: moduleAllowed(req.auth!, 'tasks', req.auth!.user.stationId) && req.auth!.can('tasks.create_assign'),
     });
   });
   router.post('/', (req, res, next) => {
@@ -77,11 +78,11 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
     const payload = parsed.data;
     if (payload.programmeId) {
       const programme = db.getRow('programs', payload.programmeId)?.d;
-      if (!programme || !canRead(auth, 'programs', programme)) {
+      if (!programme || programme.deletedAt || !canRead(auth, 'programs', programme)) {
         res.status(403).json({ error: 'البرنامج المحدد غير متاح.' }); return;
       }
     }
-    if (payload.taskMode !== 'none' && (!moduleAllowed(auth, 'tasks') || !auth.can('tasks.create_assign'))) {
+    if (payload.taskMode !== 'none' && (!moduleAllowed(auth, 'tasks', auth.user.stationId) || !auth.can('tasks.create_assign'))) {
       res.status(403).json({ error: 'لا تملك صلاحية إنشاء التكليفات.' }); return;
     }
     const people = new Map(scope.staff.map(user => [user.id, user]));
@@ -135,17 +136,75 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
             const taskId = newId('tsk');
             const status = payload.taskMode;
             const completedAt = status === 'COMPLETED' ? date : undefined;
+            const workDate = status === 'COMPLETED' ? payload.date : undefined;
             const task = { id: taskId, title: action + ' · ' + story.slug, priority: 'MEDIUM', status,
               assigneeId: person.id, assigneeName: person.fullName, creatorId: auth.user.id, creatorName: auth.user.fullName,
-              departmentId: findDepartmentId(person, scope.departments), stationId: person.stationId,
+              departmentId: findDepartmentId(person, scope.departments) || person.departmentId || findDepartmentId(auth.user, scope.departments),
+              stationId: person.stationId,
               relatedEntityType: 'BULLETIN_STORY', relatedEntityId: story.id, relatedEntityTitle: story.slug,
-              createdAt: now, completedAt,
+              createdAt: now, completedAt, workDate,
               statusHistory: [{ status, at: completedAt ?? now, byId: auth.user.id, reason: 'استيراد إعداد النشرة' }] };
             db.writeRow('tasks', taskId, task, 0, auth.user.id);
             recordWorkLogCompletion(db, 'tasks', task);
+            if (status === 'TODO' && person.id !== auth.user.id) {
+              writeNotification(db, {
+                userId: person.id,
+                senderId: auth.user.id,
+                category: 'assignment',
+                title: 'تكليف جديد من إعداد النشرة',
+                message: `${action} · ${story.slug} (${payload.title})`,
+                linkUrl: `/tasks/${encodeURIComponent(taskId)}`,
+              });
+            }
             tasks++;
           }
         }
+        const taskModeSummary =
+          payload.taskMode === 'COMPLETED'
+            ? `، ${tasks} تكليفات موثقة كمنجزة في سجل العمل`
+            : payload.taskMode === 'TODO'
+              ? `، ${tasks} تكليفات جديدة`
+              : '';
+        const auditDetails = `استيراد إعداد نشرة «${payload.title}» (${payload.date} ${payload.time}) — ${stories.length} قصص${taskModeSummary}`;
+        const auditId = newId('aud');
+        db.writeRow(
+          'auditLogs',
+          auditId,
+          {
+            id: auditId,
+            userId: auth.user.id,
+            userName: auth.user.fullName,
+            userRole: auth.user.role,
+            actionType: 'BULLETIN_IMPORT',
+            targetEntity: 'BULLETIN',
+            targetId: id,
+            severity: 'INFO',
+            details: auditDetails,
+            ipAddress: req.ip || 'unknown',
+            timestamp: now,
+          },
+          db.positionBounds('auditLogs').min - 1,
+          auth.user.id
+        );
+        const activityId = newId('act');
+        db.writeRow(
+          'activityLogs',
+          activityId,
+          {
+            id: activityId,
+            userId: auth.user.id,
+            userName: auth.user.fullName,
+            userRole: auth.user.role,
+            action: 'BULLETIN_IMPORT',
+            entityType: 'BULLETIN',
+            entityId: id,
+            entityTitle: payload.title,
+            summaryAr: auditDetails,
+            timestamp: now,
+          },
+          db.positionBounds('activityLogs').min - 1,
+          auth.user.id
+        );
         const saved = { id, stories: stories.length, tasks };
         db.setMeta(receipt, JSON.stringify(saved));
         return saved;

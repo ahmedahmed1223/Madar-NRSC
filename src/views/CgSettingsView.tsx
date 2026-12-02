@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 import { confirmDialog } from '../services/dialogs';
 import { cgEndpointOrigin } from '../shared/cgEndpoint';
-import { CgError, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from '../components/cg/CgControls';
+import { CgError, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from '../components/cg/CgControls';
 import { bridgePath, cgCommand, cgModules, defaultCgWorkCounting, type CgIndex, type CgSettings, useCgCommand, useCgQuery } from '../components/cg/cgApi';
 
 export function CgSettingsView() {
@@ -21,9 +21,11 @@ export function CgSettingsView() {
   };
   const station = index.data?.stations.find(item => item.id === selected) ?? index.data?.stations[0];
   return <section className={cgPanel}>
-    <CgTitle title="إعدادات جسر الجرافيك" note="اضبط الاتصال والوحدات وأوامر البث لكل محطة." />
-    <CgError error={index.error} />
-    {index.error && <button type="button" className={cgButton} onClick={index.refresh}>إعادة تحميل المحطات</button>}
+    <header className="space-y-1">
+      <h2 className="text-lg font-bold text-slate-900">إعدادات جسر الجرافيك</h2>
+      <p className="text-sm text-slate-600">اضبط الاتصال والوحدات وأوامر البث لكل محطة.</p>
+    </header>
+    {index.error && <div className={cgRow}><CgError error={index.error} /><button type="button" className={cgButton} onClick={() => void index.refresh()}>إعادة المحاولة</button></div>}
     {index.pending && <p role="status">جارٍ تحميل المحطات…</p>}
     {index.data?.canConfigure && station ? <>
       <label className="grid max-w-sm gap-1 text-sm font-semibold">المحطة
@@ -39,8 +41,7 @@ export function CgSettingsView() {
 type EditState = (dirty: boolean, busy: boolean) => void;
 function CgStationSettings({ stationId, onEdit }: { stationId: string; onEdit: EditState }) {
   const settings = useCgQuery<CgSettings>(bridgePath(stationId, '/settings'));
-  return <><CgError error={settings.error} />
-    {settings.error && <button type="button" className={cgButton} onClick={settings.refresh}>إعادة تحميل إعدادات المحطة</button>}
+  return <>{settings.error && <div className={cgRow}><CgError error={settings.error} /><button type="button" className={cgButton} onClick={() => void settings.refresh()}>إعادة المحاولة</button></div>}
     {settings.pending && <p role="status">جارٍ تحميل إعدادات المحطة…</p>}
     {settings.data && <CgStationSettingsForm stationId={stationId} initial={settings.data} onEdit={onEdit} />}
   </>;
@@ -82,7 +83,7 @@ function CgStationSettingsForm({ stationId, initial, onEdit }: { stationId: stri
         <span className="text-xs font-normal text-slate-600">يمكن لصق عنوان الموقع أو رابط API الأساسي للتكامل.</span>
       </label>
       <label className="grid gap-1 text-sm font-semibold">رمز API
-        <input className={cgInput} type="password" dir="ltr" autoComplete="new-password" minLength={64} maxLength={64} pattern="[a-fA-F0-9]{64}" value={token} required={!settings.hasToken || originChanged} placeholder={settings.hasToken ? 'محفوظ، اتركه فارغًا للإبقاء عليه' : 'أدخل رمز الربط'} onChange={event => setToken(event.target.value)} />
+        <input className={cgInput} type="password" dir="ltr" autoComplete="new-password" minLength={64} maxLength={64} pattern="[a-fA-F0-9]{64}" value={token} required={!settings.hasToken || originChanged} placeholder={originChanged ? 'أدخل رمز الربط للعنوان الجديد' : settings.hasToken ? 'محفوظ، اتركه فارغًا للإبقاء عليه' : 'أدخل رمز الربط'} onChange={event => setToken(event.target.value)} />
       </label>
     </div>
     <fieldset className="space-y-2">

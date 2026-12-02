@@ -302,7 +302,7 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
 
 export function IncomingHandovers({ currentUser, onNavigate }: { currentUser: User; onNavigate: (url: string) => void }) {
   const [count, setCount] = useState(0);
-  const canView = RbacService.hasPermission(currentUser, 'handover.view');
+  const canView = RbacService.hasPermission(currentUser, 'handover.view') && RbacService.canOpenScreen(currentUser, 'roster');
   useEffect(() => {
     setCount(0);
     if (!canView) return;

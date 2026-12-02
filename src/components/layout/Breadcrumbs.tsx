@@ -42,37 +42,39 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
           </button>
         )}
 
-        <div className="flex items-center gap-1.5 min-w-0 max-w-full text-slate-500">
-          <Home className="w-3.5 h-3.5 shrink-0 text-slate-500" />
-          {items.map((item, index) => {
-            const isLast = index === items.length - 1;
-            return (
-              <React.Fragment key={index}>
-                <ChevronLeft className="w-3.5 h-3.5 shrink-0 text-slate-300 rtl:rotate-180" />
-                {isLast ? (
-                  <span className="font-bold text-slate-900 min-w-0 max-w-[200px] sm:max-w-xs flex items-center gap-1">
-                    {item.icon}
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                ) : item.onClick ? (
-                  <button
-                    type="button"
-                    onClick={item.onClick}
-                    className="min-h-6 px-1 rounded-md hover:text-blue-600 hover:bg-slate-100 transition-colors font-medium cursor-pointer flex items-center gap-1"
-                  >
-                    {item.icon}
-                    {item.label}
-                  </button>
-                ) : (
-                  <span className="font-medium flex items-center gap-1">
-                    {item.icon}
-                    {item.label}
-                  </span>
-                )}
-              </React.Fragment>
-            );
-          })}
-        </div>
+        <nav aria-label="مسار الصفحة" className="min-w-0 max-w-full">
+          <ol className="flex items-center flex-wrap gap-1.5 min-w-0 max-w-full text-slate-500">
+            <li className="inline-flex items-center"><Home className="w-3.5 h-3.5 shrink-0 text-slate-500" aria-hidden="true" /></li>
+            {items.map((item, index) => {
+              const isLast = index === items.length - 1;
+              return (
+                <li key={index} className="inline-flex items-center gap-1.5 min-w-0">
+                  <ChevronLeft className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
+                  {isLast ? (
+                    <span aria-current="page" className="font-bold text-slate-900 min-w-0 max-w-[200px] sm:max-w-xs flex items-center gap-1">
+                      {item.icon}
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                  ) : item.onClick ? (
+                    <button
+                      type="button"
+                      onClick={item.onClick}
+                      className="min-h-6 px-1 rounded-md hover:text-blue-600 hover:bg-slate-100 transition-colors font-medium cursor-pointer flex items-center gap-1"
+                    >
+                      {item.icon}
+                      {item.label}
+                    </button>
+                  ) : (
+                    <span className="font-medium flex items-center gap-1">
+                      {item.icon}
+                      {item.label}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
 
         {statusBadge && (
           <Badge variant={statusBadge.variant} className="mr-1">

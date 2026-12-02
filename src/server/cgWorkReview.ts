@@ -13,7 +13,7 @@ type Audit = (actor: User, action: string, entity: string, id: string, severity:
 export function cgWorkReviewRouter(db: NewsroomDatabase, audit: Audit, changed: () => void): Router {
   const router = Router();
   function canApprove(auth: AuthContext, task: EditorialTask) {
-    if (!auth.can('tasks.view') || !moduleAllowed(auth, 'tasks', task.stationId) || !task.cgOrigin || !task.cgEvidence?.manual
+    if ((task as EditorialTask & { deletedAt?: string }).deletedAt || !auth.can('tasks.view') || !moduleAllowed(auth, 'tasks', task.stationId) || !task.cgOrigin || !task.cgEvidence?.manual
         || !task.assigneeId || task.assigneeId === auth.user.id || !task.departmentId) return false;
     const settings = db.getRow('settings', 'singleton')?.d;
     return canManageWorkLogScope(auth, { departmentId: task.departmentId, stationId: task.stationId },

@@ -424,8 +424,8 @@ export const EpisodeGuestsPanel: React.FC<Props> = ({ episode, allGuests, curren
                     className="flex gap-1.5"
                   >
                     <input aria-label={`ملاحظة تواصل مع ${g.guestName}`} placeholder="مثال: اتصلت، سيؤكد مساءً" value={draft.note || ''} onChange={(e) => setDraft({ note: e.target.value })} className="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs" />
-                    <button type="submit" aria-label="تسجيل" className="px-2.5 rounded-lg bg-slate-800 text-white">
-                      <Plus className="w-3.5 h-3.5" />
+                    <button type="submit" aria-label="تسجيل" className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors">
+                      <Plus className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </form>
                 )}

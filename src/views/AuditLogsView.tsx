@@ -26,7 +26,7 @@ const ENTITY_LABELS: Record<string, string> = {
   AUTH: 'الدخول', USER: 'مستخدم', NEWS: 'خبر', BREAKING_NEWS: 'عاجل', EPISODE: 'حلقة', PROGRAM: 'برنامج', GUEST: 'ضيف',
   STORY: 'تغطية', TASK: 'مهمة', MEDIA: 'وسائط', BULLETIN: 'نشرة', BULLETIN_FORMAT: 'قالب نشرة', BULLETIN_STORY: 'قصة نشرة',
   DIARY: 'أجندة', BOOKING: 'حجز', RESOURCE: 'مورد', REQUEST: 'طلب قسم', SETTINGS: 'الإعدادات', BACKUP: 'النسخ الاحتياطي',
-  BROADCAST: 'البث', ROLE: 'دور', DATABASE: 'قاعدة البيانات', STATION: 'محطة', DEPARTMENT: 'الأقسام الإدارية', PRODUCTION_CARD: 'تكليف', STORAGE: 'التخزين',
+  BROADCAST: 'البث', ROLE: 'دور', DATABASE: 'قاعدة البيانات', STATION: 'محطة', DEPARTMENT: 'الأقسام الإدارية', PRODUCTION_CARD: 'تكليف', STORAGE: 'التخزين', WORK_LOG: 'سجل العمل',
 };
 const entityName = (e: string) => ENTITY_LABELS[e] || e;
 
@@ -165,6 +165,14 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
           <div role="status" className="text-xs text-slate-600 tabular-nums">
             <span className="font-bold text-slate-900">{shownCount}</span> من {totalCount}
           </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={shownCount === 0}
+            className="no-print inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            طباعة السجل
+          </button>
           <button
             type="button"
             onClick={exportCsv}

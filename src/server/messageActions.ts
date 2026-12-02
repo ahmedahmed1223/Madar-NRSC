@@ -94,7 +94,7 @@ export function messageActionsRouter(db: NewsroomDatabase, config: AppConfig, ch
           const now = new Date().toISOString();
           db.writeRow('media', id, {
             id, title: upload.originalName, fileName: upload.originalName, originalName: upload.originalName,
-            url, fileUrl: url, mediaType, mimeType: upload.mimeType, fileSize: upload.sizeBytes, fileSizeBytes: upload.sizeBytes,
+            url, mediaType, mimeType: upload.mimeType, fileSize: upload.sizeBytes, fileSizeBytes: upload.sizeBytes,
             ownerId: auth.user.id, ownerName: auth.user.fullName, uploadedById: auth.user.id, uploadedByName: auth.user.fullName,
             privateMessageMedia, description: `مرفق خاص من رسالة ${message.userName}`, tags: ['مرفق رسالة'], createdAt: now,
           }, current?.p ?? Date.now(), auth.user.id);

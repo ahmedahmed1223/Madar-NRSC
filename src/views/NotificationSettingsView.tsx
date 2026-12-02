@@ -7,6 +7,7 @@ import { confirmSaved } from '../services/confirmSave';
 import { currentPushSubscription, disablePush, enablePush, pushSupport } from '../services/push';
 import { useLiveData } from '../hooks/useLiveData';
 import { NotificationHistory } from '../components/layout/NotificationHistory';
+import { PWAInstallButton } from '../components/common/PWAInstallButton';
 import { DEFAULT_CHANNELS, MAX_WATCH_WORDS, normalizeWatchPhrase, NOTIFICATION_CATEGORIES, NotificationCategory, NotificationPrefs, wantsDelivery } from '../shared/notifications';
 
 type Delivery = Awaited<ReturnType<typeof apiService.getDeliveryStatus>>;
@@ -181,6 +182,8 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
         <WatchWordsEditor label="كلمة لمتابعة الأخبار" words={prefs.newsWatchWords || []} disabled={saving} onChange={newsWatchWords => update({ newsWatchWords })} />
       </section>
 
+      <PWAInstallButton variant="card" />
+
       {/* Devices */}
       <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-label="الأجهزة والبريد">
         <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
@@ -335,7 +338,7 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
       </section>
 
       {dirty && (
-        <div role="region" aria-label="حفظ التغييرات" className="sticky bottom-4 z-30 flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-900 text-white shadow-xl">
+        <div role="region" aria-label="حفظ التغييرات" className="theme-fixed sticky bottom-4 z-30 flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-900 text-white shadow-xl">
           <span role="status" className="text-xs font-bold">{saving ? 'بانتظار تأكيد الخادم' : 'لديك تغييرات لم تُحفظ بعد'}</span>
           <button type="button" disabled={saving} onClick={() => void save()} className="inline-flex min-h-11 items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
             <Save className="w-4 h-4" /> حفظ

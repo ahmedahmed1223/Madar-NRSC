@@ -114,7 +114,12 @@ export const SortableScope: React.FC<{ onDrop: (e: DropEvent) => void; disabled?
     if (!d) return;
     const speed = d.y < EDGE ? -Math.ceil((EDGE - d.y) / 4) : d.y > window.innerHeight - EDGE ? Math.ceil((d.y - (window.innerHeight - EDGE)) / 4) : 0;
     if (speed) {
-      window.scrollBy(0, speed);
+      const scroller = document.querySelector('.app-scroll');
+      if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+        scroller.scrollBy(0, speed);
+      } else {
+        window.scrollBy(0, speed);
+      }
       update({ ...d, ...locate(d.x, d.y, d.id, d.target) });
     }
     scrollRaf.current = requestAnimationFrame(autoScroll);

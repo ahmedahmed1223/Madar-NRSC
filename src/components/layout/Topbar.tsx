@@ -32,6 +32,7 @@ import { intercomCommand, intercomState, routeChanged } from '../../services/uiE
 import { TwoFactorModal } from '../auth/TwoFactorModal';
 import { NotificationInbox } from './NotificationInbox';
 import { PWAInstallButton } from '../common/PWAInstallButton';
+import { syncAppBadge } from '../../hooks/usePWAInstall';
 import { dataStore } from '../../services/dataStore';
 import { RbacService } from '../../services/rbacService';
 import { groupNotifications, isNotificationSnoozed, notificationInboxPath } from '../../shared/notificationInbox';
@@ -179,6 +180,9 @@ export const Topbar: React.FC<TopbarProps> = ({
   }, []);
 
   const { unreadCount, unreadUrgent } = inbox;
+  useEffect(() => {
+    syncAppBadge(unreadCount);
+  }, [unreadCount]);
   const closeInbox = () => {
     setIsNotifOpen(false);
     bellButton.current?.focus();

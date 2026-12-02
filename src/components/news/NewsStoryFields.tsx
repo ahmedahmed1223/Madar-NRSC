@@ -155,7 +155,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                       type="button"
                       onClick={() => setTickerChoice(!showTickerPreview)}
                       aria-pressed={showTickerPreview}
-                      className="min-h-6 px-2 rounded-md text-2xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 aria-pressed:bg-slate-800 aria-pressed:text-white"
+                      className="min-h-9 px-2.5 rounded-md text-2xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-transparent aria-pressed:bg-blue-50 aria-pressed:text-blue-700 aria-pressed:border-blue-200"
                     >
                       معاينة الشريط
                     </button>

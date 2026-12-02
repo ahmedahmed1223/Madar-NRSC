@@ -180,6 +180,21 @@ export const TestingView: React.FC = () => {
     {} as Record<CheckStatus, number>
   );
 
+  const [statusFilter, setStatusFilter] = useState<'ALL' | CheckStatus>('ALL');
+  const [copiedReport, setCopiedReport] = useState(false);
+  const copyReport = async () => {
+    const lines = CHECKS.map((c) => {
+      const r = results[c.id];
+      return `- [${STATUS_LABEL[r.status]}] ${c.name} (${c.category}): ${r.message || '—'}${r.durationMs !== undefined ? ` (${r.durationMs}ms)` : ''}`;
+    });
+    try {
+      await navigator.clipboard.writeText(`تقرير فحص نظام مدار (${new Date().toLocaleString('ar')})\n${lines.join('\n')}`);
+      setCopiedReport(true);
+      window.setTimeout(() => setCopiedReport(false), 2500);
+    } catch { /* ignore */ }
+  };
+  const visibleChecks = statusFilter === 'ALL' ? CHECKS : CHECKS.filter((c) => results[c.id].status === statusFilter);
+
   return (
     <div className="space-y-5 text-right" dir="rtl">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -192,28 +207,49 @@ export const TestingView: React.FC = () => {
             فحوصات فورية لاتصال الخادم وقاعدة البيانات والمزامنة، للقراءة فقط وآمنة في أي وقت.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void runAll()}
-          disabled={isRunning}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-60"
-        >
-          {isRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-          <span>{isRunning ? 'جارٍ فحص النظام…' : 'إعادة تشغيل الفحوصات'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void copyReport()}
+            className="min-h-11 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold"
+          >
+            {copiedReport ? 'تم نسخ التقرير' : 'نسخ التقرير'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void runAll()}
+            disabled={isRunning}
+            className="min-h-11 flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-60"
+          >
+            {isRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+            <span>{isRunning ? 'جارٍ فحص النظام…' : 'إعادة تشغيل الفحوصات'}</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-3 gap-3">
         {(['PASSED', 'WARNING', 'FAILED'] as CheckStatus[]).map((s) => (
-          <div key={s} className={`p-3 rounded-xl ${STATUS_STYLE[s]}`}>
-            <div className="text-2xl font-bold">{counts[s] || 0}</div>
+          <button
+            type="button"
+            key={s}
+            aria-pressed={statusFilter === s}
+            onClick={() => setStatusFilter((cur) => (cur === s ? 'ALL' : s))}
+            className={`p-3 rounded-xl text-right transition-all ${STATUS_STYLE[s]} ${statusFilter === s ? 'ring-2 ring-blue-600' : 'hover:opacity-90'}`}
+          >
+            <div className="text-2xl font-bold font-mono">{counts[s] || 0}</div>
             <div className="text-xs font-bold">{STATUS_LABEL[s]}</div>
-          </div>
+          </button>
         ))}
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
-        {CHECKS.map((check) => {
+        {visibleChecks.length === 0 && (
+          <div className="p-6 text-center text-xs text-slate-500">
+            لا توجد فحوصات بهذه الحالة.{' '}
+            <button type="button" onClick={() => setStatusFilter('ALL')} className="font-bold text-blue-700 hover:underline">عرض الكل</button>
+          </div>
+        )}
+        {visibleChecks.map((check) => {
           const r = results[check.id];
           return (
             <div key={check.id} className="p-4 flex items-start gap-3">

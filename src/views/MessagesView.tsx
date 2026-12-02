@@ -187,9 +187,25 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
               )}
             </div>
             <input type="search" aria-label="بحث في المحادثات" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث باسم زميل أو مجموعة أو قناة…" className={INPUT} />
-            <div role="group" aria-label="تصفية المحادثات" className="flex gap-2">
+            <div role="group" aria-label="تصفية المحادثات" className="flex flex-wrap items-center gap-2">
               <button type="button" aria-pressed={!unreadOnly} onClick={() => setUnreadOnly(false)} className="min-h-10 rounded-lg border border-slate-200 px-3 text-xs font-bold aria-pressed:bg-blue-50 aria-pressed:text-blue-800">الكل</button>
               <button type="button" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(true)} className="min-h-10 rounded-lg border border-slate-200 px-3 text-xs font-bold aria-pressed:bg-blue-50 aria-pressed:text-blue-800">غير مقروءة ({unreadThreads})</button>
+              {unreadThreads > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nowIso = new Date().toISOString();
+                    for (const t of all) {
+                      if (unread.get(t.channel)) {
+                        apiService.markChannelRead(t.channel, lastByChannel.get(t.channel)?.timestamp || nowIso);
+                      }
+                    }
+                  }}
+                  className="ms-auto min-h-10 rounded-lg px-2 text-xs font-bold text-blue-700 hover:bg-blue-50"
+                >
+                  تحديد الكل كمقروء
+                </button>
+              )}
             </div>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto p-1.5 pb-4">

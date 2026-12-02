@@ -243,7 +243,18 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
 
   const weekLabel = `${days[0]} — ${days[6]}`;
 
-  if (tab === 'handover') return <div className="space-y-4"><FilterTabs<'roster' | 'handover'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول الدوام' }, { id: 'handover', label: 'تسليم الوردية' }]} /><ShiftHandovers currentUser={currentUser} onNavigate={onNavigate} focusId={handoverId} /></div>;
+  if (tab === 'handover') {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+          <CalendarClock className="w-5 h-5 text-blue-600" />
+          جدول الدوام وتسليم الوردية
+        </h1>
+        <FilterTabs<'roster' | 'handover'> label="عرض جدول الدوام" active={tab} onChange={changeTab} tabs={[{ id: 'roster', label: 'جدول الدوام' }, { id: 'handover', label: 'تسليم الوردية' }]} />
+        <ShiftHandovers currentUser={currentUser} onNavigate={onNavigate} focusId={handoverId} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -278,6 +289,9 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
           <div className="col-span-full flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => changeWeek(weekStartOf(today))} className="min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold">
               هذا الأسبوع
+            </button>
+            <button type="button" onClick={() => window.print()} className="no-print min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold">
+              طباعة الجدول
             </button>
             {canManage && (
               <button

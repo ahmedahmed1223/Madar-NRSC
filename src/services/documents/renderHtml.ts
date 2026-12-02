@@ -52,13 +52,13 @@ export function renderHtml(doc: DocSpec): string {
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${esc(doc.fileName)}</title>
 <style>
   @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 18mm 12mm 16mm;
-    @top-right { content: ${cssString(doc.organization || '')}; font: 9pt Tahoma, Arial, sans-serif; color: #475569; }
-    @top-left { content: ${cssString(doc.title)}; font: 9pt Tahoma, Arial, sans-serif; color: #475569; }
-    @bottom-center { content: "صفحة " counter(page) " من " counter(pages); font: 9pt Tahoma, Arial, sans-serif; color: #475569; }
-    @bottom-right { content: ${cssString(doc.footerNote || '')}; font: 8pt Tahoma, Arial, sans-serif; color: #94a3b8; }
+    @top-right { content: ${cssString(doc.organization || '')}; font: 9pt 'IBM Plex Sans Arabic', Tahoma, Arial, sans-serif; color: #475569; }
+    @top-left { content: ${cssString(doc.title)}; font: 9pt 'IBM Plex Sans Arabic', Tahoma, Arial, sans-serif; color: #475569; }
+    @bottom-center { content: "صفحة " counter(page) " من " counter(pages); font: 9pt 'IBM Plex Sans Arabic', Tahoma, Arial, sans-serif; color: #475569; }
+    @bottom-right { content: ${cssString(doc.footerNote || '')}; font: 8pt 'IBM Plex Sans Arabic', Tahoma, Arial, sans-serif; color: #94a3b8; }
   }
   * { box-sizing: border-box; }
-  body { font-family: 'Segoe UI', Tahoma, 'Noto Sans Arabic', Arial, sans-serif; color: #0f172a; font-size: 11pt; margin: 0; line-height: 1.6; background: #e2e8f0; }
+  body { font-family: 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, 'Noto Sans Arabic', Arial, sans-serif; color: #0f172a; font-size: 11pt; margin: 0; line-height: 1.6; background: #e2e8f0; }
   .sheet { background: #fff; margin: 0 auto; padding: 18mm 12mm 16mm; min-height: ${landscape ? '210mm' : '297mm'}; }
   @media screen { .pb { border-top: 1px dashed #94a3b8; margin: 12mm 0; } }
   h1 { font-size: 18pt; margin: 0 0 2px; } .sub { color: #475569; font-size: 10pt; margin-bottom: 10px; }
@@ -71,7 +71,7 @@ export function renderHtml(doc: DocSpec): string {
   table.grid td { border: 1px solid #cbd5e1; padding: 4px 5px; vertical-align: top; font-size: 9.5pt; }
   table.grid thead { display: table-header-group; } table.grid tr { break-inside: avoid; }
   tr.group td { background: #e0e7ff; font-weight: 700; } tr.muted td { color: #94a3b8; } tr.strong td { font-weight: 700; }
-  .mono { font-family: Consolas, 'Courier New', monospace; white-space: nowrap; direction: ltr; text-align: center; }
+  .mono { font-family: 'IBM Plex Mono', Consolas, 'Courier New', monospace; white-space: nowrap; direction: ltr; text-align: center; }
   .script { font-size: 20pt; line-height: 2; white-space: pre-wrap; margin: 8px 0 12px; }
   .cue { font-size: 12pt; color: #1d4ed8; font-weight: 700; }
   .pb { break-after: page; height: 0; }
