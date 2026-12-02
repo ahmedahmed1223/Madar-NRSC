@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { assignmentScope } from '../shared/assignmentScope';
@@ -41,6 +41,14 @@ function externalSubject(user: User): string {
 }
 
 const identityMode = (config?: StationConfig) => config?.identityMode ?? 'service';
+const captureEnabled = (config?: StationConfig) => !!config && (config.captureEnabled ?? (identityMode(config) === 'service'));
+
+// A service key is shared upstream. Bind each returned capture ID to its Madar requester.
+function serviceCaptureReceipt(config: StationConfig, stationId: string, userId: string, id: string) {
+  return createHmac('sha256', config.token).update(JSON.stringify(['madar-cg-capture-v1', config.url, stationId, userId, id])).digest('hex');
+}
+const captureIdPattern = /^[a-fA-F0-9]{32}$/;
+
 const stateFor = (route: string) => {
   if (route === '/urgent/manual' || route === '/urgent/on-air' || route.startsWith('/urgent/layers/')) return 'urgent-manual';
   if (route === '/urgent/playback') return 'urgent-playback';
@@ -97,7 +105,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
   const presentation = (config?: StationConfig) => ({
     url: config?.url ?? '', hasToken: !!config?.token, allowAir: config?.allowAir ?? false,
     modules: config?.modules ?? [...CG_MODULES], workCounting: config?.workCounting ?? defaultCgWorkCounting,
-    identityMode: identityMode(config), captureEnabled: config?.captureEnabled ?? false,
+    identityMode: identityMode(config), captureEnabled: captureEnabled(config),
   });
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -107,15 +115,13 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
   router.get('/', (req, res) => {
     const auth = req.auth!;
     const access = capabilities(auth);
-    if (!access.canView) { res.json({ ...access, stations: [] }); return; }
+    if (!access.canView && !access.canCapture) { res.json({ ...access, stations: [] }); return; }
     const saved = configs();
     res.json({ ...access, externalSubject: externalSubject(auth.user), stations: allowedStations(auth).map(station => {
       const config = saved[station.id];
-      const origin = config?.token && access.canAir ? cgOrigin(config.url) : undefined;
       return { id: station.id, name: station.name, configured: !!config?.token,
-        allowAir: config?.allowAir ?? false, modules: config?.modules ?? [],
-        identityMode: identityMode(config), captureEnabled: config?.captureEnabled ?? false,
-        ...(origin && { bridgeLiveUrl: new URL('/live', origin).href }) };
+        allowAir: config?.allowAir ?? false, modules: access.canView ? (config?.modules ?? []) : [],
+        identityMode: identityMode(config), captureEnabled: captureEnabled(config) };
     }) });
   });
   router.get('/:stationId/settings', (req, res) => {
@@ -146,7 +152,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         ...result.data, url, token, modules: [...new Set(result.data.modules)],
         workCounting: result.data.workCounting ?? old?.workCounting ?? defaultCgWorkCounting,
         identityMode: result.data.identityMode ?? identityMode(old),
-        captureEnabled: result.data.captureEnabled ?? old?.captureEnabled ?? false,
+        captureEnabled: result.data.captureEnabled ?? old?.captureEnabled ?? ((result.data.identityMode ?? identityMode(old)) === 'service'),
       };
       db.setMeta(metaKey, JSON.stringify({ ...current, [stationId]: next }));
       return next;
@@ -191,7 +197,8 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     const access = capabilities(auth);
     const body: Record<string, unknown> = req.body && !Buffer.isBuffer(req.body) && !Array.isArray(req.body) && typeof req.body === 'object' ? req.body : {};
     const command = cgCommandAccess(req.method, route, body);
-    if (!access.canView || (route.startsWith('/reports/') && !access.canEdit && !access.canConfigure)) {
+    const canAccessRoute = access.canView || ((capture || identity) && access.canCapture);
+    if (!canAccessRoute || (route.startsWith('/reports/') && !access.canEdit && !access.canConfigure)) {
       res.status(403).json({ error: 'صلاحياتك لا تسمح بفتح بيانات الجسر المطلوبة.' }); return;
     }
     if (!command || (!module && !identity && !capture)) { res.status(404).json({ error: 'عملية الجسر غير متاحة.' }); return; }
@@ -206,8 +213,16 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     if (identity && !subject) {
       res.status(409).json({ code: 'cg_identity_mode', error: 'تتوفّر هوية المشغّل بعد تفعيل ربط الحسابات في إعدادات المحطة.' }); return;
     }
-    if (capture && (!subject || !config.captureEnabled || !access.canCapture)) {
+    if (capture && (!captureEnabled(config) || !access.canCapture)) {
       res.status(403).json({ code: 'cg_capture_disabled', error: 'التقاط صورة البث غير متاح لهذا الحساب أو المحطة.' }); return;
+    }
+    const requestedCapture = capture && command === 'read' ? route.split('/')[3] : undefined;
+    if (requestedCapture && !subject) {
+      const receipt = req.get('X-NRCS-Capture') ?? '';
+      const expected = serviceCaptureReceipt(config, stationId, auth.user.id, requestedCapture);
+      if (!/^[a-f0-9]{64}$/.test(receipt) || !timingSafeEqual(Buffer.from(receipt, 'hex'), Buffer.from(expected, 'hex'))) {
+        res.status(404).json({ code: 'not_found', error: 'اللقطة غير متاحة لهذا الحساب أو انتهت صلاحيتها.' }); return;
+      }
     }
     if ((command === 'edit' && !access.canEdit) || (command === 'air' && (!access.canAir || !config.allowAir))) {
       res.status(403).json({ code: 'cg_air_disabled', error: command === 'air' ? 'أوامر البث غير متاحة لهذا الحساب أو المحطة.' : 'صلاحية تحرير الجسر مطلوبة.' }); return;
@@ -275,7 +290,9 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         res.status(ambiguous || reply.status < 400 || reply.status >= 500 ? 502 : reply.status === 401 ? 424 : reply.status).json({ ...json, code,
           ...(ambiguous && { outcome: 'uncertain' }),
           error: ambiguous ? 'النتيجة قيد التحقق. حدّث حالة الجسر قبل المحاولة التالية.' :
-            capture && code === 'not_found' ? 'اللقطة غير متاحة لهذا الحساب أو انتهت صلاحيتها.' :
+            capture && (code === 'integration_key_scope' || reply.status === 401) ? 'راجع مفتاح التكامل في الجسر وتحقق من منحه صلاحية التقاط خرج البث.' :
+            command === 'capture' && reply.status === 404 ? 'مسار التقاط خرج البث غير متاح في الجسر. تحقّق من تشغيل Cinegy 9.1.29 أو أحدث.' :
+            capture && reply.status === 404 ? 'اللقطة غير متاحة لهذا الحساب أو انتهت صلاحيتها.' :
             errorMessages[code] || 'رفض الجسر العملية. راجع الحالة والصلاحيات ثم أعد المراجعة.',
         }); return;
       }
@@ -285,8 +302,13 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       if (command === 'read' && uncertaintyBeforeRead && uncertain.get(commandKey) === uncertaintyBeforeRead &&
           !pending.has(pendingKey) && (stateReads.has(route) || controlStatus.test(route))) uncertain.delete(commandKey);
       if (command === 'capture') {
+        if (typeof json.id !== 'string' || !captureIdPattern.test(json.id)) {
+          detail('invalid capture ID');
+          res.status(502).json({ code: 'cg_capture_invalid', error: 'تعذّر التحقق من معرّف اللقطة الذي أعاده الجسر.' }); return;
+        }
         detail(String(reply.status), json.id);
-        res.status(reply.status).json(json); return;
+        const captureReceipt = subject ? undefined : serviceCaptureReceipt(config, stationId, auth.user.id, json.id);
+        res.status(reply.status).json({ ...json, captureReceipt }); return;
       }
       if (command !== 'read') {
         try {

@@ -2,13 +2,11 @@ import { useState } from 'react';
 import { CgBroadcastCapture } from '../cg/CgScreenCapture';
 import { bridgePath, type CgIdentity, type CgIndex, type CgStation, useCgQuery } from '../cg/cgApi';
 
-export function AirBroadcastCapture({ stationId, allowService }: { stationId?: string | null; allowService: boolean }) {
+export function AirBroadcastCapture({ stationId }: { stationId?: string | null }) {
   const bridge = useCgQuery<CgIndex>('/api/v1/cg');
-  const stations = bridge.data?.stations.filter(station => station.configured && (
-    station.identityMode === 'linked'
-      ? bridge.data?.canCapture && station.captureEnabled
-      : allowService && bridge.data?.canAir && station.bridgeLiveUrl
-  )) ?? [];
+  const stations = bridge.data?.canCapture
+    ? bridge.data.stations.filter(station => station.configured && station.captureEnabled)
+    : [];
   const [stationChoice, setStationChoice] = useState('');
   const active = stationId
     ? stations.find(station => station.id === stationId)
@@ -29,6 +27,6 @@ export function AirBroadcastCapture({ stationId, allowService }: { stationId?: s
 function AirStationCapture({ station }: { station: CgStation }) {
   const linked = station.identityMode === 'linked';
   const identity = useCgQuery<CgIdentity>(linked ? bridgePath(station.id, '/identity') : null, 30_000);
-  return <CgBroadcastCapture stationId={station.id} stationName={station.name} bridgeLiveUrl={station.bridgeLiveUrl}
-    linked={linked} canCapture={!identity.error && identity.data?.permissions.capture === true} />;
+  return <CgBroadcastCapture stationId={station.id} stationName={station.name}
+    canCapture={!linked || (!identity.error && identity.data?.permissions?.capture === true)} />;
 }

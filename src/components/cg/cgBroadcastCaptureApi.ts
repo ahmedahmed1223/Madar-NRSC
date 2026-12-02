@@ -8,6 +8,7 @@ interface BroadcastCapture {
   source: string;
   completedAt: number;
   expiresAt: number;
+  captureReceipt?: string;
 }
 
 export class CaptureExpired extends Error {}
@@ -33,12 +34,13 @@ export async function captureBroadcastPhoto(stationId: string, signal: AbortSign
   const created = await apiFetch<BroadcastCapture>(path, { ...options, method: 'POST' });
   if (!created?.id) throw new Error('لم يُعد الجسر معرّف الالتقاط.');
   const statusPath = path + '/' + encodeURIComponent(created.id);
+  const headers = created.captureReceipt ? { 'X-NRCS-Capture': created.captureReceipt } : undefined;
   let capture = created;
 
   try {
     while (capture.state === 'pending') {
       await waitForCapture(signal);
-      capture = await apiFetch<BroadcastCapture>(statusPath, options);
+      capture = await apiFetch<BroadcastCapture>(statusPath, { ...options, headers });
       if (capture?.id !== created.id) throw new Error('تعذّر مطابقة حالة الصورة بطلب الالتقاط.');
     }
     if (capture.state !== 'ready') throw new Error('تعذّر التقاط صورة من خرج البث.');
@@ -47,7 +49,7 @@ export async function captureBroadcastPhoto(stationId: string, signal: AbortSign
     const response = await fetch(statusPath + '/file', {
       ...options,
       credentials: 'same-origin',
-      headers: { 'X-NRCS-Client': 'web', Accept: 'image/jpeg' },
+      headers: { ...headers, 'X-NRCS-Client': 'web', Accept: 'image/jpeg' },
     });
     if (!response.ok) {
       const detail = await response.json().catch(() => null);

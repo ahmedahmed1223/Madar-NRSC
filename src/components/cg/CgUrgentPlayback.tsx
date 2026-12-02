@@ -4,7 +4,6 @@ import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
 import { CgError, CgReview, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
-import { CgBroadcastCaptureLink } from './CgScreenCapture';
 import { CgUrgentExitTimer } from './CgUrgentExitTimer';
 import { type CgUrgentLive, staleScene, timerClock, timerTimestamp, verifyManualUrgent } from './cgUrgentTimer';
 import { CgUrgentOnAir, type CgUrgentAir, airReadingIsFresh, getTrackedUrgent, trackedSceneKey } from './CgUrgentOnAir';
@@ -126,7 +125,6 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
       <div className={cgRow + ' justify-between'}>
         <h3 className="text-sm font-bold">على الهواء الآن</h3>
         <div className={cgRow}>
-          {!linked && station.bridgeLiveUrl && <CgBroadcastCaptureLink bridgeLiveUrl={station.bridgeLiveUrl} stationName={station.name} />}
           <button type="button" className={cgButton + ' inline-flex items-center gap-2'}
             disabled={command.busy || playback.pending || manual.pending || onAir.pending} onClick={() => void refresh()}>
             <RefreshCw size={16} aria-hidden="true" />تحديث حالة العرض

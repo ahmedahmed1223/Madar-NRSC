@@ -95,7 +95,6 @@ function CgStationSettingsForm({ stationId, initial, onEdit, subject }: {
       <label className="grid max-w-md gap-1 text-sm font-semibold">طريقة ربط المشغّلين
         <select className={cgInput} value={settings.identityMode ?? 'service'} onChange={event => setSettings({
           ...settings, identityMode: event.target.value === 'linked' ? 'linked' : 'service',
-          captureEnabled: event.target.value === 'linked' && settings.captureEnabled === true,
         })}>
           <option value="service">مفتاح خدمة المحطة</option>
           <option value="linked">حساب مشغّل مرتبط لكل مستخدم</option>
@@ -104,12 +103,13 @@ function CgStationSettingsForm({ stationId, initial, onEdit, subject }: {
       {settings.identityMode === 'linked' ? <>
         <p className="text-sm text-slate-600">في جسر Cinegy 9.1.29 أو أحدث، اربط معرّف كل مستخدم بحساب مشغّل ضمن «الحسابات ← مفاتيح API ← الحسابات المرتبطة».</p>
         {subject && <p className="text-sm text-slate-600">معرّف حسابك في الربط <code dir="ltr" className="select-all break-all rounded bg-slate-100 px-1.5 py-0.5 text-slate-800">{subject}</code></p>}
-        <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
-          <input type="checkbox" checked={settings.captureEnabled === true}
-            onChange={event => setSettings({ ...settings, captureEnabled: event.target.checked })} />
-          إتاحة التقاط صورة من خرج البث للمخوّلين
-        </label>
-      </> : <p className="text-sm text-slate-600">يواصل الجسر استخدام مفتاح المحطة. استخدم ربط المشغّلين لتتبع الأوامر باسم كل مستخدم وإتاحة الالتقاط داخل مدار.</p>}
+      </> : <p className="text-sm text-slate-600">ينفّذ الجسر الطلبات بمفتاح خدمة المحطة. يبقى الوصول إلى اللقطة محصورًا بالحساب الذي طلبها في مدار.</p>}
+      <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+        <input type="checkbox" checked={settings.captureEnabled === true}
+          onChange={event => setSettings({ ...settings, captureEnabled: event.target.checked })} />
+        إتاحة التقاط صورة من خرج البث للمخوّلين
+      </label>
+      <p className="text-xs text-slate-600">يتطلب الالتقاط جسر Cinegy 9.1.29 أو أحدث ومفتاح تكامل يملك صلاحية التقاط خرج البث.</p>
     </fieldset>
     <fieldset className="space-y-2">
       <legend className="text-sm font-bold">الوحدات المتاحة</legend>

@@ -1,41 +1,52 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
-test('the graphics desk has one capture action for the broadcast output through the bridge', async ({ browser }) => {
-  const account = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+test('service-mode graphics capture opens a JPEG in Madar without opening the bridge website', async ({ browser }) => {
+  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   try {
-    const { page } = account;
-    const bridgeLiveUrl = 'https://bridge.example.test/live';
-    await page.context().route(bridgeLiveUrl, route => route.fulfill({ body: 'Test station broadcast capture' }));
+    const id = 'fe37d2ed39f14c008ae9bf8cb29ebe22';
+    const receipt = 'test-capture-receipt';
+    const jpeg = Buffer.from(await page.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]), 'base64');
+    const captures = '/api/v1/cg/gaza/output/captures';
+    const shot = () => ({ id, state: 'ready', source: 'primary', kind: 'photo', completedAt: Date.now(), expiresAt: Date.now() + 60_000 });
+    const requests: string[] = [];
+    let popups = 0;
+    page.on('popup', popup => { popups++; void popup.close(); });
     await page.route(/\/api\/v1\/cg(?:\/|$)/, route => {
-      const path = new URL(route.request().url()).pathname;
-      if (path.endsWith('/urgent')) return route.fulfill({ json: {
-        items: [], fields: [], revision: 1, page: 0, pageCount: 1, total: 0,
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === '/api/v1/cg') return route.fulfill({ json: { canConfigure: false, canEdit: true, canAir: true, canCapture: true,
+        stations: [{ id: 'gaza', name: 'غزة', configured: true, allowAir: true, identityMode: 'service', captureEnabled: true,
+          bridgeLiveUrl: 'https://bridge.example.test/live', modules: ['urgent', 'ticker'] }],
       } });
-      if (path.endsWith('/ticker/published')) return route.fulfill({ json: { items: [], page: 0, pageCount: 1, total: 0 } });
-      if (path.endsWith('/ticker')) return route.fulfill({ json: { state: 'available', canRestore: false, canPullSheet: false } });
-      if (path !== '/api/v1/cg') return route.fulfill({ json: {} });
-      return route.fulfill({ json: { canView: true, canConfigure: false, canEdit: true, canAir: true,
-        stations: [{ id: 'gaza', name: 'غزة', configured: true, allowAir: true, bridgeLiveUrl, modules: ['urgent', 'ticker'] }],
-      } });
+      if (path === captures) {
+        requests.push(request.method());
+        return route.fulfill({ json: { ...shot(), state: 'pending', captureReceipt: receipt } });
+      }
+      if (path === captures + '/' + id || path === captures + '/' + id + '/file') {
+        requests.push(path.endsWith('/file') ? 'file' : 'status');
+        expect(request.headers()['x-nrcs-capture']).toBe(receipt);
+        return path.endsWith('/file') ? route.fulfill({ contentType: 'image/jpeg', body: jpeg }) : route.fulfill({ json: shot() });
+      }
+      if (path.endsWith('/urgent') || path.endsWith('/ticker/published')) return route.fulfill({ json: { items: [], fields: [], revision: 1, page: 0, pageCount: 1, total: 0 } });
+      return route.fulfill({ json: {} });
     });
     await page.goto('/breaking');
-    const capture = page.getByRole('link', { name: /التقاط صورة من البث/ });
+    const capture = page.getByRole('button', { name: /التقاط صورة من البث/ });
     await expect(capture).toHaveCount(1);
-    await expect(capture).toHaveAttribute('href', bridgeLiveUrl);
-    await expect(capture).toHaveAttribute('target', '_blank');
-    await expect(page.getByRole('button', { name: 'التقاط شاشة', exact: true })).toHaveCount(0);
-    const popup = page.waitForEvent('popup');
+    await expect(page.getByRole('link', { name: /التقاط صورة من البث/ })).toHaveCount(0);
     await capture.click();
-    const bridge = await popup;
-    await bridge.waitForURL(bridgeLiveUrl);
-    await bridge.close();
+    const dialog = page.getByRole('dialog', { name: 'صورة من خرج البث' });
+    await expect(dialog.getByRole('img', { name: 'صورة ملتقطة من خرج البث' })).toBeVisible();
+    await expect(dialog.getByText('المصدر الرئيسي')).toBeVisible();
+    expect(requests).toEqual(['POST', 'status', 'file']);
+    expect(popups).toBe(0);
+    await page.keyboard.press('Escape');
     await page.getByRole('tab', { name: 'شريط الأخبار', exact: true }).click();
     await expect(capture).toHaveCount(1);
-    await expect(page.getByRole('button', { name: 'التقاط شاشة', exact: true })).toHaveCount(0);
-    expect(account.errors).toEqual([]);
+    expect(errors).toEqual([]);
   } finally {
-    await account.close();
+    await page.context().close();
   }
 });
 

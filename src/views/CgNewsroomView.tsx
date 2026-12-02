@@ -51,7 +51,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const canEdit = !!index.data?.canEdit && (!linked || scope === 'edit' || scope === 'air');
   const canAir = !!index.data?.canAir && station.allowAir && (!linked || scope === 'air' && remote?.airEnabled === true);
   const canCapture = !!index.data?.canCapture && !!station.captureEnabled &&
-    linked && remote?.permissions?.capture === true;
+    (!linked || remote?.permissions?.capture === true);
   const panel = { station, canEdit, canAir, onConnection: setConnection };
   const operator = apiService.getCurrentUser();
   const canMonitor = RbacService.canOpenScreen(operator, 'monitor-room');
@@ -83,8 +83,9 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
             aria-label="فتح مراقبة المحطة" onClick={() => navigateTo.emit('/monitor-room/' + encodeURIComponent(station.id))}>
             <Tv size={16} aria-hidden="true" /><span><span className="hidden sm:inline">فتح </span>مراقبة المحطة</span>
           </button>}
-          {(linked || active !== 'urgent') && <CgBroadcastCapture key={operator.id + ':' + station.id} stationId={station.id} stationName={station.name}
-            bridgeLiveUrl={station.bridgeLiveUrl} linked={linked} canCapture={canCapture} />}
+          <CgBroadcastCapture key={operator.id + ':' + station.id} stationId={station.id} stationName={station.name} canCapture={canCapture} />
+          {index.data?.canCapture && station.captureEnabled === false && index.data.canConfigure &&
+            <button type="button" className={cgButton} onClick={() => navigateTo.emit('/settings/cg')}>إعداد التقاط البث</button>}
         </div>
       </div>
     </header>
