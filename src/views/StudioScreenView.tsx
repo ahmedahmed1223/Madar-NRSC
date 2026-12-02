@@ -115,7 +115,7 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
           <div className="flex flex-wrap items-center gap-2">
             <AirSourceStatus connected={connected} />
             <AirDisplayControls mode={displayMode} onChange={setDisplayOverride} />
-            <PresenterInstructionSound user={currentUser} alwaysShow />
+            <PresenterInstructionSound user={currentUser} />
           </div>
           {isFullscreen && (
             <button type="button" onClick={toggleFullscreen} className="min-h-11 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-600 bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">
