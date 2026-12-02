@@ -1,4 +1,5 @@
 import { ApiError, apiFetch } from './http';
+import { OFFLINE_WORK_LOG_SESSION_COOKIE } from '../shared/offlineWorkLogSession';
 import { encryptOfflineValue, encryptWithKey, openEncryptedOfflineValue, decryptWithKey, type OfflineEncryptedValue } from './offlineAirStore';
 import type { WorkLogDraftEntry } from '../shared/workLogBatch';
 import type { WorkLogConfig } from '../shared/workLogTemplates';
@@ -17,10 +18,27 @@ export interface OfflineAchievement extends WorkLogDraftEntry {
   error?: string;
 }
 
-type Vault = { profile: Profile; key: CryptoKey; salt: OfflineEncryptedValue['salt'] };
+export type OfflineWorkLogProtection = { mode: 'device' } | { mode: 'passphrase'; secret: string };
+type DeviceBinding = { session: string; owner: string };
+type StoredProfile = OfflineEncryptedValue & { device?: DeviceBinding & { key: CryptoKey } };
+type Vault = { profile: Profile; key: CryptoKey; salt: OfflineEncryptedValue['salt']; device?: DeviceBinding };
 const PROFILE = 'profile';
 const PREFIX = 'achievement:';
 const DATABASE = 'madar-offline-work-log-v1';
+const deviceSessionError = 'سجّل الدخول إلى حساب صاحب السجل أثناء الاتصال لفتح النسخة المحمية على هذا الجهاز.';
+
+function deviceSession() {
+  const name = OFFLINE_WORK_LOG_SESSION_COOKIE + '=';
+  const marker = document.cookie.split(';').map(cookie => cookie.trim()).find(cookie => cookie.startsWith(name))?.slice(name.length);
+  const expiry = marker?.match(/^[a-f0-9]{64}\.(\d+)$/)?.[1];
+  return expiry && Number(expiry) > Date.now() ? marker : undefined;
+}
+
+async function deviceOwner(userId: string, salt: OfflineEncryptedValue['salt']) {
+  const data = new TextEncoder().encode(salt.toString() + ':' + userId);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
 
 async function storage<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -40,86 +58,155 @@ async function storage<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore)
   } finally { db.close(); }
 }
 
-const loadProfile = () => storage<OfflineEncryptedValue | undefined>('readonly', store => store.get(PROFILE));
+const loadProfile = () => storage<StoredProfile | undefined>('readonly', store => store.get(PROFILE));
 
 export async function hasOfflineWorkLog() {
   return !!await loadProfile();
 }
 
-async function verifiedProfile(userId: string): Promise<Profile> {
+export async function offlineWorkLogProtection() {
+  const record = await loadProfile();
+  if (!record) return null;
+  return record.device
+    ? { mode: 'device' as const, canOpenOffline: record.device.session === deviceSession() }
+    : { mode: 'passphrase' as const, canOpenOffline: true };
+}
+
+async function verifiedProfile(userId: string) {
   const me = await apiFetch<{ user?: { id: string } | null; mustChangePassword?: boolean }>(
     '/api/v1/auth/me?optional=1', { cache: 'no-store', signal: AbortSignal.timeout(10_000) },
   );
   if (me.user?.id !== userId || me.mustChangePassword) throw new Error('سجّل الدخول إلى حساب صاحب السجل للمزامنة.');
-  const { configuration, timeZone, dbId } = await apiFetch<{ configuration: WorkLogConfig | null; timeZone: string; dbId: string }>(
+  const session = deviceSession();
+  const { configuration, timeZone, dbId, userId: verifiedUserId } = await apiFetch<{
+    configuration: WorkLogConfig | null; timeZone: string; dbId: string; userId: string;
+  }>(
     '/api/v1/work-log?metadataOnly=1', { cache: 'no-store', signal: AbortSignal.timeout(10_000) },
   );
+  if (verifiedUserId !== userId || deviceSession() !== session) throw new Error('سجّل الدخول إلى حساب صاحب السجل للمزامنة.');
   if (!configuration?.templates.length) throw new Error('لا توجد نماذج سجل عمل متاحة لحسابك.');
-  return { userId, dbId, configuration, timeZone };
+  return { profile: { userId, dbId, configuration, timeZone }, session };
 }
 
-export async function prepareOfflineWorkLog(secret: string, userId: string): Promise<Vault> {
-  const profile = await verifiedProfile(userId);
-  const { key, record } = await encryptOfflineValue(profile, secret);
-  // An existing vault can contain unsent work. Preparing again must never replace its key.
-  await storage('readwrite', store => store.add(record, PROFILE));
+export async function prepareOfflineWorkLog(protection: OfflineWorkLogProtection, userId: string): Promise<Vault> {
+  const { profile, session } = await verifiedProfile(userId);
+  let key: CryptoKey;
+  let record: StoredProfile;
+  if (protection.mode === 'device') {
+    if (!session) throw new Error(deviceSessionError);
+    key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const owner = await deviceOwner(userId, salt);
+    record = { ...await encryptWithKey(profile, key, salt), device: { key, session, owner } };
+  } else {
+    ({ key, record } = await encryptOfflineValue(profile, protection.secret));
+  }
+  const vault = { profile, key, salt: record.salt, device: record.device };
+  // Add the ciphertext and its device key atomically without replacing an existing vault.
+  await storage('readwrite', store => {
+    assertVaultSession(vault);
+    return store.add(record, PROFILE);
+  });
   void navigator.storage?.persist?.().catch(() => {});
-  return { profile, key, salt: record.salt };
+  return vault;
 }
 
-export async function unlockOfflineWorkLog(secret: string, currentUserId?: string): Promise<Vault> {
+export async function unlockOfflineWorkLog(secret: string, currentUserId?: string, verifyOnline = false): Promise<Vault> {
   const record = await loadProfile();
   if (!record) throw new Error('جهّز السجل أولًا أثناء الاتصال.');
-  const { key, value } = await openEncryptedOfflineValue(record, secret);
-  const profile = value as Profile;
+  if (!record.device) {
+    const { key, value } = await openEncryptedOfflineValue(record, secret);
+    const profile = value as Profile;
+    if (currentUserId && currentUserId !== profile.userId) throw new Error('النسخة على هذا الجهاز تخص حسابًا آخر.');
+    return { profile, key, salt: record.salt };
+  }
+
+  const { key, session: savedSession, owner } = record.device;
+  if (currentUserId && owner !== await deviceOwner(currentUserId, record.salt)) {
+    throw new Error('النسخة على هذا الجهاز تخص حسابًا آخر.');
+  }
+  const verified = verifyOnline && currentUserId
+    ? await verifiedProfile(currentUserId).catch(error => {
+      const unavailable = error instanceof TypeError || error instanceof ApiError && error.status >= 500 ||
+        error instanceof DOMException && error.name === 'TimeoutError';
+      if (deviceSession() === savedSession && unavailable) return undefined;
+      throw error;
+    })
+    : undefined;
+  const session = verified ? verified.session : deviceSession();
+  if (!session || (!verified && session !== savedSession)) throw new Error(deviceSessionError);
+  const profile = await decryptWithKey(record, key) as Profile;
   if (currentUserId && currentUserId !== profile.userId) throw new Error('النسخة على هذا الجهاز تخص حسابًا آخر.');
-  return { profile, key, salt: record.salt };
+  const vault = { profile, key, salt: record.salt, device: { session, owner } };
+  assertVaultSession(vault);
+  if (!verified) return vault;
+  assertSameWorkLog(profile, verified.profile);
+  await updateVault(vault, PROFILE, verified.profile, savedSession);
+  return { ...vault, profile: verified.profile };
+}
+
+export function hasVaultSession(vault: Vault) {
+  return !vault.device || vault.device.session === deviceSession();
+}
+
+function assertVaultSession(vault: Vault) {
+  if (!hasVaultSession(vault)) throw new Error(deviceSessionError);
 }
 
 export async function listOfflineAchievements(vault: Vault) {
+  assertVaultSession(vault);
   const records = await storage<OfflineEncryptedValue[]>('readonly', store => store.getAll(IDBKeyRange.bound(PREFIX, PREFIX + '\uffff')));
-  return Promise.all(records.map(async record => await decryptWithKey(record, vault.key) as OfflineAchievement));
+  const drafts = await Promise.all(records.map(async record => await decryptWithKey(record, vault.key) as OfflineAchievement));
+  assertVaultSession(vault);
+  return drafts;
 }
 
-async function updateVault(vault: Vault, key: string, value: unknown) {
-  const record = await encryptWithKey(value, vault.key, vault.salt);
+async function mutateVault(vault: Vault, mutate: (store: IDBObjectStore) => void, expectedSession = vault.device?.session) {
+  assertVaultSession(vault);
   await storage('readwrite', store => {
     const current = store.get(PROFILE);
     current.onsuccess = () => {
-      const profile = current.result as OfflineEncryptedValue | undefined;
-      if (!profile || !vault.salt.every((byte, index) => byte === profile.salt[index])) store.transaction.abort();
-      else store.put(record, key);
+      const profile = current.result as StoredProfile | undefined;
+      if (!profile || profile.device?.session !== expectedSession || !hasVaultSession(vault)
+        || !vault.salt.every((byte, index) => byte === profile.salt[index])) store.transaction.abort();
+      else mutate(store);
     };
     return current;
   });
+}
+
+async function updateVault(vault: Vault, key: string, value: unknown, expectedSession = vault.device?.session) {
+  const record: StoredProfile = await encryptWithKey(value, vault.key, vault.salt);
+  if (key === PROFILE && vault.device) record.device = { ...vault.device, key: vault.key };
+  await mutateVault(vault, store => store.put(record, key), expectedSession);
 }
 
 export async function saveOfflineAchievement(vault: Vault, draft: OfflineAchievement) {
   await updateVault(vault, PREFIX + draft.id, draft);
 }
 
-export async function removeOfflineAchievement(id: string) {
-  await storage('readwrite', store => store.delete(PREFIX + id));
-}
-
-export async function removeEmptyWorkLogVault() {
-  await storage('readwrite', store => {
+export async function removeEmptyWorkLogVault(vault: Vault) {
+  await mutateVault(vault, store => {
     const count = store.count(IDBKeyRange.bound(PREFIX, PREFIX + '\uffff'));
     count.onsuccess = () => {
-      if (count.result) store.transaction.abort();
+      if (count.result || !hasVaultSession(vault)) store.transaction.abort();
       else store.delete(PROFILE);
     };
-    return count;
   });
 }
 
-export async function syncOfflineAchievements(vault: Vault) {
-  const profile = await verifiedProfile(vault.profile.userId);
-  if (profile.dbId !== vault.profile.dbId) throw new Error('تغيّرت قاعدة البيانات. احتفظ بالمسودات وراجع مدير النظام.');
-  const drafts = await listOfflineAchievements(vault);
-  if (profile.configuration.departmentId !== vault.profile.configuration.departmentId) {
+function assertSameWorkLog(saved: Profile, verified: Profile) {
+  if (verified.dbId !== saved.dbId) throw new Error('تغيّرت قاعدة البيانات. احتفظ بالمسودات وراجع مدير النظام.');
+  if (verified.configuration.departmentId !== saved.configuration.departmentId) {
     throw new Error('تغيّر القسم منذ تجهيز السجل. احتفظ بالمسودات وراجع مدير القسم.');
   }
+}
+
+export async function syncOfflineAchievements(vault: Vault) {
+  assertVaultSession(vault);
+  const { profile } = await verifiedProfile(vault.profile.userId);
+  assertSameWorkLog(vault.profile, profile);
+  const drafts = await listOfflineAchievements(vault);
   // The server remains the authority on fields and permissions. Keep new templates for further local entries.
   await updateVault(vault, PROFILE, profile);
   let confirmed = 0;
@@ -128,6 +215,7 @@ export async function syncOfflineAchievements(vault: Vault) {
     if (!draft.ready || draft.error) continue;
     const { id, workDate, templateId, values, source } = draft;
     try {
+      assertVaultSession(vault);
       const result = await apiFetch<{ batchId: string; pendingCount: number }>('/api/v1/work-log/entries', {
         method: 'POST', signal: AbortSignal.timeout(15_000),
         json: { workDate, entries: [{ templateId, values, source }], offline: {
@@ -135,7 +223,7 @@ export async function syncOfflineAchievements(vault: Vault) {
         } },
       });
       if (!result?.batchId) throw new Error('لم يصل تأكيد الحفظ من الخادم.');
-      await removeOfflineAchievement(id);
+      await mutateVault(vault, store => store.delete(PREFIX + id));
       confirmed++;
       pendingReview += result.pendingCount;
     } catch (error) {

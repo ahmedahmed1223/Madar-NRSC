@@ -36,6 +36,7 @@ function useNarrowRoom() {
 
 interface Props {
   user: User;
+  initialStationId?: string | null;
   wires: WireItem[];
   sources: NewsSource[];
   canCreateNews: boolean;
@@ -200,7 +201,7 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
 export function MonitorRoomView(props: Props) {
   const { user, sources, onSources } = props;
   const [stations, setStations] = useState<MonitorStation[]>();
-  const [stationId, setStationId] = useState(user.stationId ?? '');
+  const [stationId, setStationId] = useState(props.initialStationId ?? user.stationId ?? '');
   const [settings, setSettings] = useState(false);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState('');

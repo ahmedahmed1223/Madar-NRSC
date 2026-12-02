@@ -25,7 +25,7 @@ export interface RouteState {
 }
 
 /** Screens whose list highlights an item given in the address. */
-const FOCUS_SCREENS = new Set(['diary', 'bookings', 'wires', 'cards', 'tasks', 'personal-tasks', 'personal-notes', 'media', 'guide', 'trash']);
+const FOCUS_SCREENS = new Set(['diary', 'bookings', 'wires', 'monitor-room', 'cards', 'tasks', 'personal-tasks', 'personal-notes', 'media', 'guide', 'trash']);
 
 const clean = (id: string) => encodeURIComponent(id);
 const validId = (value?: string | null): value is string => !!value && ENTITY_ID_PATTERN.test(value);
@@ -83,7 +83,7 @@ export function routeToPath(s: RouteState): string {
     case 'work-log-settings':
       return '/settings/work-log';
     case 'settings':
-      return s.focusId === 'monitor' ? '/settings/monitor' : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
+      return s.focusId === 'monitor' || s.focusId === 'cg' ? '/settings/' + s.focusId : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
     case 'messages': {
       const { channel, messageId } = splitMessageFocus(s.focusId);
       if (channel && messageId) return messageEntryPath(channel, messageId);
@@ -114,6 +114,7 @@ export function parsePath(address: string): {
   const [view = '', rawId = '', rawTarget = '', rawSegmentId = '', ...rest] = path.replace(/^\/+/, '').split('/');
   const id = decodePathPart(rawId);
   const params = new URLSearchParams(question < 0 ? '' : withoutHash.slice(question + 1));
+  if (view === 'cg-settings' && !id) return { view: 'settings', id: 'cg' };
   if (view === 'settings' && id === 'work-log' && !rawTarget) return { view: 'work-log-settings', id: null };
   if (view === 'news' && id === 'new' && params.get('breaking') === '1') return { view, id, newsBreaking: true };
   const episodeProgramId = params.get('program');

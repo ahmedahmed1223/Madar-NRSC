@@ -2,6 +2,7 @@ import type { User } from '../types';
 import { ApiError, apiFetch } from './http';
 import { listPacketMetadata, purgeUser } from './offlineAirStore';
 import { confirmDialog } from './dialogs';
+import { OFFLINE_WORK_LOG_SESSION_COOKIE } from '../shared/offlineWorkLogSession';
 
 export interface SessionInfo {
   user: User;
@@ -14,12 +15,17 @@ export interface SessionInfo {
 
 let session: SessionInfo | null = null;
 
+function clearOfflineWorkLogSession() {
+  if (typeof document !== 'undefined') document.cookie = OFFLINE_WORK_LOG_SESSION_COOKIE + '=; Max-Age=0; Path=/; SameSite=Strict';
+}
+
 export const authClient = {
   getSession(): SessionInfo | null {
     return session;
   },
 
   setSession(next: SessionInfo | null) {
+    if (!next) clearOfflineWorkLogSession();
     if (!next && session?.user.id && typeof BroadcastChannel !== 'undefined') {
       const channel = new BroadcastChannel('madar-offline-air');
       channel.postMessage({ type: 'logout', userId: session.user.id }); channel.close();
@@ -33,13 +39,19 @@ export const authClient = {
       // ?optional=1: nobody signed in yet is a normal answer (200, user null), so the sign-in screen logs no 401.
       const res = await apiFetch<Omit<SessionInfo, 'user'> & { user: SessionInfo['user'] | null; success: boolean }>('/api/v1/auth/me?optional=1', { signal: AbortSignal.timeout(10_000) });
       if (!res.user) {
+        if (res.success && res.user === null) clearOfflineWorkLogSession();
         session = null;
         return null;
       }
+      if (res.mustChangePassword) clearOfflineWorkLogSession();
       session = { user: res.user, permissions: res.permissions, mustChangePassword: res.mustChangePassword, trashRetentionDays: res.trashRetentionDays, setupReviewId: res.setupReviewId };
       return session;
     } catch (error) {
       if (reportConnectionError && (!(error instanceof ApiError) || error.status >= 500)) throw error;
+      // An inconclusive check can clear the in-memory session without revoking previously verified offline access.
+      if (error instanceof ApiError && (error.status === 401 || error.code === 'PASSWORD_CHANGE_REQUIRED')) {
+        clearOfflineWorkLogSession();
+      }
       session = null;
       return null;
     }
@@ -84,6 +96,7 @@ export const authClient = {
 
   /** The server answered PASSWORD_CHANGE_REQUIRED: the session now has to change its password first. */
   requirePasswordChange() {
+    clearOfflineWorkLogSession();
     if (session) session = { ...session, mustChangePassword: true };
   },
 

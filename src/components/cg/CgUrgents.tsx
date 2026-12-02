@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { EyeOff, Pencil, Play, Timer, Trash2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { ApiError, apiFetch } from '../../services/http';
@@ -8,6 +8,7 @@ import { CgError, CgFields, CgPager, CgReorderButtons, CgTitle, cgAir, cgButton,
 import { CgUrgentPlayback, type CgUrgentLive, type CgUrgentPlaybackState } from './CgUrgentPlayback';
 import { CgUrgentRowTiming, CgUrgentTiming } from './CgUrgentTiming';
 import { verifyManualUrgent } from './cgUrgentTimer';
+import { airReadingIsFresh, type CgUrgentAir } from './CgUrgentOnAir';
 
 type Edit = { id?: string; revision: number; values: Record<string, string>; enabled: boolean; liveReview?: string };
 type ManualPreview = {
@@ -33,7 +34,7 @@ type RowSort = 'sequence' | 'title-asc' | 'title-desc';
 const enabledUrgent = (item: CgItem) => item.enabled !== false && item.state !== 'disabled';
 const states: Record<string, string> = { on_air: 'على الهواء', disabled: 'معطّل', selected: 'محدّد', ready: 'جاهز', saved: 'محفوظ' };
 
-export function CgUrgents({ station, canEdit, canAir, onConnection }: CgPanelProps) {
+export function CgUrgents({ station, canEdit, canAir, onConnection, linked = false }: CgPanelProps & { linked?: boolean }) {
   const [page, setPage] = useState(0);
   const [term, setTerm] = useState('');
   const [search, setSearch] = useState('');
@@ -43,7 +44,8 @@ export function CgUrgents({ station, canEdit, canAir, onConnection }: CgPanelPro
   const [rowTiming, setRowTiming] = useState<{ item: CgItem; revision: number } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [manualItem, setManualItem] = useState<{ item: CgItem; liveReview?: string } | null>(null);
-  const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 3000, onConnection);
+  const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 3000, linked ? undefined : onConnection);
+  const onAir = useCgQuery<CgUrgentAir>(linked ? bridgePath(station.id, '/urgent/on-air') : null, 2500, onConnection);
   const playback = useCgQuery<CgUrgentPlaybackState>(bridgePath(station.id, '/urgent/playback'), 4000);
   const board = useCgQuery<CgPage>(bridgePath(station.id, cgPagePath('/urgent', page, search)), edit || rowTiming ? 0 : 5000);
   const command = useCgCommand();
@@ -54,7 +56,9 @@ export function CgUrgents({ station, canEdit, canAir, onConnection }: CgPanelPro
   const currentLive = manual.data?.live;
   const liveItem = currentLive && board.data?.items.find(item => item.id === currentLive.itemId);
   const knownAir = !manual.error && !manual.pending && !playback.error && !playback.pending;
-  const hideable = knownAir && !playback.data?.run && canAir ? currentLive : undefined;
+  const refreshAir = useCallback(() => Promise.all([manual.refresh(), playback.refresh(), onAir.refresh()]),
+    [manual.refresh, playback.refresh, onAir.refresh]);
+  const hideable = !linked && knownAir && !playback.data?.run && canAir ? currentLive : undefined;
   const canReplace = (review: string | undefined) => !review || (knownAir && currentLive?.review === review && !playback.data?.run);
   const rows = (board.data?.items ?? []).map((item, index) => ({
     item, index, rank: item.position ?? (!search ? (board.data?.page ?? 0) * 20 + index + 1 : undefined),
@@ -105,9 +109,9 @@ export function CgUrgents({ station, canEdit, canAir, onConnection }: CgPanelPro
     }
   });
   return <div className="min-w-0 space-y-3">
-    <CgUrgentPlayback station={station} canEdit={canEdit} canAir={canAir} selected={selected} boardReady={boardReady}
+    <CgUrgentPlayback linked={linked} onAir={onAir} refresh={refreshAir} station={station} canEdit={canEdit} canAir={canAir} selected={selected} boardReady={boardReady}
       manual={manual} playback={playback} hiding={airCommand.busy} onHideLive={target => void hide(target)} liveTitle={board.error ? undefined : liveItem?.title}
-      onEditLive={liveItem && currentLive && liveItem.enabled !== false && editable && !command.busy && !board.error && editFields.length > 0
+      onEditLive={!linked && liveItem && currentLive && liveItem.enabled !== false && editable && !command.busy && !board.error && editFields.length > 0
         ? () => openEdit(liveItem, currentLive.review) : undefined}
       onStarted={ids => setSelected(current => current.filter(id => !ids.includes(id)))} />
     <CgError error={airCommand.error} />
@@ -247,8 +251,8 @@ export function CgUrgents({ station, canEdit, canAir, onConnection }: CgPanelPro
       </form>}
     </Modal>
     {manualItem?.item.id && <CgUrgentManual stationId={station.id} itemId={manualItem.item.id} title={manualItem.liveReview ? undefined : manualItem.item.title}
-      replaceLive={Boolean(manualItem.liveReview)} replacementAvailable={canReplace(manualItem.liveReview)} canAir={canAir && knownAir && !airCommand.busy} onClose={() => setManualItem(null)} refresh={async () => {
-        await Promise.all([board.refresh(), manual.refresh()]);
+      replaceLive={Boolean(manualItem.liveReview)} replacementAvailable={canReplace(manualItem.liveReview)} canAir={canAir && knownAir && !airCommand.busy && (!linked || !onAir.error && airReadingIsFresh(onAir.data))} onClose={() => setManualItem(null)} refresh={async () => {
+        await Promise.all([board.refresh(), refreshAir()]);
       }} />}
   </div>;
 }

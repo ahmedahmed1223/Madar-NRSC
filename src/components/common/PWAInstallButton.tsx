@@ -94,7 +94,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'topbar' | 'card' }> = ({ va
               {isOfflineReady && (
                 <span className="inline-flex items-center gap-1 text-2xs font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-2 py-1">
                   <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
-                  جاهز للعمل دون اتصال
+                  واجهة مدار متاحة دون اتصال
                 </span>
               )}
             </div>

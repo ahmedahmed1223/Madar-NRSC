@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import type { User } from '../types/index';
 import { computeEffectivePermissions, evaluatePermission, findUserRole, RoleDefinition, DEFAULT_ROLE_DEFINITIONS } from '../shared/rbac';
 import { allowsModule, moduleAllowsNewWork, moduleSubject, type ModuleId } from '../shared/moduleAccess';
-import type { NewsroomDatabase } from './db';
+import type { NewsroomDatabase, SessionRecord } from './db';
 import type { AppConfig } from './config';
 import { MIN_PASSWORD_LENGTH, temporaryPassword, validatePasswordStrength } from '../shared/passwords';
 import { cardWorkflowAccess } from '../shared/workflowAccess';
@@ -11,6 +11,7 @@ import { cardProductionAssignment, type ProductionCard } from '../shared/product
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { departmentsOf, departmentWorkScope } from '../shared/departments';
 import { sendErrorAfterDrain } from './uploads';
+import { OFFLINE_WORK_LOG_SESSION_COOKIE } from '../shared/offlineWorkLogSession';
 
 export const SESSION_COOKIE = 'nrcs_sid';
 export const CSRF_HEADER = 'x-nrcs-client';
@@ -171,6 +172,28 @@ export function setSessionCookie(res: Response, token: string, config: AppConfig
 
 export function clearSessionCookie(res: Response, config: AppConfig) {
   res.clearCookie(SESSION_COOKIE, { httpOnly: true, secure: config.cookieSecure, sameSite: 'lax', path: '/' });
+}
+
+export function refreshOfflineWorkLogSessionCookie(req: Request, res: Response, config: AppConfig,
+  session: SessionRecord | undefined, remembered?: boolean) {
+  const options = { httpOnly: false, secure: config.cookieSecure, sameSite: 'strict' as const, path: '/' };
+  const current = parseCookies(req.headers.cookie)[OFFLINE_WORK_LOG_SESSION_COOKIE];
+  if (!session) {
+    if (current) res.clearCookie(OFFLINE_WORK_LOG_SESSION_COOKIE, options);
+    return;
+  }
+  // This marker gates local data only and cannot authenticate any request.
+  const expiresAt = Date.parse(session.expiresAt);
+  const marker = crypto.createHash('sha256').update('madar:offline-work-log:' + session.id).digest('hex');
+  const value = marker + '.' + expiresAt;
+  // Older sessions lack a remember flag. Only infer persistence from an unambiguous configured lifetime.
+  const lifetime = expiresAt - Date.parse(session.createdAt);
+  const persistent = remembered ?? (lifetime === config.rememberSessionTtlMs && lifetime !== config.sessionTtlMs);
+  if (current !== value) {
+    res.cookie(OFFLINE_WORK_LOG_SESSION_COOKIE, value, {
+      ...options, ...(persistent ? { expires: new Date(expiresAt) } : {}),
+    });
+  }
 }
 
 const TOUCH_INTERVAL_MS = 5 * 60 * 1000;

@@ -4,12 +4,15 @@ import { ApiError } from '../../services/http';
 import { Modal } from '../common/Modal';
 import { cgCommand, useCgCommand } from './cgApi';
 import { CgError, cgAir, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
-import { type CgUrgentLive, type UrgentTimerPlan, type UrgentTimerResult, requireTimerPlan,
-  staleScene, timerClock, timerError, timerTimestamp, verifyManualUrgent } from './cgUrgentTimer';
+import { type UrgentTimerPlan, type UrgentTimerResult, requireTimerPlan,
+  staleScene, timerClock, timerError, timerTimestamp } from './cgUrgentTimer';
 
 interface Props {
   stationId: string;
-  live: CgUrgentLive;
+  layer: number;
+  templateKey?: string;
+  verifyTarget: (signal?: AbortSignal) => Promise<void>;
+  onDeadline?: (scheduled: boolean) => void;
   statusKnown: boolean;
   canAir: boolean;
   blocked: boolean;
@@ -49,8 +52,7 @@ function TimerCountdown({ hideAt, onElapsed }: { hideAt: number; onElapsed: () =
 }
 
 /** Mount once per observed manual scene so a replacement cannot inherit its deadline or review. */
-export function CgUrgentExitTimer({ stationId, live, statusKnown, canAir, blocked, refresh }: Props) {
-  const { itemId, layer, review: liveReview } = live;
+export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget, onDeadline, statusKnown, canAir, blocked, refresh }: Props) {
   const path = '/urgent/layers/' + layer + '/exit-timer';
   const [open, setOpen] = useState(false);
   const [seconds, setSeconds] = useState(15);
@@ -65,15 +67,14 @@ export function CgUrgentExitTimer({ stationId, live, statusKnown, canAir, blocke
   useEffect(() => {
     if (!statusKnown) { setReview(undefined); return; }
     const verify = new AbortController();
-    const target = { layer, itemId, review: liveReview };
     setInspecting(true);
     setInspectionError('');
     void (async () => {
       try {
         const result = await cgCommand<UrgentTimerResult>(stationId, path, { action: 'inspectExit' });
-        const plan = requireTimerPlan(result, layer);
+        const plan = requireTimerPlan(result, layer, templateKey);
         if (verify.signal.aborted) return;
-        await verifyManualUrgent(stationId, target, verify.signal);
+        await verifyTarget(verify.signal);
         if (verify.signal.aborted) return;
         setInspection(plan);
         setHideAt(timerTimestamp(plan.currentHideAt));
@@ -87,7 +88,9 @@ export function CgUrgentExitTimer({ stationId, live, statusKnown, canAir, blocke
       }
     })();
     return () => verify.abort();
-  }, [itemId, layer, liveReview, path, refresh, revision, stationId, statusKnown]);
+  }, [layer, path, refresh, revision, stationId, statusKnown, templateKey, verifyTarget]);
+
+  useEffect(() => { onDeadline?.(Boolean(hideAt)); return () => onDeadline?.(false); }, [hideAt, onDeadline]);
 
   const ready = statusKnown && !inspecting && !inspectionError && !command.busy && !blocked;
   const maximum = timerTimestamp(inspection?.maximumHideAt);
@@ -111,11 +114,11 @@ export function CgUrgentExitTimer({ stationId, live, statusKnown, canAir, blocke
     if (!inspection || !validSeconds || !ready) return;
     setReview(undefined);
     try {
-      await verifyManualUrgent(stationId, live);
+      await verifyTarget();
       const result = await cgCommand<UrgentTimerResult>(stationId, path, { action: 'previewExit', seconds });
       const plan = requireTimerPlan(result, layer, inspection.templateKey);
       if (!plan.review || !timerTimestamp(plan.proposedHideAt)) throw staleScene();
-      await verifyManualUrgent(stationId, live);
+      await verifyTarget();
       setReview({ seconds, token: plan.review });
     } catch (error) {
       await refresh();
@@ -127,7 +130,7 @@ export function CgUrgentExitTimer({ stationId, live, statusKnown, canAir, blocke
     if (!review || !canAir || !ready || review.seconds !== seconds) return;
     setReview(undefined);
     try {
-      await verifyManualUrgent(stationId, live);
+      await verifyTarget();
       const result = await cgCommand<UrgentTimerResult>(stationId, path, {
         action: 'applyExit', seconds: review.seconds, review: review.token,
       });

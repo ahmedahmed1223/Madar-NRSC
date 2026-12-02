@@ -4,7 +4,7 @@ import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { stationWall } from '../../shared/stationTime';
 import { patchWorkLogValues, workLogDateError, workLogEntriesError, workLogFieldVisible } from '../../shared/workLogBatch';
 import {
-  hasOfflineWorkLog, listOfflineAchievements, prepareOfflineWorkLog, saveOfflineAchievement,
+  hasVaultSession, listOfflineAchievements, offlineWorkLogProtection, prepareOfflineWorkLog, saveOfflineAchievement,
   removeEmptyWorkLogVault, syncOfflineAchievements, unlockOfflineWorkLog, type OfflineAchievement, type OfflineWorkLogVault,
 } from '../../services/offlineWorkLog';
 import { WorkLogFormFields } from './WorkLogFormFields';
@@ -16,12 +16,18 @@ const input = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 
 const primary = 'min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50';
 const secondary = 'min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 
-export function OfflineWorkLog({ currentUserId, visible, close }: { currentUserId?: string; visible: boolean; close: () => void }) {
+export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close }: {
+  currentUserId?: string; canVerifyOnline: boolean; visible: boolean; close: () => void;
+}) {
   const { isOnline } = useOnlineStatus();
-  const [prepared, setPrepared] = useState<boolean>();
+  const [prepared, setPrepared] = useState<Awaited<ReturnType<typeof offlineWorkLogProtection>>>();
+  const [protectionMode, setProtectionMode] = useState<'device' | 'passphrase'>('device');
   const [secret, setSecret] = useState('');
   const [unlocked, setVault] = useState<OfflineWorkLogVault>();
-  const vault = currentUserId && currentUserId !== unlocked?.profile.userId ? undefined : unlocked;
+  const vault = unlocked && (!currentUserId || currentUserId === unlocked.profile.userId) && hasVaultSession(unlocked) ? unlocked : undefined;
+  const canVerify = canVerifyOnline && isOnline && Boolean(currentUserId);
+  const canOpen = prepared ? prepared.canOpenOffline || canVerify : canVerify;
+  const needsSecret = (prepared?.mode ?? protectionMode) === 'passphrase';
   const [items, setItems] = useState<OfflineAchievement[]>([]);
   const [draft, setDraft] = useState<OfflineAchievement>();
   const [changed, setChanged] = useState(false);
@@ -46,11 +52,48 @@ export function OfflineWorkLog({ currentUserId, visible, close }: { currentUserI
       setDraft(undefined);
       setChanged(false);
       setItems([]);
+      setSyncing(false);
+      setStatus('');
     }
   }, [unlocked, vault]);
   useEffect(() => {
-    void hasOfflineWorkLog().then(setPrepared).catch(() => setError('التخزين المحلي غير متاح على هذا الجهاز.'));
-  }, []);
+    if (!visible || unlocked) return;
+    let active = true;
+    void offlineWorkLogProtection().then(value => {
+      if (active) setPrepared(value);
+    }).catch(() => {
+      if (active) setError('التخزين المحلي غير متاح على هذا الجهاز.');
+    });
+    return () => { active = false; };
+  }, [visible, unlocked, currentUserId]);
+
+  useEffect(() => {
+    if (!vault?.device) return;
+    const checkSession = () => {
+      if (hasVaultSession(vault)) return;
+      setVault(undefined);
+      setDraft(undefined);
+      setChanged(false);
+      setItems([]);
+      setSyncing(false);
+      setStatus('');
+      setPrepared({ mode: 'device', canOpenOffline: false });
+      setError('انتهت جلسة الجهاز. سجّل الدخول إلى حسابك أثناء الاتصال لفتح السجل.');
+    };
+    const timer = window.setInterval(checkSession, 1000);
+    window.addEventListener('focus', checkSession);
+    window.addEventListener('pageshow', checkSession);
+    document.addEventListener('visibilitychange', checkSession);
+    const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('madar-offline-air');
+    channel?.addEventListener('message', checkSession);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', checkSession);
+      window.removeEventListener('pageshow', checkSession);
+      document.removeEventListener('visibilitychange', checkSession);
+      channel?.close();
+    };
+  }, [vault]);
 
   useEffect(() => {
     if (!vault || !isOnline || !needsSync) return;
@@ -96,16 +139,22 @@ export function OfflineWorkLog({ currentUserId, visible, close }: { currentUserI
 
   const open = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || (!prepared && (!isOnline || !currentUserId))) return;
+    if (busy || !canOpen || prepared === undefined) return;
     setBusy(true);
     setError('');
     try {
-      const unlocked = prepared ? await unlockOfflineWorkLog(secret, currentUserId) : await prepareOfflineWorkLog(secret, currentUserId!);
+      const unlocked = prepared
+        ? await unlockOfflineWorkLog(secret, currentUserId, canVerify)
+        : await prepareOfflineWorkLog(needsSecret ? { mode: 'passphrase', secret } : { mode: 'device' }, currentUserId!);
       setItems(await listOfflineAchievements(unlocked));
       setVault(unlocked);
+      setPrepared({ mode: unlocked.device ? 'device' : 'passphrase', canOpenOffline: true });
       setSecret('');
     } catch (error) {
-      setError(prepared ? 'تعذّر فتح السجل. تحقق من كلمة الفتح والحساب.' : error instanceof Error ? error.message : 'تعذّر تجهيز السجل.');
+      setError(prepared?.mode === 'passphrase'
+        ? 'تعذّر فتح السجل. تحقق من كلمة الفتح والحساب.'
+        : error instanceof Error && !(error instanceof DOMException) ? error.message
+          : prepared ? 'تعذّر فتح السجل. حاول مجددًا أثناء الاتصال.' : 'تعذّر تجهيز السجل على هذا الجهاز.');
     } finally { setBusy(false); }
   };
 
@@ -150,16 +199,24 @@ export function OfflineWorkLog({ currentUserId, visible, close }: { currentUserI
     action();
   };
 
+  const lockVault = () => {
+    if (busy || inFlight.current) return;
+    setVault(undefined);
+    setItems([]);
+    setStatus('');
+    setError('');
+  };
+
   const removeVault = async () => {
-    if (busy || syncing || items.length || !await confirmDialog({
+    if (!vault || busy || syncing || items.length || !await confirmDialog({
       title: 'حذف نسخة الجهاز', message: 'ستحتاج إلى تجهيز سجل العمل من جديد أثناء الاتصال.',
       confirmLabel: 'حذف نسخة الجهاز', danger: true,
     })) return;
     setBusy(true);
     try {
-      await removeEmptyWorkLogVault();
+      await removeEmptyWorkLogVault(vault);
       setVault(undefined);
-      setPrepared(false);
+      setPrepared(null);
       setStatus('حُذفت النسخة المحلية من هذا الجهاز.');
     } catch {
       setError('تعذّر حذف النسخة. تحقق من عدم وجود مسودات في نافذة أخرى.');
@@ -176,16 +233,36 @@ export function OfflineWorkLog({ currentUserId, visible, close }: { currentUserI
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
       {status && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{status}</p>}
       {syncing && <p role="status" className="text-sm">جارٍ مزامنة الإنجازات…</p>}
-      {!vault && prepared !== undefined && (prepared || currentUserId && isOnline ?
+      {!vault && prepared !== undefined && (canOpen ?
         <form onSubmit={open} className="grid gap-3 rounded-lg border border-slate-200 bg-white p-4">
-          <p className="text-sm">{prepared ? 'افتح النسخة المشفّرة بكلمة الفتح التي اخترتها لهذا الجهاز.'
-            : 'احفظ نماذج قسمك على جهاز خاص. اختر كلمة فتح من 8 أحرف على الأقل، واستخدمها عند فتح السجل دون اتصال.'}</p>
-          <label className="grid gap-1 text-sm font-semibold">كلمة فتح السجل
+          {!prepared && <fieldset disabled={busy} className="grid gap-2">
+            <legend className="mb-2 text-sm font-semibold">حماية سجل العمل على الجهاز</legend>
+            <label className="flex min-h-11 items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm">
+              <input className="mt-1" type="radio" name="work-log-protection" checked={protectionMode === 'device'}
+                aria-labelledby="work-log-device-label" aria-describedby="work-log-device-help" onChange={() => { setProtectionMode('device'); setSecret(''); }} />
+              <span><strong id="work-log-device-label">حماية على هذا الجهاز</strong>
+                <span id="work-log-device-help" className="block text-slate-600">لجهازك ومتصفحك الخاصَّين. يبقى مفتاح التشفير في ملف المتصفح، وتفتح جلسة مدار الصالحة السجل بلا عبارة مرور. اختر عبارة مرور إذا كنت تشارك الجهاز أو المتصفح.</span>
+              </span>
+            </label>
+            <label className="flex min-h-11 items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm">
+              <input className="mt-1" type="radio" name="work-log-protection" checked={protectionMode === 'passphrase'}
+                aria-labelledby="work-log-passphrase-label" aria-describedby="work-log-passphrase-help" onChange={() => setProtectionMode('passphrase')} />
+              <span><strong id="work-log-passphrase-label">عبارة مرور منفصلة</strong>
+                <span id="work-log-passphrase-help" className="block text-slate-600">أنسب للجهاز المشترك. احفظ عبارة من 8 أحرف على الأقل لإعادة فتح السجل بعد قفله أو إعادة تحميل التطبيق.</span>
+              </span>
+            </label>
+          </fieldset>}
+          {prepared && <p className="text-sm">{needsSecret
+            ? 'افتح النسخة المشفّرة بكلمة الفتح التي اخترتها لهذا الجهاز.'
+            : 'افتح نسختك المشفّرة باستخدام جلسة مدار على هذا الجهاز.'}</p>}
+          {needsSecret && <label className="grid gap-1 text-sm font-semibold">كلمة فتح السجل
             <input className={input} type="password" autoComplete={prepared ? 'current-password' : 'new-password'}
               required minLength={8} maxLength={128} value={secret} onChange={event => setSecret(event.target.value)} />
-          </label>
+          </label>}
           <button type="submit" disabled={busy} className={primary}>{prepared ? 'فتح السجل' : 'تجهيز السجل'}</button>
-        </form> : <p>افتح سجل العمل من حسابك أثناء الاتصال لتجهيز نسخة هذا الجهاز.</p>)}
+        </form> : <p>{prepared
+          ? 'سجّل الدخول إلى حساب صاحب السجل أثناء الاتصال لفتح النسخة المحمية على هذا الجهاز.'
+          : 'افتح سجل العمل من حسابك أثناء الاتصال لتجهيز نسخة هذا الجهاز.'}</p>)}
       {vault && configuration && !draft && <>
         <button type="button" className={primary} onClick={begin}>تسجيل إنجاز</button>
         <section aria-label="الإنجازات على الجهاز" className="grid gap-2">
@@ -198,8 +275,12 @@ export function OfflineWorkLog({ currentUserId, visible, close }: { currentUserI
               onClick={() => setDraft(item)}>مراجعة الإنجاز</button>}
           </article>)}
         </section>
-        {!items.length && <button className={secondary + ' justify-self-start'} type="button" disabled={busy || syncing}
-          onClick={() => void removeVault()}>حذف النسخة من هذا الجهاز</button>}
+        <div className="flex flex-wrap gap-2">
+          {!vault.device && <button className={secondary} type="button" disabled={busy || syncing}
+            onClick={lockVault}>قفل السجل</button>}
+          {!items.length && <button className={secondary} type="button" disabled={busy || syncing}
+            onClick={() => void removeVault()}>حذف النسخة من هذا الجهاز</button>}
+        </div>
       </>}
       {vault && draft && configuration && <form noValidate onSubmit={save} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4">
         <label className="grid gap-1 text-sm font-bold">تاريخ العمل

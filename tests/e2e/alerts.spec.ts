@@ -77,3 +77,60 @@ test('تنبيهاتي shows read, unread and older notifications only to their 
     await editor.close();
   }
 });
+
+test('manages personal notifications on mobile with confirmation, durable deletion and an updated bell count', async ({ browser }) => {
+  const { page, errors, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 900 } });
+  try {
+    const { user } = await (await page.request.get('/api/v1/auth/me')).json();
+    const category = 'assignment';
+    const titles = ['تنبيه للحذف الفردي', 'تنبيه للحذف الجماعي الأول', 'تنبيه للحذف الجماعي الثاني', 'تنبيه عاجل للإقرار'];
+    const notices = titles.map((title, index) => ({
+      id: 'notice-delete-e2e-' + index, userId: user.id, title, message: 'اختبار إدارة الصندوق',
+      type: 'SYSTEM', category, urgent: index === 3, isRead: false, createdAt: new Date().toISOString(),
+    }));
+    const seeded = await page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' },
+      data: { ops: notices.map(notice => ({ c: 'notifications', op: 'upsert', id: notice.id, d: notice })) },
+    });
+    expect((await seeded.json()).results.map((result: { ok: boolean }) => result.ok)).toEqual([true, true, true, true]);
+
+    await page.goto('/alerts');
+    const inbox = page.getByRole('region', { name: 'الإشعارات والتنبيهات', exact: true });
+    const badge = page.getByTestId('notification-unread-count');
+    const dialog = page.getByRole('alertdialog', { name: 'حذف الإشعارات' });
+    const line = (title: string) => inbox.getByText(title, { exact: true });
+    const select = (title: string) => inbox.getByRole('checkbox', { name: 'تحديد الإشعار ' + title, exact: true });
+    const remove = (title: string) => inbox.getByRole('button', { name: 'حذف الإشعار ' + title, exact: true });
+    await expect(line(titles[0])).toBeVisible();
+    await expect(badge).toBeVisible();
+    const unread = Number(await badge.textContent());
+    await inbox.getByRole('button', { name: 'إدارة الإشعارات', exact: true }).click();
+    await expect(remove(titles[3])).toHaveCount(0);
+
+    await remove(titles[0]).click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(line(titles[0])).toBeVisible();
+    await expect(remove(titles[0])).toBeFocused();
+
+    await remove(titles[0]).click();
+    await dialog.getByRole('button', { name: 'حذف', exact: true }).click();
+    await expect(inbox.getByText('تم حذف 1 من الإشعارات.', { exact: true })).toBeVisible();
+    await expect(badge).toHaveText(String(unread - 1));
+    await select(titles[1]).check();
+    await select(titles[2]).check();
+    await inbox.getByRole('button', { name: /حذف المحدد/ }).click();
+    await dialog.getByRole('button', { name: 'حذف', exact: true }).click();
+    await expect(inbox.getByText('تم حذف 2 من الإشعارات.', { exact: true })).toBeVisible();
+    await expect(badge).toHaveText(String(unread - 3));
+
+    await page.reload();
+    await expect(line(titles[3])).toBeVisible();
+    for (const title of titles.slice(0, 3)) await expect(line(title)).toHaveCount(0);
+    await expect(badge).toHaveText(String(unread - 3));
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+});

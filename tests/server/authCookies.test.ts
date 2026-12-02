@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import request from 'supertest';
 import { clearSessionCookie, SESSION_COOKIE, sessionIdFromToken, setSessionCookie } from '../../src/server/auth';
 import { loadConfig } from '../../src/server/config';
+import { OFFLINE_WORK_LOG_SESSION_COOKIE } from '../../src/shared/offlineWorkLogSession';
 import { createTestServer, DEMO_PASSWORD } from '../helpers';
 
 describe('session cookies in HTTP and HTTPS deployments', () => {
@@ -34,6 +35,7 @@ describe('session cookies in HTTP and HTTPS deployments', () => {
       const temporary = await signIn();
       expect(temporary.status).toBe(200);
       expect(temporary.headers['set-cookie'][0]).not.toMatch(/Max-Age|Expires/i);
+      expect(temporary.headers['set-cookie'][1]).not.toMatch(/Max-Age|Expires/i);
 
       const remembered = await signIn(true);
       expect(remembered.status).toBe(200);
@@ -44,10 +46,22 @@ describe('session cookies in HTTP and HTTPS deployments', () => {
       const id = sessionIdFromToken(credential.slice(SESSION_COOKIE.length + 1));
       const stored = server.db.getSession(id)!;
       expect(Date.parse(stored.expiresAt) - Date.now()).toBeGreaterThan(6 * 86_400_000);
+      const marker = remembered.headers['set-cookie'][1];
+      expect(marker).toMatch(new RegExp('^' + OFFLINE_WORK_LOG_SESSION_COOKIE + '=[a-f0-9]{64}\\.' + Date.parse(stored.expiresAt) + ';'));
+      expect(marker).toContain('Expires=' + new Date(stored.expiresAt).toUTCString());
+      expect(marker).not.toContain(id);
+      expect(marker).not.toContain('HttpOnly');
+      const localCookie = marker.split(';')[0];
+      const markerOnly = await request(server.app).get('/api/v1/auth/me?optional=1').set('Cookie', localCookie);
+      expect(markerOnly.body.user).toBeNull();
+      const existingSession = await request(server.app).get('/api/v1/auth/me?optional=1')
+        .set('X-NRCS-Client', 'web').set('Cookie', credential);
+      expect(existingSession.headers['set-cookie']).toEqual([marker]);
       server.db.touchSession(id);
       expect(server.db.getSession(id)?.expiresAt).toBe(stored.expiresAt);
-      const logout = await request(server.app).post('/api/v1/auth/logout').set('X-NRCS-Client', 'web').set('Cookie', credential);
+      const logout = await request(server.app).post('/api/v1/auth/logout').set('X-NRCS-Client', 'web').set('Cookie', credential + '; ' + localCookie);
       expect(logout.status).toBe(200);
+      expect(logout.headers['set-cookie'][1]).toContain(OFFLINE_WORK_LOG_SESSION_COOKIE + '=;');
       const me = await request(server.app).get('/api/v1/auth/me?optional=1').set('Cookie', credential);
       expect(me.body.user).toBeNull();
     } finally { server.close(); }

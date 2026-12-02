@@ -40,6 +40,13 @@ describe('screen ⇄ address mapping', () => {
     expect(routeToPath({ nav: 'work-log-settings' })).toBe('/settings/work-log');
     expect(parsePath('/settings/work-log')).toEqual({ view: 'work-log-settings', id: null });
   });
+  it('opens graphics settings and keeps the selected monitoring station in the address', () => {
+    expect(routeToPath({ nav: 'settings', focusId: 'cg' })).toBe('/settings/cg');
+    expect(parsePath('/settings/cg')).toEqual({ view: 'settings', id: 'cg' });
+    expect(parsePath('/cg-settings')).toEqual({ view: 'settings', id: 'cg' });
+    expect(routeToPath({ nav: 'monitor-room', focusId: 'beirut' })).toBe('/monitor-room/beirut');
+    expect(parsePath('/monitor-room/beirut')).toEqual({ view: 'monitor-room', id: 'beirut' });
+  });
   it('round-trips an exact episode segment and rejects malformed nested targets', () => {
     const episode = { nav: 'episode-workspace', episodeId: 'ep-2' };
     const path = routeToPath({ ...episode, episodeSegmentId: 'segment:two' });

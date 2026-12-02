@@ -193,6 +193,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'HIGH',
   },
   {
+    code: 'cg.capture',
+    nameAr: 'التقاط صورة من خرج البث',
+    nameEn: 'Capture Broadcast Output',
+    description: 'التقاط صورة من خرج بث المحطة عبر حساب مشغّل مرتبط ومخوّل في الجسر',
+    category: 'NEWS',
+    categoryNameAr: 'غرفة الأخبار',
+    riskLevel: 'MEDIUM',
+  },
+  {
     code: 'cg.air',
     nameAr: 'تشغيل الجرافيك على الهواء',
     nameEn: 'Control CG Playout',

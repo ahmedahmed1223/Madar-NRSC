@@ -273,3 +273,58 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
     await account.close();
   }
 });
+
+test('linked CG identity limits visible desks and opens monitoring for the same station', async ({ browser }) => {
+  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    const stationId = 'beirut';
+    const externalSubject = 'madar:monitor-test';
+    const settings = { url: 'https://bridge.example.com', hasToken: true, allowAir: true,
+      modules: ['urgent', 'bulletins', 'ticker'], identityMode: 'service', captureEnabled: false };
+    await page.route(/\/api\/v1\/cg(?:\/|$)/, route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/v1/cg') return route.fulfill({ json: {
+        canConfigure: true, canEdit: true, canAir: true, canCapture: true, externalSubject,
+        stations: [{ id: stationId, name: 'بيروت', configured: true, allowAir: true,
+          modules: settings.modules, identityMode: settings.identityMode, captureEnabled: settings.captureEnabled }],
+      } });
+      if (path.endsWith('/settings')) {
+        if (route.request().method() === 'PUT') {
+          const input = route.request().postDataJSON();
+          expect(input).toMatchObject({ identityMode: 'linked', captureEnabled: true });
+          expect(input).not.toHaveProperty('token');
+          settings.identityMode = input.identityMode;
+          settings.captureEnabled = input.captureEnabled;
+        }
+        return route.fulfill({ json: settings });
+      }
+      if (path.endsWith('/identity')) return route.fulfill({ json: {
+        username: 'linked-viewer', subject: externalSubject,
+        permissions: { urgent: 'read', bulletins: 'none', ticker: 'none', capture: false }, airEnabled: false,
+      } });
+      if (path.endsWith('/urgent')) return route.fulfill({ json: {
+        items: [{ id: 'read-only', title: 'عاجل للقراءة', state: 'ready', values: {} }],
+        fields: [], total: 1, page: 0, pageCount: 1, revision: 1,
+      } });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto('/settings/cg');
+    await page.getByRole('combobox', { name: 'طريقة ربط المشغّلين' }).selectOption('linked');
+    await expect(page.getByText(externalSubject, { exact: true })).toBeVisible();
+    await page.getByRole('checkbox', { name: 'إتاحة التقاط صورة من خرج البث للمخوّلين' }).check();
+    await page.getByRole('button', { name: 'حفظ الإعدادات', exact: true }).click();
+    await expect(page.getByText('حُفظت إعدادات المحطة.')).toBeVisible();
+    await page.goto('/breaking');
+    await expect(page.getByText('linked-viewer')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'عاجل للقراءة' })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).locator('option')).toHaveCount(2);
+    await expect(page.getByRole('button', { name: /التقاط صورة من البث/ })).toHaveCount(0);
+    await expect(page.getByText('أوامر البث معطّلة لهذه المحطة.')).toBeVisible();
+    await page.getByRole('button', { name: 'فتح مراقبة المحطة' }).click();
+    await expect(page).toHaveURL(/\/monitor-room\/beirut$/);
+    await expect(page.getByRole('combobox', { name: 'المحطة' })).toHaveValue(stationId);
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+  }
+});

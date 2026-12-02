@@ -323,7 +323,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </header>
 
-      <PWAMobilePrompt onOpenNotificationSettings={() => onNavigate('notifications')} />
+      <PWAMobilePrompt key={currentUser.id} userId={currentUser.id} />
 
       {canOpen('news') && criticalNews.length > 0 && (
         <section aria-labelledby="dashboard-critical-title" className="rounded-xl border border-red-200 bg-red-50">

@@ -659,7 +659,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       reportDepartments: reportDepartments.map(department => ({ departmentId: department.id, name: department.name })),
     };
     if (filters.data.metadataOnly === '1') {
-      res.json({ ...userScope, dbId: db.dbId, manageable: [], entries: [], completed: [], pendingCg: [],
+      res.json({ ...userScope, userId: auth.user.id, dbId: db.dbId, manageable: [], entries: [], completed: [], pendingCg: [],
         reportEmployees: [], reportStations: [], report: workLogReport([], {}) });
       return;
     }

@@ -833,6 +833,11 @@ export class NewsroomDatabase {
     return typeof data?.ownerId === 'string' ? data.ownerId : null;
   }
 
+  notificationTombstoneRecipient(id: string): string | null {
+    const data = this.storedEntityData('notifications', id);
+    return typeof data?.userId === 'string' ? data.userId : null;
+  }
+
   /** Read server-side ownership metadata even after the public payload becomes a tombstone. */
   private storedEntityData(collection: CollectionName, id: string) {
     const row = this.db.prepare('SELECT data FROM entities WHERE collection = ? AND id = ?').get(collection, id) as { data: string } | undefined;

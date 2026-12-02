@@ -1014,11 +1014,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
               />
             )}
             {activeNav === 'news' && renderNewsDesk('ALL')}
-            {activeNav === 'breaking' && <CgNewsroomView legacy={renderNewsDesk('BREAKING')} />}
+            {activeNav === 'breaking' && <CgNewsroomView key={currentUser.id} legacy={renderNewsDesk('BREAKING')} />}
 
             {activeNav === 'monitor-room' && (
               <MonitorRoomView
+                key={currentUser.id + ':' + (focusId ?? '')}
                 user={currentUser}
+                initialStationId={focusId}
                 wires={wires}
                 sources={sources}
                 canCreateNews={RbacService.hasPermission(currentUser, 'news.create')}
@@ -1282,11 +1284,11 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
                 onDeleteSource={handleDeleteSource}
                 onOpenUsers={() => setActiveNav('users')}
                 initialSection={activeNav === 'work-log-settings' || focusId === 'workLog' ? 'workLog' :
-                  focusId === 'monitor' ? 'monitor' : settingsTarget?.section}
+                  focusId === 'monitor' || focusId === 'cg' ? focusId : settingsTarget?.section}
                 workLogOnly={!RbacService.canOpenScreen(currentUser, 'settings')}
                 onSectionChange={section => {
                   if (activeNav === 'work-log-settings' && section !== 'workLog') setActiveNav('settings');
-                  setFocusId(section === 'monitor' || section === 'workLog' ? section : null);
+                  setFocusId(section === 'monitor' || section === 'workLog' || section === 'cg' ? section : null);
                   setSettingsTarget(null);
                 }}
                 focusSourceId={settingsTarget?.sourceId}

@@ -13,6 +13,11 @@ it('classifies sensitive commands from the bridge contract and accepts only publ
   expect(cgCommandAccess('POST', '/ticker/sets', { action: 'replace' })).toBe('edit');
   expect(cgCommandAccess('POST', '/ticker/sheet', { action: 'apply', target: 'air' })).toBe('air');
   expect(cgCommandAccess('POST', '/urgent/layers/20/exit-timer', { action: 'applyExit' })).toBe('air');
+  expect(cgCommandAccess('GET', '/urgent/on-air', {})).toBe('read');
+  expect(cgCommandAccess('POST', '/urgent/layers/20/text', { action: 'inspect' })).toBe('edit');
+  expect(cgCommandAccess('POST', '/urgent/layers/20/text', { action: 'apply' })).toBe('air');
+  expect(cgCommandAccess('POST', '/urgent/layers/20/removal', { action: 'apply', operation: 'exit' })).toBe('air');
+  expect(cgCommandAccess('POST', '/urgent/layers/20/removal', { action: 'apply', operation: 'stop' })).toBeUndefined();
   expect(cgCommandAccess('POST', '/ticker', { action: 'unknown' })).toBeUndefined();
   expect(cgCommandAccess('GET', '/bulletins/123/playback', {})).toBe('read');
   for (const url of ['http://example.org', 'https://127.0.0.1', 'https://[::1]', 'https://bridge.example.net/path', 'https://user@host.example.net']) {
@@ -159,6 +164,98 @@ it('credits a ticker edit once per day and each prepared bulletin once per day',
     expect(logged.filter(row => row.source.kind === 'cgBulletin').map(row => row.workDate).sort()).toEqual([
       '2026-11-29', '2026-11-29', '2026-11-30',
     ]);
+  } finally {
+    fixture.close();
+  }
+});
+
+it('uses linked station identities and isolates capture files and uncertain air commands', async () => {
+  const fixture = await createTestServer();
+  try {
+    const token = 'b'.repeat(64);
+    const base = '/api/v1/cg/gaza';
+    const actor = fixture.db.listCollection('users').find(row => row.d.role === 'SUPER_ADMIN')!.d;
+    const other = { ...actor, id: 'operator-2' };
+    const captureId = 'befc01ac42304baca04ef83ad9114c84';
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9]);
+    const reply = (body: unknown, status = 200) => ({
+      status, contentType: 'application/json', body: Buffer.from(JSON.stringify(body)),
+    });
+    const transport = vi.fn(async (_origin: string, _token: string, route: string, _query: string,
+      _body?: Buffer, _type?: string, _expiresAt?: number, options?: { subject?: string; method?: string }) => {
+      if (route === '/identity') return reply({ subject: options?.subject, username: 'editor', permissions: { capture: true } });
+      if (route === '/output/captures') return reply({ id: captureId, state: 'pending' });
+      if (route === '/output/captures/' + captureId + '/file') {
+        return options?.subject === 'madar:' + actor.id
+          ? { status: 200, contentType: 'image/jpeg', body: jpeg }
+          : reply({ code: 'capture_not_found' }, 404);
+      }
+      return reply({ ok: true });
+    });
+    const audit = vi.fn();
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      const auth = buildAuthContext(fixture.db, req.get('X-Other') ? other : actor, 'cg-test');
+      if (req.get('X-No-Capture')) {
+        const can = auth.can;
+        auth.can = (...args: Parameters<typeof can>) => args[0] !== 'cg.capture' && can(...args);
+      }
+      req.auth = auth;
+      next();
+    });
+    app.use('/api/v1/cg', cgBridgeRouter(fixture.db, audit, transport));
+    const client = supertest(app);
+    const config = { url: 'https://bridge.example.net', token, allowAir: true, modules: ['urgent'], captureEnabled: true };
+    await client.put(base + '/settings').send(config).expect(200);
+    await client.get(base + '/identity').expect(409);
+    await client.post(base + '/output/captures').expect(403);
+    expect(transport).not.toHaveBeenCalled();
+
+    const saved = await client.put(base + '/settings').send({ ...config, identityMode: 'linked' }).expect(200);
+    expect(saved.body).toMatchObject({ identityMode: 'linked', captureEnabled: true });
+    const index = await client.get('/api/v1/cg').expect(200);
+    expect(index.body).toMatchObject({ canCapture: true, externalSubject: 'madar:' + actor.id });
+    expect(index.body.stations).toContainEqual(expect.objectContaining({ id: 'gaza', identityMode: 'linked', captureEnabled: true }));
+    const identity = await client.get(base + '/identity').set('X-Newsroom-Subject', 'spoof').expect(200);
+    expect(identity.body.subject).toBe(index.body.externalSubject);
+    transport.mockResolvedValueOnce(reply({}, 401));
+    const deniedIdentity = await client.get(base + '/identity').expect(424);
+    expect(deniedIdentity.body.code).toBe('cg_identity_unavailable');
+    transport.mockResolvedValueOnce(reply({ subject: null, username: 'service-account' }));
+    await client.get(base + '/identity').expect(424);
+    await client.post(base + '/test').expect(200);
+    expect(transport.mock.calls.at(-1)).toEqual(expect.arrayContaining(['/identity', expect.objectContaining({ subject: index.body.externalSubject })]));
+
+    await client.post(base + '/output/captures').set('X-No-Capture', 'yes').expect(403);
+    await client.post('/api/v1/cg/unassigned/output/captures').expect(403);
+    await client.get(base + '/output/captures/bad/file').expect(404);
+    const creation = await client.post(base + '/output/captures').send({ kind: 'video' }).expect(200);
+    expect(creation.body.id).toBe(captureId);
+    expect(transport.mock.calls.at(-1)?.slice(3)).toEqual(['', undefined, undefined, undefined,
+      { subject: index.body.externalSubject, method: 'POST' }]);
+    await client.get(base + '/output/captures/' + captureId).expect(200);
+    transport.mockResolvedValueOnce(reply({ code: 'capture_no_source' }, 503));
+    const unavailable = await client.post(base + '/output/captures').expect(502);
+    expect(unavailable.body).toMatchObject({ code: 'capture_no_source', error: expect.stringContaining('مصدر') });
+    expect(unavailable.body.outcome).toBeUndefined();
+    await client.get(base + '/output/captures/' + captureId + '/file').set('X-Other', 'yes').expect(404);
+    const file = await client.get(base + '/output/captures/' + captureId + '/file').expect(200).expect('Content-Type', 'image/jpeg');
+    expect(file.body).toEqual(jpeg);
+    transport.mockResolvedValueOnce({ status: 200, contentType: 'image/jpeg', body: Buffer.from('<html>') });
+    await client.get(base + '/output/captures/' + captureId + '/file').expect(502);
+
+    const command = { action: 'apply', operation: 'exit', review: 'private-review-token' };
+    transport.mockRejectedValueOnce(new Error('timeout'));
+    await client.post(base + '/urgent/layers/7/removal').set('X-Command-Expires-At', '1').send(command).expect(502);
+    expect(transport.mock.calls.at(-1)?.[6]).toBeGreaterThan(Date.now());
+    await client.get(base + '/urgent/on-air').set('X-Other', 'yes').expect(200);
+    await client.post(base + '/urgent/layers/7/removal').send(command).expect(409);
+    await client.get(base + '/urgent/on-air').expect(200);
+    transport.mockResolvedValueOnce(reply({ code: 'layer_removal_stale' }, 409));
+    const conflict = await client.post(base + '/urgent/layers/7/removal').send(command).expect(409);
+    expect(conflict.body.code).toBe('layer_removal_stale');
+    expect(JSON.stringify(audit.mock.calls)).not.toMatch(new RegExp(token + '|private-review-token'));
   } finally {
     fixture.close();
   }

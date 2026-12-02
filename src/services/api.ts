@@ -51,7 +51,7 @@ import type { WorkflowTemplate } from '../shared/workflowTemplates';
 import { canControlOnAir, Cue, OnAirState, PRESENTER_INSTRUCTION_MS } from '../shared/onair';
 import type { Bulletin, BulletinFormat, BulletinStory } from '../shared/bulletins';
 import { CommentTarget, commentError, TeamComment } from '../shared/comments';
-import { defaultPrefs, NotificationPrefs, prefsError, requiresNotificationAcknowledgment } from '../shared/notifications';
+import { canDeleteNotification, defaultPrefs, NotificationPrefs, prefsError, requiresNotificationAcknowledgment } from '../shared/notifications';
 import type { Booking, DiaryEntry, Resource } from '../shared/planning';
 import { COLLECTIONS, BroadcastState, ChatMessage, EditLock, isLockActive, isOwnLock, lockIdFor } from '../shared/collections';
 import { RbacService } from './rbacService';
@@ -928,6 +928,20 @@ export class ApiService {
     if (!mine.length) return;
     mine.forEach((n) => (n.isRead = true));
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);
+  }
+
+  static async deleteMyNotifications(userId: string, ids: readonly string[]) {
+    if (this.getCurrentUser().id !== userId) throw new Error('تغيّر الحساب. افتح صندوق الإشعارات من جديد.');
+    const all = this.getNotifications();
+    const requested = new Set(ids);
+    const matches = all.filter(notice => requested.has(notice.id) && canDeleteNotification(notice, userId));
+    if (matches.length !== requested.size) throw new Error('تغيّرت الإشعارات المحددة. حدّدها من جديد.');
+    if (matches.some(notice => requiresNotificationAcknowledgment(notice) && dataStore.hasPendingWrite('notifications', notice.id))) {
+      throw new Error('انتظر تأكيد إقرار قراءة التنبيه العاجل قبل حذفه.');
+    }
+    if (!matches.length) return [];
+    setStored(STORAGE_KEYS.NOTIFICATIONS, all.filter(notice => !requested.has(notice.id)));
+    return Promise.all(matches.map(async notice => ({ id: notice.id, ...await dataStore.awaitWrite('notifications', notice.id) })));
   }
 
   static markAllNotificationsRead(): void {

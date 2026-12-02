@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from 'react';
 import { FilterTabs } from '../components/common/FilterTabs';
-import { type CgConnection, type CgIndex, type CgModule, cgModules, useCgQuery } from '../components/cg/cgApi';
+import { bridgePath, type CgConnection, type CgIdentity, type CgIndex, type CgModule, cgModules, useCgQuery } from '../components/cg/cgApi';
 import { CgError, cgButton, cgInput, cgPanel, cgRow } from '../components/cg/CgControls';
 import { CgUrgents } from '../components/cg/CgUrgents';
 import { CgBulletins } from '../components/cg/CgBulletins';
 import { CgTicker } from '../components/cg/CgTicker';
 import { navigateTo } from '../services/uiEvents';
-import { CgBroadcastCaptureLink } from '../components/cg/CgScreenCapture';
+import { CgBroadcastCapture } from '../components/cg/CgScreenCapture';
+import { apiService } from '../services/api';
+import { RbacService } from '../services/rbacService';
 
 type Tab = CgModule | 'local';
 
@@ -17,15 +19,18 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const [connection, setConnection] = useState<CgConnection>();
   const station = index.data?.stations.find(item => item.id === stationId && item.configured)
     ?? index.data?.stations.find(item => item.configured);
+  const linked = station?.identityMode === 'linked';
+  const identity = useCgQuery<CgIdentity>(station && linked ? bridgePath(station.id, '/identity') : null, 20_000);
+  const remote = identity.error ? undefined : identity.data;
   if (!station) return <section className="space-y-4">
     {!legacy && <header><h1 className="text-xl font-bold">التحكم بالجرافيك</h1><p className="mt-1 text-sm text-slate-600">إدارة العواجل والموجز وشريط الأخبار للمحطة.</p></header>}
     {index.pending && <p role="status">جارٍ تحميل إعدادات جسر الجرافيك…</p>}
     {index.error && <div className={cgPanel}><CgError error={index.error} /><button type="button" className={cgButton} onClick={() => void index.refresh()}>إعادة المحاولة</button></div>}
-    {index.data && !legacy && (
+    {index.data && (!legacy || index.data.canConfigure) && (
       <div className={cgPanel + ' flex flex-wrap items-center justify-between gap-3'}>
         <p>لم يُضبط جسر جرافيك لمحطة متاحة لك.</p>
         {index.data.canConfigure && (
-          <button type="button" className={cgButton} onClick={() => navigateTo.emit('/cg-settings')}>
+          <button type="button" className={cgButton} onClick={() => navigateTo.emit('/settings/cg')}>
             ضبط جسر الجرافيك
           </button>
         )}
@@ -34,12 +39,20 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
     {!index.pending && legacy}
   </section>;
 
-  const modules = cgModules.filter(item => station.modules.includes(item.id));
+  const modules = cgModules.filter(item => station.modules.includes(item.id) &&
+    (!linked || ['read', 'edit', 'air'].includes(remote?.permissions?.[item.id] ?? 'none')));
   const tabs = [...modules, ...(legacy ? [{ id: 'local' as const, label: 'عاجل مدار' }] : [])];
   const active = tabs.some(item => item.id === section) ? section : tabs[0]?.id;
   const status = active && connection?.url.startsWith('/api/v1/cg/' + encodeURIComponent(station.id) + '/' + active)
     ? connection : undefined;
-  const panel = { station, canEdit: Boolean(index.data?.canEdit), canAir: Boolean(index.data?.canAir && station.allowAir), onConnection: setConnection };
+  const scope = active && active !== 'local' ? remote?.permissions?.[active] : undefined;
+  const canEdit = !!index.data?.canEdit && (!linked || scope === 'edit' || scope === 'air');
+  const canAir = !!index.data?.canAir && station.allowAir && (!linked || scope === 'air' && remote?.airEnabled === true);
+  const canCapture = !!index.data?.canCapture && !!station.captureEnabled &&
+    linked && remote?.permissions?.capture === true;
+  const panel = { station, canEdit, canAir, onConnection: setConnection };
+  const operator = apiService.getCurrentUser();
+  const canMonitor = RbacService.canOpenScreen(operator, 'monitor-room');
   return <section className="min-w-0 space-y-4">
     <header className={cgRow + ' justify-between'}>
       <div><h1 className="text-xl font-bold">التحكم بالجرافيك</h1><p className="mt-1 text-sm text-slate-600">إدارة العواجل والموجز وشريط الأخبار للمحطة.</p></div>
@@ -49,6 +62,24 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
         </select>
       </label>
     </header>
+    <div className={cgRow + ' justify-between'}>
+      <div className={cgRow}>
+        {linked && remote?.username && <span className="text-sm text-slate-600">مشغّل الجسر <bdi className="font-semibold">{remote.username}</bdi></span>}
+        {linked && identity.pending && <span role="status" className="text-sm text-slate-600">جارٍ التحقق من صلاحيات مشغّل الجسر…</span>}
+        {canMonitor && <button type="button" className={cgButton}
+          onClick={() => navigateTo.emit('/monitor-room/' + encodeURIComponent(station.id))}>فتح مراقبة المحطة</button>}
+      </div>
+      {(linked || active !== 'urgent') && <CgBroadcastCapture key={operator.id + ':' + station.id} stationId={station.id} stationName={station.name}
+        bridgeLiveUrl={station.bridgeLiveUrl} linked={linked} canCapture={canCapture} />}
+    </div>
+    {linked && identity.error && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+      <CgError error={identity.error} />
+      {index.data?.externalSubject && <p className="text-sm text-slate-700">معرّف حسابك لربطه لدى مسؤول الجسر <code dir="ltr" className="select-all break-all font-mono">{index.data.externalSubject}</code></p>}
+      <div className={cgRow}>
+        <button type="button" className={cgButton} onClick={() => void identity.refresh()}>إعادة التحقق من حساب الجسر</button>
+        {index.data?.canConfigure && <button type="button" className={cgButton} onClick={() => navigateTo.emit('/settings/cg')}>إعدادات الجسر</button>}
+      </div>
+    </div>}
     {active && active !== 'local' && <div className={cgRow + ' justify-between border-y border-slate-200 py-2 text-sm'}>
       <div className={status?.error ? 'text-amber-900' : 'text-slate-700'}>
         <span role="status">{status?.error ? 'تعذّر تحديث الاتصال بالجسر' : status?.checkedAt ? 'الاتصال بالجسر متاح' : 'جارٍ التحقق من الاتصال بالجسر…'}</span>
@@ -56,12 +87,11 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
           {new Date(status.checkedAt).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
         </time></>}
       </div>
-      {active !== 'urgent' && station.bridgeLiveUrl && <CgBroadcastCaptureLink bridgeLiveUrl={station.bridgeLiveUrl} />}
     </div>}
-    {!station.allowAir && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">أوامر البث معطّلة لهذه المحطة.</p>}
+    {(!station.allowAir || linked && remote?.airEnabled === false) && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">أوامر البث معطّلة لهذه المحطة.</p>}
     {active && <FilterTabs<Tab> tabs={tabs} active={active} onChange={setSection} label="أقسام غرفة الأخبار" />}
-    {!active && <p className={cgPanel}>لا توجد وحدات مفعّلة لهذه المحطة.</p>}
-    {active === 'urgent' && <CgUrgents key={station.id} {...panel} />}
+    {!active && !identity.pending && !identity.error && <p className={cgPanel}>لا توجد وحدات متاحة لحسابك في هذه المحطة.</p>}
+    {active === 'urgent' && <CgUrgents key={station.id} linked={linked} {...panel} />}
     {active === 'bulletins' && <CgBulletins key={station.id} {...panel} />}
     {active === 'ticker' && <CgTicker key={station.id} {...panel} />}
     {active === 'local' && legacy}
