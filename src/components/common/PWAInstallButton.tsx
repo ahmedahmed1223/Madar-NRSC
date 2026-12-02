@@ -32,7 +32,7 @@ export function PWAInstallButton({ variant = 'topbar' }: { variant?: 'topbar' | 
   </Modal>;
 
   const trigger = !isInstalled && <button id={variant === 'topbar' ? 'pwa-install-button' : undefined}
-    type="button" onClick={() => void openInstall()} disabled={installing}
+    type="button" onClick={event => { event.currentTarget.focus(); void openInstall(); }} disabled={installing}
     className={action + (variant === 'topbar' ? ' min-w-11 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50' : ' bg-blue-600 text-white hover:bg-blue-700')}
     title={isInstallable ? 'تثبيت تطبيق مدار' : 'طريقة تثبيت تطبيق مدار'}
     aria-label={installing ? 'جارٍ فتح التثبيت' : isInstallable ? (variant === 'intro' ? 'تثبيت مدار' : 'تثبيت تطبيق مدار') : 'طريقة تثبيت تطبيق مدار'}>

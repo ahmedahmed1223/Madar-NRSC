@@ -236,7 +236,7 @@ export function MonitorRoomView(props: Props) {
         <p className="mt-1 text-sm text-slate-600">بث القنوات وخلاصات الأخبار حسب المحطة.</p>
       </div>
       {station && <div className="flex flex-wrap items-end gap-2">
-        <label className="grid gap-1 text-sm">المحطة<select className={control} value={station.id} disabled={settings}
+        <label className="grid gap-1 text-sm font-semibold text-slate-900">المحطة<select className={control} value={station.id} disabled={settings}
           onChange={event => setStationId(event.target.value)}>
           {stations?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>

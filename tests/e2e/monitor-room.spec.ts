@@ -120,7 +120,9 @@ test('monitor room and source settings stay readable in both themes on desktop a
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       for (const colorScheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-        await expect.poll(() => page.locator('html').evaluate(node => node.classList.contains('dark'))).toBe(colorScheme === 'dark');
+        await expect.poll(() => page.locator('html').evaluate(node => ({
+          dark: node.classList.contains('dark'), switching: node.classList.contains('theme-transition'),
+        }))).toEqual({ dark: colorScheme === 'dark', switching: false });
         for (const screen of ['room', 'settings'] as const) {
           if (screen === 'settings') await page.getByRole('button', { name: 'إعدادات المراقبة' }).click();
           else {

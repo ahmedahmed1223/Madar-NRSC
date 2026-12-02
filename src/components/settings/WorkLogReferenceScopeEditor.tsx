@@ -72,7 +72,7 @@ export function WorkLogReferenceScopeEditor({ field, fields, configurationId, on
       </label>}
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" aria-haspopup="dialog" className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-100"
-          onClick={() => { setOpen(true); setTerm(''); }}>
+          onClick={event => { event.currentTarget.focus(); setOpen(true); setTerm(''); }}>
           {employee ? 'تحديد الأقسام والموظفين المسموح بهم' : 'تحديد الأقسام المسموح بها'}
         </button>
         <p className="text-xs text-slate-600">
