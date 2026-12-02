@@ -69,16 +69,21 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
       if (path.endsWith('/urgent/manual')) {
         if (action === 'options') return route.fulfill({ json: { durations: [15] } });
         if (action === 'preview') {
-          expect(body).toMatchObject({ itemId: urgent.id, autoHideSeconds: 15 });
+          expect(body).toMatchObject({ itemId: urgent.id, autoHideSeconds: expect.any(Number) });
+          const seconds = body?.autoHideSeconds;
+          expect([0, 15]).toContain(seconds);
           return route.fulfill({ json: { preview: {
-            layer: 7, values: urgent.values, autoHideSeconds: 15, review: 'display-' + revision, replacesGraphic: live,
+            layer: 7, values: urgent.values, autoHideSeconds: seconds, review: 'display-' + revision + '-' + seconds, replacesGraphic: live,
           } } });
         }
         if (action === 'show') {
-          expect(body).toMatchObject({ itemId: 'urgent-1', autoHideSeconds: 15, review: 'display-' + revision });
+          const seconds = body?.autoHideSeconds;
+          expect([0, 15]).toContain(seconds);
+          expect(body).toMatchObject({ itemId: 'urgent-1', review: 'display-' + revision + '-' + seconds });
           displayedTitle = urgent.title;
           live = true;
-          return route.fulfill({ json: { sceneConfirmed: revision !== 3, autoHideFailed: revision === 3 } });
+          const unconfirmed = revision === 3 && seconds === 15;
+          return route.fulfill({ json: { sceneConfirmed: !unconfirmed, autoHideFailed: unconfirmed } });
         }
         if (action === 'hide') {
           expect(body).toMatchObject({ review: 'hide-4' });
@@ -104,9 +109,16 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
       return route.fulfill({ json: {} });
     });
     await page.goto('/breaking');
-    await page.getByRole('button', { name: 'معاينة العرض', exact: true }).click();
-    const manual = page.getByRole('dialog', { name: 'معاينة عرض العاجل' });
-    await manual.getByRole('button', { name: 'تحميل خيارات العرض' }).click();
+    await page.getByRole('button', { name: 'عرض الآن', exact: true }).click();
+    const direct = page.getByRole('dialog', { name: 'تأكيد عرض العاجل الآن' });
+    await expect(direct.getByText('الطبقة 7 · إخفاء يدوي')).toBeVisible();
+    expect(commandActions).toEqual(['preview']);
+    await direct.getByRole('button', { name: 'تأكيد العرض على الهواء' }).click();
+    await expect(direct.getByRole('status').filter({ hasText: 'أكد الجسر عرض العاجل' })).toBeVisible();
+    await direct.getByRole('button', { name: 'إغلاق' }).click();
+    await page.getByRole('button', { name: 'عرض بمؤقّت', exact: true }).click();
+    const manual = page.getByRole('dialog', { name: 'عرض العاجل بمؤقّت' });
+    await expect(manual.getByRole('combobox', { name: 'مدة العرض' })).toHaveValue('15');
     await manual.getByRole('button', { name: 'مراجعة العرض' }).click();
     await expect(manual.getByText('الطبقة 7 · 15 ثانية')).toBeVisible();
     await manual.getByRole('button', { name: 'تأكيد العرض على الهواء' }).click();
@@ -123,7 +135,6 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     const replace = page.getByRole('dialog', { name: 'مراجعة استبدال الرسم المعروض' });
     await expect(replace.getByText(/حُفظ النص في الجدول/)).toBeVisible();
     expect(displayedTitle).toBe('خبر عاجل للاختبار');
-    await replace.getByRole('button', { name: 'تحميل خيارات العرض' }).click();
     await replace.getByRole('button', { name: 'مراجعة العرض' }).click();
     await expect(replace.getByText('عاجل مصحح')).toBeVisible();
     expect(displayedTitle).toBe('خبر عاجل للاختبار');
@@ -142,7 +153,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await expect(publication.getByText('هذا هو المنشور الحالي')).toBeVisible();
     await publication.getByRole('button', { name: 'إلحاق بالمنشور' }).click();
     await expect(page.getByText('الشريط بعد النشر')).toBeVisible();
-    expect(commandActions.filter(action => action !== 'inspectExit')).toEqual(['options', 'preview', 'show', 'update', 'options', 'preview', 'show', 'hide', 'publish', 'review_conflict', 'append']);
+    expect(commandActions.filter(action => action !== 'inspectExit')).toEqual(['preview', 'show', 'options', 'preview', 'show', 'update', 'options', 'preview', 'show', 'hide', 'publish', 'review_conflict', 'append']);
   } finally {
     await account.close();
   }

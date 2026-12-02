@@ -8,23 +8,10 @@ import { CgError, CgFields, CgPager, CgReorderButtons, CgTitle, cgAir, cgButton,
 import { CgUrgentPlayback, type CgUrgentLive, type CgUrgentPlaybackState } from './CgUrgentPlayback';
 import { CgUrgentRowTiming, CgUrgentTiming } from './CgUrgentTiming';
 import { verifyManualUrgent } from './cgUrgentTimer';
-import { airReadingIsFresh, type CgUrgentAir } from './CgUrgentOnAir';
+import { type CgUrgentAir } from './CgUrgentOnAir';
+import { CgUrgentManual, type UrgentManualMode } from './CgUrgentManual';
 
 type Edit = { id?: string; revision: number; values: Record<string, string>; enabled: boolean; liveReview?: string };
-type ManualPreview = {
-  review: string; values: Record<string, string>; layer: number; autoHideSeconds: number; replacesGraphic: boolean;
-  stopsRun: boolean; stopsBulletin: boolean; graphicName?: string;
-};
-interface ManualStatus {
-  preview?: ManualPreview;
-  live?: { itemId: string; layer: number; review: string };
-  durations?: number[];
-  canRehearse?: boolean;
-  rehearsalStarted?: boolean;
-  sceneConfirmed?: boolean;
-  autoHideFailed?: boolean;
-}
-type ManualReview = { itemId: string; duration: number; rehearsal: boolean; plan: ManualPreview };
 const selectionLimit = 40;
 const statusFilters = [
   ['ALL', 'كل الحالات'], ['ENABLED', 'مفعّلة'], ['DISABLED', 'معطّلة'], ['LIVE', 'على الهواء'], ['SELECTED', 'المحدد للتشغيل'],
@@ -43,7 +30,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const [edit, setEdit] = useState<Edit | null>(null);
   const [rowTiming, setRowTiming] = useState<{ item: CgItem; revision: number } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [manualItem, setManualItem] = useState<{ item: CgItem; liveReview?: string } | null>(null);
+  const [manualItem, setManualItem] = useState<{ item: CgItem; mode: UrgentManualMode; liveReview?: string } | null>(null);
   const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 3000, linked ? undefined : onConnection);
   const onAir = useCgQuery<CgUrgentAir>(bridgePath(station.id, '/urgent/on-air'), 2500, linked ? onConnection : undefined);
   const playback = useCgQuery<CgUrgentPlaybackState>(bridgePath(station.id, '/urgent/playback'), 4000);
@@ -192,14 +179,19 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
             </dl>}
           </div>
           {id && <div role="group" aria-label={'إجراءات ' + item.title} className={cgRow + ' min-w-0 self-start'}>
-            {canHideRow ? <button type="button" className={cgAir + ' inline-flex items-center gap-2'}
+            {canHideRow && <button type="button" className={cgAir + ' inline-flex items-center gap-2'}
               title="إخفاء العرض الفردي الحالي" aria-label={'إخفاء العاجل المعروض ' + item.title}
               disabled={airCommand.busy || command.busy} onClick={() => void hide(hideable)}>
               <EyeOff size={16} aria-hidden="true" />إخفاء العاجل
-            </button> : <button type="button" className={cgButton + ' inline-flex items-center gap-2'} title="معاينة العرض"
-              disabled={!canEdit || disabled || !selectable} onClick={() => setManualItem({ item })}>
-              <Play size={16} aria-hidden="true" />معاينة العرض
             </button>}
+            <button type="button" className={cgPrimary + ' inline-flex items-center gap-2'} title="عرض هذا العاجل بعد التأكيد"
+              disabled={!canEdit || disabled || !selectable} onClick={event => { event.currentTarget.focus(); setManualItem({ item, mode: 'direct' }); }}>
+              <Play size={16} aria-hidden="true" />عرض الآن
+            </button>
+            <button type="button" className={cgButton + ' inline-flex items-center gap-2'} title="اختيار مدة العرض قبل التأكيد"
+              disabled={!canEdit || disabled || !selectable} onClick={event => { event.currentTarget.focus(); setManualItem({ item, mode: 'timed' }); }}>
+              <Timer size={16} aria-hidden="true" />عرض بمؤقّت
+            </button>
             {editable && <>
               <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled={disabled || !editFields.length}
                 aria-label={'تحرير ' + item.title} onClick={() => openEdit(item)}><Pencil size={16} aria-hidden="true" />تحرير</button>
@@ -238,7 +230,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
         if (!canReplace(edit.liveReview)) return;
         void write({ action: edit.id ? 'update' : 'add', revision: edit.revision, id: edit.id, row: { values: edit.values, enabled: edit.enabled } }, () => {
           setEdit(null);
-          if (edit.liveReview && liveItem?.id === edit.id && liveItem) setManualItem({ item: liveItem, liveReview: edit.liveReview });
+          if (edit.liveReview && liveItem?.id === edit.id && liveItem) setManualItem({ item: liveItem, mode: 'replace', liveReview: edit.liveReview });
         });
       }}>
         {edit.liveReview && <p className="text-sm text-slate-700">سيُحفظ التعديل في الجدول. يتطلب استبدال الرسم المعروض مراجعة وتأكيدًا جديدين.</p>}
@@ -251,72 +243,8 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
       </form>}
     </Modal>
     {manualItem?.item.id && <CgUrgentManual stationId={station.id} itemId={manualItem.item.id} title={manualItem.liveReview ? undefined : manualItem.item.title}
-      replaceLive={Boolean(manualItem.liveReview)} replacementAvailable={canReplace(manualItem.liveReview)} canAir={canAir && knownAir && !airCommand.busy && (!linked || !onAir.error && airReadingIsFresh(onAir.data))} onClose={() => setManualItem(null)} refresh={async () => {
+      mode={manualItem.mode} replacementAvailable={canReplace(manualItem.liveReview)} canAir={canAir && knownAir && !airCommand.busy} onClose={() => setManualItem(null)} refresh={async () => {
         await Promise.all([board.refresh(), refreshAir()]);
       }} />}
   </div>;
-}
-
-function CgUrgentManual({ stationId, itemId, title, replaceLive, replacementAvailable, canAir, onClose, refresh }: {
-  stationId: string; itemId: string; title?: string; replaceLive: boolean; replacementAvailable: boolean; canAir: boolean; onClose: () => void; refresh: () => Promise<void>;
-}) {
-  const [duration, setDuration] = useState(0);
-  const [options, setOptions] = useState<ManualStatus | null>(null);
-  const [review, setReview] = useState<ManualReview | null>(null);
-  const [notice, setNotice] = useState('');
-  const command = useCgCommand();
-  const loadOptions = () => command.run(async () => {
-    const data = await cgCommand<ManualStatus>(stationId, '/urgent/manual', { action: 'options', itemId });
-    setOptions(data);
-    setDuration(data.durations?.[0] ?? 0);
-  });
-  const requestReview = (rehearsal: boolean) => command.run(async () => {
-    setNotice('');
-    const data = await cgCommand<ManualStatus>(stationId, '/urgent/manual', {
-      action: rehearsal ? 'rehearse-preview' : 'preview', itemId, autoHideSeconds: rehearsal ? null : duration,
-    });
-    if (!data.preview) throw new Error('الجسر لم يعد معاينة صالحة للعرض.');
-    setReview({ itemId, duration, rehearsal, plan: data.preview });
-  });
-  const confirm = (plan: ManualReview) => command.run(async () => {
-    setReview(null);
-    try {
-      const result = await cgCommand<ManualStatus>(stationId, '/urgent/manual', {
-        action: plan.rehearsal ? 'rehearse' : 'show', itemId: plan.itemId, autoHideSeconds: plan.rehearsal ? null : plan.duration, review: plan.plan.review,
-      });
-      if (result.rehearsalStarted && plan.rehearsal) setNotice('بدأت البروفة.');
-      else if (result.sceneConfirmed === true) setNotice(result.autoHideFailed
-        ? 'أكد الجسر العرض، وتعذّر تفعيل الإخفاء التلقائي.' : 'أكد الجسر عرض العاجل.');
-      else if (result.autoHideFailed) setNotice('العرض غير مؤكّد، ولم يُجدول الإخفاء التلقائي. تحقّق من حالة الطبقة.');
-      else if (result.sceneConfirmed === false) setNotice('نتيجة العرض غير مؤكدة. تحقّق من حالة الطبقة.');
-    } finally {
-      await refresh();
-    }
-  });
-  return <Modal isOpen onClose={() => { if (!command.busy) onClose(); }} title={replaceLive ? 'مراجعة استبدال الرسم المعروض' : 'معاينة عرض العاجل'} subtitle={title}>
-    <div className="space-y-3 text-sm">
-      {notice && <p role="status">{notice}</p>}
-      {replaceLive && !notice && <p>حُفظ النص في الجدول. أكّد العرض فقط عندما تكون جاهزًا لاستبدال الرسم على الهواء.</p>}
-      {replaceLive && !replacementAvailable && !notice && <p role="status">تغيّر العرض اليدوي أو تعذّر التحقق منه. أغلق النافذة وأعد قراءة حالة العرض.</p>}
-      {!options && <button type="button" className={cgButton} disabled={command.busy || !replacementAvailable} onClick={() => void loadOptions()}>تحميل خيارات العرض</button>}
-      {options && <>
-        <label className="grid gap-1">الإخفاء التلقائي<select className={cgInput} value={duration} disabled={command.busy} onChange={event => { setDuration(Number(event.target.value)); setReview(null); }}>
-          <option value={0}>إخفاء يدوي</option>{options.durations?.filter(Boolean).map(value => <option key={value} value={value}>{value} ثانية</option>)}
-        </select></label>
-        <div className={cgRow}>
-          <button type="button" className={cgPrimary} disabled={command.busy || !replacementAvailable} onClick={() => void requestReview(false)}>مراجعة العرض</button>
-          {!replaceLive && options.canRehearse && <button type="button" className={cgButton} disabled={command.busy} onClick={() => void requestReview(true)}>مراجعة البروفة</button>}
-        </div>
-      </>}
-      {review && <div className="space-y-2 border-t border-slate-200 pt-3">
-        <p>الطبقة {review.plan.layer} · {review.duration ? review.duration + ' ثانية' : 'إخفاء يدوي'}</p>
-        {Object.values(review.plan.values).map((value, index) => <p key={index} dir="auto">{value}</p>)}
-        {review.plan.replacesGraphic && <p className="text-amber-800">سيستبدل المشهد {review.plan.graphicName || 'القائم'}.</p>}
-        {review.plan.stopsRun && <p className="text-amber-800">سيوقف دورة العواجل الجارية.</p>}
-        {review.plan.stopsBulletin && <p className="text-amber-800">سيوقف الموجز الجاري.</p>}
-        <button type="button" className={cgAir} disabled={!canAir || command.busy || !replacementAvailable} onClick={() => void confirm(review)}>{review.rehearsal ? 'تنفيذ البروفة' : replaceLive ? 'تأكيد استبدال الرسم على الهواء' : 'تأكيد العرض على الهواء'}</button>
-      </div>}
-      <CgError error={command.error} />
-    </div>
-  </Modal>;
 }
