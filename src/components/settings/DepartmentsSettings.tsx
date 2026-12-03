@@ -1,13 +1,14 @@
 import { FormSaveBar } from '../common/FormSaveBar';
 import { confirmNamedChanges } from '../../services/dialogs';
 import { useEffect, useMemo, useState } from 'react';
-import { GitBranch, List, Plus, Save } from 'lucide-react';
+import { GitBranch, List, Plus, Save, Search } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { SINGLETON_ID } from '../../shared/collections';
 import { newId } from '../../shared/ids';
-import { departmentOptionLabel, departmentIdOf, departmentStationIds, departmentsError, departmentsOf, MAX_DEPARTMENTS, type Department } from '../../shared/departments';
+import { departmentOptionLabel, departmentHead, departmentIdOf, departmentStationIds, departmentsError, departmentsOf, MAX_DEPARTMENTS, type Department } from '../../shared/departments';
 import { stationsOf } from '../../shared/stations';
+import { matchesQuery } from '../../shared/search';
 import { DepartmentChart } from './DepartmentChart';
 import { DepartmentFields } from './DepartmentFields';
 
@@ -35,6 +36,9 @@ function departmentUsage(): Map<string, number> {
  */
 export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
   const [chart, setChart] = useState(true);
+  const [query, setQuery] = useState('');
+  const [stationFilter, setStationFilter] = useState('');
+  const [archiveFilter, setArchiveFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<string>();
   const [list, setList] = useState<Department[]>(() => departmentsOf(apiService.getSettings()));
   const [baseline, setBaseline] = useState(() => JSON.stringify(list));
@@ -43,7 +47,6 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
   const [saved, setSaved] = useState(false);
   const [conflict, setConflict] = useState(false);
   const selected = list.find(d => d.id === selectedId) ?? list[0];
-  const visible = chart ? (selected ? [selected] : []) : list;
   const savedIds = useMemo(() => new Set((JSON.parse(baseline) as Department[]).map(d => d.id)), [baseline]);
   const focusName = (id: string) => requestAnimationFrame(() => document.getElementById('dept-name-' + id)?.focus());
   const select = (id: string) => { setSelectedId(id); focusName(id); };
@@ -55,6 +58,7 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
   const add = (parent?: Department) => {
     const id = newId('dep');
     editList(all => [...all, { id, name: '', parentId: parent?.id }]);
+    setQuery(''); setStationFilter(''); setArchiveFilter('all');
     select(id);
   };
   const dirty = JSON.stringify(list) !== baseline;
@@ -62,6 +66,25 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
   const stations = stationsOf(apiService.getSettings());
   const people = apiService.getUsers().filter((u) => !u.deletedAt && u.isActive !== false).sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
   const usage = useMemo(departmentUsage, []);
+
+  const filtered = Boolean(query.trim() || stationFilter || archiveFilter !== 'all');
+  const eligible = list.filter(department => {
+    const scope = departmentStationIds(department, list);
+    const head = people.find(person => person.id === departmentHead(department.id, list));
+    return (!stationFilter || !scope || scope.includes(stationFilter)) &&
+      (archiveFilter === 'all' || !!department.archived === (archiveFilter === 'archived')) &&
+      matchesQuery(query, department.name, head?.fullName, scope?.map(id => stations.find(station => station.id === id)?.name).join(' '));
+  });
+  const chartIds = new Set<string>();
+  const byId = new Map(list.map(department => [department.id, department]));
+  for (const item of eligible) {
+    let id: string | undefined = item.id;
+    while (id && !chartIds.has(id)) {
+      chartIds.add(id);
+      id = byId.get(id)?.parentId;
+    }
+  }
+  const visible = chart ? (selected ? [selected] : []) : eligible;
 
   const patch = (id: string, changes: Partial<Department>) => editList((all) => all.map((d) => (d.id === id ? { ...d, ...changes } : d)));
   const availableStations = (d: Department) => {
@@ -132,7 +155,7 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
 
   return (
     <form onSubmit={save} className="py-4 space-y-4" aria-label="الأقسام الإدارية">
-      <div className="space-y-1">
+      <div className="@container/departments min-w-0 space-y-1">
         <h2 className="text-lg font-bold text-slate-900">الأقسام الإدارية</h2>
         <p className="text-sm text-slate-600 max-w-3xl">
           اختر قسماً من المخطط لتعديل اسمه أو رئيسه أو محطاته. يُستخدم الهيكل في توجيه التكليفات والطلبات والمناوبات.
@@ -144,8 +167,29 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
             <button key={title} type="button" aria-pressed={chart === value} onClick={() => setChart(value)}
               className={`min-h-11 inline-flex items-center gap-2 rounded-md px-3 text-sm font-bold ${chart === value ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><Icon size={16} aria-hidden="true" />{title}</button>)}
         </div>
-        <div className={chart ? 'grid min-w-0 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(16rem,2fr)] items-start' : ''}>
-        {chart && <DepartmentChart departments={list} stations={stations} users={people} editor={{
+        <div className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+          <label className="relative block sm:col-span-2 xl:col-span-1">
+            <span className="sr-only">بحث في الأقسام</span>
+            <Search size={16} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+            <input type="search" placeholder="بحث باسم القسم أو رئيسه…" value={query} onChange={event => setQuery(event.target.value)}
+              className="min-h-11 w-full rounded-md border border-slate-300 bg-white pe-2 ps-8 text-sm" />
+          </label>
+          <select aria-label="تصفية الأقسام حسب المحطة" value={stationFilter} onChange={event => setStationFilter(event.target.value)}
+            className="min-h-11 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 text-sm">
+            <option value="">كل المحطات</option>
+            {stations.map(station => <option value={station.id} key={station.id}>{station.name}</option>)}
+          </select>
+          <select aria-label="حالة القسم" value={archiveFilter} onChange={event => setArchiveFilter(event.target.value)}
+            className="min-h-11 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 text-sm">
+            <option value="all">كل الحالات</option><option value="active">الأقسام النشطة</option><option value="archived">الأقسام المؤرشفة</option>
+          </select>
+          {filtered && <button type="button" className="min-h-11 rounded-md px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50"
+            onClick={() => { setQuery(''); setStationFilter(''); setArchiveFilter('all'); }}>مسح الفلاتر</button>}
+        </div>
+        {filtered && <p role="status" className="text-sm text-slate-700">{eligible.length} من {list.length} قسمًا{chart ? ' · تظهر الأقسام الأم للمطابقات' : ''}</p>}
+        {!chart && !eligible.length && <p className="rounded-lg border border-slate-200 bg-white p-3 text-sm">لا أقسام تطابق الفلاتر الحالية.</p>}
+        <div className={chart ? 'grid min-w-0 items-start gap-3 @4xl/departments:grid-cols-[minmax(0,1.55fr)_minmax(17rem,1fr)]' : ''}>
+        {chart && <DepartmentChart departments={list} visibleIds={filtered ? chartIds : undefined} stations={stations} users={people} editor={{
           selectedId: selected?.id,
           parents: selected ? parentOptions(selected) : [],
           onSelect: select,
