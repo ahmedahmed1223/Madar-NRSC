@@ -28,6 +28,7 @@ import { startBackupSchedule } from './src/server/backupSchedule';
 import { changeBus } from './src/server/sync';
 import { recordJob, registerJob, trackJob } from './src/server/jobs';
 import { runStorageSync } from './src/server/storage';
+import { pollMediaDestinations } from './src/server/mediaDestinations';
 
 /** Periodic jobs as the administrator's overview names them. */
 const JOBS = { publish: 'النشر المجدول', bulletins: 'إنشاء النشرات المجدولة', housekeeping: 'التنظيف الدوري', wires: 'جلب البرقيات', delivery: 'إرسال التنبيهات', backup: 'النسخ الاحتياطي', storage: 'نسخ الملفات إلى التخزين' };
@@ -143,6 +144,14 @@ async function main() {
     const copy = backgroundJob(JOBS.storage, () => trackJob(JOBS.storage, () => runStorageSync(db, config))
       .catch((err) => logger.error('storage copy failed', { error: String(err) })));
     timers.push(setInterval(copy, config.storageSyncSeconds * 1000));
+  }
+  if (process.env.MADAR_MEDIA_DESTINATIONS) {
+    const poll = backgroundJob('متابعة مجلدات الوسائط', async () => {
+      const previous = db.currentRev();
+      await pollMediaDestinations(db);
+      if (db.currentRev() !== previous) changeBus.emit('rev', db.currentRev());
+    });
+    timers.push(setInterval(() => void poll().catch(() => logger.warn('media destination polling failed')), 60_000));
   }
   // Scheduled publishing: checked every 30 seconds.
   timers.push(

@@ -13,18 +13,29 @@ export interface UploadedFile {
 const RESUMABLE_ENDPOINT = '/api/v1/media/resumable';
 const RESUMABLE_MIN_BYTES = 8 * 1024 * 1024;
 const resumeIds = new WeakMap<File, string>();
+const destinationResumeKeys = new WeakMap<File, string>();
+function rememberResume(file: File, id?: string) {
+  if (id) resumeIds.set(file, id);
+  else resumeIds.delete(file);
+  const key = destinationResumeKeys.get(file);
+  if (!key) return;
+  try {
+    if (id) sessionStorage.setItem(key, id);
+    else sessionStorage.removeItem(key);
+  } catch { /* The upload can still resume while the file is open. */ }
+}
 
 export async function discardMediaUpload(file: File): Promise<void> {
   const id = resumeIds.get(file);
   if (!id) return;
-  resumeIds.delete(file);
+  rememberResume(file);
   try { await apiFetch(`${RESUMABLE_ENDPOINT}/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
   catch { /* Interrupted staging expires automatically. */ }
 }
 
 interface UploadCursor { id: string; offset: number; chunkBytes: number; completed?: UploadedFile }
 
-async function resumeMediaFile(file: File, signal: AbortSignal, onProgress?: (percent: number) => void, headers?: Record<string, string>): Promise<UploadedFile> {
+async function resumeMediaFile(file: File, signal: AbortSignal, onProgress?: (percent: number) => void, headers?: Record<string, string>, destination?: { id: string; folder: string }): Promise<UploadedFile> {
   let cursor: UploadCursor | undefined;
   const known = resumeIds.get(file);
   if (known) {
@@ -32,17 +43,17 @@ async function resumeMediaFile(file: File, signal: AbortSignal, onProgress?: (pe
       cursor = (await apiFetch<{ data: UploadCursor }>(`${RESUMABLE_ENDPOINT}/${encodeURIComponent(known)}`, { signal, cache: 'no-store' })).data;
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 404) throw error;
-      resumeIds.delete(file);
+      rememberResume(file);
     }
   }
   if (!cursor) {
     cursor = (await apiFetch<{ data: UploadCursor }>(RESUMABLE_ENDPOINT, {
-      method: 'POST', signal, json: { name: file.name, mimeType: file.type, size: file.size },
+      method: 'POST', signal, json: { name: file.name, mimeType: file.type, size: file.size, destination },
     })).data;
-    resumeIds.set(file, cursor.id);
+    rememberResume(file, cursor.id);
   }
   if (cursor.completed) {
-    resumeIds.delete(file);
+    rememberResume(file);
     onProgress?.(100);
     return cursor.completed;
   }
@@ -65,9 +76,23 @@ async function resumeMediaFile(file: File, signal: AbortSignal, onProgress?: (pe
     onProgress?.(Math.min(99, Math.floor(offset * 100 / file.size)));
   }
   const { data } = await apiFetch<{ data: UploadedFile }>(`${target}/complete`, { method: 'POST', signal, headers });
-  resumeIds.delete(file);
+  rememberResume(file);
   onProgress?.(100);
   return data;
+}
+
+export async function uploadDestinationFile(file: File, destination: { id: string; folder: string }, userId: string, signal: AbortSignal, onProgress: (percent: number) => void) {
+  if (!globalThis.crypto?.subtle) throw new Error('استخدم اتصال HTTPS لاستكمال رفع الملفات');
+  const input = new Blob([JSON.stringify([userId, destination, file.name, file.type, file.size, file.lastModified]),
+    file.slice(0, 64 * 1024), file.slice(Math.max(0, file.size - 64 * 1024))]);
+  const hash = await crypto.subtle.digest('SHA-256', await input.arrayBuffer());
+  const key = 'madar.storage.upload.' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  destinationResumeKeys.set(file, key);
+  try {
+    const known = sessionStorage.getItem(key);
+    if (known) resumeIds.set(file, known);
+  } catch { /* Browsers that block session storage support resume in the open dialog. */ }
+  return resumeMediaFile(file, signal, onProgress, undefined, destination);
 }
 
 export const ACCEPTED_UPLOAD_TYPES = [

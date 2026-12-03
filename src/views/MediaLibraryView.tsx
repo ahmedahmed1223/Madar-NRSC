@@ -1,3 +1,4 @@
+import { MediaDestinations } from '../components/media/MediaDestinations';
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { CollectionPager } from '../components/common/CollectionPager';
 import { QueueDateRange } from '../components/common/QueueDateRange';
@@ -12,7 +13,7 @@ import { RbacService } from '../services/rbacService';
 import { confirmSaved } from '../services/confirmSave';
 import { notify } from '../services/notify';
 import { navigateTo } from '../services/uiEvents';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ACCEPTED_UPLOAD_TYPES, UploadedFile, discardMediaUpload, mediaTypeForMime, readMediaDuration, uploadMediaFile } from '../services/mediaUpload';
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
@@ -49,6 +50,7 @@ interface MediaLibraryViewProps {
   onDeleteMedia: (id: string) => void;
   /** Library item to open (from an address such as /media/<id>, e.g. a file attached to an assignment). */
   focusId?: string | null;
+  onClearFocus?: () => void;
 }
 
 const MEDIA_TYPE_NAMES: Record<MediaType, string> = { IMAGE: 'صورة', VIDEO: 'فيديو', AUDIO: 'صوت', DOCUMENT: 'وثيقة', PDF: 'وثيقة PDF' };
@@ -108,7 +110,16 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   onUploadMedia,
   onDeleteMedia,
   focusId,
+  onClearFocus,
 }) => {
+  const storageFocus = useMemo(() => {
+    if (!focusId?.startsWith('storage/')) return undefined;
+    const [, id, folder = ''] = focusId.split('/');
+    try { return { id, folder: decodeURIComponent(folder) }; }
+    catch { return undefined; }
+  }, [focusId]);
+  const [destinationsOpen, setDestinationsOpen] = useState(false);
+  const closeDestinations = () => { setDestinationsOpen(false); if (storageFocus) onClearFocus?.(); };
   const canUpload = RbacService.hasPermission(currentUser, 'media.upload');
   // How many stories/segments use each item (computed once per render).
   const usageMap = new Map<string, number>();
@@ -441,6 +452,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         </button>
         )}
         {externalSources.includes('dropbox') && <button type="button" onClick={() => setDropboxOpen(true)} className="min-h-11 rounded-xl border border-blue-200 px-4 text-sm font-bold text-blue-800 hover:bg-blue-50">تصفّح Dropbox</button>}
+        <button type="button" onClick={() => setDestinationsOpen(true)} className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-100">
+          <HardDrive className="h-4 w-4" aria-hidden /> مجلدات التخزين
+        </button>
         {canUpload && <ExternalLinkPanel kind="upload" />}
       </div>
 
@@ -654,6 +668,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       </div>
       <ShowMore remaining={assetPage.remaining} onMore={assetPage.showMore} onAll={assetPage.showAll} noun="مادة" />
       <CollectionPager collection="media" query={searchQuery} noun="المواد" />
+
+      {(destinationsOpen || storageFocus) && <MediaDestinations key={focusId || 'destinations'} initial={storageFocus} userId={currentUser.id} onClose={closeDestinations}
+        isAdmin={RbacService.hasPermission(currentUser, 'system.settings')}
+        canManage={RbacService.hasPermission(currentUser, 'media.delete')}
+        onImport={canUpload ? file => { closeDestinations(); handleOpenUpload(file); } : undefined} />}
 
       <Modal isOpen={dropboxOpen} onClose={() => setDropboxOpen(false)} title="تصفّح Dropbox">
         <ExternalFilePicker sources={['dropbox']} onPicked={canUpload ? file => {
