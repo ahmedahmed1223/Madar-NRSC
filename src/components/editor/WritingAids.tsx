@@ -48,21 +48,29 @@ export const ProofreadButton: React.FC<{
   disabled?: boolean;
 }> = ({ value, html, onFix, onSuggest, disabled }) => {
   const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<ProofIssue['kind'] | 'all'>('all');
+  const trigger = useRef<HTMLButtonElement>(null);
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const ref = useRef<HTMLDivElement>(null);
   const result = useMemo(() => {
     if (html) return proofreadHtml(value);
     const issues = proofread(value);
-    return { issues, fixAll: () => applyFixes(value, issues), fixOne: (i: ProofIssue) => applyFixes(value, [i]) };
+    return { issues, source: value, fixAll: (fixes = issues) => applyFixes(value, fixes), fixOne: (i: ProofIssue) => applyFixes(value, [i]) };
   }, [value, html]);
   const key = (i: ProofIssue) => `${i.start}:${i.original}`;
   const issues = result.issues.filter((i) => !ignored.has(key(i)));
-  const source = html ? value.replace(/<[^>]+>/g, '\u0001') : value;
+  const visibleIssues = kind === 'all' ? issues : issues.filter((issue) => issue.kind === kind);
+  const { source } = result;
 
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
+      if (e instanceof KeyboardEvent) {
+        if (e.key === 'Escape' && ref.current?.contains(e.target as Node)) {
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      } else if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener('mousedown', close);
     document.addEventListener('keydown', close);
@@ -76,6 +84,7 @@ export const ProofreadButton: React.FC<{
     <div ref={ref} className="relative inline-block">
       <button
         type="button"
+        ref={trigger}
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
@@ -92,26 +101,37 @@ export const ProofreadButton: React.FC<{
         <div role="dialog" aria-label="التدقيق اللغوي" className="absolute z-50 top-full mt-1 left-0 w-80 max-w-[90vw] bg-white border border-slate-200 rounded-2xl shadow-xl p-3 space-y-2 text-right">
           <div className="flex items-center justify-between">
             <p className="text-xs font-bold text-slate-800">التدقيق اللغوي</p>
-            {issues.length > 0 && onFix && (
+            {visibleIssues.length > 0 && onFix && (
               <button
                 type="button"
                 onClick={() => {
-                  onFix(html ? (result as ReturnType<typeof proofreadHtml>).fixAll() : applyFixes(value, issues));
+                  onFix(result.fixAll(visibleIssues));
                   setOpen(false);
+                  trigger.current?.focus();
                 }}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-2xs font-bold"
               >
-                <Wand2 className="w-3.5 h-3.5" /> إصلاح الكل ({issues.length})
+                <Wand2 className="w-3.5 h-3.5" /> {kind === 'all' ? 'إصلاح الكل' : 'إصلاح المعروض'} ({visibleIssues.length})
               </button>
             )}
           </div>
-          {issues.length === 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex flex-1 items-center gap-2 text-xs font-semibold text-slate-700">
+              نوع التدقيق
+              <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} className="min-h-11 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-slate-900">
+                <option value="all">كل الأنواع</option>
+                {Object.entries(KIND_NAME).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+              </select>
+            </label>
+            {ignored.size > 0 && <button type="button" className="min-h-11 rounded-lg px-2 text-xs text-blue-800 underline" onClick={() => setIgnored(new Set())}>إظهار المتجاهلة</button>}
+          </div>
+          {visibleIssues.length === 0 ? (
             <p className="text-xs text-emerald-700 font-bold flex items-center gap-1">
-              <Check className="w-4 h-4" /> لا أخطاء شائعة في النص
+              <Check className="w-4 h-4" /> {issues.length ? 'لا اقتراحات في هذا النوع' : ignored.size ? 'تم تجاهل الاقتراحات' : 'لا اقتراحات تدقيق للنص'}
             </p>
           ) : (
             <ul className="max-h-72 overflow-y-auto space-y-1.5">
-              {issues.map((i) => (
+              {visibleIssues.map((i) => (
                 <li key={key(i)} className="p-2 rounded-xl border border-slate-100 text-xs space-y-1">
                   <div className="flex items-center gap-1.5">
                     <span className={`px-1.5 py-0.5 rounded border text-2xs font-bold ${KIND_TONE[i.kind]}`}>{KIND_NAME[i.kind]}</span>
@@ -131,12 +151,12 @@ export const ProofreadButton: React.FC<{
                           onSuggest({ issue: i, excerpt: excerptAround(source, i.start, i.end) || i.original.trim(), note: suggestionNote(i) });
                           setOpen(false);
                         }}
-                        className="px-2 py-0.5 rounded-md bg-blue-700 text-white text-2xs font-bold"
+                        className="min-h-11 px-2 py-0.5 rounded-md bg-blue-700 text-white text-2xs font-bold"
                       >
                         ملاحظة مراجعة
                       </button>
                     )}
-                    <button type="button" onClick={() => setIgnored(new Set([...ignored, key(i)]))} className="px-2 py-0.5 rounded-md border border-slate-200 text-slate-600 text-2xs">
+                    <button type="button" onClick={() => setIgnored(new Set([...ignored, key(i)]))} className="min-h-11 px-2 py-0.5 rounded-md border border-slate-200 text-slate-600 text-2xs">
                       تجاهل
                     </button>
                   </div>
@@ -145,7 +165,7 @@ export const ProofreadButton: React.FC<{
             </ul>
           )}
           {!onFix && <p className="text-2xs text-slate-600 font-semibold">اقتراحات للمراجعة: النص للقراءة فقط{onSuggest ? '؛ حوّل ما يلزم إلى ملاحظة للكاتب' : ''}.</p>}
-          <p className="text-2xs text-slate-500">يقترح الإصلاحات المؤكدة فقط؛ الكلمات التي يتغير رسمها بالمعنى (أن/إن، علي/على) لا تُغيَّر. المدقق الإملائي في المتصفح يعمل أيضاً (الخط الأحمر تحت الكلمة).</p>
+          <p className="text-2xs text-slate-500">راجع الاقتراحات في سياق النص. يعتمد مدقق مدار على قواعد شائعة للإملاء والترقيم.</p>
         </div>
       )}
     </div>

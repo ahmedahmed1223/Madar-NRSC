@@ -3,7 +3,7 @@ import { EyeOff, Pause, Pencil, Play, Radio, RefreshCw, SkipForward, Square } fr
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgReview, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
+import { CgError, CgIconButton, CgReview, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
 import { CgUrgentExitTimer } from './CgUrgentExitTimer';
 import { type CgUrgentLive, staleScene, timerClock, timerTimestamp, verifyManualUrgent } from './cgUrgentTimer';
 import { CgUrgentOnAir, type CgUrgentAir, airReadingIsFresh, getTrackedUrgent, trackedSceneKey } from './CgUrgentOnAir';
@@ -138,10 +138,8 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
       <div className={cgRow + ' justify-between'}>
         <h3 className="text-sm font-bold">على الهواء الآن</h3>
         <div className={cgRow}>
-          <button type="button" className={cgButton + ' inline-flex items-center gap-2'}
-            disabled={command.busy || playback.pending || manual.pending || onAir.pending} onClick={() => void refresh()}>
-            <RefreshCw size={16} aria-hidden="true" />تحديث حالة العرض
-          </button>
+          <CgIconButton icon={RefreshCw} label="تحديث حالة العرض"
+            disabled={command.busy || playback.pending || manual.pending || onAir.pending} onClick={() => void refresh()} />
         </div>
       </div>
       <div role="status" className="space-y-2">
@@ -164,37 +162,30 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
         refresh={refresh} />}
       {showLegacyControls && live && canEdit && <CgUrgentExitTimer key={JSON.stringify([station.id, live.layer, live.itemId, live.review])}
         stationId={station.id} layer={live.layer} verifyTarget={verifyLegacyTimer} statusKnown={statusKnown} canAir={canAir} blocked={command.busy || hiding} refresh={refresh} />}
-      {showLegacyControls && statusKnown && live && onEditLive && <button type="button" className={cgButton} disabled={command.busy}
-        onClick={onEditLive}>تعديل العاجل المعروض</button>}
+      {showLegacyControls && statusKnown && live && onEditLive && <CgIconButton icon={Pencil} label="تعديل العاجل المعروض"
+        disabled={command.busy} onClick={onEditLive} />}
       {run && <div className={cgRow}>
         {run.state !== 'stop_unconfirmed' && <>
-          <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled={!canAir || command.busy || hiding || !runStateKnown}
-            onClick={() => void runCommand(run, run.state === 'paused' ? 'resume' : 'pause')}>
-            {run.state === 'paused' ? <Play size={16} aria-hidden="true" /> : <Pause size={16} aria-hidden="true" />}
-            {run.state === 'paused' ? 'استئناف' : 'إيقاف مؤقت'}
-          </button>
-          <button type="button" className={cgButton + ' inline-flex items-center gap-2'}
+          <CgIconButton icon={run.state === 'paused' ? Play : Pause} label={run.state === 'paused' ? 'استئناف' : 'إيقاف مؤقت'}
+            tone="signal" disabled={!canAir || command.busy || hiding || !runStateKnown}
+            onClick={() => void runCommand(run, run.state === 'paused' ? 'resume' : 'pause')} />
+          <CgIconButton icon={SkipForward} label="العاجل التالي"
             disabled={!canAir || command.busy || hiding || !runStateKnown || run.step + 1 >= run.stepCount}
-            onClick={() => void runCommand(run, 'skip')}><SkipForward size={16} aria-hidden="true" />العاجل التالي</button>
+            onClick={() => void runCommand(run, 'skip')} />
         </>}
-        <button type="button" className={cgAir + ' inline-flex items-center gap-2'} disabled={!canAir || command.busy || hiding || !runStateKnown} onClick={async () => {
-          if (await confirmDialog('إيقاف دورة العواجل الجارية؟')) void runCommand(run, 'stop');
-        }}><Square size={16} aria-hidden="true" />{run.state === 'stop_unconfirmed' ? 'إعادة محاولة الإيقاف' : 'إيقاف الدورة'}</button>
+        <CgIconButton icon={Square} label={run.state === 'stop_unconfirmed' ? 'إعادة محاولة الإيقاف' : 'إيقاف الدورة'}
+          tone="danger" disabled={!canAir || command.busy || hiding || !runStateKnown} onClick={async () => {
+            if (await confirmDialog('إيقاف دورة العواجل الجارية؟')) void runCommand(run, 'stop');
+          }} />
       </div>}
       {showLegacyControls && live && <div className={cgRow}>
-        <button type="button" className={cgAir + ' inline-flex items-center gap-2'} disabled={!canAir || command.busy || hiding || !statusKnown}
-          onClick={() => onHideLive(live)}><EyeOff size={16} aria-hidden="true" />إخفاء العاجل</button>
+        <CgIconButton icon={EyeOff} label="إخفاء العاجل" tone="danger" disabled={!canAir || command.busy || hiding || !statusKnown}
+          onClick={() => onHideLive(live)} />
       </div>}
       <div className={cgRow}>
-        {(!tracked || run) && <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled>
-          <Pencil size={16} aria-hidden="true" />تصحيح النص على الهواء
-        </button>}
-        {(!tracked || run) && !showLegacyControls && <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled>
-          <EyeOff size={16} aria-hidden="true" />إخفاء العاجل
-        </button>}
-        {!run && <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled>
-          <Square size={16} aria-hidden="true" />إيقاف الدورة
-        </button>}
+        {(!tracked || run) && <CgIconButton icon={Pencil} label="تصحيح النص على الهواء" disabled />}
+        {(!tracked || run) && !showLegacyControls && <CgIconButton icon={EyeOff} label="إخفاء العاجل" disabled />}
+        {!run && <CgIconButton icon={Square} label="إيقاف الدورة" disabled />}
       </div>
       {sceneUnavailable && <p className="text-xs text-slate-600">{sceneUnavailable}</p>}
       {run && !runStateKnown && <p className="text-xs text-slate-600">حدّث حالة الدورة قبل إيقافها.</p>}

@@ -75,6 +75,12 @@ const WORDS: Record<string, string> = {
   العربيه: 'العربية',
   الاسلاميه: 'الإسلامية',
   الاقتصاديه: 'الاقتصادية',
+  النشره: 'النشرة',
+  المراجعه: 'المراجعة',
+  المهمه: 'المهمة',
+  الأجهزه: 'الأجهزة',
+  الاداره: 'الإدارة',
+  المراقبه: 'المراقبة',
   مسئول: 'مسؤول',
   مسئولية: 'مسؤولية',
   مسئولون: 'مسؤولون',
@@ -161,7 +167,7 @@ export function applyFixes(text: string, fixes: ProofIssue[]): string {
 }
 
 /** Proofreads the text parts of HTML (tags untouched); returns fixed HTML and the issues found. */
-export function proofreadHtml(html: string): { issues: ProofIssue[]; fixAll: () => string; fixOne: (issue: ProofIssue) => string } {
+export function proofreadHtml(html: string): { issues: ProofIssue[]; source: string; fixAll: (fixes?: ProofIssue[]) => string; fixOne: (issue: ProofIssue) => string } {
   // Offsets refer to the concatenated text segments; map them back when fixing.
   const parts = html.split(/(<[^>]+>)/);
   const segments: { index: number; offset: number; text: string }[] = [];
@@ -183,5 +189,5 @@ export function proofreadHtml(html: string): { issues: ProofIssue[]; fixAll: () 
     }
     return next.join('');
   };
-  return { issues, fixAll: () => rebuild(issues), fixOne: (issue) => rebuild([issue]) };
+  return { issues, source: joined, fixAll: (fixes = issues) => rebuild(fixes), fixOne: (issue) => rebuild([issue]) };
 }

@@ -25,6 +25,14 @@ test('configured CG newsroom renders all three desks on mobile with playout disa
     await expect(page.getByRole('heading', { name: 'إدارة الجرافيك' })).toBeVisible();
     await expect(page.getByText('أوامر البث معطّلة لهذه المحطة.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'عاجل اختبار الجسر' })).toBeVisible();
+    const editUrgent = page.getByRole('button', { name: 'تحرير عاجل اختبار الجسر', exact: true });
+    await expect(editUrgent.locator('svg')).toHaveCount(1);
+    await expect(editUrgent).toHaveText('');
+    const hitArea = await editUrgent.boundingBox();
+    expect(hitArea?.width).toBeGreaterThanOrEqual(44);
+    expect(hitArea?.height).toBeGreaterThanOrEqual(44);
+    await editUrgent.focus();
+    await expect(editUrgent.locator('..').getByText('تحرير العاجل', { exact: true })).toBeVisible();
     await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('bulletins');
     await expect(page.getByRole('button', { name: 'فتح موجز اختبار الجسر' })).toBeVisible();
     await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('ticker');

@@ -83,7 +83,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
             aria-label="فتح مراقبة المحطة" onClick={() => navigateTo.emit('/monitor-room/' + encodeURIComponent(station.id))}>
             <Tv size={16} aria-hidden="true" /><span><span className="hidden sm:inline">فتح </span>مراقبة المحطة</span>
           </button>}
-          <CgBroadcastCapture key={operator.id + ':' + station.id} stationId={station.id} stationName={station.name} canCapture={canCapture} />
+          <CgBroadcastCapture key={operator.id + ':' + station.id} stationId={station.id} stationName={station.name} canCapture={canCapture} iconOnly />
           {index.data?.canCapture && station.captureEnabled === false && index.data.canConfigure &&
             <button type="button" className={cgButton} onClick={() => navigateTo.emit('/settings/cg')}>إعداد التقاط البث</button>}
         </div>

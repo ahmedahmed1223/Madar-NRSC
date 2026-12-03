@@ -23,6 +23,14 @@ describe('Arabic proofreading', () => {
     expect(applyFixes(text, proofread(text))).not.toContain('في في');
   });
 
+  it('applies only selected corrections to HTML and preserves uncommon names', () => {
+    const html = '<p dir="rtl">عفيفه وإحمد في النشره  المسائية</p>';
+    const result = proofreadHtml(html);
+    expect(result.fixAll(result.issues.filter(issue => issue.kind === 'spelling')))
+      .toBe('<p dir="rtl">عفيفه وإحمد في النشرة  المسائية</p>');
+    expect(result.fixAll([])).toBe(html);
+  });
+
   it('works on HTML without touching tags or entities', () => {
     const html = '<p>اعلن <strong>الوزير</strong> الى&nbsp;الصحفيين</p><p class="x">في في</p>';
     const r = proofreadHtml(html);

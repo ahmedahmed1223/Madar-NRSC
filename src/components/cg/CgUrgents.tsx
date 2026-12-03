@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
-import { EyeOff, Pencil, Play, Timer, Trash2 } from 'lucide-react';
+import { EyeOff, Pencil, Play, RefreshCw, Timer, TimerReset, Trash2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { ApiError, apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgItem, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgFields, CgPager, CgReorderButtons, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
+import { CgError, CgFields, CgIconButton, CgPager, CgReorderButtons, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
 import { CgUrgentPlayback, type CgUrgentLive, type CgUrgentPlaybackState } from './CgUrgentPlayback';
 import { CgUrgentRowTiming, CgUrgentTiming } from './CgUrgentTiming';
 import { verifyManualUrgent } from './cgUrgentTimer';
@@ -104,7 +104,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
     <CgError error={airCommand.error} />
     <section className={cgPanel}>
       <CgTitle title="إدارة العواجل" note={board.data && board.data.total + ' في القائمة'}>
-        <button type="button" className={cgButton} onClick={() => void board.refresh()}>تحديث الجدول</button>
+        <CgIconButton icon={RefreshCw} label="تحديث الجدول" onClick={() => void board.refresh()} />
         {editable && <button type="button" className={cgPrimary} disabled={!editFields.length || command.busy || Boolean(board.error)} onClick={() => openEdit()}>إضافة عاجل</button>}
       </CgTitle>
       <div className="grid gap-3 border-y border-slate-200 bg-slate-50 px-3 py-3">
@@ -179,41 +179,29 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
             </dl>}
           </div>
           {id && <div role="group" aria-label={'إجراءات ' + item.title} className={cgRow + ' min-w-0 self-start'}>
-            {canHideRow && <button type="button" className={cgAir + ' inline-flex items-center gap-2'}
-              title="إخفاء العرض الفردي الحالي" aria-label={'إخفاء العاجل المعروض ' + item.title}
-              disabled={airCommand.busy || command.busy} onClick={() => void hide(hideable)}>
-              <EyeOff size={16} aria-hidden="true" />إخفاء العاجل
-            </button>}
-            <button type="button" className={cgPrimary + ' inline-flex items-center gap-2'} title="عرض هذا العاجل بعد التأكيد"
-              disabled={!canEdit || disabled || !selectable} onClick={event => { event.currentTarget.focus(); setManualItem({ item, mode: 'direct' }); }}>
-              <Play size={16} aria-hidden="true" />عرض الآن
-            </button>
-            <button type="button" className={cgButton + ' inline-flex items-center gap-2'} title="اختيار مدة العرض قبل التأكيد"
-              disabled={!canEdit || disabled || !selectable} onClick={event => { event.currentTarget.focus(); setManualItem({ item, mode: 'timed' }); }}>
-              <Timer size={16} aria-hidden="true" />عرض بمؤقّت
-            </button>
+            <CgIconButton icon={Play} label="عرض الآن" tone="signal" disabled={!canEdit || disabled || !selectable}
+              onClick={event => { event.currentTarget.focus(); setManualItem({ item, mode: 'direct' }); }} />
+            <CgIconButton icon={Timer} label="عرض بمؤقّت" tone="signal" disabled={!canEdit || disabled || !selectable}
+              onClick={event => { event.currentTarget.focus(); setManualItem({ item, mode: 'timed' }); }} />
+            {canHideRow && <CgIconButton icon={EyeOff} label={'إخفاء العاجل المعروض ' + item.title} tooltip="إخفاء العاجل المعروض"
+              tone="danger" disabled={airCommand.busy || command.busy} onClick={() => void hide(hideable)} />}
             {editable && <>
-              <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled={disabled || !editFields.length}
-                aria-label={'تحرير ' + item.title} onClick={() => openEdit(item)}><Pencil size={16} aria-hidden="true" />تحرير</button>
+              <CgIconButton icon={Pencil} label={'تحرير ' + item.title} tooltip="تحرير العاجل" disabled={disabled || !editFields.length}
+                onClick={() => openEdit(item)} />
               <CgReorderButtons label={item.title} canUp={rank !== undefined && rank > 1}
                 canDown={rank !== undefined && total !== undefined && rank < total} disabled={disabled}
                 onMove={action => {
                   if (board.data?.revision != null) void write({ action, revision: board.data.revision, id });
                 }} />
-              <details className="min-w-0">
-                <summary className={cgButton + ' inline-flex cursor-pointer items-center'}>إجراءات الصف</summary>
-                <div className={cgRow + ' mt-2'}>
-                  <button type="button" className={cgButton} disabled={disabled} onClick={() => {
-                    if (board.data?.revision != null) { command.clearError(); setRowTiming({ item, revision: board.data.revision }); }
-                  }}><Timer size={16} className="me-1 inline" aria-hidden="true" />توقيت العاجل</button>
-                  <button type="button" className={cgRemove} disabled={disabled} onClick={async () => {
-                    const revision = board.data?.revision;
-                    if (revision != null && await confirmDialog('إزالة العاجل «' + item.title + '»؟')) {
-                      await write({ action: 'remove', revision, id }, () => setSelected(values => values.filter(value => value !== id)));
-                    }
-                  }}><Trash2 size={16} className="me-1 inline" aria-hidden="true" />إزالة العاجل</button>
-                </div>
-              </details>
+              <CgIconButton icon={TimerReset} label="توقيت العاجل" disabled={disabled} onClick={() => {
+                if (board.data?.revision != null) { command.clearError(); setRowTiming({ item, revision: board.data.revision }); }
+              }} />
+              <CgIconButton icon={Trash2} label="إزالة العاجل" tone="danger" disabled={disabled} onClick={async () => {
+                const revision = board.data?.revision;
+                if (revision != null && await confirmDialog('إزالة العاجل «' + item.title + '»؟')) {
+                  await write({ action: 'remove', revision, id }, () => setSelected(values => values.filter(value => value !== id)));
+                }
+              }} />
             </>}
           </div>}
         </article>;

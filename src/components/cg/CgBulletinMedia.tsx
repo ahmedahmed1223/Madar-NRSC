@@ -2,7 +2,7 @@ import { Image, ImagePlus, Images } from 'lucide-react';
 import { useState } from 'react';
 import { Modal } from '../common/Modal';
 import { apiFetch } from '../../services/http';
-import { CgError, CgPager, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
+import { CgError, CgIconButton, CgPager, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
 import { bridgePath, cgCommand, type CgField, useCgCommand, useCgQuery } from './cgApi';
 import { bulletinMediaError, bulletinPhotoAccept, checkBulletinPhoto } from './cgBulletinPhoto';
 import { CgBulletinPhotoPreview } from './CgBulletinPhotoPreview';
@@ -56,18 +56,11 @@ export function CgBulletinMedia({ stationId, bulletin, row, field, disabled, can
   if (!attached && !mainField && !uploadAllowed) return null;
   return <>
     <div className={cgRow + ' mt-2'}>
-      {(attached || mainField) && <button type="button" className={cgButton + ' inline-flex items-center gap-2'}
-        onClick={() => open('preview')} aria-label={'معاينة صورة ' + field.label}>
-        <Image size={16} aria-hidden="true" />معاينة الصورة
-      </button>}
-      {uploadAllowed && <button type="button" className={cgButton + ' inline-flex items-center gap-2'}
-        disabled={disabled} onClick={() => open('upload')} aria-label={(attached ? 'استبدال صورة ' : 'رفع صورة ') + field.label}>
-        <ImagePlus size={16} aria-hidden="true" />{attached ? 'استبدال الصورة' : 'رفع صورة'}
-      </button>}
-      {sceneAllowed && <button type="button" className={cgButton + ' inline-flex items-center gap-2'}
-        disabled={disabled} onClick={() => open('scene')}>
-        <Images size={16} aria-hidden="true" />اختيار من المشهد
-      </button>}
+      {(attached || mainField) && <CgIconButton icon={Image} label={'معاينة صورة ' + field.label} tooltip="معاينة الصورة"
+        onClick={() => open('preview')} />}
+      {uploadAllowed && <CgIconButton icon={ImagePlus} label={(attached ? 'استبدال صورة ' : 'رفع صورة ') + field.label}
+        tooltip={attached ? 'استبدال الصورة' : 'رفع صورة'} disabled={disabled} onClick={() => open('upload')} />}
+      {sceneAllowed && <CgIconButton icon={Images} label="اختيار من المشهد" disabled={disabled} onClick={() => open('scene')} />}
     </div>
     <Modal isOpen={Boolean(mode)} onClose={() => { if (!command.busy) setMode(undefined); }} title={title} subtitle={field.label}>
       <div className="space-y-3">

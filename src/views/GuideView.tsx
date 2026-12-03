@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BookOpenText, Link2, Printer, Search, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpenText, Download, Link2, Printer, Search, X } from 'lucide-react';
 import type { User } from '../types';
 import { previewWorkspacePage } from '../services/documents/printPreview';
 import { GUIDE_CHAPTERS, GUIDE_PARTS, GUIDE_TITLE, ROLE_FAMILIES, roleFamilyOf, type GuideChapter, type GuideEntry } from '../content/userGuide';
@@ -233,6 +233,11 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
           <p className="text-sm text-slate-600 mt-2 max-w-[70ch]">كيف تعمل في «مدار»: حسب دورك، شاشة بشاشة، وخطوة بخطوة، مع المصطلحات والأسئلة الشائعة.</p>
         </div>
         <div className="guide-toolbar flex flex-wrap gap-2 no-print">
+          <a href={import.meta.env.BASE_URL + 'guides/madar-user-guide-ar.pdf'} download="دليل-استخدام-مدار.pdf"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-bold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
+            <Download className="size-4" aria-hidden="true" />
+            تنزيل الدليل PDF
+          </a>
           <button
             type="button"
             onClick={() => {
