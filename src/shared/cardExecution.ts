@@ -71,3 +71,9 @@ export function stepStartError(card: ProductionCard, step: CardStep): string | n
   if (pendingStepDependencies(card, step).length) return 'انتظر اكتمال التبعيات المطلوبة لهذه المهمة';
   return null;
 }
+
+/** Claiming and starting are distinct when the assigned colleague has a precondition. */
+export function claimCardStep(card: ProductionCard, step: CardStep, assigneeId: string): Partial<CardStep> {
+  const claimed = { ...step, assigneeId };
+  return { assigneeId, status: step.status === 'TODO' && !stepStartError(card, claimed) ? 'IN_PROGRESS' : step.status };
+}

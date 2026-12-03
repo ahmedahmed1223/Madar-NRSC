@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { representativeTrackKind, WORKFLOW_TRACKS } from '../../shared/workflowTracks';
 import { StepExecutionFields } from './StepExecutionFields';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -66,7 +67,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
   const [links, setLinks] = useState<CardLink[]>([]);
   const [target, setTarget] = useState<CardTarget | undefined>();
   const baselineRef = useRef<string | null>(null);
-  const { save, saving, error, reset, pending } = useConfirmedCardSave();
+  const { save, saving, error, status, reset, pending } = useConfirmedCardSave();
 
   const newStep = (type: string): CardStep => ({ id: newId('stp'), type, status: 'TODO', complexity: 1 });
 
@@ -229,7 +230,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
       <form onSubmit={submit} className="space-y-5 text-xs">
         <MessageOriginLabel origin={card?.messageOrigin || draft?.messageOrigin} />
         <fieldset disabled={saving} className="min-w-0 space-y-5">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
           <div className="sm:col-span-2">
             <label htmlFor="card-title" className={LABEL}>عنوان المادة *</label>
             <input id="card-title" data-autofocus required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: شهادة مصوّرة من مخيم جباليا" className={INPUT} />
@@ -272,7 +273,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
           <textarea id="card-brief" rows={3} maxLength={5000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="ما الذي نريده من هذه المادة؟ الزاوية، المدة، المصادر المطلوبة…" className={INPUT} />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
           <div>
             <label htmlFor="card-due" className={LABEL}>موعد التسليم</label>
             <input id="card-due" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} className={INPUT} />
@@ -340,7 +341,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
                   <div className="lg:col-span-2">
                     <label htmlFor={`step-to-${step.id}`} className={LABEL}>المكلف</label>
                     <select id={`step-to-${step.id}`} value={targetOf(step)} onChange={(e) => setStepTarget(step.id, e.target.value)} className={INPUT}>
-                      <option value="">لم تُسند بعد</option>
+                      <option value="">ستبقى بانتظار الإسناد</option>
                       {step.assigneeId && !people.some((u) => u.id === step.assigneeId) && <option value={`u:${step.assigneeId}`}>{step.assigneeName || 'زميل'}</option>}
                       {!step.assigneeId && step.departmentId && (!step.stationId || !scope.has(step.stationId) || !departmentsAtStation(step.stationId, departments).some(d => d.id === step.departmentId)) && (
                         <option value={targetOf(step)}>{departments.find(d => d.id === step.departmentId)?.name || 'القسم الحالي'} — {stations.find(s => s.id === step.stationId)?.name || 'كل المحطات'}</option>
@@ -431,11 +432,12 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
           </button>
         </fieldset>
 
-        {error && <p role="alert" className="p-2 rounded-lg bg-rose-50 text-rose-700 font-bold">{error}</p>}
-        <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-          <button type="button" onClick={onClose} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl">إلغاء</button>
+        {steps.some(step => !step.assigneeId && !step.departmentId && !step.stationId) &&
+          <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">يمكن الحفظ الآن. تبقى المهام بلا إسناد في الانتظار إلى أن تحدد موظفًا أو قسمًا أو محطة.</p>}
+        <FormSaveBar saving={saving} error={error || undefined} status={status || (!title.trim() ? 'أدخل عنوان التكليف للمتابعة.' : undefined)}>
+          <button type="button" disabled={saving} onClick={onClose} className="min-h-11 px-3 py-2 text-slate-600 hover:bg-slate-100 rounded-lg">إلغاء</button>
           <button type="submit" className="min-h-11 px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-50">{saving ? 'جارٍ حفظ التكليف…' : card ? 'حفظ التكليف' : 'إنشاء التكليف'}</button>
-        </div>
+        </FormSaveBar>
         </fieldset>
       </form>
     </FormPage>

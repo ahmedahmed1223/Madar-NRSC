@@ -9,10 +9,12 @@ export function useConfirmedCardSave() {
   const pending = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string>();
 
   const reset = () => {
     draftId.current = null;
     setError(null);
+    setStatus(undefined);
   };
 
   const save = async (build: (id: string) => ProductionCard) => {
@@ -20,11 +22,17 @@ export function useConfirmedCardSave() {
     pending.current = true;
     setSaving(true);
     setError(null);
+    setStatus(undefined);
     try {
       const saved = apiService.saveCard(build(draftId.current ??= newId('crd')));
       const result = await dataStore.awaitWrite('productionCards', saved.id);
       if (result.ok) return saved;
-      setError(result.message || 'لم يؤكد الخادم حفظ التكليف بعد. يمكنك إعادة المحاولة من هذه المسودة.');
+      if (result.pending) {
+        setStatus(result.queued ? 'حُفظ التكليف على هذا الجهاز وسيُرسل عند عودة الاتصال.' :
+          'بانتظار تأكيد الخادم. سيُعاد إرسال التكليف تلقائيًا.');
+      } else {
+        setError(result.message || 'رفض الخادم حفظ التكليف. راجع الحقول والإسناد ثم حاول مجددًا.');
+      }
     } catch (error) {
       setError(error instanceof Error ? error.message : 'تعذر حفظ التكليف');
     } finally {
@@ -34,5 +42,5 @@ export function useConfirmedCardSave() {
     return null;
   };
 
-  return { save, saving, error, reset, pending };
+  return { save, saving, error, status, reset, pending };
 }

@@ -7,7 +7,7 @@
  * The rules below are shared by the browser (to explain a refusal before sending) and the server
  * (which enforces them), so both always agree.
  */
-import { pendingStepDependencies, stepExecutionRulesError, stepStartError, type StepExecutionRules } from './cardExecution';
+import { pendingStepDependencies, stepExecutionRulesError, stepReceiptPending, stepStartError, type StepExecutionRules } from './cardExecution';
 import { stationName, stationScope, stationsOf, type Station } from './stations';
 import { allDepartments, departmentName, type Department } from './departments';
 import { workReminderError, workReminderInstant, type WorkReminderOptions } from './workReminders';
@@ -353,6 +353,13 @@ export function cardHoldReason(card: ProductionCard, types: StepType[], now = Da
   if (late.length) return late.map((s) => `${stepTypeName(types, s.type)} لم تُسلَّم (${stepAssigneeLabel(s, stations)})`).join(' • ');
   const waiting = currentStep(card);
   if (isCardLate(card, now) && waiting) return `بانتظار ${stepTypeName(types, waiting.type)} (${stepAssigneeLabel(waiting, stations)})`;
+  if (!waiting) return card.steps.length ? '' : 'أضف مهمة إلى التكليف لبدء التنفيذ.';
+  const label = stepTypeName(types, waiting.type);
+  if (waiting.status === 'IN_REVIEW') return 'تنتظر مهمة «' + label + '» قرار المراجع.';
+  if (!waiting.assigneeId && !waiting.departmentId && !waiting.stationId) return 'تنتظر مهمة «' + label + '» الإسناد.';
+  if (stepReceiptPending(waiting)) return 'تنتظر مهمة «' + label + '» تأكيد الاستلام.';
+  const dependencies = pendingStepDependencies(card, waiting);
+  if (dependencies.length) return 'تنتظر مهمة «' + label + '» تسليم ' + dependencies.map(step => stepTypeName(types, step.type)).join('، ') + '.';
   return '';
 }
 
