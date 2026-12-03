@@ -358,7 +358,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         type="button"
         onClick={() => handleNavigate(item.id)}
         aria-current={isActive ? 'page' : undefined}
-        className={`nav-item w-full flex items-center gap-3 px-3 min-h-10 rounded-md text-xs font-semibold transition-colors relative ${
+        className={`nav-item w-full flex items-center gap-2.5 px-2.5 min-h-11 rounded-md text-xs lg:pointer-fine:min-h-9 font-semibold transition-colors relative ${
           isActive ? 'nav-item-active text-white' : 'text-slate-300 hover:text-white hover:bg-white/5'
         }`}
         title={isCollapsed ? item.label : undefined}
@@ -368,7 +368,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {!isCollapsed && (
           <>
             {/* The count sits right after its label, so the two read as one. */}
-            <span className="min-w-0 text-right truncate">{item.label}</span>
+            <span className="min-w-0 text-start leading-snug [overflow-wrap:anywhere]">{item.label}</span>
             {item.badge && (
               <span className={`-ms-1 text-2xs px-1.5 min-w-5 text-center leading-5 rounded-full font-bold shrink-0 tabular-nums ${item.badgeColor || 'bg-slate-800 text-slate-300'}`}>{item.badge}</span>
             )}
@@ -399,7 +399,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         className={`theme-fixed bg-slate-950 text-slate-300 border-s border-white/5 flex shrink-0 flex-col transition-transform duration-200 ease-out select-none
           fixed inset-y-0 right-0 z-50 lg:relative lg:z-20
           ${isMobileOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full lg:translate-x-0'}
-          ${isCollapsed ? 'w-20' : 'w-64 sm:w-72'} max-w-[calc(100vw-3rem)]
+          ${isCollapsed ? 'w-16' : 'w-64 sm:w-72 lg:w-56 2xl:w-64'} max-w-[calc(100vw-3rem)]
         `}
       >
         {/* Brand Header */}
@@ -417,7 +417,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>}
 
           {isCollapsed && (
-            <img src={APP_ICON_URL} alt="" width={32} height={32} className="mx-auto size-8 rounded-md hidden lg:block" />
+            <img src={APP_ICON_URL} alt="" width={32} height={32} className="size-7 shrink-0 rounded-md hidden 2xl:block" />
           )}
 
           <div className="flex items-center gap-1">
@@ -425,7 +425,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={toggleCollapse}
-              className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors hidden lg:block"
+              className="hidden min-h-11 min-w-9 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-white lg:grid"
               title={isCollapsed ? 'توسيع القائمة' : 'طي القائمة'}
               aria-label={isCollapsed ? 'توسيع القائمة' : 'طي القائمة'}
             >
@@ -447,15 +447,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-      {!isCollapsed && <div role="group" aria-label={isSmallScreen ? "وضع واجهة الجوال" : "وضع قائمة سطح المكتب"} className="mx-2 mt-3 flex shrink-0 gap-1 rounded-lg bg-slate-800 p-1">
+      {!isCollapsed && <div role="group" aria-label={isSmallScreen ? "وضع واجهة الجوال" : "وضع قائمة سطح المكتب"} className="mx-2 mt-2 flex shrink-0 gap-1 rounded-lg bg-slate-800 p-1">
         {(['simple', 'professional'] as const).map(mode => <button key={mode} type="button"
-          className={`min-h-11 flex-1 rounded-md px-2 text-sm font-semibold ${navigationMode === mode ? 'bg-white text-slate-900' : 'text-slate-200'}`}
+          className={`min-h-11 flex-1 rounded-md px-2 text-xs font-semibold lg:pointer-fine:min-h-9 ${navigationMode === mode ? 'bg-white text-slate-900' : 'text-slate-200'}`}
           aria-pressed={navigationMode === mode} onClick={() => changeNavigationMode(mode)}>
           {mode === 'simple' ? 'مبسّط' : 'احترافي'}
         </button>)}
       </div>}
       {/* Navigation List */}
-      <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5" aria-label="التنقل">
+      <nav className="flex-1 overflow-y-auto overscroll-contain py-2 px-2 space-y-0.5" aria-label="التنقل">
         {canSeeNav('dashboard') && navButton(ITEMS.dashboard)}
         {navGroups.map((group) => {
           const items = group.entries.filter((item) => canSeeNav(item.id) && (!simpleNavigation || SIMPLE_NAV_ITEMS.has(item.id) || item.id === activeIdentifier));

@@ -297,9 +297,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   return (
-    <div className="space-y-7 lg:space-y-8">
-      <header className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 md:flex-row md:items-end">
-        <div className="space-y-2 min-w-0">
+    <div className="@container/dashboard min-w-0 space-y-4 sm:space-y-5">
+      <header className="flex flex-col justify-between gap-2.5 border-b border-slate-200 pb-3 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
+        <div className="min-w-0 space-y-1">
           <h1>
             مرحباً، {currentUser.fullName}
           </h1>
@@ -309,7 +309,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start md:self-end">
+        <div className="flex flex-wrap items-center gap-2 self-start @2xl/dashboard:self-end">
           {primaryAction && <button type="button" onClick={primaryAction.run} className="min-h-11 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700">
             <primaryAction.Icon className="size-4" aria-hidden="true" />
             {primaryAction.label}
@@ -352,15 +352,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )}
 
       {canSetup && setup.pending && (
-        <section data-tour="setup-wizard" aria-label="الإعداد السريع" className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 rounded-lg border border-blue-200 bg-blue-50">
+        <section data-tour="setup-wizard" aria-label="الإعداد السريع" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
           <div className="flex-1 min-w-0">
             <h2 className="text-sm font-bold text-slate-900">أكمل إعداد «مدار» لفريقك</h2>
             <p className="text-xs text-slate-700 mt-0.5 tabular-nums">{setup.done} من {setup.total} خطوات مكتملة</p>
           </div>
-          <div className="h-1.5 sm:w-32 rounded-full bg-white overflow-hidden" aria-hidden="true">
+          <div className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-white @2xl/dashboard:block" aria-hidden="true">
             <div className="h-full bg-blue-600" style={{ width: `${(setup.done / setup.total) * 100}%` }} />
           </div>
-          <button type="button" onClick={() => setupCommand.emit('open')} className="min-h-10 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shrink-0">
+          <button type="button" onClick={() => setupCommand.emit('open')} className="min-h-11 shrink-0 rounded-lg px-2 text-xs font-bold text-blue-800 hover:bg-blue-100">
             {setup.done ? 'متابعة الإعداد' : 'بدء الإعداد السريع'}
           </button>
         </section>
@@ -394,9 +394,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {canShowApprovedMaterial(can, canOpen) && <ApprovedMaterialSummary key={currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} />}
 
       {/* Main Two-Column Operational Layout */}
-      <div className={`grid grid-cols-1 gap-6 ${sideOnly ? '' : 'xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'}`}>
+      <div className={`grid grid-cols-1 gap-4 ${sideOnly ? '' : '@4xl/dashboard:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'}`}>
         {/* Left Column (2 Cols in Arabic RTL): Upcoming Broadcast Schedule & News Flow */}
-        {(showSchedule || showQueues) && <div className="min-w-0 space-y-6">
+        {(showSchedule || showQueues) && <div className="min-w-0 space-y-4">
           {/* Upcoming Episodes / Playout */}
           {showSchedule && (
           <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -639,7 +639,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>}
 
         {/* Right Column: Editorial Tasks & Guest Directory Preview (side by side when they are all there is) */}
-        <div className={sideOnly ? `grid grid-cols-1 gap-6 items-start ${showGuests ? 'lg:grid-cols-2' : ''}` : 'space-y-6'}>
+        <div className={sideOnly ? `grid grid-cols-1 gap-4 items-start ${showGuests ? 'lg:grid-cols-2' : ''}` : 'space-y-6'}>
           {/* Urgent Editorial Tasks */}
           {canOpen('tasks') && <div className="bg-white border border-slate-200 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">

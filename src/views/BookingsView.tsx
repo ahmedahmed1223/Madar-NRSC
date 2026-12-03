@@ -97,7 +97,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+      <div className="workspace-heading">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <CalendarRange className="w-5 h-5 text-blue-600" />

@@ -76,7 +76,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
   const clear = () => { onQuery(''); inputRef.current?.focus(); };
 
   return (
-    <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 lg:sticky lg:top-[calc(var(--workspace-toolbar-height)+0.75rem)]">
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 @3xl/settings:sticky @3xl/settings:top-[calc(var(--workspace-toolbar-height)+0.75rem)]">
       <div role="search" className="mb-3">
         <label htmlFor="settings-search" className="sr-only">البحث في الإعدادات</label>
         <div className="relative">
@@ -97,7 +97,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
         </div>
       </div>
       <nav aria-label="أقسام الإعدادات" className="space-y-3">
-        {!searching && <div className="lg:hidden">
+        {!searching && <div className="@3xl/settings:hidden">
           <label htmlFor="settings-section" className={GENERAL_LABEL}>قسم الإعدادات</label>
           <select id="settings-section" value={section} onChange={(e) => { if (isSettingsSection(e.target.value)) onChange(e.target.value); }} className={GENERAL_INPUT}>
             {groups.map(({ id, label, items }) => <optgroup key={id} label={label}>{items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>)}
@@ -106,14 +106,14 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({ section, onChange, cou
         {searching && <p role="status" className="px-1 text-xs text-slate-700">
           {matching.length ? `الأقسام المطابقة (${matching.length.toLocaleString('ar')})` : 'لا توجد إعدادات مطابقة. جرّب اسم القسم أو كلمة من وصفه.'}
         </p>}
-        <div ref={listRef} className={`space-y-3 lg:max-h-[max(12rem,calc(100dvh-23rem))] lg:overflow-y-auto lg:overscroll-contain lg:p-0.5 ${searching ? '' : 'hidden lg:block'}`}>
+        <div ref={listRef} className={`space-y-3 @3xl/settings:max-h-[max(12rem,calc(100dvh-23rem))] @3xl/settings:overflow-y-auto @3xl/settings:overscroll-contain @3xl/settings:p-0.5 ${searching ? '' : 'hidden @3xl/settings:block'}`}>
           {groups.map((group) => <div key={group.id}>
             <h2 className="text-2xs font-bold text-slate-500 px-1 mb-1">{group.label}</h2>
-            <div className={`grid gap-1 ${searching ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-1'}`}>
+            <div className={`grid gap-1 ${searching ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3 @3xl/settings:grid-cols-1'}`}>
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = item.id === section;
-                return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} aria-describedby={searching ? `settings-hint-${item.id}` : undefined} onClick={() => onChange(item.id)} className={`text-start min-h-11 px-2.5 py-1.5 rounded-lg border transition-colors flex items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 ${active ? 'bg-blue-50 border-blue-600 text-blue-900 font-bold' : 'bg-white border-slate-200 lg:border-transparent lg:bg-transparent text-slate-700 hover:bg-white hover:border-slate-300'}`}>
+                return <button key={item.id} type="button" aria-current={active ? 'page' : undefined} aria-describedby={searching ? `settings-hint-${item.id}` : undefined} onClick={() => onChange(item.id)} className={`text-start min-h-11 px-2.5 py-1.5 @3xl/settings:pointer-fine:min-h-9 rounded-lg border transition-colors flex items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-blue-600 ${active ? 'bg-blue-50 border-blue-600 text-blue-900 font-bold' : 'bg-white border-slate-200 @3xl/settings:border-transparent @3xl/settings:bg-transparent text-slate-700 hover:bg-white hover:border-slate-300'}`}>
                   <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-500'}`} aria-hidden={true} />
                   <span className="min-w-0 flex-1 leading-snug">
                     {item.label}

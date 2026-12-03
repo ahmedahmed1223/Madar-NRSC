@@ -512,7 +512,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <button type="button" onClick={onClearFocus} className="min-h-11 px-3 inline-flex items-center gap-2 text-blue-700"><X className="w-4 h-4" />عرض كل المهام</button>
       </div>}
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="workspace-heading">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <CheckSquare className="w-5 h-5 text-blue-600" />

@@ -230,7 +230,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     <div className="space-y-6">
       <CollectionCompletenessNotice state={completeness} label="الحلقات والضيوف والتكليفات" />
       {/* Header with Actions (on paper the sheet heading below replaces it) */}
-      <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="no-print workspace-heading">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <BarChart3 className="w-5 h-5 text-blue-600" />

@@ -154,7 +154,7 @@ export const TodayStatusPanel: React.FC<TodayStatusPanelProps> = ({ currentUser,
   };
 
   return (
-    <section aria-labelledby="today-status-title" data-testid="today-status" className="space-y-3">
+    <section aria-labelledby="today-status-title" data-testid="today-status" className="@container/today min-w-0 space-y-2.5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="today-status-title" className="text-base font-bold text-slate-900">حالة اليوم</h2>
         <span className="text-2xs text-slate-500">
@@ -167,12 +167,12 @@ export const TodayStatusPanel: React.FC<TodayStatusPanelProps> = ({ currentUser,
         onSelect: target === 'today-stations' && !strip.length ? undefined : () => jump(target),
       }))} />
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 bg-white border border-slate-200 rounded-xl divide-y xl:divide-y-0 xl:divide-x xl:divide-x-reverse divide-slate-200">
+      <div className="grid min-w-0 items-start gap-3 @3xl/today:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         {/* Tonight on air */}
-        <div className="p-4 min-w-0">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
           <h3 id="today-air" tabIndex={-1} className="scroll-mt-20 text-sm font-bold text-slate-900 mb-1">نشرات وحلقات اليوم</h3>
           {air.length === 0 ? (
-            <p className="text-xs text-slate-500 py-2">لا نشرات ولا حلقات مجدولة لبقية اليوم.</p>
+            <p className="text-xs text-slate-600 py-2">لا نشرات ولا حلقات مجدولة لبقية اليوم.</p>
           ) : (
             <ul className="divide-y divide-slate-100">
               {airShown.map((row) => (
@@ -199,13 +199,13 @@ export const TodayStatusPanel: React.FC<TodayStatusPanelProps> = ({ currentUser,
         </div>
 
         {/* Cards waiting on my decision */}
-        <div className="p-4 min-w-0">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
           <div className="flex items-center justify-between gap-2 mb-1">
             <h3 id="today-decide" tabIndex={-1} className="scroll-mt-20 text-sm font-bold text-slate-900">يحتاج قراري</h3>
             <button type="button" onClick={() => onNavigate('cards')} className="no-print min-h-11 text-2xs font-bold text-blue-700 hover:underline">التكليفات</button>
           </div>
           {mine.length === 0 ? (
-            <p className="text-xs text-slate-500 py-2">لا بطاقات تملك قرارها متعطلة أو متأخرة.</p>
+            <p className="text-xs text-slate-600 py-2">لا بطاقات تملك قرارها متعطلة أو متأخرة.</p>
           ) : (
             <ul className="divide-y divide-slate-100">{mine.slice(0, SHOWN).map(issueLine)}</ul>
           )}
@@ -224,7 +224,7 @@ export const TodayStatusPanel: React.FC<TodayStatusPanelProps> = ({ currentUser,
             <span className="text-2xs text-slate-500">مفتوحة ومتأخرة ومتعطلة: الآن · المنجز: مهام اليوم</span>
           </div>
           <div role="table" aria-label="حالة المحطات اليوم" className="text-xs">
-            <div role="row" className={`${stationColumns} hidden @[38rem]/stations:grid border-y border-slate-100 px-4 py-1.5 text-2xs font-bold text-slate-600`}>
+            <div role="row" className={`${stationColumns} hidden @[38rem]/stations:grid border-y border-slate-200 bg-slate-50 px-4 py-1.5 text-2xs font-bold text-slate-600`}>
               <span role="columnheader">المحطة</span>
               {stationCounts.map(metric => <span role="columnheader" key={metric.key}>{metric.title}</span>)}
             </div>
