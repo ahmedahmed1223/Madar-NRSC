@@ -1,9 +1,11 @@
+import type { ChatInboxPreferences } from './chatInbox';
 import type { WorkSectionPreferences } from './workContext';
 
 export interface WorkspacePreferences {
   id: string;
   ownerId: string;
   workSections: WorkSectionPreferences;
+  chatInbox?: ChatInboxPreferences;
   updatedAt: string;
 }
 

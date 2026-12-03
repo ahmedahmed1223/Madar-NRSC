@@ -37,6 +37,7 @@ test('colleagues write to each other, attach a file and point at a story; nobody
   await expect(thread.getByLabel('نص الرسالة')).toHaveValue('مسودة للمراجعة');
 
   // A reference to a story and a document go with the message.
+  await thread.getByLabel('مرفقات الرسالة', { exact: true }).click();
   await thread.getByRole('button', { name: 'إشارة إلى خبر أو مادة' }).click();
   const picker = editor.page.getByRole('region', { name: 'إشارة إلى مادة' });
   await picker.getByRole('searchbox').fill('القمة');
@@ -77,7 +78,10 @@ test('colleagues write to each other, attach a file and point at a story; nobody
   await expect(journalist.page).toHaveURL(/\/messages\/dm/);
   const theirs = journalist.page.getByRole('region', { name: /محادثة سارة عبد العزيز/ }).getByRole('log');
   await expect(theirs.getByText('والأمر عاجل')).toBeVisible();
-  // Reading the conversation clears its badge and its notifications.
+  // The reader resumes at the first unread item and marks the conversation through the newest.
+  const latest = journalist.page.getByRole('button', { name: /الانتقال إلى أحدث الرسائل/ });
+  if (await latest.isVisible()) await latest.click();
+  await expect(theirs.getByText('والأمر عاجل')).toBeInViewport();
   await expect(journalist.page.getByRole('button', { name: /^المراسلات/ })).not.toContainText(/\d/);
   await expect.poll(async () => (await (await journalist.page.request.get('/api/v1/data')).json()).collections.notifications.filter((r: any) => !r.d.isRead && String(r.d.linkUrl).startsWith('/messages/')).length).toBe(0);
   const file = await journalist.page.request.get(await theirs.getByRole('link', { name: /ملاحظات التحرير\.pdf/ }).getAttribute('href') as string);

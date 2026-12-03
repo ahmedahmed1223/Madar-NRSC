@@ -55,6 +55,13 @@ test('تنبيهاتي shows read, unread and older notifications only to their 
     const oldest = history.getByText(notices[25].title, { exact: true });
     await expect(newest).toBeVisible();
     await expect(oldest).toHaveCount(0);
+    const search = history.getByRole('searchbox', { name: 'بحث في الإشعارات' });
+    await search.fill('اشعار سجل التنبيهات 26');
+    await expect(oldest).toBeVisible();
+    await expect(newest).toHaveCount(0);
+    await search.fill('مطابقة غير موجودة');
+    await expect(history.getByRole('status')).toHaveText('لا إشعارات تطابق البحث.');
+    await search.clear();
     await history.getByRole('button', { name: 'عرض المزيد من الإشعارات' }).click();
     await expect(oldest).toBeVisible();
     await history.getByRole('listitem').filter({ has: page.getByText(notices[0].title, { exact: true }) })
@@ -104,6 +111,19 @@ test('manages personal notifications on mobile with confirmation, durable deleti
     await expect(line(titles[0])).toBeVisible();
     await expect(badge).toBeVisible();
     const unread = Number(await badge.textContent());
+    await inbox.getByRole('button', { name: 'العاجلة', exact: true }).click();
+    await expect(line(titles[0])).toHaveCount(0);
+    await expect(line(titles[3])).toBeVisible();
+    await inbox.getByRole('button', { name: 'الكل', exact: true }).click();
+    await inbox.getByRole('listitem').filter({ hasText: titles[0] }).getByRole('button', { name: 'تأجيل لساعة' }).click();
+    await expect(inbox.getByText('المؤجلة (1)', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /^الإشعارات/ }).click();
+    const popover = page.getByRole('region', { name: 'مركز الإشعارات التحريرية' });
+    await popover.getByText('المؤجلة (1)', { exact: true }).click();
+    await popover.getByRole('button', { name: 'إلغاء التأجيل: ' + titles[0] }).click();
+    await popover.getByRole('button', { name: 'إغلاق الإشعارات' }).click();
+    await expect(inbox.getByText('المؤجلة (1)', { exact: true })).toHaveCount(0);
+    await expect(line(titles[0])).toBeVisible();
     await inbox.getByRole('button', { name: 'إدارة الإشعارات', exact: true }).click();
     await expect(remove(titles[3])).toHaveCount(0);
 

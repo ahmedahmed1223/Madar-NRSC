@@ -26,6 +26,7 @@ interface NotificationInboxProps {
   filters?: ReactNode;
   selectionScope?: string;
   footer?: ReactNode;
+  emptyMessage?: string;
 }
 
 const actionClass = 'inline-flex min-h-11 sm:min-h-9 items-center gap-1 rounded-md px-2 text-xs font-bold text-blue-700 hover:bg-blue-50 focus-visible:outline-2';
@@ -53,7 +54,7 @@ function noticeAction(path: string | null, userId: string) {
 }
 
 export function NotificationInbox({
-  inbox, userId, storageFailed, onClose, onMarkAllRead, onMarkRead, onSnooze, pathFor, onNavigate, filters, selectionScope, footer,
+  inbox, userId, storageFailed, onClose, onMarkAllRead, onMarkRead, onSnooze, pathFor, onNavigate, filters, selectionScope, footer, emptyMessage,
 }: NotificationInboxProps) {
   const list = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
@@ -162,7 +163,6 @@ export function NotificationInbox({
           {onClose && <button type="button" onClick={onClose} aria-label="إغلاق الإشعارات" className="grid size-11 place-items-center rounded-lg text-slate-600 hover:bg-slate-200">
             <X className="size-4" aria-hidden />
           </button>}
-          {filters}
           <button type="button" aria-pressed={managing} disabled={deleting} className={actionClass}
             onClick={() => { setManaging(!managing); setSelected(new Set()); }}>
             <Trash2 className="size-4" aria-hidden="true" />
@@ -175,6 +175,7 @@ export function NotificationInbox({
             </button>
           )}
         </header>
+        {filters}
 
         {managing && <div role="group" aria-label="إدارة حذف الإشعارات" className="shrink-0 border-b border-slate-200 px-3 py-1">
           <div className="flex flex-wrap items-center gap-x-2">
@@ -196,7 +197,7 @@ export function NotificationInbox({
 
         <div ref={list} tabIndex={onClose ? -1 : 0} role={onClose ? undefined : 'region'} aria-label="قائمة الإشعارات"
           className={`min-h-11 ${onClose ? 'max-h-96' : 'max-h-[min(32rem,60dvh)]'} overflow-y-auto overscroll-contain divide-y divide-slate-100`}>
-          {inbox.groups.length === 0 && <p className="py-8 text-center text-xs text-slate-500">لا توجد إشعارات معروضة حالياً</p>}
+          {inbox.groups.length === 0 && inbox.snoozed.length === 0 && <p role="status" className="px-3 py-6 text-center text-sm text-slate-600">{emptyMessage || 'لا توجد إشعارات معروضة حالياً'}</p>}
           {inbox.groups.map(({ id, items }) => (
             <div key={id}>
               <h3 className={`px-4 py-2 text-xs font-bold ${id === 'urgent' ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-700'}`}>
@@ -210,7 +211,7 @@ export function NotificationInbox({
                   const noticeTitleId = `${sectionId}-title-${notice.id}`;
                   const action = noticeAction(path, userId);
                   return (
-                    <li key={notice.id} className={`px-4 py-2.5 ${notice.isRead ? '' : 'bg-blue-50/40'}`}>
+                    <li key={notice.id} className={`px-3 py-2 ${notice.isRead ? '' : 'bg-blue-50/40'}`}>
                       {index === 0 && entries.length > 1 && <p className="pb-1 text-xs font-semibold text-slate-700">إشعارات عن المادة نفسها ({entries.length})</p>}
                       <div className="flex items-center gap-2">
                         {selectionControl(notice)}
@@ -254,7 +255,7 @@ export function NotificationInbox({
             </div>
           ))}
           {inbox.snoozed.length > 0 && <details className="bg-slate-50">
-            <summary className="cursor-pointer px-4 py-3 text-xs font-bold text-slate-700">المؤجلة ({inbox.snoozed.length})</summary>
+            <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-slate-700">المؤجلة ({inbox.snoozed.length})</summary>
             <ul className="divide-y divide-slate-100">
               {inbox.snoozed.map((notice) => (
                 <li key={notice.id} className="flex items-center justify-between gap-2 px-4 py-1 text-xs text-slate-700">

@@ -1,3 +1,4 @@
+import { sanitizeChatInbox } from '../shared/chatInbox';
 import { chatReadsError, discardUnchangedLegacyChatReads } from '../shared/chat';
 import { recordWorkLogCompletion } from './workLogCompletions';
 import { canOpenScreen } from '../shared/screens';
@@ -241,7 +242,12 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             name: typeof after.name === 'string' ? after.name.trim() : after.name };
         }
         if (collection === 'workspacePrefs') {
-          after = { id, ownerId: auth.user.id, workSections: sanitizeWorkSections(after.workSections), updatedAt: new Date().toISOString() };
+          const chatInbox = after.chatInbox ?? before?.chatInbox;
+          after = {
+            id, ownerId: auth.user.id, workSections: sanitizeWorkSections(after.workSections),
+            ...(chatInbox ? { chatInbox: sanitizeChatInbox(chatInbox, departmentsOf(context.db.getRow('settings', 'singleton')?.d)) } : {}),
+            updatedAt: new Date().toISOString(),
+          };
         }
         if (collection === 'personalNotes') {
           const now = new Date().toISOString();

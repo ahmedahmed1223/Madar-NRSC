@@ -31,3 +31,25 @@ it('syncs preferences and notes across devices of the same account and keeps the
     .toEqual([{ c: 'personalNotes', id: note.id, v: saved.row.v + 1, p: saved.row.p, deleted: true }]);
   expect((await other.get('/api/v1/data/changes').query({ since: otherView.rev })).body.changes).toEqual([]);
 });
+
+it('keeps inbox organization private and preserves it when an older client saves work sections', async () => {
+  const server = await createTestServer();
+  try {
+    const owner = await loginAgent(server.app, 'editor@akhbar.tv');
+    const coworker = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const ownerId = 'usr-2';
+    const save = (d: object, baseV?: number) => owner.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({
+      ops: [{ c: 'workspacePrefs', op: 'upsert', id: ownerId, baseV, d }],
+    });
+    const workSections = { order: ['my-tasks'], hidden: [] };
+    const first = await save({ workSections, chatInbox: { pinned: ['NEWSROOM', 'general', 'general'], archived: ['general'] } });
+    expect(first.body.results[0].ok).toBe(true);
+    const row = server.db.getRow('workspacePrefs', ownerId)!;
+    expect(row.d.chatInbox).toEqual({ pinned: ['newsroom'], archived: ['general'] });
+    expect((await save({ workSections }, row.v)).body.results[0].ok).toBe(true);
+    expect(server.db.getRow('workspacePrefs', ownerId)?.d.chatInbox).toEqual(row.d.chatInbox);
+    expect((await coworker.get('/api/v1/data')).body.collections.workspacePrefs).toEqual([]);
+  } finally {
+    await server.close();
+  }
+});

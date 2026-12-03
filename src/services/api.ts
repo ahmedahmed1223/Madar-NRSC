@@ -1,3 +1,4 @@
+import type { ChatInboxPreferences } from '../shared/chatInbox';
 import { departmentsOf } from '../shared/departments';
 import { databaseApi } from './domains/databaseApi';
 import { createChatApi } from './domains/chatApi';
@@ -687,6 +688,8 @@ export class ApiService {
   static searchNewsArchive(query: string, page = 1, filters: NewsArchiveFilters = {}): Promise<NewsArchivePage> { return newsApi.searchNewsArchive(query, page, filters); }
   static getWorkspaceWorkSections(): WorkSectionPreferences | undefined { return referenceApi.getWorkspaceWorkSections(); }
   static saveWorkspaceWorkSections(sections: WorkSectionPreferences): void { return referenceApi.saveWorkspaceWorkSections(sections); }
+  static getWorkspaceChatInbox() { return referenceApi.getWorkspaceChatInbox(); }
+  static saveWorkspaceChatInbox(chatInbox: ChatInboxPreferences) { return referenceApi.saveWorkspaceChatInbox(chatInbox); }
   static getPersonalNotes(): PersonalNote[] { return referenceApi.getPersonalNotes(); }
   static savePersonalNote(input: Pick<PersonalNote, 'title' | 'body' | 'pinned'> & { id?: string }): PersonalNote { return referenceApi.savePersonalNote(input); }
   static deletePersonalNote(id: string): void { return referenceApi.deletePersonalNote(id); }

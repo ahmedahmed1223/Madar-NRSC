@@ -12,6 +12,11 @@ import { ENTITY_ID_PATTERN } from './collections';
 /** Channels kept from the first newsroom intercom. */
 const LEGACY_PUBLIC = new Map([['STUDIO_PCR', 'control'], ['NEWSROOM', 'newsroom'], ['FIELD', 'field']]);
 export const canonicalMessageChannel = (channel: string) => LEGACY_PUBLIC.get(channel) ?? channel;
+export function messageChannelVariants(channel: string): string[] {
+  const canonical = canonicalMessageChannel(channel);
+  return [canonical, ...[...LEGACY_PUBLIC].flatMap(([legacy, current]) => current === canonical ? [legacy] : [])];
+}
+
 const ID = /^[A-Za-z0-9_.\-]{1,100}$/;
 
 export type Channel =
@@ -85,6 +90,7 @@ export const CHAT_UPLOAD_TYPES: Record<string, string> = {
   'video/webm': 'webm',
   'video/quicktime': 'mov',
   'audio/mpeg': 'mp3',
+  'audio/webm': 'webm',
   'audio/wav': 'wav',
   'audio/x-wav': 'wav',
   'audio/ogg': 'ogg',

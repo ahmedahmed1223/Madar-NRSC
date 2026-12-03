@@ -2,7 +2,7 @@ import { createDepartmentLabeler } from '../services/departmentLabels';
 import React, { useEffect, useMemo, useState } from 'react';
 import { saveMessageDraft, selectPublicMessageChannel, useMessageWorkspace } from '../services/messageWorkspace';
 import { canonicalMessageChannel, splitMessageFocus } from '../shared/chat';
-import { Hash, MessagesSquare, Plus, Users } from 'lucide-react';
+import { Bookmark, CheckCheck, ChevronDown, Hash, MessagesSquare, Pin, Plus, Users } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
@@ -16,6 +16,11 @@ import { ThreadPane, type MessageThread as Thread } from '../components/messages
 import { stationDay, timeOnly } from '../components/cards/cardUi';
 import { formatDay } from '../shared/dateFormat';
 import { DEPARTMENTS, departmentIdOf, departmentName } from '../shared/departments';
+import { ChatSearchPanel } from '../components/messages/ChatSearchPanel';
+import { ChatInboxActions, ChatInboxFilters, ChatPresenceSettings, type ChatInboxFilter } from '../components/messages/ChatInboxControls';
+import { EMPTY_CHAT_INBOX, updateChatInbox, type ChatInboxAction } from '../shared/chatInbox';
+import { usePeerChatPresence } from '../hooks/useChatPresence';
+import { notify } from '../services/notify';
 import { matchesQuery } from '../shared/search';
 import { stationName, stationsOf } from '../shared/stations';
 import {
@@ -50,7 +55,13 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
   const [picking, setPicking] = useState(false);
   const [groupForm, setGroupForm] = useState<Conversation | 'new' | null>(null);
   const [showAllChannels, setShowAllChannels] = useState(false);
-  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [inboxFilter, setInboxFilter] = useState<ChatInboxFilter>('all');
+  const [savedOpen, setSavedOpen] = useState(false);
+  const [savingInbox, setSavingInbox] = useState(false);
+  const inbox = apiService.getWorkspaceChatInbox() ?? EMPTY_CHAT_INBOX;
+  const archived = new Set(inbox.archived);
+  const pinned = new Set(inbox.pinned);
+  const savedIds = new Set(inbox.saved);
   const { drafts } = useMessageWorkspace(me);
   const draftChannels = useMemo(() => [...drafts.entries()].filter(([, draft]) => draft.text).map(([channel]) => channel), [drafts]);
   useEffect(() => {
@@ -60,7 +71,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
   useEffect(
     () =>
       dataStore.subscribe((evt) => {
-        if (evt.type === 'data-changed' && evt.collections.some((c) => ['messages', 'conversations', 'chatReads', 'users', 'settings'].includes(c))) setVersion((v) => v + 1);
+        if (evt.type === 'data-changed' && evt.collections.some((c) => ['messages', 'conversations', 'chatReads', 'users', 'settings', 'workspacePrefs'].includes(c))) setVersion((v) => v + 1);
       }),
     []
   );
@@ -87,7 +98,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
     const addDm = (id: string) => {
       const other = userById.get(id);
       const ch = dmChannel(me, id);
-      if (id !== me && !dms.has(ch)) dms.set(ch, { channel: ch, kind: 'dm', name: other?.fullName || 'زميل سابق', hint: other?.jobTitle || '', avatar: { src: other?.avatarUrl, name: other?.fullName || '' }, last: lastByChannel.get(ch) });
+      if (id !== me && !dms.has(ch)) dms.set(ch, { channel: ch, kind: 'dm', peerId: id, name: other?.fullName || 'زميل سابق', hint: other?.jobTitle || '', avatar: { src: other?.avatarUrl, name: other?.fullName || '' }, last: lastByChannel.get(ch) });
     };
     for (const id of new Set([...lastByChannel.keys(), ...draftChannels])) {
       const parsed = parseChannel(id);
@@ -115,28 +126,67 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
 
   const all = [...threads.priv, ...threads.mine, ...threads.others];
   const active = channel ? all.find((t) => t.channel === channel) : undefined;
+  const peerPresence = usePeerChatPresence([...(active?.peerId ? [active.peerId] : []), ...threads.priv.flatMap(t => t.peerId ? [t.peerId] : [])]);
   const activeGroup = active?.kind === 'group' ? conversations.find((c) => groupChannel(c.id) === active.channel) : undefined;
-  const filter = (list: Thread[]) => list.filter((t) => (!unreadOnly || !!unread.get(t.channel)) && matchesQuery(query, t.name, t.hint));
-  const unreadThreads = all.filter((t) => unread.get(t.channel)).length;
-  const othersOpen = showAllChannels || unreadOnly || !!query.trim() || threads.others.some((t) => t.channel === channel);
+  const accepts = (t: Thread) => {
+    if (archived.has(t.channel) !== (inboxFilter === 'archived')) return false;
+    if (inboxFilter === 'unread' && !unread.get(t.channel)) return false;
+    if ((inboxFilter === 'dm' || inboxFilter === 'group' || inboxFilter === 'channel') && t.kind !== inboxFilter) return false;
+    return matchesQuery(query, t.name, t.hint);
+  };
+  const shown = all.filter(accepts);
+  const unreadThreads = all.filter(t => !archived.has(t.channel) && unread.get(t.channel)).length;
+  const archivedThreads = all.filter(t => archived.has(t.channel)).length;
+  const othersOpen = showAllChannels || !!query.trim() || inboxFilter !== 'all' || threads.others.some(t => t.channel === channel);
+  const pinnedChannels = inbox.pinned.flatMap(key => shown.filter(t => t.channel === key));
+  const unpinned = (list: Thread[]) => list.filter(t => !pinned.has(t.channel) && accepts(t));
+  const saveInbox = async (change: (current: typeof inbox) => typeof inbox) => {
+    if (savingInbox) return;
+    setSavingInbox(true);
+    try {
+      apiService.saveWorkspaceChatInbox(change(apiService.getWorkspaceChatInbox() ?? EMPTY_CHAT_INBOX));
+      const result = await dataStore.awaitWrite('workspacePrefs', me);
+      if (!result.ok && !result.pending) throw new Error(result.message || 'تعذّر حفظ تنظيم المحادثات.');
+      return true;
+    } catch (error) {
+      notify({ type: 'error', message: error instanceof Error ? error.message : 'تعذّر حفظ تنظيم المحادثات.' });
+    } finally {
+      setSavingInbox(false);
+    }
+  };
+
+  const organize = async (target: string, action: ChatInboxAction) => {
+    if (await saveInbox(current => updateChatInbox(current, target, action)) && action === 'archive' && channel === target) onChannel(null);
+  };
+  const toggleSaved = (id: string) => void saveInbox(current => {
+    const saved = current.saved ?? [];
+    return { ...current, saved: saved.includes(id) ? saved.filter(item => item !== id) : [id, ...saved] };
+  });
 
   const threadButton = (t: Thread) => {
     const count = unread.get(t.channel) || 0;
     return (
       <li key={t.channel}>
-        <button type="button" onClick={() => onChannel(t.channel)} aria-current={t.channel === channel ? 'page' : undefined} className={`w-full text-right flex items-center gap-3 px-3 py-2.5 rounded-xl ${t.channel === channel ? 'bg-blue-50 border border-blue-200' : 'border border-transparent hover:bg-slate-50'}`}>
+        <button type="button" onClick={() => onChannel(t.channel)} aria-current={t.channel === channel ? 'page' : undefined} className={`w-full text-right flex items-center gap-3 px-2 py-1.5 rounded-lg ${t.channel === channel ? 'bg-blue-50 border border-blue-200' : 'border border-transparent hover:bg-slate-50'}`}>
           {t.kind === 'dm' ? (
-            <Avatar src={t.avatar?.src} name={t.avatar?.name} className="w-9 h-9 rounded-full shrink-0 text-xs" />
+            <span className="relative inline-flex size-9 shrink-0">
+              <Avatar src={t.avatar?.src} name={t.avatar?.name} className="size-9 rounded-full text-xs" />
+              {t.peerId && peerPresence[t.peerId]?.online &&
+                <span aria-hidden="true" className="absolute -bottom-0.5 -end-0.5 size-3 rounded-full border-2 border-white bg-emerald-500" />}
+            </span>
           ) : (
             <span className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center ${t.kind === 'group' ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-600'}`}>{t.kind === 'group' ? <Users className="w-4 h-4" /> : <Hash className="w-4 h-4" />}</span>
           )}
           <span className="min-w-0 flex-1">
             <span className="flex items-center justify-between gap-2">
-              <span className={`text-sm truncate ${count ? 'font-bold text-slate-900' : 'font-bold text-slate-800'}`}>{t.name}</span>
+              <span className={`text-sm truncate ${count ? 'font-bold text-slate-900' : 'font-bold text-slate-800'}`}>{t.name}{t.peerId && peerPresence[t.peerId]?.online && <span className="sr-only"> متصل الآن</span>}</span>
               {t.last?.timestamp && <span className="text-2xs text-slate-500 shrink-0 tabular-nums">{stationDay(t.last.timestamp) === stationDay(Date.now()) ? timeOnly(t.last.timestamp) : formatDay(stationDay(t.last.timestamp))}</span>}
             </span>
             <span className="flex items-center justify-between gap-2">
-              <span className="text-xs text-slate-600 truncate">{draftChannels.includes(t.channel) ? 'مسودة' : t.last ? `${t.last.userId === me ? 'أنت: ' : t.kind === 'dm' ? '' : `${t.last.userName || ''}: `}${preview(t.last)}` : t.hint}</span>
+              <span className="min-w-0 flex items-center gap-1">
+                {pinned.has(t.channel) && <Pin size={13} className="shrink-0 text-blue-700" aria-hidden="true" />}
+                <span className="text-xs text-slate-600 truncate">{draftChannels.includes(t.channel) ? 'مسودة' : t.last ? `${t.last.userId === me ? 'أنت: ' : t.kind === 'dm' ? '' : `${t.last.userName || ''}: `}${preview(t.last)}` : t.hint}</span>
+              </span>
               {count > 0 && <span className="shrink-0 min-w-5 h-5 px-1.5 rounded-full bg-blue-600 text-white text-2xs font-bold flex items-center justify-center tabular-nums"><span className="sr-only">رسائل غير مقروءة </span>{count > 99 ? '99+' : count}</span>}
             </span>
           </span>
@@ -145,80 +195,80 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
     );
   };
 
-  const section = (title: string, list: Thread[], empty?: string) => {
-    const shown = filter(list);
-    if (!shown.length && !empty) return null;
+  const section = (title: string, list: Thread[]) => {
+    if (!list.length) return null;
     return (
       <div>
         <h2 className="px-3 pt-3 pb-1 text-2xs font-bold text-slate-500">{title}</h2>
-        {shown.length ? <ul className="space-y-0.5">{shown.map(threadButton)}</ul> : <p className="px-3 py-2 text-xs text-slate-500">{empty}</p>}
+        <ul className="space-y-0.5">{list.map(threadButton)}</ul>
       </div>
     );
   };
 
   return (
     <div className="@container space-y-3">
-      <div className={`${active ? 'hidden @4xl:flex' : 'flex'} flex-wrap items-start justify-between gap-3`}>
+      <div className={`${active ? 'hidden @3xl:flex' : 'flex'} flex-wrap items-start justify-between gap-3`}>
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <MessagesSquare className="w-5 h-5 text-blue-600" />
             المراسلات
           </h1>
-          <p className="text-xs text-slate-500 mt-1">رسائل مباشرة ومجموعات وقنوات مفتوحة للمحطات والأقسام، مع الملفات والإشارة إلى مواد النظام.</p>
         </div>
         <button type="button" onClick={() => intercomCommand.emit('open')} className="min-h-11 inline-flex items-center gap-2 px-3 rounded-xl border border-slate-200 bg-white text-xs font-bold text-blue-700 hover:bg-slate-50">
           <Hash className="size-4" aria-hidden="true" /> محادثة الأقسام
         </button>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] @4xl:grid-cols-[20rem_minmax(0,1fr)] bg-white border border-slate-200 rounded-2xl overflow-hidden @4xl:h-[calc(100dvh-13rem)] @4xl:min-h-[30rem]">
-        <nav aria-label="المحادثات" className={`${active ? 'hidden @4xl:flex' : 'flex'} flex-col min-w-0 min-h-0 @4xl:border-l border-slate-200`}>
-          <div className="p-3 space-y-2 border-b border-slate-200">
-            <div className="flex gap-2">
-              <button type="button" data-tour="message-new" onClick={() => setPicking(true)} className="flex-1 min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
-                <Plus className="w-4 h-4" />
-                رسالة جديدة
+      <div className="grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[18rem_minmax(0,1fr)] bg-white border border-slate-200 rounded-2xl overflow-hidden @3xl:h-[calc(100dvh-13rem)] @3xl:min-h-[30rem]">
+        <nav aria-label="المحادثات" className={`${active ? 'hidden @3xl:flex' : 'flex'} flex-col min-w-0 min-h-0 @3xl:border-l border-slate-200`}>
+          <div className="space-y-1 border-b border-slate-200 p-2">
+            <div className="flex min-w-0 items-center gap-1">
+              <input type="search" aria-label="بحث في المحادثات" value={query} onChange={e => setQuery(e.target.value)}
+                placeholder="بحث في المحادثات…" className={INPUT + ' min-h-11 min-w-0 flex-1'} />
+              <button type="button" data-tour="message-new" onClick={() => setPicking(true)} aria-label="رسالة جديدة" title="رسالة جديدة"
+                className="grid size-11 shrink-0 place-items-center rounded-lg bg-blue-600 text-white hover:bg-blue-700">
+                <Plus size={19} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex min-w-0 items-center gap-1">
+              <button type="button" onClick={() => setSavedOpen(true)} title="الرسائل المحفوظة" aria-label="الرسائل المحفوظة"
+                className="relative grid size-11 shrink-0 place-items-center rounded-lg text-blue-800 hover:bg-blue-50">
+                <Bookmark aria-hidden="true" size={17} />
+                {savedIds.size > 0 && <span aria-hidden="true" className="absolute end-0 top-0 rounded-full bg-blue-50 px-1 text-2xs tabular-nums">{savedIds.size}</span>}
               </button>
               {RbacService.hasPermission(currentUser, 'messages.groups') && (
-                <button type="button" data-tour="group-new" onClick={() => setGroupForm('new')} className="flex-1 min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
-                  <Users className="w-4 h-4" />
-                  مجموعة جديدة
+                <button type="button" data-tour="group-new" onClick={() => setGroupForm('new')} title="مجموعة جديدة" aria-label="مجموعة جديدة"
+                  className="grid size-11 shrink-0 place-items-center rounded-lg text-slate-700 hover:bg-slate-50">
+                  <Users size={17} aria-hidden="true" />
                 </button>
               )}
+              <ChatPresenceSettings sharing={inbox.sharePresence !== false} busy={savingInbox}
+                onChange={sharePresence => void saveInbox(current => ({ ...current, sharePresence }))} />
+              {shown.some(t => unread.get(t.channel)) && <button type="button" aria-label="تحديد المعروض كمقروء" title="تحديد المعروض كمقروء"
+                onClick={() => shown.forEach(t => {
+                  if (unread.get(t.channel) && t.last?.timestamp) apiService.markChannelRead(t.channel, t.last.timestamp);
+                })}
+                className="ms-auto grid size-11 shrink-0 place-items-center rounded-lg text-blue-700 hover:bg-blue-50">
+                <CheckCheck size={17} aria-hidden="true" />
+              </button>}
             </div>
-            <input type="search" aria-label="بحث في المحادثات" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث باسم زميل أو مجموعة أو قناة…" className={INPUT} />
-            <div role="group" aria-label="تصفية المحادثات" className="flex flex-wrap items-center gap-2">
-              <button type="button" aria-pressed={!unreadOnly} onClick={() => setUnreadOnly(false)} className="min-h-10 rounded-lg border border-slate-200 px-3 text-xs font-bold aria-pressed:bg-blue-50 aria-pressed:text-blue-800">الكل</button>
-              <button type="button" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(true)} className="min-h-10 rounded-lg border border-slate-200 px-3 text-xs font-bold aria-pressed:bg-blue-50 aria-pressed:text-blue-800">غير مقروءة ({unreadThreads})</button>
-              {unreadThreads > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nowIso = new Date().toISOString();
-                    for (const t of all) {
-                      if (unread.get(t.channel)) {
-                        apiService.markChannelRead(t.channel, lastByChannel.get(t.channel)?.timestamp || nowIso);
-                      }
-                    }
-                  }}
-                  className="ms-auto min-h-10 rounded-lg px-2 text-xs font-bold text-blue-700 hover:bg-blue-50"
-                >
-                  تحديد الكل كمقروء
-                </button>
-              )}
-            </div>
+            <ChatInboxFilters value={inboxFilter} unread={unreadThreads} archived={archivedThreads} onChange={setInboxFilter} />
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto p-1.5 pb-4">
-            {unreadOnly && filter(all).length === 0 && <p role="status" className="px-3 py-4 text-xs text-slate-600">لا توجد محادثات غير مقروءة تطابق العرض.</p>}
-            {section('الرسائل المباشرة والمجموعات', threads.priv, unreadOnly ? undefined : query ? 'لا نتائج.' : 'لا محادثات بعد. ابدأ من «رسالة جديدة».')}
-            {section('قنواتي', threads.mine)}
-            {othersOpen ? (
-              section('قنوات المحطات والأقسام', threads.others)
-            ) : (
-              <button type="button" onClick={() => setShowAllChannels(true)} className="mx-3 mt-3 min-h-9 text-xs font-bold text-blue-700 hover:underline">
-                عرض قنوات باقي المحطات والأقسام ({threads.others.length})
-              </button>
-            )}
+            {section('المثبّتة', pinnedChannels)}
+            {section('الرسائل المباشرة والمجموعات', unpinned(threads.priv))}
+            {section('قنواتي', unpinned(threads.mine))}
+            {othersOpen ? section('قنوات المحطات والأقسام', unpinned(threads.others))
+              : unpinned(threads.others).length > 0 && (
+                <button type="button" onClick={() => setShowAllChannels(true)} className="mx-3 mt-2 inline-flex min-h-11 items-center gap-1 text-xs font-bold text-blue-700 hover:underline">
+                  <ChevronDown size={15} aria-hidden="true" /> عرض قنوات باقي المحطات والأقسام ({unpinned(threads.others).length})
+                </button>
+              )}
+            {inboxFilter === 'all' && !query && !threads.priv.some(t => accepts(t)) &&
+              <p className="px-3 py-2 text-xs text-slate-600">لا محادثات بعد. ابدأ من «رسالة جديدة».</p>}
+            {!shown.length && (inboxFilter !== 'all' || query) && <p role="status" className="px-3 py-4 text-xs text-slate-600">
+              {inboxFilter === 'archived' && !query ? 'لا توجد محادثات مؤرشفة.' : 'لا توجد محادثات تطابق هذا العرض.'}
+            </p>}
           </div>
         </nav>
 
@@ -236,10 +286,14 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
             onDraft={(draft) => saveMessageDraft(me, active.channel, draft)}
             onBack={() => onChannel(null)}
             onOpenLink={onOpenLink}
+            presence={active.peerId ? peerPresence[active.peerId] : undefined}
             onGroupSettings={activeGroup ? () => setGroupForm(activeGroup) : undefined}
+            inboxActions={<ChatInboxActions pinned={pinned.has(active.channel)} archived={archived.has(active.channel)}
+              busy={savingInbox} onAction={action => void organize(active.channel, action)} />}
+            savedMessages={savedIds} savingInbox={savingInbox} onToggleSaved={toggleSaved}
           />
         ) : (
-          <div className="hidden @4xl:flex flex-col items-center justify-center gap-2 text-center p-8">
+          <div className="hidden @3xl:flex flex-col items-center justify-center gap-2 text-center p-8">
             <MessagesSquare className="w-10 h-10 text-slate-300" />
             <p className="text-sm font-bold text-slate-700">{channel ? 'هذه المحادثة غير متاحة لك.' : 'اختر محادثة أو ابدأ رسالة جديدة.'}</p>
             <p className="text-xs text-slate-500 max-w-sm">الرسائل المباشرة يقرؤها طرفاها فقط، ورسائل المجموعة أعضاؤها. القنوات مفتوحة لكل الزملاء.</p>
@@ -247,6 +301,9 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
         )}
       </div>
 
+      {savedOpen && <ChatSearchPanel savedIds={savedIds} name="" channel="" localMessages={messages}
+        saving={savingInbox} onRemoveSaved={toggleSaved} onClose={() => setSavedOpen(false)} onOpenLink={onOpenLink}
+        onShowMessage={message => { setSavedOpen(false); onChannel(canonicalMessageChannel(message.channel)); }} />}
       <PersonPicker
         isOpen={picking}
         onClose={() => setPicking(false)}
