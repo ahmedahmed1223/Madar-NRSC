@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { DEMO_PASSWORD, enterWorkspace } from './helpers';
+import { DEMO_PASSWORD, enterWorkspace, signIn } from './helpers';
 
 // Request failures in this suite are injected at the browser route boundary.
 test.use({ serviceWorkers: 'block' });
@@ -134,4 +134,38 @@ test('logout still revokes the session when local air storage is inaccessible', 
   await page.getByRole('button', { name: 'تسجيل الخروج', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'تعذّر حذف نسخ الهواء المشفّرة' })).toBeVisible();
   expect((await page.context().cookies()).some(cookie => cookie.name === 'nrcs_sid')).toBe(false);
+});
+
+test('authorized management edits the account policy and unlocks a colleague on a phone', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 850 } });
+  try {
+    const users = await (await page.request.get('/api/v1/data')).json();
+    const target = users.collections.users.find((row: { d: { email: string } }) => row.d.email === 'reporter@akhbar.tv').d;
+    await page.goto('/users');
+    await page.getByRole('button', { name: 'سياسة الدخول وكلمات المرور', exact: true }).click();
+    const policy = page.getByRole('dialog', { name: 'سياسة الدخول وكلمات المرور' });
+    await policy.getByLabel('عدد محاولات الدخول قبل القفل').fill('3');
+    await policy.getByLabel('مدة قفل الحساب بالدقائق').fill('2');
+    await policy.getByLabel('صلاحية كلمة المرور المؤقتة بالساعات').fill('4');
+    await policy.getByLabel('تعقيد كلمة المرور').selectOption('letters-digits-symbol');
+    await policy.getByRole('button', { name: 'حفظ السياسة', exact: true }).click();
+    await expect(policy.getByRole('status')).toContainText('أكد الخادم حفظ سياسة الدخول');
+    await policy.getByRole('button', { name: 'تم', exact: true }).click();
+
+    const stranger = await browser.newContext();
+    try {
+      for (let index = 0; index < 3; index++) {
+        const attempt = await stranger.request.post('/api/v1/auth/login', { headers: { 'X-NRCS-Client': 'web' },
+          data: { email: target.email, password: 'incorrect test password' } });
+        expect(attempt.status()).toBe(401);
+      }
+    } finally { await stranger.close(); }
+
+    await page.getByRole('button', { name: 'أمان حساب ' + target.fullName, exact: true }).click();
+    const account = page.getByRole('dialog', { name: 'أمان الحساب' });
+    await expect(account.getByText(/مقفول حتى/)).toBeVisible();
+    await account.getByRole('button', { name: 'فك القفل وتصفير المحاولات' }).click();
+    await expect(account.getByText('مفتوح', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally { await close(); }
 });

@@ -4,6 +4,7 @@ import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import { apiFetch } from '../../services/http';
 import type { TaskDeliverable } from '../../shared/workContext';
+import { dataStore } from '../../services/dataStore';
 import { apiService } from '../../services/api';
 import { RELATED_ENTITY_LABELS } from '../../services/taskBoard';
 import { canOpenWorkTarget, cardTargetPath } from '../../services/workTargetAccess';
@@ -13,7 +14,7 @@ import { CardConsolidationControl } from './CardConsolidationControl';
 import { CardTimingValues } from './CardTimingValues';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
 import { CommentThread } from '../comments/CommentThread';
-import { stepReceiptDeadline, stepReceiptPending, stepStartError } from '../../shared/cardExecution';
+import { claimCardStep, pendingStepDependencies, stepReceiptDeadline, stepReceiptPending, stepStartError } from '../../shared/cardExecution';
 import { matchesQuery } from '../../shared/search';
 import { newId } from '../../shared/ids';
 import { fromLocalInputValue } from '../../shared/dates';
@@ -69,10 +70,20 @@ interface CardDetailProps {
   now?: number;
 }
 
-const BTN = 'inline-flex items-center gap-1.5 min-h-11 px-3 py-2 rounded-lg text-xs font-bold';
+const BTN = 'inline-flex items-center gap-1.5 min-h-11 px-3 py-2 rounded-lg text-xs font-bold disabled:opacity-50';
 const MEDIA_TYPE_NAMES: Record<string, string> = { IMAGE: 'صورة', VIDEO: 'فيديو', AUDIO: 'صوت', DOCUMENT: 'وثيقة', PDF: 'PDF' };
 
 /** The open panel under a step: finishing it, reporting a blocker, sending work back, or handing it to someone else. */
+type ActionFeedback = { ok: boolean; text: string; pending?: boolean; stepId?: string };
+
+function CardActionStatus({ feedback }: { feedback: ActionFeedback }) {
+  const tone = feedback.pending ? 'border-blue-200 bg-blue-50 text-blue-900'
+    : feedback.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+      : 'border-rose-200 bg-rose-50 text-rose-800';
+  return <p role={feedback.ok || feedback.pending ? 'status' : 'alert'}
+    className={'rounded-lg border p-2 text-sm font-semibold [overflow-wrap:anywhere] ' + tone}>{feedback.text}</p>;
+}
+
 type Panel = { stepId: string; kind: 'done' | 'block' | 'back' | 'reviewBack' | 'reassign' } | null;
 
 /** One production card: its steps and handoffs, the script, the material and the documented trail. */
@@ -83,8 +94,10 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const stations = stationsOf(settings);
   const stepTypes = stepTypesOf(settings);
   const actor = apiService.cardActor(card);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const messageRef = useRef<HTMLParagraphElement>(null);
+  const [message, setMessage] = useState<ActionFeedback | null>(null);
+  const inFlight = useRef(false);
+  const [actionPending, setActionPending] = useState(false);
+  const messageRef = useRef<HTMLDivElement>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [doneNote, setDoneNote] = useState('');
   const [doneMinutes, setDoneMinutes] = useState('');
@@ -116,7 +129,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   useEffect(() => setScript(card.script || ''), [card.id, card.script]);
   // A message on the card is brought into view, wherever the action was taken.
   useEffect(() => {
-    if (message) messageRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    if (message && !message.stepId) messageRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [message]);
 
   const open = card.status === 'OPEN';
@@ -173,17 +186,30 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   }, [library, mediaQuery, card.mediaIds]);
 
   /** Saves locally, then tells the user once the server confirmed (an offline write says so instead). */
-  const act = (fn: () => void, ok: string): boolean => {
+  const act = async (fn: () => void, success: string, stepId?: string): Promise<boolean> => {
+    if (inFlight.current) return false;
+    inFlight.current = true;
+    setActionPending(true);
+    setMessage(null);
     try {
       fn();
-      setMessage(null);
-      void confirmSaved('productionCards', card.id, ok);
-      return true;
-    } catch (err: any) {
-      const text = err?.message || 'تعذر تنفيذ الإجراء';
-      setMessage({ ok: false, text });
-      notify({ type: 'error', message: text });
+      const result = await dataStore.awaitWrite('productionCards', card.id);
+      if (result.ok) {
+        setMessage({ ok: true, text: success, stepId });
+      } else if (result.pending) {
+        setMessage({ ok: false, pending: true, stepId, text: result.queued ?
+          'حُفظ الإجراء على هذا الجهاز. سيُرسل عند عودة الاتصال.' :
+          'لم يؤكد الخادم الإجراء بعد. سيُعاد إرساله تلقائيًا.' });
+      } else {
+        setMessage({ ok: false, stepId, text: result.message || 'رفض الخادم الإجراء. راجع حالة التكليف وصلاحياتك ثم أعد المحاولة.' });
+      }
+      return result.ok || result.pending === true;
+    } catch (err) {
+      setMessage({ ok: false, stepId, text: err instanceof Error ? err.message : 'تعذّر تنفيذ الإجراء.' });
       return false;
+    } finally {
+      inFlight.current = false;
+      setActionPending(false);
     }
   };
   const removeReference = async (label: string, change: () => void, success: string) => {
@@ -193,9 +219,9 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const setStep = (step: CardStep, changes: Partial<CardStep>, ok: string) => {
     if (changes.status === 'IN_PROGRESS' || changes.status === 'DONE') {
       const blocker = stepStartError(card, { ...step, ...changes });
-      if (blocker) { setMessage({ ok: false, text: blocker }); return false; }
+      if (blocker) { setMessage({ ok: false, text: blocker, stepId: step.id }); return Promise.resolve(false); }
     }
-    return act(() => apiService.updateCardStep(card.id, step.id, changes), ok);
+    return act(() => apiService.updateCardStep(card.id, step.id, changes), ok, step.id);
   };
 
   const openPanel = (step: CardStep, kind: NonNullable<Panel>['kind']) => {
@@ -241,12 +267,12 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     if (!text?.trim()) return;
     act(() => apiService.updateCard(card.id, current => ({ ...current, log: [...(current.log || []), {
       id: newId('log'), kind: 'NOTE', stepId: step.id, text: text.trim(), delivery: 'PARTIAL', mediaIds: current.mediaIds,
-    }] })), 'سُجّل التسليم الجزئي في سجل التكليف');
+    }] })), 'سُجّل التسليم الجزئي في سجل التكليف', step.id);
   };
 
   const finish = async (step: CardStep) => {
     const blocker = stepStartError(card, step);
-    if (blocker) { setMessage({ ok: false, text: blocker }); return; }
+    if (blocker) { setMessage({ ok: false, text: blocker, stepId: step.id }); return; }
     const pending = openStepsBefore(card, step.id);
     if (pending.length && !step.reviewerId) {
       const names = pending.map((s) => `«${stepTypeName(stepTypes, s.type)}» (${stepAssigneeLabel(s, stations, labelDepartment)})`).join('، ');
@@ -255,12 +281,12 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     }
     const parsedMinutes = doneMinutes.trim() === '' ? undefined : Number(doneMinutes);
     if (parsedMinutes !== undefined && !Number.isFinite(parsedMinutes)) {
-      setMessage({ ok: false, text: 'أدخل عدداً صحيحاً من دقائق العمل.' });
+      setMessage({ ok: false, text: 'أدخل عدداً صحيحاً من دقائق العمل.', stepId: step.id });
       return;
     }
     const minutes = parsedMinutes === undefined ? undefined : Math.max(0, Math.round(parsedMinutes));
     const saved = step.reviewerId ? 'أُرسلت المخرجات للمراجعة' : handoffText(step);
-    if (act(() => apiService.finishCardStep(card.id, step.id, doneNote, minutes), saved)) setPanel(null);
+    if (await act(() => apiService.finishCardStep(card.id, step.id, doneNote, minutes), saved, step.id)) setPanel(null);
   };
 
   const copy = async (text: string, success: string) => {
@@ -279,24 +305,24 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     void copy(text, 'نُسخ نص التكليف.');
   };
 
-  const block = (step: CardStep) => {
+  const block = async (step: CardStep) => {
     if (!reason.trim()) return;
     const who = people.find((p) => p.id === waitingOn)?.name;
     const ok = `سُجّل التعطل ووصل التنبيه إلى ${[card.ownerName || 'صاحب القرار', who].filter(Boolean).join(' و')}`;
-    if (setStep(step, { status: 'BLOCKED', blockedReason: reason.trim(), waitingOnId: waitingOn || undefined }, ok)) setPanel(null);
+    if (await setStep(step, { status: 'BLOCKED', blockedReason: reason.trim(), waitingOnId: waitingOn || undefined }, ok)) setPanel(null);
   };
 
-  const sendBack = (step: CardStep) => {
+  const sendBack = async (step: CardStep) => {
     const target = card.steps.find((s) => s.id === backTo);
     if (!target || !reason.trim()) return;
     const ok = `أُعيدت «${stepTypeName(stepTypes, target.type)}» ووصل السبب إلى ${stepAssigneeLabel(target, stations, labelDepartment)}`;
-    if (act(() => apiService.sendBackCardStep(card.id, target.id, reason, step.id), ok)) setPanel(null);
+    if (await act(() => apiService.sendBackCardStep(card.id, target.id, reason, step.id), ok, step.id)) setPanel(null);
   };
 
-  const returnReviewedStep = (step: CardStep) => {
+  const returnReviewedStep = async (step: CardStep) => {
     const due = new Date(fromLocalInputValue(reviewDueAt));
     if (!reason.trim() || !Number.isFinite(due.getTime())) return;
-    if (act(() => apiService.sendBackCardStep(card.id, step.id, reason, undefined, due.toISOString()), 'أُعيدت الخطوة للتعديل بالموعد الجديد')) setPanel(null);
+    if (await act(() => apiService.sendBackCardStep(card.id, step.id, reason, undefined, due.toISOString()), 'أُعيدت الخطوة للتعديل بالموعد الجديد', step.id)) setPanel(null);
   };
 
   const reassign = async (step: CardStep) => {
@@ -325,7 +351,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
       };
       ok = `أُسندت «${stepTypeName(stepTypes, step.type)}» إلى ${people.find((p) => p.id === reassignTo)?.name || 'الزميل'}${step.assigneeName ? ` ووصل التنبيه إلى ${step.assigneeName}` : ''}`;
     }
-    if (setStep(step, changes, ok)) setPanel(null);
+    if (await setStep(step, changes, ok)) setPanel(null);
   };
 
   const saveScript = async () => {
@@ -337,21 +363,21 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     act(() => apiService.updateCard(card.id, (c) => ({ ...c, script })), card.scriptApproved && !actor.canManage ? 'حُفظ النص وسُحب اعتماده؛ وصل التنبيه لصاحب القرار' : 'حُفظ النص');
   };
 
-  const addLink = (e: React.FormEvent) => {
+  const addLink = async (e: React.FormEvent) => {
     e.preventDefault();
     const url = linkUrl.trim();
     if (!/^https?:\/\/\S+$/i.test(url)) {
       setMessage({ ok: false, text: 'الرابط يبدأ بـ http أو https' });
       return;
     }
-    if (act(() => apiService.updateCard(card.id, (c) => ({ ...c, links: [...(c.links || []), { label: linkLabel.trim() || url, url }] })), 'أُضيف الرابط')) {
+    if (await act(() => apiService.updateCard(card.id, (c) => ({ ...c, links: [...(c.links || []), { label: linkLabel.trim() || url, url }] })), 'أُضيف الرابط')) {
       setLinkLabel('');
       setLinkUrl('');
     }
   };
-  const attachMedia = () => {
+  const attachMedia = async () => {
     if (!mediaPick) return;
-    if (act(() => apiService.updateCard(card.id, (c) => ({ ...c, mediaIds: [...new Set([...(c.mediaIds || []), mediaPick])] })), 'أُرفق الملف بالتكليف')) {
+    if (await act(() => apiService.updateCard(card.id, (c) => ({ ...c, mediaIds: [...new Set([...(c.mediaIds || []), mediaPick])] })), 'أُرفق الملف بالتكليف')) {
       setMediaPick('');
       setMediaQuery('');
     }
@@ -457,8 +483,8 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           </p>
         )}
 
-        {message && (
-          <p ref={messageRef} role="status" className={`p-3 rounded-xl font-bold border ${message.ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>{message.text}</p>
+        {message && !message.stepId && (
+          <div ref={messageRef}><CardActionStatus feedback={message} /></div>
         )}
 
         {open && governs && <CardConsolidationControl cardId={card.id} />}
@@ -495,6 +521,8 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
               const stepOpen = isStepOpen(step);
               const workBlocker = stepStartError(card, step);
               const receiptDue = stepReceiptDeadline(step);
+              const pendingPrerequisites = pendingStepDependencies(card, step);
+              const requirementId = 'card-step-requirements-' + step.id;
               const labor = stepLaborMinutes(step);
               const backTargets = sendBackTargets(card, step.id);
               // On a review step its holder sends work back; the owner or a supervisor may do it from the step the card waits on.
@@ -526,11 +554,29 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     {step.doneAt && <span>{step.reviewerId ? 'قبلها' : 'أنجزها'} {step.doneByName} — {when(step.doneAt)}</span>}
                   </div>
                   {step.status === 'SKIPPED' && step.skippedReason && <p className="text-sm text-slate-700">{step.skippedReason}{step.skippedAt ? ` · ${when(step.skippedAt)}` : ''}</p>}
-                  {stepOpen && workBlocker && <p className="text-sm font-medium text-amber-900">{workBlocker}{Number.isFinite(receiptDue) ? ` · المهلة ${when(new Date(receiptDue).toISOString())}` : ''}</p>}
+                  {open && stepOpen && (workBlocker || (!step.assigneeId && !step.stationId && !step.departmentId)) && (
+                    <div id={requirementId} className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
+                      {stepReceiptPending(step) && <p>يلزم تأكيد الاستلام أولًا{mine ? ' من الزر أدناه' : ' من المكلف بالمهمة'}.
+                        {Number.isFinite(receiptDue) && <> المهلة {when(new Date(receiptDue).toISOString())}.</>}
+                      </p>}
+                      {pendingPrerequisites.map(prerequisite => (
+                        <p key={prerequisite.id}>
+                          بانتظار {step.dependencies?.find(item => item.stepId === prerequisite.id)?.threshold === 'PARTIAL' ? 'إفادة أولية من' : 'إنجاز'}{' '}
+                          <button type="button" className="min-h-9 font-bold underline" onClick={() => {
+                            const target = document.getElementById('card-step-' + prerequisite.id);
+                            target?.focus();
+                            target?.scrollIntoView({ block: 'nearest' });
+                          }}>{prerequisite.title || stepTypeName(stepTypes, prerequisite.type)}</button>
+                        </p>
+                      ))}
+                      {!step.assigneeId && !step.stationId && !step.departmentId && <p>تنتظر هذه المهمة الإسناد. {canReassign ? 'اختر «إعادة الإسناد» لتحديد المنفّذ.' : 'يحدّد مسؤول التكليف المنفّذ.'}</p>}
+                    </div>
+                  )}
+                  {message?.stepId === step.id && <CardActionStatus feedback={message} />}
                   {open && stepOpen && !awaitingReview && mine && actor.canWork && (
                     <div className="flex flex-wrap gap-2">
                       {stepReceiptPending(step) ? (
-                        <button type="button" className={`${BTN} bg-blue-700 text-white`} onClick={() => setStep(step, { receiptConfirmedAt: new Date().toISOString() }, 'تأكد استلام المهمة')}>تأكيد الاستلام</button>
+                        <button type="button" className={`${BTN} bg-blue-700 text-white`} disabled={actionPending} onClick={() => setStep(step, { receiptConfirmedAt: new Date().toISOString() }, 'تأكد استلام المهمة')}>تأكيد الاستلام</button>
                       ) : !workBlocker && (
                         <button type="button" className={`${BTN} border border-blue-200 text-blue-800`} onClick={() => void deliverPartial(step)}>تسليم إفادة أولية</button>
                       )}
@@ -691,19 +737,19 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                   {!panelHere && (
                     <div className="flex flex-wrap gap-2">
                       {open && canClaimStep(step, actor) && stepOpen && (
-                        <button type="button" onClick={() => setStep(step, { assigneeId: actor.id, status: step.status === 'TODO' ? 'IN_PROGRESS' : step.status }, 'استلمت المهمة')} className={`${BTN} bg-blue-600 text-white`}>
+                        <button type="button" disabled={actionPending} onClick={() => setStep(step, claimCardStep(card, step, actor.id), 'أُسندت إليك المهمة. راجع شروط بدء العمل في هذا الصف.')} className={`${BTN} bg-blue-600 text-white`}>
                           <UserPlus className="w-3.5 h-3.5" />
                           استلام المهمة
                         </button>
                       )}
                       {may && step.status === 'TODO' && (
-                        <button type="button" onClick={() => setStep(step, { status: 'IN_PROGRESS' }, 'بدأ العمل على المهمة')} className={`${BTN} ${start}`}>
+                        <button type="button" disabled={actionPending || !!workBlocker} aria-describedby={workBlocker ? requirementId : undefined} onClick={() => setStep(step, { status: 'IN_PROGRESS' }, 'بدأ العمل على المهمة')} className={`${BTN} ${start}`}>
                           <Play className="w-3.5 h-3.5" />
                           بدء العمل
                         </button>
                       )}
                       {may && (!step.reviewerId || mine) && (step.status === 'TODO' || step.status === 'IN_PROGRESS' || step.status === 'BLOCKED') && (
-                        <button type="button" onClick={() => openPanel(step, 'done')} className={`${BTN} ${finishStyle}`}>
+                        <button type="button" disabled={actionPending || !!workBlocker} aria-describedby={workBlocker ? requirementId : undefined} onClick={() => openPanel(step, 'done')} className={`${BTN} ${finishStyle}`}>
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           {step.reviewerId ? 'إرسال للمراجعة' : 'تم الإنجاز'}
                         </button>
@@ -724,7 +770,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                         <button type="button" onClick={() => openPanel(step, 'block')} className={`${BTN} border border-rose-200 text-rose-700`}>متعطلة</button>
                       )}
                       {may && step.status === 'BLOCKED' && (
-                        <button type="button" onClick={() => setStep(step, { status: 'IN_PROGRESS', blockedReason: undefined, waitingOnId: undefined }, 'استؤنف العمل')} className={`${BTN} border border-slate-200 text-slate-700`}>استئناف العمل</button>
+                        <button type="button" disabled={actionPending || !!workBlocker} aria-describedby={workBlocker ? requirementId : undefined} onClick={() => setStep(step, { status: 'IN_PROGRESS', blockedReason: undefined, waitingOnId: undefined }, 'استؤنف العمل')} className={`${BTN} border border-slate-200 text-slate-700`}>استئناف العمل</button>
                       )}
                       {may && step.status === 'DONE' && !step.reviewerId && (
                         <button type="button" onClick={() => setStep(step, { status: 'IN_PROGRESS' }, 'أُعيد فتح المهمة')} className={`${BTN} border border-slate-200 text-slate-700`}>إعادة فتح</button>
@@ -898,11 +944,11 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           <h2 className="font-bold text-slate-800 text-sm">سجل العمل</h2>
           {actor.canWork && open && (
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 if (!note.trim()) return;
                 const text = note;
-                if (act(() => apiService.addCardNote(card.id, text, undefined, decision && canDecide), decision && canDecide ? 'سُجّل القرار ووصل إلى كل من في التكليف' : 'وُثّقت الملاحظة ووصلت إلى صاحب القرار وصاحب المهمة الحالية')) {
+                if (await act(() => apiService.addCardNote(card.id, text, undefined, decision && canDecide), decision && canDecide ? 'سُجّل القرار ووصل إلى كل من في التكليف' : 'وُثّقت الملاحظة ووصلت إلى صاحب القرار وصاحب المهمة الحالية')) {
                   setNote('');
                   setDecision(false);
                 }

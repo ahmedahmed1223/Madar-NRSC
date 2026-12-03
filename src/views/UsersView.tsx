@@ -1,4 +1,4 @@
-import { confirmDialog, promptDialog } from '../services/dialogs';
+import { confirmDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
 import { matchesQuery } from '../shared/search';
 import { SortTh, sortList, usePersistentSort } from '../components/common/SortHeader';
@@ -16,8 +16,9 @@ import { ApiService } from '../services/api';
 import { authClient } from '../services/authClient';
 import { dataStore } from '../services/dataStore';
 import { RbacService, RoleDefinition, findUserRole } from '../services/rbacService';
-import { temporaryPassword, webRandom } from '../shared/passwords';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
+import { AccountSecuritySettings } from '../components/users/AccountSecuritySettings';
+import { UserSecurityDialog } from '../components/users/UserSecurityDialog';
 import { UserFormModal } from '../components/users/UserFormModal';
 import { RoleEditModal } from '../components/users/RoleEditModal';
 import { PermissionsWorkspace } from '../components/users/PermissionsWorkspace';
@@ -95,6 +96,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
   };
 
   // Modals
+  const [securityUser, setSecurityUser] = useState<User>();
+  const [securityPolicyOpen, setSecurityPolicyOpen] = useState(false);
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [userToEdit, setUserToEdit] = useState<User | null>(null);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
@@ -110,6 +113,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
   const canManageRoles = can('users.manage_roles_permissions');
   /** Super-admin accounts are only managed by a super admin. */
   const canTouch = (u: User) => u.role !== 'SUPER_ADMIN' || isSuper;
+  const accountSecurityAction = (user: User) => (canCreate || canSuspend) &&
+    (isSuper || user.id === currentUser.id || !['ADMIN', 'SUPER_ADMIN'].includes(user.role)) && (
+      <button type="button" className={ICON_BTN + ' text-slate-700 hover:bg-blue-50 hover:text-blue-800'}
+        aria-label={'أمان حساب ' + user.fullName} title="أمان الحساب" onClick={() => setSecurityUser(user)}>
+        <KeyRound className="size-4" aria-hidden="true" />
+      </button>
+    );
   const denyRoles = () => {
     notify({ type: 'warning', message: 'صلاحياتك لا تسمح بإدارة الأدوار والصلاحيات' });
     return false;
@@ -221,18 +231,6 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
       showToast(`تم إلغاء التحقق بخطوتين للمستخدم ${user.fullName}`);
     } catch (e: any) {
       notify({ type: 'warning', message: e.message || 'تعذر إلغاء التحقق بخطوتين' });
-    }
-  };
-
-  /** Issues a random temporary password (no look-alike characters); it must be replaced at next sign-in and expires if unused. */
-  const handleResetPassword = async (user: User) => {
-    if (!(await confirmDialog(`إصدار كلمة مرور مؤقتة جديدة لـ ${user.fullName}؟ تُنهى جلساته الحالية.`))) return;
-    const temp = temporaryPassword(webRandom);
-    try {
-      await authClient.setUserPassword(user.id, temp);
-      await promptDialog({ title: 'كلمة المرور المؤقتة', message: `انسخها وسلّمها إلى ${user.fullName} بشكل آمن. تصلح لأول دخول فقط ويُطلب تغييرها فوراً، وتنتهي صلاحيتها إن لم تُستخدم خلال المدة التي يحددها الخادم (72 ساعة افتراضياً).`, defaultValue: temp, copyOnly: true });
-    } catch (e: any) {
-      notify({ type: 'warning', message: e.message || 'تعذر إعادة تعيين كلمة المرور' });
     }
   };
 
@@ -351,7 +349,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
       )}
 
       {/* Header & Main Actions */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="workspace-heading">
         <div>
           <div>
             <div>
@@ -362,6 +360,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
+          {canManageRoles && can('system.settings') && (
+            <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50"
+              onClick={() => setSecurityPolicyOpen(true)}>
+              <KeyRound className="size-4" aria-hidden="true" /> سياسة الدخول وكلمات المرور
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportRoster}
@@ -666,23 +670,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
                     </div>
 
                     {/* Card Actions Footer */}
-                    <div className="p-3 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-2">
-                      {canCreate && canTouch(user) && (
-                      <button
-                        type="button"
-                        onClick={() => handleResetPassword(user)}
-                        disabled={isCurrentActive}
-                        title={isCurrentActive ? undefined : 'إصدار كلمة مرور مؤقتة'}
-                        className={`min-h-11 sm:min-h-9 text-xs font-bold px-3 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-                          isCurrentActive
-                            ? 'bg-blue-100 text-blue-700 cursor-default'
-                            : 'bg-white hover:border-blue-300 hover:text-blue-800 text-slate-700 border border-slate-200'
-                        }`}
-                      >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        <span>{isCurrentActive ? 'الحساب الحالي' : 'كلمة مرور مؤقتة'}</span>
-                      </button>
-                      )}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/80 p-2">
+                      {accountSecurityAction(user)}
 
                       <div className="flex items-center gap-1">
                         {!isCurrentActive && canSuspend && canTouch(user) && (
@@ -817,17 +806,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
 
                           <td className="p-3 text-center">
                             <div className="flex items-center justify-center gap-1.5">
-                              {canCreate && canTouch(user) && (
-                              <button
-                                type="button"
-                                onClick={() => handleResetPassword(user)}
-                                disabled={isCurrent}
-                                className="min-h-11 sm:min-h-9 px-2.5 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-800 rounded-lg text-2xs font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                                title="إصدار كلمة مرور مؤقتة"
-                              >
-                                كلمة مرور مؤقتة
-                              </button>
-                              )}
+                              {accountSecurityAction(user)}
                               {!isCurrent && canSuspend && canTouch(user) && (
                                 <button type="button" onClick={() => void handleRevokeSessions(user)} className={`${ICON_BTN} text-slate-600 hover:text-rose-700 hover:bg-rose-50`} title="إنهاء الجلسات على كل الأجهزة" aria-label={`إنهاء جلسات ${user.fullName}`}>
                                   <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
@@ -897,6 +876,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
       )}
 
       {/* MODALS */}
+      {securityPolicyOpen && <AccountSecuritySettings onClose={() => setSecurityPolicyOpen(false)} />}
+      {securityUser && <UserSecurityDialog key={securityUser.id} user={securityUser} onClose={() => setSecurityUser(undefined)} />}
       <UserFormModal
         isOpen={isUserModalOpen}
         onClose={() => setIsUserModalOpen(false)}

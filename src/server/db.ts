@@ -1582,13 +1582,14 @@ export class NewsroomDatabase {
   }
 
   recordFailedLogin(userId: string, maxAttempts: number, lockMs: number) {
-    const cred = this.getCredentials(userId);
-    if (!cred) return;
-    const attempts = cred.failedAttempts + 1;
-    const lockedUntil = attempts >= maxAttempts ? new Date(Date.now() + lockMs).toISOString() : null;
-    this.db
-      .prepare('UPDATE user_credentials SET failed_attempts = ?, locked_until = ? WHERE user_id = ?')
-      .run(lockedUntil ? 0 : attempts, lockedUntil, userId);
+    const now = Date.now();
+    const cutoff = new Date(now).toISOString();
+    this.db.prepare(
+      'UPDATE user_credentials SET ' +
+      'locked_until = CASE WHEN failed_attempts + 1 >= ? THEN ? ELSE NULL END, ' +
+      'failed_attempts = CASE WHEN failed_attempts + 1 >= ? THEN 0 ELSE failed_attempts + 1 END ' +
+      'WHERE user_id = ? AND (locked_until IS NULL OR locked_until <= ?)'
+    ).run(maxAttempts, new Date(now + lockMs).toISOString(), maxAttempts, userId, cutoff);
   }
 
   resetFailedLogins(userId: string) {

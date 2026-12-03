@@ -191,7 +191,19 @@ test("unified approvals preview approves a review task and returns another with 
 			.click();
 		const dialog = page.getByRole("dialog");
 		await expect(dialog.getByText(/submitted output/)).toBeVisible();
-		await dialog.getByRole("button", { name: "اعتماد", exact: true }).click();
+		let confirmWrite!: () => void;
+		const holdWrite = new Promise<void>((resolve) => { confirmWrite = resolve; });
+		await page.route("**/api/v1/data/sync", async (route) => {
+			await holdWrite;
+			await route.continue();
+		}, { times: 1 });
+		try {
+			await dialog.getByRole("button", { name: "اعتماد", exact: true }).click();
+			await expect(dialog.getByText("جارٍ تأكيد القرار مع الخادم…")).toBeVisible();
+			await expect(dialog.getByRole("button", { name: "اعتماد", exact: true })).toBeDisabled();
+		} finally {
+			confirmWrite();
+		}
 		await expect(dialog).toHaveCount(0);
 		await panel
 			.getByRole("listitem")

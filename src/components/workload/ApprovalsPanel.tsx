@@ -44,7 +44,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 		],
 		30_000,
 	);
-	const [selected, setSelected] = useState<string | null>(null);
+	const [selected, setSelected] = useState<ApprovalQueueItem | null>(null);
 	const [selectedStory, setSelectedStory] = useState<string | null>(null);
 	const [note, setNote] = useState("");
 	const [due, setDue] = useState("");
@@ -90,7 +90,8 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 		can,
 		canManageTask,
 	});
-	const item = items.find((i) => i.key === selected);
+	const currentItem = items.find((i) => i.key === selected?.key);
+	const item = currentItem ?? (busy ? selected : null);
 	const actor = {
 		id: currentUser.id,
 		canApprove: can("bulletins.approve"),
@@ -129,7 +130,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 		? transitionDenial(can, currentUser.id, news, "APPROVED")
 		: null;
 	const decide = async (approve: boolean) => {
-		if (busy || !item || apiService.getCurrentUser().id !== currentUser.id)
+		if (busy || !currentItem || !item || apiService.getCurrentUser().id !== currentUser.id)
 			return;
 		if (!approve && !note.trim()) {
 			setFeedback("اذكر سبب الإعادة أو الرفض.");
@@ -223,7 +224,8 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 		}
 	};
 	const open = (entry: ApprovalQueueItem) => {
-		setSelected(entry.key);
+		if (busy) return;
+		setSelected(entry);
 		setNote("");
 		setDue("");
 		setFeedback("");
@@ -285,6 +287,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 						<button
 							type="button"
 							className={button}
+							disabled={busy}
 							onClick={() => open(entry)}
 						>
 							معاينة واتخاذ القرار
@@ -305,6 +308,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 						<button
 							type="button"
 							className={button}
+							disabled={busy}
 							onClick={() => setSelectedStory(s.id)}
 						>
 							معاينة واعتماد القصة
@@ -369,6 +373,7 @@ export function ApprovalsPanel({ currentUser }: { currentUser: User }) {
 									: "إعادة للتعديل مع الملاحظة"}
 							</button>
 						</div>
+						{busy && <p role="status">جارٍ تأكيد القرار مع الخادم…</p>}
 						{feedback && <p role="status">{feedback}</p>}
 					</div>
 				</Modal>

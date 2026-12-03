@@ -6,6 +6,7 @@ interface Props {
   departments: Department[];
   stations: readonly { id: string; name: string }[];
   users: readonly { id: string; fullName: string }[];
+  visibleIds?: ReadonlySet<string>;
   editor?: {
     selectedId?: string;
     onSelect: (id: string) => void;
@@ -18,7 +19,7 @@ interface Props {
 const ACTION = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 const CARD = 'block w-full min-h-11 min-w-0 rounded-lg border px-3 py-2 text-start [overflow-wrap:anywhere]';
 
-export function DepartmentChart({ departments, stations, users, editor }: Props) {
+export function DepartmentChart({ departments, stations, users, editor, visibleIds: filteredIds }: Props) {
   const chartId = useId();
   const [sourceId, setSourceId] = useState<string>();
   const selected = departments.find(d => d.id === editor?.selectedId);
@@ -32,7 +33,8 @@ export function DepartmentChart({ departments, stations, users, editor }: Props)
     focusControl(chartId + source.id);
   };
 
-  const visible = editor ? departments : departments.filter(d => !d.archived);
+  const visible = (editor ? departments : departments.filter(d => !d.archived))
+    .filter(department => source || !filteredIds || filteredIds.has(department.id));
   const visibleIds = new Set(visible.map(d => d.id));
   const children = new Map<string, Department[]>();
   for (const department of visible) {
@@ -143,8 +145,9 @@ export function DepartmentChart({ departments, stations, users, editor }: Props)
           </div>
         </div>
       )}
-      <div className="max-h-[33rem] overflow-auto px-3 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 sm:px-4"
+      <div className="max-h-[min(34rem,63dvh)] overflow-auto overscroll-contain px-3 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 sm:px-4"
         role="group" aria-label="التسلسل الإداري للأقسام" tabIndex={0}>
+        {!visible.length && <p role="status" className="p-2 text-sm text-slate-700">لا أقسام تطابق معايير العرض.</p>}
         <ul className="grid items-start gap-3 @sm:grid-cols-2">{children.get('')?.map(department => renderBranch(department))}</ul>
       </div>
     </section>

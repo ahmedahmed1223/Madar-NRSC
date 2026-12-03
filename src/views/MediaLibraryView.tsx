@@ -421,7 +421,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="workspace-heading">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <ImageIcon className="w-5 h-5 text-blue-600" />

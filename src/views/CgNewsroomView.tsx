@@ -55,9 +55,9 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const panel = { station, canEdit, canAir, onConnection: setConnection };
   const operator = apiService.getCurrentUser();
   const canMonitor = RbacService.canOpenScreen(operator, 'monitor-room');
-  return <section className="min-w-0 space-y-3">
+  return <section className="@container min-w-0 space-y-3">
     <header className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h1 className="text-xl font-bold">إدارة الجرافيك</h1>
         <label className="flex min-w-0 max-w-full items-center gap-2 text-xs font-semibold text-slate-700">
           <span className="shrink-0">المحطة</span>
@@ -66,7 +66,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
           </select>
         </label>
       </div>
-      <div className="flex flex-col gap-2 border-y border-slate-200 py-2 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700">
           {active && active !== 'local' && <span role="status" className="inline-flex items-center gap-1.5 font-semibold">
             <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' + (status?.error ? 'bg-amber-600' : status?.checkedAt ? 'bg-emerald-600' : 'bg-slate-400')} />
@@ -79,7 +79,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
           {linked && identity.pending && <span role="status">جارٍ التحقق من صلاحيات مشغّل الجسر…</span>}
         </div>
         <div className={cgRow}>
-          {canMonitor && <button type="button" className={cgButton + ' inline-flex items-center gap-1.5'}
+          {canMonitor && <button type="button" className={cgButton + ' inline-flex items-center gap-1.5 whitespace-normal'}
             aria-label="فتح مراقبة المحطة" onClick={() => navigateTo.emit('/monitor-room/' + encodeURIComponent(station.id))}>
             <Tv size={16} aria-hidden="true" /><span><span className="hidden sm:inline">فتح </span>مراقبة المحطة</span>
           </button>}

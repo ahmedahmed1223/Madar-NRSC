@@ -35,6 +35,23 @@ test('configured CG newsroom renders all three desks on mobile with playout disa
     expect(hitArea?.height).toBeGreaterThanOrEqual(44);
     await editUrgent.focus();
     await expect(editUrgent.locator('..').getByText('تحرير العاجل', { exact: true })).toBeVisible();
+    const table = page.getByRole('table', { name: 'جدول العواجل' });
+    const addButton = page.getByRole('button', { name: 'إضافة عاجل', exact: true });
+    await addButton.click();
+    const draft = table.getByRole('form', { name: 'إضافة عاجل إلى الجدول' });
+    await expect(draft.getByRole('textbox', { name: 'العنوان' })).toBeFocused();
+    await draft.getByRole('textbox', { name: 'العنوان' }).fill('مسودة عاجل');
+    await draft.getByRole('button', { name: 'إلغاء' }).click();
+    await expect(addButton).toBeFocused();
+    for (const width of [320, 768, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(table.getByRole('heading', { name: 'عاجل اختبار الجسر' })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      const rowHeight = (await editUrgent.boundingBox())?.height;
+      if (width === 320) expect(rowHeight).toBeGreaterThanOrEqual(44);
+      if (width >= 1440) expect(rowHeight).toBeLessThan(44);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('bulletins');
     await expect(page.getByRole('button', { name: 'فتح موجز اختبار الجسر' })).toBeVisible();
     await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('ticker');
@@ -162,6 +179,13 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد الإخفاء', exact: true }).click();
     await expect(liveStatus.getByText('لا يوجد عرض فردي أو دورة قابلة للتحكم من هذا الحساب')).toBeVisible();
     await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('ticker');
+    const editTicker = page.getByRole('button', { name: 'تعديل الخبر 1' });
+    await editTicker.click();
+    const tickerEditor = page.getByRole('form', { name: 'تعديل خبر الشريط' });
+    await expect(tickerEditor.getByLabel('نص الخبر')).toBeFocused();
+    await expect(tickerEditor.getByLabel('نص الخبر')).toHaveValue('خبر المسودة');
+    await expect(page.getByRole('button', { name: 'مراجعة النشر' })).toBeDisabled();
+    await tickerEditor.getByRole('button', { name: 'إلغاء' }).click();
     await page.getByRole('button', { name: 'مراجعة النشر' }).click();
     const publication = page.getByRole('dialog', { name: 'مراجعة نشر الشريط' });
     await publication.getByRole('button', { name: 'نشر الشريط الآن' }).click();

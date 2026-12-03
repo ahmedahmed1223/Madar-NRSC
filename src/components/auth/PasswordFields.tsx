@@ -1,5 +1,5 @@
 import { Eye, EyeOff } from 'lucide-react';
-import { MIN_PASSWORD_LENGTH, validatePasswordStrength } from '../../shared/passwords';
+import { passwordChecks, validatePasswordStrength, type PasswordRules } from '../../shared/passwords';
 
 export function PasswordVisibilityButton({ visible, onClick, className = '' }: {
   visible: boolean; onClick: () => void; className?: string;
@@ -11,13 +11,9 @@ export function PasswordVisibilityButton({ visible, onClick, className = '' }: {
   </button>;
 }
 
-export function PasswordFeedback({ password, confirmation }: { password: string; confirmation?: string }) {
-  const checks = [
-    { label: `${MIN_PASSWORD_LENGTH} أحرف على الأقل`, ok: password.length >= MIN_PASSWORD_LENGTH },
-    { label: 'تحتوي على حروف', ok: /[A-Za-z؀-ۿ]/.test(password) },
-    { label: 'تحتوي على أرقام', ok: /\d/.test(password) },
-  ];
-  const issue = password ? validatePasswordStrength(password) : null;
+export function PasswordFeedback({ password, confirmation, rules }: { password: string; confirmation?: string; rules?: PasswordRules }) {
+  const checks = passwordChecks(password, rules);
+  const issue = password ? validatePasswordStrength(password, rules) : null;
   const score = checks.filter(item => item.ok).length;
   return <div role="status" aria-live="polite" className="space-y-1 text-xs">
     {password && <>
@@ -26,7 +22,7 @@ export function PasswordFeedback({ password, confirmation }: { password: string;
       </p>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-slate-600">
         {checks.map(item => <span key={item.label} className={item.ok ? 'text-emerald-800' : ''}>{item.ok ? '✓' : '○'} {item.label}</span>)}
-        <span className="sr-only" role="progressbar" aria-label="مؤشر قوة كلمة المرور" aria-valuemin={0} aria-valuemax={3} aria-valuenow={score}>{score}/3</span>
+        <span className="sr-only" role="progressbar" aria-label="مؤشر قوة كلمة المرور" aria-valuemin={0} aria-valuemax={checks.length} aria-valuenow={score}>{score}/{checks.length}</span>
       </div>
     </>}
     {confirmation !== undefined && password && <p className={confirmation === password ? 'font-semibold text-emerald-800' : 'font-semibold text-rose-700'}>

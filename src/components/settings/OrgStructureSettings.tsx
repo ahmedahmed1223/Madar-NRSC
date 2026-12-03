@@ -41,6 +41,7 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
   const canEdit = RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings');
   const [departmentDirty, setDepartmentDirty] = useState(false);
   const [view, setView] = useState<View>('network');
+  const [matrixStation, setMatrixStation] = useState('');
   const settings = apiService.getSettings();
   const stations = [...stationsOf(settings)].sort((a, b) => Number(!!b.isMain) - Number(!!a.isMain));
   const groups = stationGroupsOf(settings);
@@ -51,8 +52,14 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
   const central = users.filter(user => !user.stationId || !stations.some(station => station.id === user.stationId));
   const rows = departmentRows(departments);
   const offered = new Map(stations.map(station => [station.id, new Set(departmentsAtStation(station.id, departments).map(department => department.id))]));
-  const count = (departmentId: string, stationId: string | null) =>
-    (stationId ? users.filter(user => user.stationId === stationId) : central).filter(user => departmentIdOf(user) === departmentId).length;
+  const centralIds = new Set(central.map(user => user.id));
+  const headcounts = new Map<string, number>();
+  for (const user of users) {
+    const key = JSON.stringify([departmentIdOf(user), centralIds.has(user.id) ? null : user.stationId]);
+    headcounts.set(key, (headcounts.get(key) || 0) + 1);
+  }
+  const count = (departmentId: string, stationId: string | null) => headcounts.get(JSON.stringify([departmentId, stationId])) ?? 0;
+  const shownStations = matrixStation ? stations.filter(station => station.id === matrixStation) : stations;
   const network = buildStationNetwork({ stations, stationGroups: groups, users });
   const changeView = async (next: View) => {
     if (next === view) return;
@@ -67,8 +74,8 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
   ];
 
   return (
-    <section className="space-y-5 py-4" aria-labelledby="org-structure-title">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <section className="min-w-0 space-y-3 py-2" aria-labelledby="org-structure-title">
+      <div className="workspace-heading">
         <div>
           <h2 id="org-structure-title" className="text-lg font-bold text-slate-900">الهيكل التنظيمي</h2>
           <p className="max-w-3xl text-sm text-slate-600">
@@ -107,25 +114,34 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
 
       {view === 'matrix' && <>
         <div className="space-y-2">
-          <h3 id="org-departments-title" className="text-sm font-bold text-slate-800">الأقسام في كل محطة</h3>
-          <p className="text-xs text-slate-600">عدد الزملاء النشطين في كل قسم. الشرطة تعني أن القسم غير موجود في تلك المحطة.</p>
+          <div className="workspace-heading">
+            <div>
+              <h3 id="org-departments-title" className="text-sm font-bold text-slate-800">الأقسام في كل محطة</h3>
+              <p className="text-xs text-slate-600">عدد الزملاء النشطين في كل قسم. الشرطة تعني أن القسم غير موجود في تلك المحطة.</p>
+            </div>
+            <select className="min-h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-sm" aria-label="المحطات في المصفوفة"
+              value={matrixStation} onChange={event => setMatrixStation(event.target.value)}>
+              <option value="">كل المحطات</option>
+              {stations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
+            </select>
+          </div>
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white" role="region" aria-labelledby="org-departments-title" tabIndex={0}>
             <table className="w-full text-right text-sm">
               <thead><tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-600">
                 <th scope="col" className="min-w-36 px-3 py-2.5">القسم</th>
-                {stations.map(station => <th key={station.id} scope="col" className="whitespace-nowrap px-3 py-2.5 text-center">{station.name}</th>)}
+                {shownStations.map(station => <th key={station.id} scope="col" className="whitespace-nowrap px-3 py-2.5 text-center">{station.name}</th>)}
                 <th scope="col" className="whitespace-nowrap px-3 py-2.5 text-center">بلا محطة</th>
                 <th scope="col" className="px-3 py-2.5 text-center">المجموع</th>
                 <th scope="col" className="min-w-36 px-3 py-2.5">رئيس القسم</th>
               </tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {rows.map(({ dept, depth }) => {
-                  const perStation = stations.map(station => offered.get(station.id)?.has(dept.id) ? count(dept.id, station.id) : null);
+                  const perStation = shownStations.map(station => offered.get(station.id)?.has(dept.id) ? count(dept.id, station.id) : null);
                   const centralCount = count(dept.id, null);
                   const total = perStation.reduce<number>((sum, value) => sum + (value || 0), 0) + centralCount;
                   return <tr key={dept.id} className="hover:bg-slate-50/60">
                     <th scope="row" className="px-3 py-2 text-right font-bold text-slate-800"><span style={{ paddingInlineStart: `${depth * 1.25}rem` }} className={`inline-block ${depth ? 'font-semibold text-slate-700' : ''}`}>{depth > 0 && <span className="me-1 text-slate-500" aria-hidden="true">└</span>}{dept.name}</span></th>
-                    {perStation.map((value, index) => <td key={stations[index].id} className="px-3 py-2 text-center tabular-nums">{value === null ? <span className="text-slate-500" title="القسم غير موجود في هذه المحطة">—<span className="sr-only">غير موجود</span></span> : <span className={value ? 'font-bold text-slate-900' : 'text-slate-500'}>{value}</span>}</td>)}
+                    {perStation.map((value, index) => <td key={shownStations[index].id} className="px-3 py-2 text-center tabular-nums">{value === null ? <span className="text-slate-500" title="القسم غير موجود في هذه المحطة">—<span className="sr-only">غير موجود</span></span> : <span className={value ? 'font-bold text-slate-900' : 'text-slate-500'}>{value}</span>}</td>)}
                     <td className="px-3 py-2 text-center tabular-nums"><span className={centralCount ? 'font-bold text-slate-900' : 'text-slate-500'}>{centralCount}</span></td>
                     <td className="px-3 py-2 text-center font-bold tabular-nums text-slate-900">{total}</td>
                     <td className="px-3 py-2 text-slate-700">{dept.headUserId ? nameOf(dept.headUserId) || 'حساب غير نشط' : <span className="text-slate-500">—</span>}</td>

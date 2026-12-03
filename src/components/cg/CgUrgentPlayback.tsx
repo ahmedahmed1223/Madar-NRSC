@@ -3,7 +3,7 @@ import { EyeOff, Pause, Pencil, Play, Radio, RefreshCw, SkipForward, Square } fr
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgIconButton, CgReview, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
+import { CgError, CgIconButton, CgReview, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
 import { CgUrgentExitTimer } from './CgUrgentExitTimer';
 import { type CgUrgentLive, staleScene, timerClock, timerTimestamp, verifyManualUrgent } from './cgUrgentTimer';
 import { CgUrgentOnAir, type CgUrgentAir, airReadingIsFresh, getTrackedUrgent, trackedSceneKey } from './CgUrgentOnAir';
@@ -133,10 +133,9 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           : !monitoring ? 'لم يُتح الجسر قراءة المشهد. تتوفر أوامر العرض اليدوي عند ظهوره.'
             : !tracked ? 'لا يوجد مشهد فردي مرصود يمكن التحكم فيه حاليًا.' : '';
   return <section className={cgPanel} aria-label="تشغيل العواجل">
-    <CgTitle title="تشغيل العواجل" />
-    <section aria-label="حالة العواجل على الهواء" className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+    <section aria-label="حالة العواجل على الهواء" className="space-y-1.5 rounded-lg bg-slate-50 p-2 sm:p-3">
       <div className={cgRow + ' justify-between'}>
-        <h3 className="text-sm font-bold">على الهواء الآن</h3>
+        <h3 className="text-base font-bold text-slate-900">على الهواء الآن</h3>
         <div className={cgRow}>
           <CgIconButton icon={RefreshCw} label="تحديث حالة العرض"
             disabled={command.busy || playback.pending || manual.pending || onAir.pending} onClick={() => void refresh()} />
@@ -193,13 +192,13 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
     <CgError error={(monitoring ? onAir.error : undefined) || playback.error || manual.error} />
     {!review && <CgError error={command.error} />}
     {reviewStale && <p role="status" className="text-sm text-amber-800">{invalidReview}</p>}
-    {!run && <div className="grid gap-2 border-t border-slate-200 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:items-end">
+    {!run && <div className="grid gap-2 border-t border-slate-200 pt-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:items-end">
       <label className="grid max-w-sm gap-1 text-xs font-semibold text-slate-700">نمط الدورة
         <select className={cgInput} value={mode} disabled={!canPreview} onChange={event => setMode(event.target.value as Mode)}>
           {modes.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select>
       </label>
-      <div className="grid grid-cols-2 items-stretch gap-2 lg:flex lg:justify-end">
+      <div className="grid grid-cols-2 items-stretch gap-1.5 lg:flex lg:justify-end">
         <button type="button" className={(selected.length ? cgButton : cgPrimary) + ' inline-flex items-center justify-center gap-1.5'}
           disabled={!canPreview} onClick={() => void reviewRun([])}>
           <Play size={16} aria-hidden="true" />مراجعة تشغيل الكل

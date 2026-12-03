@@ -29,7 +29,7 @@ const ZONES = ['Asia/Gaza', 'Asia/Jerusalem', 'Asia/Beirut', 'Europe/Istanbul', 
 const CATEGORY_COLORS = ['#0e7490', '#b91c1c', '#7c3aed', '#047857', '#b45309', '#1d4ed8', '#be185d', '#475569'];
 
 /** A strong first password for a new colleague, without look-alike characters (they change it at first sign-in). */
-const suggestPassword = () => temporaryPassword(webRandom);
+const suggestPassword = () => temporaryPassword(webRandom, authClient.getPasswordRules());
 
 /** Facts the progress is computed from, read from the live data. */
 function useFacts(open: boolean, currentUser: User) {
@@ -163,7 +163,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
   const hasPendingMember = Boolean(member.fullName.trim() || member.email.trim());
   const saveMember = async () => {
     if (!member.fullName.trim() || !/^\S+@\S+\.\S+$/.test(member.email.trim())) throw new Error('الاسم والبريد الإلكتروني الصحيح مطلوبان');
-    const weak = validatePasswordStrength(member.password);
+    const weak = validatePasswordStrength(member.password, authClient.getPasswordRules());
     if (weak) throw new Error(`كلمة المرور الأولى: ${weak}`);
     const role = roles.find((r) => r.id === member.roleId);
     const saved = await apiService.createUserWithPassword({
@@ -423,7 +423,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
                 <div>
                   <label htmlFor="setup-member-password" className={LABEL}>كلمة المرور الأولى</label>
                   <input id="setup-member-password" dir="ltr" required minLength={10} value={member.password} onChange={(e) => setMember({ ...member, password: e.target.value })} aria-describedby="setup-member-password-hint" className={`${INPUT} font-mono`} />
-                  <p id="setup-member-password-hint" className="text-xs text-slate-500 mt-1">10 أحرف على الأقل بحروف وأرقام.</p>
+                  <p id="setup-member-password-hint" className="text-xs text-slate-500 mt-1">الحد الأدنى {authClient.getPasswordRules().minLength} أحرف وفق سياسة الحسابات.</p>
                 </div>
                 <div className="sm:col-span-2 lg:col-span-3">
                   <button type="submit" disabled={busy} className="min-h-11 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-50">

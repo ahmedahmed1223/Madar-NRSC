@@ -1,16 +1,59 @@
 @layer components {
   .app-shell {
-    --workspace-gutter: clamp(0.875rem, 2vw, 2rem);
+    --workspace-gutter: clamp(0.75rem, 1.8vw, 2rem);
     --workspace-toolbar-height: 4rem;
   }
 
   .workspace-content {
     padding-inline: var(--workspace-gutter);
-    padding-block-start: var(--workspace-gutter);
+    padding-block-start: clamp(0.875rem, 1.35vw, 1.75rem);
+    min-inline-size: 0;
   }
 
   #app-main.workspace-content {
-    max-inline-size: 96rem;
+    max-inline-size: var(--workspace-measure, 96rem);
+  }
+
+  .workspace-content[data-layout='overview'] {
+    --workspace-measure: 88rem;
+  }
+
+  .workspace-content[data-layout='editorial'] {
+    --workspace-measure: 86rem;
+  }
+
+  .workspace-content[data-layout='reading'] {
+    --workspace-measure: 72rem;
+  }
+
+  .workspace-content[data-layout='administration'] {
+    --workspace-measure: 90rem;
+  }
+
+  .workspace-content[data-layout='broadcast'] {
+    --workspace-measure: 112rem;
+  }
+
+  .workspace-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: 0.625rem 1rem;
+    min-inline-size: 0;
+  }
+
+  .workspace-heading > :first-child {
+    flex: 1 1 19rem;
+    min-inline-size: 0;
+  }
+
+  .workspace-heading > :not(:first-child) {
+    max-inline-size: 100%;
+  }
+
+  .workspace-heading :is(h1, p) {
+    overflow-wrap: anywhere;
   }
 
   .app-scroll {

@@ -40,3 +40,47 @@ test('calendar modes and announcement history remain usable across phone, tablet
     expect(session.errors).toEqual([]);
   } finally { await session.close(); }
 });
+
+test('workspace profiles give each newsroom section usable space at phone and desktop widths', async ({ browser }) => {
+  test.setTimeout(180000);
+  const session = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const { page } = session;
+  const screens = [
+    ['/', 'overview'], ['/work-log', 'operational'], ['/work-calendar', 'operational'], ['/my-roster', 'operational'],
+    ['/messages', 'operational'], ['/tasks', 'operational'], ['/personal-tasks', 'operational'], ['/cards', 'operational'],
+    ['/requests', 'operational'], ['/personal-notes', 'reading'], ['/announcements', 'operational'], ['/alerts', 'reading'],
+    ['/news', 'operational'], ['/news/new', 'editorial'], ['/wires', 'operational'], ['/breaking', 'broadcast'],
+    ['/monitor-room', 'broadcast'], ['/bulletins', 'operational'], ['/stories', 'operational'], ['/diary', 'operational'],
+    ['/episodes', 'operational'], ['/programs', 'operational'], ['/calendar', 'operational'], ['/guests', 'operational'],
+    ['/on-air', 'broadcast'], ['/studio-screen', 'broadcast'], ['/media', 'operational'], ['/bookings', 'operational'],
+    ['/work-log-reports', 'operational'], ['/workload', 'operational'], ['/roster', 'operational'], ['/reports', 'operational'],
+    ['/audit', 'operational'], ['/trash', 'operational'], ['/users', 'operational'], ['/settings', 'administration'],
+    ['/work-log-settings', 'administration'], ['/help', 'reading'], ['/guide', 'reading'], ['/whats-new', 'reading'],
+  ];
+  try {
+    const area = page.locator('#app-main');
+    for (const [path, profile] of screens) {
+      await page.goto(path);
+      await expect(area, path).toHaveAttribute('data-layout', profile);
+      await expect(area.locator('.workspace-loading'), path).toHaveCount(0);
+      await expect(area.getByRole('heading', { name: 'تعذّر عرض هذه الصفحة', exact: true }), path).toHaveCount(0);
+      for (const width of [320, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect.poll(() => area.evaluate(root => {
+          const bounds = root.getBoundingClientRect();
+          return Math.max(0, -bounds.left, bounds.right - document.documentElement.clientWidth, root.scrollWidth - root.clientWidth);
+        }), path + ' width ' + width).toBeLessThanOrEqual(2);
+      }
+    }
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const measure = async (path: string) => {
+      await page.goto(path);
+      await expect(area.locator('.workspace-loading')).toHaveCount(0);
+      return (await area.boundingBox())!.width;
+    };
+    const readingWidth = await measure('/guide');
+    const broadcastWidth = await measure('/breaking');
+    expect(broadcastWidth).toBeGreaterThan(readingWidth + 100);
+    expect(session.errors).toEqual([]);
+  } finally { await session.close(); }
+});

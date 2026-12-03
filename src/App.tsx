@@ -51,6 +51,7 @@ import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
 import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsModal';
 import { isEditingTarget, matchesShortcutKey } from './shared/keyboard';
 import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle } from './services/router';
+import { workspaceLayoutFor } from './shared/workspaceLayout';
 import { browserAddress, writeBrowserHistory } from './services/browserHistory';
 import { navigateTo, routeChanged, setupCommand, type SetupCommand } from './services/uiEvents';
 import { TourHost } from './components/help/TourHost';
@@ -949,7 +950,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
               تحذير تخزين: {storageWarning}
             </div>
           )}
-          <main id="app-main" tabIndex={-1} className="workspace-content flex-1 w-full mx-auto pb-12">
+          <main id="app-main" tabIndex={-1} data-layout={workspaceLayoutFor(activeNav, Boolean(activeBulletinId))}
+            className="workspace-content flex-1 w-full mx-auto pb-12">
             <ViewErrorBoundary key={`${activeNav}:${activeBulletinId || ''}:${selectedEpisodeId || ''}`} onHome={() => setActiveNav('dashboard')}>
             <Suspense
               fallback={<div role="status" className="workspace-loading text-sm font-semibold text-slate-600">جارٍ تحميل {screenTitle(activeNav).split(' · ')[0]}…</div>}

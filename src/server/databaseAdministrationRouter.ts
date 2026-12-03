@@ -1,3 +1,4 @@
+import { readAccountSecurityPolicy } from './accountSecurity';
 import { Router, type Request, type Response, type NextFunction, type RequestHandler } from 'express';
 import path from 'node:path';
 import type { User } from '../types';
@@ -282,7 +283,8 @@ export function databaseAdministrationRouter(options: {
     const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     if (!fullName || fullName.length > 120 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'أدخل اسم المسؤول وبريداً إلكترونياً صالحاً');
-    const weak = validatePasswordStrength(password);
+    const security = readAccountSecurityPolicy(db, config);
+    const weak = validatePasswordStrength(password, security);
     if (weak) throw new HttpError(400, weak);
     const hash = await hashPassword(password);
     const id = newId('usr');
@@ -291,7 +293,7 @@ export function databaseAdministrationRouter(options: {
       const user: User = { id, fullName, email, role, avatarUrl: '/icon.svg', jobTitle: 'مسؤول النظام', department: 'غرفة التحرير', departmentId: 'newsroom', isActive: true, createdAt: new Date().toISOString() };
       db.writeRow('users', id, user, db.positionBounds('users').max + 1, actor.id);
       db.setPassword(id, email, hash, true);
-      markTemporaryPassword(db, id, config.tempPasswordHours);
+      markTemporaryPassword(db, id, security.temporaryHours);
       audit(actor, 'USER_CREATED', 'USER', id, 'SECURITY', `إنشاء حساب مسؤول من معالج الإعداد (${role})`, req.ip);
     });
     changed();

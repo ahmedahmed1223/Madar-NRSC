@@ -3,6 +3,11 @@ import type { User } from '../types';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import type { SyncService } from './sync';
+import { randomInt } from 'node:crypto';
+import { ACCOUNT_SECURITY_KEY, readAccountSecurityPolicy } from './accountSecurity';
+import { parseAccountSecurityPolicy } from '../shared/accountSecurity';
+import { temporaryPassword } from '../shared/passwords';
+import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { newId } from '../shared/ids';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { resolveColorPalette } from '../shared/appearancePalette';
@@ -13,8 +18,8 @@ import { generateTotpSecret, otpauthUrl, verifyTotp } from './totp';
 import { departmentsOf } from '../shared/departments';
 import { accountSecurityAdminError } from './permissionChanges';
 import {
-  LOCKOUT_MS, MAX_FAILED_LOGINS, buildAuthContext, clearSessionCookie, getDummyHash,
-  hashPassword, loadRoles, markTemporaryPassword, temporaryPasswordExpired, newSessionToken,
+  buildAuthContext, clearSessionCookie, getDummyHash,
+  hashPassword, loadRoles, markTemporaryPassword, tempPasswordKey, temporaryPasswordExpired, newSessionToken,
   refreshOfflineWorkLogSessionCookie, requireAuth, requirePermission, sessionIdFromToken, setSessionCookie,
   validatePasswordStrength, verifyPassword,
 } from './auth';
@@ -39,10 +44,12 @@ export function authenticationRouter(options: {
 }) {
   const app = Router();
   const { db, config, sync, audit, loginIpLimiter, loginAccountLimiter, HttpError, changed, maxSessions } = options;
+  const policy = () => readAccountSecurityPolicy(db, config);
   const publicUser = (user: User, mustChangePassword: boolean, permissions: string[]) => ({
     user,
     mustChangePassword,
     permissions,
+    passwordRules: (() => { const { minLength, complexity } = policy(); return { minLength, complexity }; })(),
     setupReviewId: permissions.includes('system.settings') ? db.getMeta('setup_review') || undefined : undefined,
   });
 
@@ -62,20 +69,24 @@ export function authenticationRouter(options: {
         await verifyPassword(password, await getDummyHash());
         throw invalid;
       }
-      if (cred.lockedUntil && new Date(cred.lockedUntil).getTime() > Date.now()) {
-        throw new HttpError(423, 'تم قفل الحساب مؤقتاً بسبب محاولات دخول فاشلة متكررة، حاول بعد 15 دقيقة', 'LOCKED');
+      const remaining = cred.lockedUntil ? Date.parse(cred.lockedUntil) - Date.now() : 0;
+      if (remaining > 0) {
+        res.setHeader('Retry-After', String(Math.ceil(remaining / 1000)));
+        throw new HttpError(423, 'تم قفل الحساب مؤقتاً بسبب محاولات دخول فاشلة متكررة. أعد المحاولة بعد ' +
+          Math.ceil(remaining / 60000) + ' دقيقة أو راجع مدير النظام.', 'LOCKED');
       }
+      const loginPolicy = policy();
       const ok = await verifyPassword(password, cred.passwordHash);
       const user = db.getRow('users', cred.userId)?.d as User | undefined;
       if (!ok) {
-        db.recordFailedLogin(cred.userId, MAX_FAILED_LOGINS, LOCKOUT_MS);
+        db.recordFailedLogin(cred.userId, loginPolicy.maxAttempts, loginPolicy.lockMinutes * 60000);
         audit(user ?? null, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `محاولة دخول فاشلة للحساب ${email}`, req.ip);
         throw invalid;
       }
       if (!user || user.isActive === false || user.deletedAt) throw new HttpError(403, 'الحساب موقوف، يرجى مراجعة مدير النظام', 'INACTIVE');
       if (cred.mustChangePassword && temporaryPasswordExpired(db, cred.userId)) {
         audit(user, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `كلمة مرور مؤقتة منتهية الصلاحية للحساب ${email}`, req.ip);
-        throw new HttpError(401, `انتهت صلاحية كلمة المرور المؤقتة (${config.tempPasswordHours} ساعة)؛ اطلب من مدير النظام إصدار كلمة جديدة`, 'TEMP_PASSWORD_EXPIRED');
+        throw new HttpError(401, 'انتهت صلاحية كلمة المرور المؤقتة؛ اطلب من مدير النظام إصدار كلمة جديدة', 'TEMP_PASSWORD_EXPIRED');
       }
 
       if (cred.totpEnabled && cred.totpSecret) {
@@ -83,7 +94,7 @@ export function authenticationRouter(options: {
         if (!code) throw new HttpError(401, 'أدخل رمز التحقق من تطبيق المصادقة', 'TOTP_REQUIRED');
         const counter = verifyTotp(cred.totpSecret, code, cred.totpLastCounter);
         if (counter === null) {
-          db.recordFailedLogin(cred.userId, MAX_FAILED_LOGINS, LOCKOUT_MS);
+          db.recordFailedLogin(cred.userId, loginPolicy.maxAttempts, loginPolicy.lockMinutes * 60000);
           audit(user, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `رمز تحقق ثنائي خاطئ للحساب ${email}`, req.ip);
           throw new HttpError(401, 'رمز التحقق غير صحيح أو مستخدم مسبقاً', 'TOTP_INVALID');
         }
@@ -196,7 +207,7 @@ export function authenticationRouter(options: {
       if (!cred || typeof currentPassword !== 'string' || !(await verifyPassword(currentPassword, cred.passwordHash))) {
         throw new HttpError(400, 'كلمة المرور الحالية غير صحيحة');
       }
-      const weak = validatePasswordStrength(newPassword);
+      const weak = validatePasswordStrength(newPassword, policy());
       if (weak) throw new HttpError(400, weak);
       if (newPassword === currentPassword) throw new HttpError(400, 'يجب أن تختلف كلمة المرور الجديدة عن الحالية');
       db.setPassword(user.id, cred.email, await hashPassword(newPassword), false);
@@ -210,7 +221,8 @@ export function authenticationRouter(options: {
   app.post('/api/v1/users', requirePermission('users.create'), wrap(async (req, res) => {
     const input = req.body?.user;
     const password = req.body?.password;
-    const weak = validatePasswordStrength(password);
+    const security = policy();
+    const weak = validatePasswordStrength(password, security);
     if (weak) throw new HttpError(400, weak);
     const fullName = typeof input?.fullName === 'string' ? input.fullName.trim() : '';
     const email = typeof input?.email === 'string' ? input.email.trim().toLowerCase() : '';
@@ -227,29 +239,88 @@ export function authenticationRouter(options: {
     const result = sync.createAccount(req.auth!, id, profile, () => {
       if (db.getCredentialsByEmail(email)) throw new HttpError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
       db.setPassword(id, email, hash, true);
-      markTemporaryPassword(db, id, config.tempPasswordHours);
+      markTemporaryPassword(db, id, security.temporaryHours);
     }, req.ip);
     if (result.ok === false) throw new HttpError(result.code === 'FORBIDDEN' ? 403 : result.code === 'CONFLICT' ? 409 : 400, result.message || 'تعذر إنشاء الحساب');
     res.status(201).json({ success: true, row: result.row });
   }));
 
+  const canAccessPolicy = [requirePermission('system.settings'), requirePermission('users.manage_roles_permissions')];
+  const sendPolicy = (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ policy: policy(), attemptLimit: Math.min(20, config.loginRateLimitPer15Min) });
+  };
+  app.get('/api/v1/admin/account-security/policy', ...canAccessPolicy, sendPolicy);
+  app.put('/api/v1/admin/account-security/policy', ...canAccessPolicy, (req, res) => {
+    const next = parseAccountSecurityPolicy(req.body);
+    if (!next || next.maxAttempts > config.loginRateLimitPer15Min) throw new HttpError(400, 'راجع الحدود المسموح بها لسياسة تسجيل الدخول.');
+    db.setMeta(ACCOUNT_SECURITY_KEY, JSON.stringify(next));
+    audit(req.auth!.user, 'ACCOUNT_SECURITY_POLICY_UPDATE', 'SETTINGS', 'account-security', 'SECURITY',
+      'تحديث سياسة الدخول وكلمات المرور', req.ip);
+    sendPolicy(req, res);
+  });
+
+  const manageableAccount = (req: ApiRequest) => {
+    const target = db.getRow('users', req.params.id)?.d as User | undefined;
+    if (!target || target.deletedAt) throw new HttpError(404, 'المستخدم غير موجود');
+    const actor = req.auth!;
+    const settings = db.getRow('settings', 'singleton')?.d;
+    const denied = accountSecurityAdminError(actor, target, loadRoles(db), departmentsOf(settings));
+    if (denied) throw new HttpError(403, denied);
+    const scoped = actor.user.stationId || actor.user.managedStationIds?.length || actor.user.managedGroupIds?.length;
+    if (actor.user.role !== 'SUPER_ADMIN' && actor.user.role !== 'ADMIN' && scoped && target.id !== actor.user.id &&
+      (!target.stationId || !stationScope(stationsOf(settings), actor.user, stationGroupsOf(settings)).has(target.stationId))) {
+      throw new HttpError(403, 'هذا الحساب خارج نطاق محطاتك.');
+    }
+    return target;
+  };
+
+  app.get('/api/v1/users/:id/security', requirePermission('users.view'), (req: ApiRequest, res) => {
+    const auth = req.auth!;
+    if (!auth.can('users.suspend_delete') && !auth.can('users.create')) throw new HttpError(403, 'صلاحياتك لا تسمح بإدارة أمان الحسابات.');
+    const target = manageableAccount(req);
+    const cred = db.getCredentials(target.id);
+    const lockedUntil = cred?.lockedUntil && Date.parse(cred.lockedUntil) > Date.now() ? cred.lockedUntil : null;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      lockedUntil, failedAttempts: cred?.failedAttempts ?? 0,
+      hasPassword: Boolean(cred), mustChangePassword: Boolean(cred?.mustChangePassword),
+      temporaryExpiresAt: cred?.mustChangePassword ? db.getMeta(tempPasswordKey(target.id)) || null : null,
+      canUnlock: auth.can('users.suspend_delete') && !!cred, canIssueTemporaryPassword: auth.can('users.create') && target.id !== auth.user.id,
+    });
+  });
+
+  app.post('/api/v1/users/:id/unlock', requirePermission('users.suspend_delete'), accountSecurityLimiter, (req: ApiRequest, res) => {
+    const target = manageableAccount(req);
+    if (!db.getCredentials(target.id)) throw new HttpError(404, 'لا توجد بيانات دخول لهذا الحساب.');
+    db.resetFailedLogins(target.id);
+    audit(req.auth!.user, 'ACCOUNT_UNLOCKED', 'USER', target.id, 'SECURITY', 'رفع قفل الدخول وتصفير المحاولات', req.ip);
+    res.json({ success: true });
+  });
+
   app.post(
     '/api/v1/users/:id/password',
     requirePermission('users.create'),
+    accountSecurityLimiter,
     wrap(async (req, res) => {
-      const target = db.getRow('users', req.params.id)?.d as User | undefined;
-      if (!target) throw new HttpError(404, 'المستخدم غير موجود');
-      const denied = accountSecurityAdminError(req.auth!, target, loadRoles(db), departmentsOf(db.getRow('settings', 'singleton')?.d));
-      if (denied) throw new HttpError(403, denied);
-      const weak = validatePasswordStrength(req.body?.password);
+      const target = manageableAccount(req);
+      const security = policy();
+      const generate = req.body?.generate === true;
+      const password = generate ? temporaryPassword(n => Array.from({ length: n }, () => randomInt(0x1_0000_0000)), security) : req.body?.password;
+      const weak = validatePasswordStrength(password, security);
       if (weak) throw new HttpError(400, weak);
       const owner = db.getCredentialsByEmail(target.email.toLowerCase());
       if (owner && owner.userId !== target.id) throw new HttpError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
-      db.setPassword(target.id, target.email.toLowerCase(), await hashPassword(req.body.password), true);
-      markTemporaryPassword(db, target.id, config.tempPasswordHours);
-      db.deleteUserSessions(target.id);
-      audit(req.auth!.user, 'PASSWORD_RESET', 'USER', target.id, 'SECURITY', `إصدار كلمة مرور مؤقتة للمستخدم ${target.fullName} (تنتهي بعد ${config.tempPasswordHours} ساعة)`, req.ip);
-      res.json({ success: true });
+      const hash = await hashPassword(password);
+      const issuedAt = Date.now();
+      db.transaction(() => {
+        db.setPassword(target.id, target.email.toLowerCase(), hash, true);
+        markTemporaryPassword(db, target.id, security.temporaryHours, issuedAt);
+        db.deleteUserSessions(target.id);
+      });
+      audit(req.auth!.user, 'PASSWORD_RESET', 'USER', target.id, 'SECURITY', 'إصدار كلمة مرور مؤقتة للمستخدم ' + target.fullName, req.ip);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ success: true, expiresAt: new Date(issuedAt + security.temporaryHours * 3600000).toISOString(), ...(generate ? { password } : {}) });
     })
   );
 

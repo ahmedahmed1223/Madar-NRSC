@@ -1,6 +1,7 @@
 import { taskAssigneeId } from './assignedWork';
 import { normalizeTaskStatus } from './taskWorkflow';
 import type { EditorialTask } from '../types';
+import type { CardLogEntry } from './productionCards';
 import type { WorkLogSource } from './workLogBatch';
 
 export interface CompletedWorkLogItem {
@@ -43,19 +44,40 @@ type CompletedStepSource = {
   stationId?: string;
 };
 
+export function reviewedStepDelivery(log: readonly CardLogEntry[] | undefined, stepId: string, completedAt: string) {
+  // The approval and the delivery are distinct server-stamped events. Read the
+  // final delivery immediately preceding this particular approval, not a later resubmission.
+  if (!log) return;
+  let accepted = false;
+  for (let index = log.length - 1; index >= 0; index--) {
+    const entry = log[index];
+    if (entry.stepId !== stepId) continue;
+    if (!accepted) {
+      accepted = entry.kind === 'STEP' && entry.at === completedAt &&
+        entry.fromStatus === 'IN_REVIEW' && entry.toStatus === 'DONE';
+      continue;
+    }
+    if (entry.kind === 'STEP' && (entry.toStatus === 'DONE' || entry.fromStatus === 'IN_REVIEW')) break;
+    if (entry.delivery === 'FINAL' && entry.byId) return entry;
+  }
+}
+
 export function completedCardStepWorkLog(
-  card: { id: string; title: string },
+  card: { id: string; title: string; log?: CardLogEntry[] },
   step: CompletedStepSource,
 ): CompletedWorkLogItem | null {
-  const employeeId = step.doneById || step.assigneeId;
-  if (step.status !== 'DONE' || !step.doneAt || !employeeId) return null;
+  if (step.status !== 'DONE' || !step.doneAt) return null;
+  const delivery = reviewedStepDelivery(card.log, step.id, step.doneAt);
+  const employeeId = delivery?.byId || step.doneById || step.assigneeId;
+  if (!employeeId) return null;
   return {
     id: `productionCard:${card.id}:${step.id}`,
     employeeId,
     title: step.title || card.title,
     completedAt: step.doneAt,
     departmentId: step.departmentId,
-    stationId: step.stationId,
+    stationId: delivery?.stationId || step.stationId,
+    ...(delivery && { reviewStatus: 'approved' as const }),
     source: { kind: 'productionCard', id: card.id },
     stepId: step.id,
   };

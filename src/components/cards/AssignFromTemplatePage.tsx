@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FormPage } from '../common/FormPage';
 import { apiService } from '../../services/api';
@@ -53,7 +54,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
   const [stationId, setStationId] = useState('');
   const [urgent, setUrgent] = useState(false);
   const [manualPicks, setManualPicks] = useState<Record<string, string>>({});
-  const { save, saving, error, reset, pending } = useConfirmedCardSave();
+  const { save, saving, error, status, reset, pending } = useConfirmedCardSave();
   const template: WorkflowTemplate | undefined = templates.find((t) => t.id === chosen);
   const selectTemplate = (id: string) => {
     setChosen(id);
@@ -104,7 +105,8 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
       return { ...card, reminderOptions };
     });
     if (saved) {
-      notify({ type: 'success', message: 'أُنشئ التكليف ووصل التنبيه للمكلفين' });
+      notify({ type: 'success', message: saved.steps.some(step => !step.assigneeId && !step.departmentId && !step.stationId) ?
+        'أُنشئ التكليف. بعض المهام تنتظر الإسناد.' : 'أُنشئ التكليف.' });
       onCreated(saved);
       onClose();
     }
@@ -117,7 +119,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
       ) : (
         <form onSubmit={submit} className="space-y-5 text-xs">
           <fieldset disabled={saving} className="min-w-0 space-y-5">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
             <div>
               <label htmlFor="asg-template" className={LABEL}>القالب</label>
               <select id="asg-template" value={chosen} onChange={(e) => selectTemplate(e.target.value)} className={INPUT}>
@@ -136,7 +138,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
             <label htmlFor="asg-brief" className={LABEL}>المطلوب إنجازه (اختياري)</label>
             <textarea id="asg-brief" rows={2} maxLength={5000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={template?.description || ''} className={INPUT} />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
               <label htmlFor="asg-due" className={LABEL}>موعد التسليم</label>
               <input id="asg-due" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} className={INPUT} />
@@ -195,7 +197,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
                       <div>
                         <label htmlFor={`asg-pick-${step.id}`} className="sr-only">منفّذ {stepTypeName(stepTypes, step.type)}</label>
                         <select id={`asg-pick-${step.id}`} value={picks[step.id] ?? ''} onChange={(e) => setManualPicks((p) => ({ ...p, [step.id]: e.target.value }))} className={INPUT}>
-                          <option value="">لم تُسند بعد</option>
+                          <option value="">ستبقى بانتظار الإسناد</option>
                           {candidates.length > 0 && (
                             <optgroup label="المطابقون للقاعدة">
                               {candidates.map((c) => (
@@ -239,11 +241,12 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
             </section>
           )}
 
-          {error && <p role="alert" className="p-2 rounded-lg bg-rose-50 text-rose-700 font-bold">{error}</p>}
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onClick={onClose} className="min-h-11 px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl">إلغاء</button>
+          {preview?.steps.some(step => !step.assigneeId && !step.departmentId && !step.stationId) &&
+            <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">يمكن الحفظ الآن. المهام بلا إسناد تنتظر تحديد الجهة المنفذة.</p>}
+          <FormSaveBar saving={saving} error={error || undefined} status={status || (!title.trim() ? 'أدخل عنوان التكليف للمتابعة.' : undefined)}>
+            <button type="button" disabled={saving} onClick={onClose} className="min-h-11 px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl">إلغاء</button>
             <button type="submit" disabled={!template || !title.trim()} className="min-h-11 px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-50">{saving ? 'جارٍ حفظ التكليف…' : 'إنشاء التكليف'}</button>
-          </div>
+          </FormSaveBar>
           </fieldset>
         </form>
       )}

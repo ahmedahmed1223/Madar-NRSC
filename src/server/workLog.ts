@@ -11,7 +11,7 @@ import { normalizeWorkLogTags, WORK_LOG_LONG_TEXT_MAX, WORK_LOG_MAX_FIELDS, work
 import { workLogEntryTitle } from '../shared/workLogEntryTitle';
 import { workLogReport, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
 import type { CollectionName } from '../shared/collections';
-import { completedTaskWorkLog, completedCardStepWorkLog, pendingCgWorkLog, type CompletedWorkLogItem } from '../shared/workLogCompletedWork';
+import { completedTaskWorkLog, completedCardStepWorkLog, pendingCgWorkLog, reviewedStepDelivery, type CompletedWorkLogItem } from '../shared/workLogCompletedWork';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { User } from '../types';
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
@@ -461,7 +461,24 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   const completionDate = (entry: CompletedWorkLogItem & { workDate?: string }, timeZone: string) =>
     entry.workDate || stationWall(Date.parse(entry.completedAt), timeZone).date;
   const completions = (auth: AuthContext, allows: (item: CompletedWorkLogItem) => boolean) => {
-    const durable = db.listCollection('workLogCompletions').map(row => row.d as CompletedWorkLogItem);
+    const cards = db.listCollection('productionCards');
+    const cardsById = new Map(cards.map(row => [row.id, row.d]));
+    const list = departmentsOf(settingsForWork());
+    const durable = db.listCollection('workLogCompletions').map(row => {
+      const item = row.d as CompletedWorkLogItem;
+      if (item.source.kind !== 'productionCard' || !item.stepId || item.reviewStatus === 'approved') return item;
+      const card = cardsById.get(item.source.id);
+      const delivery = reviewedStepDelivery(card?.log, item.stepId, item.completedAt);
+      if (!delivery?.byId) return item;
+      const employee = lookup('users', delivery.byId);
+      const step = card?.steps?.find((value: { id: string; doneAt?: string }) =>
+        value.id === item.stepId && value.doneAt === item.completedAt);
+      return {
+        ...item, employeeId: delivery.byId, reviewStatus: 'approved' as const,
+        departmentId: step?.departmentId || (employee && findDepartmentId(employee, list)) || item.departmentId,
+        stationId: delivery.stationId || step?.stationId || item.stationId,
+      };
+    });
     const archived = new Set(durable.map(item => item.id));
     const timeZone = zone();
     const profiledTasks = new Set(db.listCollection('workLogEntries').flatMap(({ d }) =>
@@ -471,7 +488,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         ? [JSON.stringify([d.employeeId, d.source.id, d.workDate])] : []));
     const current = [
       ...db.listCollection('tasks').flatMap(row => completedTaskWorkLog(row.d) ?? []),
-      ...db.listCollection('productionCards').flatMap(row =>
+      ...cards.flatMap(row =>
         (row.d.steps ?? []).flatMap((step: Parameters<typeof completedCardStepWorkLog>[1]) => completedCardStepWorkLog(row.d, step) ?? [])),
     ].filter(entry => !archived.has(workLogCompletionKey(entry)));
     return [...durable, ...current].filter(allows).filter(entry => {

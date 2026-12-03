@@ -76,5 +76,15 @@ describe('configured step review', () => {
     expect(await edit(worker, card => delivery(card, 'delivery-c', 'المحاور النهائية'))).toMatchObject({ ok: true });
     expect(await edit(reviewer, card => step(card, 'copy', { status: 'DONE' }))).toMatchObject({ ok: true });
     expect(await edit(editor, card => ({ ...card, status: 'CLOSED' }))).toMatchObject({ ok: true });
+    const achievements = server.db.listCollection('workLogCompletions')
+      .filter(row => row.d.source.id === cardId && row.d.stepId === 'copy');
+    expect(achievements.length).toBeGreaterThan(0);
+    expect(achievements.every(row => row.d.employeeId === 'usr-3' && row.d.reviewStatus === 'approved')).toBe(true);
+    // An earlier release saved the approver as the worker. Reports can repair it from the retained delivery evidence.
+    const legacy = achievements[0];
+    server.db.writeRow('workLogCompletions', legacy.id, { ...legacy.d, employeeId: 'usr-10', reviewStatus: undefined }, legacy.p, null);
+    const ownWork = (await worker.get('/api/v1/work-log/mine').expect(200)).body.items;
+    expect(ownWork).toContainEqual(expect.objectContaining({ id: legacy.id, status: 'approved' }));
+
   });
 });

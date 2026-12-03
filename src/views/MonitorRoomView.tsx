@@ -229,8 +229,8 @@ export function MonitorRoomView(props: Props) {
   }, [user.id, version]);
 
   const station = stations?.find(item => item.id === stationId) ?? stations?.[0];
-  return <section aria-labelledby="monitor-room-title" dir="rtl" className="mx-auto min-w-0 max-w-screen-2xl space-y-4">
-    <header className="flex flex-wrap items-end justify-between gap-3">
+  return <section aria-labelledby="monitor-room-title" dir="rtl" className="min-w-0 space-y-3 sm:space-y-4">
+    <header className="workspace-heading">
       <div className="min-w-0">
         <h1 id="monitor-room-title" className="text-xl font-bold">غرفة المراقبة</h1>
         <p className="mt-1 text-sm text-slate-600">بث القنوات وخلاصات الأخبار حسب المحطة.</p>

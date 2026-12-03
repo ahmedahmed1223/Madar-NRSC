@@ -162,7 +162,7 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
   const page = (
     <section ref={pageRef} tabIndex={-1} className={`form-page w-full ${width} mx-auto space-y-4`} aria-label={title}>
       {/* A form page is a screen: its title is the strap, like every screen title (DESIGN.md). */}
-      <div className="flex items-start gap-3">
+      <div className="flex min-w-0 items-start gap-2 sm:gap-3">
         <button
           type="button"
           onClick={requestClose}
@@ -176,7 +176,7 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
           {subtitle && <p className="text-xs text-slate-600 mt-1.5">{subtitle}</p>}
         </div>
       </div>
-      <div ref={bodyRef} className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-2xs">
+      <div ref={bodyRef} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-5">
         {draft && <DraftStatus draft={draft} />}
         {children}
       </div>

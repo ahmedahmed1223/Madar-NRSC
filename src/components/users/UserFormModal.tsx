@@ -1,3 +1,4 @@
+import { authClient } from '../../services/authClient';
 import { FormPage } from '../common/FormPage';
 import { countLabel } from '../../shared/arabicPlural';
 import { Avatar } from '../common/Avatar';
@@ -185,7 +186,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       }
     }
     if (!userToEdit || submittedPassword) {
-      const weak = validatePasswordStrength(submittedPassword);
+      const weak = validatePasswordStrength(submittedPassword, authClient.getPasswordRules());
       if (weak) newErrors.initialPassword = `كلمة المرور: ${weak}`;
       if (submittedConfirmation !== submittedPassword) newErrors.passwordConfirmation = 'تأكيد كلمة المرور غير مطابق';
     }
@@ -334,11 +335,11 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                   onChange={event => { setPasswordConfirmation(event.target.value); if (errors.passwordConfirmation) setErrors(prev => ({ ...prev, passwordConfirmation: '' })); }}
                   className={`mt-1 w-full text-xs px-3 py-2.5 bg-white border rounded-xl focus:outline-none text-left ${errors.passwordConfirmation ? 'border-red-500 bg-red-50/20' : 'border-slate-200 focus:border-blue-500'}`} dir="ltr" />
               </label>}
-              {(!userToEdit || initialPassword) && <PasswordFeedback password={initialPassword} confirmation={passwordConfirmation} />}
+              {(!userToEdit || initialPassword) && <PasswordFeedback password={initialPassword} confirmation={passwordConfirmation} rules={authClient.getPasswordRules()} />}
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" onClick={() => {
                   try {
-                    const generated = temporaryPassword(webRandom);
+                    const generated = temporaryPassword(webRandom, authClient.getPasswordRules());
                     setInitialPassword(generated);
                     setPasswordConfirmation(generated);
                     setShowPasswords(true);
@@ -357,7 +358,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                 </button>
               </div>
               {clipboardMessage && <p role="status" className="text-2xs text-slate-600">{clipboardMessage}</p>}
-              <p className="text-2xs text-slate-500 mt-1">10 أحرف على الأقل بحروف وأرقام؛ تُطلب من المستخدم عند أول دخول وتُنهى جلساته السابقة عند التغيير.</p>
+              <p className="text-2xs text-slate-500 mt-1">الحد الأدنى {authClient.getPasswordRules().minLength} أحرف. يغيّرها المستخدم عند الدخول وتُنهى جلساته السابقة.</p>
               {errors.initialPassword && <p className="text-2xs text-red-600 mt-1 font-bold">{errors.initialPassword}</p>}
               {errors.passwordConfirmation && <p id="account-confirmation-error" role="alert" className="text-2xs text-red-600 mt-1 font-bold">{errors.passwordConfirmation}</p>}
             </div>

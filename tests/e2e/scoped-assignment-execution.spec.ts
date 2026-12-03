@@ -30,7 +30,9 @@ test('a scoped reporter confirms receipt and records a partial delivery visible 
         id, title, kind: 'NEWS', priority: 'URGENT', status: 'OPEN',
         ownerId: 'usr-2', dueAt: new Date(Date.now() + 3_600_000).toISOString(),
         mediaIds: [media.id], steps: [{ id: 'report-first', title: 'إفادة المراسل', type: 'gather',
-          receiptMinutes: 30, status: 'TODO', complexity: 1, assigneeId: 'usr-6' }],
+          receiptMinutes: 30, status: 'TODO', complexity: 1, assigneeId: 'usr-6' },
+          { id: 'report-followup', title: 'متابعة إفادة المراسل', type: 'gather', stationId: (await read()).users.find((row: { id: string }) => row.id === 'usr-6').d.stationId,
+            receiptMinutes: 30, status: 'TODO', complexity: 1, dependencies: [{ stepId: 'report-first', threshold: 'PARTIAL' }] }],
       };
       const stored = await editor.page.request.post('/api/v1/data/sync', { headers, data: { ops: [
         { c: 'productionCards', id, op: 'upsert', d: card },
@@ -40,16 +42,26 @@ test('a scoped reporter confirms receipt and records a partial delivery visible 
 
       await reporter.page.goto(`/cards/${id}`);
       await expect(reporter.page.getByRole('heading', { name: title, exact: true })).toBeVisible();
-      await expect(reporter.page.getByText(/يلزم تأكيد الاستلام/)).toBeVisible();
-      await reporter.page.getByRole('button', { name: 'بدء العمل', exact: true }).click();
-      await expect(reporter.page.getByRole('status').filter({ hasText: 'يلزم تأكيد الاستلام' })).toBeVisible();
-      await reporter.page.getByRole('button', { name: 'تأكيد الاستلام', exact: true }).click();
-      await expect(reporter.page.getByRole('status').filter({ hasText: 'تأكد استلام المهمة' })).toBeVisible();
-      await reporter.page.getByRole('button', { name: 'تسليم إفادة أولية', exact: true }).click();
+      const first = reporter.page.getByTestId('card-step-report-first');
+      const followup = reporter.page.getByTestId('card-step-report-followup');
+      await expect(first.getByText(/يلزم تأكيد الاستلام/)).toBeVisible();
+      await expect(first.getByRole('button', { name: 'بدء العمل', exact: true })).toBeDisabled();
+      await followup.getByRole('button', { name: 'استلام المهمة', exact: true }).click();
+      await expect(followup.getByRole('status').filter({ hasText: 'أُسندت إليك المهمة' })).toBeVisible();
+      await followup.getByRole('button', { name: 'تأكيد الاستلام', exact: true }).click();
+      await expect(followup.getByRole('status').filter({ hasText: 'تأكد استلام المهمة' })).toBeVisible();
+      await expect(followup.getByText(/بانتظار إفادة أولية من/)).toBeVisible();
+      await expect(followup.getByRole('button', { name: 'بدء العمل', exact: true })).toBeDisabled();
+
+      await first.getByRole('button', { name: 'تأكيد الاستلام', exact: true }).click();
+      await expect(first.getByRole('status').filter({ hasText: 'تأكد استلام المهمة' })).toBeVisible();
+      await first.getByRole('button', { name: 'تسليم إفادة أولية', exact: true }).click();
       const form = reporter.page.getByRole('dialog', { name: 'تسليم إفادة أولية' });
       await form.getByLabel('الإفادة والمخرجات المتاحة').fill('الإفادة الأولية جاهزة مع المادة المصورة');
       await form.getByRole('button', { name: 'تسجيل التسليم الجزئي' }).click();
-      await expect(reporter.page.getByRole('status').filter({ hasText: 'سُجّل التسليم الجزئي' })).toBeVisible();
+      await expect(first.getByRole('status').filter({ hasText: 'سُجّل التسليم الجزئي' })).toBeVisible();
+      await followup.getByRole('button', { name: 'بدء العمل', exact: true }).click();
+      await expect(followup.getByRole('status').filter({ hasText: 'بدأ العمل على المهمة' })).toBeVisible();
 
       await editor.page.goto(`/cards/${id}`);
       await expect(editor.page.getByText('الإفادة الأولية جاهزة مع المادة المصورة', { exact: true })).toBeVisible();

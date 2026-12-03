@@ -60,8 +60,18 @@ test('administrator explores station cooperation and switches organizational vie
     const departmentMap = page.getByRole('region', { name: 'مخطط الأقسام' });
     await expect(departmentMap).toBeVisible();
     await expect(departmentMap.getByRole('button', { name: /إضافة قسم/ }).first()).toBeVisible();
+    const search = page.getByRole('searchbox', { name: 'بحث في الأقسام' });
+    await search.fill('قسم غير موجود للاختبار');
+    await expect(page.getByText(/^0 من .*قسمًا/)).toBeVisible();
+    await expect(departmentMap.getByRole('button', { name: /غرفة التحرير/ })).toHaveCount(0);
+    await search.clear();
+    await page.getByRole('combobox', { name: 'تصفية الأقسام حسب المحطة' }).selectOption('beirut');
     await views.getByRole('button', { name: 'مصفوفة الأقسام والمحطات', exact: true }).click();
-    await expect(page.getByRole('table')).toBeVisible();
+    const matrix = page.getByRole('table');
+    await expect(matrix).toBeVisible();
+    await page.getByRole('combobox', { name: 'المحطات في المصفوفة' }).selectOption('beirut');
+    await expect(matrix.getByRole('columnheader', { name: 'بيروت التحرير' })).toBeVisible();
+    await expect(matrix.getByRole('columnheader', { name: 'إسطنبول' })).toHaveCount(0);
 
     await views.getByRole('button', { name: 'خريطة المحطات', exact: true }).click();
     await page.setViewportSize({ width: 375, height: 812 });

@@ -593,7 +593,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="@container/settings min-w-0 space-y-4 pb-12">
       <div>
         <h1 className="text-xl font-bold text-slate-900">
           <Settings className="w-5 h-5" aria-hidden="true" />
@@ -604,7 +604,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[15rem_minmax(0,1fr)] gap-5 lg:gap-6 items-start">
+      <div className="grid min-w-0 items-start gap-4 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]">
       <SettingsNav
         section={section}
         onChange={async (next) => {
