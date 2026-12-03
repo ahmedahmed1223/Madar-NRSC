@@ -3,7 +3,7 @@ import { Modal } from '../common/Modal';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import { ChatSearchPanel } from './ChatSearchPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, AtSign, Bookmark, CheckSquare, Download, FileText, Link2, Mic, Paperclip, Reply, Search, Send, Settings2, X } from 'lucide-react';
+import { ArrowRight, AtSign, Bookmark, CheckSquare, Download, Ellipsis, FileText, Link2, Mic, Paperclip, Pin, Reply, Search, Send, Settings2, X } from 'lucide-react';
 import type { User } from '../../types';
 import { canPinAnnouncement } from '../../shared/chat';
 import { departmentsOf } from '../../shared/departments';
@@ -26,48 +26,57 @@ import {
 
 const INPUT = 'w-full px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm text-slate-900';
 const ICON_BTN = 'min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50';
+const actionClass = (mine: boolean) => 'inline-flex size-11 items-center justify-center rounded-md focus-visible:outline-2 disabled:opacity-50 ' +
+  (mine ? 'text-white hover:bg-blue-700' : 'text-blue-800 hover:bg-blue-50');
+const refFilterClass = (active: boolean) => 'min-h-11 rounded-lg border px-3 text-xs font-semibold ' +
+  (active ? 'border-blue-300 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50');
 const sizeLabel = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} م.ب` : `${Math.max(1, Math.round(bytes / 1024))} ك.ب`);
 
 /**
- * Height that keeps an element's bottom on screen above a phone's on-screen keyboard.
- * The keyboard shrinks the visual viewport, not the layout one, so `dvh` alone does not see it.
- * Returns null while no keyboard is open (or the page is pinch-zoomed): CSS sizing applies then.
+ * Keep the composer above the app navigation and the software keyboard. The outer scroll
+ * container defines the visible work area while the keyboard can shrink the visual viewport.
  */
-function useKeyboardSafeHeight(ref: React.RefObject<HTMLElement | null>, onOpen: () => void) {
-  const [height, setHeight] = useState<number | null>(null);
-  const openRef = useRef(onOpen);
-  openRef.current = onOpen;
+function useThreadViewport(ref: React.RefObject<HTMLElement | null>, onKeyboard: () => void) {
+  const [layout, setLayout] = useState<{ height: number | undefined; keyboard: boolean }>({ height: undefined, keyboard: false });
+  const keyboardRef = useRef(onKeyboard);
+  keyboardRef.current = onKeyboard;
   useEffect(() => {
-    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    if (!vv) return;
+    const element = ref.current;
+    if (!element) return;
+    const workspace = element.closest('.app-scroll');
+    const topbar = workspace?.querySelector('header');
+    const vv = window.visualViewport;
     let frame = 0;
+    let wasKeyboard = false;
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const el = ref.current;
-        const keyboard = vv.scale < 1.01 && window.innerHeight - vv.height > 120;
-        if (!el || !keyboard) {
-          setHeight(null);
-          return;
-        }
-        const top = Math.max(el.getBoundingClientRect().top, vv.offsetTop);
-        const next = Math.max(180, Math.round(vv.offsetTop + vv.height - top));
-        setHeight((prev) => {
-          if (prev === null) openRef.current();
-          return prev === next ? prev : next;
-        });
+        const scaled = vv && vv.scale > 1.01;
+        const keyboard = Boolean(vv && !scaled && window.innerHeight - vv.height > 120);
+        const top = Math.max(element.getBoundingClientRect().top, keyboard ? vv!.offsetTop : 0);
+        const bottom = keyboard ? vv!.offsetTop + vv!.height : workspace?.getBoundingClientRect().bottom ?? window.innerHeight;
+        const height = scaled ? undefined : Math.max(210, Math.round(bottom - top - (keyboard ? 0 : 10)));
+        setLayout(previous => previous.height === height && previous.keyboard === keyboard ? previous : { height, keyboard });
+        if (keyboard && !wasKeyboard) keyboardRef.current();
+        wasKeyboard = keyboard;
       });
     };
+    const observer = new ResizeObserver(update);
+    if (workspace) observer.observe(workspace);
+    if (topbar) observer.observe(topbar);
     update();
-    vv.addEventListener('resize', update);
-    vv.addEventListener('scroll', update);
+    vv?.addEventListener('resize', update);
+    vv?.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
     return () => {
       cancelAnimationFrame(frame);
-      vv.removeEventListener('resize', update);
-      vv.removeEventListener('scroll', update);
+      observer.disconnect();
+      vv?.removeEventListener('resize', update);
+      vv?.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
     };
   }, [ref]);
-  return height;
+  return layout;
 }
 
 export interface MessageThread {
@@ -145,7 +154,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   // With the keyboard open the conversation fits above it, and the newest message stays in view.
-  const keyboardHeight = useKeyboardSafeHeight(sectionRef, () =>
+  const viewport = useThreadViewport(sectionRef, () =>
     requestAnimationFrame(() => {
       const list = listRef.current;
       if (list && atLatest) list.scrollTop = list.scrollHeight;
@@ -270,8 +279,8 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
     <section
       ref={sectionRef}
       aria-label={`محادثة ${thread.name}`}
-      className="flex flex-col min-w-0 min-h-0 h-[calc(100dvh-9rem)] @4xl:h-auto"
-      style={keyboardHeight !== null ? { height: keyboardHeight } : undefined}
+      className="flex flex-col min-w-0 min-h-0 h-[var(--chat-pane-height,calc(100dvh-10rem))] @4xl:h-auto"
+      style={viewport.height !== undefined ? { '--chat-pane-height': viewport.height + 'px' } as React.CSSProperties : undefined}
     >
       <header className="shrink-0 flex items-center gap-3 px-3 py-2.5 border-b border-slate-200">
         <button type="button" onClick={onBack} aria-label="العودة إلى المحادثات" className={`${ICON_BTN} @4xl:hidden`}>
@@ -280,7 +289,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-bold text-slate-900 truncate">{thread.name}</h2>
           <p className="text-xs text-slate-600 truncate">
-            {group ? group.memberIds.map((id) => userById.get(id)?.fullName).filter(Boolean).join('، ') : thread.kind === 'dm' ? thread.hint || 'رسالة مباشرة' : `${thread.hint} — مفتوحة لكل الزملاء`}
+            {group ? group.memberIds.map((id) => userById.get(id)?.fullName).filter(Boolean).join('، ') : thread.kind === 'dm' ? thread.hint || 'رسالة مباشرة' : thread.channel === 'general' ? 'قناة لكل المحطات' : thread.hint}
           </p>
         </div>
         <button type="button" className={ICON_BTN} aria-label="البحث في المحادثة" aria-expanded={showSearch} onClick={() => setShowSearch(true)}><Search className="size-4" aria-hidden="true" /></button>
@@ -330,8 +339,8 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                 <p className="text-center text-2xs font-bold text-slate-500 py-1">{formatDay(day)}</p>
               )}
               <div data-chat-message={m.id} className={`flex ${mine ? 'justify-start' : 'justify-end'} ${m.id === focusMessageId ? 'rounded-lg outline-2 outline-blue-600 outline-offset-2' : ''}`}>
-                <div className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3 py-2 space-y-1.5 border ${mine ? 'bg-blue-600 border-blue-600 text-white' : m.isUrgent ? 'bg-red-50 border-red-300 text-slate-900' : 'bg-white border-slate-200 text-slate-900'}`}>
-                  {!mine && thread.kind !== 'dm' && <p className="text-2xs font-bold text-slate-600">{m.userName}</p>}
+                <div className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3 py-2 space-y-1.5 border ${mine ? 'bg-blue-600 border-blue-600 text-white' : m.isUrgent ? 'bg-red-50 border-red-300 text-red-900' : 'bg-white border-slate-200 text-slate-900'}`}>
+                  {!mine && thread.kind !== 'dm' && <p className={'text-2xs font-bold ' + (m.isUrgent ? 'text-red-900' : 'text-slate-600')}>{m.userName}</p>}
                   {m.isUrgent && <span className={`inline-block px-1.5 py-0.5 rounded text-3xs font-bold ${mine ? 'bg-white text-red-700' : 'bg-red-600 text-white'}`}>عاجل</span>}
                   {m.text && <p className="text-sm whitespace-pre-wrap break-words leading-6">{m.text}</p>}
                   {m.ref && (
@@ -370,14 +379,15 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                     <p className={`text-2xs tabular-nums ${mine ? 'text-white' : 'text-slate-500'}`}>{timeOnly(m.timestamp)}</p>
                     <button
                       type="button"
-                      className={`min-h-11 inline-flex items-center gap-1 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`}
+                      aria-label="رد" title="رد"
+                      className={`inline-flex size-11 items-center justify-center rounded-md text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`}
                       onClick={() => {
                         const excerpt = (m.text || m.ref?.title || m.attachments?.[0]?.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
                         setReplyTo({ userName: m.userName || 'زميل', excerpt: excerpt || 'رسالة' });
                         requestAnimationFrame(() => textareaRef.current?.focus());
                       }}
                     >
-                      <Reply className="size-3.5" aria-hidden="true" /> رد
+                      <Reply className="size-4" aria-hidden="true" />
                     </button>
                     {onToggleSaved && !dataStore.hasPendingWrite('messages', m.id) && <button type="button"
                       aria-label={savedMessages?.has(m.id) ? 'إزالة الرسالة من المحفوظة' : 'حفظ الرسالة'}
@@ -385,15 +395,17 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                       aria-pressed={!!savedMessages?.has(m.id)}
                       disabled={savingInbox}
                       onClick={() => onToggleSaved(m.id)}
-                      className={'inline-flex size-11 items-center justify-center rounded-md focus-visible:outline-2 disabled:opacity-50 ' + (mine ? 'text-white hover:bg-blue-700' : 'text-blue-800 hover:bg-blue-50')}>
+                      className={actionClass(mine)}>
                       <Bookmark size={16} aria-hidden="true" className={savedMessages?.has(m.id) ? 'fill-current' : ''} />
                     </button>}
-                    {!dataStore.hasPendingWrite('messages', m.id) && <button type="button" className={`min-h-11 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`} onClick={() => setActionMessage(m)}>إجراءات الرسالة</button>}
-                    {canPin && pin?.messageId !== m.id && !dataStore.hasPendingWrite('messages', m.id) && <button type="button" disabled={pinBusy} className={`min-h-11 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`} onClick={() => void updatePin(m.id, false)}>تثبيت البلاغ</button>}
-                    {canCreateTask && publicMessageOrigin(thread.channel, m.id) && !dataStore.hasPendingWrite('messages', m.id) && <button type="button" className={`min-h-11 inline-flex items-center gap-1 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`} onClick={() => {
+                    {!dataStore.hasPendingWrite('messages', m.id) && <button type="button" aria-label="إجراءات الرسالة" title="إجراءات الرسالة" className={actionClass(mine)}
+                      onClick={() => setActionMessage(m)}><Ellipsis size={17} aria-hidden="true" /></button>}
+                    {canPin && pin?.messageId !== m.id && !dataStore.hasPendingWrite('messages', m.id) && <button type="button" aria-label="تثبيت البلاغ" title="تثبيت البلاغ" disabled={pinBusy} className={actionClass(mine)}
+                      onClick={() => void updatePin(m.id, false)}><Pin size={16} aria-hidden="true" /></button>}
+                    {canCreateTask && publicMessageOrigin(thread.channel, m.id) && !dataStore.hasPendingWrite('messages', m.id) && <button type="button" aria-label="إنشاء مهمة" title="إنشاء مهمة" className={actionClass(mine)} onClick={() => {
                       queueMessageTask(me, { channel: thread.channel, messageId: m.id, label: thread.name, suggestedTitle: m.text.replace(/\s+/g, ' ').trim().slice(0, 120) });
                       onOpenLink('/tasks');
-                    }}><CheckSquare className="size-3.5" aria-hidden="true" /> إنشاء مهمة</button>}
+                    }}><CheckSquare size={16} aria-hidden="true" /></button>}
                   </div>
                 </div>
               </div>
@@ -463,8 +475,9 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
             ))}
           </ul>
         )}
-        <div className="flex items-end gap-2">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 min-[400px]:flex">
           <input ref={fileRef} type="file" multiple hidden accept={Object.keys(CHAT_UPLOAD_TYPES).join(',')} onChange={(e) => addFiles(e.target.files)} />
+          <div role="group" aria-label="مرفقات الرسالة" className="order-3 col-span-2 flex gap-2 min-[400px]:order-none">
           <button type="button" onClick={() => fileRef.current?.click()} aria-label="إرفاق ملف" className={ICON_BTN}>
             <Paperclip className="w-4 h-4" />
           </button>
@@ -475,6 +488,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
             onClick={() => setVoiceOpen(true)} aria-label="ملاحظة صوتية" className={ICON_BTN}>
             <Mic className="size-4" aria-hidden="true" />
           </button>
+          </div>
           <label htmlFor="chat-text" className="sr-only">نص الرسالة</label>
           <textarea
             ref={textareaRef}
@@ -496,7 +510,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
             <Send className="w-4 h-4" />
           </button>
         </div>
-        <div className={`flex flex-wrap items-center justify-between gap-x-4 ${keyboardHeight !== null && !urgent ? 'hidden' : ''}`}>
+        <div className={`flex flex-wrap items-center justify-between gap-x-4 ${viewport.keyboard && !urgent ? 'hidden' : ''}`}>
           <label className="inline-flex items-center gap-2 min-h-11 text-xs text-slate-700">
             <input type="checkbox" className="w-4 h-4" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
             رسالة عاجلة (تصل حتى في ساعات الهدوء)
@@ -543,9 +557,9 @@ const RefPicker: React.FC<{ isOpen: boolean; onClose: () => void; onPick: (ref: 
       <div className="space-y-3">
         <input type="search" data-autofocus aria-label="بحث في الأخبار والمهام والتكليفات والنشرات والحلقات" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="عنوان الخبر أو المهمة أو التكليف أو النشرة أو الحلقة…" className={INPUT} />
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="تصفية نوع المادة">
-          <button type="button" aria-pressed={kindFilter === 'all'} onClick={() => setKindFilter('all')} className="min-h-9 px-3 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 aria-pressed:bg-blue-50 aria-pressed:border-blue-300 aria-pressed:text-blue-800">الكل</button>
+          <button type="button" aria-pressed={kindFilter === 'all'} onClick={() => setKindFilter('all')} className={refFilterClass(kindFilter === 'all')}>الكل</button>
           {availableKinds.map((k) => (
-            <button key={k.id} type="button" aria-pressed={kindFilter === k.id} onClick={() => setKindFilter(k.id)} className="min-h-9 px-3 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 aria-pressed:bg-blue-50 aria-pressed:border-blue-300 aria-pressed:text-blue-800">{k.name}</button>
+            <button key={k.id} type="button" aria-pressed={kindFilter === k.id} onClick={() => setKindFilter(k.id)} className={refFilterClass(kindFilter === k.id)}>{k.name}</button>
           ))}
         </div>
         {results.length === 0 && <p className="text-xs text-slate-500 py-6 text-center">لا مواد تطابق البحث.</p>}

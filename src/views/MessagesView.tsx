@@ -189,12 +189,12 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
     );
   };
 
-  const section = (title: string, list: Thread[], empty?: string) => {
-    if (!list.length && !empty) return null;
+  const section = (title: string, list: Thread[]) => {
+    if (!list.length) return null;
     return (
       <div>
         <h2 className="px-3 pt-3 pb-1 text-2xs font-bold text-slate-500">{title}</h2>
-        {list.length ? <ul className="space-y-0.5">{list.map(threadButton)}</ul> : <p className="px-3 py-2 text-xs text-slate-500">{empty}</p>}
+        <ul className="space-y-0.5">{list.map(threadButton)}</ul>
       </div>
     );
   };
@@ -207,7 +207,6 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
             <MessagesSquare className="w-5 h-5 text-blue-600" />
             المراسلات
           </h1>
-          <p className="text-xs text-slate-500 mt-1">رسائل مباشرة ومجموعات وقنوات مفتوحة للمحطات والأقسام، مع الملفات والإشارة إلى مواد النظام.</p>
         </div>
         <button type="button" onClick={() => intercomCommand.emit('open')} className="min-h-11 inline-flex items-center gap-2 px-3 rounded-xl border border-slate-200 bg-white text-xs font-bold text-blue-700 hover:bg-slate-50">
           <Hash className="size-4" aria-hidden="true" /> محادثة الأقسام
@@ -244,8 +243,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto p-1.5 pb-4">
             {section('المثبّتة', pinnedChannels)}
-            {section('الرسائل المباشرة والمجموعات', unpinned(threads.priv),
-              inboxFilter === 'all' && !query && !threads.priv.some(t => accepts(t)) ? 'لا محادثات بعد. ابدأ من «رسالة جديدة».' : undefined)}
+            {section('الرسائل المباشرة والمجموعات', unpinned(threads.priv))}
             {section('قنواتي', unpinned(threads.mine))}
             {othersOpen ? section('قنوات المحطات والأقسام', unpinned(threads.others))
               : unpinned(threads.others).length > 0 && (
@@ -253,6 +251,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
                   عرض قنوات باقي المحطات والأقسام ({unpinned(threads.others).length})
                 </button>
               )}
+            {inboxFilter === 'all' && !query && !threads.priv.some(t => accepts(t)) &&
+              <p className="px-3 py-2 text-xs text-slate-600">لا محادثات بعد. ابدأ من «رسالة جديدة».</p>}
             {!shown.length && (inboxFilter !== 'all' || query) && <p role="status" className="px-3 py-4 text-xs text-slate-600">
               {inboxFilter === 'archived' && !query ? 'لا توجد محادثات مؤرشفة.' : 'لا توجد محادثات تطابق هذا العرض.'}
             </p>}

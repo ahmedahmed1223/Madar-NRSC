@@ -98,7 +98,7 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
       <div role="group" aria-label="نوع محتوى المحادثة" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {filters.map(({ key, name, icon: Icon }) => <button key={key} type="button" aria-pressed={kind === key}
           onClick={() => { setKind(key); setQuery(text.trim()); }}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-200 px-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:border-blue-200 aria-pressed:bg-blue-50 aria-pressed:text-blue-900">
+          className={'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' + (kind === key ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
           <Icon size={16} aria-hidden="true" />{name}
         </button>)}
       </div>
@@ -139,7 +139,9 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
                 onOpenLink(chatRefLink(message.ref));
               }} className="min-h-11 rounded-md border border-slate-200 px-2 text-sm text-blue-800">{message.ref.title}</button>}
               {kind === 'links' && chatMessageLinks(message.text).map(link => <a key={link} href={link} target="_blank" rel="noreferrer"
-                className="flex min-h-11 max-w-full items-center overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-slate-200 px-2 text-sm text-blue-800" dir="ltr">{link}</a>)}
+                className="inline-flex min-h-11 min-w-0 max-w-full items-center rounded-md border border-slate-200 px-2 text-sm text-blue-800 hover:bg-blue-50" title={link} dir="ltr">
+                  <span className="min-w-0 truncate">{link}</span>
+                </a>)}
               {(saved || localIds.has(message.id)) && <button type="button" className="min-h-11 px-1 text-xs font-semibold text-blue-800 hover:underline"
                 onClick={() => onShowMessage(message)}>{saved ? 'فتح المحادثة' : 'عرض في المحادثة'}</button>}
               {onRemoveSaved && <button type="button" disabled={saving} onClick={() => onRemoveSaved(message.id)}
