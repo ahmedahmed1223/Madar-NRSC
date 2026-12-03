@@ -153,13 +153,14 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
 
   const matchingTemplates = templates.filter(template => !template.departmentId || template.departmentId === departmentId);
   const applyTemplate = async (tmpl: TaskTemplateDef) => {
-    if ((title.trim() || description.trim() || checklist.length) && !await confirmDialog({
+    if ((title.trim() || description.trim() || checklist.length || recurrence) && !await confirmDialog({
       title: 'استخدام قالب مهمة', message: 'سيضع هذا القالب بياناته الافتراضية في الحقول المشتركة مع المسودة.', confirmLabel: 'استخدام القالب',
     })) return;
     setTitle(tmpl.title);
     if (tmpl.description) setDescription(tmpl.description);
     if (tmpl.categoryId && activeCategories.some(category => category.id === tmpl.categoryId)) setCategoryId(tmpl.categoryId);
     if (tmpl.priority) setPriority(tmpl.priority);
+    if (canAssign) setRecurrence(tmpl.recurrenceFrequency ? { frequency: tmpl.recurrenceFrequency } : undefined);
     if (tmpl.dueHours) {
       setDueDate(toLocalInputValue(new Date(Date.now() + tmpl.dueHours * 3600 * 1000)));
     }
@@ -433,7 +434,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
             </label>
           )}
 
-          {canAssign && <TaskScheduleFields recurrence={recurrence} onRecurrenceChange={setRecurrence} dependsOnTaskIds={dependsOnTaskIds} onDependenciesChange={setDependsOnTaskIds} tasks={apiService.getTasks()} editingId={editingTask?.id} disabled={saving} />}
+          {canAssign && <TaskScheduleFields recurrence={recurrence} onRecurrenceChange={setRecurrence} dependsOnTaskIds={dependsOnTaskIds} onDependenciesChange={setDependsOnTaskIds} tasks={apiService.getTasks()} editingId={editingTask?.id} generated={Boolean(editingTask?.recurrenceSourceId)} disabled={saving} />}
 
           {/* Checklist Builder */}
           <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">

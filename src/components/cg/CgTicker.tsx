@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { ListChecks, Pencil, Timer, Trash2 } from 'lucide-react';
+import { ListChecks, ListOrdered, Pause, Pencil, RefreshCw, Timer, Trash2, Undo2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgPager, CgReorderButtons, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
+import { CgError, CgIconButton, CgPager, CgReorderButtons, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
 import { CgTickerTools } from './CgTickerTools';
 
 export interface Draft {
@@ -73,7 +73,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
   return <div className="space-y-3">
     <section className={cgPanel}>
       <CgTitle title="مسودة الشريط" note={draft ? [draft.items.length + ' عنوان', draftState[data?.state ?? ''], draft.scheduledAt && 'مجدولة ' + new Date(draft.scheduledAt).toLocaleString('ar')].filter(Boolean).join(' · ') : data && [draftState[data.state], data.owner].filter(Boolean).join(' · ')}>
-        <button type="button" className={cgButton} onClick={() => void ticker.refresh()}>تحديث المسودة</button>
+        <CgIconButton icon={RefreshCw} label="تحديث المسودة" onClick={() => void ticker.refresh()} />
         {canEdit && !draft && data && (data.state === 'available' || data.state === 'open') && <>
           <button type="button" className={cgPrimary} disabled={command.busy} onClick={() => void perform({ action: 'start' })}>{data.state === 'open' ? 'تسلّم المسودة' : 'بدء مسودة خاصة'}</button>
           <button type="button" className={cgButton} disabled={command.busy} onClick={() => void perform({ action: 'start_shared' })}>{data.state === 'open' ? 'تسلّم ومشاركة المسودة' : 'بدء مسودة مشتركة'}</button>
@@ -97,29 +97,34 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
         {draft.items.length === 0 && <p className="text-sm text-slate-600">المسودة خالية من الأخبار.</p>}
         <ol className="divide-y divide-slate-200">{draft.items.map((item, index) => <li key={draft.rowKeys?.[index] ?? index} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <p className="min-w-0 flex-1 break-words"><span className="me-2 font-mono text-xs">{index + 1}</span><bdi>{item}</bdi></p>
-          {editable && <button type="button" className={cgButton} disabled={command.busy || Boolean(ticker.error) || Boolean(draft.sharedDraftKey && !draft.rowKeys?.[index])} aria-label={'تعديل الخبر ' + (index + 1)} onClick={() => setEdit({ text: item, revision: draft.revision, index, review: draft.rowKeys?.[index] ?? draft.sharedDraftKey })}><Pencil size={16} className="me-1 inline" aria-hidden="true" />تعديل</button>}
-          {manageable && <div className={cgRow} role="group" aria-label={'إجراءات الخبر ' + (index + 1)}>
+          {(editable || manageable) && <div className={cgRow} role="group" aria-label={'إجراءات الخبر ' + (index + 1)}>
+            {editable && <CgIconButton icon={Pencil} label={'تعديل الخبر ' + (index + 1)} tooltip="تعديل الخبر"
+              disabled={command.busy || Boolean(ticker.error) || Boolean(draft.sharedDraftKey && !draft.rowKeys?.[index])}
+              onClick={() => setEdit({ text: item, revision: draft.revision, index, review: draft.rowKeys?.[index] ?? draft.sharedDraftKey })} />}
+            {manageable && <>
             <CgReorderButtons label={'الخبر ' + (index + 1)} canUp={index > 0} canDown={index + 1 < draft.items.length} disabled={actionsDisabled}
               onMove={action => void perform({ action, index, revision: draft.revision })} />
-            <button type="button" className={cgButton} disabled={actionsDisabled || draft.items.length < 2}
-              onClick={() => { command.clearError(); setMove({ index, position: String(index + 1), text: item, revision: draft.revision }); }}>نقل إلى موضع</button>
-            <button type="button" className={cgButton} disabled={actionsDisabled}
-              onClick={() => void perform({ action: 'pause', index, revision: draft.revision })}>إيقاف الخبر مؤقتًا</button>
-            {draft.canRemove && <button type="button" className={cgRemove} disabled={actionsDisabled} onClick={async () => {
+            <CgIconButton icon={ListOrdered} label="نقل إلى موضع" disabled={actionsDisabled || draft.items.length < 2}
+              onClick={() => { command.clearError(); setMove({ index, position: String(index + 1), text: item, revision: draft.revision }); }} />
+            <CgIconButton icon={Pause} label="إيقاف الخبر مؤقتًا" disabled={actionsDisabled}
+              onClick={() => void perform({ action: 'pause', index, revision: draft.revision })} />
+            {draft.canRemove && <CgIconButton icon={Trash2} label="إزالة" tooltip="إزالة الخبر" tone="danger" disabled={actionsDisabled} onClick={async () => {
               if (await confirmDialog('إزالة هذا العنوان من المسودة؟')) void perform({ action: 'remove', index, revision: draft.revision });
-            }}><Trash2 size={16} className="me-1 inline" aria-hidden="true" />إزالة</button>}
+            }} />}
+            </>}
           </div>}
         </li>)}</ol>
         {draft.paused?.total ? <details className="space-y-2 border-t border-slate-200 pt-2">
           <summary className="cursor-pointer font-semibold">الأخبار الموقوفة مؤقتًا ({draft.paused.total})</summary>
           {draft.paused.items.map((item, index) => <div key={index} className={cgRow + ' justify-between'}>
             <p dir="auto" className="min-w-0 break-words">{item}</p>
-            {manageable && <button className={cgButton} type="button" disabled={command.busy} onClick={() => void perform({ action: 'resume', revision: draft.revision, index: draft.paused!.offset + index, text: item, pausedPage })}>استعادة</button>}
+            {manageable && <CgIconButton icon={Undo2} label="استعادة" tooltip="استعادة الخبر الموقوف" disabled={command.busy}
+              onClick={() => void perform({ action: 'resume', revision: draft.revision, index: draft.paused!.offset + index, text: item, pausedPage })} />}
           </div>)}
           <CgPager page={draft.paused.page} count={draft.paused.pageCount} onPage={setPausedPage} />
         </details> : null}
         {manageable && <div className={cgRow + ' border-t border-slate-200 pt-3'}>
-          <button className={cgButton} type="button" disabled={command.busy || Boolean(ticker.error)} onClick={() => setSchedule(true)}><Timer size={16} className="me-1 inline" aria-hidden="true" />جدولة النشر</button>
+          <CgIconButton icon={Timer} label="جدولة النشر" disabled={command.busy || Boolean(ticker.error)} onClick={() => setSchedule(true)} />
           <button className={cgAir} type="button" disabled={command.busy || Boolean(ticker.error)} onClick={startReview}><ListChecks size={16} className="me-1 inline" aria-hidden="true" />مراجعة النشر</button>
           {([
             { action: 'share', label: 'مشاركة المسودة', ask: 'مشاركة المسودة مع المحررين؟' },
@@ -137,7 +142,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
     </section>
     <section className={cgPanel}>
       <CgTitle title="الشريط المنشور" note={published.data && published.data.total + ' خبرًا'}>
-        <button type="button" className={cgButton} onClick={() => void published.refresh()}>تحديث المنشور</button>
+        <CgIconButton icon={RefreshCw} label="تحديث المنشور" onClick={() => void published.refresh()} />
       </CgTitle>
       <form className={cgRow} onSubmit={event => { event.preventDefault(); setSearch(term); setPublishedPage(0); }}>
         <input className={cgInput + ' sm:max-w-sm'} aria-label="بحث الشريط المنشور" value={term} type="search" onChange={event => setTerm(event.target.value)} />

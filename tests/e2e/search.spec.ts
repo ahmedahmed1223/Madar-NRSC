@@ -26,7 +26,7 @@ test('global search filters all matches before pagination and exposes remaining 
     const data = await response.json();
     const sample = data.collections.news[0];
     data.collections.news = Array.from({ length: 61 }, (_, index) => ({
-      ...sample, id: `search-fixture-${index}`, d: { ...sample.d, id: `search-fixture-${index}`, title: `اختباربحث ${index}` },
+      ...sample, id: `search-fixture-${index}`, d: { ...sample.d, id: `search-fixture-${index}`, title: index === 0 ? "اختباربحث 0 · عفيفة وأحمد" : `اختباربحث ${index}` },
     }));
     await route.fulfill({ response, json: data });
   });
@@ -42,6 +42,9 @@ test('global search filters all matches before pagination and exposes remaining 
   await expect(dialog.getByRole('combobox', { name: /بحث في الأخبار/ })).toBeFocused();
   await expect(dialog.getByRole('listbox').getByRole('option')).toHaveCount(61);
   await expect(dialog).toContainText('اختباربحث 60');
+  await dialog.getByRole('combobox', { name: /بحث في الأخبار/ }).fill('عفيفه إحمد');
+  await expect(dialog.getByRole('listbox').getByRole('option')).toHaveCount(1);
+  await expect(dialog.getByRole('listbox').getByRole('option').first()).toContainText('عفيفة وأحمد');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   expect(errors).toEqual([]);

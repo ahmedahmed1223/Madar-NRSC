@@ -1,5 +1,6 @@
+import { GUIDE_FIGURES } from '../content/userGuideFigures';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, BookOpenText, Link2, Printer, Search, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpenText, Download, Link2, Printer, Search, X } from 'lucide-react';
 import type { User } from '../types';
 import { previewWorkspacePage } from '../services/documents/printPreview';
 import { GUIDE_CHAPTERS, GUIDE_PARTS, GUIDE_TITLE, ROLE_FAMILIES, roleFamilyOf, type GuideChapter, type GuideEntry } from '../content/userGuide';
@@ -136,6 +137,7 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
 
   const renderEntry = (c: GuideChapter, entry: GuideEntry) => {
     const forWhom = c.part === 'roles' ? '' : familiesOf(entry);
+    const figures = GUIDE_FIGURES[entry.id];
     return (
       <section key={entry.id} id={anchorId(entry.id)} aria-labelledby={`${anchorId(entry.id)}-title`} className="guide-entry scroll-mt-20 pt-8 first:pt-0">
         <div className="group flex items-start gap-2">
@@ -158,6 +160,20 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
             <GuideBlockView key={i} block={block} actions={actions} />
           ))}
         </div>
+        {figures && <details className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
+          <summary className="cursor-pointer rounded px-1 py-2 text-sm font-semibold text-blue-800 focus-visible:outline-2 focus-visible:outline-blue-600">صور الخطوات من مدار</summary>
+          {figures.map((figure) => {
+            const src = import.meta.env.BASE_URL + 'guides/screens/' + figure.file;
+            return <figure key={figure.file} className="mx-auto my-3 space-y-2">
+              <a href={src} target="_blank" rel="noopener noreferrer" aria-label={'فتح الصورة بالحجم الكامل · ' + figure.caption}>
+                <img src={src} alt={figure.caption} loading="lazy" width={figure.layout === 'mobile' ? 390 : 1440}
+                  height={figure.layout === 'mobile' ? 844 : 930}
+                  className={'mx-auto block h-auto w-full rounded border border-slate-200 ' + (figure.layout === 'mobile' ? 'max-w-xs' : '')} />
+              </a>
+              <figcaption className="text-center text-xs text-slate-700">{figure.caption}</figcaption>
+            </figure>;
+          })}
+        </details>}
       </section>
     );
   };
@@ -233,6 +249,11 @@ export const GuideView: React.FC<GuideViewProps> = ({ currentUser, focusId, onFo
           <p className="text-sm text-slate-600 mt-2 max-w-[70ch]">كيف تعمل في «مدار»: حسب دورك، شاشة بشاشة، وخطوة بخطوة، مع المصطلحات والأسئلة الشائعة.</p>
         </div>
         <div className="guide-toolbar flex flex-wrap gap-2 no-print">
+          <a href={import.meta.env.BASE_URL + 'guides/madar-user-guide-ar.pdf'} download="دليل-استخدام-مدار.pdf"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-bold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
+            <Download className="size-4" aria-hidden="true" />
+            تنزيل الدليل PDF
+          </a>
           <button
             type="button"
             onClick={() => {

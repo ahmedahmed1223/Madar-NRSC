@@ -54,6 +54,15 @@ describe('news archive window', () => {
     expect(miss.body.data.suggestion).toBeTruthy();
   });
 
+  it('finds names using either spelling while returning the original Arabic spelling', async () => {
+    putNews('nws-name-variants', { status: 'ARCHIVED', title: 'تقرير عفيفة مع أحمد' }, 120);
+    const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+    for (const q of ['عفيفه احمد', 'عفيفة إحمد', 'عفيفة وأحمد']) {
+      const response = await reporter.get('/api/v1/archive/news').query({ q });
+      expect(response.body.data.items).toMatchObject([{ id: 'nws-name-variants', title: 'تقرير عفيفة مع أحمد' }]);
+    }
+  });
+
   it('applies author station and publication dates before paginating archive results', async () => {
     const author = server.db.getRow('users', 'usr-2')!;
     server.db.writeRow('users', author.id, { ...author.d, stationId: 'station-test' }, author.p, null);

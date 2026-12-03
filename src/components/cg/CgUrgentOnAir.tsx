@@ -2,7 +2,7 @@ import { EyeOff, LogOut, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, apiFetch } from '../../services/http';
 import { Modal } from '../common/Modal';
-import { CgError, CgFields, cgAir, cgButton, cgPrimary } from './CgControls';
+import { CgError, CgFields, CgIconButton, cgAir, cgPrimary, cgRow } from './CgControls';
 import { bridgePath, cgCommand, type CgField, useCgCommand } from './cgApi';
 import { CgUrgentExitTimer } from './CgUrgentExitTimer';
 import { timerClock, timerTimestamp, staleScene } from './cgUrgentTimer';
@@ -189,15 +189,12 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
       {elapsed ? 'بانتظار التحقق من الخروج' : <>الموعد المجدول <time dateTime={new Date(scheduledAt).toISOString()}><bdi>{timerClock(scheduledAt)}</bdi></time>
         {fresh && <> · <bdi role="timer" aria-label="الوقت المتبقي للعاجل" dir="ltr">{elapsedClock(scheduledAt - now + 999)}</bdi></>}</>}
     </p>}
-    {canEdit && !activeRun && <CgUrgentExitTimer stationId={stationId} layer={scene.layer} templateKey={scene.key}
-      verifyTarget={verify} statusKnown readingFresh={fresh} canAir={canAir} blocked={blocked || operation.busy || !!action} refresh={refresh}
-      onDeadline={setTimerAvailable} />}
-    {!activeRun && <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
-      {actions.map(item => <button key={item.id} type="button"
-        className={cgButton + ' inline-flex justify-center items-center gap-1.5 px-2 py-1' + (item.id === 'text' ? ' col-span-2' : '')}
-        disabled={!ready || !canAir || operation.busy} title={item.label} onClick={() => open(item.id)}>
-        <item.icon size={16} className="shrink-0" aria-hidden="true" />{item.label}
-      </button>)}
+    {!activeRun && <div className={cgRow} role="group" aria-label="التحكم في العاجل المعروض">
+      {canEdit && <CgUrgentExitTimer stationId={stationId} layer={scene.layer} templateKey={scene.key}
+        verifyTarget={verify} statusKnown readingFresh={fresh} canAir={canAir} blocked={blocked || operation.busy || !!action} refresh={refresh}
+        onDeadline={setTimerAvailable} />}
+      {actions.map(item => <CgIconButton key={item.id} icon={item.icon} label={item.label}
+        tone={item.id === 'text' ? 'signal' : 'danger'} disabled={!ready || operation.busy} onClick={() => open(item.id)} />)}
     </div>}
     <CgError error={operation.error} />
     <Modal isOpen={Boolean(active && canEdit && canAir && !activeRun && !reviewExpired)} maxWidth="lg"

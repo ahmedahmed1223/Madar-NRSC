@@ -38,6 +38,16 @@ test('an employee records several achievements in one daily batch', async ({ bro
       await required.nth(0).fill('مادة اختبار السجل');
       await item.getByLabel('ملخص الإنجاز *', { exact: true }).fill(summary);
     }
+    await batch.nth(0).getByRole('button', { name: 'إزالة البند', exact: true }).click();
+    const removal = page.getByRole('alertdialog', { name: 'إزالة بند من المسودة' });
+    await removal.getByRole('button', { name: 'متابعة الإدخال', exact: true }).click();
+    await expect(batch.nth(0).getByLabel('ملخص الإنجاز *', { exact: true })).toHaveValue('الإنجاز التجريبي الأول');
+    await page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();
+    const surplus = batch.nth(2);
+    await surplus.getByLabel('ملخص الإنجاز *', { exact: true }).fill('بند تجريبي للحذف من المسودة');
+    await surplus.getByRole('button', { name: 'إزالة البند', exact: true }).click();
+    await removal.getByRole('button', { name: 'إزالة البند', exact: true }).click();
+    await expect(batch).toHaveCount(2);
     await page.getByRole('button', { name: 'حفظ الدفعة', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'حُفظت دفعة الإنجازات' })).toBeVisible();
     await expect(page.getByText('الإنجاز التجريبي الأول', { exact: true })).toBeVisible();
@@ -326,5 +336,32 @@ test('the three mobile tabs separate entry, saved achievements, and the personal
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   } finally {
     await employee.close();
+  }
+});
+
+test('missing work log setup points the employee and manager to their next step', async ({ browser }) => {
+  for (const email of ['journalist@akhbar.tv', 'admin@akhbar.tv']) {
+    const { page, close } = await signIn(browser, email);
+    try {
+      await page.route('**/api/v1/work-log?metadataOnly=1', async route => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...(await response.json()), configuration: null } });
+      });
+      await page.goto('/work-log');
+      const warning = page.getByRole('status').filter({ hasText: 'التسجيل اليدوي غير مهيّأ لهذا الحساب' });
+      await expect(warning).toBeVisible();
+      const setup = warning.getByRole('button', { name: 'فتح إعدادات سجل العمل' });
+      if (email === 'admin@akhbar.tv') {
+        await setup.click();
+        await expect(page).toHaveURL(/\/settings\/work-log$/);
+      } else {
+        await expect(setup).toHaveCount(0);
+        await expect(warning).toContainText('اطلب من مدير القسم');
+        await warning.getByRole('button', { name: 'عرض الإنجازات السابقة' }).click();
+        await expect(page.getByRole('tab', { name: 'الإنجازات السابقة', exact: true })).toHaveAttribute('aria-selected', 'true');
+      }
+    } finally {
+      await close();
+    }
   }
 });

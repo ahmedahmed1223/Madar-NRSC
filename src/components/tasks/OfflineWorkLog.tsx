@@ -4,7 +4,7 @@ import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { stationWall } from '../../shared/stationTime';
 import { patchWorkLogValues, workLogDateError, workLogEntriesError, workLogFieldVisible } from '../../shared/workLogBatch';
 import {
-  hasVaultSession, listOfflineAchievements, offlineWorkLogProtection, prepareOfflineWorkLog, saveOfflineAchievement,
+  discardOfflineAchievement, hasVaultSession, listOfflineAchievements, offlineWorkLogProtection, prepareOfflineWorkLog, saveOfflineAchievement,
   removeEmptyWorkLogVault, syncOfflineAchievements, unlockOfflineWorkLog, type OfflineAchievement, type OfflineWorkLogVault,
 } from '../../services/offlineWorkLog';
 import { WorkLogFormFields } from './WorkLogFormFields';
@@ -207,6 +207,36 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
     setError('');
   };
 
+  const discard = async (item: OfflineAchievement) => {
+    if (!vault || busy || inFlight.current || (item.ready && !item.error)) return;
+    const confirmed = await confirmDialog({
+      title: 'حذف المسودة المحلية',
+      message: 'تُحذف هذه المسودة من هذا الجهاز فقط. تبقى بقية البنود والسجلات التي أكد الخادم حفظها.',
+      confirmLabel: 'حذف المسودة',
+      danger: true,
+    });
+    if (!confirmed || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      await discardOfflineAchievement(vault, item);
+      setStatus('حُذفت المسودة من هذا الجهاز.');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'تعذّر حذف المسودة من الجهاز.');
+    } finally {
+      try {
+        setItems(await listOfflineAchievements(vault));
+      } catch {
+        setError('تعذّر تحديث قائمة الإنجازات على الجهاز.');
+      } finally {
+        inFlight.current = false;
+        setBusy(false);
+      }
+    }
+  };
+
   const removeVault = async () => {
     if (!vault || busy || syncing || items.length || !await confirmDialog({
       title: 'حذف نسخة الجهاز', message: 'ستحتاج إلى تجهيز سجل العمل من جديد أثناء الاتصال.',
@@ -271,8 +301,11 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
           {items.map(item => <article key={item.id} className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm">
             <h3 className="font-bold">{configuration.templates.find(template => template.id === item.templateId)?.title || 'إنجاز محلي'} · {item.workDate}</h3>
             <p>{item.error || (item.ready ? 'بانتظار المزامنة' : 'مسودة محلية')}</p>
-            {(!item.ready || item.error) && <button type="button" disabled={syncing} className={secondary}
-              onClick={() => setDraft(item)}>مراجعة الإنجاز</button>}
+            {(!item.ready || item.error) && <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy || syncing} className={secondary} onClick={() => setDraft(item)}>مراجعة الإنجاز</button>
+              <button type="button" disabled={busy || syncing} className={secondary}
+                onClick={() => void discard(item)}>حذف مسودة من الجهاز</button>
+            </div>}
           </article>)}
         </section>
         <div className="flex flex-wrap gap-2">

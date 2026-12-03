@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, Download } from 'lucide-react';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { Modal } from '../common/Modal';
-import { CgError, cgButton } from './CgControls';
+import { CgError, CgIconButton, cgButton } from './CgControls';
 import { captureBroadcastPhoto, CaptureExpired } from './cgBroadcastCaptureApi';
 
 const photoAction = 'التقاط صورة من البث';
@@ -13,18 +13,19 @@ interface BroadcastCaptureProps {
   stationId: string;
   stationName?: string;
   canCapture?: boolean;
+  iconOnly?: boolean;
   className?: string;
 }
 
-export function CgBroadcastCapture({ stationId, stationName, canCapture, className }: BroadcastCaptureProps) {
+export function CgBroadcastCapture({ stationId, stationName, canCapture, iconOnly, className }: BroadcastCaptureProps) {
   if (!canCapture) return null;
-  return <BroadcastCaptureButton key={stationId} stationId={stationId} stationName={stationName} className={className} />;
+  return <BroadcastCaptureButton key={stationId} stationId={stationId} stationName={stationName} className={className} iconOnly={iconOnly} />;
 }
 
 type CapturePhoto = Awaited<ReturnType<typeof captureBroadcastPhoto>>['capture'];
 type CaptureResult = { photo: CapturePhoto; url: string } | { expired: true } | { error: string };
 
-function BroadcastCaptureButton({ stationId, stationName, className = cgButton }: Pick<BroadcastCaptureProps, 'stationId' | 'stationName' | 'className'>) {
+function BroadcastCaptureButton({ stationId, stationName, iconOnly, className = cgButton }: Pick<BroadcastCaptureProps, 'stationId' | 'stationName' | 'iconOnly' | 'className'>) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CaptureResult>();
   const request = useRef<AbortController | null>(null);
@@ -83,14 +84,17 @@ function BroadcastCaptureButton({ stationId, stationName, className = cgButton }
 
   const capturedAt = preview?.photo.completedAt ? new Date(preview.photo.completedAt) : null;
 
+  const label = photoAction + (stationName ? ' · ' + stationName : '');
   return <div className="flex flex-wrap items-center gap-2">
-    <button type="button" className={className + actionStyle + ' disabled:opacity-50'} title={photoAction}
-      aria-busy={busy} aria-label={photoAction + (stationName ? ' · ' + stationName : '')}
+    {iconOnly
+      ? <CgIconButton icon={Camera} label={label} tooltip={photoAction} aria-busy={busy} disabled={busy} onClick={() => void takePhoto()} />
+      : <button type="button" className={className + actionStyle + ' disabled:opacity-50'} title={photoAction}
+      aria-busy={busy} aria-label={label}
       disabled={busy} onClick={() => void takePhoto()}>
       <Camera size={17} aria-hidden="true" />
       <span className="sm:hidden">لقطة من البث</span>
       <span className="hidden sm:inline">{photoAction}{stationName ? ' · ' + stationName : ''}</span>
-    </button>
+    </button>}
     {busy && <span role="status" className="text-sm">جارٍ التقاط الصورة…</span>}
     <Modal isOpen={Boolean(result)} title="صورة من خرج البث" subtitle={stationName} maxWidth="lg"
       onClose={() => { releasePreview(); setResult(undefined); }}>

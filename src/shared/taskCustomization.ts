@@ -1,6 +1,7 @@
 import type { WorkflowTrack } from './workflowTracks';
 import { WORKFLOW_TRACKS } from './workflowTracks';
 import { ADDITIONAL_TASK_TEMPLATES } from './taskTemplateLibrary';
+import { TASK_RECURRENCE_LABELS, type TaskRecurrenceFrequency } from './taskScheduling';
 
 export const TASK_CATEGORY_COLORS = ['blue', 'emerald', 'amber', 'violet', 'sky', 'slate'] as const;
 export type TaskCategoryColor = (typeof TASK_CATEGORY_COLORS)[number];
@@ -49,6 +50,7 @@ export interface TaskTemplateDef {
   categoryId?: string;
   priority?: TaskTemplatePriority;
   dueHours?: number;
+  recurrenceFrequency?: TaskRecurrenceFrequency;
   checklist?: string[];
   departmentId?: string;
 }
@@ -237,6 +239,9 @@ export function taskTemplatesError(value: unknown): string | null {
     }
     if (tpl.dueHours !== undefined && (typeof tpl.dueHours !== 'number' || !Number.isFinite(tpl.dueHours) || tpl.dueHours <= 0 || tpl.dueHours > 8760)) {
       return 'مهلة قالب المهمة بالساعات يجب أن تكون بين 1 و8760';
+    }
+    if (tpl.recurrenceFrequency !== undefined && (typeof tpl.recurrenceFrequency !== 'string' || !Object.hasOwn(TASK_RECURRENCE_LABELS, tpl.recurrenceFrequency))) {
+      return 'تكرار قالب المهمة غير صالح';
     }
     if (tpl.checklist !== undefined) {
       if (!Array.isArray(tpl.checklist) || tpl.checklist.length > MAX_TASK_CHECKLIST_ITEMS) {

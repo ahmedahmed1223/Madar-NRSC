@@ -114,6 +114,14 @@ test('a remembered employee records an achievement after reopening offline and r
     await page.getByLabel('ملخص الإنجاز *', { exact: true }).fill('إنجاز محفوظ أثناء انقطاع الشبكة');
     await page.getByRole('button', { name: 'حفظ الإنجاز على الجهاز' }).click();
     await expect(page.getByText('بانتظار المزامنة', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'تسجيل إنجاز', exact: true }).click();
+    await page.getByRole('button', { name: 'حفظ الإنجاز على الجهاز' }).click();
+    const local = page.getByRole('region', { name: 'الإنجازات على الجهاز' });
+    await expect(local.getByText('مسودة محلية', { exact: true })).toBeVisible();
+    await local.getByRole('button', { name: 'حذف مسودة من الجهاز' }).click();
+    await page.getByRole('alertdialog', { name: 'حذف المسودة المحلية' }).getByRole('button', { name: 'حذف المسودة', exact: true }).click();
+    await expect(local.getByText('مسودة محلية', { exact: true })).toHaveCount(0);
+    await expect(local.getByText('بانتظار المزامنة', { exact: true })).toBeVisible();
     await page.reload();
     await unlock();
     await expect(page.getByText('بانتظار المزامنة', { exact: true })).toBeVisible();

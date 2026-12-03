@@ -1,9 +1,9 @@
-import { Timer } from 'lucide-react';
+import { TimerReset } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../services/http';
 import { Modal } from '../common/Modal';
 import { cgCommand, useCgCommand } from './cgApi';
-import { CgError, cgAir, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
+import { CgError, CgIconButton, cgAir, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
 import { type UrgentTimerPlan, type UrgentTimerResult, requireTimerPlan,
   staleScene, timerClock, timerError, timerTimestamp } from './cgUrgentTimer';
 
@@ -106,7 +106,8 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget,
 
   function handleError(error: unknown) {
     if (!(error instanceof ApiError) || (error.code && [
-      'live_timer_stale', 'live_timer_unverified', 'cg_uncertain', 'cg_verify_first', 'integration_expired', 'integration_expiry_invalid',
+      'live_timer_stale', 'live_timer_unverified', 'live_timer_exit_capped', 'live_timer_save_failed', 'bridge_busy',
+      'cg_uncertain', 'cg_verify_first', 'integration_expired', 'integration_expiry_invalid',
     ].includes(error.code))) recover();
     throw new Error(timerError(error));
   }
@@ -148,13 +149,13 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget,
     }
   });
 
-  return <div className="space-y-2">
+  return <div className={cgRow}>
     {hideAt && readingFresh && <TimerCountdown key={hideAt} hideAt={hideAt} onElapsed={refresh} />}
     {hideAt && (!readingFresh || inspectionError) && <p className="text-xs text-slate-700">يظهر آخر موعد مؤكد. تعذّر تحديث حالة العرض.</p>}
-    <button type="button" className={cgButton + ' inline-flex items-center gap-2'} disabled={!statusKnown || blocked} onClick={() => {
+    <CgIconButton icon={TimerReset} label="مؤقت خروج العاجل" tone="signal" disabled={!statusKnown || blocked} onClick={() => {
       command.clearError();
       setOpen(true);
-    }}><Timer size={16} aria-hidden="true" />مؤقت خروج العاجل</button>
+    }} />
     <Modal isOpen={open} title="مؤقت خروج العاجل" subtitle={'الطبقة ' + layer} onClose={() => {
       if (!command.busy) { setOpen(false); setReview(undefined); }
     }}>

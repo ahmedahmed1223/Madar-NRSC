@@ -14,6 +14,7 @@ import { CardTimingValues } from './CardTimingValues';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
 import { CommentThread } from '../comments/CommentThread';
 import { stepReceiptDeadline, stepReceiptPending, stepStartError } from '../../shared/cardExecution';
+import { matchesQuery } from '../../shared/search';
 import { newId } from '../../shared/ids';
 import { fromLocalInputValue } from '../../shared/dates';
 import { stepLaborMinutes } from '../../shared/cardExecutionTiming';
@@ -164,10 +165,10 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const library = useMemo(() => apiService.getMedia().filter((m: any) => !m.deletedAt), [card.mediaIds]);
   const attached = (card.mediaIds || []).map((id) => ({ id, item: library.find((m) => m.id === id) }));
   const mediaMatches = useMemo(() => {
-    const q = mediaQuery.trim().toLowerCase();
+    const q = mediaQuery.trim();
     return library
       .filter((m) => !(card.mediaIds || []).includes(m.id))
-      .filter((m) => !q || [m.title, m.originalName, m.fileName, ...(m.tags || [])].some((v) => (v || '').toLowerCase().includes(q)))
+      .filter((m) => !q || matchesQuery(q, m.title, m.originalName, m.fileName, m.tags))
       .slice(0, 40);
   }, [library, mediaQuery, card.mediaIds]);
 

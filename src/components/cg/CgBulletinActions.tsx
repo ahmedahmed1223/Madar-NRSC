@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Image } from 'lucide-react';
+import { CalendarDays, ClipboardPaste, Image, Square, Timer } from 'lucide-react';
 import { CgBulletinPhotoPreview } from './CgBulletinPhotoPreview';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, type CgField, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgPager, CgReview, cgAir, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
+import { CgError, CgIconButton, CgPager, CgReview, cgAir, cgButton, cgInput, cgPrimary, cgRow } from './CgControls';
 import type { Bulletin, BulletinRow } from './CgBulletins';
 
 interface Playback {
@@ -64,13 +64,14 @@ export function CgBulletinActions({ stationId, bulletin, canAir, canEdit, refres
       </dl>}
     </section>
     <div className={cgRow}>
-      <button type="button" className={cgButton} onClick={() => setPreviewOpen(true)}>معاينة الموجز</button>
-      <button type="button" className={cgButton} onClick={() => setSchedule(true)}>المواعيد</button>
+      <CgIconButton icon={Image} label="معاينة الموجز" onClick={() => setPreviewOpen(true)} />
+      <CgIconButton icon={CalendarDays} label="المواعيد" onClick={() => setSchedule(true)} />
       {canEdit && !bulletin.onAir && <>
-        <button type="button" className={cgButton} onClick={() => setPaste(true)}>لصق صفوف</button>
-        {bulletin.timing && <button type="button" className={cgButton} onClick={() => setTiming(true)}>توقيت الموجز</button>}
+        <CgIconButton icon={ClipboardPaste} label="لصق صفوف" onClick={() => setPaste(true)} />
+        {bulletin.timing && <CgIconButton icon={Timer} label="توقيت الموجز" onClick={() => setTiming(true)} />}
       </>}
-      {canAir && current.data?.run && <button type="button" className={cgAir} disabled={command.busy || Boolean(current.error)} onClick={() => void stop()}>إيقاف الموجز</button>}
+      {canAir && current.data?.run && <CgIconButton icon={Square} label="إيقاف الموجز" tone="danger"
+        disabled={command.busy || Boolean(current.error)} onClick={() => void stop()} />}
       {canAir && current.data?.canQueueAfterUrgent && <button type="button" className={cgButton} disabled={command.busy || Boolean(current.error)} onClick={() => void reviewAction('queue')}>جدولة بعد العاجل</button>}
       {canEdit && canAir && !bulletin.onAir && (['clear', 'delete'] as const).map(operation => <button key={operation} type="button" className={cgButton + ' text-rose-800'} disabled={command.busy || operation === 'clear' && !bulletin.total} onClick={() => void reviewAction(operation)}>{options[operation]}</button>)}
     </div>

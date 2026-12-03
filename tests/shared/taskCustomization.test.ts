@@ -60,6 +60,20 @@ describe('taskCustomization defaults and helpers', () => {
     expect(taskTemplatesError(tooMany)).toBeTruthy();
   });
 
+  it('ships editable recurring templates for operational work and validates the recurrence', () => {
+    const expected = [
+      ['tpl-broadcast-monitoring', 'DAILY'],
+      ['tpl-equipment-maintenance', 'WEEKLY'],
+      ['tpl-archive-restore-check', 'MONTHLY'],
+    ];
+    for (const [id, recurrenceFrequency] of expected) {
+      expect(DEFAULT_TASK_TEMPLATES.find(template => template.id === id))
+        .toMatchObject({ recurrenceFrequency, categoryId: 'technical', checklist: expect.any(Array) });
+    }
+    expect(taskTemplatesError([{ id: 't1', name: 'قالب', title: 'عنوان', recurrenceFrequency: 'YEARLY' }]))
+      .toContain('تكرار');
+  });
+
   it('validates configurable dates, local times, long text and multi-selection on completion', () => {
     const fields = [
       { id: 'day', label: 'اليوم', kind: 'date' },

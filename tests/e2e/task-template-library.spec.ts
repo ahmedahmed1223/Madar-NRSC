@@ -21,3 +21,27 @@ test('finds and applies a photography task template in the mobile assignment for
     await close();
   }
 });
+
+test('assigns a recurring broadcast monitoring task from a preset and saves its edited schedule', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto('/tasks');
+    await page.getByRole('button', { name: 'إسناد مهمة جديدة', exact: true }).click();
+    await page.getByRole('button', { name: 'اختيار قالب مهمة', exact: true }).click();
+    const picker = page.getByRole('dialog', { name: 'اختيار قالب مهمة' });
+    await picker.getByRole('combobox', { name: 'القالب', exact: true }).selectOption('tpl-broadcast-monitoring');
+    await expect(picker.getByText('التكرار المقترح يومي')).toBeVisible();
+    await picker.getByRole('button', { name: 'تطبيق القالب' }).click();
+    await expect(page.locator('#task-title-input')).toHaveValue('مراقبة البث اليومية');
+    const recurrence = page.getByLabel('تكرار المهمة', { exact: true });
+    await expect(recurrence).toHaveValue('DAILY');
+    await recurrence.selectOption('WEEKLY');
+    const assignee = page.locator('#task-assignee-input');
+    await assignee.selectOption('usr-6');
+    await page.getByRole('button', { name: 'حفظ المهمة', exact: true }).click();
+    await expect.poll(async () => {
+      const { collections } = await (await page.request.get('/api/v1/data')).json();
+      return collections.tasks.find((row: { d: { title: string } }) => row.d.title === 'مراقبة البث اليومية')?.d;
+    }).toMatchObject({ assigneeId: 'usr-6', recurrence: { frequency: 'WEEKLY' } });
+  } finally { await close(); }
+});

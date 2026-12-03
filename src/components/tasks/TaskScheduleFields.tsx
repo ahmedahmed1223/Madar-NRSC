@@ -2,7 +2,7 @@ import { useState } from "react";
 import { dataStore } from "../../services/dataStore";
 import type { EditorialTask } from "../../types";
 import { isTaskClosed } from "../../shared/taskWorkflow";
-import type { TaskRecurrence as Recurrence } from "../../shared/taskScheduling";
+import { TASK_RECURRENCE_LABELS, type TaskRecurrence as Recurrence } from "../../shared/taskScheduling";
 export function TaskScheduleFields({
 	recurrence,
 	onRecurrenceChange,
@@ -10,6 +10,7 @@ export function TaskScheduleFields({
 	onDependenciesChange,
 	tasks,
 	editingId,
+	generated = false,
 	disabled = false,
 }: {
 	recurrence?: Recurrence;
@@ -18,6 +19,7 @@ export function TaskScheduleFields({
 	onDependenciesChange: (value: string[]) => void;
 	tasks: EditorialTask[];
 	editingId?: string;
+	generated?: boolean;
 	disabled?: boolean;
 }) {
 	const [loadingMore, setLoadingMore] = useState(false);
@@ -55,6 +57,7 @@ export function TaskScheduleFields({
 			<legend className="px-1 text-xs font-bold text-slate-700">
 				التكرار والمهام السابقة
 			</legend>
+			{generated ? <p className="text-xs text-slate-600">هذا موعد من مهمة دورية. عدّل تكرارها من المهمة الأصلية.</p> : <>
 			<label className="block space-y-1 text-xs font-bold text-slate-700">
 				تكرار المهمة
 				<select
@@ -73,12 +76,14 @@ export function TaskScheduleFields({
 					}
 				>
 					<option value="">بدون تكرار</option>
-					<option value="DAILY">يومي</option>
-					<option value="WEEKDAYS">أيام العمل</option>
-					<option value="WEEKLY">أسبوعي</option>
-					<option value="MONTHLY">شهري</option>
+					{Object.entries(TASK_RECURRENCE_LABELS).map(([frequency, label]) => (
+						<option key={frequency} value={frequency}>{label}</option>
+					))}
 				</select>
 			</label>
+			{recurrence && <p className="text-xs text-slate-600">
+				يحدد موعد التسليم الأول توقيت التكرار. ينشئ مدار مهمة مستقلة لكل موعد قادم.
+			</p>}
 			{recurrence && (
 				<label className="block space-y-1 text-xs font-bold text-slate-700">
 					نهاية التكرار (اختياري)
@@ -96,6 +101,7 @@ export function TaskScheduleFields({
 					/>
 				</label>
 			)}
+			</>}
 			<label className="block space-y-1 text-xs font-bold text-slate-700">
 				المهام التي يجب إكمالها أولاً
 				<select

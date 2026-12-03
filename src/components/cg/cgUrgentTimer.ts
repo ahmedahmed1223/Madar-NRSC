@@ -15,6 +15,11 @@ export type UrgentTimerPlan = {
 export type UrgentTimerResult = { plan?: UrgentTimerPlan | null; hideAt?: number | null };
 
 const messages: Record<string, string> = {
+  cg_exit_timer_unavailable: 'هذا الجسر لا يوفّر مسار مؤقّت الخروج. اطلب من مسؤول المحطة مراجعة إصدار الجسر ومسار التكامل.',
+  live_timer_save_failed: 'لم يؤكد الجسر حفظ مؤقّت الخروج. أعد التحقق من الموعد الحالي قبل المحاولة.',
+  bridge_busy: 'الجسر مشغول. حدّث الحالة قبل إعادة مراجعة المؤقّت.',
+  content_disabled: 'وحدة العواجل معطّلة في الجسر. راجع إعدادات المحطة.',
+  integration_action_invalid: 'الجسر لا يدعم إجراء المؤقّت المرسل. راجع إصدار الجسر.',
   integration_key_scope: 'مفتاح الجسر لا يملك صلاحية إعداد مؤقّت العواجل أو تفعيله.',
   integration_air_disabled: 'أوامر البث معطّلة في الجسر.',
   cg_air_disabled: 'تفعيل مؤقّت الخروج يتطلب صلاحية البث لهذه المحطة.',
@@ -30,8 +35,8 @@ const messages: Record<string, string> = {
 };
 
 export function timerError(error: unknown): string {
-  if (error instanceof ApiError && error.code && messages[error.code]) return messages[error.code];
-  if (error instanceof ApiError && error.status === 403) return 'لا يسمح الجسر بالتحكم في مؤقّت هذه الطبقة.';
+  if (error instanceof ApiError && error.code && Object.hasOwn(messages, error.code)) return messages[error.code];
+  if (error instanceof ApiError && error.status === 403) return 'لا يسمح الجسر للمشغّل الحالي بضبط مؤقّت هذه الطبقة. راجع تفعيل العرض المؤقّت وصلاحيات حساب الجسر.';
   return error instanceof Error ? error.message : 'تعذّر التحقق من مؤقّت العاجل.';
 }
 

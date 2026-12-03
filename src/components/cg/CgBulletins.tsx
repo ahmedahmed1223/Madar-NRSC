@@ -3,7 +3,7 @@ import { Pencil, Plus, RefreshCw, SkipForward, Trash2, Undo2 } from 'lucide-reac
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgField, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgFields, CgPager, CgReorderButtons, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
+import { CgError, CgFields, CgIconButton, CgPager, CgReorderButtons, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
 import { CgBulletinActions } from './CgBulletinActions';
 import { CgBulletinMedia } from './CgBulletinMedia';
 import { bulletinMediaError, bulletinPhotoAccept, checkBulletinPhoto } from './cgBulletinPhoto';
@@ -98,14 +98,13 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
         <div className={cgRow + ' justify-between'}>
           <h3 className="font-bold">الصف {rank} · {row.skipped ? 'مستبعد من العرض' : 'ضمن العرض'}</h3>
           {canEdit && <div role="group" aria-label={'إجراءات الصف ' + rank} className={cgRow}>
-            <button type="button" className={cgButton + iconAction} disabled={disabled} onClick={() => setRowEdit({ revision: bulletin.revision, rowId: row.id, values: row.values })}><Pencil size={16} aria-hidden="true" />تعديل الصف</button>
+            <CgIconButton icon={Pencil} label="تعديل الصف" disabled={disabled}
+              onClick={() => setRowEdit({ revision: bulletin.revision, rowId: row.id, values: row.values })} />
             <CgReorderButtons label={'الصف ' + rank} canUp={rank > 1} canDown={rank < bulletin.total} disabled={disabled} onMove={write} />
-            <button type="button" className={cgButton + iconAction} disabled={disabled} onClick={() => write('skip')}>
-              {row.skipped ? <Undo2 size={16} aria-hidden="true" /> : <SkipForward size={16} aria-hidden="true" />}
-              {row.skipped ? 'إعادة للعرض' : 'تخطّي الصف'}
-            </button>
-            <button type="button" className={cgRemove + iconAction} disabled={disabled}
-              onClick={async () => { if (await confirmDialog('حذف الصف من الموجز؟')) write('remove'); }}><Trash2 size={16} aria-hidden="true" />إزالة الصف</button>
+            <CgIconButton icon={row.skipped ? Undo2 : SkipForward} label={row.skipped ? 'إعادة للعرض' : 'تخطّي الصف'}
+              disabled={disabled} onClick={() => write('skip')} />
+            <CgIconButton icon={Trash2} label="إزالة الصف" tone="danger" disabled={disabled}
+              onClick={async () => { if (await confirmDialog('حذف الصف من الموجز؟')) write('remove'); }} />
           </div>}
         </div>
         <dl className="grid gap-2 sm:grid-cols-2">{bulletin.fields.map(field => <div className="min-w-0 break-words text-sm" key={field.name}>

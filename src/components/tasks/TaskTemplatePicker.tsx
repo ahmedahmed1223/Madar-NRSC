@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ClipboardList } from 'lucide-react';
 import { Modal } from '../common/Modal';
+import { TASK_RECURRENCE_LABELS } from '../../shared/taskScheduling';
 import { matchesQuery } from '../../shared/search';
 import type { TaskCategoryDef, TaskTemplateDef } from '../../shared/taskCustomization';
 
@@ -44,6 +45,7 @@ export function TaskTemplatePicker({ templates, categories, onApply }: {
         {chosen && <section className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm">
           <h3 className="font-bold">{chosen.title}</h3>
           {chosen.description && <p>{chosen.description}</p>}
+          {chosen.recurrenceFrequency && <p>التكرار المقترح <strong>{TASK_RECURRENCE_LABELS[chosen.recurrenceFrequency]}</strong></p>}
           {chosen.dueHours && <p>مهلة التنفيذ المقترحة {chosen.dueHours} ساعة</p>}
           {chosen.checklist?.length ? <ul className="list-disc space-y-1 ps-5">
             {chosen.checklist.map((item, index) => <li key={index}>{item}</li>)}
