@@ -18,6 +18,10 @@ vi.mock(import('node:child_process'), async original => {
     fixture.transfers.push(args);
     queueMicrotask(() => {
       if (fixture.unavailable) { done(new Error('transport unavailable'), ''); return; }
+      if (args[0] === 'listremotes') {
+        done(null, 'drive-news: drive newsroom\n' + 'drive-archive: drive archive\n' + 'dropbox-a: dropbox\n' + 'private-disk: local\n');
+        return;
+      }
       done(null, args[0] === 'lsjson' ? JSON.stringify(fixture.files.get(args[1]) || []) : '');
     });
   };
@@ -143,4 +147,37 @@ it('baselines a watched folder, detects outside arrivals and notifies only eligi
   expect(notices().map(row => row.d)).toEqual([
     expect.objectContaining({ userId: 'usr-7', message: expect.stringContaining('from-dropbox.mp4'), linkUrl: '/media/storage/dropbox-a/Incoming' }),
   ]);
+});
+
+
+it('lets system admins register two separate Drive accounts and test the configured folder', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const operator = await loginAgent(server.app, 'media@akhbar.tv');
+  const configuration = url + '/configuration';
+  const list = await admin.get(configuration).expect(200);
+  expect(list.body.data.accounts).toEqual(expect.arrayContaining([
+    { remote: 'drive-news', provider: 'gdrive' }, { remote: 'drive-archive', provider: 'gdrive' },
+  ]));
+  expect(list.body.data.accounts.some((account: { remote: string }) => account.remote === 'private-disk')).toBe(false);
+  await operator.get(configuration).expect(403);
+  const draft = { label: 'مجلد النشرات', remote: 'drive-news', stationId: 'gaza', root: 'News', writable: true };
+  await admin.post(configuration + '/test').set(headers).send(draft).expect(200);
+  expect(fixture.transfers.at(-1)?.slice(0, 2)).toEqual(['lsjson', 'drive-news:News']);
+  await admin.post(configuration + '/test').set(headers).send({ ...draft, remote: 'private-disk' }).expect(400);
+  const first = await admin.post(configuration).set(headers).send(draft).expect(201);
+  const second = await admin.post(configuration).set(headers).send({ ...draft, remote: 'drive-archive', label: 'مجلد الأرشيف' }).expect(201);
+  try {
+    await admin.post(configuration).set(headers).send(draft).expect(409);
+    const destinations = (await operator.get(url).expect(200)).body.data;
+    expect(destinations).toEqual(expect.arrayContaining([
+      { id: first.body.data.id, label: 'مجلد النشرات', stationId: 'gaza', provider: 'gdrive', writable: true },
+      { id: second.body.data.id, label: 'مجلد الأرشيف', stationId: 'gaza', provider: 'gdrive', writable: true },
+    ]));
+    await operator.get(url + '/' + second.body.data.id).expect(200);
+    expect(fixture.transfers.at(-1)?.slice(0, 2)).toEqual(['lsjson', 'drive-archive:News']);
+  } finally {
+    await admin.delete(configuration + '/' + first.body.data.id).set(headers).expect(200);
+    await admin.delete(configuration + '/' + second.body.data.id).set(headers).expect(200);
+  }
+  await operator.get(url + '/' + second.body.data.id).expect(404);
 });

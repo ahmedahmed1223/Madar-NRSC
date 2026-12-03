@@ -12,6 +12,7 @@ import { stationGroupsOf, stationsOf, stationScope } from '../shared/stations';
 import { safeFileName } from '../shared/storage';
 
 const exec = promisify(execFile);
+const configuredKey = 'storage.destinations.configured';
 const watchKey = 'storage.destinations.watches';
 export const destinationAuditEntity = 'MEDIA_DESTINATION';
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -62,6 +63,32 @@ export function configuredMediaDestinations(raw = process.env.MADAR_MEDIA_DESTIN
   });
 }
 
+export function databaseMediaDestinations(db: NewsroomDatabase): MediaDestination[] {
+  return configuredMediaDestinations(db.getMeta(configuredKey) ?? '');
+}
+
+export function allMediaDestinations(db: NewsroomDatabase) {
+  const server = configuredMediaDestinations();
+  const ids = new Set(server.map(item => item.id));
+  return [...server, ...databaseMediaDestinations(db).filter(item => !ids.has(item.id))];
+}
+
+export function storeMediaDestinations(db: NewsroomDatabase, update: (rows: MediaDestination[]) => MediaDestination[]) {
+  return db.transaction(() => {
+    db.lockMeta(configuredKey, '[]');
+    const previous = databaseMediaDestinations(db);
+    const rows = update(previous);
+    if (rows.length > 40) throw new UploadError(409, 'الحد الأقصى 40 وجهة مضافة من الإعدادات');
+    db.setMeta(configuredKey, JSON.stringify(rows));
+    const retained = new Set(rows.map(item => item.id));
+    const removed = new Set(previous.filter(item => !retained.has(item.id)).map(item => item.id));
+    if (removed.size) {
+      db.lockMeta(watchKey, '[]');
+      db.setMeta(watchKey, JSON.stringify(watches(db).filter(watch => !removed.has(watch.destinationId))));
+    }
+  });
+}
+
 export const destinationBinding = (d: MediaDestination) => createHash('sha256').update(JSON.stringify([d.remote, d.root, d.stationId, d.provider])).digest('hex');
 export const destinationRemotePath = (d: MediaDestination, relative: string) => d.remote + ':' + [d.root, relative].filter(Boolean).join('/');
 export const destinationChild = (folder: string, name: string) => folder ? folder + '/' + name : name;
@@ -76,7 +103,7 @@ export function accessibleDestinations(db: NewsroomDatabase, auth: AuthContext) 
   if (!auth.can('media.view')) return [];
   const settings = db.getRow('settings', 'singleton')?.d;
   const scope = stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings));
-  return configuredMediaDestinations().filter(d => scope.has(d.stationId) && auth.moduleAllowed('media', d.stationId));
+  return allMediaDestinations(db).filter(d => scope.has(d.stationId) && auth.moduleAllowed('media', d.stationId));
 }
 
 export function requireDestination(db: NewsroomDatabase, auth: AuthContext, id: unknown, write = false) {
@@ -94,6 +121,16 @@ async function run(args: string[], transfer = false) {
   } catch {
     throw new UploadError(502, 'تعذر تنفيذ العملية في وجهة التخزين. تحقق من الربط والصلاحيات والمجلد ثم أعد المحاولة.');
   }
+}
+
+export async function linkedMediaAccounts() {
+  const output = await run(['listremotes', '--long']);
+  return output.split(/\r?\n/).flatMap(line => {
+    const match = /^([A-Za-z0-9][A-Za-z0-9_-]{0,63}):\s+(drive|dropbox|smb)(?:\s|$)/.exec(line);
+    if (!match) return [];
+    const provider: MediaDestination['provider'] = match[2] === 'drive' ? 'gdrive' : match[2] as 'dropbox' | 'smb';
+    return [{ remote: match[1], provider }];
+  });
 }
 
 export async function listDestination(d: MediaDestination, folder: string): Promise<DestinationEntry[]> {

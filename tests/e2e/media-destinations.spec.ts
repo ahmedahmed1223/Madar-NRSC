@@ -45,3 +45,58 @@ test('opens the watched folder from its address and manages a department alert o
     await session.close();
   }
 });
+
+test('a system admin attaches two Drive accounts from mobile storage settings', async ({ browser }) => {
+  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+  const { page } = session;
+  const saved: Record<string, string>[] = [];
+  try {
+    await page.route('**/api/v1/storage/destinations/configuration**', async route => {
+      const request = route.request();
+      if (request.url().endsWith('/test')) {
+        await route.fulfill({ json: { data: { entries: 2 } } });
+      } else if (request.method() === 'POST') {
+        saved.push({ ...request.postDataJSON(), id: 'drive-' + (saved.length + 1), provider: 'gdrive', managed: true });
+        await route.fulfill({ status: 201, json: { data: { id: saved.at(-1)?.id } } });
+      } else if (request.method() === 'DELETE') {
+        saved.splice(saved.findIndex(item => request.url().endsWith('/' + item.id)), 1);
+        await route.fulfill({ json: { data: true } });
+      } else {
+        await route.fulfill({ json: { data: {
+          accounts: [{ remote: 'gdrive-news', provider: 'gdrive' }, { remote: 'gdrive-archive', provider: 'gdrive' }],
+          destinations: saved,
+          stations: [{ id: 'main', name: 'المحطة الرئيسية' }],
+        } } });
+      }
+    });
+    await page.goto('/settings');
+    await page.getByRole('combobox', { name: 'قسم الإعدادات' }).selectOption({ label: 'التخزين' }, { timeout: 10_000 });
+    await page.getByText('حسابات التخزين والوجهات المتصلة', { exact: true }).click();
+    const name = page.getByRole('textbox', { name: 'اسم الوجهة' });
+    const account = page.getByRole('combobox', { name: 'الحساب على الخادم' });
+    const details = page.getByRole('region', { name: 'الوجهات المحفوظة' });
+
+    await name.fill('درايف النشرات');
+    await page.getByRole('combobox', { name: 'المحطة', exact: true }).selectOption('main');
+    await account.selectOption('gdrive-news');
+    await page.getByRole('textbox', { name: 'مسار المجلد في الحساب' }).fill('Bulletins');
+    await page.getByRole('button', { name: 'اختبار الوصول' }).click();
+    await expect(page.getByText('نجح اختبار قراءة المجلد.')).toBeVisible();
+    await page.getByRole('button', { name: 'إضافة وجهة', exact: true }).click();
+    await expect(details.getByText('درايف النشرات', { exact: true })).toBeVisible();
+
+    await name.fill('درايف الأرشيف');
+    await account.selectOption('gdrive-archive');
+    await page.getByRole('button', { name: 'إضافة وجهة', exact: true }).click();
+    await expect(details.getByText('درايف الأرشيف', { exact: true })).toBeVisible();
+    expect(saved.map(item => item.remote)).toEqual(['gdrive-news', 'gdrive-archive']);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+
+    await details.getByRole('button', { name: 'فصل درايف الأرشيف' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'فصل الوجهة', exact: true }).click();
+    await expect(details.getByText('درايف الأرشيف', { exact: true })).toHaveCount(0);
+    await expect(details.getByText('درايف النشرات', { exact: true })).toBeVisible();
+  } finally {
+    await session.close();
+  }
+});

@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import type { AuditLog, User } from '../types';
 import { buildAuthContext, requirePermission } from './auth';
 import { requireModule } from './moduleAccess';
+import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { departmentsOf } from '../shared/departments';
 import type { NewsroomDatabase } from './db';
 import type { ResumableDestination } from './resumableUploads';
@@ -9,8 +11,8 @@ import { MEDIA_FILE_URL_PREFIX, receiveUpload, UploadError } from './uploads';
 import type { AppConfig } from './config';
 import { mediaUploadPersistence, mimeForName } from './storage';
 import {
-  accessibleDestinations, changeDestination, destinationAuditEntity, destinationKinds, destinationBinding, destinationFile, destinationPath, downloadDestination, listDestination, streamDestination,
-  requireDestination, updateDestinationWatch, uploadToDestination, watchedFolders, type DestinationKind, type DestinationRecipient,
+  accessibleDestinations, configuredMediaDestinations, databaseMediaDestinations, linkedMediaAccounts, storeMediaDestinations, changeDestination, destinationAuditEntity, destinationKinds, destinationBinding, destinationFile, destinationPath, downloadDestination, listDestination, streamDestination,
+  requireDestination, updateDestinationWatch, uploadToDestination, watchedFolders, type DestinationKind, type DestinationRecipient, type MediaDestination,
 } from './mediaDestinations';
 
 type Audit = (actor: Pick<User, 'id' | 'fullName' | 'role'>, action: string, entity: string,
@@ -54,6 +56,77 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       writable: d.writable === true && auth.can('media.upload') && auth.moduleAllowsNewWork('media', d.stationId),
     })) });
   });
+  const manage = Router();
+  manage.use(requirePermission('system.settings'), (req, _res, next) => {
+    if (!['ADMIN', 'SUPER_ADMIN'].includes(req.auth!.user.role)) {
+      throw new UploadError(403, 'إدارة حسابات التخزين متاحة لمدير النظام');
+    }
+    next();
+  });
+  const allowedStations = (req: Request) => {
+    const settings = db.getRow('settings', 'singleton')?.d;
+    const stations = stationsOf(settings);
+    const scope = stationScope(stations, req.auth!.user, stationGroupsOf(settings));
+    return stations.filter(station => scope.has(station.id) && req.auth!.moduleAllowed('media', station.id));
+  };
+  const getCandidate = async (req: Request): Promise<MediaDestination> => {
+    const { label, remote, stationId, writable } = req.body ?? {};
+    const root = destinationPath(req.body?.root ?? '');
+    if (typeof label !== 'string' || !label.trim() || label.length > 100 || typeof writable !== 'boolean' ||
+        !allowedStations(req).some(station => station.id === stationId)) {
+      throw new UploadError(400, 'أدخل اسم الوجهة وحدد محطة متاحة');
+    }
+    const account = (await linkedMediaAccounts()).find(item => item.remote === remote);
+    if (!account) throw new UploadError(400, 'اختر حساب تخزين معرّفًا على الخادم');
+    if (account.provider === 'smb' && !root) throw new UploadError(400, 'اكتب اسم مشاركة SMB في مسار المجلد');
+    return { ...account, id: 'dest-' + randomUUID(), label: label.trim(), stationId, root, writable };
+  };
+
+  manage.get('/', async (req, res) => {
+    const stations = allowedStations(req);
+    const scoped = (rows: MediaDestination[], managed: boolean) => rows
+      .filter(item => stations.some(station => station.id === item.stationId))
+      .map(item => ({ ...item, managed }));
+    let accountsError: string | undefined;
+    const accounts = await linkedMediaAccounts().catch(() => {
+      accountsError = 'تعذّر قراءة الحسابات من الخادم. تحقق من توفر rclone وملف الإعدادات.';
+      return [];
+    });
+    res.json({ data: {
+      accounts, accountsError, stations: stations.map(({ id, name }) => ({ id, name })),
+      destinations: [...scoped(configuredMediaDestinations(), false), ...scoped(databaseMediaDestinations(db), true)],
+    } });
+  });
+  manage.post('/test', async (req, res) => {
+    const candidate = await getCandidate(req);
+    const entries = await listDestination(candidate, '');
+    res.json({ data: { entries: entries.length } });
+  });
+  manage.post('/', async (req, res) => {
+    const candidate = await getCandidate(req);
+    await listDestination(candidate, '');
+    if (!allowedStations(req).some(station => station.id === candidate.stationId)) {
+      throw new UploadError(403, 'المحطة غير متاحة لحسابك');
+    }
+    storeMediaDestinations(db, rows => {
+      if ([...configuredMediaDestinations(), ...rows].some(item => destinationBinding(item) === destinationBinding(candidate))) {
+        throw new UploadError(409, 'هذا الحساب والمجلد مربوطان بالمحطة بالفعل');
+      }
+      return [...rows, candidate];
+    });
+    audit(req.auth!.user, 'STORAGE_DESTINATION_ADDED', destinationAuditEntity, candidate.id, 'INFO', candidate.label, req.ip);
+    res.status(201).json({ data: { id: candidate.id } });
+  });
+  manage.delete('/:id', (req, res) => {
+    const stations = allowedStations(req);
+    const item = databaseMediaDestinations(db).find(d => d.id === req.params.id && stations.some(s => s.id === d.stationId));
+    if (!item) throw new UploadError(404, 'الوجهة غير متاحة للإزالة من الإعدادات');
+    storeMediaDestinations(db, rows => rows.filter(row => row.id !== item.id));
+    audit(req.auth!.user, 'STORAGE_DESTINATION_REMOVED', destinationAuditEntity, item.id, 'WARNING', item.label, req.ip);
+    res.json({ data: true });
+  });
+  router.use('/configuration', manage);
+
   router.get('/:id', async (req, res) => {
     const d = requireDestination(db, req.auth!, req.params.id);
     const folder = destinationPath(req.query.folder ?? '');

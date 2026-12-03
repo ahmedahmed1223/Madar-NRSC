@@ -13,6 +13,7 @@ import { SINGLETON_ID } from '../../shared/collections';
 import { storageOf, validateStorage, type DropboxCheck, type DropboxCheckStatus, type DropboxVerification, type PrimaryBackupsTarget, type PrimaryStorageTarget, type ResolvedStorageSettings, type StorageStatus } from '../../shared/storage';
 import { copyTextToClipboard } from '../../services/clipboard';
 import { PasswordVisibilityButton } from '../auth/PasswordFields';
+import { StorageDestinationSettings } from './StorageDestinationSettings';
 import { MediaDestinations } from '../media/MediaDestinations';
 import { RbacService } from '../../services/rbacService';
 
@@ -195,6 +196,7 @@ export function StorageSettings() {
 
   return (
     <>
+    {canBrowseDestinations && ['ADMIN', 'SUPER_ADMIN'].includes(currentUser.role) && <StorageDestinationSettings />}
     <form onSubmit={save} className="py-4 space-y-8" aria-label="التخزين">
       <section aria-labelledby="storage-overview" className="space-y-3">
         <h2 id="storage-overview" className="text-lg font-bold text-slate-900">التخزين</h2>
@@ -207,7 +209,7 @@ export function StorageSettings() {
           عند اختيار خادم مدار للوسائط، تعمل خيارات النسخ الإضافية إلى الخدمات المربوطة أدناه. يمكن تصفّح الملفات الموجودة أصلًا في الخدمة وإضافتها إلى المكتبة من مكانها.
         </p>
         {canBrowseDestinations && <button type="button" className={SECONDARY} onClick={() => setDestinationsOpen(true)}>
-          <FolderTree className="h-4 w-4" aria-hidden /> إدارة الوجهات المتصلة
+          <FolderTree className="h-4 w-4" aria-hidden /> تصفح مجلدات التخزين
         </button>}
         {statusError && <p role="alert" className="text-sm text-red-700">{statusError}</p>}
         <dl className="grid grid-cols-2 lg:grid-cols-4 border-y border-slate-200 divide-x divide-x-reverse divide-slate-200">
