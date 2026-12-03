@@ -75,7 +75,7 @@ test('bulletin images preserve row text and use a protected revision-bound previ
     await page.goto('/breaking');
     await open();
     await page.getByRole('button', { name: 'إضافة صف', exact: true }).click();
-    const add = page.getByRole('dialog', { name: 'إضافة صف للموجز', exact: true });
+    const add = page.getByRole('form', { name: 'إضافة صف للموجز', exact: true });
     const caption = add.getByLabel('عنوان الفقرة', { exact: false });
     await caption.fill('عنوان عربي محفوظ');
     await add.getByLabel('الصورة (اختياري)').setInputFiles({ name: 'wrong.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });

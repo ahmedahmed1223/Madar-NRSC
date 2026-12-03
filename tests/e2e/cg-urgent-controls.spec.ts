@@ -82,12 +82,21 @@ test('display filters preserve bridge positions, revision guards and the target 
     await move.click();
     await expect(page.getByRole('button', { name: 'نقل نشرة ألف للأسفل', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'تحرير نشرة ألف', exact: true }).click();
-    const editor = page.getByRole('dialog', { name: 'تعديل العاجل', exact: true });
-    await editor.getByLabel('العنوان', { exact: true }).fill('نشرة ألف معدلة');
+    const editor = page.getByRole('table', { name: 'جدول العواجل' }).getByRole('form', { name: 'تعديل العاجل', exact: true });
+    await expect(editor.getByRole('textbox', { name: 'العنوان', exact: true })).toBeFocused();
+    expect((await editor.getByRole('textbox', { name: 'العنوان', exact: true }).boundingBox())?.height).toBeGreaterThanOrEqual(90);
+    await expect(page.getByRole('dialog', { name: 'تعديل العاجل', exact: true })).toHaveCount(0);
+    await editor.getByRole('textbox', { name: 'العنوان', exact: true }).fill('نشرة ألف معدلة');
     await editor.getByRole('button', { name: 'حفظ العاجل', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'نشرة ألف معدلة', exact: true })).toBeVisible();
 
     await page.getByRole('checkbox', { name: 'اختيار نشرة ألف معدلة', exact: true }).check();
+    const table = page.getByRole('table', { name: 'جدول العواجل' });
+    const selectedRow = table.getByRole('row').filter({ has: page.getByRole('heading', { name: 'نشرة ألف معدلة', exact: true }) });
+    const liveRow = table.getByRole('row').filter({ has: page.getByRole('heading', { name: 'نشرة ياء', exact: true }) });
+    await expect(selectedRow.getByText('محدّد للدورة', { exact: true })).toBeVisible();
+    await expect(selectedRow.getByText('على الهواء', { exact: true })).toHaveCount(0);
+    await expect(liveRow.getByText('على الهواء', { exact: true })).toBeVisible();
     const filter = page.getByRole('combobox', { name: 'حالة الصف في هذه الصفحة', exact: true });
     await filter.selectOption('SELECTED');
     await expect(page.getByRole('heading', { name: 'نشرة ياء', exact: true })).toHaveCount(0);

@@ -3,7 +3,7 @@ import { Pencil, Plus, RefreshCw, SkipForward, Trash2, Undo2 } from 'lucide-reac
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgField, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgError, CgFields, CgIconButton, CgPager, CgReorderButtons, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
+import { CgEditorForm, CgError, CgFields, CgIconButton, CgPager, CgReorderButtons, CgTitle, cgButton, cgInput, cgPanel, cgPrimary, cgRow } from './CgControls';
 import { CgBulletinActions } from './CgBulletinActions';
 import { CgBulletinMedia } from './CgBulletinMedia';
 import { bulletinMediaError, bulletinPhotoAccept, checkBulletinPhoto } from './cgBulletinPhoto';
@@ -34,14 +34,14 @@ export function CgBulletins(props: CgPanelProps) {
       <button type="button" className={cgButton + iconAction} onClick={() => void list.refresh()}><RefreshCw size={16} aria-hidden="true" />تحديث</button>
       {canEdit && <button type="button" className={cgPrimary + iconAction} onClick={() => setCreating(true)}><Plus size={16} aria-hidden="true" />إنشاء موجز</button>}
     </CgTitle>
-    <form className={cgRow} onSubmit={event => { event.preventDefault(); setSearch(term); setPage(0); }}>
-      <input aria-label="بحث الموجز" type="search" className={cgInput + ' sm:max-w-sm'} value={term} onChange={event => setTerm(event.target.value)} />
+    <form className="flex min-w-0 items-center gap-1.5" onSubmit={event => { event.preventDefault(); setSearch(term); setPage(0); }}>
+      <input aria-label="بحث الموجز" type="search" className={cgInput + ' flex-1 sm:max-w-sm'} placeholder="ابحث باسم الموجز" value={term} onChange={event => setTerm(event.target.value)} />
       <button className={cgButton}>بحث</button>
     </form>
     <CgError error={list.error} />
     {list.pending && <p role="status">جارٍ تحميل الموجزات…</p>}
     {list.data?.items.length === 0 && <p>لا توجد موجزات محفوظة.</p>}
-    <ul className="divide-y divide-slate-200">{list.data?.items.map((item, index) => <li key={item.id ?? index} className={cgRow + ' justify-between py-2'}>
+    <ul className="divide-y divide-slate-200">{list.data?.items.map((item, index) => <li key={item.id ?? index} className="flex min-w-0 items-center justify-between gap-2 py-2">
       <div className="min-w-0"><p dir="auto" className="break-words font-semibold">{item.title}</p><p className="text-xs text-slate-600">{item.rows ?? 0} صف · {item.state === 'on_air' ? 'على الهواء' : 'محفوظ'}</p></div>
       {item.id && <button type="button" className={cgButton} aria-label={'فتح ' + item.title} onClick={() => setId(item.id!)}>فتح</button>}
     </li>)}</ul>
@@ -70,57 +70,10 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
     if (saved.page !== page) setPage(saved.page);
   };
   const pendingEdit = Boolean(rowEdit || nameMode);
-  return <div className="space-y-3">
-    <section className={cgPanel}>
-      <CgTitle title={bulletin?.name ?? 'محرر الموجز'} note={bulletin && [bulletin.design, bulletin.total + ' صف', 'النسخة ' + bulletin.revision, bulletin.onAir ? 'على الهواء' : 'محفوظ'].join(' · ')}>
-        <button type="button" className={cgButton} disabled={command.busy} onClick={() => onSelect(null)}>مكتبة الموجز</button>
-        <button type="button" className={cgButton} onClick={() => void record.refresh()}>تحديث</button>
-      </CgTitle>
-      <CgError error={record.error} />
-      {record.pending && <p role="status">جارٍ تحميل الموجز…</p>}
-      {bulletin && <CgBulletinActions stationId={station.id} bulletin={bulletin} canAir={canAir && !record.error}
-        canEdit={canEdit && !record.error} refresh={record.refresh} onDeleted={() => onSelect(null)} />}
-      {bulletin && canEdit && <div className={cgRow}>
-        {([['rename', 'إعادة تسمية'], ['copy', 'نسخ'], ['design', 'تغيير التصميم']] as const).map(([mode, label]) => <button type="button" key={mode} className={cgButton} disabled={pendingEdit || command.busy || Boolean(record.error) || mode === 'design' && bulletin.onAir} onClick={() => setNameMode(mode)}>{label}</button>)}
-      </div>}
-    </section>
-    {bulletin && <section className={cgPanel}>
-      <CgTitle title="صفوف الموجز">
-        {canEdit && <button type="button" className={cgPrimary} disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onClick={() => { setPhotoField(bulletin.photoFields?.[0] ?? ''); command.clearError(); setRowEdit({ revision: bulletin.revision, values: {} }); }}>إضافة صف</button>}
-      </CgTitle>
-      {!rowEdit && <CgError error={command.error} />}
-      {bulletin.rows.length === 0 && <p>لا توجد صفوف في الموجز.</p>}
-      {bulletin.rows.map((row, index) => {
-        const rank = bulletin.page * 20 + index + 1;
-        const disabled = pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir;
-        const write = (action: string) => void edit({ action, rowId: row.id, revision: bulletin.revision });
-        return <article key={row.id} className="space-y-2 border-t border-slate-200 pt-3">
-        <div className={cgRow + ' justify-between'}>
-          <h3 className="font-bold">الصف {rank} · {row.skipped ? 'مستبعد من العرض' : 'ضمن العرض'}</h3>
-          {canEdit && <div role="group" aria-label={'إجراءات الصف ' + rank} className={cgRow}>
-            <CgIconButton icon={Pencil} label="تعديل الصف" disabled={disabled}
-              onClick={() => setRowEdit({ revision: bulletin.revision, rowId: row.id, values: row.values })} />
-            <CgReorderButtons label={'الصف ' + rank} canUp={rank > 1} canDown={rank < bulletin.total} disabled={disabled} onMove={write} />
-            <CgIconButton icon={row.skipped ? Undo2 : SkipForward} label={row.skipped ? 'إعادة للعرض' : 'تخطّي الصف'}
-              disabled={disabled} onClick={() => write('skip')} />
-            <CgIconButton icon={Trash2} label="إزالة الصف" tone="danger" disabled={disabled}
-              onClick={async () => { if (await confirmDialog('حذف الصف من الموجز؟')) write('remove'); }} />
-          </div>}
-        </div>
-        <dl className="grid gap-2 sm:grid-cols-2">{bulletin.fields.map(field => <div className="min-w-0 break-words text-sm" key={field.name}>
-          <dt className="font-semibold">{field.label}</dt>
-          <dd dir="auto">{field.kind === 'media' ? (row.media?.includes(field.name) ? 'مرفق' : '—') : row.values[field.name] || '—'}</dd>
-          {field.kind === 'media' && <dd><CgBulletinMedia stationId={station.id} bulletin={bulletin} row={row} field={field}
-            disabled={disabled} canEdit={canEdit} refresh={record.refresh} onSaved={adoptBulletin} /></dd>}
-        </div>)}</dl>
-      </article>;
-      })}
-      <CgPager page={bulletin.page} count={bulletin.pageCount} onPage={setPage} />
-    </section>}
-    <Modal isOpen={Boolean(bulletin && rowEdit)} onClose={() => { if (!command.busy) setRowEdit(null); }} title={rowEdit?.rowId ? 'تعديل صف الموجز' : 'إضافة صف للموجز'}>
-      {bulletin && rowEdit && <form className="space-y-3" onSubmit={event => {
+  const closeRow = () => { setRowEdit(null); command.clearError(); };
+  const editor = bulletin && rowEdit && <CgEditorForm title={rowEdit.rowId ? 'تعديل صف الموجز' : 'إضافة صف للموجز'} onSubmit={event => {
         event.preventDefault();
-        if (rowEdit.revision !== bulletin.revision || command.busy) return;
+        if (!canEdit || bulletin.onAir || record.error || rowEdit.revision !== bulletin.revision || command.busy) return;
         const image = new FormData(event.currentTarget).get('bulletin-image');
         if (!rowEdit.rowId && image instanceof File && image.name) {
           void command.run(async () => {
@@ -143,7 +96,9 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
           void edit({ action: rowEdit.rowId ? 'update' : 'add', rowId: rowEdit.rowId, values: rowEdit.values, revision: rowEdit.revision }, () => setRowEdit(null));
         }
       }}>
-        <CgFields fields={bulletin.fields.filter(field => field.kind !== 'media')} values={rowEdit.values} onChange={values => setRowEdit({ ...rowEdit, values })} />
+        <fieldset disabled={command.busy}>
+          <CgFields expanded fields={bulletin.fields.filter(field => field.kind !== 'media')} values={rowEdit.values} onChange={values => setRowEdit({ ...rowEdit, values })} />
+        </fieldset>
         {!rowEdit.rowId && bulletin.canUploadPhoto && !!bulletin.photoFields?.length && <fieldset className="grid gap-2 border-t border-slate-200 pt-3" disabled={command.busy}>
           <label className="grid gap-1">الصورة (اختياري)<input type="file" className={cgInput} name="bulletin-image" accept={bulletinPhotoAccept} /></label>
           {bulletin.photoFields.length > 1 && <label className="grid gap-1">حقل الصورة
@@ -161,9 +116,60 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
           }}>استخدام النسخة الأحدث مع الاحتفاظ بالنص</button>}
         </div>}
         {command.busy && <p role="status">جارٍ حفظ الصف…</p>}
-        <button className={cgPrimary} disabled={command.busy || rowEdit.revision !== bulletin.revision}>حفظ الصف</button>
-      </form>}
-    </Modal>
+        <div className={cgRow}>
+          <button type="submit" className={cgPrimary} disabled={!canEdit || bulletin.onAir || Boolean(record.error) || command.busy || rowEdit.revision !== bulletin.revision}>حفظ الصف</button>
+          <button type="button" className={cgButton} disabled={command.busy} onClick={closeRow}>إلغاء</button>
+        </div>
+  </CgEditorForm>;
+  return <div className="space-y-3">
+    <section className={cgPanel}>
+      <CgTitle title={bulletin?.name ?? 'محرر الموجز'} note={bulletin && [bulletin.design, bulletin.total + ' صف', 'النسخة ' + bulletin.revision, bulletin.onAir ? 'على الهواء' : 'محفوظ'].join(' · ')}>
+        <button type="button" className={cgButton} disabled={pendingEdit || command.busy} onClick={() => onSelect(null)}>مكتبة الموجز</button>
+        <button type="button" className={cgButton} onClick={() => void record.refresh()}>تحديث</button>
+      </CgTitle>
+      <CgError error={record.error} />
+      {record.pending && <p role="status">جارٍ تحميل الموجز…</p>}
+      {bulletin && <CgBulletinActions stationId={station.id} bulletin={bulletin} canAir={canAir && !record.error}
+        canEdit={canEdit && !record.error && !pendingEdit} refresh={record.refresh} onDeleted={() => onSelect(null)} />}
+      {bulletin && canEdit && <div className={cgRow}>
+        {([['rename', 'إعادة تسمية'], ['copy', 'نسخ'], ['design', 'تغيير التصميم']] as const).map(([mode, label]) => <button type="button" key={mode} className={cgButton} disabled={pendingEdit || command.busy || Boolean(record.error) || mode === 'design' && bulletin.onAir} onClick={() => setNameMode(mode)}>{label}</button>)}
+      </div>}
+    </section>
+    {bulletin && <section className={cgPanel}>
+      <CgTitle title="صفوف الموجز">
+        {canEdit && <button type="button" className={cgPrimary} disabled={pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir} onClick={() => { setPhotoField(bulletin.photoFields?.[0] ?? ''); command.clearError(); setRowEdit({ revision: bulletin.revision, values: {} }); }}>إضافة صف</button>}
+      </CgTitle>
+      {!rowEdit && <CgError error={command.error} />}
+      {rowEdit && !rowEdit.rowId && editor}
+      {bulletin.rows.length === 0 && <p>لا توجد صفوف في الموجز.</p>}
+      {bulletin.rows.map((row, index) => {
+        const rank = bulletin.page * 20 + index + 1;
+        const disabled = pendingEdit || command.busy || Boolean(record.error) || bulletin.onAir;
+        const write = (action: string) => void edit({ action, rowId: row.id, revision: bulletin.revision });
+        return <article key={row.id} className="space-y-1.5 border-t border-slate-200 py-2">
+        <div className={cgRow + ' justify-between lg:flex-nowrap'}>
+          <h3 className="font-bold">الصف {rank} · {row.skipped ? 'مستبعد من العرض' : 'ضمن العرض'}</h3>
+          {canEdit && <div role="group" aria-label={'إجراءات الصف ' + rank} className={cgRow}>
+            <CgIconButton icon={Pencil} label="تعديل الصف" disabled={disabled}
+              aria-expanded={rowEdit?.rowId === row.id} onClick={() => { command.clearError(); setRowEdit({ revision: bulletin.revision, rowId: row.id, values: row.values }); }} />
+            <CgReorderButtons label={'الصف ' + rank} canUp={rank > 1} canDown={rank < bulletin.total} disabled={disabled} onMove={write} />
+            <CgIconButton icon={row.skipped ? Undo2 : SkipForward} label={row.skipped ? 'إعادة للعرض' : 'تخطّي الصف'}
+              disabled={disabled} onClick={() => write('skip')} />
+            <CgIconButton icon={Trash2} label="إزالة الصف" tone="danger" disabled={disabled}
+              onClick={async () => { if (await confirmDialog('حذف الصف من الموجز؟')) write('remove'); }} />
+          </div>}
+        </div>
+        <dl className="grid min-w-0 gap-x-4 gap-y-2 rounded-md bg-slate-50 p-2 sm:grid-cols-2">{bulletin.fields.map(field => <div className="min-w-0 text-sm [overflow-wrap:anywhere]" key={field.name}>
+          <dt className="font-semibold">{field.label}</dt>
+          <dd dir="auto">{field.kind === 'media' ? (row.media?.includes(field.name) ? 'مرفق' : '—') : row.values[field.name] || '—'}</dd>
+          {field.kind === 'media' && <dd><CgBulletinMedia stationId={station.id} bulletin={bulletin} row={row} field={field}
+            disabled={disabled} canEdit={canEdit} refresh={record.refresh} onSaved={adoptBulletin} /></dd>}
+        </div>)}</dl>
+        {rowEdit?.rowId === row.id && editor}
+      </article>;
+      })}
+      <CgPager page={bulletin.page} count={bulletin.pageCount} disabled={pendingEdit} onPage={setPage} />
+    </section>}
     {bulletin && nameMode && <CgBulletinName stationId={station.id} mode={nameMode} bulletin={bulletin} onClose={() => setNameMode(null)} onSaved={saved => {
       setNameMode(null);
       if (saved.id !== id) onSelect(saved.id);

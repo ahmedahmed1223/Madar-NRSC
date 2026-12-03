@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react';
-import { EyeOff, Pencil, Play, RefreshCw, Timer, TimerReset, Trash2 } from 'lucide-react';
+import { Fragment, useCallback, useRef, useState } from 'react';
+import { Check, EyeOff, Pencil, Play, RefreshCw, Timer, TimerReset, Trash2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
+import { CgUrgentEditor } from './CgUrgentEditor';
 import { ApiError, apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgItem, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
@@ -28,6 +29,8 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const [filter, setFilter] = useState<StatusFilter>('ALL');
   const [sort, setSort] = useState<RowSort>('sequence');
   const [edit, setEdit] = useState<Edit | null>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const inlineEdit = edit && !edit.liveReview ? edit : undefined;
   const [rowTiming, setRowTiming] = useState<{ item: CgItem; revision: number } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [manualItem, setManualItem] = useState<{ item: CgItem; mode: UrgentManualMode; liveReview?: string } | null>(null);
@@ -47,12 +50,15 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
     [manual.refresh, playback.refresh, onAir.refresh]);
   const hideable = !linked && knownAir && !playback.data?.run && canAir ? currentLive : undefined;
   const canReplace = (review: string | undefined) => !review || (knownAir && currentLive?.review === review && !playback.data?.run);
+  const aired = (item: CgItem) => (!board.error && item.state === 'on_air') ||
+    (!!item.id && knownAir && !playback.data?.run && currentLive?.itemId === item.id);
   const rows = (board.data?.items ?? []).map((item, index) => ({
     item, index, rank: item.position ?? (!search ? (board.data?.page ?? 0) * 20 + index + 1 : undefined),
   })).filter(({ item }) => {
+    if (inlineEdit?.id && item.id === inlineEdit.id) return true;
     if (filter === 'ENABLED') return enabledUrgent(item);
     if (filter === 'DISABLED') return !enabledUrgent(item);
-    if (filter === 'LIVE') return item.state === 'on_air' || (knownAir && !!item.id && currentLive?.itemId === item.id);
+    if (filter === 'LIVE') return aired(item);
     if (filter === 'SELECTED') return !!item.id && selected.includes(item.id);
     return true;
   });
@@ -76,8 +82,9 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
     }
   });
 
-  function openEdit(item?: CgItem, liveReview?: string) {
-    if (board.data?.revision == null) return;
+  function openEdit(item?: CgItem, liveReview?: string, trigger?: HTMLButtonElement) {
+    if (edit || board.data?.revision == null) return;
+    editTrigger.current = trigger ?? null;
     command.clearError();
     setEdit({ id: item?.id, revision: board.data.revision, values: Object.fromEntries(editFields.map(field => [field.name, item?.values?.[field.name] ?? ''])), enabled: item?.enabled !== false, liveReview });
   }
@@ -95,43 +102,68 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
       await board.refresh();
     }
   });
+  const closeEdit = () => {
+    setEdit(null);
+    command.clearError();
+    const trigger = editTrigger.current;
+    if (trigger) requestAnimationFrame(() => trigger.focus());
+  };
+  const saveEdit = (draft: Edit) => {
+    if (!canReplace(draft.liveReview)) return;
+    void write({ action: draft.id ? 'update' : 'add', revision: draft.revision, id: draft.id,
+      row: { values: draft.values, enabled: draft.enabled } }, () => {
+      closeEdit();
+      if (draft.liveReview && liveItem?.id === draft.id && liveItem) {
+        setManualItem({ item: liveItem, mode: 'replace', liveReview: draft.liveReview });
+      }
+    });
+  };
+  const editorRow = (draft: Edit) => <tr role="row" className="block @3xl:table-row">
+    <td role="cell" colSpan={4} className="block px-2 py-2 @3xl:table-cell">
+      <CgUrgentEditor title={draft.id ? 'تعديل العاجل' : 'إضافة عاجل إلى الجدول'} fields={editFields}
+        values={draft.values} enabled={draft.enabled} busy={command.busy} blocked={!editable || Boolean(board.error)}
+        stale={draft.revision !== board.data?.revision} error={command.error || board.error}
+        onValues={values => setEdit({ ...draft, values })} onEnabled={enabled => setEdit({ ...draft, enabled })}
+        onSave={() => saveEdit(draft)} onCancel={closeEdit} />
+    </td>
+  </tr>;
   return <div className="min-w-0 space-y-3">
     <CgUrgentPlayback linked={linked} onAir={onAir} refresh={refreshAir} station={station} canEdit={canEdit} canAir={canAir} selected={selected} boardReady={boardReady}
       manual={manual} playback={playback} hiding={airCommand.busy} onHideLive={target => void hide(target)} liveTitle={board.error ? undefined : liveItem?.title}
-      onEditLive={!linked && liveItem && currentLive && liveItem.enabled !== false && editable && !command.busy && !board.error && editFields.length > 0
+      onEditLive={!linked && liveItem && currentLive && liveItem.enabled !== false && editable && !edit && !command.busy && !board.error && editFields.length > 0
         ? () => openEdit(liveItem, currentLive.review) : undefined}
       onStarted={ids => setSelected(current => current.filter(id => !ids.includes(id)))} />
     <CgError error={airCommand.error} />
-    <section className={cgPanel}>
+    <section className={cgPanel + ' @container'}>
       <CgTitle title="إدارة العواجل" note={board.data && board.data.total + ' في القائمة'}>
         <CgIconButton icon={RefreshCw} label="تحديث الجدول" onClick={() => void board.refresh()} />
-        {editable && <button type="button" className={cgPrimary} disabled={!editFields.length || command.busy || Boolean(board.error)} onClick={() => openEdit()}>إضافة عاجل</button>}
+        {editable && <button type="button" className={cgPrimary} disabled={!!edit || !editFields.length || command.busy || Boolean(board.error)} onClick={event => openEdit(undefined, undefined, event.currentTarget)}>إضافة عاجل</button>}
       </CgTitle>
-      <div className="grid gap-3 border-y border-slate-200 bg-slate-50 px-3 py-3">
+      <div className="grid gap-2 border-y border-slate-200 bg-slate-50 p-2 @4xl:grid-cols-[minmax(0,1fr)_auto] @4xl:items-end">
         <form className="flex min-w-0 gap-2" onSubmit={event => { event.preventDefault(); setSearch(term.trim()); setPage(0); }}>
           <input aria-label="بحث العواجل" type="search" className={cgInput + ' max-w-sm'} placeholder="ابحث عن عنوان أو نص عاجل"
-            maxLength={120} value={term} onChange={event => setTerm(event.target.value)} />
-          <button className={cgButton}>بحث</button>
+            maxLength={120} disabled={!!inlineEdit} value={term} onChange={event => setTerm(event.target.value)} />
+          <button className={cgButton} disabled={!!inlineEdit}>بحث</button>
         </form>
-        <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,14rem)_minmax(0,14rem)_auto] sm:items-end">
+        <div className="grid min-w-0 grid-cols-2 items-end gap-2 @2xl:grid-cols-[minmax(0,11rem)_minmax(0,11rem)_auto]">
           <label className="grid min-w-0 gap-1 text-xs font-semibold">حالة الصف في هذه الصفحة
-            <select className={cgInput} value={filter} onChange={event => setFilter(event.target.value as StatusFilter)}>
+            <select className={cgInput} disabled={!!inlineEdit} value={filter} onChange={event => setFilter(event.target.value as StatusFilter)}>
               {statusFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
           <label className="grid min-w-0 gap-1 text-xs font-semibold">ترتيب عرض هذه الصفحة
-            <select className={cgInput} value={sort} onChange={event => setSort(event.target.value as RowSort)}>
+            <select className={cgInput} disabled={!!inlineEdit} value={sort} onChange={event => setSort(event.target.value as RowSort)}>
               <option value="sequence">ترتيب البث</option>
               <option value="title-asc">العنوان تصاعديًا</option>
               <option value="title-desc">العنوان تنازليًا</option>
             </select>
           </label>
-          {(term || search || filter !== 'ALL' || sort !== 'sequence') && <button type="button" className={cgButton + ' justify-self-start'} onClick={() => {
+          {(term || search || filter !== 'ALL' || sort !== 'sequence') && <button type="button" className={cgButton + ' col-span-2 justify-self-start @2xl:col-span-1'} disabled={!!inlineEdit} onClick={() => {
             setTerm(''); setSearch(''); setPage(0); setFilter('ALL'); setSort('sequence');
           }}>إعادة ضبط الفلاتر</button>}
         </div>
-        <p className="text-xs text-slate-700">البحث يشمل جدول الجسر كاملًا. الحالة وترتيب العرض يخصّان هذه الصفحة، والأسهم تغيّر ترتيب البث.</p>
-        {board.data && <p role="status" className="text-xs font-semibold tabular-nums text-slate-800">
+        <p className="text-xs text-slate-700 @4xl:col-span-2">البحث في كامل الجدول. الفلاتر وترتيب العرض للصفحة الحالية. استخدم السهمين لتغيير ترتيب البث.</p>
+        {board.data && <p role="status" className="text-xs font-semibold tabular-nums text-slate-800 @4xl:col-span-2">
           {rows.length} من {board.data.items.length} في هذه الصفحة · {board.data.total} عبر كل صفحات نتائج البحث
         </p>}
       </div>
@@ -143,42 +175,62 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
       </p>}
       {canEdit && (availableIds.length > 0 || selected.length > 0) && <div className={cgRow + ' border-t border-slate-200 pt-3'}>
         <p className="text-sm text-slate-600" role="status">المحدد للتشغيل: {selected.length} من {selectionLimit}</p>
-        {availableIds.length > 0 && <button type="button" className={cgButton} disabled={Boolean(board.error) || (!allVisibleSelected && selected.length >= selectionLimit)}
+        {availableIds.length > 0 && <button type="button" className={cgButton} disabled={!!inlineEdit || Boolean(board.error) || (!allVisibleSelected && selected.length >= selectionLimit)}
           onClick={() => setSelected(current => allVisibleSelected ? current.filter(id => !availableIds.includes(id))
             : [...new Set([...current, ...availableIds])].slice(0, selectionLimit))}>
           {allVisibleSelected ? 'إلغاء تحديد النتائج الظاهرة' : 'تحديد النتائج الظاهرة'}
         </button>}
-        {selected.length > 0 && <button type="button" className={cgButton} onClick={() => setSelected([])}>مسح التحديد</button>}
+        {selected.length > 0 && <button type="button" className={cgButton} disabled={!!inlineEdit} onClick={() => setSelected([])}>مسح التحديد</button>}
       </div>}
-      {rows.map(({ item, index, rank }) => {
+      {(rows.length > 0 || inlineEdit) && <table role="table" aria-label="جدول العواجل" className="block w-full text-start @3xl:table @3xl:table-fixed">
+        <thead role="rowgroup" className="sr-only @3xl:not-sr-only @3xl:table-header-group">
+          <tr role="row" className="border-b border-slate-200 bg-slate-50 text-xs text-slate-700">
+            <th role="columnheader" scope="col" className="w-16 px-2 py-2 text-start">الترتيب</th>
+            <th role="columnheader" scope="col" className="px-2 py-2 text-start">خبر العاجل</th>
+            <th role="columnheader" scope="col" className="w-28 px-2 py-2 text-start">الحالة</th>
+            <th role="columnheader" scope="col" className="w-[19rem] px-2 py-2 text-start">الإجراءات</th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup" className="block @3xl:table-row-group">
+        {inlineEdit && !inlineEdit.id && editorRow(inlineEdit)}
+        {rows.map(({ item, index, rank }) => {
         const id = item.id;
         const total = board.data?.collectionTotal ?? (!search ? board.data?.total : undefined);
         const disabled = command.busy || Boolean(board.error);
         const chosen = !!id && selected.includes(id);
-        const onAir = !!id && knownAir && currentLive?.itemId === id;
+        const onAir = aired(item);
         const canHideRow = !!hideable && hideable.itemId === id;
         const selectable = id && availableIds.includes(id);
-        return <article key={id ?? index} className={'grid min-w-0 gap-2 border-t border-slate-200 px-2 py-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]' + (chosen ? ' bg-blue-50/60' : '')}>
-          <div className="min-w-0">
-            <div className={cgRow}>
-              {id && canEdit && <label className="inline-flex min-h-11 items-center gap-2">
-                <input type="checkbox" className="size-4 accent-blue-700" aria-label={'اختيار ' + item.title} checked={selected.includes(id)}
-                  disabled={disabled || (!selected.includes(id) && (!selectable || selected.length >= selectionLimit))}
-                  onChange={() => setSelected(current => current.includes(id) ? current.filter(value => value !== id)
-                    : current.length < selectionLimit ? [...current, id] : current)} />
-              </label>}
-              {rank !== undefined && <span className="font-mono text-sm tabular-nums text-slate-700" title="ترتيب البث">
-                <span className="sr-only">ترتيب البث </span>{rank}
-              </span>}
-              {!onAir && <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold">{states[item.state] ?? item.state}</span>}
-              {onAir && <span className="rounded-md bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-900">المعروض المرصود</span>}
-            </div>
-            <h3 dir="auto" className="break-words font-bold">{item.title}</h3>
-            {editFields.length > 0 && item.values && <dl className="mt-2 grid gap-x-3 gap-y-1 text-xs sm:grid-cols-2">
+        return <Fragment key={id ?? index}>
+          <tr role="row" className={'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 border-t border-slate-200 px-2 py-2 @3xl:table-row' + (chosen ? ' bg-blue-50/70' : onAir ? ' bg-red-50/50' : '')}>
+            <td role="cell" className="flex items-center gap-1 @3xl:table-cell @3xl:p-2 @3xl:align-top">
+              <div className="flex items-center gap-1">
+                {id && canEdit && <label className="relative grid size-11 shrink-0 place-items-center sm:pointer-fine:size-6">
+                  <input type="checkbox" className="peer absolute size-full cursor-pointer appearance-none rounded-md focus-visible:outline-2 focus-visible:outline-blue-600" aria-label={'اختيار ' + item.title} checked={selected.includes(id)}
+                    disabled={disabled || !!inlineEdit || (!selected.includes(id) && (!selectable || selected.length >= selectionLimit))}
+                    onChange={() => setSelected(current => current.includes(id) ? current.filter(value => value !== id)
+                      : current.length < selectionLimit ? [...current, id] : current)} />
+                  <span aria-hidden="true" className="pointer-events-none grid size-4 place-items-center rounded-sm border border-slate-400 bg-white text-transparent peer-checked:border-blue-600 peer-checked:bg-blue-600 peer-checked:text-white"><Check size={12} /></span>
+                </label>}
+                {rank !== undefined && <span className="font-mono text-xs tabular-nums text-slate-700" title="ترتيب البث">
+                  <span className="sr-only">ترتيب البث </span>{rank}
+                </span>}
+              </div>
+            </td>
+            <td role="cell" className="min-w-0 self-center @3xl:table-cell @3xl:p-2 @3xl:align-top">
+              <h3 dir="auto" className="font-bold text-slate-900 [overflow-wrap:anywhere]">{item.title}</h3>
+            {editFields.length > 0 && item.values && <dl className="mt-1 grid gap-x-3 gap-y-1 text-xs text-slate-700 sm:grid-cols-2">
               {editFields.map(field => <div className="min-w-0 break-words" key={field.name}><dt className="inline font-semibold">{field.label} · </dt><dd className="inline" dir="auto">{item.values?.[field.name] || '—'}</dd></div>)}
             </dl>}
-          </div>
-          {id && <div role="group" aria-label={'إجراءات ' + item.title} className={cgRow + ' min-w-0 self-start'}>
+            </td>
+            <td role="cell" className="col-start-2 @3xl:table-cell @3xl:p-2 @3xl:align-top">
+              <span className={'inline-block rounded-md px-2 py-0.5 text-xs font-semibold ' + (onAir ? 'bg-red-100 text-red-900' : 'bg-slate-100 text-slate-700')}>
+                {onAir ? 'على الهواء' : item.state === 'on_air' ? 'بانتظار التحقق' : states[item.state] ?? item.state}
+              </span>
+              {chosen && <span className="mt-1 block text-xs font-semibold text-blue-800">محدّد للدورة</span>}
+            </td>
+            <td role="cell" className="col-span-2 min-w-0 @3xl:table-cell @3xl:p-2 @3xl:align-top">
+          {id && <div role="group" aria-label={'إجراءات ' + item.title} className="flex min-w-0 flex-wrap items-center gap-1">
             <CgIconButton icon={Play} label={'عرض الآن: ' + item.title} tooltip="عرض الآن" tone="signal" disabled={!canEdit || disabled || !selectable}
               onClick={event => { event.currentTarget.focus(); setManualItem({ item, mode: 'direct' }); }} />
             <CgIconButton icon={Timer} label={'عرض بمؤقّت: ' + item.title} tooltip="عرض بمؤقّت" tone="signal" disabled={!canEdit || disabled || !selectable}
@@ -186,17 +238,17 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
             {canHideRow && <CgIconButton icon={EyeOff} label={'إخفاء العاجل المعروض ' + item.title} tooltip="إخفاء العاجل المعروض"
               tone="danger" disabled={airCommand.busy || command.busy} onClick={() => void hide(hideable)} />}
             {editable && <>
-              <CgIconButton icon={Pencil} label={'تحرير ' + item.title} tooltip="تحرير العاجل" disabled={disabled || !editFields.length}
-                onClick={() => openEdit(item)} />
+              <CgIconButton icon={Pencil} label={'تحرير ' + item.title} tooltip="تحرير العاجل" disabled={disabled || !!edit || !editFields.length}
+                aria-expanded={inlineEdit?.id === id} onClick={event => openEdit(item, undefined, event.currentTarget)} />
               <CgReorderButtons label={item.title} canUp={rank !== undefined && rank > 1}
-                canDown={rank !== undefined && total !== undefined && rank < total} disabled={disabled}
+                canDown={rank !== undefined && total !== undefined && rank < total} disabled={disabled || !!inlineEdit}
                 onMove={action => {
                   if (board.data?.revision != null) void write({ action, revision: board.data.revision, id });
                 }} />
-              <CgIconButton icon={TimerReset} label="توقيت العاجل" disabled={disabled} onClick={() => {
+              <CgIconButton icon={TimerReset} label="توقيت العاجل" disabled={disabled || !!inlineEdit} onClick={() => {
                 if (board.data?.revision != null) { command.clearError(); setRowTiming({ item, revision: board.data.revision }); }
               }} />
-              <CgIconButton icon={Trash2} label="إزالة العاجل" tone="danger" disabled={disabled} onClick={async () => {
+              <CgIconButton icon={Trash2} label="إزالة العاجل" tone="danger" disabled={disabled || !!inlineEdit} onClick={async () => {
                 const revision = board.data?.revision;
                 if (revision != null && await confirmDialog('إزالة العاجل «' + item.title + '»؟')) {
                   await write({ action: 'remove', revision, id }, () => setSelected(values => values.filter(value => value !== id)));
@@ -204,30 +256,27 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
               }} />
             </>}
           </div>}
-        </article>;
+            </td>
+          </tr>
+          {inlineEdit && id && inlineEdit.id === id && editorRow(inlineEdit)}
+        </Fragment>;
       })}
-      {board.data && <CgPager page={board.data.page} count={board.data.pageCount} onPage={setPage} />}
+        </tbody>
+      </table>}
+      {board.data && <CgPager page={board.data.page} count={board.data.pageCount} disabled={!!inlineEdit} onPage={setPage} />}
     </section>
     <CgUrgentTiming station={station} canAir={canAir} />
     {rowTiming && <CgUrgentRowTiming title={rowTiming.item.title} initial={rowTiming.item.timing} busy={command.busy} error={command.error}
       stale={rowTiming.revision !== board.data?.revision} onClose={() => setRowTiming(null)}
       onSave={timing => void write({ action: 'timing', id: rowTiming.item.id, revision: rowTiming.revision, timing }, () => setRowTiming(null))} />}
-    <Modal isOpen={Boolean(edit)} onClose={() => { if (!command.busy) setEdit(null); }} title={edit?.liveReview ? 'تعديل العاجل المعروض' : edit?.id ? 'تعديل العاجل' : 'إضافة عاجل'}>
-      {edit && <form className="space-y-3" onSubmit={event => {
-        event.preventDefault();
-        if (!canReplace(edit.liveReview)) return;
-        void write({ action: edit.id ? 'update' : 'add', revision: edit.revision, id: edit.id, row: { values: edit.values, enabled: edit.enabled } }, () => {
-          setEdit(null);
-          if (edit.liveReview && liveItem?.id === edit.id && liveItem) setManualItem({ item: liveItem, mode: 'replace', liveReview: edit.liveReview });
-        });
-      }}>
+    <Modal isOpen={!!edit?.liveReview} onClose={() => { if (!command.busy) closeEdit(); }} title="تعديل العاجل المعروض">
+      {edit?.liveReview && <form className="space-y-3" onSubmit={event => { event.preventDefault(); saveEdit(edit); }}>
         {edit.liveReview && <p className="text-sm text-slate-700">سيُحفظ التعديل في الجدول. يتطلب استبدال الرسم المعروض مراجعة وتأكيدًا جديدين.</p>}
         <CgFields fields={editFields} values={edit.values} onChange={values => setEdit({ ...edit, values })} />
-        {!edit.liveReview && <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={edit.enabled} onChange={event => setEdit({ ...edit, enabled: event.target.checked })} />تفعيل العاجل</label>}
         <CgError error={command.error} />
         {edit.revision !== board.data?.revision && <p role="status">تغيّر إصدار الجدول. انسخ التعديلات اللازمة ثم افتح العنصر مجددًا.</p>}
         {!canReplace(edit.liveReview) && <p role="status">تغيّر العرض اليدوي أو تعذّر التحقق منه. حدّث حالة العرض قبل المتابعة.</p>}
-        <button className={cgPrimary} disabled={command.busy || !canReplace(edit.liveReview) || edit.revision !== board.data?.revision}>{edit.liveReview ? 'حفظ ومراجعة الاستبدال' : 'حفظ العاجل'}</button>
+        <button className={cgPrimary} disabled={command.busy || !canReplace(edit.liveReview) || edit.revision !== board.data?.revision}>حفظ ومراجعة الاستبدال</button>
       </form>}
     </Modal>
     {manualItem?.item.id && <CgUrgentManual stationId={station.id} itemId={manualItem.item.id} title={manualItem.liveReview ? undefined : manualItem.item.title}
