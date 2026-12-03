@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { BookmarkMinus, File, Images, Link2, Search } from 'lucide-react';
+import { BookmarkMinus, File, History, Images, Link2, MessageSquare, RotateCw, Search } from 'lucide-react';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { apiFetch } from '../../services/http';
 import { chatFileUrl, chatRefLink, type ChatMessage } from '../../shared/chat';
@@ -106,13 +106,17 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
         <input ref={input} type="search" value={text} maxLength={200} onChange={event => setText(event.target.value)}
           aria-label="بحث في نص الرسائل والمرفقات" placeholder="كلمة أو اسم أو ملف"
           className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900" />
-        <button type="submit" className="min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800">بحث</button>
+        <button type="submit" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-sm font-bold text-white hover:bg-blue-800">
+          <Search size={16} aria-hidden="true" /> بحث
+        </button>
       </form>
       {!isOnline && <p role="status" className="text-sm text-slate-600">تظهر النتائج المتاحة على الجهاز حتى يعود الاتصال.</p>}
       {busy && <p role="status" className="text-sm text-slate-600">جارٍ البحث…</p>}
       {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 p-3 text-sm text-rose-900">
         <span>{error}</span>
-        <button type="button" className="min-h-11 underline" onClick={() => void load(page.messages.length ? page.next : undefined)}>إعادة المحاولة</button>
+        <button type="button" className="inline-flex min-h-11 items-center gap-1.5 underline" onClick={() => void load(page.messages.length ? page.next : undefined)}>
+          <RotateCw size={15} aria-hidden="true" /> إعادة المحاولة
+        </button>
       </div>}
       {enabled && !busy && !error && !messages.length && <p role="status" className="py-3 text-sm text-slate-600">
         {page.next ? 'لم تظهر نتائج في هذا الجزء من السجل.' : saved && !query && kind === 'all' ? 'لا رسائل محفوظة متاحة.' : 'لا نتائج مطابقة.'}
@@ -142,8 +146,10 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
                 className="inline-flex min-h-11 min-w-0 max-w-full items-center rounded-md border border-slate-200 px-2 text-sm text-blue-800 hover:bg-blue-50" title={link} dir="ltr">
                   <span className="min-w-0 truncate">{link}</span>
                 </a>)}
-              {(saved || localIds.has(message.id)) && <button type="button" className="min-h-11 px-1 text-xs font-semibold text-blue-800 hover:underline"
-                onClick={() => onShowMessage(message)}>{saved ? 'فتح المحادثة' : 'عرض في المحادثة'}</button>}
+              {(saved || localIds.has(message.id)) && <button type="button" className="inline-flex min-h-11 items-center gap-1.5 px-1 text-xs font-semibold text-blue-800 hover:underline"
+                onClick={() => onShowMessage(message)}>
+                <MessageSquare size={15} aria-hidden="true" />{saved ? 'فتح المحادثة' : 'عرض في المحادثة'}
+              </button>}
               {onRemoveSaved && <button type="button" disabled={saving} onClick={() => onRemoveSaved(message.id)}
                 className="inline-flex min-h-11 items-center gap-1 px-1 text-xs font-semibold text-slate-700 hover:underline disabled:opacity-50">
                 <BookmarkMinus size={14} aria-hidden="true" /> إزالة من المحفوظة
@@ -153,7 +159,9 @@ export function ChatSearchPanel({ channel, name, localMessages, onClose, onOpenL
         })}
       </ul>}
       {isOnline && page.next && <button type="button" disabled={busy} onClick={() => void load(page.next)}
-        className="min-h-11 rounded-lg border border-slate-300 px-4 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">متابعة البحث في رسائل أقدم</button>}
+        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">
+          <History size={16} aria-hidden="true" /> متابعة البحث في رسائل أقدم
+        </button>}
     </div>
   </Modal>, document.body);
 }

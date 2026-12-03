@@ -2,7 +2,7 @@ import { createDepartmentLabeler } from '../services/departmentLabels';
 import React, { useEffect, useMemo, useState } from 'react';
 import { saveMessageDraft, selectPublicMessageChannel, useMessageWorkspace } from '../services/messageWorkspace';
 import { canonicalMessageChannel, splitMessageFocus } from '../shared/chat';
-import { Bookmark, Hash, MessagesSquare, Pin, Plus, Users } from 'lucide-react';
+import { Bookmark, CheckCheck, ChevronDown, Hash, MessagesSquare, Pin, Plus, Users } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
@@ -239,7 +239,9 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
               onClick={() => shown.forEach(t => {
                 if (unread.get(t.channel) && t.last?.timestamp) apiService.markChannelRead(t.channel, t.last.timestamp);
               })}
-              className="min-h-11 rounded-lg px-2 text-xs font-bold text-blue-700 hover:bg-blue-50">تحديد المعروض كمقروء</button>}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-xs font-bold text-blue-700 hover:bg-blue-50">
+                <CheckCheck size={16} aria-hidden="true" /> تحديد المعروض كمقروء
+              </button>}
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto p-1.5 pb-4">
             {section('المثبّتة', pinnedChannels)}
@@ -247,8 +249,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
             {section('قنواتي', unpinned(threads.mine))}
             {othersOpen ? section('قنوات المحطات والأقسام', unpinned(threads.others))
               : unpinned(threads.others).length > 0 && (
-                <button type="button" onClick={() => setShowAllChannels(true)} className="mx-3 mt-2 min-h-11 text-xs font-bold text-blue-700 hover:underline">
-                  عرض قنوات باقي المحطات والأقسام ({unpinned(threads.others).length})
+                <button type="button" onClick={() => setShowAllChannels(true)} className="mx-3 mt-2 inline-flex min-h-11 items-center gap-1 text-xs font-bold text-blue-700 hover:underline">
+                  <ChevronDown size={15} aria-hidden="true" /> عرض قنوات باقي المحطات والأقسام ({unpinned(threads.others).length})
                 </button>
               )}
             {inboxFilter === 'all' && !query && !threads.priv.some(t => accepts(t)) &&

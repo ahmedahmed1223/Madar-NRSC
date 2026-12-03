@@ -3,7 +3,7 @@ import { Modal } from '../common/Modal';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import { ChatSearchPanel } from './ChatSearchPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, AtSign, Bookmark, CheckSquare, Download, Ellipsis, FileText, Link2, Mic, Paperclip, Pin, Reply, Search, Send, Settings2, X } from 'lucide-react';
+import { ArrowRight, Bookmark, CheckSquare, Download, Ellipsis, FileText, Link2, Mic, Paperclip, Pin, Reply, Search, Send, Settings2, X } from 'lucide-react';
 import type { User } from '../../types';
 import { canPinAnnouncement } from '../../shared/chat';
 import { departmentsOf } from '../../shared/departments';
@@ -292,10 +292,10 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
             {group ? group.memberIds.map((id) => userById.get(id)?.fullName).filter(Boolean).join('، ') : thread.kind === 'dm' ? thread.hint || 'رسالة مباشرة' : thread.channel === 'general' ? 'قناة لكل المحطات' : thread.hint}
           </p>
         </div>
-        <button type="button" className={ICON_BTN} aria-label="البحث في المحادثة" aria-expanded={showSearch} onClick={() => setShowSearch(true)}><Search className="size-4" aria-hidden="true" /></button>
+        <button type="button" className={ICON_BTN} aria-label="البحث في المحادثة" title="البحث والمحتوى المشترك" aria-expanded={showSearch} onClick={() => setShowSearch(true)}><Search className="size-4" aria-hidden="true" /></button>
         {inboxActions}
         {onGroupSettings && (
-          <button type="button" onClick={onGroupSettings} aria-label="إعدادات المجموعة وأعضاؤها" className={ICON_BTN}>
+          <button type="button" onClick={onGroupSettings} aria-label="إعدادات المجموعة وأعضاؤها" title="إعدادات المجموعة وأعضاؤها" className={ICON_BTN}>
             <Settings2 className="w-4 h-4" />
           </button>
         )}
@@ -478,14 +478,14 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 min-[400px]:flex">
           <input ref={fileRef} type="file" multiple hidden accept={Object.keys(CHAT_UPLOAD_TYPES).join(',')} onChange={(e) => addFiles(e.target.files)} />
           <div role="group" aria-label="مرفقات الرسالة" className="order-3 col-span-2 flex gap-2 min-[400px]:order-none">
-          <button type="button" onClick={() => fileRef.current?.click()} aria-label="إرفاق ملف" className={ICON_BTN}>
+          <button type="button" onClick={() => fileRef.current?.click()} aria-label="إرفاق ملف" title="إرفاق ملف" className={ICON_BTN}>
             <Paperclip className="w-4 h-4" />
           </button>
-          <button type="button" onClick={() => setRefOpen(true)} aria-label="إشارة إلى خبر أو مادة" className={ICON_BTN}>
-            <AtSign className="w-4 h-4" />
+          <button type="button" onClick={() => setRefOpen(true)} aria-label="إشارة إلى خبر أو مادة" title="ربط خبر أو مادة" className={ICON_BTN}>
+            <Link2 className="size-4" aria-hidden="true" />
           </button>
           <button type="button" disabled={pending.length >= MAX_ATTACHMENTS || sending}
-            onClick={() => setVoiceOpen(true)} aria-label="ملاحظة صوتية" className={ICON_BTN}>
+            onClick={() => setVoiceOpen(true)} aria-label="ملاحظة صوتية" title="تسجيل ملاحظة صوتية" className={ICON_BTN}>
             <Mic className="size-4" aria-hidden="true" />
           </button>
           </div>

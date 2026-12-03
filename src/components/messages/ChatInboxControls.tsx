@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Archive, ArchiveRestore, Ellipsis, Pin, PinOff } from 'lucide-react';
+import { Archive, ArchiveRestore, Ellipsis, Hash, Inbox, Mail, MessageCircle, Pin, PinOff, Users, type LucideIcon } from 'lucide-react';
 import type { ChatInboxAction } from '../../shared/chatInbox';
 
 export type ChatInboxFilter = 'all' | 'unread' | 'dm' | 'group' | 'channel' | 'archived';
@@ -10,16 +10,17 @@ export function ChatInboxFilters({ value, unread, archived, onChange }: {
   archived: number;
   onChange: (value: ChatInboxFilter) => void;
 }) {
-  const filters: { id: ChatInboxFilter; name: string; count?: number }[] = [
-    { id: 'all', name: 'الكل' }, { id: 'unread', name: 'غير مقروءة', count: unread },
-    { id: 'dm', name: 'مباشرة' }, { id: 'group', name: 'المجموعات' },
-    { id: 'channel', name: 'القنوات' }, { id: 'archived', name: 'المؤرشفة', count: archived },
+  const filters: { id: ChatInboxFilter; name: string; icon: LucideIcon; count?: number }[] = [
+    { id: 'all', name: 'الكل', icon: Inbox }, { id: 'unread', name: 'غير مقروءة', icon: Mail, count: unread },
+    { id: 'dm', name: 'مباشرة', icon: MessageCircle }, { id: 'group', name: 'المجموعات', icon: Users },
+    { id: 'channel', name: 'القنوات', icon: Hash }, { id: 'archived', name: 'المؤرشفة', icon: Archive, count: archived },
   ];
   return <div role="group" aria-label="تصفية المحادثات" className="grid grid-cols-3 gap-1.5 @3xl:grid-cols-6 @4xl:grid-cols-3">
-    {filters.map(filter => <button key={filter.id} type="button" aria-pressed={value === filter.id}
+    {filters.map(({ icon: Icon, ...filter }) => <button key={filter.id} type="button" aria-pressed={value === filter.id}
       onClick={() => onChange(filter.id)}
-      className={'min-h-11 rounded-lg border px-1.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' + (value === filter.id ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
-      {filter.name}{filter.count ? <span className="ms-1 tabular-nums">({filter.count})</span> : null}
+      className={'flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-xs font-semibold min-[480px]:flex-row min-[480px]:gap-1.5 focus-visible:outline-2 focus-visible:outline-blue-600 ' + (value === filter.id ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
+      <Icon size={15} aria-hidden="true" className="shrink-0" />
+      <span>{filter.name}{filter.count ? <span className="ms-1 text-3xs tabular-nums">({filter.count > 99 ? '99+' : filter.count})</span> : null}</span>
     </button>)}
   </div>;
 }
