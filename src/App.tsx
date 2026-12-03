@@ -1232,6 +1232,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
                 onUploadMedia={handleUploadMedia}
                 onDeleteMedia={handleDeleteMedia}
                 focusId={focusId}
+                onClearFocus={() => setFocusId(null)}
               />
             )}
 

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import type { Request } from 'express';
+import type { IncomingHttpHeaders } from 'node:http';
+import type { Readable } from 'node:stream';
 import { newId } from '../shared/ids';
 import type { NewsroomDatabase, UploadRecord } from './db';
 import { logger } from './logger';
@@ -48,7 +49,7 @@ export function uploadsDir(dataDir: string) {
  * the size limit while bytes arrive. The file becomes visible only once complete.
  * The caller handles draining when sending an error response.
  */
-export function receiveUpload(req: Request, db: NewsroomDatabase, dataDir: string, maxBytes: number, userId: string, options: { allowed?: Record<string, string>; scope?: 'chat'; persistence?: StagedUploadPersistence } = {}): Promise<UploadRecord> {
+export function receiveUpload(req: Readable & { headers: IncomingHttpHeaders }, db: NewsroomDatabase, dataDir: string, maxBytes: number, userId: string, options: { allowed?: Record<string, string>; scope?: 'chat'; persistence?: StagedUploadPersistence } = {}): Promise<UploadRecord> {
   const allowed = options.allowed ?? ALLOWED_UPLOAD_TYPES;
   const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = Object.prototype.hasOwnProperty.call(allowed, mimeType) ? allowed[mimeType] : undefined;
@@ -95,6 +96,7 @@ export function receiveUpload(req: Request, db: NewsroomDatabase, dataDir: strin
       if (size > maxBytes) fail(new UploadError(413, 'حجم الملف أكبر من الحد المسموح'));
     });
     req.on('aborted', () => fail(new UploadError(400, 'انقطع رفع الملف')));
+    req.on('error', () => fail(new UploadError(502, 'انقطع نقل الملف من المصدر')));
     out.on('error', (err) => {
       if (failed) return;
       logger.error('upload write failed', { error: String(err) });

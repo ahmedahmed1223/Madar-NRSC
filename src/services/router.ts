@@ -84,6 +84,9 @@ export function routeToPath(s: RouteState): string {
       return '/settings/work-log';
     case 'settings':
       return s.focusId === 'monitor' || s.focusId === 'cg' ? '/settings/' + s.focusId : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
+    case 'media':
+      if (s.focusId?.startsWith('storage/')) return '/media/' + s.focusId;
+      return s.focusId ? '/media/' + clean(s.focusId) : '/media';
     case 'messages': {
       const { channel, messageId } = splitMessageFocus(s.focusId);
       if (channel && messageId) return messageEntryPath(channel, messageId);
@@ -128,6 +131,10 @@ export function parsePath(address: string): {
   if (view === 'episodes' && id && rawTarget === 'segments' && !rest.some(Boolean)) {
     const episodeSegmentId = decodePathPart(rawSegmentId);
     if (ENTITY_ID_PATTERN.test(episodeSegmentId)) return { view, id, episodeSegmentId };
+  }
+  if (view === 'media' && id === 'storage' && validId(rawTarget) && !rest.some(Boolean)) {
+    const folder = decodePathPart(rawSegmentId);
+    if (folder.length <= 1024) return { view, id: 'storage/' + rawTarget + (folder ? '/' + clean(folder) : '') };
   }
   if (view === 'messages' && id && rawTarget === 'entry' && !rest.some(Boolean)) {
     const messageId = decodePathPart(rawSegmentId);

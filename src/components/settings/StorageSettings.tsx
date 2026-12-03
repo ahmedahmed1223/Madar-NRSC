@@ -13,6 +13,8 @@ import { SINGLETON_ID } from '../../shared/collections';
 import { storageOf, validateStorage, type DropboxCheck, type DropboxCheckStatus, type DropboxVerification, type PrimaryBackupsTarget, type PrimaryStorageTarget, type ResolvedStorageSettings, type StorageStatus } from '../../shared/storage';
 import { copyTextToClipboard } from '../../services/clipboard';
 import { PasswordVisibilityButton } from '../auth/PasswordFields';
+import { MediaDestinations } from '../media/MediaDestinations';
+import { RbacService } from '../../services/rbacService';
 
 const INPUT = 'w-full min-h-11 px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm text-slate-900';
 const BTN = 'min-h-11 px-4 rounded-lg text-sm font-bold inline-flex items-center gap-2 disabled:opacity-50';
@@ -75,6 +77,9 @@ function DropboxCheckAccount({ result }: { result: DropboxVerification }) {
  * the latter through «جسر مدار» on a computer inside the network or a folder mounted on the server.
  */
 export function StorageSettings() {
+  const [destinationsOpen, setDestinationsOpen] = useState(false);
+  const currentUser = apiService.getCurrentUser();
+  const canBrowseDestinations = RbacService.hasPermission(currentUser, 'media.view');
   const [settings, setSettings] = useState<ResolvedStorageSettings>(() => storageOf(apiService.getSettings()));
   const [baseline, setBaseline] = useState(() => JSON.stringify(storageOf(apiService.getSettings())));
   const [networksText, setNetworksText] = useState(() => settings.share.localNetworks.join('\n'));
@@ -189,6 +194,7 @@ export function StorageSettings() {
   const bridgeCommand = `MADAR_URL=${window.location.origin} MADAR_BRIDGE_TOKEN=${token || '<الرمز>'} SHARE_PATH=${settings.share.displayPath || '/mnt/news'} node madar-bridge.mjs`;
 
   return (
+    <>
     <form onSubmit={save} className="py-4 space-y-8" aria-label="التخزين">
       <section aria-labelledby="storage-overview" className="space-y-3">
         <h2 id="storage-overview" className="text-lg font-bold text-slate-900">التخزين</h2>
@@ -200,6 +206,9 @@ export function StorageSettings() {
         <p className="text-sm text-slate-600 max-w-3xl leading-6">
           عند اختيار خادم مدار للوسائط، تعمل خيارات النسخ الإضافية إلى الخدمات المربوطة أدناه. يمكن تصفّح الملفات الموجودة أصلًا في الخدمة وإضافتها إلى المكتبة من مكانها.
         </p>
+        {canBrowseDestinations && <button type="button" className={SECONDARY} onClick={() => setDestinationsOpen(true)}>
+          <FolderTree className="h-4 w-4" aria-hidden /> إدارة الوجهات المتصلة
+        </button>}
         {statusError && <p role="alert" className="text-sm text-red-700">{statusError}</p>}
         <dl className="grid grid-cols-2 lg:grid-cols-4 border-y border-slate-200 divide-x divide-x-reverse divide-slate-200">
           {[
@@ -447,5 +456,8 @@ export function StorageSettings() {
         )}
       </div>
     </form>
+        {destinationsOpen && <MediaDestinations userId={currentUser.id} isAdmin
+          canManage={RbacService.hasPermission(currentUser, 'media.delete')} onClose={() => setDestinationsOpen(false)} />}
+    </>
   );
 }

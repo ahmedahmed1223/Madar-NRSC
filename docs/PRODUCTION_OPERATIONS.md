@@ -334,4 +334,5 @@ existing installation.
 - **Health.** `/api/health` shows `dbId`/`instance` to signed-in users only; use `/api/ready` for probes.
 - **Audit trail.** Only the server writes audit entries (accounts, roles, permission exceptions,
   suspensions, stations, departments, settings, backups and downloads); browsers cannot add rows.
+- **Named media destinations.** Configure station-scoped Dropbox, Google Drive and SMB folders, incoming-file rules, and activity history using [the media destinations guide](MEDIA_DESTINATIONS.md).
 - **rclone.** Set `RCLONE_CONFIG` to the configuration available to the `node` user. The project image includes the binary.

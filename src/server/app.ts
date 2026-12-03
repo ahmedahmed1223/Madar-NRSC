@@ -42,6 +42,7 @@ import { externalIntakeRouter } from './externalIntake';
 import { monitorRoomRouter } from './monitorRoomRouter';
 import { monitorPlayerRouter } from './monitorPlayerRouter';
 import { createResumableUploadRouter } from './resumableUploads';
+import { destinationUploadHooks, mediaDestinationRouter } from './mediaDestinationRoutes';
 import { mediaTranscriptionRouter } from './mediaTranscription';
 import { messageActionsRouter } from './messageActions';
 import { workDeliverablesRouter } from './workDeliverables';
@@ -373,7 +374,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.use('/api/v1/media/resumable', requirePermission('media.upload'), requireModule('media'),
     createResumableUploadRouter(db, config.dataDir, config.mediaMaxUploadBytes,
       (record, req) => queueCopiesForUpload(db, record, req),
-      () => mediaUploadPersistence(db, config)));
+      () => mediaUploadPersistence(db, config), destinationUploadHooks(db, audit)));
+  app.use('/api/v1/storage/destinations', mediaDestinationRouter(db, config, audit));
 
   app.post(
     '/api/v1/media/upload',

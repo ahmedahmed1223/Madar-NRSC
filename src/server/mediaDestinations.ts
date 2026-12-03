@@ -1,0 +1,254 @@
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { Response } from 'express';
+import { createHash } from 'node:crypto';
+import { buildAuthContext, type AuthContext } from './auth';
+import type { NewsroomDatabase } from './db';
+import { UploadError } from './uploads';
+import { writeNotification } from './notifications';
+import { stationGroupsOf, stationsOf, stationScope } from '../shared/stations';
+import { safeFileName } from '../shared/storage';
+
+const exec = promisify(execFile);
+const watchKey = 'storage.destinations.watches';
+export const destinationAuditEntity = 'MEDIA_DESTINATION';
+const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+export interface MediaDestination {
+  id: string;
+  label: string;
+  provider: 'dropbox' | 'gdrive' | 'smb';
+  stationId: string;
+  writable?: boolean;
+  remote: string;
+  root: string;
+}
+export interface DestinationEntry { name: string; folder: boolean; size: number; modifiedAt: string; ambiguous?: boolean }
+export const destinationKinds = ['video', 'audio', 'image', 'document'] as const;
+export type DestinationKind = (typeof destinationKinds)[number];
+const extensions: Record<DestinationKind, Set<string>> = {
+  video: new Set(['mp4', 'mov', 'mxf', 'mkv', 'avi', 'webm', 'mpeg', 'mpg', 'm4v']),
+  audio: new Set(['mp3', 'aac', 'm4a', 'wav', 'ogg', 'opus', 'flac']),
+  image: new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'tif', 'tiff', 'heic']),
+  document: new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt']),
+};
+export interface DestinationRecipient { type: 'user' | 'department'; id: string }
+interface Watch { userId: string; recipient?: DestinationRecipient; kind?: DestinationKind; destinationId: string; path: string; binding: string; seen: string[] }
+
+export function destinationPath(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 1024 || /[\\:\u0000-\u001f]/.test(value) ||
+      (value !== '' && value.split('/').some(part => !part || part === '.' || part === '..'))) {
+    throw new UploadError(400, 'مسار المجلد أو الملف غير صالح');
+  }
+  return value;
+}
+
+export function configuredMediaDestinations(raw = process.env.MADAR_MEDIA_DESTINATIONS): MediaDestination[] {
+  if (!raw) return [];
+  const rows: unknown = JSON.parse(raw);
+  if (!Array.isArray(rows) || rows.length > 40) throw new Error('Invalid MADAR_MEDIA_DESTINATIONS');
+  const ids = new Set<string>();
+  return rows.map((value: MediaDestination) => {
+    if (!value || typeof value.id !== 'string' || !identifier.test(value.id) || ids.has(value.id) ||
+      typeof value.remote !== 'string' || !identifier.test(value.remote) ||
+      !['dropbox', 'gdrive', 'smb'].includes(value.provider) || typeof value.label !== 'string' || !value.label.trim() ||
+      value.label.length > 100 || typeof value.stationId !== 'string' || !value.stationId.trim() ||
+      (value.writable !== undefined && typeof value.writable !== 'boolean')) throw new Error('Invalid media destination configuration');
+    destinationPath(value.root);
+    ids.add(value.id);
+    return value;
+  });
+}
+
+export const destinationBinding = (d: MediaDestination) => createHash('sha256').update(JSON.stringify([d.remote, d.root, d.stationId, d.provider])).digest('hex');
+export const destinationRemotePath = (d: MediaDestination, relative: string) => d.remote + ':' + [d.root, relative].filter(Boolean).join('/');
+export const destinationChild = (folder: string, name: string) => folder ? folder + '/' + name : name;
+
+function entryName(value: unknown) {
+  const name = destinationPath(value);
+  if (!name || name.includes('/')) throw new UploadError(400, 'اسم العنصر غير صالح');
+  return name;
+}
+
+export function accessibleDestinations(db: NewsroomDatabase, auth: AuthContext) {
+  if (!auth.can('media.view')) return [];
+  const settings = db.getRow('settings', 'singleton')?.d;
+  const scope = stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings));
+  return configuredMediaDestinations().filter(d => scope.has(d.stationId) && auth.moduleAllowed('media', d.stationId));
+}
+
+export function requireDestination(db: NewsroomDatabase, auth: AuthContext, id: unknown, write = false) {
+  const destination = accessibleDestinations(db, auth).find(value => value.id === id);
+  if (!destination) throw new UploadError(404, 'وجهة التخزين غير متاحة لحسابك');
+  if (write && (!destination.writable || !auth.can('media.upload') || !auth.moduleAllowsNewWork('media', destination.stationId))) throw new UploadError(403, 'الوجهة متاحة للقراءة فقط');
+  return destination;
+}
+
+async function run(args: string[], transfer = false) {
+  try {
+    return (await exec('rclone', [...args, '--contimeout', '10s', '--timeout', '90s'], {
+      windowsHide: true, timeout: transfer ? 60 * 60_000 : 45_000, maxBuffer: 8 * 1024 * 1024,
+    })).stdout;
+  } catch {
+    throw new UploadError(502, 'تعذر تنفيذ العملية في وجهة التخزين. تحقق من الربط والصلاحيات والمجلد ثم أعد المحاولة.');
+  }
+}
+
+export async function listDestination(d: MediaDestination, folder: string): Promise<DestinationEntry[]> {
+  const rows = JSON.parse(await run(['lsjson', destinationRemotePath(d, folder), '--no-mimetype'])) as Array<{
+    Name: string; IsDir: boolean; Size: number; ModTime: string;
+  }>;
+  const entries = new Map<string, DestinationEntry>();
+  for (const row of rows) {
+    try {
+      const name = entryName(row.Name);
+      const existing = entries.get(name);
+      if (existing) existing.ambiguous = true;
+      else entries.set(name, { name, folder: row.IsDir, size: row.Size, modifiedAt: row.ModTime });
+    } catch { /* An entry outside the supported path format cannot be addressed safely. */ }
+  }
+  return [...entries.values()].sort((a, b) => Number(b.folder) - Number(a.folder) || a.name.localeCompare(b.name, 'ar', { numeric: true }));
+}
+
+export async function changeDestination(d: MediaDestination, folder: string, operation: unknown, name: unknown, nextName: unknown, nextFolder: unknown) {
+  const entry = entryName(name);
+  const current = await listDestination(d, folder);
+  const existing = current.find(row => row.name === entry);
+  const source = destinationRemotePath(d, destinationChild(folder, entry));
+  if (operation === 'mkdir') {
+    if (existing) throw new UploadError(409, 'هذا الاسم موجود في المجلد');
+    return run(['mkdir', source]);
+  }
+  if (!existing) throw new UploadError(404, 'العنصر غير موجود في المجلد');
+  if (existing.ambiguous) throw new UploadError(409, 'يوجد أكثر من عنصر بهذا الاسم. ميّز الأسماء في خدمة التخزين أولًا');
+  if (operation === 'remove-empty-folder' && existing.folder) return run(['rmdir', source]);
+  if (existing.folder) throw new UploadError(400, 'اختر ملفًا لتنفيذ هذا الإجراء');
+  if (operation === 'rename-file') {
+    const name = entryName(nextName);
+    if (current.some(row => row.name === name)) throw new UploadError(409, 'الاسم الجديد موجود في المجلد');
+    return run(['moveto', source, destinationRemotePath(d, destinationChild(folder, name)), '--immutable'], true);
+  }
+  if (operation === 'move-file') {
+    const destination = destinationPath(nextFolder);
+    if (destination === folder) throw new UploadError(400, 'اختر مجلداً آخر للنقل');
+    if ((await listDestination(d, destination)).some(row => row.name === entry)) {
+      throw new UploadError(409, 'يوجد ملف بالاسم نفسه في المجلد المقصود');
+    }
+    return run(['moveto', source, destinationRemotePath(d, destinationChild(destination, entry)), '--immutable'], true);
+  }
+  if (operation === 'delete-file') return run(['deletefile', source]);
+  throw new UploadError(400, 'إجراء المجلد غير صالح');
+}
+
+export async function uploadToDestination(d: MediaDestination, folder: string, local: string, name: string) {
+  const file = safeFileName(name);
+  await run(['copyto', local, destinationRemotePath(d, destinationChild(folder, file)), '--immutable'], true);
+  return file;
+}
+
+export async function destinationFile(d: MediaDestination, folder: string, name: unknown) {
+  const file = entryName(name);
+  const entry = (await listDestination(d, folder)).find(row => !row.folder && row.name === file);
+  if (!entry) throw new UploadError(404, 'الملف غير موجود');
+  if (entry.ambiguous) throw new UploadError(409, 'يوجد أكثر من عنصر بهذا الاسم. ميّز الأسماء في خدمة التخزين أولًا');
+  return entry;
+}
+
+export function streamDestination(d: MediaDestination, folder: string, entry: DestinationEntry) {
+  async function *read() {
+    const process = spawn('rclone', ['cat', destinationRemotePath(d, destinationChild(folder, entry.name)),
+      '--contimeout', '10s', '--timeout', '90s'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    let failure = false;
+    const exited = new Promise<void>(resolve => {
+      process.once('error', () => { failure = true; resolve(); });
+      process.once('close', code => { failure = code !== 0; resolve(); });
+    });
+    let size = 0;
+    try {
+      for await (const chunk of process.stdout) {
+        size += chunk.length;
+        if (size > entry.size) throw new Error('Unexpected file length');
+        yield chunk;
+      }
+      await exited;
+      if (failure || size !== entry.size) throw new Error('Storage transfer failed');
+    } finally { if (process.exitCode === null) process.kill(); }
+  }
+  return Readable.from(read(), { objectMode: false });
+}
+
+export async function downloadDestination(d: MediaDestination, folder: string, name: unknown, res: Response) {
+  const entry = await destinationFile(d, folder, name);
+  res.attachment(entry.name).type('application/octet-stream').set('Content-Length', String(entry.size));
+  await pipeline(streamDestination(d, folder, entry), res);
+}
+
+function watches(db: NewsroomDatabase): Watch[] { return JSON.parse(db.getMeta(watchKey) || '[]'); }
+export function watchedFolders(db: NewsroomDatabase, userId: string, destinationId: string) {
+  return watches(db).filter(w => w.userId === userId && w.destinationId === destinationId).map(w => ({ path: w.path, recipient: w.recipient, kind: w.kind }));
+}
+
+export async function updateDestinationWatch(db: NewsroomDatabase, d: MediaDestination, userId: string, path: string, enabled: boolean, recipient?: DestinationRecipient, kind?: DestinationKind) {
+  const seen = enabled ? (await listDestination(d, path)).filter(e => !e.folder).map(e => e.name) : [];
+  db.transaction(() => {
+    db.lockMeta(watchKey, '[]');
+    const current = watches(db).filter(w => !(w.userId === userId && w.destinationId === d.id && w.path === path));
+    if (enabled) {
+      if (current.length >= 60 || current.filter(w => w.userId === userId).length >= 10) throw new UploadError(409, 'بلغت الحد المسموح لمتابعة المجلدات');
+      current.push({ userId, recipient, kind, destinationId: d.id, path, binding: destinationBinding(d), seen });
+    }
+    db.setMeta(watchKey, JSON.stringify(current));
+  });
+}
+
+export async function pollMediaDestinations(db: NewsroomDatabase) {
+  const snapshots = watches(db);
+  const cache = new Map<string, Promise<DestinationEntry[]>>();
+  for (const watch of snapshots) {
+    const user = db.getRow('users', watch.userId)?.d;
+    if (!user || user.isActive === false || user.deletedAt) continue;
+    const auth = buildAuthContext(db, user, 'storage-watch');
+    const d = accessibleDestinations(db, auth).find(item => item.id === watch.destinationId && destinationBinding(item) === watch.binding);
+    if (!d) continue;
+    const key = JSON.stringify([d.id, watch.path]);
+    if (!cache.has(key)) cache.set(key, listDestination(d, watch.path));
+    const result = await cache.get(key)?.catch(() => null);
+    if (!result) continue;
+    const files = result.filter(e => !e.folder);
+    const seen = files.map(e => e.name);
+    if (JSON.stringify(seen) === JSON.stringify(watch.seen)) continue;
+    db.transaction(() => {
+      db.lockMeta(watchKey, '[]');
+      const current = watches(db);
+      const same = current.find(w => w.userId === watch.userId && w.destinationId === d.id && w.path === watch.path);
+      if (!same || same.binding !== destinationBinding(d) || JSON.stringify(same.seen) !== JSON.stringify(watch.seen)) return;
+      const previous = new Set(same.seen);
+      const added = files.filter(file => !previous.has(file.name) && (!same.kind || extensions[same.kind].has(file.name.split('.').pop()!.toLowerCase())));
+      if (added.length) {
+        for (const file of added) {
+          const details = destinationChild(watch.path, file.name);
+          const hash = createHash('sha256').update(JSON.stringify([d.id, same.binding, details, file.modifiedAt, file.size])).digest('hex');
+          const id = 'aud-storage-' + hash;
+          if (!db.getRow('auditLogs', id, true)) {
+            db.writeRow('auditLogs', id, { id, userId: 'system', userName: 'متابعة المجلدات', userRole: 'SUPER_ADMIN',
+              actionType: 'STORAGE_FILE_DISCOVERED', targetEntity: destinationAuditEntity, targetId: d.id, severity: 'INFO',
+              details, ipAddress: 'unknown', timestamp: new Date().toISOString() }, db.positionBounds('auditLogs').min - 1, null);
+          }
+        }
+        const targets = !same.recipient ? [user] : auth.can('system.settings') ? db.listCollection('users').map(row => row.d).filter(candidate =>
+          candidate && (same.recipient?.type === 'user' ? same.recipient.id === candidate.id : same.recipient?.id === candidate.departmentId)) : [];
+        for (const candidate of targets) {
+          if (candidate.isActive === false || candidate.deletedAt ||
+              !accessibleDestinations(db, buildAuthContext(db, candidate, 'storage-watch')).some(item => item.id === d.id)) continue;
+          writeNotification(db, { userId: candidate.id, title: 'مواد جديدة في ' + d.label,
+            message: (watch.path || 'المجلد الرئيسي') + ' — ' + added.length + ' ملف: ' + added.slice(0, 3).map(file => file.name).join('، '),
+            category: 'system', linkUrl: '/media/storage/' + d.id + (watch.path ? '/' + encodeURIComponent(watch.path) : '') });
+        }
+      }
+      same.seen = seen;
+      db.setMeta(watchKey, JSON.stringify(current));
+    });
+  }
+}
