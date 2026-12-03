@@ -1,3 +1,4 @@
+import type { ChatInboxPreferences } from '../../shared/chatInbox';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { pronunciationDraftConflict, type PronunciationTerm } from '../../shared/pronunciation';
 import { savedNewsFilterError, type SavedNewsFilterInput, type SavedNewsFilterRow } from '../../shared/savedNewsFilters';
@@ -185,22 +186,27 @@ export function createReferenceApi(deps: ApiDomainDeps) {
     setStored(STORAGE_KEYS.SOURCES, filtered);
   }
 
-  function getWorkspaceWorkSections(): WorkSectionPreferences | undefined {
-    const key = COLLECTIONS.workspacePrefs.storageKey;
-    return getStored<WorkspacePreferences[]>(key, []).find(({ id }) => id === deps.getCurrentUser().id)?.workSections;
+  function workspacePreferences(): WorkspacePreferences | undefined {
+    return getStored<WorkspacePreferences[]>(COLLECTIONS.workspacePrefs.storageKey, []).find(({ id }) => id === deps.getCurrentUser().id);
   }
 
-  function saveWorkspaceWorkSections(sections: WorkSectionPreferences): void {
+  function saveWorkspacePreferences(change: Partial<Pick<WorkspacePreferences, 'workSections' | 'chatInbox'>>): void {
     const userId = deps.getCurrentUser().id;
-    setStored<WorkspacePreferences[]>(COLLECTIONS.workspacePrefs.storageKey, [
-      {
-        id: userId,
-        ownerId: userId,
-        workSections: sanitizeWorkSections(sections),
-        updatedAt: new Date().toISOString(),
-      },
-    ]);
+    const previous = workspacePreferences();
+    setStored<WorkspacePreferences[]>(COLLECTIONS.workspacePrefs.storageKey, [{
+      ...previous,
+      workSections: previous?.workSections ?? sanitizeWorkSections(null),
+      ...change,
+      id: userId,
+      ownerId: userId,
+      updatedAt: new Date().toISOString(),
+    }]);
   }
+
+  const getWorkspaceWorkSections = () => workspacePreferences()?.workSections;
+  const saveWorkspaceWorkSections = (sections: WorkSectionPreferences) => saveWorkspacePreferences({ workSections: sanitizeWorkSections(sections) });
+  const getWorkspaceChatInbox = () => workspacePreferences()?.chatInbox;
+  const saveWorkspaceChatInbox = (chatInbox: ChatInboxPreferences) => saveWorkspacePreferences({ chatInbox });
 
   function getPersonalNotes(): PersonalNote[] {
     const userId = deps.getCurrentUser().id;
@@ -439,6 +445,8 @@ export function createReferenceApi(deps: ApiDomainDeps) {
     deleteSavedNewsFilter,
     getWorkspaceWorkSections,
     saveWorkspaceWorkSections,
+    getWorkspaceChatInbox,
+    saveWorkspaceChatInbox,
     getPersonalNotes,
     savePersonalNote,
     deletePersonalNote,

@@ -1,3 +1,5 @@
+import type { ChatMessage } from '../shared/chat';
+import type { ChatSearchCursor } from '../shared/chatSearch';
 import { DatabaseMaintenance } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
 import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
@@ -1444,6 +1446,30 @@ export class NewsroomDatabase {
       )
       .all(channel, beforeIso, limit) as { data: string }[];
     return rows.map((r) => JSON.parse(r.data));
+  }
+
+  /** Bounded, permission-scoped history scan for Arabic matching and attachments. */
+  chatSearchRows(channels: string[], before: ChatSearchCursor, limit: number, groupMemberId?: string): ChatMessage[] {
+    const audience = groupMemberId ? this.engine === 'postgresql'
+      ? "AND data @> jsonb_build_object('to', jsonb_build_array(CAST(? AS TEXT)))"
+      : "AND EXISTS (SELECT 1 FROM json_each(data, '$.to') member WHERE member.type = 'text' AND member.value = ?)"
+      : '';
+    const params = [...channels, before.timestamp, before.timestamp, before.id, ...(groupMemberId ? [groupMemberId] : []), limit];
+    const rows = this.db.prepare(
+      "SELECT data FROM entities WHERE collection = 'messages' AND deleted = 0 " +
+      "AND json_extract(data, '$.channel') IN (" + channels.map(() => '?').join(', ') + ") " +
+      "AND (json_extract(data, '$.timestamp') < ? OR (json_extract(data, '$.timestamp') = ? AND id < ?)) " +
+      audience + " ORDER BY json_extract(data, '$.timestamp') DESC, id DESC LIMIT ?"
+    ).all(...params) as { data: string }[];
+    return rows.map(row => JSON.parse(row.data));
+  }
+
+  chatRowsByIds(ids: string[]): Map<string, ChatMessage> {
+    if (!ids.length) return new Map();
+    const params = ids.map(() => '?').join(', ');
+    const rows = this.db.prepare("SELECT id, data FROM entities WHERE collection = 'messages' AND deleted = 0 AND id IN (" + params + ")")
+      .all(...ids) as { id: string; data: string }[];
+    return new Map(rows.map(row => [row.id, JSON.parse(row.data)]));
   }
 
   /** Uploads older than `olderThanMs` that no live media record or message points to. */

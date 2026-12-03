@@ -2,7 +2,7 @@ import { createDepartmentLabeler } from '../services/departmentLabels';
 import React, { useEffect, useMemo, useState } from 'react';
 import { saveMessageDraft, selectPublicMessageChannel, useMessageWorkspace } from '../services/messageWorkspace';
 import { canonicalMessageChannel, splitMessageFocus } from '../shared/chat';
-import { Hash, MessagesSquare, Plus, Users } from 'lucide-react';
+import { Bookmark, Hash, MessagesSquare, Pin, Plus, Users } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
@@ -16,6 +16,10 @@ import { ThreadPane, type MessageThread as Thread } from '../components/messages
 import { stationDay, timeOnly } from '../components/cards/cardUi';
 import { formatDay } from '../shared/dateFormat';
 import { DEPARTMENTS, departmentIdOf, departmentName } from '../shared/departments';
+import { ChatSearchPanel } from '../components/messages/ChatSearchPanel';
+import { ChatInboxActions, ChatInboxFilters, type ChatInboxFilter } from '../components/messages/ChatInboxControls';
+import { EMPTY_CHAT_INBOX, updateChatInbox, type ChatInboxAction } from '../shared/chatInbox';
+import { notify } from '../services/notify';
 import { matchesQuery } from '../shared/search';
 import { stationName, stationsOf } from '../shared/stations';
 import {
@@ -50,7 +54,13 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
   const [picking, setPicking] = useState(false);
   const [groupForm, setGroupForm] = useState<Conversation | 'new' | null>(null);
   const [showAllChannels, setShowAllChannels] = useState(false);
-  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [inboxFilter, setInboxFilter] = useState<ChatInboxFilter>('all');
+  const [savedOpen, setSavedOpen] = useState(false);
+  const [savingInbox, setSavingInbox] = useState(false);
+  const inbox = apiService.getWorkspaceChatInbox() ?? EMPTY_CHAT_INBOX;
+  const archived = new Set(inbox.archived);
+  const pinned = new Set(inbox.pinned);
+  const savedIds = new Set(inbox.saved);
   const { drafts } = useMessageWorkspace(me);
   const draftChannels = useMemo(() => [...drafts.entries()].filter(([, draft]) => draft.text).map(([channel]) => channel), [drafts]);
   useEffect(() => {
@@ -60,7 +70,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
   useEffect(
     () =>
       dataStore.subscribe((evt) => {
-        if (evt.type === 'data-changed' && evt.collections.some((c) => ['messages', 'conversations', 'chatReads', 'users', 'settings'].includes(c))) setVersion((v) => v + 1);
+        if (evt.type === 'data-changed' && evt.collections.some((c) => ['messages', 'conversations', 'chatReads', 'users', 'settings', 'workspacePrefs'].includes(c))) setVersion((v) => v + 1);
       }),
     []
   );
@@ -116,9 +126,40 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
   const all = [...threads.priv, ...threads.mine, ...threads.others];
   const active = channel ? all.find((t) => t.channel === channel) : undefined;
   const activeGroup = active?.kind === 'group' ? conversations.find((c) => groupChannel(c.id) === active.channel) : undefined;
-  const filter = (list: Thread[]) => list.filter((t) => (!unreadOnly || !!unread.get(t.channel)) && matchesQuery(query, t.name, t.hint));
-  const unreadThreads = all.filter((t) => unread.get(t.channel)).length;
-  const othersOpen = showAllChannels || unreadOnly || !!query.trim() || threads.others.some((t) => t.channel === channel);
+  const accepts = (t: Thread) => {
+    if (archived.has(t.channel) !== (inboxFilter === 'archived')) return false;
+    if (inboxFilter === 'unread' && !unread.get(t.channel)) return false;
+    if ((inboxFilter === 'dm' || inboxFilter === 'group' || inboxFilter === 'channel') && t.kind !== inboxFilter) return false;
+    return matchesQuery(query, t.name, t.hint);
+  };
+  const shown = all.filter(accepts);
+  const unreadThreads = all.filter(t => !archived.has(t.channel) && unread.get(t.channel)).length;
+  const archivedThreads = all.filter(t => archived.has(t.channel)).length;
+  const othersOpen = showAllChannels || !!query.trim() || inboxFilter !== 'all' || threads.others.some(t => t.channel === channel);
+  const pinnedChannels = inbox.pinned.flatMap(key => shown.filter(t => t.channel === key));
+  const unpinned = (list: Thread[]) => list.filter(t => !pinned.has(t.channel) && accepts(t));
+  const saveInbox = async (change: (current: typeof inbox) => typeof inbox) => {
+    if (savingInbox) return;
+    setSavingInbox(true);
+    try {
+      apiService.saveWorkspaceChatInbox(change(apiService.getWorkspaceChatInbox() ?? EMPTY_CHAT_INBOX));
+      const result = await dataStore.awaitWrite('workspacePrefs', me);
+      if (!result.ok && !result.pending) throw new Error(result.message || 'تعذّر حفظ تنظيم المحادثات.');
+      return true;
+    } catch (error) {
+      notify({ type: 'error', message: error instanceof Error ? error.message : 'تعذّر حفظ تنظيم المحادثات.' });
+    } finally {
+      setSavingInbox(false);
+    }
+  };
+
+  const organize = async (target: string, action: ChatInboxAction) => {
+    if (await saveInbox(current => updateChatInbox(current, target, action)) && action === 'archive' && channel === target) onChannel(null);
+  };
+  const toggleSaved = (id: string) => void saveInbox(current => {
+    const saved = current.saved ?? [];
+    return { ...current, saved: saved.includes(id) ? saved.filter(item => item !== id) : [id, ...saved] };
+  });
 
   const threadButton = (t: Thread) => {
     const count = unread.get(t.channel) || 0;
@@ -136,7 +177,10 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
               {t.last?.timestamp && <span className="text-2xs text-slate-500 shrink-0 tabular-nums">{stationDay(t.last.timestamp) === stationDay(Date.now()) ? timeOnly(t.last.timestamp) : formatDay(stationDay(t.last.timestamp))}</span>}
             </span>
             <span className="flex items-center justify-between gap-2">
-              <span className="text-xs text-slate-600 truncate">{draftChannels.includes(t.channel) ? 'مسودة' : t.last ? `${t.last.userId === me ? 'أنت: ' : t.kind === 'dm' ? '' : `${t.last.userName || ''}: `}${preview(t.last)}` : t.hint}</span>
+              <span className="min-w-0 flex items-center gap-1">
+                {pinned.has(t.channel) && <Pin size={13} className="shrink-0 text-blue-700" aria-hidden="true" />}
+                <span className="text-xs text-slate-600 truncate">{draftChannels.includes(t.channel) ? 'مسودة' : t.last ? `${t.last.userId === me ? 'أنت: ' : t.kind === 'dm' ? '' : `${t.last.userName || ''}: `}${preview(t.last)}` : t.hint}</span>
+              </span>
               {count > 0 && <span className="shrink-0 min-w-5 h-5 px-1.5 rounded-full bg-blue-600 text-white text-2xs font-bold flex items-center justify-center tabular-nums"><span className="sr-only">رسائل غير مقروءة </span>{count > 99 ? '99+' : count}</span>}
             </span>
           </span>
@@ -146,12 +190,11 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
   };
 
   const section = (title: string, list: Thread[], empty?: string) => {
-    const shown = filter(list);
-    if (!shown.length && !empty) return null;
+    if (!list.length && !empty) return null;
     return (
       <div>
         <h2 className="px-3 pt-3 pb-1 text-2xs font-bold text-slate-500">{title}</h2>
-        {shown.length ? <ul className="space-y-0.5">{shown.map(threadButton)}</ul> : <p className="px-3 py-2 text-xs text-slate-500">{empty}</p>}
+        {list.length ? <ul className="space-y-0.5">{list.map(threadButton)}</ul> : <p className="px-3 py-2 text-xs text-slate-500">{empty}</p>}
       </div>
     );
   };
@@ -187,38 +230,32 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
               )}
             </div>
             <input type="search" aria-label="بحث في المحادثات" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث باسم زميل أو مجموعة أو قناة…" className={INPUT} />
-            <div role="group" aria-label="تصفية المحادثات" className="flex flex-wrap items-center gap-2">
-              <button type="button" aria-pressed={!unreadOnly} onClick={() => setUnreadOnly(false)} className="min-h-10 rounded-lg border border-slate-200 px-3 text-xs font-bold aria-pressed:bg-blue-50 aria-pressed:text-blue-800">الكل</button>
-              <button type="button" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(true)} className="min-h-10 rounded-lg border border-slate-200 px-3 text-xs font-bold aria-pressed:bg-blue-50 aria-pressed:text-blue-800">غير مقروءة ({unreadThreads})</button>
-              {unreadThreads > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nowIso = new Date().toISOString();
-                    for (const t of all) {
-                      if (unread.get(t.channel)) {
-                        apiService.markChannelRead(t.channel, lastByChannel.get(t.channel)?.timestamp || nowIso);
-                      }
-                    }
-                  }}
-                  className="ms-auto min-h-10 rounded-lg px-2 text-xs font-bold text-blue-700 hover:bg-blue-50"
-                >
-                  تحديد الكل كمقروء
-                </button>
-              )}
-            </div>
+            <button type="button" onClick={() => setSavedOpen(true)}
+              className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600">
+              <Bookmark aria-hidden="true" size={17} /> الرسائل المحفوظة
+              {savedIds.size > 0 && <span className="ms-auto text-xs tabular-nums">{savedIds.size}</span>}
+            </button>
+            <ChatInboxFilters value={inboxFilter} unread={unreadThreads} archived={archivedThreads} onChange={setInboxFilter} />
+            {shown.some(t => unread.get(t.channel)) && <button type="button"
+              onClick={() => shown.forEach(t => {
+                if (unread.get(t.channel) && t.last?.timestamp) apiService.markChannelRead(t.channel, t.last.timestamp);
+              })}
+              className="min-h-11 rounded-lg px-2 text-xs font-bold text-blue-700 hover:bg-blue-50">تحديد المعروض كمقروء</button>}
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto p-1.5 pb-4">
-            {unreadOnly && filter(all).length === 0 && <p role="status" className="px-3 py-4 text-xs text-slate-600">لا توجد محادثات غير مقروءة تطابق العرض.</p>}
-            {section('الرسائل المباشرة والمجموعات', threads.priv, unreadOnly ? undefined : query ? 'لا نتائج.' : 'لا محادثات بعد. ابدأ من «رسالة جديدة».')}
-            {section('قنواتي', threads.mine)}
-            {othersOpen ? (
-              section('قنوات المحطات والأقسام', threads.others)
-            ) : (
-              <button type="button" onClick={() => setShowAllChannels(true)} className="mx-3 mt-3 min-h-9 text-xs font-bold text-blue-700 hover:underline">
-                عرض قنوات باقي المحطات والأقسام ({threads.others.length})
-              </button>
-            )}
+            {section('المثبّتة', pinnedChannels)}
+            {section('الرسائل المباشرة والمجموعات', unpinned(threads.priv),
+              inboxFilter === 'all' && !query && !threads.priv.some(t => accepts(t)) ? 'لا محادثات بعد. ابدأ من «رسالة جديدة».' : undefined)}
+            {section('قنواتي', unpinned(threads.mine))}
+            {othersOpen ? section('قنوات المحطات والأقسام', unpinned(threads.others))
+              : unpinned(threads.others).length > 0 && (
+                <button type="button" onClick={() => setShowAllChannels(true)} className="mx-3 mt-2 min-h-11 text-xs font-bold text-blue-700 hover:underline">
+                  عرض قنوات باقي المحطات والأقسام ({unpinned(threads.others).length})
+                </button>
+              )}
+            {!shown.length && (inboxFilter !== 'all' || query) && <p role="status" className="px-3 py-4 text-xs text-slate-600">
+              {inboxFilter === 'archived' && !query ? 'لا توجد محادثات مؤرشفة.' : 'لا توجد محادثات تطابق هذا العرض.'}
+            </p>}
           </div>
         </nav>
 
@@ -237,6 +274,9 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
             onBack={() => onChannel(null)}
             onOpenLink={onOpenLink}
             onGroupSettings={activeGroup ? () => setGroupForm(activeGroup) : undefined}
+            inboxActions={<ChatInboxActions pinned={pinned.has(active.channel)} archived={archived.has(active.channel)}
+              busy={savingInbox} onAction={action => void organize(active.channel, action)} />}
+            savedMessages={savedIds} savingInbox={savingInbox} onToggleSaved={toggleSaved}
           />
         ) : (
           <div className="hidden @4xl:flex flex-col items-center justify-center gap-2 text-center p-8">
@@ -247,6 +287,9 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
         )}
       </div>
 
+      {savedOpen && <ChatSearchPanel savedIds={savedIds} name="" channel="" localMessages={messages}
+        saving={savingInbox} onRemoveSaved={toggleSaved} onClose={() => setSavedOpen(false)} onOpenLink={onOpenLink}
+        onShowMessage={message => { setSavedOpen(false); onChannel(canonicalMessageChannel(message.channel)); }} />}
       <PersonPicker
         isOpen={picking}
         onClose={() => setPicking(false)}

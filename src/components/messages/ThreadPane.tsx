@@ -1,5 +1,9 @@
+import { createPortal } from 'react-dom';
+import { Modal } from '../common/Modal';
+import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
+import { ChatSearchPanel } from './ChatSearchPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, AtSign, CheckSquare, Download, FileText, Link2, Paperclip, Reply, Search, Send, Settings2, X } from 'lucide-react';
+import { ArrowRight, AtSign, Bookmark, CheckSquare, Download, FileText, Link2, Mic, Paperclip, Reply, Search, Send, Settings2, X } from 'lucide-react';
 import type { User } from '../../types';
 import { canPinAnnouncement } from '../../shared/chat';
 import { departmentsOf } from '../../shared/departments';
@@ -88,6 +92,10 @@ interface ThreadPaneProps {
   onBack: () => void;
   onOpenLink: (path: string) => void;
   onGroupSettings?: () => void;
+  inboxActions?: React.ReactNode;
+  savedMessages?: ReadonlySet<string>;
+  onToggleSaved?: (messageId: string) => void;
+  savingInbox?: boolean;
 }
 
 interface Pending {
@@ -100,7 +108,7 @@ interface Pending {
   abort?: () => void;
 }
 
-export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUser, userById, messages, seen, draft, onDraft, onBack, onOpenLink, onGroupSettings, focusMessageId }) => {
+export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUser, userById, messages, seen, draft, onDraft, onBack, onOpenLink, onGroupSettings, focusMessageId, inboxActions, savedMessages, onToggleSaved, savingInbox }) => {
   const pin = usePinnedAnnouncement(thread.channel);
   const canPin = canPinAnnouncement(thread.channel, currentUser.id, departmentsOf(apiService.getSettings()),
     RbacService.hasPermission(currentUser, 'tasks.intercom_broadcast') || RbacService.hasPermission(currentUser, 'system.settings'));
@@ -120,12 +128,12 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const [pending, setPending] = useState<Pending[]>([]);
   const [ref, setRef] = useState<ChatRef | null>(null);
   const [refOpen, setRefOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<{ userName: string; excerpt: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sendStatus, setSendStatus] = useState('');
   const [sending, setSending] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
-  const [query, setQuery] = useState('');
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [actionMessage, setActionMessage] = useState<ChatMessage>();
   const [olderState, setOlderState] = useState<'idle' | 'loading' | 'done'>('idle');
@@ -140,7 +148,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const keyboardHeight = useKeyboardSafeHeight(sectionRef, () =>
     requestAnimationFrame(() => {
       const list = listRef.current;
-      if (list && atLatest && !query.trim()) list.scrollTop = list.scrollHeight;
+      if (list && atLatest) list.scrollTop = list.scrollHeight;
     })
   );
 
@@ -150,8 +158,6 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
     return [...older.filter((m) => !ids.has(m.id)), ...recent];
   }, [older, recent]);
   const newest = recent[recent.length - 1]?.timestamp;
-  const searching = !!query.trim();
-  const visible = searching ? shown.filter(message => matchesQuery(query, message.text, message.userName, message.ref?.title, message.attachments?.map(file => file.name))) : shown;
   const focusAvailable = shown.some(message => message.id === focusMessageId);
   const canCreateTask = RbacService.hasPermission(currentUser, 'tasks.create_assign') && RbacService.canOpenScreen(currentUser, 'tasks');
 
@@ -164,19 +170,19 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
 
   useEffect(() => {
     const list = listRef.current;
-    if (!list || searching || !savedPosition.current) return;
+    if (!list || !savedPosition.current) return;
     if (scrollToMessage(list, savedPosition.current)) savedPosition.current = undefined;
     else if (recent.length && !focusMessageId) { savedPosition.current = undefined; setAtLatest(true); }
-  }, [recent, shown, searching, focusMessageId]);
+  }, [recent, shown, focusMessageId]);
 
   // Keep the reader's place when a new message arrives while they are reading older messages.
   useEffect(() => {
-    if (!atLatest || searching) return;
+    if (!atLatest) return;
     if (newest && newest > (seen || '')) apiService.markChannelRead(thread.channel, newest);
     else if (!newest && seen === undefined && !isPrivateChannel(thread.channel)) apiService.markChannelRead(thread.channel, new Date(0).toISOString());
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [atLatest, newest, seen, thread.channel, searching]);
+  }, [atLatest, newest, seen, thread.channel]);
 
   useEffect(() => {
     const uploads = runningUploads.current;
@@ -211,7 +217,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
     }
   };
 
-  const addFiles = (files: FileList | null) => {
+  const addFiles = (files: FileList | File[] | null) => {
     setError(null);
     let slots = MAX_ATTACHMENTS - pending.length;
     for (const file of Array.from(files || [])) {
@@ -277,10 +283,8 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
             {group ? group.memberIds.map((id) => userById.get(id)?.fullName).filter(Boolean).join('، ') : thread.kind === 'dm' ? thread.hint || 'رسالة مباشرة' : `${thread.hint} — مفتوحة لكل الزملاء`}
           </p>
         </div>
-        <button type="button" className={ICON_BTN} aria-label="البحث في المحادثة" aria-expanded={showSearch} onClick={() => {
-          if (showSearch) { savedPosition.current = messagePosition(me, thread.channel); setQuery(''); }
-          setShowSearch(value => !value);
-        }}><Search className="size-4" aria-hidden="true" /></button>
+        <button type="button" className={ICON_BTN} aria-label="البحث في المحادثة" aria-expanded={showSearch} onClick={() => setShowSearch(true)}><Search className="size-4" aria-hidden="true" /></button>
+        {inboxActions}
         {onGroupSettings && (
           <button type="button" onClick={onGroupSettings} aria-label="إعدادات المجموعة وأعضاؤها" className={ICON_BTN}>
             <Settings2 className="w-4 h-4" />
@@ -289,16 +293,19 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
       </header>
       {pin && <PinnedAnnouncement pin={pin} onOpen={onOpenLink} onRemove={canPin && !pinBusy ? () => void updatePin(pin.messageId, true) : undefined} />}
       {pinError && <p role="alert" className="px-3 py-2 text-xs text-rose-800">{pinError}</p>}
-      {showSearch && <label className="shrink-0 px-3 py-2 text-xs font-semibold">
-        البحث في الرسائل المحمّلة
-        <input type="search" value={query} onChange={event => setQuery(event.target.value)} className={`${INPUT} mt-1 min-h-11`} />
-      </label>}
+      {showSearch && <ChatSearchPanel channel={thread.channel} name={thread.name} localMessages={shown}
+        onClose={() => setShowSearch(false)} onOpenLink={onOpenLink}
+        onShowMessage={({ id }) => {
+          setShowSearch(false);
+          savedPosition.current = id;
+          setAtLatest(false);
+          if (listRef.current && scrollToMessage(listRef.current, id)) savedPosition.current = undefined;
+        }} />}
       {focusMessageId && !focusAvailable && <p className="px-3 py-2 text-xs text-slate-600" role="status">الرسالة غير ظاهرة في الرسائل المحمّلة. يمكنك تحميل رسائل أقدم من القناة.</p>}
 
       <div ref={listRef} role="log" aria-live={atLatest ? 'polite' : 'off'} aria-label="الرسائل" tabIndex={0}
         onScroll={(e) => {
           const list = e.currentTarget;
-          if (searching) return;
           const latest = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
           setAtLatest(latest);
           rememberMessagePosition(me, thread.channel, list, latest);
@@ -312,8 +319,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           </div>
         )}
         {shown.length === 0 && <p className="text-center text-xs text-slate-500 py-10">لا رسائل بعد. اكتب أول رسالة.</p>}
-        {searching && shown.length > 0 && !visible.length && <p className="py-10 text-center text-xs text-slate-600">لا نتائج في الرسائل المحمّلة.</p>}
-        {visible.map((m) => {
+        {shown.map((m) => {
           const mine = m.userId === me;
           const day = m.timestamp ? stationDay(m.timestamp) : '';
           const newDay = day !== lastDay;
@@ -342,6 +348,13 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                       <a key={a.id} href={chatFileUrl(a)} target="_blank" rel="noopener noreferrer" className="block">
                         <img src={chatFileUrl(a)} alt={a.name} loading="lazy" className="max-h-64 w-auto rounded-xl border border-black/10" />
                       </a>
+                    ) : a.mimeType.startsWith('audio/') ? (
+                      <div key={a.id} className="space-y-1">
+                        <audio controls preload="none" src={chatFileUrl(a)} aria-label="مرفق صوتي" className="w-full max-w-full" />
+                        <a href={chatFileUrl(a)} download={a.name} className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold underline">
+                          <Download size={14} aria-hidden="true" /> تنزيل الصوت
+                        </a>
+                      </div>
                     ) : (
                       <a key={a.id} href={chatFileUrl(a)} target="_blank" rel="noopener noreferrer" className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-xs ${mine ? 'bg-blue-700 border-blue-500 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'}`}>
                         <FileText className="w-4 h-4 shrink-0" />
@@ -366,6 +379,15 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                     >
                       <Reply className="size-3.5" aria-hidden="true" /> رد
                     </button>
+                    {onToggleSaved && !dataStore.hasPendingWrite('messages', m.id) && <button type="button"
+                      aria-label={savedMessages?.has(m.id) ? 'إزالة الرسالة من المحفوظة' : 'حفظ الرسالة'}
+                      title={savedMessages?.has(m.id) ? 'إزالة الرسالة من المحفوظة' : 'حفظ الرسالة'}
+                      aria-pressed={!!savedMessages?.has(m.id)}
+                      disabled={savingInbox}
+                      onClick={() => onToggleSaved(m.id)}
+                      className={'inline-flex size-11 items-center justify-center rounded-md focus-visible:outline-2 disabled:opacity-50 ' + (mine ? 'text-white hover:bg-blue-700' : 'text-blue-800 hover:bg-blue-50')}>
+                      <Bookmark size={16} aria-hidden="true" className={savedMessages?.has(m.id) ? 'fill-current' : ''} />
+                    </button>}
                     {!dataStore.hasPendingWrite('messages', m.id) && <button type="button" className={`min-h-11 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`} onClick={() => setActionMessage(m)}>إجراءات الرسالة</button>}
                     {canPin && pin?.messageId !== m.id && !dataStore.hasPendingWrite('messages', m.id) && <button type="button" disabled={pinBusy} className={`min-h-11 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`} onClick={() => void updatePin(m.id, false)}>تثبيت البلاغ</button>}
                     {canCreateTask && publicMessageOrigin(thread.channel, m.id) && !dataStore.hasPendingWrite('messages', m.id) && <button type="button" className={`min-h-11 inline-flex items-center gap-1 px-1 text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`} onClick={() => {
@@ -380,7 +402,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
         })}
       </div>
       {actionMessage && <MessageActionsDialog key={actionMessage.id} message={actionMessage} user={currentUser} onClose={() => setActionMessage(undefined)} onNavigate={onOpenLink} />}
-      {!atLatest && !searching && <button type="button" className="min-h-11 self-center px-4 text-xs font-bold text-blue-700 hover:underline" onClick={() => {
+      {!atLatest && <button type="button" className="min-h-11 self-center px-4 text-xs font-bold text-blue-700 hover:underline" onClick={() => {
         if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
         setAtLatest(true);
       }}>الانتقال إلى أحدث الرسائل</button>}
@@ -449,6 +471,10 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           <button type="button" onClick={() => setRefOpen(true)} aria-label="إشارة إلى خبر أو مادة" className={ICON_BTN}>
             <AtSign className="w-4 h-4" />
           </button>
+          <button type="button" disabled={pending.length >= MAX_ATTACHMENTS || sending}
+            onClick={() => setVoiceOpen(true)} aria-label="ملاحظة صوتية" className={ICON_BTN}>
+            <Mic className="size-4" aria-hidden="true" />
+          </button>
           <label htmlFor="chat-text" className="sr-only">نص الرسالة</label>
           <textarea
             ref={textareaRef}
@@ -464,7 +490,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
               }
             }}
             placeholder="اكتب رسالة…"
-            className={`${INPUT} resize-none max-h-32 min-h-11`}
+            className={`${INPUT} min-w-0 resize-none max-h-32 min-h-11`}
           />
           <button type="submit" disabled={!canSend || sending} aria-label="إرسال" className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl bg-blue-600 text-white disabled:opacity-50">
             <Send className="w-4 h-4" />
@@ -480,6 +506,12 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
         </fieldset>
       </form>
 
+      {voiceOpen && createPortal(<Modal isOpen title="ملاحظة صوتية" onClose={() => setVoiceOpen(false)} maxWidth="md">
+        <VoiceNoteRecorder disabled={pending.length >= MAX_ATTACHMENTS || sending} onRecorded={file => {
+          addFiles([file]);
+          setVoiceOpen(false);
+        }} />
+      </Modal>, document.body)}
       <RefPicker isOpen={refOpen} onClose={() => setRefOpen(false)} onPick={(picked) => (setRef(picked), setRefOpen(false))}
         canSeeTasks={RbacService.canUseModule(currentUser, 'tasks') && RbacService.canOpenScreen(currentUser, 'tasks')}
         canSeeCards={RbacService.canUseModule(currentUser, 'assignments') && RbacService.hasPermission(currentUser, 'cards.view')}

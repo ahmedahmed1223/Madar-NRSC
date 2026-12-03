@@ -1,3 +1,4 @@
+import { chatSearchRouter } from './chatSearchRouter';
 import { databaseAdministrationRouter } from './databaseAdministrationRouter';
 import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
@@ -468,6 +469,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, data: messages.reverse() });
   });
+
+  app.use('/api/v1/chat', chatSearchRouter(db, (status, message) => new HttpError(status, message)));
 
   app.post('/api/v1/chat/pin', requireAuth, requireModule('messaging'), (req, res) => {
     const auth = req.auth!;

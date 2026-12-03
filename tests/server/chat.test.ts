@@ -243,3 +243,56 @@ describe('files in messages', () => {
     expect(orphans).not.toContain(id);
   });
 });
+
+describe('conversation search', () => {
+  it('matches Arabic names, retains legacy channels, and paginates equal timestamps', async () => {
+    const timestamp = '2024-02-08T09:10:00.000Z';
+    for (let index = 0; index < 30; index++) {
+      const id = 'msg-search-' + String(index).padStart(2, '0');
+      server.db.writeRow('messages', id, {
+        id, channel: index % 2 ? 'NEWSROOM' : 'newsroom',
+        timestamp, text: 'مقابلة عفيفة مع أحمد', userId: 'usr-2',
+      }, 0, null);
+    }
+    const search = editor.get('/api/v1/chat/search');
+    const first = await search.query({ channel: 'newsroom', q: 'عفيفه وإحمد' }).expect(200);
+    expect(first.body.messages).toHaveLength(25);
+    expect(first.body.messages[0]).toMatchObject({ id: 'msg-search-29', text: 'مقابلة عفيفة مع أحمد' });
+    const { timestamp: before, id: beforeId } = first.body.next;
+    const second = await editor.get('/api/v1/chat/search').query({ channel: 'NEWSROOM', q: 'عفيفه احمد', before, beforeId }).expect(200);
+    expect(second.body.messages.map((message: any) => message.id))
+      .toEqual(['msg-search-04', 'msg-search-03', 'msg-search-02', 'msg-search-01', 'msg-search-00']);
+  });
+
+  it('returns only private history visible at send time and respects media filters', async () => {
+    const channel = groupChannel('cnv-search-privacy');
+    const timestamp = '2024-02-08T09:10:00.000Z';
+    const item = (id: string, to: string[], attachment = false) => server.db.writeRow('messages', id, {
+      id, channel, to, timestamp, userId: 'usr-2', text: 'غزة https://example.com/material',
+      ...(attachment ? { attachments: [{ id: 'file-1', name: 'التغطية.pdf', mimeType: 'application/pdf', size: 120 }] } : {}),
+    }, 0, null);
+    item('msg-search-prior', ['usr-2', 'usr-3']);
+    item('msg-search-visible', ['usr-2', 'usr-3', 'usr-6'], true);
+    const links = await reporter.get('/api/v1/chat/search').query({ channel, kind: 'links', q: 'غزه' }).expect(200);
+    expect(links.body.messages.map((message: any) => message.id)).toEqual(['msg-search-visible']);
+    const files = await reporter.get('/api/v1/chat/search').query({ channel, kind: 'files', q: 'التغطيه' }).expect(200);
+    expect(files.body.messages.map((message: any) => message.id)).toEqual(['msg-search-visible']);
+    const hidden = await viewer.get('/api/v1/chat/search').query({ channel, kind: 'links' }).expect(200);
+    expect(hidden.body).toEqual({ messages: [] });
+    const direct = await reporter.get('/api/v1/chat/search').query({ channel: dmChannel('usr-2', 'usr-3'), q: 'الشهادة' }).expect(200);
+    expect(direct.body).toEqual({ messages: [] });
+  });
+});
+
+it('loads only saved messages the authenticated colleague may read', async () => {
+  const workSections = { order: ['my-tasks'], hidden: [] };
+  const save = (agent: request.Agent, userId: string, saved: string[]) => sync(agent, [{
+    c: 'workspacePrefs', id: userId, op: 'upsert', d: { workSections, chatInbox: { pinned: [], archived: [], saved } },
+  }]);
+  expect((await save(editor, 'usr-2', ['msg-dm-1', 'msg-search-prior'])).body.results[0].ok).toBe(true);
+  const mine = await editor.get('/api/v1/chat/saved').query({ q: 'الشهاده' }).expect(200);
+  expect(mine.body.messages.map((message: any) => message.id)).toEqual(['msg-dm-1']);
+  expect((await save(reporter, 'usr-6', ['msg-dm-1', 'msg-search-prior', 'msg-search-visible'])).body.results[0].ok).toBe(true);
+  const theirs = await reporter.get('/api/v1/chat/saved').expect(200);
+  expect(theirs.body.messages.map((message: any) => message.id)).toEqual(['msg-search-visible']);
+});
