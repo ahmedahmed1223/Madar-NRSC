@@ -24,6 +24,7 @@ test('a programme writer resubmits work returned by the reviewer with a new dead
       await writer.page.getByRole('button', { name: 'إرسال للمراجعة', exact: true }).click();
       await writer.page.getByLabel('ملاحظة التسليم: ما اكتمل وما ينقص؟', { exact: true }).fill(note);
       await writer.page.getByRole('button', { name: 'إرسال المخرجات للمراجعة' }).click();
+      await expect(writer.page.getByLabel('ملاحظة التسليم: ما اكتمل وما ينقص؟', { exact: true })).toHaveCount(0);
       await expect(writer.page.getByText(note, { exact: true })).toBeVisible();
     };
     await submit('محاور المقابلة الأولى');
