@@ -11,6 +11,8 @@ const CHUNK_BYTES = 2 * 1024 * 1024;
 const STAGE_TTL = 2 * 60 * 60 * 1000;
 const SESSION_ID = /^upl-[A-Za-z0-9_-]+$/;
 
+export interface ResumableDestination { id: string; folder: string; binding: string }
+
 interface Stage {
   id: string;
   owner: string;
@@ -19,6 +21,8 @@ interface Stage {
   size: number;
   offset: number;
   touchedAt: number;
+  destination?: ResumableDestination;
+  completed?: ReturnType<typeof uploaded>;
 }
 
 function uploaded(record: UploadRecord) {
@@ -31,6 +35,10 @@ export function createResumableUploadRouter(
   maxBytes: number,
   onCompleted?: (record: UploadRecord, request: Request) => void,
   persistence?: () => StagedUploadPersistence | undefined,
+  remote?: {
+    choose: (req: Request) => ResumableDestination | undefined;
+    complete: (destination: ResumableDestination, req: Request, record: UploadRecord, localFile: string) => Promise<string>;
+  },
 ): express.Router {
   const router = express.Router();
   const directory = path.join(dataDir, 'resumable-media');
@@ -93,11 +101,13 @@ export function createResumableUploadRouter(
       }
     }
     const owner = requestOwner(req);
-    if (stages.filter(stage => stage.owner === owner).length >= 2 || stages.length >= 32 || stages.reduce((total, stage) => total + stage.size, 0) + size > 4 * maxBytes) {
+    const pending = stages.filter(stage => !stage.completed);
+    if (pending.filter(stage => stage.owner === owner).length >= 2 || pending.length >= 32 || pending.reduce((total, stage) => total + stage.size, 0) + size > 4 * maxBytes) {
       throw new UploadError(429, 'مساحة الرفع المؤقت مشغولة. أكمل رفعاً سابقاً أو ألغِه ثم أعد المحاولة.');
     }
     const originalName = path.basename(typeof name === 'string' ? name : '').replace(/[\u0000-\u001f]/g, '').slice(0, 200) || 'file';
-    const stage = { id: newId('upl'), owner, originalName, mimeType, size, offset: 0, touchedAt: Date.now() };
+    const destination = remote?.choose(req);
+    const stage = { destination, id: newId('upl'), owner, originalName, mimeType, size, offset: 0, touchedAt: Date.now() };
     try {
       fs.writeFileSync(bytesPath(stage.id), Buffer.alloc(0), { flag: 'wx' });
       writeStage(stage);
@@ -112,7 +122,7 @@ export function createResumableUploadRouter(
     const completed = ownedCompletedUpload(req);
     if (completed) { res.json({ data: { id: completed.id, offset: completed.sizeBytes, chunkBytes: CHUNK_BYTES, completed: uploaded(completed) } }); return; }
     const stage = ownedStage(req);
-    res.json({ data: { id: stage.id, offset: stage.offset, chunkBytes: CHUNK_BYTES } });
+    res.json({ data: { id: stage.id, offset: stage.offset, chunkBytes: CHUNK_BYTES, completed: stage.completed } });
   });
 
   router.put('/:id', (req, res, next) => {
@@ -144,6 +154,7 @@ export function createResumableUploadRouter(
     const existing = ownedCompletedUpload(req);
     if (existing) { res.json({ data: uploaded(existing) }); return; }
     const stage = ownedStage(req);
+    if (stage.completed) { res.json({ data: stage.completed }); return; }
     if (inFlight.has(stage.id) || stage.offset !== stage.size) throw new UploadError(409, 'لم يكتمل رفع الملف بعد');
     const storedName = `${stage.id}.${ALLOWED_UPLOAD_TYPES[stage.mimeType]}`;
     const target = path.join(uploadsDir(dataDir), storedName);
@@ -157,7 +168,16 @@ export function createResumableUploadRouter(
     let completed: UploadRecord;
     inFlight.set(stage.id, req);
     try {
-      if (destination) {
+      if (stage.destination) {
+        if (!remote) throw new UploadError(409, 'لم تعد وجهة الرفع متاحة');
+        writeStage({ ...stage, touchedAt: Date.now() });
+        const url = await remote.complete(stage.destination, req, record, awaitingRegistration);
+        const completed = { ...uploaded(record), url };
+        writeStage({ ...stage, completed, touchedAt: Date.now() });
+        await fs.promises.rm(part, { force: true }).catch(() => undefined);
+        res.json({ data: completed });
+        return;
+      } else if (destination) {
         // Keep the staged bytes on failure so the client can retry completion.
         writeStage({ ...stage, touchedAt: Date.now() });
         completed = await destination.commit(record, awaitingRegistration);
