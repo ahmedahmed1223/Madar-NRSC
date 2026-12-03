@@ -179,9 +179,9 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
             </dl>}
           </div>
           {id && <div role="group" aria-label={'إجراءات ' + item.title} className={cgRow + ' min-w-0 self-start'}>
-            <CgIconButton icon={Play} label="عرض الآن" tone="signal" disabled={!canEdit || disabled || !selectable}
+            <CgIconButton icon={Play} label={'عرض الآن: ' + item.title} tooltip="عرض الآن" tone="signal" disabled={!canEdit || disabled || !selectable}
               onClick={event => { event.currentTarget.focus(); setManualItem({ item, mode: 'direct' }); }} />
-            <CgIconButton icon={Timer} label="عرض بمؤقّت" tone="signal" disabled={!canEdit || disabled || !selectable}
+            <CgIconButton icon={Timer} label={'عرض بمؤقّت: ' + item.title} tooltip="عرض بمؤقّت" tone="signal" disabled={!canEdit || disabled || !selectable}
               onClick={event => { event.currentTarget.focus(); setManualItem({ item, mode: 'timed' }); }} />
             {canHideRow && <CgIconButton icon={EyeOff} label={'إخفاء العاجل المعروض ' + item.title} tooltip="إخفاء العاجل المعروض"
               tone="danger" disabled={airCommand.busy || command.busy} onClick={() => void hide(hideable)} />}

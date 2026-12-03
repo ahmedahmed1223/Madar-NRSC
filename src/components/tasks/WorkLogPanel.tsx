@@ -188,6 +188,20 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     }, delegated && recipient ? 'حُفظت دفعة الإنجازات للموظف ' + recipient.employee.name + '.' : 'حُفظت دفعة الإنجازات.');
   };
   const cardScreen = RbacService.canOpenScreen(account, 'cards');
+  const canConfigureWorkLog = RbacService.canOpenScreen(account, 'work-log-settings');
+
+  const removeDraftEntry = async (entry: EditableEntry) => {
+    const hasValues = Object.values(entry.values).some(value =>
+      typeof value === 'string' ? Boolean(value.trim()) : Array.isArray(value) ? value.length > 0 : true);
+    if ((entry.source || hasValues) && !await confirmDialog({
+      title: 'إزالة بند من المسودة',
+      message: 'ستُزال بيانات هذا البند من الدفعة الحالية. تبقى بقية البنود والإنجازات المحفوظة.',
+      confirmLabel: 'إزالة البند',
+      cancelLabel: 'متابعة الإدخال',
+      danger: true,
+    })) return;
+    setEntries(current => current.filter(item => item.key !== entry.key));
+  };
   const originalPath = (item: CompletedWorkLogItem) => {
     if (item.source.kind === 'task' && taskScreen) return '/tasks/' + encodeURIComponent(item.source.id);
     if (item.source.kind === 'productionCard' && cardScreen) return '/cards/' + encodeURIComponent(item.source.id);
@@ -311,8 +325,16 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     </section>}
     {!reportOnly && !delegated && data && !configuration && (
       <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
-        <p>يرتبط التسجيل اليدوي بقسم إداري. يمكنك مراجعة إنجازاتك المسجّلة في تبويب «الإنجازات السابقة».</p>
-        <button type="button" className={button} onClick={() => setTab('history')}>عرض الإنجازات السابقة</button>
+        <div className="space-y-1">
+          <p className="font-semibold">التسجيل اليدوي غير مهيّأ لهذا الحساب</p>
+          <p className="text-slate-600">{canConfigureWorkLog
+            ? 'تحقق من إسناد الحساب لقسم إداري نشط ونماذج العمل المتاحة لذلك القسم.'
+            : 'اطلب من مدير القسم أو مدير النظام مراجعة قسم حسابك والنماذج المتاحة لك.'}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {canConfigureWorkLog && <button type="button" className={button} onClick={() => open('/work-log-settings')}>فتح إعدادات سجل العمل</button>}
+          <button type="button" className={button} onClick={() => setTab('history')}>عرض الإنجازات السابقة</button>
+        </div>
       </div>
     )}
     {!reportOnly && configuration && <form aria-labelledby="record-achievement" onSubmit={submit} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
@@ -346,7 +368,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           onChange={(fieldId, value) => patchEntry(index, { ...entry, values: patchWorkLogValues(template, entry.values, fieldId, value) })} />}
         {!template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} value={entry.source} employeeId={recipient?.employee.id}
           onChange={source => patchEntry(index, { ...entry, source })} />}
-        <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => setEntries(items => items.filter((_, i) => i !== index))}>إزالة البند</button>
+        <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => void removeDraftEntry(entry)}>إزالة البند</button>
       </fieldset>})}
       <FormSaveBar draft={draftStatus} saving={busy} status={message}>
         <button type="button" className={(entries.length ? button : 'min-h-11 rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50') + ' inline-flex min-h-11 items-center gap-2'}

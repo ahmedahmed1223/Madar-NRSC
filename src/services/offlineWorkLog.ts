@@ -186,6 +186,26 @@ export async function saveOfflineAchievement(vault: Vault, draft: OfflineAchieve
   await updateVault(vault, PREFIX + draft.id, draft);
 }
 
+export async function discardOfflineAchievement(vault: Vault, draft: OfflineAchievement) {
+  assertVaultSession(vault);
+  const key = PREFIX + draft.id;
+  const snapshot = await storage<OfflineEncryptedValue | undefined>('readonly', store => store.get(key));
+  if (!snapshot) return;
+  const current = await decryptWithKey(snapshot, vault.key) as OfflineAchievement;
+  if ((current.ready && !current.error) || JSON.stringify(current) !== JSON.stringify(draft)) {
+    throw new Error('تغيّر الإنجاز على الجهاز. راجع القائمة قبل إعادة المحاولة.');
+  }
+  await mutateVault(vault, store => {
+    const record = store.get(key);
+    record.onsuccess = () => {
+      const latest = record.result as OfflineEncryptedValue | undefined;
+      if (!latest) return;
+      if (!snapshot.iv.every((byte, index) => byte === latest.iv[index])) store.transaction.abort();
+      else store.delete(key);
+    };
+  });
+}
+
 export async function removeEmptyWorkLogVault(vault: Vault) {
   await mutateVault(vault, store => {
     const count = store.count(IDBKeyRange.bound(PREFIX, PREFIX + '\uffff'));

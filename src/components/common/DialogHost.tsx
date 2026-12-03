@@ -49,8 +49,9 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
   const descId = `dlg-desc-${req.id}`;
   const inputId = `dlg-input-${req.id}`;
 
+  // A global confirmation must also cover workspace overlays such as offline work log.
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" dir="rtl">
+    <div className="fixed inset-0 z-[160] flex items-center justify-center p-4" dir="rtl">
       <div className="absolute inset-0 bg-slate-950/50" onClick={cancel} aria-hidden />
       <div
         ref={boxRef}

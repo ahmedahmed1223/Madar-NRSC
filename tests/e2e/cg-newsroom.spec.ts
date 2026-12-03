@@ -26,6 +26,8 @@ test('configured CG newsroom renders all three desks on mobile with playout disa
     await expect(page.getByText('أوامر البث معطّلة لهذه المحطة.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'عاجل اختبار الجسر' })).toBeVisible();
     const editUrgent = page.getByRole('button', { name: 'تحرير عاجل اختبار الجسر', exact: true });
+    await expect(page.getByRole('button', { name: 'عرض الآن: عاجل اختبار الجسر', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'عرض بمؤقّت: عاجل اختبار الجسر', exact: true })).toBeVisible();
     await expect(editUrgent.locator('svg')).toHaveCount(1);
     await expect(editUrgent).toHaveText('');
     const hitArea = await editUrgent.boundingBox();
@@ -119,7 +121,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
       return route.fulfill({ json: {} });
     });
     await page.goto('/breaking');
-    await page.getByRole('button', { name: 'عرض الآن', exact: true }).click();
+    await page.getByRole('button', { name: /^عرض الآن: / }).click();
     const direct = page.getByRole('dialog', { name: 'تأكيد عرض العاجل الآن' });
     await expect(direct.getByText('الطبقة 7 · 10 ثانية')).toBeVisible();
     await expect(direct.getByText(/يحدّد الجسر مدة الإخفاء التلقائي/)).toBeVisible();
@@ -127,7 +129,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await direct.getByRole('button', { name: 'تأكيد العرض على الهواء' }).click();
     await expect(direct.getByRole('status').filter({ hasText: 'أكد الجسر عرض العاجل' })).toBeVisible();
     await direct.getByRole('button', { name: 'إغلاق' }).click();
-    await page.getByRole('button', { name: 'عرض بمؤقّت', exact: true }).click();
+    await page.getByRole('button', { name: /^عرض بمؤقّت: / }).click();
     const manual = page.getByRole('dialog', { name: 'عرض العاجل بمؤقّت' });
     await expect(manual.getByRole('combobox', { name: 'مدة العرض' })).toHaveValue('15');
     await manual.getByRole('button', { name: 'مراجعة العرض' }).click();
