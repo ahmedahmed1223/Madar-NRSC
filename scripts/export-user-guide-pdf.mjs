@@ -5,6 +5,7 @@ import { chromium } from '@playwright/test';
 import { register } from 'tsx/esm/api';
 
 const unregister = register();
+const { GUIDE_FIGURES } = await import('../src/content/userGuideFigures.ts');
 const { GUIDE_CHAPTERS, GUIDE_PARTS, GUIDE_TITLE } = await import('../src/content/userGuide.ts');
 const { guideEntry, guideScreenName, roleName, tourTitle } = await import('../src/shared/userGuideTools.ts');
 unregister();
@@ -34,11 +35,20 @@ function renderBlock(block) {
   }
 }
 
+function renderFigures(entry) {
+  return (GUIDE_FIGURES[entry.id] ?? []).map((figure) => {
+    const image = readFileSync(new URL('public/guides/screens/' + figure.file, root)).toString('base64');
+    return "<figure" + (figure.layout === 'mobile' ? ' class="mobile"' : '') + ">"
+      + '<img src="data:image/png;base64,' + image + '" alt="' + escape(figure.caption) + '">'
+      + '<figcaption>' + escape(figure.caption) + '</figcaption></figure>';
+  }).join('');
+}
+
 const toc = GUIDE_PARTS.map((part) => `<div><h3>${escape(part.title)}</h3>${items('ul', chaptersFor(part).map((chapter) => link(chapter.id, chapter.title)))}</div>`).join('');
 const contents = GUIDE_PARTS.map((part) => `<section class="part" aria-labelledby="part-${part.id}"><h2 id="part-${part.id}">${escape(part.title)}</h2>${chaptersFor(part).map((chapter) => `
   <section id="${chapter.id}"><h3>${escape(chapter.title)}</h3><p class="intro">${escape(chapter.intro)}</p>
   ${chapter.roles?.length ? `<p class="route">${escape(chapter.roles.map(roleName).join('، '))}</p>` : ''}
-  ${chapter.entries.map((entry) => `<article id="${entry.id}"><h4>${escape(entry.title)}</h4>${entry.body.map(renderBlock).join('')}</article>`).join('')}</section>`).join('')}</section>`).join('');
+  ${chapter.entries.map((entry) => `<article id="${entry.id}"><h4>${escape(entry.title)}</h4>${entry.body.map(renderBlock).join('')}${renderFigures(entry)}</article>`).join('')}</section>`).join('')}</section>`).join('');
 
 const fonts = [400, 700].flatMap((weight) => ['latin', 'arabic'].map((subset) => `
   @font-face { font-family: Madar; font-weight: ${weight}; src: url(data:font/woff2;base64,${font(subset, weight)});
@@ -64,6 +74,10 @@ const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-
   .cover .quick { background: #edf5f7; margin-top: 14mm; padding: 5mm 6mm; border-inline-start: 1mm solid #0e7490; }
   .part { break-before: page; } .part h2 { padding-bottom: 3mm; border-block-end: 1mm solid #0e7490; }
   .toc { columns: 2; column-gap: 9mm; } .toc div { break-inside: avoid; } .toc h3 { font-size: 14pt; }
+  figure { margin: 5mm 0; break-inside: avoid; }
+  figure img { display: block; width: 100%; border: .35mm solid #c9d7de; border-radius: 1mm; }
+  figure.mobile { max-width: 66mm; margin-inline: auto; }
+  figcaption { margin-top: 2mm; font-size: 10pt; text-align: center; color: #415269; }
   .intro,.route { color: #47566b; } .intro { break-after: avoid; } .route { font-size: 10.25pt; }
   a { color: #075b75; text-decoration-thickness: .5pt; text-underline-offset: 2pt; }
   aside { margin: 3mm 0; padding: 2mm 4mm; border-inline-start: 1mm solid #168097; background: #edf5f7; break-inside: avoid; }

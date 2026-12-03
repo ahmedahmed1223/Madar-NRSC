@@ -8,6 +8,12 @@ test('mobile guide reads work journeys and downloads the actual PDF', async ({ b
     await expect(page.getByRole('heading', { name: 'رحلات العمل حسب الدور', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'من تسجيل الإنجاز إلى اعتماد سجل العمل', exact: true })).toBeVisible();
 
+    const workLog = page.getByRole('region', { name: 'من تسجيل الإنجاز إلى اعتماد سجل العمل', exact: true });
+    await workLog.getByText('صور الخطوات من مدار', { exact: true }).click();
+    const screenshot = workLog.getByRole('img', { name: /سجل العمل على الجوال/ });
+    await expect(screenshot).toBeVisible();
+    await expect(screenshot).toHaveJSProperty('naturalWidth', 390);
+
     const link = page.getByRole('link', { name: 'تنزيل الدليل PDF' });
     await expect(link).toBeVisible();
     const download = page.waitForEvent('download');
