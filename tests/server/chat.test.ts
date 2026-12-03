@@ -296,3 +296,24 @@ it('loads only saved messages the authenticated colleague may read', async () =>
   const theirs = await reporter.get('/api/v1/chat/saved').expect(200);
   expect(theirs.body.messages.map((message: any) => message.id)).toEqual(['msg-search-visible']);
 });
+
+it('calculates presence from authenticated activity, keeps last seen after logout, and honors privacy', async () => {
+  const peer = await loginAgent(server.app, 'producer@akhbar.tv');
+  const myself = (await peer.get('/api/v1/auth/me')).body.user.id as string;
+  const get = () => editor.get('/api/v1/chat/presence').query({ users: myself });
+  await peer.post('/api/v1/chat/presence/heartbeat').set(H).send({ userId: 'usr-2' }).expect(204);
+  const visible = (await get().expect(200)).body[myself];
+  expect(visible).toEqual({ online: true, lastSeenAt: expect.any(String) });
+  expect(server.db.chatPresence([myself], Date.parse(visible.lastSeenAt) + 180_000)[myself])
+    .toEqual({ online: false, lastSeenAt: visible.lastSeenAt });
+  const workSections = { order: ['my-tasks'], hidden: [] };
+  const save = (sharePresence: boolean, baseV?: number) => sync(peer, [{
+    c: 'workspacePrefs', op: 'upsert', id: myself, baseV, d: { workSections, chatInbox: { pinned: [], archived: [], sharePresence } },
+  }]);
+  expect((await save(false)).body.results[0].ok).toBe(true);
+  expect((await get().expect(200)).body[myself]).toBeUndefined();
+  expect((await save(true, server.db.getRow('workspacePrefs', myself)!.v)).body.results[0].ok).toBe(true);
+  await peer.post('/api/v1/auth/logout').set(H).send({}).expect(200);
+  expect((await get().expect(200)).body[myself]).toEqual({ online: false, lastSeenAt: visible.lastSeenAt });
+  expect((await editor.get('/api/v1/chat/presence').query({ users: '**' })).status).toBe(400);
+});

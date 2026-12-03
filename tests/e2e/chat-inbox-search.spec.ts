@@ -26,10 +26,14 @@ test('mobile messaging organizes a conversation privately and searches its share
     await thread.getByRole('button', { name: 'إرسال', exact: true }).click();
     const original = thread.locator('[data-chat-message]').filter({ hasText: text });
     await expect(original).toBeVisible();
+    await expect(original.getByRole('link', { name: 'https://example.com/assignment' })).toHaveAttribute('href', 'https://example.com/assignment');
+    await expect(original.getByRole('img', { name: 'وصلت إلى خادم مدار' })).toBeVisible();
     await original.getByRole('button', { name: 'حفظ الرسالة', exact: true }).click();
     await expect(original.getByRole('button', { name: 'إزالة الرسالة من المحفوظة' })).toHaveAttribute('aria-pressed', 'true');
 
-    await thread.getByRole('button', { name: 'البحث في المحادثة' }).click();
+    const composerShortcut = thread.getByLabel('نص الرسالة');
+    await composerShortcut.focus();
+    await composerShortcut.press('Control+f');
     const search = page.getByRole('dialog', { name: 'البحث والمحتوى المشترك' });
     await search.getByRole('searchbox').fill('عفيفه إحمد');
     await search.getByRole('button', { name: 'بحث', exact: true }).click();
@@ -38,7 +42,9 @@ test('mobile messaging organizes a conversation privately and searches its share
     await expect(search.getByRole('link', { name: 'https://example.com/assignment' })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('shared-links-mobile.png'), animations: 'disabled' });
     await search.getByRole('button', { name: 'إغلاق', exact: true }).click();
+    await expect(composerShortcut).toBeFocused();
 
+    await thread.getByLabel('مرفقات الرسالة', { exact: true }).click();
     await thread.getByRole('button', { name: 'ملاحظة صوتية', exact: true }).click();
     const voice = page.getByRole('dialog', { name: 'ملاحظة صوتية', exact: true });
     await voice.getByRole('button', { name: 'تسجيل ملاحظة صوتية', exact: true }).click();
@@ -93,7 +99,8 @@ test('mobile messaging organizes a conversation privately and searches its share
     await list.getByRole('button', { name: /^عام/ }).click();
     const composer = thread.getByLabel('نص الرسالة', { exact: true });
     const bottomBar = page.getByRole('navigation', { name: 'التنقل السفلي السريع' });
-    await expect.poll(async () => (await composer.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(160);
+    await expect.poll(async () => (await composer.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(135);
+    await expect.poll(async () => (await composer.locator("xpath=ancestor::form").boundingBox())?.height ?? Infinity).toBeLessThanOrEqual(82);
     await expect.poll(async () => {
       const urgent = await thread.getByLabel(/رسالة عاجلة/).boundingBox();
       const bar = await bottomBar.boundingBox();
@@ -102,5 +109,71 @@ test('mobile messaging organizes a conversation privately and searches its share
     expect(errors).toEqual([]);
   } finally {
     await close();
+  }
+});
+
+test('an unread conversation resumes at the first unread message until the reader jumps to the newest', async ({ browser }) => {
+  const sender = await signIn(browser, 'editor@akhbar.tv');
+  try {
+    const result = await sender.page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' },
+      data: { ops: Array.from({ length: 14 }, (_, index) => {
+        const id = 'msg-unread-review-' + String(index).padStart(2, '0');
+        return { c: 'messages', op: 'upsert', id, d: { id, channel: 'field', text: 'تقرير للعمل في المتابعة المشتركة ' + index } };
+      }) },
+    });
+    expect((await result.json()).results.every((row: { ok: boolean }) => row.ok)).toBe(true);
+  } finally {
+    await sender.close();
+  }
+  const reader = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 750 } });
+  try {
+    await reader.page.goto('/messages/field');
+    const thread = reader.page.getByRole('region', { name: /^محادثة / });
+    await expect(thread.getByText('بداية الرسائل الجديدة', { exact: true })).toBeInViewport();
+    const latest = thread.getByRole('button', { name: /الانتقال إلى أحدث الرسائل/ });
+    await expect(latest).toContainText('14');
+    await latest.click();
+    await expect(latest).toHaveCount(0);
+    await expect.poll(async () => {
+      const snapshot = await (await reader.page.request.get('/api/v1/data')).json();
+      return snapshot.collections.chatReads.some((row: { d: { seen: { field?: string } } }) => !!row.d.seen.field);
+    }).toBe(true);
+  } finally {
+    await reader.close();
+  }
+});
+
+test('direct conversations show the peer status, and the peer can hide it', async ({ browser }) => {
+  const sender = await signIn(browser, 'editor@akhbar.tv');
+  const peer = await signIn(browser, 'producer@akhbar.tv');
+  try {
+    const getPresence = async () => {
+      const response = await sender.page.request.get('/api/v1/chat/presence?users=usr-4');
+      return (await response.json())['usr-4'];
+    };
+    await expect.poll(getPresence).toMatchObject({ online: true, lastSeenAt: expect.any(String) });
+    await sender.page.goto('/messages/dm%3Ausr-2%3Ausr-4');
+    const thread = sender.page.getByRole('region', { name: /^محادثة / });
+    await expect(thread.getByText('متصل الآن', { exact: true })).toBeVisible();
+
+    await peer.page.goto('/messages');
+    await peer.page.getByRole('button', { name: 'خصوصية حالة الاتصال' }).click();
+    const privacy = peer.page.getByRole('dialog', { name: 'خصوصية حالة الاتصال' });
+    const toggle = privacy.getByRole('switch', { name: 'إظهار حالة الاتصال وآخر ظهور للزملاء' });
+    await expect(toggle).toBeChecked();
+    await toggle.uncheck();
+    await expect.poll(getPresence).toBeUndefined();
+    await sender.page.reload();
+    await expect(thread.getByText('متصل الآن', { exact: true })).toHaveCount(0);
+    await toggle.check();
+    await expect.poll(getPresence).toMatchObject({ online: true });
+    await peer.page.request.post('/api/v1/auth/logout', { headers: { 'X-NRCS-Client': 'web' }, data: {} });
+    await expect.poll(getPresence).toMatchObject({ online: false, lastSeenAt: expect.any(String) });
+    await sender.page.reload();
+    await expect(thread.getByText(/غير متصل · آخر ظهور/)).toBeVisible();
+  } finally {
+    await sender.close();
+    await peer.page.context().close();
   }
 });

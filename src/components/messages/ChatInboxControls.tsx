@@ -1,5 +1,7 @@
-import { useRef } from 'react';
-import { Archive, ArchiveRestore, Ellipsis, Hash, Inbox, Mail, MessageCircle, Pin, PinOff, Users, type LucideIcon } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Modal } from '../common/Modal';
+import { Archive, ArchiveRestore, Ellipsis, Eye, EyeOff, Hash, Inbox, Mail, MessageCircle, Pin, PinOff, Users, type LucideIcon } from 'lucide-react';
 import type { ChatInboxAction } from '../../shared/chatInbox';
 
 export type ChatInboxFilter = 'all' | 'unread' | 'dm' | 'group' | 'channel' | 'archived';
@@ -15,10 +17,10 @@ export function ChatInboxFilters({ value, unread, archived, onChange }: {
     { id: 'dm', name: 'مباشرة', icon: MessageCircle }, { id: 'group', name: 'المجموعات', icon: Users },
     { id: 'channel', name: 'القنوات', icon: Hash }, { id: 'archived', name: 'المؤرشفة', icon: Archive, count: archived },
   ];
-  return <div role="group" aria-label="تصفية المحادثات" className="grid grid-cols-3 gap-1.5 @3xl:grid-cols-6 @4xl:grid-cols-3">
+  return <div role="group" aria-label="تصفية المحادثات" className="flex gap-1 overflow-x-auto overscroll-x-contain pb-1">
     {filters.map(({ icon: Icon, ...filter }) => <button key={filter.id} type="button" aria-pressed={value === filter.id}
       onClick={() => onChange(filter.id)}
-      className={'flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-xs font-semibold min-[480px]:flex-row min-[480px]:gap-1.5 focus-visible:outline-2 focus-visible:outline-blue-600 ' + (value === filter.id ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
+      className={'inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' + (value === filter.id ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
       <Icon size={15} aria-hidden="true" className="shrink-0" />
       <span>{filter.name}{filter.count ? <span className="ms-1 text-3xs tabular-nums">({filter.count > 99 ? '99+' : filter.count})</span> : null}</span>
     </button>)}
@@ -65,4 +67,29 @@ export function ChatInboxActions({ pinned, archived, busy, onAction }: {
       </button>)}
     </div>
   </details>;
+}
+
+export function ChatPresenceSettings({ sharing, busy, onChange }: {
+  sharing: boolean;
+  busy: boolean;
+  onChange: (sharing: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const Icon = sharing ? Eye : EyeOff;
+  return <>
+    <button type="button" aria-label="خصوصية حالة الاتصال" title="خصوصية حالة الاتصال" aria-haspopup="dialog"
+      onClick={() => setOpen(true)}
+      className="inline-grid size-11 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600">
+      <Icon size={17} aria-hidden="true" />
+    </button>
+    {open && createPortal(<Modal isOpen title="خصوصية حالة الاتصال" onClose={() => setOpen(false)} maxWidth="sm">
+      <div dir="rtl" className="space-y-3">
+        <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm font-bold text-slate-900">
+          <input type="checkbox" role="switch" checked={sharing} disabled={busy} onChange={event => onChange(event.target.checked)} />
+          إظهار حالة الاتصال وآخر ظهور للزملاء
+        </label>
+        <p className="text-sm text-slate-700">تظهر حالتك حسب آخر اتصال تلقّاه مدار من نافذة عمل مفتوحة. يمكنك إخفاؤها مع استمرار المراسلة.</p>
+      </div>
+    </Modal>, document.body)}
+  </>;
 }

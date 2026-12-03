@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { canReadMessage, messageChannelVariants, parseChannel } from '../shared/chat';
 import { CHAT_SEARCH_KINDS, chatSearchMatches, type ChatSearchKind, type ChatSearchPage } from '../shared/chatSearch';
+import { CHAT_PRESENCE_LIMIT } from '../shared/chatPresence';
 import { sanitizeChatInbox } from '../shared/chatInbox';
 import { ENTITY_ID_PATTERN, SINGLETON_ID } from '../shared/collections';
 import { departmentsOf } from '../shared/departments';
@@ -64,6 +65,24 @@ export function chatSearchRouter(db: NewsroomDatabase, error: (status: number, m
     const last = page.at(-1);
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ messages: page, next: messages.length > page.length && last ? { id: last.id, timestamp: last.timestamp || '1970-01-01T00:00:00.000Z' } : undefined });
+  });
+  router.post('/presence/heartbeat', requireAuth, requireModule('messaging'), (req, res) => {
+    const auth = req.auth!;
+    if (assignedWorkOnly(auth.can)) throw error(403, 'المراسلات غير متاحة لهذا الحساب');
+    if (db.getRow('workspacePrefs', auth.user.id)?.d?.chatInbox?.sharePresence !== false) {
+      db.touchChatPresence(auth.user.id);
+      db.touchSession(auth.sessionId);
+    }
+    res.sendStatus(204);
+  });
+
+  router.get('/presence', requireAuth, requireModule('messaging'), (req, res) => {
+    const auth = req.auth!;
+    if (assignedWorkOnly(auth.can)) throw error(403, 'المراسلات غير متاحة لهذا الحساب');
+    const ids = [...new Set(String(req.query.users ?? '').split(',').filter(Boolean))];
+    if (ids.length > CHAT_PRESENCE_LIMIT || ids.some(id => !ENTITY_ID_PATTERN.test(id))) throw error(400, 'طلب حالة اتصال غير صالح');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(db.chatPresence(ids));
   });
   return router;
 }

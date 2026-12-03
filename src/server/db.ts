@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../shared/chat';
+import { CHAT_PRESENCE_HEARTBEAT_MS, CHAT_PRESENCE_ONLINE_MS, type ChatPresence } from '../shared/chatPresence';
 import type { ChatSearchCursor } from '../shared/chatSearch';
 import { DatabaseMaintenance } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
@@ -1470,6 +1471,37 @@ export class NewsroomDatabase {
     const rows = this.db.prepare("SELECT id, data FROM entities WHERE collection = 'messages' AND deleted = 0 AND id IN (" + params + ")")
       .all(...ids) as { id: string; data: string }[];
     return new Map(rows.map(row => [row.id, JSON.parse(row.data)]));
+  }
+
+  touchChatPresence(userId: string, now = Date.now()) {
+    const key = 'chat_presence:' + userId;
+    const recorded = new Date(now).toISOString();
+    const minimum = new Date(now - CHAT_PRESENCE_HEARTBEAT_MS / 2).toISOString();
+    this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE meta.value <= ?')
+      .run(key, recorded, minimum);
+  }
+
+  chatPresence(userIds: string[], now = Date.now()): Record<string, ChatPresence> {
+    if (!userIds.length) return {};
+    const keys = userIds.map(() => '?').join(', ');
+    const rows = this.db.prepare(
+      "SELECT users.id, users.data, presence.value AS last_seen_at, prefs.data AS preferences, " +
+      "EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = users.id AND s.expires_at > ? AND s.last_seen_at > ?) AS active_session " +
+      "FROM entities users LEFT JOIN meta presence ON presence.key = 'chat_presence:' || users.id " +
+      "LEFT JOIN entities prefs ON prefs.collection = 'workspacePrefs' AND prefs.id = users.id AND prefs.deleted = 0 " +
+      "WHERE users.collection = 'users' AND users.deleted = 0 AND users.id IN (" + keys + ")"
+    ).all(new Date(now).toISOString(), new Date(now - CHAT_PRESENCE_ONLINE_MS).toISOString(), ...userIds) as {
+      id: string; data: string; last_seen_at: string | null; preferences: string | null; active_session: boolean | number;
+    }[];
+    return Object.fromEntries(rows.flatMap(row => {
+      const user = JSON.parse(row.data);
+      const preferences = row.preferences ? JSON.parse(row.preferences) : undefined;
+      if (user.isActive === false || user.deletedAt || preferences?.chatInbox?.sharePresence === false) return [];
+      const lastSeenAt = row.last_seen_at ?? undefined;
+      const last = Date.parse(lastSeenAt ?? '');
+      const online = !!row.active_session && Number.isFinite(last) && now - last < CHAT_PRESENCE_ONLINE_MS;
+      return [[row.id, { online, ...(lastSeenAt ? { lastSeenAt } : {}) }]];
+    }));
   }
 
   /** Uploads older than `olderThanMs` that no live media record or message points to. */

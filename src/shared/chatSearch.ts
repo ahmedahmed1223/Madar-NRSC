@@ -11,9 +11,28 @@ export interface ChatSearchPage {
 
 export const isChatMedia = (attachment: ChatAttachment) => /^(image|video|audio)\//.test(attachment.mimeType);
 
+export function chatTextParts(text: string): { text: string; href?: string }[] {
+  const parts: { text: string; href?: string }[] = [];
+  let offset = 0;
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"«»]+/gi)) {
+    const label = match[0].replace(/[)\].,،؛!?؟]+$/, '');
+    try {
+      const url = new URL(label);
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) continue;
+      const start = match.index;
+      if (start > offset) parts.push({ text: text.slice(offset, start) });
+      parts.push({ text: label, href: url.href });
+      offset = start + label.length;
+    } catch {
+      // Leave malformed addresses as ordinary text.
+    }
+  }
+  if (offset < text.length) parts.push({ text: text.slice(offset) });
+  return parts;
+}
+
 export function chatMessageLinks(text: string) {
-  return [...new Set((text.match(/https?:\/\/[^\s<>"«»]+/gi) ?? [])
-    .map(link => link.replace(/[)\].,،؛!?؟]+$/, '')))].slice(0, 12);
+  return [...new Set(chatTextParts(text).flatMap(part => part.href ? [part.href] : []))].slice(0, 12);
 }
 
 export function chatSearchMatches(message: ChatMessage, query: string, kind: ChatSearchKind): boolean {

@@ -1,3 +1,4 @@
+import { useChatPresenceHeartbeat } from './hooks/useChatPresence';
 import { AnnouncementAlertHost } from './components/announcements/AnnouncementAlertHost';
 import { useCollection } from './hooks/useCollection';
 import { appLocale, zoneOptions } from './shared/dateFormat';
@@ -110,6 +111,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
   /** Set when the server answers from different databases (misconfigured multi-instance hosting). */
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<User>(() => apiService.getCurrentUser());
+  useChatPresenceHeartbeat(currentUser?.id, RbacService.canOpenScreen(currentUser, 'messages'));
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);

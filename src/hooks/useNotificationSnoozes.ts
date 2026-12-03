@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { activeNotificationSnoozes, notificationSnoozeKey, readNotificationSnoozes, SNOOZE_MS, type NotificationSnoozes } from '../shared/notificationInbox';
 
+const SNOOZE_CHANGED = 'madar:notification-snoozes';
 const EMPTY: NotificationSnoozes = {};
 const load = (userId: string) => ({
   userId,
@@ -16,6 +17,26 @@ export function useNotificationSnoozes(userId: string) {
   useEffect(() => {
     setState(load(userId));
     setNow(Date.now());
+  }, [userId]);
+
+  useEffect(() => {
+    const onLocalChange = (event: Event) => {
+      const changed = (event as CustomEvent<typeof state>).detail;
+      if (changed.userId !== userId) return;
+      setState(changed);
+      setNow(Date.now());
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== notificationSnoozeKey(userId) && event.key !== null) return;
+      setState(load(userId));
+      setNow(Date.now());
+    };
+    window.addEventListener(SNOOZE_CHANGED, onLocalChange);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(SNOOZE_CHANGED, onLocalChange);
+      window.removeEventListener('storage', onStorage);
+    };
   }, [userId]);
 
   useEffect(() => {
@@ -36,7 +57,9 @@ export function useNotificationSnoozes(userId: string) {
     } catch {
       stored = false;
     }
-    setState({ userId, entries: next, stored });
+    const changed = { userId, entries: next, stored };
+    setState(changed);
+    window.dispatchEvent(new CustomEvent(SNOOZE_CHANGED, { detail: changed }));
     setNow(time);
   };
 

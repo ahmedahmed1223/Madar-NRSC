@@ -3,8 +3,10 @@ import { Modal } from '../common/Modal';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import { ChatSearchPanel } from './ChatSearchPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Bookmark, CheckSquare, Download, Ellipsis, FileText, Link2, Mic, Paperclip, Pin, Reply, Search, Send, Settings2, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, BellRing, Bookmark, Check, CheckSquare, Clock3, Download, Ellipsis, FileText, Link2, Mic, Paperclip, Pin, Reply, Search, Send, Settings2, X } from 'lucide-react';
 import type { User } from '../../types';
+import type { ChatPresence } from '../../shared/chatPresence';
+import { chatTextParts } from '../../shared/chatSearch';
 import { canPinAnnouncement } from '../../shared/chat';
 import { departmentsOf } from '../../shared/departments';
 import { changeAnnouncementPin, PinnedAnnouncement, usePinnedAnnouncement } from './PinnedAnnouncement';
@@ -13,7 +15,7 @@ import { RbacService } from '../../services/rbacService';
 import { uploadFile } from '../../services/mediaUpload';
 import { FormPage } from '../common/FormPage';
 import { stationDay, timeOnly } from '../cards/cardUi';
-import { formatDay } from '../../shared/dateFormat';
+import { appLocale, formatDay, zoneOptions } from '../../shared/dateFormat';
 import { matchesQuery } from '../../shared/search';
 import { clearSentMessageDraft, messagePosition, queueMessageTask, rememberMessagePosition, scrollToMessage } from '../../services/messageWorkspace';
 import { dataStore } from '../../services/dataStore';
@@ -26,8 +28,9 @@ import {
 
 const INPUT = 'w-full px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm text-slate-900';
 const ICON_BTN = 'min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50';
-const actionClass = (mine: boolean) => 'inline-flex size-11 items-center justify-center rounded-md focus-visible:outline-2 disabled:opacity-50 ' +
+const actionClass = (mine: boolean) => 'inline-flex size-11 items-center justify-center rounded-md pointer-fine:size-8 focus-visible:outline-2 disabled:opacity-50 ' +
   (mine ? 'text-white hover:bg-blue-700' : 'text-blue-800 hover:bg-blue-50');
+const attachmentActionClass = 'flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start text-xs font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 disabled:opacity-50';
 const refFilterClass = (active: boolean) => 'min-h-11 rounded-lg border px-3 text-xs font-semibold ' +
   (active ? 'border-blue-300 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50');
 const sizeLabel = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} م.ب` : `${Math.max(1, Math.round(bytes / 1024))} ك.ب`);
@@ -85,6 +88,7 @@ export interface MessageThread {
   hint: string;
   kind: 'dm' | 'group' | 'channel';
   avatar?: { src?: string; name: string };
+  peerId?: string;
   last?: ChatMessage;
 }
 
@@ -105,6 +109,7 @@ interface ThreadPaneProps {
   savedMessages?: ReadonlySet<string>;
   onToggleSaved?: (messageId: string) => void;
   savingInbox?: boolean;
+  presence?: ChatPresence;
 }
 
 interface Pending {
@@ -117,7 +122,7 @@ interface Pending {
   abort?: () => void;
 }
 
-export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUser, userById, messages, seen, draft, onDraft, onBack, onOpenLink, onGroupSettings, focusMessageId, inboxActions, savedMessages, onToggleSaved, savingInbox }) => {
+export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUser, userById, messages, seen, draft, onDraft, onBack, onOpenLink, onGroupSettings, focusMessageId, inboxActions, savedMessages, onToggleSaved, savingInbox, presence }) => {
   const pin = usePinnedAnnouncement(thread.channel);
   const canPin = canPinAnnouncement(thread.channel, currentUser.id, departmentsOf(apiService.getSettings()),
     RbacService.hasPermission(currentUser, 'tasks.intercom_broadcast') || RbacService.hasPermission(currentUser, 'system.settings'));
@@ -146,7 +151,9 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [actionMessage, setActionMessage] = useState<ChatMessage>();
   const [olderState, setOlderState] = useState<'idle' | 'loading' | 'done'>('idle');
-  const savedPosition = useRef(focusMessageId || messagePosition(me, thread.channel));
+  const [firstUnreadId] = useState(() => messages.find(message => message.channel === thread.channel
+    && message.userId !== me && !!message.timestamp && message.timestamp > (seen || ''))?.id);
+  const savedPosition = useRef(focusMessageId || messagePosition(me, thread.channel) || firstUnreadId);
   const [atLatest, setAtLatest] = useState(!savedPosition.current);
   const runningUploads = useRef(new Map<string, () => void>());
   const listRef = useRef<HTMLDivElement>(null);
@@ -167,6 +174,8 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
     return [...older.filter((m) => !ids.has(m.id)), ...recent];
   }, [older, recent]);
   const newest = recent[recent.length - 1]?.timestamp;
+  const waiting = atLatest ? 0 : recent.filter(message =>
+    message.userId !== me && !!message.timestamp && message.timestamp > (seen || '')).length;
   const focusAvailable = shown.some(message => message.id === focusMessageId);
   const canCreateTask = RbacService.hasPermission(currentUser, 'tasks.create_assign') && RbacService.canOpenScreen(currentUser, 'tasks');
 
@@ -180,9 +189,16 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
   useEffect(() => {
     const list = listRef.current;
     if (!list || !savedPosition.current) return;
-    if (scrollToMessage(list, savedPosition.current)) savedPosition.current = undefined;
-    else if (recent.length && !focusMessageId) { savedPosition.current = undefined; setAtLatest(true); }
-  }, [recent, shown, focusMessageId]);
+    if (scrollToMessage(list, savedPosition.current)) {
+      const anchor = savedPosition.current === firstUnreadId ? list.querySelector('[data-chat-unread-start]') : null;
+      if (anchor) list.scrollTop += anchor.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      savedPosition.current = undefined;
+      setAtLatest(list.scrollHeight - list.scrollTop - list.clientHeight < 48);
+    } else if (recent.length && !focusMessageId) {
+      savedPosition.current = undefined;
+      setAtLatest(true);
+    }
+  }, [recent, shown, focusMessageId, firstUnreadId]);
 
   // Keep the reader's place when a new message arrives while they are reading older messages.
   useEffect(() => {
@@ -274,25 +290,43 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
     }
   };
 
+  const lastSeen = presence?.lastSeenAt ? new Date(presence.lastSeenAt) : undefined;
+  const lastSeenLabel = lastSeen && Number.isFinite(lastSeen.getTime())
+    ? new Intl.DateTimeFormat(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' }).format(lastSeen)
+    : undefined;
+
   let lastDay = '';
   return (
     <section
       ref={sectionRef}
+      onKeyDown={event => {
+        if (!showSearch && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+          (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+          event.preventDefault();
+          setShowSearch(true);
+        }
+      }}
       aria-label={`محادثة ${thread.name}`}
-      className="flex flex-col min-w-0 min-h-0 h-[var(--chat-pane-height,calc(100dvh-10rem))] @4xl:h-auto"
+      className="flex flex-col min-w-0 min-h-0 h-[var(--chat-pane-height,calc(100dvh-10rem))] @3xl:h-auto"
       style={viewport.height !== undefined ? { '--chat-pane-height': viewport.height + 'px' } as React.CSSProperties : undefined}
     >
-      <header className="shrink-0 flex items-center gap-3 px-3 py-2.5 border-b border-slate-200">
-        <button type="button" onClick={onBack} aria-label="العودة إلى المحادثات" className={`${ICON_BTN} @4xl:hidden`}>
+      <header className="shrink-0 flex items-center gap-1 px-2 py-1 border-b border-slate-200">
+        <button type="button" onClick={onBack} aria-label="العودة إلى المحادثات" className={`${ICON_BTN} @3xl:hidden`}>
           <ArrowRight className="w-4 h-4" />
         </button>
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-bold text-slate-900 truncate">{thread.name}</h2>
-          <p className="text-xs text-slate-600 truncate">
+          {thread.kind === 'dm' && presence ? <p className="flex min-w-0 items-center gap-1.5 text-xs">
+            {presence.online
+              ? <><span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-emerald-500" /><span className="text-slate-800">متصل الآن</span></>
+              : <span className="truncate text-slate-600" title={lastSeenLabel ? 'آخر ظهور ' + lastSeenLabel : undefined}>
+                غير متصل{lastSeenLabel && <> · آخر ظهور <time dateTime={presence.lastSeenAt}>{lastSeenLabel}</time></>}
+              </span>}
+          </p> : <p className="text-xs text-slate-600 truncate">
             {group ? group.memberIds.map((id) => userById.get(id)?.fullName).filter(Boolean).join('، ') : thread.kind === 'dm' ? thread.hint || 'رسالة مباشرة' : thread.channel === 'general' ? 'قناة لكل المحطات' : thread.hint}
-          </p>
+          </p>}
         </div>
-        <button type="button" className={ICON_BTN} aria-label="البحث في المحادثة" title="البحث والمحتوى المشترك" aria-expanded={showSearch} onClick={() => setShowSearch(true)}><Search className="size-4" aria-hidden="true" /></button>
+        <button type="button" className={ICON_BTN} aria-label="البحث في المحادثة" title="البحث والمحتوى المشترك" aria-keyshortcuts="Control+F Meta+F" aria-expanded={showSearch} onClick={() => setShowSearch(true)}><Search className="size-4" aria-hidden="true" /></button>
         {inboxActions}
         {onGroupSettings && (
           <button type="button" onClick={onGroupSettings} aria-label="إعدادات المجموعة وأعضاؤها" title="إعدادات المجموعة وأعضاؤها" className={ICON_BTN}>
@@ -319,7 +353,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           setAtLatest(latest);
           rememberMessagePosition(me, thread.channel, list, latest);
         }}
-        className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-2 bg-slate-50">
+        className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-1.5 bg-slate-50">
         {shown.length > 0 && olderState !== 'done' && (
           <div className="text-center">
             <button type="button" disabled={olderState === 'loading'} onClick={loadOlder} className="min-h-9 px-3 rounded-lg text-xs font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50">
@@ -330,6 +364,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
         {shown.length === 0 && <p className="text-center text-xs text-slate-500 py-10">لا رسائل بعد. اكتب أول رسالة.</p>}
         {shown.map((m) => {
           const mine = m.userId === me;
+          const sendingLocal = dataStore.hasPendingWrite('messages', m.id);
           const day = m.timestamp ? stationDay(m.timestamp) : '';
           const newDay = day !== lastDay;
           lastDay = day;
@@ -338,11 +373,21 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
               {newDay && day && (
                 <p className="text-center text-2xs font-bold text-slate-500 py-1">{formatDay(day)}</p>
               )}
+              {m.id === firstUnreadId && <p data-chat-unread-start className="flex items-center gap-3 py-1 text-center text-xs font-semibold text-blue-800 before:h-px before:flex-1 before:bg-blue-200 after:h-px after:flex-1 after:bg-blue-200">
+                بداية الرسائل الجديدة
+              </p>}
               <div data-chat-message={m.id} className={`flex ${mine ? 'justify-start' : 'justify-end'} ${m.id === focusMessageId ? 'rounded-lg outline-2 outline-blue-600 outline-offset-2' : ''}`}>
-                <div className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3 py-2 space-y-1.5 border ${mine ? 'bg-blue-600 border-blue-600 text-white' : m.isUrgent ? 'bg-red-50 border-red-300 text-red-900' : 'bg-white border-slate-200 text-slate-900'}`}>
+                <div className={`max-w-[85%] sm:max-w-[70%] rounded-xl px-2.5 py-1.5 border ${mine ? 'bg-blue-600 border-blue-600 text-white' : m.isUrgent ? 'bg-red-50 border-red-300 text-red-900' : 'bg-white border-slate-200 text-slate-900'}`}>
                   {!mine && thread.kind !== 'dm' && <p className={'text-2xs font-bold ' + (m.isUrgent ? 'text-red-900' : 'text-slate-600')}>{m.userName}</p>}
                   {m.isUrgent && <span className={`inline-block px-1.5 py-0.5 rounded text-3xs font-bold ${mine ? 'bg-white text-red-700' : 'bg-red-600 text-white'}`}>عاجل</span>}
-                  {m.text && <p className="text-sm whitespace-pre-wrap break-words leading-6">{m.text}</p>}
+                  {m.text && <p dir="auto" className="text-sm whitespace-pre-wrap break-words leading-6">
+                    {chatTextParts(m.text).map((part, index) => part.href
+                      ? <a key={index} href={part.href} dir="ltr" target="_blank" rel="noopener noreferrer"
+                        className={'break-all underline underline-offset-2 ' + (mine ? 'text-white' : m.isUrgent ? 'text-red-900' : 'text-blue-800')}>
+                        {part.text}
+                      </a>
+                      : <React.Fragment key={index}>{part.text}</React.Fragment>)}
+                  </p>}
                   {m.ref && (
                     <button type="button" onClick={() => onOpenLink(chatRefLink(m.ref!))} className={`w-full text-right flex items-center gap-2 px-2.5 py-2 rounded-xl border text-xs font-bold ${mine ? 'bg-blue-700 border-blue-500 text-white' : 'bg-slate-50 border-slate-200 text-blue-700'}`}>
                       <Link2 className="w-3.5 h-3.5 shrink-0" />
@@ -375,12 +420,17 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                       </a>
                     )
                   )}
-                  <div className="flex flex-wrap items-center gap-x-2">
+                  <div className="flex flex-wrap items-center gap-x-0.5">
                     <p className={`text-2xs tabular-nums ${mine ? 'text-white' : 'text-slate-500'}`}>{timeOnly(m.timestamp)}</p>
+                    {mine && <span className="inline-flex text-white" role="img"
+                      title={sendingLocal ? 'بانتظار المزامنة' : 'وصلت إلى خادم مدار'}
+                      aria-label={sendingLocal ? 'بانتظار المزامنة' : 'وصلت إلى خادم مدار'}>
+                      {sendingLocal ? <Clock3 size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+                    </span>}
                     <button
                       type="button"
                       aria-label="رد" title="رد"
-                      className={`inline-flex size-11 items-center justify-center rounded-md text-xs font-semibold hover:underline ${mine ? 'text-white' : 'text-blue-700'}`}
+                      className={`inline-flex size-11 items-center justify-center rounded-md text-xs font-semibold pointer-fine:size-8 hover:underline ${mine ? 'text-white' : 'text-blue-700'}`}
                       onClick={() => {
                         const excerpt = (m.text || m.ref?.title || m.attachments?.[0]?.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
                         setReplyTo({ userName: m.userName || 'زميل', excerpt: excerpt || 'رسالة' });
@@ -389,7 +439,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                     >
                       <Reply className="size-4" aria-hidden="true" />
                     </button>
-                    {onToggleSaved && !dataStore.hasPendingWrite('messages', m.id) && <button type="button"
+                    {onToggleSaved && !sendingLocal && <button type="button"
                       aria-label={savedMessages?.has(m.id) ? 'إزالة الرسالة من المحفوظة' : 'حفظ الرسالة'}
                       title={savedMessages?.has(m.id) ? 'إزالة الرسالة من المحفوظة' : 'حفظ الرسالة'}
                       aria-pressed={!!savedMessages?.has(m.id)}
@@ -398,11 +448,11 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                       className={actionClass(mine)}>
                       <Bookmark size={16} aria-hidden="true" className={savedMessages?.has(m.id) ? 'fill-current' : ''} />
                     </button>}
-                    {!dataStore.hasPendingWrite('messages', m.id) && <button type="button" aria-label="إجراءات الرسالة" title="إجراءات الرسالة" className={actionClass(mine)}
+                    {!sendingLocal && <button type="button" aria-label="إجراءات الرسالة" title="إجراءات الرسالة" className={actionClass(mine)}
                       onClick={() => setActionMessage(m)}><Ellipsis size={17} aria-hidden="true" /></button>}
-                    {canPin && pin?.messageId !== m.id && !dataStore.hasPendingWrite('messages', m.id) && <button type="button" aria-label="تثبيت البلاغ" title="تثبيت البلاغ" disabled={pinBusy} className={actionClass(mine)}
+                    {canPin && pin?.messageId !== m.id && !sendingLocal && <button type="button" aria-label="تثبيت البلاغ" title="تثبيت البلاغ" disabled={pinBusy} className={actionClass(mine)}
                       onClick={() => void updatePin(m.id, false)}><Pin size={16} aria-hidden="true" /></button>}
-                    {canCreateTask && publicMessageOrigin(thread.channel, m.id) && !dataStore.hasPendingWrite('messages', m.id) && <button type="button" aria-label="إنشاء مهمة" title="إنشاء مهمة" className={actionClass(mine)} onClick={() => {
+                    {canCreateTask && publicMessageOrigin(thread.channel, m.id) && !sendingLocal && <button type="button" aria-label="إنشاء مهمة" title="إنشاء مهمة" className={actionClass(mine)} onClick={() => {
                       queueMessageTask(me, { channel: thread.channel, messageId: m.id, label: thread.name, suggestedTitle: m.text.replace(/\s+/g, ' ').trim().slice(0, 120) });
                       onOpenLink('/tasks');
                     }}><CheckSquare size={16} aria-hidden="true" /></button>}
@@ -414,20 +464,22 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
         })}
       </div>
       {actionMessage && <MessageActionsDialog key={actionMessage.id} message={actionMessage} user={currentUser} onClose={() => setActionMessage(undefined)} onNavigate={onOpenLink} />}
-      {!atLatest && <button type="button" className="min-h-11 self-center px-4 text-xs font-bold text-blue-700 hover:underline" onClick={() => {
+      {!atLatest && <button type="button" className="inline-flex min-h-11 items-center gap-1.5 self-center px-4 text-xs font-bold text-blue-700 hover:underline" onClick={() => {
         if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
         setAtLatest(true);
-      }}>الانتقال إلى أحدث الرسائل</button>}
+      }}><ArrowDown size={15} aria-hidden="true" />الانتقال إلى أحدث الرسائل
+        {waiting > 0 && <span className="tabular-nums">({waiting > 99 ? '99+' : waiting})</span>}
+      </button>}
 
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void send();
         }}
-        className="shrink-0 border-t border-slate-200 p-3 space-y-2 bg-white"
+        className="shrink-0 border-t border-slate-200 p-1.5 space-y-1 bg-white"
       >
         {error && <p role="alert" className="text-xs font-bold text-rose-700">{error}</p>}
-        {sendStatus && <p role="status" className="text-xs text-slate-600">{sendStatus}</p>}
+        {sendStatus && <p role="status" className={sendStatus === 'أُرسلت الرسالة' ? 'sr-only' : 'text-xs text-slate-600'}>{sendStatus}</p>}
         <fieldset disabled={sending} className="min-w-0 space-y-2">
         {replyTo && (
           <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/70 text-xs text-slate-700">
@@ -475,20 +527,39 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
             ))}
           </ul>
         )}
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 min-[400px]:flex">
-          <input ref={fileRef} type="file" multiple hidden accept={Object.keys(CHAT_UPLOAD_TYPES).join(',')} onChange={(e) => addFiles(e.target.files)} />
-          <div role="group" aria-label="مرفقات الرسالة" className="order-3 col-span-2 flex gap-2 min-[400px]:order-none">
-          <button type="button" onClick={() => fileRef.current?.click()} aria-label="إرفاق ملف" title="إرفاق ملف" className={ICON_BTN}>
-            <Paperclip className="w-4 h-4" />
-          </button>
-          <button type="button" onClick={() => setRefOpen(true)} aria-label="إشارة إلى خبر أو مادة" title="ربط خبر أو مادة" className={ICON_BTN}>
-            <Link2 className="size-4" aria-hidden="true" />
-          </button>
-          <button type="button" disabled={pending.length >= MAX_ATTACHMENTS || sending}
-            onClick={() => setVoiceOpen(true)} aria-label="ملاحظة صوتية" title="تسجيل ملاحظة صوتية" className={ICON_BTN}>
-            <Mic className="size-4" aria-hidden="true" />
-          </button>
-          </div>
+        <div className="flex items-end gap-0.5">
+          <input ref={fileRef} type="file" multiple hidden accept={Object.keys(CHAT_UPLOAD_TYPES).join(',')} onChange={e => addFiles(e.target.files)} />
+          <details className="relative shrink-0" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }} onKeyDown={event => {
+            if (event.key === 'Escape' && event.currentTarget.open) {
+              event.stopPropagation();
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }
+          }}>
+            <summary aria-label="مرفقات الرسالة" title="مرفقات الرسالة"
+              className="grid size-11 cursor-pointer list-none place-items-center rounded-lg text-slate-700 hover:bg-slate-50 focus-visible:outline-2">
+              <Paperclip size={18} aria-hidden="true" />
+            </summary>
+            <div className="absolute bottom-full start-0 z-20 mb-1 w-44 rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
+              onClick={event => {
+                if (!(event.target instanceof Element) || !event.target.closest('button')) return;
+                const menu = event.currentTarget.closest('details');
+                menu?.querySelector('summary')?.focus();
+                if (menu) menu.open = false;
+              }}>
+              <button type="button" className={attachmentActionClass} onClick={() => fileRef.current?.click()}>
+                <Paperclip size={16} aria-hidden="true" /> إرفاق ملف
+              </button>
+              <button type="button" className={attachmentActionClass} onClick={() => setRefOpen(true)} aria-label="إشارة إلى خبر أو مادة">
+                <Link2 size={16} aria-hidden="true" /> ربط خبر أو مادة
+              </button>
+              <button type="button" className={attachmentActionClass} disabled={pending.length >= MAX_ATTACHMENTS || sending} onClick={() => setVoiceOpen(true)}>
+                <Mic size={16} aria-hidden="true" /> ملاحظة صوتية
+              </button>
+            </div>
+          </details>
           <label htmlFor="chat-text" className="sr-only">نص الرسالة</label>
           <textarea
             ref={textareaRef}
@@ -506,16 +577,15 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
             placeholder="اكتب رسالة…"
             className={`${INPUT} min-w-0 resize-none max-h-32 min-h-11`}
           />
-          <button type="submit" disabled={!canSend || sending} aria-label="إرسال" className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl bg-blue-600 text-white disabled:opacity-50">
-            <Send className="w-4 h-4" />
-          </button>
-        </div>
-        <div className={`flex flex-wrap items-center justify-between gap-x-4 ${viewport.keyboard && !urgent ? 'hidden' : ''}`}>
-          <label className="inline-flex items-center gap-2 min-h-11 text-xs text-slate-700">
-            <input type="checkbox" className="w-4 h-4" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
-            رسالة عاجلة (تصل حتى في ساعات الهدوء)
+          <label title="رسالة عاجلة (تصل حتى في ساعات الهدوء)" className="relative grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-slate-600 hover:bg-slate-50 focus-within:outline-2 has-checked:bg-red-50 has-checked:text-red-800">
+            <input type="checkbox" className="absolute size-11 cursor-pointer opacity-0" checked={urgent} onChange={e => setUrgent(e.target.checked)} />
+            <span className="sr-only">رسالة عاجلة (تصل حتى في ساعات الهدوء)</span>
+            <BellRing size={17} aria-hidden="true" />
           </label>
-          <span className="hidden sm:inline text-2xs text-slate-500">Enter للإرسال، Shift+Enter لسطر جديد</span>
+          <button type="submit" disabled={!canSend || sending} aria-label="إرسال" title="إرسال"
+            className="grid size-11 shrink-0 place-items-center rounded-lg bg-blue-600 text-white disabled:opacity-50">
+            <Send size={16} aria-hidden="true" />
+          </button>
         </div>
         </fieldset>
       </form>

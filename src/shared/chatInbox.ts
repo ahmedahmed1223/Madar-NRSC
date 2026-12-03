@@ -6,6 +6,7 @@ export interface ChatInboxPreferences {
   pinned: string[];
   archived: string[];
   saved?: string[];
+  sharePresence?: boolean;
 }
 
 export const EMPTY_CHAT_INBOX: ChatInboxPreferences = { pinned: [], archived: [] };
@@ -21,7 +22,7 @@ export function sanitizeChatInbox(value: unknown, departments?: readonly Departm
   const hidden = new Set(archived);
   const saved = Array.isArray(prefs.saved) ? [...new Set(prefs.saved.slice(0, MAX_CHAT_INBOX_CHANNELS)
     .filter(id => typeof id === 'string' && ENTITY_ID_PATTERN.test(id)))]: [];
-  return { pinned: channels(prefs.pinned).filter(channel => !hidden.has(channel)), archived, ...(saved.length ? { saved } : {}) };
+  return { pinned: channels(prefs.pinned).filter(channel => !hidden.has(channel)), archived, ...(saved.length ? { saved } : {}), ...(prefs.sharePresence === false ? { sharePresence: false } : {}) };
 }
 
 export function updateChatInbox(prefs: ChatInboxPreferences, channel: string, action: ChatInboxAction): ChatInboxPreferences {
