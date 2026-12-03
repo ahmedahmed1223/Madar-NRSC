@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BULLETIN_KINDS, STORY_TYPES, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
+import { bulletinKindsOf, bulletinStoryChoice, bulletinStoryChoices, STORY_TYPES, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
 import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
   type BulletinColumnMap, type BulletinImportField, type BulletinImportStatus, type BulletinSheetRow } from '../../shared/bulletinImport';
 import { Modal } from '../common/Modal';
+import { apiService } from '../../services/api';
 import { readBulletinWorkbook } from '../../services/bulletinWorkbook';
 
 const fieldLabels: Record<BulletinImportField, string> = {
@@ -16,7 +17,7 @@ const primaryButton = 'min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white
 type Options = { staff: { id: string; fullName: string; stationId?: string }[]; tasksEnabled: boolean;
   programmes: { id: string; title: string }[] };
 type Result = { id: string; stories: number; tasks: number };
-type PreviewChoice = { skip?: boolean; type?: StoryType; editorId?: string; montageId?: string };
+type PreviewChoice = { skip?: boolean; type?: StoryType; storyKindId?: string; editorId?: string; montageId?: string };
 type TaskMode = 'none' | 'TODO' | 'COMPLETED';
 
 function storyType(format?: string): StoryType {
@@ -110,7 +111,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         values.mediaUrl && !row.issues.includes('رابط المادة غير صالح') && 'رابط المادة: ' + values.mediaUrl]
         .filter(Boolean).join('\n');
       return { row: row.row, slug: values.headline || values.slug, script: values.script || '',
-        type: typeFor(row), durationSeconds: row.durationSeconds, notes, editorId: matched(row, 'editor') || undefined,
+        type: typeFor(row), storyKindId: choices[row.row]?.storyKindId, durationSeconds: row.durationSeconds, notes, editorId: matched(row, 'editor') || undefined,
         montageId: matched(row, 'montage') || undefined };
     });
     const result = await importRequest<Result>('', { ...target, programmeId: target.programmeId || undefined,
@@ -154,7 +155,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
       <label>المدة بالدقائق<input className={input} type="number" min={1} max={360} value={target.minutes}
         onChange={event => setTarget({ ...target, minutes: event.target.valueAsNumber })} /></label>
       <label>نوع النشرة<select className={input} value={target.kind} onChange={event => setTarget({ ...target, kind: event.target.value as BulletinKind })}>
-        {BULLETIN_KINDS.map(kind => <option key={kind.id} value={kind.id}>{kind.name}</option>)}
+        {bulletinKindsOf(apiService.getSettings()).map(kind => <option key={kind.id} value={kind.id}>{kind.name}</option>)}
       </select></label>
     </div>}
     {book && step < 3 && <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -238,9 +239,12 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
             <label className="flex items-center gap-2"><input type="checkbox" checked={selected.some(item => item.row === row.row)}
               onChange={event => update(row.row, { skip: !event.target.checked })} />
               الصف {row.row} · {row.values.headline || row.values.slug || 'بلا عنوان'}</label>
-            <label>نوع الفقرة<select className={input} value={type}
-              onChange={event => update(row.row, { type: event.target.value as StoryType })}>
-              {STORY_TYPES.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
+            <label>نوع الفقرة<select className={input} value={choices[row.row]?.storyKindId || type}
+              onChange={event => {
+                const choice = bulletinStoryChoice(event.target.value, apiService.getSettings());
+                if (choice) update(row.row, choice);
+              }}>
+              {bulletinStoryChoices(apiService.getSettings()).map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
             </select></label>
             {effectiveSeconds !== undefined
               ? <p className="text-slate-700">المدة من الملف · {effectiveSeconds} ث</p>

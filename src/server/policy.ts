@@ -1,3 +1,4 @@
+import { programClassificationError } from '../shared/programClassification';
 import { announcementCanRead } from '../shared/announcements';
 import { mayHandleDepartmentRequest, mayReadDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
 import { taskScheduleError, taskDependencyError } from '../shared/taskScheduling';
@@ -372,7 +373,7 @@ const episodesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   return [...changedKeys].every((k) => allowed.has(k)) ? null : 'صلاحياتك لا تسمح بتعديل هذه الحلقة';
 };
 
-const bulletinsPolicy: Policy = ({ auth, kind, before, after }) => {
+const bulletinsPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if (kind === 'create' || kind === 'delete' || isSoftDelete(before, after)) {
     return auth.can('bulletins.manage') ? null : 'إنشاء النشرات وحذفها لمسؤولي النشرات';
   }
@@ -383,7 +384,7 @@ const bulletinsPolicy: Policy = ({ auth, kind, before, after }) => {
   if (!auth.can('bulletins.manage') && JSON.stringify(after?.approvalSteps || null) !== JSON.stringify(before?.approvalSteps || null)) {
     return 'تغيير مسار الاعتماد لمسؤولي النشرات';
   }
-  return after?.deletedAt ? null : bulletinError(after);
+  return after?.deletedAt ? null : bulletinError(after, list?.('settings')[0]);
 };
 
 const bulletinStoriesPolicy: Policy = ({ auth, kind, before, after, list }) => {
@@ -409,7 +410,7 @@ const bulletinStoriesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   }
     const pending = nextApprovalStep(bulletin, before);
     if (before && after.status === 'APPROVED' && pending && !canActOnStep(pending, bulletin, actor)) return `القصة بانتظار اعتماد: ${approvalStepName(pending, bulletin)}`;
-  return storyError(after) || storyStatusError(before, after, bulletin, actor);
+  return storyError(after, list?.('settings')[0]) || storyStatusError(before, after, bulletin, actor);
 };
 
 const TASK_PROTECTED_FIELDS = [
@@ -809,7 +810,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
   news: newsPolicy,
   newsCorrections: () => 'سجل التصحيحات يكتب من الخادم فقط ولا يمكن تعديله أو حذفه',
   stories: storiesPolicy,
-  programs: require('programs.manage'),
+  programs: input => require('programs.manage')(input) || (input.after ? programClassificationError(input.after) : null),
   episodes: episodesPolicy,
   guests: ({ auth, kind, before, after }) => {
     if (!auth.can('guests.manage')) return DENIED;
@@ -912,7 +913,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
   },
   bulletins: bulletinsPolicy,
   bulletinStories: bulletinStoriesPolicy,
-  bulletinFormats: (input) => require('bulletins.manage')(input) || (input.after && !input.after.deletedAt ? formatError(input.after) : null),
+  bulletinFormats: (input) => require('bulletins.manage')(input) || (input.after && !input.after.deletedAt ? formatError(input.after, input.list?.('settings')[0]) : null),
   onAir: ({ auth, kind, before, after, list }) => {
     if (!canControlOnAir(auth.user, auth.can)) return 'تشغيل وضع الهواء للمخرج والكنترول فقط';
     if (kind === 'delete') return auth.can('onair.control') ? null : DENIED;

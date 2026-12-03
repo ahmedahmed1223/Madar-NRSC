@@ -1,11 +1,13 @@
-import { ArrowLeft, CalendarDays, Plus } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Plus, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { AR, countLabel } from '../../shared/arabicPlural';
 import { evaluateBulletinReadiness } from '../../shared/bulletinReadiness';
-import { arabicDate, toLocalInputValue } from '../../shared/dates';
+import { matchesQuery } from '../../shared/search';
+import { stationWall } from '../../shared/stationTime';
+import { arabicDate, stationTimeZone, toLocalInputValue } from '../../shared/dates';
 import { type ManagerQueueRow, managerQueue } from '../../shared/editorialQueue';
 import type { User } from '../../types';
 
@@ -43,11 +45,14 @@ function WorkTime({ value }: { value: string }) {
 }
 
 export function ManagerWorkQueue({ currentUser, onOpen, onShowSchedule, onCreate }: Props) {
-  const dataVersion = useLiveData(['tasks', 'news', 'media', 'users', 'bulletins', 'bulletinStories'], 60_000);
+  const dataVersion = useLiveData(['tasks', 'news', 'media', 'users', 'bulletins', 'bulletinStories', 'settings'], 60_000);
   const [team, setTeam] = useState(false);
+  const [query, setQuery] = useState('');
+  const [bulletinId, setBulletinId] = useState('');
   const [filter, setFilter] = useState<(typeof filters)[number]['id']>('ALL');
   const [opening, setOpening] = useState<string | null>(null);
   const canShowTeam = RbacService.hasPermission(currentUser, 'bulletins.manage');
+  const zone = stationTimeZone(apiService.getSettings().defaultTimezone);
   const { rows, titles, names } = useMemo(() => {
     const bulletins = apiService.getBulletins();
     const stories = apiService.getBulletinStories();
@@ -61,7 +66,7 @@ export function ManagerWorkQueue({ currentUser, onOpen, onShowSchedule, onCreate
     const media = apiService.getMedia();
     const now = new Date();
     const readiness = bulletins.flatMap(bulletin =>
-      evaluateBulletinReadiness(bulletin, storiesByBulletin.get(bulletin.id) ?? [], news, media, now));
+      evaluateBulletinReadiness(bulletin, storiesByBulletin.get(bulletin.id) ?? [], news, media, now, zone));
     return {
       rows: managerQueue({ user: currentUser, bulletins, stories, tasks: apiService.getTasks(), readiness,
         now, teamScope: team && canShowTeam, can: permission => RbacService.hasPermission(currentUser, permission) }),
@@ -69,9 +74,18 @@ export function ManagerWorkQueue({ currentUser, onOpen, onShowSchedule, onCreate
       names: new Map(apiService.getUsers().map(user => [user.id, user.fullName])),
     };
     // The live data version invalidates the synchronous snapshots read above.
-  }, [dataVersion, currentUser, team, canShowTeam]);
-  const groups = filters.map(item => ({ ...item, rows: rows.filter(item.matches) }));
-  const visible = groups.find(group => group.id === filter)?.rows ?? rows;
+  }, [dataVersion, currentUser, team, canShowTeam, zone]);
+  const choices = [...new Set(rows.map(row => row.bulletinId))];
+  const currentBulletin = choices.includes(bulletinId) ? bulletinId : '';
+  const matches = rows.filter(row => (!currentBulletin || currentBulletin === row.bulletinId) &&
+    matchesQuery(query, row.title, titles.get(row.bulletinId), row.action, names.get(row.assigneeId || '')));
+  const groups = filters.map(item => ({ ...item, rows: matches.filter(item.matches) }));
+  const visible = groups.find(group => group.id === filter)?.rows ?? matches;
+  const lanes = filter !== 'ALL' ? [{ title: '', items: visible }] : [
+    { title: 'بانتظار قرارك', items: visible.filter(row => row.waitingApproval) },
+    { title: 'تحتاج متابعة', items: visible.filter(row => !row.waitingApproval && (row.blocked || row.overdue || row.unassigned)) },
+    { title: 'أعمال النشرات', items: visible.filter(row => !row.waitingApproval && !row.blocked && !row.overdue && !row.unassigned) },
+  ];
 
   async function open(row: ManagerQueueRow, destination?: WorkspaceDestination) {
     if (opening) return;
@@ -88,9 +102,6 @@ export function ManagerWorkQueue({ currentUser, onOpen, onShowSchedule, onCreate
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-6 gap-y-3 border-b border-slate-200 pb-4">
         <div className="max-w-prose space-y-1">
           <h2 className="text-lg font-bold text-slate-900">متابعة إعداد النشرات</h2>
-          <p className="text-sm leading-relaxed text-slate-700">
-            تابع القصص والتكليفات قبل البث. راجع القصص التي تنتظر اعتمادك، وتحقق من نواقص الجاهزية ومهل التسليم.
-          </p>
         </div>
         <div className="flex min-w-0 flex-wrap gap-2">
           {onCreate && <button className={primary} type="button" onClick={onCreate}>
@@ -104,6 +115,21 @@ export function ManagerWorkQueue({ currentUser, onOpen, onShowSchedule, onCreate
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="space-y-3 border-b border-slate-200 bg-slate-50 p-3 sm:px-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <label className="relative min-w-0 flex-1 sm:min-w-56">
+              <span className="sr-only">بحث في مساحة عمل النشرات</span>
+              <Search size={16} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden />
+              <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="بحث في القصص والتكليفات"
+                className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white ps-9 pe-3 text-sm text-slate-900" />
+            </label>
+            {choices.length > 1 && <label className="min-w-0 grow sm:grow-0">
+              <span className="sr-only">تصفية مساحة العمل حسب النشرة</span>
+              <select className="min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                value={currentBulletin} onChange={event => setBulletinId(event.target.value)}>
+                <option value="">كل النشرات</option>
+                {choices.map(id => <option key={id} value={id}>{titles.get(id)}</option>)}
+              </select>
+            </label>}
           {canShowTeam && (
             <div role="group" aria-label="نطاق متابعة النشرات" className="inline-flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
               {[{ label: 'عملي', team: false }, { label: 'عمل الفريق', team: true }].map(scope => (
@@ -115,6 +141,7 @@ export function ManagerWorkQueue({ currentUser, onOpen, onShowSchedule, onCreate
               ))}
             </div>
           )}
+          </div>
           <div role="group" aria-label="تصفية أعمال النشرات" className="flex flex-wrap gap-1.5">
             {groups.map(group => (
               <button key={group.id} type="button" aria-pressed={filter === group.id} onClick={() => setFilter(group.id)}
@@ -129,10 +156,14 @@ export function ManagerWorkQueue({ currentUser, onOpen, onShowSchedule, onCreate
         </div>
 
         {visible.length ? (
+          lanes.filter(lane => lane.items.length > 0).map(lane => (
+          <div key={lane.title || filter} className="border-b border-slate-200 last:border-0">
+            {lane.title && <h3 className="bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 sm:px-4">{lane.title}</h3>}
           <ul className="divide-y divide-slate-200">
-            {visible.map(row => {
+            {lane.items.map(row => {
               const action = rowAction(row);
-              const due = row.dueDate ? toLocalInputValue(row.dueDate) : '';
+              const wall = row.dueDate && zone ? stationWall(Date.parse(row.dueDate), zone) : undefined;
+              const due = wall ? wall.date + 'T' + wall.clock : row.dueDate ? toLocalInputValue(row.dueDate) : '';
               const owner = row.assigneeId ? names.get(row.assigneeId) : undefined;
               return (
                 <li key={row.id} className="grid min-w-0 gap-y-2 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-5 sm:px-4">
@@ -150,7 +181,7 @@ export function ManagerWorkQueue({ currentUser, onOpen, onShowSchedule, onCreate
                       {row.unassigned && <span className="rounded bg-slate-100 px-1.5 text-slate-800">إسناد ناقص</span>}
                     </div>
                   </div>
-                  <button type="button" disabled={opening !== null} className={quiet + ' justify-self-start'}
+                  <button type="button" disabled={opening !== null} className={secondary + ' justify-self-start sm:justify-self-end'}
                     aria-label={action.label + ': ' + row.title} onClick={() => void open(row, action.destination)}>
                     {opening === row.id ? 'جارٍ الفتح…' : action.label} <ArrowLeft size={16} aria-hidden="true" />
                   </button>
@@ -158,13 +189,15 @@ export function ManagerWorkQueue({ currentUser, onOpen, onShowSchedule, onCreate
               );
             })}
           </ul>
+          </div>))
         ) : (
           <div className="space-y-2 px-4 py-7">
-            <h3 className="text-sm font-bold text-slate-900">{filter === 'ALL' ? 'لا أعمال في هذا النطاق' : 'لا أعمال تطابق التصفية'}</h3>
+            <h3 className="text-sm font-bold text-slate-900">{filter === 'ALL' && !query && !currentBulletin ? 'لا أعمال في هذا النطاق' : 'لا أعمال تطابق التصفية'}</h3>
             <p className="text-sm text-slate-700">
-              {filter === 'ALL' ? 'ستظهر هنا القصص والتكليفات عندما تصبح متاحة ضمن نطاق متابعتك.' : 'يمكنك عرض جميع الأعمال في النطاق الحالي.'}
+              {filter === 'ALL' && !query && !currentBulletin ? 'ستظهر هنا القصص والتكليفات عندما تصبح متاحة ضمن نطاق متابعتك.' : 'يمكنك عرض جميع الأعمال في النطاق الحالي.'}
             </p>
-            {filter !== 'ALL' && <button type="button" className={quiet} onClick={() => setFilter('ALL')}>عرض كل الأعمال</button>}
+            {(filter !== 'ALL' || query || currentBulletin) && <button type="button" className={quiet}
+              onClick={() => { setFilter('ALL'); setQuery(''); setBulletinId(''); }}>مسح الفلاتر</button>}
           </div>
         )}
       </div>

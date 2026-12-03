@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { BULLETIN_IMPORT_STATUSES, importedStoryDuration, MAX_BULLETIN_DURATION_SECONDS } from '../shared/bulletinImport';
-import { BULLETIN_KINDS, STORY_TYPES, bulletinError, storyError } from '../shared/bulletins';
+import { BULLETIN_KIND_ID, BULLETIN_STORY_KIND_ID, STORY_TYPES, bulletinError, storyError } from '../shared/bulletins';
 import { departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { fromLocalInputValue, stationTimeZone } from '../shared/dates';
 import { newId } from '../shared/ids';
@@ -20,6 +20,7 @@ const rowSchema = z.object({
   row: z.number().int().positive(),
   slug: z.string().trim().min(1).max(180),
   type: z.enum(STORY_TYPES.map(type => type.id)),
+  storyKindId: z.string().regex(BULLETIN_STORY_KIND_ID).optional(),
   script: z.string().max(20_000),
   notes: z.string().max(4000).optional(),
   editorId: memberId.optional(),
@@ -32,7 +33,7 @@ const importSchema = z.object({
   date: z.iso.date(),
   time: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/),
   minutes: z.number().int().min(1).max(360),
-  kind: z.enum(BULLETIN_KINDS.map(kind => kind.id)),
+  kind: z.string().regex(BULLETIN_KIND_ID),
   programmeId: memberId.optional(),
   bulletinStatus: z.enum(BULLETIN_IMPORT_STATUSES.map(status => status.id)).default('PLANNING'),
   includeVideoDurations: z.boolean().default(false),
@@ -110,16 +111,16 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
           anchors: [], status: payload.bulletinStatus, createdAt: now, updatedAt: now,
           programmeId: payload.programmeId, stationId: auth.user.stationId,
         };
-        const invalidBulletin = bulletinError(bulletin);
+        const invalidBulletin = bulletinError(bulletin, scope.settings);
         if (invalidBulletin) throw new ImportError(400, invalidBulletin);
         const stories = payload.rows.map((row, index) => {
           const writer = row.editorId ? people.get(row.editorId) : undefined;
           const story = { id: newId('bst'), bulletinId: id, rank: (index + 1) * 1000,
-            slug: row.slug, type: row.type, script: row.script, status: 'DRAFT',
+            slug: row.slug, type: row.type, storyKindId: row.storyKindId, script: row.script, status: 'DRAFT',
             ...importedStoryDuration(row.type, row.durationSeconds, payload.includeVideoDurations),
             directorNotes: row.notes, writerId: writer?.id || auth.user.id, writerName: writer?.fullName || auth.user.fullName,
             createdAt: now, updatedAt: now };
-          const invalidStory = storyError(story);
+          const invalidStory = storyError(story, scope.settings);
           if (invalidStory) throw new ImportError(400, `الصف ${row.row}: ${invalidStory}`);
           return story;
         });

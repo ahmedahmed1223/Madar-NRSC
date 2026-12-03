@@ -13,5 +13,6 @@ export function docContext(): DocContext {
     const m: any = apiService.getMedia().find((x: any) => x.id === id);
     return m ? m.title || m.fileName : undefined;
   };
-  return { organization: apiService.getSettings()?.organizationName || '', user, mediaName };
+  const settings = apiService.getSettings();
+  return { organization: settings.organizationName || '', user, mediaName, bulletinTypes: { bulletinKinds: settings.bulletinKinds, bulletinStoryLabels: settings.bulletinStoryLabels, bulletinGraphicLabels: settings.bulletinGraphicLabels } };
 }

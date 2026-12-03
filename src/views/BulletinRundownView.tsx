@@ -10,6 +10,9 @@ import { AssignmentForm } from '../components/bulletins/AssignmentForm';
 import { totalVideoSeconds, videoLines, videosOf } from '../shared/newsVideos';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog, promptDialog } from '../services/dialogs';
+import { BulletinApprovalBreakdown } from '../components/bulletins/BulletinApprovalBreakdown';
+import { BulkApprovalFeedback, SelectApprovalRows } from '../components/bulletins/BulkApprovalFeedback';
+import { approvalUnavailable, useRundownApproval } from '../components/bulletins/useRundownApproval';
 import { ApprovalChainEditor } from '../components/bulletins/ApprovalChainEditor';
 import { embargoLabel, isUnderEmbargo } from '../shared/newsWorkflow';
 import { matchesQuery } from '../shared/search';
@@ -54,7 +57,9 @@ import { autocueDoc, bulletinPreparationDoc } from '../services/documents/produc
 import { canControlOnAir } from '../shared/onair';
 import {
   Bulletin,
-  BULLETIN_KINDS,
+  bulletinKindsOf,
+  bulletinStoryChoices,
+  bulletinStoryName,
   BulletinKind,
   bulletinAsShow,
   bulletinKindName,
@@ -66,7 +71,6 @@ import {
   isApprover,
   mmss,
   rankBetween,
-  STORY_TYPES,
   storyStatusName,
   STORY_STATUSES,
   storyStatusError,
@@ -76,6 +80,7 @@ import {
   approvalProgress,
   approvalStepName,
   approvalStepsOf,
+  nextApprovalStep,
 } from '../shared/bulletins';
 
 interface Props {
@@ -98,11 +103,15 @@ const PULLABLE = ['APPROVED', 'SCHEDULED', 'PUBLISHED', 'UNDER_REVIEW'];
 const NEWS_STATUS: Record<string, string> = { APPROVED: 'معتمد', SCHEDULED: 'مجدول', PUBLISHED: 'منشور', UNDER_REVIEW: 'قيد المراجعة' };
 
 export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, onBack, onOpenOnAir, onOpenNews, editOnOpen, onEditOpened }) => {
-  useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media'], 1000);
+  useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media', 'settings'], 1000);
+  const settings = apiService.getSettings();
   const bulletin = apiService.getBulletins().find((b) => b.id === bulletinId);
   const all = apiService.getBulletinStories(bulletinId);
   const [showKilled, setShowKilled] = useState(false);
+  const batchApproval = useRundownApproval(bulletinId);
   const [rowQuery, setRowQuery] = useState('');
+  const [approvalStepFilter, setApprovalStepFilter] = useState<string | null>(null);
+  useEffect(() => setApprovalStepFilter(null), [bulletinId]);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'READY' | 'APPROVED'>('ALL');
   const [editing, setEditing] = useState<Partial<BulletinStory> | null>(null);
   useEffect(() => {
@@ -215,8 +224,16 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
     );
   }
 
+  const approvalCounts = new Map<string, number>();
+  for (const story of all) {
+    if (story.killed || story.status !== 'READY') continue;
+    const step = nextApprovalStep(bulletin, story);
+    if (step) approvalCounts.set(step.id, (approvalCounts.get(step.id) || 0) + 1);
+  }
+  const filteredStep = approvalStepFilter && approvalCounts.has(approvalStepFilter) ? approvalStepFilter : null;
   const visible = all.filter(
-    (s) => (showKilled || !s.killed) && (statusFilter === 'ALL' || s.status === statusFilter) && matchesQuery(rowQuery, s.slug, s.script, s.anchorName, s.writerName)
+    (s) => (!filteredStep || (!s.killed && s.status === 'READY' && nextApprovalStep(bulletin, s)?.id === filteredStep)) &&
+      (showKilled || !s.killed) && (statusFilter === 'ALL' || s.status === statusFilter) && matchesQuery(rowQuery, s.slug, s.script, s.anchorName, s.writerName, bulletinStoryName(s, settings))
   );
   const air = all.filter((s) => !s.floated && !s.killed);
   const readinessIssues = evaluateBulletinReadiness(bulletin, all, apiService.getNews(), apiService.getMedia(), new Date());
@@ -232,9 +249,19 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   const locks = apiService.getEditLocks();
   const lockOf = (id: string) => locks.find((l) => l.id === `bulletinStories:${id}` && l.userId !== currentUser.id && new Date(l.expiresAt || 0).getTime() > Date.now());
 
-  const addStory = (type: StoryType) => {
+  const readyStories = all.filter(story => !story.killed && story.status === 'READY');
+  const isUnavailable = (story: BulletinStory) => approvalUnavailable(story, bulletin, actor, lockOf);
+  const canBatchApprove = approver && readyStories.some(story => !isUnavailable(story));
+  const selectedStories = all.filter(story => batchApproval.selection.has(story.id));
+  const visibleApprovalIds = visible.filter(story => !isUnavailable(story)).map(story => story.id);
+  const showSelection = approver && (readyStories.length > 0 || selectedStories.length > 0);
+  const mine = all.filter(story => !story.killed && !lockOf(story.id) && story.status === 'DRAFT' &&
+    (story.writerId === currentUser.id || !story.writerId) && story.script.trim() &&
+    !storyStatusError(story, { ...story, status: 'READY' }, bulletin, actor));
+
+  const addStory = (type: StoryType, storyKindId?: string) => {
     setAddMenu(false);
-    setEditing({ bulletinId: bulletin.id, type, slug: '', script: '', status: 'DRAFT', anchorName: '' });
+    setEditing({ bulletinId: bulletin.id, type, storyKindId, slug: '', script: '', status: 'DRAFT', anchorName: '' });
   };
 
   /** Dropping a story rewrites only its rank (between its new neighbours); the move can be undone. */
@@ -424,7 +451,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
         studioName: bulletin.studioName,
         days: [],
         autoCreate: false,
-        stories: air.sort(byRank).map((s) => ({ slug: s.slug, type: s.type, manualSeconds: storyTypeOf(s.type).manual ? s.manualSeconds : undefined })),
+        stories: air.sort(byRank).map((s) => ({ slug: s.slug, type: s.type, storyKindId: s.storyKindId, manualSeconds: storyTypeOf(s.type).manual ? s.manualSeconds : undefined })),
       });
       await confirmedWrite('bulletinFormats', saved.id);
       flash(true, 'حُفظت بنية النشرة كقالب؛ حدد أيام جدولته من «القوالب والجدولة»');
@@ -433,7 +460,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   };
 
   const users = apiService.getUsers().filter((u) => u.isActive !== false);
-  const show = bulletinAsShow(bulletin, all, liveId || undefined);
+  const show = bulletinAsShow(bulletin, all, liveId || undefined, settings);
   const delta = timingDelta(timing.overUnder, 10);
 
   return (
@@ -448,7 +475,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
             <div className="min-w-0">
               <h1 className="text-lg sm:text-xl font-bold text-slate-800">{bulletin.title}</h1>
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-2xs text-slate-500">
-                <span className="font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800">{bulletinKindName(bulletin.kind)}</span>
+                <span className="font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800">{bulletinKindName(bulletin.kind, settings)}</span>
                 {onAir?.status === 'LIVE' && <span className="font-bold px-2 py-0.5 rounded bg-red-600 text-white">على الهواء</span>}
                 {bulletin.status === 'DONE' && <span className="font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">أُذيعت</span>}
                 <span>
@@ -523,7 +550,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-2xs">
-          <span className="font-bold text-slate-700">{countLabel(air.length, { ...AR.story, zero: 'لا قصص' })} على الهواء</span>
+          <span className="font-bold text-slate-700">{countLabel(air.length, { ...AR.story, zero: 'لا قصص' })} في ترتيب البث</span>
           <span className="text-emerald-700 font-bold">{approvedCount} معتمدة</span>
           {readyCount > 0 && <span className="text-amber-700 font-bold">{readyCount} بانتظار الاعتماد{myApprovals > 0 ? ` (${myApprovals} بانتظارك)` : ''}</span>}
           <span className="text-slate-500">مسار الاعتماد: {approvalStepsOf(bulletin).map((st) => approvalStepName(st, bulletin)).join(' ← ')}</span>
@@ -547,59 +574,50 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                 key={id}
                 type="button"
                 aria-pressed={statusFilter === id}
-                onClick={() => setStatusFilter(id)}
+                onClick={() => { setStatusFilter(id); setApprovalStepFilter(null); }}
                 className={`min-h-11 sm:min-h-0 px-2 py-1 rounded-lg text-2xs font-bold border ${statusFilter === id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-600'}`}
               >
                 {name}
               </button>
             ))}
           </div>
-          {(() => {
-            // One click for the routine moves: approve everything ready, or send my drafts for approval.
-            const free = all.filter((s) => !s.killed && !lockOf(s.id));
-            const approvable = free.filter((s) => s.status === 'READY' && !storyStatusError(s, { ...s, status: 'APPROVED' }, bulletin, actor));
-            const mine = free.filter(
-              (s) => s.status === 'DRAFT' && (s.writerId === currentUser.id || !s.writerId) && (s.script || '').trim() && !storyStatusError(s, { ...s, status: 'READY' }, bulletin, actor)
-            );
-            const bulk = async (list: BulletinStory[], to: BulletinStory['status'], done: string) => {
-              let confirmed = 0;
-              for (const s of list) if (await saveStoryConfirmed(s, { status: to })) confirmed++;
-              if (confirmed === list.length) flash(true, done);
-              else flash(false, `أكد الخادم ${confirmed} من ${list.length} قصة؛ لم يكتمل الإجراء الجماعي`);
-            };
-            return (
-              <>
-                {approvable.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={async () =>
-                      (await confirmDialog({ title: 'اعتماد القصص الجاهزة', message: `اعتماد ${approvable.length} قصة جاهزة: ${approvable.map((s) => s.slug).slice(0, 6).join('، ')}${approvable.length > 6 ? '…' : ''}`, confirmLabel: 'اعتماد' })) &&
-                      bulk(approvable, 'APPROVED', `سُجّل اعتمادك لـ${approvable.length} قصة`)
-                    }
-                    className="inline-flex items-center gap-1 min-h-11 sm:min-h-0 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-2xs font-bold"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" /> اعتماد الجاهزة ({approvable.length})
-                  </button>
-                )}
-                {mine.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => bulk(mine, 'READY', `أُرسلت ${mine.length} قصة للاعتماد`)}
-                    className="inline-flex items-center gap-1 min-h-11 sm:min-h-0 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-2xs font-bold"
-                  >
-                    إرسال مسوداتي للاعتماد ({mine.length})
-                  </button>
-                )}
-              </>
-            );
-          })()}
+          {showSelection && <div role="group" aria-label="اعتماد قصص النشرة" className="flex w-full flex-wrap items-center gap-1.5 border-t border-slate-200 pt-2 sm:w-auto sm:border-0 sm:pt-0">
+            <button type="button" disabled={batchApproval.busy || !selectedStories.length}
+              onClick={() => void batchApproval.approve(selectedStories, bulletin, actor, lockOf, 'selected')}
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 sm:min-h-8">
+              <CheckCircle2 className="h-4 w-4" aria-hidden /> اعتماد المحدد ({selectedStories.length})
+            </button>
+            <button type="button" disabled={batchApproval.busy || !canBatchApprove}
+              onClick={() => void batchApproval.approve(readyStories, bulletin, actor, lockOf, 'all')}
+              className="inline-flex min-h-11 items-center rounded-lg border border-emerald-300 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 sm:min-h-8"
+              title="القصص الجاهزة في النشرة كلها، بما فيها القصص خارج البحث الحالي">اعتماد الكل</button>
+            {selectedStories.length > 0 && <button type="button" disabled={batchApproval.busy}
+              onClick={() => batchApproval.select(selectedStories.map(story => story.id), false)}
+              className="min-h-11 px-2 text-xs font-semibold text-slate-600 underline sm:min-h-8">إلغاء التحديد</button>}
+          </div>}
+          {mine.length > 0 && (
+            <button type="button" disabled={batchApproval.busy}
+              onClick={async () => {
+                let saved = 0;
+                for (const story of mine) if (await saveStoryConfirmed(story, { status: 'READY' })) saved++;
+                flash(saved === mine.length, 'أُرسلت ' + saved + ' من ' + mine.length + ' قصة للاعتماد');
+              }}
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-2xs font-bold text-white hover:bg-blue-700 sm:min-h-0">
+              إرسال مسوداتي للاعتماد ({mine.length})
+            </button>
+          )}
           <label className="min-h-11 sm:min-h-0 flex items-center gap-1 text-slate-600 mr-auto cursor-pointer">
             <input type="checkbox" checked={showKilled} onChange={(e) => setShowKilled(e.target.checked)} /> إظهار المستبعدة ({all.filter((s) => s.killed).length})
           </label>
         </div>
       </div>
 
+      <BulletinApprovalBreakdown bulletin={bulletin} steps={approvalStepsOf(bulletin)} counts={approvalCounts}
+        selected={filteredStep} locked={readyStories.filter(story => lockOf(story.id)).length}
+        onSelect={stepId => { setApprovalStepFilter(stepId); if (stepId) setStatusFilter('ALL'); }} />
+
       <ProductionFollowUp entityId={bulletin.id} kind="BULLETIN" storyIds={new Set(all.map(story => story.id))} user={currentUser} />
+      <BulkApprovalFeedback {...batchApproval} />
       {message && (
         <p role="status" className={`text-xs font-bold rounded-xl p-2.5 border ${message.ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
           {message.text}
@@ -631,8 +649,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               event.preventDefault();
               items[destination]?.focus();
             }} className="absolute top-full mt-1 right-0 z-20 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid gap-1 w-64 max-w-[calc(100vw-2rem)] max-h-[50vh] overflow-auto">
-              {STORY_TYPES.map((t) => (
-                <button key={t.id} type="button" role="menuitem" tabIndex={-1} onClick={() => { addMenuTrigger.current?.focus(); addStory(t.id); }} className="min-h-11 text-right px-2 py-1.5 rounded-lg hover:bg-blue-50 focus:bg-blue-50 text-xs">
+              {bulletinStoryChoices(settings).map((t) => (
+                <button key={t.id} type="button" role="menuitem" tabIndex={-1} onClick={() => { addMenuTrigger.current?.focus(); addStory(t.base, t.id === t.base ? undefined : t.id); }} className="min-h-11 text-right px-2 py-1.5 rounded-lg hover:bg-blue-50 focus:bg-blue-50 text-xs">
                   <span className="font-mono font-bold text-blue-700">{t.code}</span> {t.name}
                 </button>
               ))}
@@ -666,6 +684,10 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
         <table className="w-full text-xs md:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
           <thead className="bg-slate-50 text-slate-500 text-2xs">
             <tr>
+              {showSelection && <th className="w-9 p-0 text-center">
+                <SelectApprovalRows total={visibleApprovalIds.length} selected={visibleApprovalIds.filter(id => batchApproval.selection.has(id)).length}
+                  disabled={batchApproval.busy} onChange={checked => batchApproval.select(visibleApprovalIds, checked)} />
+              </th>}
               <th className="p-2 text-right w-8">#</th>
               <th className="p-2 text-right">القصة</th>
               <th className="p-2 text-center hidden sm:table-cell">النوع</th>
@@ -682,12 +704,12 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
           <SortableList id="bulletin" as="tbody">
             {visible.length === 0 && (
               <tr>
-                <td colSpan={11} className="p-8 text-center text-slate-500 space-y-2">
-                  <p>{rowQuery.trim() || statusFilter !== 'ALL' ? 'لا توجد قصص تطابق البحث أو التصفية الحالية.' : 'النشرة فارغة. أضف قصة أو اسحب أخباراً معتمدة من غرفة الأخبار.'}</p>
-                  {(rowQuery.trim() || statusFilter !== 'ALL') && (
+                <td colSpan={showSelection ? 12 : 11} className="p-8 text-center text-slate-500 space-y-2">
+                  <p>{rowQuery.trim() || statusFilter !== 'ALL' || filteredStep ? 'لا توجد قصص تطابق البحث أو التصفية الحالية.' : 'النشرة فارغة. أضف قصة أو اسحب أخباراً معتمدة من غرفة الأخبار.'}</p>
+                  {(rowQuery.trim() || statusFilter !== 'ALL' || filteredStep) && (
                     <button
                       type="button"
-                      onClick={() => { setRowQuery(''); setStatusFilter('ALL'); }}
+                      onClick={() => { setRowQuery(''); setStatusFilter('ALL'); setApprovalStepFilter(null); }}
                       className="min-h-10 px-3 text-xs font-bold text-blue-700 hover:underline"
                     >
                       مسح الفلاتر
@@ -701,10 +723,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               const st = storyTiming(s, pace?.wpm);
               const row = timing.rows.get(s.id);
               const n = air.findIndex((x) => x.id === s.id);
-              const t = storyTypeOf(s.type);
+              const t = { ...storyTypeOf(s.type, settings), name: bulletinStoryName(s, settings) };
               const news = s.newsId ? apiService.getNews().find((x) => x.id === s.newsId) : undefined;
               const changed = !!news && !!s.newsUpdatedAt && news.updatedAt > s.newsUpdatedAt;
               const lock = lockOf(s.id);
+              const approvalBlocked = showSelection ? isUnavailable(s) : null;
               const isLive = liveId === s.id;
               const idx = all.findIndex((x) => x.id === s.id);
               return (
@@ -719,6 +742,15 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                 >
                   {({ handle }) => (
                   <>
+                  {showSelection && <td className="p-0 text-center">
+                    {s.status === 'READY' || batchApproval.selection.has(s.id) ? (
+                      <label className="inline-flex min-h-11 min-w-10 items-center justify-center sm:min-h-8" title={approvalBlocked || undefined}>
+                        <input type="checkbox" aria-label={'تحديد ' + s.slug} checked={batchApproval.selection.has(s.id)}
+                          disabled={batchApproval.busy || (!!approvalBlocked && !batchApproval.selection.has(s.id))}
+                          onChange={event => batchApproval.select([s.id], event.target.checked)} />
+                      </label>
+                    ) : null}
+                  </td>}
                   <td className="p-1 font-mono text-slate-500">
                     <span className="flex items-center gap-0.5">
                       {canEdit && handle}
@@ -731,7 +763,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                       {s.slug}
                     </button>
                     <div className="flex flex-wrap gap-1 mt-0.5">
-                      <span className="sm:hidden text-2xs font-mono font-bold text-blue-700" title={t.name}>{t.code}</span>
+                      <span className="sm:hidden text-xs font-semibold text-blue-700" title={t.code}>{t.name}</span>
                       {s.floated && <span className="text-2xs font-bold text-slate-500">عائمة (خارج التوقيت)</span>}
                       {s.killed && <span className="text-2xs font-bold text-rose-500">مستبعدة</span>}
                       {changed && <span className="text-2xs font-bold text-blue-700">تحدّث الخبر</span>}
@@ -746,8 +778,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                       )}
                     </div>
                   </td>
-                  <td className="p-2 text-center font-mono font-bold text-blue-700 hidden sm:table-cell" title={t.name}>
-                    {t.code}
+                  <td className="p-2 text-center font-semibold text-blue-700 hidden sm:table-cell" title={t.code}>
+                    {t.name}
                   </td>
                   <td className="p-2 hidden lg:table-cell">
                     {s.anchorName || <span className="text-slate-500" title="مذيع النشرة؛ لم يُحدَّد مذيع لهذه القصة">{storyPresenter(bulletin, s)}</span>}
@@ -828,6 +860,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                       {isApprover(bulletin, actor, s) && s.status !== 'APPROVED' && !s.killed && !lock && (
                         <button
                           type="button"
+                          disabled={batchApproval.busy}
                           onClick={() => toggle(s, { status: 'APPROVED' }, approvalProgress(bulletin, s).total - approvalProgress(bulletin, s).done > 1 ? `سُجّل اعتمادك لـ«${s.slug}»؛ بانتظار الخطوة التالية` : `اعتُمدت «${s.slug}» للهواء`)}
                           aria-label={`اعتماد ${s.slug} (${approvalProgress(bulletin, s).nextName})`}
                           title={`اعتماد: ${approvalProgress(bulletin, s).nextName}`}
@@ -1038,7 +1071,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               <label className="block text-xs font-bold text-slate-700">
                 النوع
                 <select value={meta.kind} onChange={(e) => setMeta({ ...meta, kind: e.target.value as BulletinKind })} className="mt-1 w-full px-2 py-2.5 border border-slate-300 rounded-xl text-xs bg-white">
-                  {BULLETIN_KINDS.map((k) => (
+                  {bulletinKindsOf(settings).map((k) => (
                     <option key={k.id} value={k.id}>
                       {k.name}
                     </option>

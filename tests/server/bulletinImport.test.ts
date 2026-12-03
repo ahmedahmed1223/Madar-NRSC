@@ -95,3 +95,42 @@ it('accepts historical aired status without creating a live session or approving
     server.close();
   }
 });
+
+it('accepts configured bulletin types and keeps references when their labels change', async () => {
+  const server = await createTestServer();
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const worker = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const headers = { 'X-NRCS-Client': 'web' };
+    const kind = { id: 'bkind-local', name: 'نشرة محلية' };
+    const storyKind = { id: 'bsk-local', name: 'متابعة محلية', base: 'READER' };
+    const setKinds = async (agent: typeof admin, kinds: typeof kind[]) => {
+      const current = server.db.getRow('settings', 'singleton')!;
+      const response = await agent.post('/api/v1/data/sync').set(headers).send({
+        ops: [{ c: 'settings', id: current.id, op: 'upsert', baseV: current.v, d: { ...current.d, bulletinKinds: kinds, bulletinStoryKinds: [storyKind] } }],
+      });
+      return response.body.results[0];
+    };
+    expect(await setKinds(worker, [kind])).toMatchObject({ ok: false });
+    expect(await setKinds(admin, [kind])).toMatchObject({ ok: true });
+    const payload = {
+      key: randomUUID(), title: 'نشرة محلية مستوردة', kind: kind.id, date: '2025-10-01',
+      time: '12:00', minutes: 30, taskMode: 'none',
+      rows: [{ row: 5, slug: 'موضوع الفقرة', type: 'READER', storyKindId: storyKind.id, script: 'نص افتتاح النشرة.' }],
+    };
+    await admin.post('/api/v1/bulletin-import').set(headers).send({ ...payload, kind: 'bkind-unknown' }).expect(400);
+    const mismatch = await admin.post('/api/v1/bulletin-import').set(headers).send({
+      ...payload, rows: [{ ...payload.rows[0], type: 'PKG' }],
+    });
+    expect(mismatch.status).toBeGreaterThanOrEqual(400);
+    expect(server.db.listCollection('bulletins').some(row => row.d.title === payload.title)).toBe(false);
+    const result = await admin.post('/api/v1/bulletin-import').set(headers).send(payload).expect(201);
+    expect(server.db.listCollection('bulletinStories').find(row => row.d.bulletinId === result.body.id)?.d)
+      .toMatchObject({ type: 'READER', storyKindId: storyKind.id });
+    expect(await setKinds(admin, [])).toMatchObject({ ok: false });
+    expect(await setKinds(admin, [{ ...kind, name: 'الأخبار المحلية' }])).toMatchObject({ ok: true });
+    expect(server.db.getRow('bulletins', result.body.id)?.d.kind).toBe(kind.id);
+  } finally {
+    server.close();
+  }
+});

@@ -6,7 +6,7 @@ import type { NewsroomDatabase } from './db';
 import { canRead } from './policy';
 
 const SERVER_FIELDS = new Set(['id', 'updatedAt', 'createdAt', 'writerId', 'writerName', 'approvals', 'approvedById', 'approvedByName', 'approvedAt', 'mediaReview']);
-const RESTORE_FIELDS = ['slug', 'type', 'anchorName', 'script', 'clipMediaId', 'clipSeconds', 'manualSeconds', 'graphics',
+const RESTORE_FIELDS = ['slug', 'type', 'storyKindId', 'anchorName', 'script', 'clipMediaId', 'clipSeconds', 'manualSeconds', 'graphics',
   'directorNotes', 'remoteGuest'] as const satisfies readonly (keyof BulletinStory)[];
 
 /** Changes between the form's starting revision and its submitted content. */

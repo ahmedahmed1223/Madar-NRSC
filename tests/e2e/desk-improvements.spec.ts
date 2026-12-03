@@ -37,6 +37,9 @@ test('confirmed review advances to the next item from the filtered queue', async
   await openNav(page, 'الأخبار');
   await page.getByRole('searchbox', { name: 'البحث في الأخبار' }).fill('رحلة المراجعة');
   await page.getByRole('tab', { name: /قيد المراجعة/ }).click();
+  const stages = page.getByRole('group', { name: 'مرحلة مراجعة الخبر' });
+  await stages.getByRole('button', { name: /بانتظار التدقيق.*2/ }).click();
+  await expect(stages.getByRole('button', { name: /بانتظار التدقيق.*2/ })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('region', { name: 'طابور مراجعة الأخبار' }).getByRole('button', { name: 'رحلة المراجعة 1', exact: true }).click();
   // Review mode: the position in the filtered queue and «اعتماد والتالي».
   await expect(page.getByLabel(/في طابور المراجعة/)).toHaveText(/^\d+ من \d+$/);

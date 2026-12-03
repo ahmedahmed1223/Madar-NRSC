@@ -15,7 +15,7 @@ export function bulletinSlotsAround(date: string | undefined): AirSlot[] {
     ...apiService
       .getBulletins()
       .filter((b) => days.includes(b.date))
-      .map((b) => bulletinSlot(b, bulletinKindName(b.kind))),
+      .map((b) => bulletinSlot(b, bulletinKindName(b.kind, apiService.getSettings()))),
     ...days.flatMap((d) => apiService.missingScheduledBulletins(d).map((f) => scheduledBulletinSlot(f, d))),
   ];
 }
