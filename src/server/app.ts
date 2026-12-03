@@ -202,12 +202,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.get('/api/health', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
-    const session = token ? db.getSession(sessionIdFromToken(token)) : null;
+    const session = token && !db.maintenance.paused ? db.getSession(sessionIdFromToken(token)) : null;
     const signedIn = !!session && Date.parse(session.expiresAt) > Date.now();
     res.json({ status: 'ok', version: APP_VERSION, timestamp: new Date().toISOString(), ...(signedIn ? { dbId: db.dbId, instance: INSTANCE_ID } : {}) });
   });
   app.get('/api/ready', (_req, res) => {
-    const healthy = !draining && db.isHealthy();
+    const healthy = !draining && !db.maintenance.paused && db.isHealthy();
     res.setHeader('Cache-Control', 'no-store');
     res.status(healthy ? 200 : 503).json({ status: healthy ? 'ready' : 'unavailable', database: healthy });
   });
@@ -221,6 +221,19 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.use('/api', express.json({ limit: '5mb' }));
   // Express 5 leaves req.body undefined without a JSON body; handlers validate an empty object instead.
   app.use('/api', (req, _res, next) => { if (req.body === undefined) req.body = {}; next(); });
+  app.use('/api', (req, res, next) => {
+    if (db.maintenance.paused) {
+      res.setHeader('Retry-After', '5');
+      res.setHeader('Cache-Control', 'no-store');
+      sendErrorAfterDrain(req, res, 503, { success: false, code: 'DATABASE_MAINTENANCE', error: 'قاعدة البيانات تحت الصيانة؛ حاول مرة أخرى بعد لحظات' });
+      return;
+    }
+    db.maintenance.request(release => {
+      res.once('finish', release);
+      res.once('close', release);
+      next();
+    });
+  });
   app.use('/api', csrfGuard);
   app.use('/api', sessionMiddleware(db, config));
   // A temporary (or first) password opens nothing but the change-password screen.
@@ -620,6 +633,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     const write = (message: string) => {
       if (!res.destroyed && !res.writableEnded && !res.write(message)) res.destroy();
     };
+    // An established stream emits revision notifications without writing to the database.
+    db.maintenance.detachRequest();
     const revCoalescer = createRevCoalescer((rev, collections) => {
       write(`event: rev\ndata: ${rev}\n\n`);
       if (collections) write(`event: collections\ndata: ${JSON.stringify({ rev, collections })}\n\n`);

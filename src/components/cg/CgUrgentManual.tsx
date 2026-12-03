@@ -10,7 +10,7 @@ type ManualPreview = {
 };
 type ManualOptions = { durations?: number[]; canRehearse?: boolean };
 type ManualResult = { sceneConfirmed?: boolean; autoHideFailed?: boolean; rehearsalStarted?: boolean };
-type Review = { duration: number; rehearsal: boolean; plan: ManualPreview };
+type Review = { requestedSeconds: number; rehearsal: boolean; plan: ManualPreview };
 
 export function CgUrgentManual({ stationId, itemId, title, mode, replacementAvailable, canAir, onClose, refresh }: {
   stationId: string; itemId: string; title?: string; mode: UrgentManualMode; replacementAvailable: boolean; canAir: boolean;
@@ -32,10 +32,14 @@ export function CgUrgentManual({ stationId, itemId, title, mode, replacementAvai
       action: rehearsal ? 'rehearse-preview' : 'preview', itemId, autoHideSeconds: rehearsal ? null : requestedSeconds,
     });
     if (!data.preview?.review) throw new Error('الجسر لم يعد معاينة صالحة للعرض.');
-    if (!rehearsal && data.preview.autoHideSeconds !== requestedSeconds) {
-      throw new Error('أعاد الجسر توقيتًا مختلفًا. راجع مدة العرض قبل المحاولة من جديد.');
+    const effectiveSeconds = data.preview.autoHideSeconds;
+    if (!Number.isSafeInteger(effectiveSeconds) || effectiveSeconds < 0) {
+      throw new Error('لم يرجع الجسر مدة عرض صالحة. أعد المعاينة.');
     }
-    setReview({ duration: requestedSeconds, rehearsal, plan: data.preview });
+    if (!rehearsal && requestedSeconds > 0 && effectiveSeconds === 0) {
+      throw new Error('لا يسمح إعداد القالب بالإخفاء التلقائي لهذا العاجل. يمكنك مراجعته عبر «عرض الآن».');
+    }
+    setReview({ requestedSeconds, rehearsal, plan: data.preview });
   }), [stationId, itemId, run]);
 
   const loadOptions = useCallback(() => run(async () => {
@@ -56,9 +60,10 @@ export function CgUrgentManual({ stationId, itemId, title, mode, replacementAvai
     if (!canAir || !replacementAvailable || review !== confirmed) return;
     setReview(undefined);
     try {
+      // The review binds both the requested duration and the duration enforced by the bridge.
       const result = await cgCommand<ManualResult>(stationId, '/urgent/manual', {
         action: confirmed.rehearsal ? 'rehearse' : 'show', itemId,
-        autoHideSeconds: confirmed.rehearsal ? null : confirmed.duration, review: confirmed.plan.review,
+        autoHideSeconds: confirmed.rehearsal ? null : confirmed.requestedSeconds, review: confirmed.plan.review,
       });
       if (result.rehearsalStarted && confirmed.rehearsal) setNotice('بدأت البروفة.');
       else if (result.sceneConfirmed === true) setNotice(result.autoHideFailed
@@ -94,7 +99,9 @@ export function CgUrgentManual({ stationId, itemId, title, mode, replacementAvai
         </div>
       </>}
       {review && <div className="space-y-2 border-t border-slate-200 pt-3">
-        <p>الطبقة {review.plan.layer} · {review.duration ? review.duration + ' ثانية' : 'إخفاء يدوي'}</p>
+        <p>الطبقة {review.plan.layer} · {review.plan.autoHideSeconds ? review.plan.autoHideSeconds + ' ثانية' : 'إخفاء يدوي'}</p>
+        {!review.rehearsal && review.plan.autoHideSeconds !== review.requestedSeconds &&
+          <p className="text-amber-800">يحدّد الجسر مدة الإخفاء التلقائي حسب سياسة القالب. ستُطبّق المدة المعروضة عند التأكيد.</p>}
         {Object.values(review.plan.values).map((value, index) => <p key={index} dir="auto">{value}</p>)}
         {review.plan.replacesGraphic && <p className="text-amber-800">سيستبدل المشهد {review.plan.graphicName || 'القائم'}.</p>}
         {review.plan.stopsRun && <p className="text-amber-800">سيوقف دورة العواجل الجارية.</p>}

@@ -1,3 +1,4 @@
+import { DatabaseMaintenance } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
 import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
@@ -175,11 +176,16 @@ function toEntityRow(raw: RawEntityRow): EntityRow {
  * the synchronous transaction boundary used by sync, authentication and scheduled jobs.
  */
 export class NewsroomDatabase {
+  readonly maintenance = new DatabaseMaintenance();
   readonly dataDir: string;
   readonly filePath: string;
   readonly backupsDir: string;
   readonly engine: DatabaseTarget['engine'];
-  private db!: Database.Database | PostgresDatabase;
+  private connection!: Database.Database | PostgresDatabase;
+  private get db() {
+    this.maintenance.checkConnection();
+    return this.connection;
+  }
   private referenceRows = new Map<CollectionName, Map<string, any>>();
   private decodeEntityRow = (raw: RawEntityRow): EntityRow => {
     const row = toEntityRow(raw);
@@ -228,10 +234,11 @@ export class NewsroomDatabase {
         try { this.verifyStartupIdentity(probe.prepare("SELECT value FROM meta WHERE key = 'db_id'").get()); }
         finally { probe.close(); }
       }
-      this.db = openSqliteDatabase(this.filePath);
+      const sqlite = openSqliteDatabase(this.filePath);
+      this.connection = sqlite;
       try {
-        this.db.pragma('secure_delete = ON');
-        if (this.storedSecrets.migrate(this.db)) this.db.pragma('wal_checkpoint(TRUNCATE)');
+        sqlite.pragma('secure_delete = ON');
+        if (this.storedSecrets.migrate(this.db)) sqlite.pragma('wal_checkpoint(TRUNCATE)');
       } catch (error) {
         this.db.close();
         throw error;
@@ -249,7 +256,7 @@ export class NewsroomDatabase {
       }
       initializePostgresSchema(postgres);
       this.storedSecrets.migrate(postgres);
-      this.db = postgres;
+      this.connection = postgres;
       this.readPool = new PostgresReadPool(this.postgresUrl, postgres.schema);
     } catch (error) {
       postgres.close();
@@ -297,7 +304,7 @@ export class NewsroomDatabase {
   close() {
     void this.readPool?.close().catch(() => {});
     this.readPool = undefined;
-    if (this.db?.open) this.db.close();
+    if (this.connection?.open) this.connection.close();
   }
 
   transaction<T>(fn: () => T): T {

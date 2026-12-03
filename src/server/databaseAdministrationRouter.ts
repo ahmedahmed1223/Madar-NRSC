@@ -12,6 +12,7 @@ import { DEMO_COLLECTIONS, demoInventory, demoUsersPresent, removeDemoData, seed
 import { logger, getRecentErrors, errorJournalHealth } from './logger';
 import { backupStatus } from './databaseDiagnostics';
 import { withBackupSource, databaseOperationLock, DatabaseOperationBusy, rehearseBackup } from './databaseRecovery';
+import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { DatabaseConfirmations, ConfirmationFailures } from './databaseConfirmation';
 import { reconcileBackupIncidents } from './backupIncidents';
 import { BackupDestinationRequired, createFullBackup } from './backupDelivery';
@@ -122,6 +123,14 @@ export function databaseAdministrationRouter(options: {
       throw error;
     }
   };
+  const exclusiveDatabaseWork = async (work: () => Promise<void>) => {
+    try { await db.maintenance.exclusive(work); }
+    catch (error) {
+      if (error instanceof DatabaseMaintenanceBusy) throw new HttpError(409, 'لم تنتهِ العمليات الجارية؛ أعد المحاولة بعد اكتمال الحفظ والرفع', 'DATABASE_BUSY');
+      throw error;
+    }
+  };
+
   app.post('/api/v1/db/backups/rehearse', dbAdmin, wrap(async (req, res) => {
     const fileName = req.body?.fileName;
     if (typeof fileName !== 'string') throw new HttpError(400, 'اسم النسخة مطلوب');
@@ -238,15 +247,20 @@ export function databaseAdministrationRouter(options: {
     dbAdmin,
     wrap(async (req, res) => {
       if (!config.allowDbReset) throw new HttpError(403, 'إعادة تهيئة قاعدة البيانات معطلة في بيئة الإنتاج (ALLOW_DB_RESET)', 'DISABLED');
-      try { await databaseWork(async () => {
-      authorizeDestructive(req, 'reset');
-      await safetyDatabaseSnapshot();
-      currentDatabaseActor(req); requireAirEnded(req);
-      db.deleteCollections(DEMO_COLLECTIONS.map(([c]) => c) as CollectionName[]);
-      db.setMeta('demo_seeded', '0');
-      db.setMeta('demo_removed', '0');
-      await seedDatabase(db, config);
-      }); } catch (error) {
+      try {
+        await databaseWork(async () => {
+          authorizeDestructive(req, 'reset');
+          await exclusiveDatabaseWork(async () => {
+            currentDatabaseActor(req); requireAirEnded(req);
+            await safetyDatabaseSnapshot();
+            currentDatabaseActor(req); requireAirEnded(req);
+            db.deleteCollections(DEMO_COLLECTIONS.map(([c]) => c) as CollectionName[]);
+            db.setMeta('demo_seeded', '0');
+            db.setMeta('demo_removed', '0');
+            await seedDatabase(db, config);
+          });
+        });
+      } catch (error) {
         try { audit(req.auth!.user, 'DB_RESET_FAILED', 'DATABASE', 'newsroom', 'SECURITY', 'تعذر إتمام إعادة تهيئة القاعدة', req.ip); }
         catch { logger.warn('database operation audit unavailable'); }
         if (error instanceof HttpError) throw error;
@@ -367,8 +381,12 @@ export function databaseAdministrationRouter(options: {
           try { sha256 = (await db.verifyBackup(fileName)).sha256; }
           catch { throw new HttpError(400, 'تعذر التحقق من النسخة المختارة'); }
           authorizeDestructive(req, 'restore', sha256);
-          await db.restoreBackup(fileName, config.backupRetention, sha256, () => { currentDatabaseActor(req); requireAirEnded(req); }, safetyDatabaseSnapshot);
-          initializeTrashRetention(db);
+          await exclusiveDatabaseWork(async () => {
+            const recheck = () => { currentDatabaseActor(req); requireAirEnded(req); };
+            recheck();
+            await db.restoreBackup(fileName, config.backupRetention, sha256, recheck, safetyDatabaseSnapshot);
+            initializeTrashRetention(db);
+          });
         });
       } catch (err: any) {
         try { audit(actor, 'DB_RESTORE_FAILED', 'DATABASE', 'newsroom', 'SECURITY', 'تعذر إتمام استعادة القاعدة', req.ip); }
