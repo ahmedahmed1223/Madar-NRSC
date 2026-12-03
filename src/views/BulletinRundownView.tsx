@@ -57,7 +57,9 @@ import { autocueDoc, bulletinPreparationDoc } from '../services/documents/produc
 import { canControlOnAir } from '../shared/onair';
 import {
   Bulletin,
-  BULLETIN_KINDS,
+  bulletinKindsOf,
+  bulletinStoryChoices,
+  bulletinStoryName,
   BulletinKind,
   bulletinAsShow,
   bulletinKindName,
@@ -69,7 +71,6 @@ import {
   isApprover,
   mmss,
   rankBetween,
-  STORY_TYPES,
   storyStatusName,
   STORY_STATUSES,
   storyStatusError,
@@ -102,7 +103,8 @@ const PULLABLE = ['APPROVED', 'SCHEDULED', 'PUBLISHED', 'UNDER_REVIEW'];
 const NEWS_STATUS: Record<string, string> = { APPROVED: 'معتمد', SCHEDULED: 'مجدول', PUBLISHED: 'منشور', UNDER_REVIEW: 'قيد المراجعة' };
 
 export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, onBack, onOpenOnAir, onOpenNews, editOnOpen, onEditOpened }) => {
-  useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media'], 1000);
+  useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media', 'settings'], 1000);
+  const settings = apiService.getSettings();
   const bulletin = apiService.getBulletins().find((b) => b.id === bulletinId);
   const all = apiService.getBulletinStories(bulletinId);
   const [showKilled, setShowKilled] = useState(false);
@@ -231,7 +233,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   const filteredStep = approvalStepFilter && approvalCounts.has(approvalStepFilter) ? approvalStepFilter : null;
   const visible = all.filter(
     (s) => (!filteredStep || (!s.killed && s.status === 'READY' && nextApprovalStep(bulletin, s)?.id === filteredStep)) &&
-      (showKilled || !s.killed) && (statusFilter === 'ALL' || s.status === statusFilter) && matchesQuery(rowQuery, s.slug, s.script, s.anchorName, s.writerName)
+      (showKilled || !s.killed) && (statusFilter === 'ALL' || s.status === statusFilter) && matchesQuery(rowQuery, s.slug, s.script, s.anchorName, s.writerName, bulletinStoryName(s, settings))
   );
   const air = all.filter((s) => !s.floated && !s.killed);
   const readinessIssues = evaluateBulletinReadiness(bulletin, all, apiService.getNews(), apiService.getMedia(), new Date());
@@ -257,9 +259,9 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
     (story.writerId === currentUser.id || !story.writerId) && story.script.trim() &&
     !storyStatusError(story, { ...story, status: 'READY' }, bulletin, actor));
 
-  const addStory = (type: StoryType) => {
+  const addStory = (type: StoryType, storyKindId?: string) => {
     setAddMenu(false);
-    setEditing({ bulletinId: bulletin.id, type, slug: '', script: '', status: 'DRAFT', anchorName: '' });
+    setEditing({ bulletinId: bulletin.id, type, storyKindId, slug: '', script: '', status: 'DRAFT', anchorName: '' });
   };
 
   /** Dropping a story rewrites only its rank (between its new neighbours); the move can be undone. */
@@ -449,7 +451,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
         studioName: bulletin.studioName,
         days: [],
         autoCreate: false,
-        stories: air.sort(byRank).map((s) => ({ slug: s.slug, type: s.type, manualSeconds: storyTypeOf(s.type).manual ? s.manualSeconds : undefined })),
+        stories: air.sort(byRank).map((s) => ({ slug: s.slug, type: s.type, storyKindId: s.storyKindId, manualSeconds: storyTypeOf(s.type).manual ? s.manualSeconds : undefined })),
       });
       await confirmedWrite('bulletinFormats', saved.id);
       flash(true, 'حُفظت بنية النشرة كقالب؛ حدد أيام جدولته من «القوالب والجدولة»');
@@ -458,7 +460,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   };
 
   const users = apiService.getUsers().filter((u) => u.isActive !== false);
-  const show = bulletinAsShow(bulletin, all, liveId || undefined);
+  const show = bulletinAsShow(bulletin, all, liveId || undefined, settings);
   const delta = timingDelta(timing.overUnder, 10);
 
   return (
@@ -473,7 +475,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
             <div className="min-w-0">
               <h1 className="text-lg sm:text-xl font-bold text-slate-800">{bulletin.title}</h1>
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-2xs text-slate-500">
-                <span className="font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800">{bulletinKindName(bulletin.kind)}</span>
+                <span className="font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800">{bulletinKindName(bulletin.kind, settings)}</span>
                 {onAir?.status === 'LIVE' && <span className="font-bold px-2 py-0.5 rounded bg-red-600 text-white">على الهواء</span>}
                 {bulletin.status === 'DONE' && <span className="font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">أُذيعت</span>}
                 <span>
@@ -548,7 +550,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-2xs">
-          <span className="font-bold text-slate-700">{countLabel(air.length, { ...AR.story, zero: 'لا قصص' })} على الهواء</span>
+          <span className="font-bold text-slate-700">{countLabel(air.length, { ...AR.story, zero: 'لا قصص' })} في ترتيب البث</span>
           <span className="text-emerald-700 font-bold">{approvedCount} معتمدة</span>
           {readyCount > 0 && <span className="text-amber-700 font-bold">{readyCount} بانتظار الاعتماد{myApprovals > 0 ? ` (${myApprovals} بانتظارك)` : ''}</span>}
           <span className="text-slate-500">مسار الاعتماد: {approvalStepsOf(bulletin).map((st) => approvalStepName(st, bulletin)).join(' ← ')}</span>
@@ -647,8 +649,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               event.preventDefault();
               items[destination]?.focus();
             }} className="absolute top-full mt-1 right-0 z-20 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid gap-1 w-64 max-w-[calc(100vw-2rem)] max-h-[50vh] overflow-auto">
-              {STORY_TYPES.map((t) => (
-                <button key={t.id} type="button" role="menuitem" tabIndex={-1} onClick={() => { addMenuTrigger.current?.focus(); addStory(t.id); }} className="min-h-11 text-right px-2 py-1.5 rounded-lg hover:bg-blue-50 focus:bg-blue-50 text-xs">
+              {bulletinStoryChoices(settings).map((t) => (
+                <button key={t.id} type="button" role="menuitem" tabIndex={-1} onClick={() => { addMenuTrigger.current?.focus(); addStory(t.base, t.id === t.base ? undefined : t.id); }} className="min-h-11 text-right px-2 py-1.5 rounded-lg hover:bg-blue-50 focus:bg-blue-50 text-xs">
                   <span className="font-mono font-bold text-blue-700">{t.code}</span> {t.name}
                 </button>
               ))}
@@ -721,7 +723,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               const st = storyTiming(s, pace?.wpm);
               const row = timing.rows.get(s.id);
               const n = air.findIndex((x) => x.id === s.id);
-              const t = storyTypeOf(s.type);
+              const t = { ...storyTypeOf(s.type, settings), name: bulletinStoryName(s, settings) };
               const news = s.newsId ? apiService.getNews().find((x) => x.id === s.newsId) : undefined;
               const changed = !!news && !!s.newsUpdatedAt && news.updatedAt > s.newsUpdatedAt;
               const lock = lockOf(s.id);
@@ -761,7 +763,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                       {s.slug}
                     </button>
                     <div className="flex flex-wrap gap-1 mt-0.5">
-                      <span className="sm:hidden text-2xs font-mono font-bold text-blue-700" title={t.name}>{t.code}</span>
+                      <span className="sm:hidden text-xs font-semibold text-blue-700" title={t.code}>{t.name}</span>
                       {s.floated && <span className="text-2xs font-bold text-slate-500">عائمة (خارج التوقيت)</span>}
                       {s.killed && <span className="text-2xs font-bold text-rose-500">مستبعدة</span>}
                       {changed && <span className="text-2xs font-bold text-blue-700">تحدّث الخبر</span>}
@@ -776,8 +778,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                       )}
                     </div>
                   </td>
-                  <td className="p-2 text-center font-mono font-bold text-blue-700 hidden sm:table-cell" title={t.name}>
-                    {t.code}
+                  <td className="p-2 text-center font-semibold text-blue-700 hidden sm:table-cell" title={t.code}>
+                    {t.name}
                   </td>
                   <td className="p-2 hidden lg:table-cell">
                     {s.anchorName || <span className="text-slate-500" title="مذيع النشرة؛ لم يُحدَّد مذيع لهذه القصة">{storyPresenter(bulletin, s)}</span>}
@@ -1069,7 +1071,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               <label className="block text-xs font-bold text-slate-700">
                 النوع
                 <select value={meta.kind} onChange={(e) => setMeta({ ...meta, kind: e.target.value as BulletinKind })} className="mt-1 w-full px-2 py-2.5 border border-slate-300 rounded-xl text-xs bg-white">
-                  {BULLETIN_KINDS.map((k) => (
+                  {bulletinKindsOf(settings).map((k) => (
                     <option key={k.id} value={k.id}>
                       {k.name}
                     </option>

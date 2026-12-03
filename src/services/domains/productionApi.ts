@@ -96,6 +96,8 @@ export function createProductionApi(deps: ApiDomainDeps) {
       shortName: program.shortName || program.name || '',
       description: program.description || '',
       coverImageUrl: program.coverImageUrl || '',
+      broadcastCadence: program.broadcastCadence,
+      isExclusive: program.isExclusive,
       typeId: program.typeId || 'pt-1',
       typeName: program.typeName || 'نشرة إخبارية',
       presenterId: program.presenterId || currentUser.id,
@@ -405,7 +407,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
       ...(data.editorId !== undefined ? { editorName: editor?.fullName } : {}),
       updatedAt: now,
     } as Bulletin;
-    const err = bulletinError(next);
+    const err = bulletinError(next, deps.getSettings());
     if (err) throw new Error(err);
     if (idx >= 0) all[idx] = next;
     else all.push(next);
@@ -443,7 +445,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
       updatedAt: now,
     } as BulletinStory;
     // Same approval chain as the server: one sign-off per step, in order.
-    const err = storyError(next) || storyStatusError(before, next, bulletin, actor) || (!actor.canEdit && !isApprover(bulletin, actor) ? 'صلاحياتك لا تسمح بتعديل قصص النشرة' : null);
+    const err = storyError(next, deps.getSettings()) || storyStatusError(before, next, bulletin, actor) || (!actor.canEdit && !isApprover(bulletin, actor) ? 'صلاحياتك لا تسمح بتعديل قصص النشرة' : null);
     if (err) throw new Error(err);
     let approvals = [...(before?.approvals || [])];
     if (before && storyContentChanged(before, next) && !isApprover(bulletin, actor, before)) {
@@ -505,7 +507,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
       ...(data.editorId !== undefined ? { editorName: editor?.fullName } : {}),
       updatedAt: now,
     } as BulletinFormat;
-    const err = formatError(next);
+    const err = formatError(next, deps.getSettings());
     if (err) throw new Error(err);
     if (idx >= 0) all[idx] = next;
     else all.push(next);
@@ -543,7 +545,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const current = new Map(deps.getOnAirStates().filter((state) => state.status === 'LIVE').map((state) => [state.episodeId, state.currentSegmentId]));
     return [
       ...getEpisodes(),
-      ...getBulletins().map((b) => bulletinAsShow(b, stories.filter((x) => x.bulletinId === b.id), current.get(b.id))),
+      ...getBulletins().map((b) => bulletinAsShow(b, stories.filter((x) => x.bulletinId === b.id), current.get(b.id), deps.getSettings())),
     ];
   }
 

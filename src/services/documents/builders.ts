@@ -16,7 +16,7 @@ import {
   BulletinStory,
   bulletinTiming,
   clockOf,
-  GRAPHIC_KINDS,
+  bulletinGraphicKindsOf,
   mmss,
   plainText,
   readSeconds,
@@ -44,6 +44,7 @@ import type { AsRunShow } from '../../shared/asrun';
 import { fileNameOf } from './model';
 
 export interface DocContext {
+  bulletinTypes?: import('../../shared/bulletins').BulletinTypeSettings;
   organization?: string;
   user?: Pick<User, 'fullName'> | null;
   now?: Date;
@@ -189,8 +190,8 @@ export function newsListDoc(items: NewsItem[], label: string, ctx: DocContext): 
 // Bulletins
 // ---------------------------------------------------------------------------
 
-const bulletinSubtitle = (b: Bulletin) =>
-  `${bulletinKindName(b.kind)} · ${arabicDate(b.date)} · ${b.startTime} · المحرر: ${b.editorName || '—'} · التقديم: ${b.anchors.join('، ') || '—'}${b.studioName ? ` · ${b.studioName}` : ''}`;
+const bulletinSubtitle = (b: Bulletin, ctx: DocContext) =>
+  `${bulletinKindName(b.kind, ctx.bulletinTypes)} · ${arabicDate(b.date)} · ${b.startTime} · المحرر: ${b.editorName || '—'} · التقديم: ${b.anchors.join('، ') || '—'}${b.studioName ? ` · ${b.studioName}` : ''}`;
 
 /** The rundown sheet for the director and control room. */
 export function bulletinRundownDoc(b: Bulletin, stories: BulletinStory[], ctx: DocContext): DocSpec {
@@ -220,7 +221,7 @@ export function bulletinRundownDoc(b: Bulletin, stories: BulletinStory[], ctx: D
   });
   return {
     title: b.title,
-    subtitle: bulletinSubtitle(b),
+    subtitle: bulletinSubtitle(b, ctx),
     fileName: fileNameOf('رانداون', b.title),
     orientation: 'landscape',
     organization: ctx.organization,
@@ -254,7 +255,7 @@ export function anchorScriptsDoc(b: Bulletin, stories: BulletinStory[], ctx: Doc
   const blocks: DocBlock[] = [];
   list.forEach((s, i) => {
     if (i > 0) blocks.push({ t: 'pagebreak' });
-    const type = storyTypeOf(s.type);
+    const type = storyTypeOf(s.type, ctx.bulletinTypes);
     blocks.push(
       { t: 'heading', text: `${i + 1}. ${s.slug} [${type.code}] — ${s.anchorName || b.anchors[0] || ''}` },
       ...(s.status !== 'APPROVED' ? [{ t: 'paragraph' as const, text: `⚠ ${storyStatusName(s.status)} — لم تُعتمد بعد`, bold: true }] : []),
@@ -265,7 +266,7 @@ export function anchorScriptsDoc(b: Bulletin, stories: BulletinStory[], ctx: Doc
   });
   return {
     title: `نصوص المذيع — ${b.title}`,
-    subtitle: bulletinSubtitle(b),
+    subtitle: bulletinSubtitle(b, ctx),
     fileName: fileNameOf('نصوص المذيع', b.title),
     organization: ctx.organization,
     footerNote: stamp(ctx),
@@ -277,11 +278,11 @@ export function anchorScriptsDoc(b: Bulletin, stories: BulletinStory[], ctx: Doc
 export function bulletinGraphicsDoc(b: Bulletin, stories: BulletinStory[], ctx: DocContext): DocSpec {
   const rows: TableRow[] = [];
   airStories(stories).forEach((s, i) =>
-    (s.graphics || []).forEach((g) => rows.push({ cells: [String(i + 1), s.slug, GRAPHIC_KINDS.find((k) => k.id === g.kind)?.name || g.kind, g.lines.join('\n')] }))
+    (s.graphics || []).forEach((g) => rows.push({ cells: [String(i + 1), s.slug, bulletinGraphicKindsOf(ctx.bulletinTypes).find((k) => k.id === g.kind)?.name || g.kind, g.lines.join('\n')] }))
   );
   return {
     title: `قائمة الشارات — ${b.title}`,
-    subtitle: bulletinSubtitle(b),
+    subtitle: bulletinSubtitle(b, ctx),
     fileName: fileNameOf('شارات', b.title),
     organization: ctx.organization,
     footerNote: stamp(ctx),

@@ -1,4 +1,5 @@
 import { arabicDate } from './dates';
+import { normalizeArabic } from './search';
 import { anchorScriptWords } from './presenterTiming';
 import type { BulletinMediaReview } from './bulletinMediaReview';
 
@@ -27,7 +28,11 @@ export const STORY_TYPES = [
   { id: 'BREAK', name: 'فاصل', code: 'BRK', hint: 'فاصل إعلاني', read: false, clip: false, manual: true },
 ] as const;
 export type StoryType = (typeof STORY_TYPES)[number]['id'];
-export const storyTypeOf = (id?: string) => STORY_TYPES.find((t) => t.id === id) || STORY_TYPES[0];
+export function storyTypeOf(id?: string, settings?: BulletinTypeSettings | null) {
+  const type = STORY_TYPES.find(item => item.id === id) || STORY_TYPES[0];
+  const name = settings?.bulletinStoryLabels?.[type.id];
+  return name ? { ...type, name } : type;
+}
 
 export const STORY_STATUSES = [
   { id: 'DRAFT', name: 'مسودة' },
@@ -56,8 +61,80 @@ export const BULLETIN_KINDS = [
   { id: 'HOURLY', name: 'نشرة الساعة' },
   { id: 'SPECIAL', name: 'تغطية خاصة' },
 ] as const;
-export type BulletinKind = (typeof BULLETIN_KINDS)[number]['id'];
-export const bulletinKindName = (id?: string) => BULLETIN_KINDS.find((k) => k.id === id)?.name || 'نشرة';
+export type BulletinKind = string;
+export interface BulletinKindDefinition { id: BulletinKind; name: string }
+export interface BulletinTypeSettings {
+  bulletinKinds?: BulletinKindDefinition[];
+  bulletinStoryKinds?: { id: string; name: string; base: StoryType }[];
+  bulletinStoryLabels?: Partial<Record<StoryType, string>>;
+  bulletinGraphicLabels?: Partial<Record<GraphicKind, string>>;
+}
+type BulletinCatalog = BulletinTypeSettings | null | undefined;
+export const BULLETIN_KIND_ID = /^(?:MAIN|BRIEF|HOURLY|SPECIAL|bkind-[A-Za-z0-9_-]{1,64})$/;
+
+export function bulletinKindsOf(settings?: BulletinCatalog): BulletinKindDefinition[] {
+  const kinds = new Map<BulletinKind, BulletinKindDefinition>(BULLETIN_KINDS.map(kind => [kind.id, kind]));
+  for (const kind of settings?.bulletinKinds || []) kinds.set(kind.id, kind);
+  return [...kinds.values()];
+}
+
+export const bulletinKindName = (id?: string, settings?: BulletinCatalog) => bulletinKindsOf(settings).find(kind => kind.id === id)?.name || 'نشرة';
+export const bulletinStoryTypesOf = (settings?: BulletinCatalog) => STORY_TYPES.map(item => ({ ...item, name: settings?.bulletinStoryLabels?.[item.id] || item.name }));
+export const BULLETIN_STORY_KIND_ID = /^bsk-[A-Za-z0-9_-]{1,64}$/;
+export function bulletinStoryChoices(settings?: BulletinCatalog) {
+  const bases = bulletinStoryTypesOf(settings);
+  const custom = (settings?.bulletinStoryKinds || []).map(kind => ({
+    ...storyTypeOf(kind.base, settings), id: kind.id, name: kind.name, base: kind.base,
+  }));
+  return [...bases.map(item => ({ ...item, id: String(item.id), base: item.id })), ...custom];
+}
+export function bulletinStoryChoice(id: string, settings?: BulletinCatalog) {
+  const choice = bulletinStoryChoices(settings).find(item => item.id === id);
+  return choice ? { type: choice.base, storyKindId: choice.id === choice.base ? undefined : choice.id } : null;
+}
+export function bulletinStoryName(story: { type: StoryType; storyKindId?: string }, settings?: BulletinCatalog) {
+  return settings?.bulletinStoryKinds?.find(kind => kind.id === story.storyKindId && kind.base === story.type)?.name
+    ?? storyTypeOf(story.type, settings).name;
+}
+export const bulletinGraphicKindsOf = (settings?: BulletinCatalog) => GRAPHIC_KINDS.map(item => ({ ...item, name: settings?.bulletinGraphicLabels?.[item.id] || item.name }));
+
+const validTypeName = (value: unknown): value is string => typeof value === 'string' && !!normalizeArabic(value).trim() && value.length <= 80;
+
+function typeLabelsError(value: unknown, fixed: readonly { id: string; name: string }[]) {
+  if (value === undefined) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.entries(value).some(([key, name]) => !fixed.some(item => item.id === key) || !validTypeName(name))) {
+    return 'أسماء أنواع الفقرات أو الشارات غير صالحة';
+  }
+  const overrides = value as Record<string, string>;
+  const names = fixed.map(item => normalizeArabic(overrides[item.id] || item.name).trim());
+  return new Set(names).size === names.length ? null : 'يوجد اسم عرض مكرر في هذه القائمة';
+}
+
+export function bulletinTypeSettingsError(settings: BulletinTypeSettings, previous?: BulletinTypeSettings) {
+  const kinds = settings.bulletinKinds;
+  if (kinds !== undefined && (!Array.isArray(kinds) || kinds.length > 40 ||
+      kinds.some(item => !item || typeof item.id !== 'string' || !BULLETIN_KIND_ID.test(item.id) || !validTypeName(item.name)) ||
+      new Set(kinds.map(item => item.id)).size !== kinds.length)) return 'أنواع النشرات غير صالحة أو تتجاوز الحد المسموح';
+  const known = bulletinKindsOf(settings);
+  const names = known.map(item => normalizeArabic(item.name).trim());
+  if (new Set(names).size !== names.length) return 'اسم نوع النشرة موجود بالفعل';
+  if (bulletinKindsOf(previous).some(item => !known.some(kind => kind.id === item.id))) return 'يمكن تعديل أسماء الأنواع مع الحفاظ على ارتباط النشرات والقوالب بها';
+  const invalidLabels = typeLabelsError(settings.bulletinStoryLabels, STORY_TYPES) || typeLabelsError(settings.bulletinGraphicLabels, GRAPHIC_KINDS);
+  if (invalidLabels) return invalidLabels;
+  const variants = settings.bulletinStoryKinds ?? [];
+  if (!Array.isArray(variants) || variants.length > 40 || variants.some(item =>
+    !item || typeof item.id !== 'string' || !BULLETIN_STORY_KIND_ID.test(item.id) || !validTypeName(item.name) ||
+    !STORY_TYPES.some(base => base.id === item.base)) || new Set(variants.map(item => item.id)).size !== variants.length) {
+    return 'أنواع القصص المخصصة غير صالحة أو تتجاوز الحد المسموح';
+  }
+  const storyNames = bulletinStoryChoices(settings).map(item => normalizeArabic(item.name).trim());
+  if (new Set(storyNames).size !== storyNames.length) return 'اسم نوع القصة موجود بالفعل';
+  if (previous?.bulletinStoryKinds?.some(old => !variants.some(item => item.id === old.id && item.base === old.base))) {
+    return 'يمكن تعديل اسم نوع القصة مع الاحتفاظ بأساسه التشغيلي وارتباطه بالقصص السابقة';
+  }
+  return null;
+}
 
 export const BULLETIN_STATUSES = [
   { id: 'PLANNING', name: 'قيد الإعداد' },
@@ -100,6 +177,7 @@ export interface BulletinStory {
   rank: number;
   slug: string;
   type: StoryType;
+  storyKindId?: string;
   anchorName?: string;
   /** What the anchor reads (intro / link / full reader). */
   script: string;
@@ -157,7 +235,7 @@ export interface BulletinFormat {
   anchors?: string[];
   studioName?: string;
   approvalSteps?: ApprovalStep[];
-  stories: { slug: string; type: StoryType; manualSeconds?: number; script?: string }[];
+  stories: { slug: string; type: StoryType; storyKindId?: string; manualSeconds?: number; script?: string }[];
   createdAt?: string;
   updatedAt?: string;
   deletedAt?: string | null;
@@ -253,7 +331,7 @@ export function rankBetween(before?: number, after?: number): number {
 // Rules
 // ---------------------------------------------------------------------------
 
-const CONTENT_FIELDS = ['slug', 'type', 'script', 'clipMediaId', 'clipSeconds', 'manualSeconds', 'graphics', 'anchorName'] as const;
+const CONTENT_FIELDS = ['slug', 'type', 'storyKindId', 'script', 'clipMediaId', 'clipSeconds', 'manualSeconds', 'graphics', 'anchorName'] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 export const storyContentChanged = (before: any, after: any) =>
   CONTENT_FIELDS.some((k) => !same(before?.[k], after?.[k])) ||
@@ -378,10 +456,17 @@ export function approvalStepsError(steps: any): string | null {
   return null;
 }
 
-export function storyError(s: any): string | null {
+function validStoryKind(story: { type: StoryType; storyKindId?: string }, settings?: BulletinCatalog) {
+  return story.storyKindId === undefined || !!settings?.bulletinStoryKinds?.some(
+    item => item.id === story.storyKindId && item.base === story.type,
+  );
+}
+
+export function storyError(s: any, settings?: BulletinCatalog): string | null {
   if (!s || typeof s.bulletinId !== 'string' || !s.bulletinId) return 'القصة غير مرتبطة بنشرة';
   if (typeof s.slug !== 'string' || !s.slug.trim() || s.slug.length > 200) return 'عنوان القصة (Slug) مطلوب';
   if (!STORY_TYPES.some((t) => t.id === s.type)) return 'نوع القصة غير معروف';
+  if (!validStoryKind(s, settings)) return 'نوع القصة المخصص غير معروف أو لا يطابق أساسه التشغيلي';
   if (!STORY_STATUSES.some((t) => t.id === s.status)) return 'حالة القصة غير معروفة';
   if (typeof s.rank !== 'number' || !Number.isFinite(s.rank)) return 'ترتيب القصة غير صالح';
   if (typeof s.script !== 'string' || s.script.length > 20000) return 'نص القصة غير صالح';
@@ -409,23 +494,24 @@ export function storyStatusError(before: any, after: any, bulletin: any, actor: 
   return actor.canEdit ? null : 'صلاحياتك لا تسمح بتعديل قصص النشرة';
 }
 
-export function bulletinError(b: any): string | null {
+export function bulletinError(b: any, settings?: BulletinCatalog): string | null {
   if (!b || typeof b.title !== 'string' || !b.title.trim()) return 'عنوان النشرة مطلوب';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '')) return 'تاريخ النشرة غير صالح';
   if (!/^\d{2}:\d{2}$/.test(b.startTime || '')) return 'موعد النشرة غير صالح';
   if (!(Number(b.plannedSeconds) > 0) || b.plannedSeconds > 6 * 3600) return 'مدة النشرة غير صالحة';
-  if (!BULLETIN_KINDS.some((k) => k.id === b.kind)) return 'نوع النشرة غير معروف';
+  if (!bulletinKindsOf(settings).some((k) => k.id === b.kind)) return 'نوع النشرة غير معروف';
   if (!BULLETIN_STATUSES.some((k) => k.id === b.status)) return 'حالة النشرة غير معروفة';
   if (!Array.isArray(b.anchors)) return 'المذيعون غير صالحين';
   return approvalStepsError(b.approvalSteps);
 }
 
-export function formatError(f: any): string | null {
+export function formatError(f: any, settings?: BulletinCatalog): string | null {
   if (!f || typeof f.name !== 'string' || !f.name.trim()) return 'اسم القالب مطلوب';
+  if (!bulletinKindsOf(settings).some(kind => kind.id === f.kind)) return 'نوع النشرة في القالب غير معروف';
   if (!/^\d{2}:\d{2}$/.test(f.startTime || '')) return 'موعد القالب غير صالح';
   if (!(Number(f.plannedSeconds) > 0)) return 'مدة القالب غير صالحة';
   if (!Array.isArray(f.days) || f.days.some((d: any) => !Number.isInteger(d) || d < 0 || d > 6)) return 'أيام الجدولة غير صالحة';
-  if (!Array.isArray(f.stories) || f.stories.length > 80 || f.stories.some((s: any) => !s?.slug || !STORY_TYPES.some((t) => t.id === s.type))) return 'قصص القالب غير صالحة';
+  if (!Array.isArray(f.stories) || f.stories.length > 80 || f.stories.some((s: any) => !s?.slug || !STORY_TYPES.some((t) => t.id === s.type) || !validStoryKind(s, settings))) return 'قصص القالب غير صالحة';
   return approvalStepsError(f.approvalSteps);
 }
 
@@ -471,6 +557,7 @@ export function bulletinFromFormat(
     rank: (i + 1) * 1000,
     slug: s.slug,
     type: s.type,
+    storyKindId: s.storyKindId,
     script: s.script || '',
     manualSeconds: s.manualSeconds,
     status: 'DRAFT' as const,
@@ -493,7 +580,7 @@ export function headlinesFrom(stories: BulletinStory[], count = 4): string {
 }
 
 /** A bulletin as a playable show for on-air mode, the studio screen and the prompter. */
-export function bulletinAsShow(b: Bulletin, stories: BulletinStory[], activeStoryId?: string) {
+export function bulletinAsShow(b: Bulletin, stories: BulletinStory[], activeStoryId?: string, settings?: BulletinCatalog) {
   const ordered = airStories(stories);
   // The live slot finishes under the director's control, even when removed from future takes.
   const active = activeStoryId && stories.find(story => story.id === activeStoryId && !story.deletedAt && (story.floated || story.killed));
@@ -505,7 +592,7 @@ export function bulletinAsShow(b: Bulletin, stories: BulletinStory[], activeStor
     id: b.id,
     kind: 'bulletin' as const,
     title: b.title,
-    programName: bulletinKindName(b.kind),
+    programName: bulletinKindName(b.kind, settings),
     broadcastDate: b.date,
     startTime: b.startTime,
     status: b.status === 'ON_AIR' ? 'ON_AIR' : b.status === 'DONE' ? 'BROADCASTED' : 'READY_FOR_BROADCAST',

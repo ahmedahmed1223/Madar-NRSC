@@ -304,6 +304,9 @@ export interface Program {
   coverImageUrl: string;
   typeId: string;
   typeName?: string;
+  /** Editorial classification. Actual transmission dates use episodes and the broadcast schedule. */
+  broadcastCadence?: import('../shared/programClassification').ProgramCadence;
+  isExclusive?: boolean;
   presenterId: string;
   presenterName?: string;
   producerId: string;
@@ -638,6 +641,10 @@ export interface AuditLog {
 }
 
 export interface SystemSettings {
+  bulletinKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinKinds'];
+  bulletinStoryKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryKinds'];
+  bulletinStoryLabels?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryLabels'];
+  bulletinGraphicLabels?: import('../shared/bulletins').BulletinTypeSettings['bulletinGraphicLabels'];
   colorPalette?: import('../shared/appearancePalette').ColorPalette;
   moduleAccess?: import('../shared/moduleAccess').ModuleAccessSettings;
   editorialPublishing?: import('../shared/editorialStylebook').EditorialPublishingSettings;

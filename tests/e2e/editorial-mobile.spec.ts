@@ -31,8 +31,7 @@ for (const width of [390, 768, 1440]) {
     await page.getByRole('alertdialog').getByRole('button', { name: 'تجاهل التغييرات', exact: true }).click();
     await form.getByRole('button', { name: 'إغلاق', exact: true }).click();
     await page.getByRole('button', { name: 'العودة للنشرات', exact: true }).click();
-    if (width < 640) await page.getByRole('combobox', { name: 'أقسام النشرات', exact: true }).selectOption('WORK');
-    else await page.getByRole('tab', { name: 'مساحة العمل', exact: true }).click();
+    await page.getByRole('tab', { name: 'مساحة العمل', exact: true }).click();
     const workspace = page.getByRole('region', { name: 'مساحة عمل مدير النشرة' });
     await expect(workspace.getByRole('heading', { name: 'متابعة إعداد النشرات' })).toBeVisible();
     await expect(workspace.getByRole('button', { name: /^نواقص الجاهزية/ })).toBeVisible();

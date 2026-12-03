@@ -124,7 +124,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       .flatMap((d) => apiService.missingScheduledBulletins(d).map((f) => scheduledBulletinSlot(f, d)));
     return [
       ...episodes.filter((e) => !e.deletedAt).map((e) => episodeSlot(e as any)),
-      ...bulletins.map((b) => bulletinSlot(b, bulletinKindName(b.kind))),
+      ...bulletins.map((b) => bulletinSlot(b, bulletinKindName(b.kind, settings))),
       ...scheduled,
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps

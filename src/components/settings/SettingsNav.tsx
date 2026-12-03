@@ -2,7 +2,7 @@ import React from 'react';
 import { Activity, Building2, CalendarClock, Cloud, FileText, HardDrive, Layers, Network, NotebookPen, Palette, Rss, Settings, Tv, Users, Workflow, Search, X } from 'lucide-react';
 import { matchesQuery } from '../../shared/search';
 
-export type SettingsSection = 'cg' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
+export type SettingsSection = 'cg' | 'modules' | 'station' | 'stations' | 'structure' | 'departments' | 'workLog' | 'monitor' | 'editorial' | 'bulletins' | 'programme-types' | 'production' | 'airDisplay' | 'preferences' | 'system' | 'storage' | 'datetime' | 'categories' | 'sources' | 'data';
 type SectionGroup = 'org' | 'news' | 'system' | 'device';
 
 const GROUPS: { id: SectionGroup; label: string }[] = [
@@ -19,9 +19,11 @@ const SECTIONS: { id: SettingsSection; group: SectionGroup; label: string; hint:
   { id: 'structure', group: 'org', label: 'الهيكل التنظيمي', hint: 'المحطات والمجموعات والأقسام ورؤساؤها وعدد الزملاء', icon: Workflow },
   { id: 'workLog', group: 'org', label: 'إعدادات سجل العمل', hint: 'نماذج الإنجاز ومهلة التسجيل واعتماد مدير القسم', keywords: 'قوالب الانجازات حقول مخصصة سجل الأعمال', icon: NotebookPen },
   { id: 'editorial', group: 'news', label: 'الأخبار والتحرير', hint: 'قوالب الأخبار وأولوية الخبر ومدة العاجل ومدة الفقرة', icon: FileText },
+  { id: 'bulletins', group: 'news', label: 'النشرات', hint: 'إضافة أنواع النشرات وتعديل مسميات الفقرات والشارات', icon: Tv },
   { id: 'categories', group: 'news', label: 'تصنيفات الأخبار', hint: 'تصنيفات المواد الإخبارية وألوانها (غير الأقسام الإدارية)', icon: Layers },
   { id: 'sources', group: 'news', label: 'الوكالات والمصادر', hint: 'المصادر وخلاصات المصادر', icon: Rss },
-  { id: 'production', group: 'news', label: 'قوائم الإنتاج', hint: 'سير عمل المهام والتكليفات وقوائم الإنتاج وأنواع البرامج', icon: Users },
+  { id: 'production', group: 'news', label: 'قوائم الإنتاج', hint: 'سير عمل المهام والتكليفات وقوائم الإنتاج', icon: Users },
+  { id: 'programme-types', group: 'news', label: 'أنواع البرامج', hint: 'إضافة أنواع تُستخدم في البرامج والفلترة', keywords: 'حواري أسبوعي شهري حصري', icon: Layers },
   { id: 'airDisplay', group: 'news', label: 'عرض الهواء', hint: 'العرض التشغيلي ونص المذيع', icon: Tv },
   { id: 'datetime', group: 'news', label: 'التاريخ والوقت', hint: 'التوقيت الموحد والتقويم والساعة', icon: CalendarClock },
   { id: 'monitor', group: 'system', label: 'مراقبة النظام', hint: 'الجلسات النشطة والتخزين والمهام الدورية وما يحتاج تدخلاً', icon: Activity },

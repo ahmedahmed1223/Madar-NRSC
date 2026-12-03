@@ -22,14 +22,15 @@ import { MediaPicker } from '../media/MediaPicker';
 import {
   Bulletin,
   BulletinStory,
-  GRAPHIC_KINDS,
+  bulletinGraphicKindsOf,
+  bulletinStoryChoice,
+  bulletinStoryChoices,
   GraphicKind,
   isApprover,
   mmss,
   nextApprovalStep,
   plainText,
   readSeconds,
-  STORY_TYPES,
   StoryGraphic,
   storyStatusName,
   storyTiming,
@@ -91,6 +92,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
 
   const [slug, setSlug] = useState('');
   const [type, setType] = useState<StoryType>('READER');
+  const [storyKindId, setStoryKindId] = useState<string>();
   const [remoteGuest, setRemoteGuest] = useState<BulletinRemoteGuest>();
   const [anchorName, setAnchorName] = useState('');
   const [script, setScript] = useState('');
@@ -116,6 +118,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
   const loadSavedStory = (value: Partial<BulletinStory>, source: EntityRow | null) => {
     setSlug(value.slug || '');
     setType(value.type || 'READER');
+    setStoryKindId(value.storyKindId);
     setRemoteGuest(value.remoteGuest);
     setAnchorName(value.anchorName || '');
     setScript(value.script || '');
@@ -139,7 +142,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [story?.id, isOpen]);
 
-  const meta = storyTypeOf(type);
+  const editorialSettings = apiService.getSettings();
+  const meta = storyTypeOf(type, editorialSettings);
   const timing = storyTiming({ type, script, clipSeconds: Number(clipSeconds) || 0, manualSeconds: Number(manualSeconds) || 0 });
   const clip = useMemo(() => (clipMediaId ? apiService.getMedia().find((m) => m.id === clipMediaId) : undefined), [clipMediaId]);
   const news = savedStory?.newsId ? apiService.getNews().find((n) => n.id === savedStory.newsId) : undefined;
@@ -154,6 +158,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
     ...(savedStory?.wireId ? { wireId: savedStory.wireId } : {}),
     slug: slug.trim(),
     type,
+    storyKindId,
     remoteGuest: type === 'LIVE' || type === 'PHONE' ? remoteGuest : undefined,
     anchorName: anchorName.trim() || undefined,
     script,
@@ -165,9 +170,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || bulletin.id}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { slug, type, script, anchorName, clipMediaId: clipMediaId || '', clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
+    { slug, type, storyKindId, script, anchorName, clipMediaId: clipMediaId || '', clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
-      setSlug(value.slug); setType(value.type); setScript(value.script); setAnchorName(value.anchorName);
+      setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setAnchorName(value.anchorName);
       setClipMediaId(value.clipMediaId || undefined); setClipSeconds(value.clipSeconds); setManualSeconds(value.manualSeconds);
       setGraphics(value.graphics); setDirectorNotes(value.directorNotes); setNewsStamp(value.newsStamp || undefined); setSourceSnapshot(value.sourceSnapshot || undefined);
       setRemoteGuest(value.remoteGuest);
@@ -385,25 +390,19 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
           </div>
 
           <div>
-            <span className="block text-xs font-bold text-slate-700 mb-1">نوع القصة</span>
-            <div role="radiogroup" aria-label="نوع القصة" className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-1.5">
-              {STORY_TYPES.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={type === t.id}
-                  disabled={!canEdit}
-                  onClick={() => setType(t.id)}
-                  title={t.hint}
-                  className={`p-2 rounded-lg border text-right ${type === t.id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
-                >
-                  <span className="block text-2xs font-bold font-mono">{t.code}</span>
-                  <span className="block text-2xs">{t.name}</span>
-                </button>
-              ))}
-            </div>
-            <p className="text-2xs text-slate-500 mt-1">{meta.hint}</p>
+            <label htmlFor="bulletin-story-type" className="mb-1 block text-xs font-bold text-slate-700">نوع القصة</label>
+            <select id="bulletin-story-type" value={storyKindId || type} disabled={!canEdit}
+              aria-describedby="bulletin-story-type-help"
+              onChange={(event) => {
+                const choice = bulletinStoryChoice(event.target.value, editorialSettings);
+                if (!choice) return;
+                setType(choice.type);
+                setStoryKindId(choice.storyKindId);
+              }} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 disabled:opacity-75">
+              {bulletinStoryChoices(editorialSettings).map(choice =>
+                <option key={choice.id} value={choice.id}>{choice.name} · {choice.code}</option>)}
+            </select>
+            <p id="bulletin-story-type-help" className="mt-1 text-xs text-slate-600">{meta.hint}</p>
           </div>
           {story && (type === 'LIVE' || type === 'PHONE') && <BulletinGuestFields value={remoteGuest} onChange={setRemoteGuest} story={story} bulletinId={bulletin.id} editorId={bulletin.editorId} disabled={!canEdit || saving} />}
 
@@ -485,7 +484,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
                   onChange={(e) => setGraphic(i, { kind: e.target.value as GraphicKind })}
                   className="px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"
                 >
-                  {GRAPHIC_KINDS.map((k) => (
+                  {bulletinGraphicKindsOf(editorialSettings).map((k) => (
                     <option key={k.id} value={k.id}>
                       {k.name}
                     </option>

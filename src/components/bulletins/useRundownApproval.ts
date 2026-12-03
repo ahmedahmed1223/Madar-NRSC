@@ -19,7 +19,7 @@ export function approvalUnavailable(story: BulletinStory, bulletin: Bulletin, ac
   if (!isApprover(bulletin, actor, story)) return 'بانتظار اعتماد: ' + approvalStepName(step, bulletin);
   const lock = lockOf(story.id);
   if (lock) return (lock.userName ? 'القصة قيد التحرير لدى ' + lock.userName : 'القصة قيد التحرير لدى زميل آخر');
-  return storyError(story);
+  return storyError(story, apiService.getSettings());
 }
 
 export function useRundownApproval(bulletinId: string) {

@@ -1,3 +1,4 @@
+import { PROGRAM_CADENCES } from '../shared/programClassification';
 import { minutesLabel, segmentClock } from '../shared/durations';
 import { countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
@@ -156,7 +157,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
           <div className="space-y-4 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="px-3 py-1 bg-blue-600/80 backdrop-blur-md text-white font-bold text-xs rounded-lg border border-blue-400/30">
-                {program.typeName || 'برنامج تلفزيوني'}
+                {program.typeName || 'برنامج تلفزيوني'}{program.broadcastCadence ? ' · ' + PROGRAM_CADENCES[program.broadcastCadence] : ''}{program.isExclusive ? ' · حصري' : ''}
               </span>
               {program.status === 'ACTIVE' && (
                 <span className="px-3 py-1 bg-emerald-500/20 backdrop-blur-md text-emerald-300 font-semibold text-xs rounded-lg border border-emerald-400/30 flex items-center gap-1.5">

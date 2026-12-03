@@ -41,6 +41,7 @@ import { BackupReadinessSummary } from '../components/settings/BackupReadinessSu
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { StorageSettings } from '../components/settings/StorageSettings';
 import { ContributorDropLinkSettings } from '../components/settings/ContributorDropLinkSettings';
+import { BulletinTypesSettings } from '../components/settings/BulletinTypesSettings';
 import { ProgramTypesSettings } from '../components/settings/ProgramTypesSettings';
 import { dataStore } from '../services/dataStore';
 import {
@@ -769,8 +770,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ? () => navigateTo.emit('/cards') : undefined}
         /></SettingsPanelTarget>
       )}
+      {section === 'bulletins' && <BulletinTypesSettings />}
       {section === 'production' && <SettingsPanelTarget id="production-lists"><ProductionListsSettings currentUser={apiService.getCurrentUser()} /></SettingsPanelTarget>}
-      {section === 'production' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
+      {section === 'programme-types' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') &&
         RbacService.canUseModule(apiService.getCurrentUser(), 'programmes') && <SettingsPanelTarget id="programme-types"><ProgramTypesSettings currentUser={apiService.getCurrentUser()} /></SettingsPanelTarget>}
       {section === 'airDisplay' && <AirDisplaySettings />}
       {section === 'stations' && <StationsSettings />}

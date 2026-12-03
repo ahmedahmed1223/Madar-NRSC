@@ -2,7 +2,8 @@ import { BulletinImportWizard } from '../components/bulletins/BulletinImportWiza
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { ManagerWorkQueue, type WorkspaceDestination } from '../components/bulletins/ManagerWorkQueue';
 import { confirmDialog } from '../services/dialogs';
-import { FilterTabs } from '../components/common/FilterTabs';
+import { BulletinWorkspaceTabs } from '../components/bulletins/BulletinWorkspaceTabs';
+import { navigateTo } from '../services/uiEvents';
 import { ApprovalChainEditor } from '../components/bulletins/ApprovalChainEditor';
 import { confirmSaved } from '../services/confirmSave';
 import { notify } from '../services/notify';
@@ -23,14 +24,15 @@ import { AR, countLabel } from '../shared/arabicPlural';
 import { departmentIdOf } from '../shared/departments';
 import {
   Bulletin,
-  BULLETIN_KINDS,
+  bulletinKindsOf,
+  bulletinStoryChoice,
+  bulletinStoryChoices,
   BulletinFormat,
   BulletinKind,
   bulletinKindName,
   bulletinTiming,
   mmss,
   STORY_TYPES,
-  StoryType,
 } from '../shared/bulletins';
 
 interface Props {
@@ -73,7 +75,8 @@ const STATUS_TONE: Record<string, string> = {
 };
 
 export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) => {
-  useLiveData(['bulletins', 'bulletinStories', 'bulletinFormats', 'onAir']);
+  useLiveData(['bulletins', 'bulletinStories', 'bulletinFormats', 'onAir', 'settings']);
+  const settings = apiService.getSettings();
   const canManage = RbacService.hasPermission(currentUser, 'bulletins.manage');
   const [tab, setTab] = useState<'DAY' | 'FORMATS' | 'WORK'>('DAY');
   const [date, setDate] = useState(localDateString());
@@ -132,7 +135,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
     e.preventDefault();
     if (!form || creating) return;
     const base: Partial<Bulletin> = {
-      title: form.title.trim() || `${bulletinKindName(form.kind)} ${form.startTime}`,
+      title: form.title.trim() || `${bulletinKindName(form.kind, settings)} ${form.startTime}`,
       kind: form.kind,
       date: form.date,
       startTime: form.startTime,
@@ -242,23 +245,20 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
           </button>
           </div>
         )}
-        {canManage && tab === 'FORMATS' && (
-          <button type="button" onClick={() => editFormat()} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
+        {tab === 'FORMATS' && (
+          <div className="flex flex-wrap gap-2">
+            {RbacService.hasPermission(currentUser, 'system.settings') && <button type="button" onClick={() => navigateTo.emit('/settings/bulletins')}
+              className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 hover:bg-slate-50">
+              إدارة أنواع النشرات
+            </button>}
+          {canManage && <button type="button" onClick={() => editFormat()} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
             <Plus className="w-4 h-4" /> قالب جديد
-          </button>
+          </button>}
+          </div>
         )}
       </div>
 
-      <FilterTabs<"DAY" | "FORMATS" | "WORK">
-        label="أقسام النشرات"
-        active={tab}
-        onChange={setTab}
-        tabs={[
-          { id: 'DAY', label: 'نشرات اليوم', tone: 'blue' },
-          { id: 'WORK', label: 'مساحة العمل', tone: 'blue' },
-          { id: 'FORMATS', label: 'القوالب والجدولة', count: formats.length, tone: 'slate' },
-        ]}
-      />
+      <BulletinWorkspaceTabs selected={tab} onChange={setTab} />
 
       {message && (
         <p role="status" className={`text-xs font-bold rounded-xl p-2.5 border ${message.ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
@@ -266,6 +266,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
         </p>
       )}
 
+      <div role="tabpanel" id="bulletin-workspace-panel" aria-labelledby={'bulletin-tab-' + tab} className="min-w-0 space-y-4">
       {tab === 'WORK' && <ManagerWorkQueue currentUser={currentUser}
         onOpen={(id, destination) => openRundown(id, false, destination)}
         onShowSchedule={() => setTab('DAY')} onCreate={canManage ? openNew : undefined} />}
@@ -333,7 +334,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                           <span className="text-lg font-bold font-mono text-slate-800" dir="ltr">
                             {b.startTime}
                           </span>
-                          <span className="text-2xs font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">{bulletinKindName(b.kind)}</span>
+                          <span className="text-2xs font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">{bulletinKindName(b.kind, settings)}</span>
                         </div>
                         <h3 className="text-sm font-bold text-slate-800 mt-1 line-clamp-2 leading-snug" title={b.title}>{b.title}</h3>
                       </div>
@@ -400,7 +401,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                   <div>
                     <h3 className="text-sm font-bold text-slate-800">{f.name}</h3>
                     <p className="text-2xs text-slate-500">
-                      {bulletinKindName(f.kind)} · <span dir="ltr">{f.startTime}</span> · {countLabel(Math.round(f.plannedSeconds / 60), AR.minute)} · {countLabel(f.stories.length, { ...AR.story, zero: 'لا قصص' })}
+                      {bulletinKindName(f.kind, settings)} · <span dir="ltr">{f.startTime}</span> · {countLabel(Math.round(f.plannedSeconds / 60), AR.minute)} · {countLabel(f.stories.length, { ...AR.story, zero: 'لا قصص' })}
                     </p>
                   </div>
                   {canManage && (
@@ -447,6 +448,8 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
       )}
 
       {/* New bulletin */}
+      </div>
+
       <FormPage isOpen={importing} onClose={() => setImporting(false)} title="استيراد إعداد نشرة من Excel" maxWidth="5xl">
         {importing && <BulletinImportWizard defaultDate={date} onImported={async result => {
           try {
@@ -507,7 +510,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
               <label className="block text-xs font-bold text-slate-700">
                 النوع
                 <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as BulletinKind })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white">
-                  {BULLETIN_KINDS.map((k) => (
+                  {bulletinKindsOf(settings).map((k) => (
                     <option key={k.id} value={k.id}>
                       {k.name}
                     </option>
@@ -584,7 +587,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
               <label className="block text-xs font-bold text-slate-700">
                 النوع
                 <select value={formatDraft.kind} onChange={(e) => setFormatDraft({ ...formatDraft, kind: e.target.value as BulletinKind })} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white">
-                  {BULLETIN_KINDS.map((k) => (
+                  {bulletinKindsOf(settings).map((k) => (
                     <option key={k.id} value={k.id}>
                       {k.name}
                     </option>
@@ -648,8 +651,11 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                   {handle}
                   <span className="text-2xs font-mono text-slate-500 w-5">{i + 1}</span>
                   <input aria-label={`عنوان القصة ${i + 1}`} value={s.slug} onChange={(e) => setDraftStory(i, { slug: e.target.value })} className="flex-1 min-w-[8rem] px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs" />
-                  <select aria-label={`نوع القصة ${i + 1}`} value={s.type} onChange={(e) => setDraftStory(i, { type: e.target.value as StoryType })} className="px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
-                    {STORY_TYPES.map((t) => (
+                  <select aria-label={`نوع القصة ${i + 1}`} value={s.storyKindId || s.type} onChange={(e) => {
+                    const choice = bulletinStoryChoice(e.target.value, settings);
+                    if (choice) setDraftStory(i, choice);
+                  }} className="px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+                    {bulletinStoryChoices(settings).map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.code} — {t.name}
                       </option>

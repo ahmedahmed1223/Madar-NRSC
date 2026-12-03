@@ -1,3 +1,4 @@
+import { bulletinTypeSettingsError } from './bulletins';
 import type { SystemSettings } from '../types';
 import { validZone } from './dateFormat';
 import { stationGroupsError, stationsArchiveError, stationsError, stationsOf } from './stations';
@@ -26,6 +27,8 @@ export const INITIAL_SETTINGS: SystemSettings = {
 };
 
 export function settingsError(settings: Partial<SystemSettings>, previous?: Partial<SystemSettings>): string | null {
+  const bulletinError = bulletinTypeSettingsError(settings, previous);
+  if (bulletinError) return bulletinError;
   const retentionError = trashRetentionError(settings.trashRetentionDays);
   if (retentionError) return retentionError;
   const linkError = contributorDropLinkSettingsError(settings);

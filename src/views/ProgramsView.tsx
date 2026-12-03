@@ -1,3 +1,4 @@
+import { PROGRAM_CADENCES, type ProgramCadence } from '../shared/programClassification';
 import { minutesLabel } from '../shared/durations';
 import { confirmDialog } from '../services/dialogs';
 import { matchesQuery } from '../shared/search';
@@ -66,6 +67,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   const [shortName, setShortName] = useState('');
   const [description, setDescription] = useState('');
   const [typeId, setTypeId] = useState(programTypes[0]?.id || '');
+  const [broadcastCadence, setBroadcastCadence] = useState<ProgramCadence | ''>('');
+  const [isExclusive, setIsExclusive] = useState(false);
   const [presenterName, setPresenterName] = useState(currentUser.fullName);
   const [producerName, setProducerName] = useState(currentUser.fullName);
   const [broadcastDays, setBroadcastDays] = useState<string[]>(['الأحد']);
@@ -79,10 +82,10 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   const [teamMembers, setTeamMembers] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const draft = useFormDraft(`program:${currentUser.id}:${editingProgram?.id || 'new'}`, isModalOpen,
-    { name, shortName, description, typeId, presenterName, producerName, broadcastDays,
+    { name, shortName, description, typeId, broadcastCadence, isExclusive, presenterName, producerName, broadcastDays,
       broadcastTime, durationMinutes, channelName, studioName, coverImageUrl, status, notes, teamMembers }, value => {
       setName(value.name); setShortName(value.shortName); setDescription(value.description);
-      setTypeId(value.typeId); setPresenterName(value.presenterName); setProducerName(value.producerName);
+      setTypeId(value.typeId); setBroadcastCadence(value.broadcastCadence || ''); setIsExclusive(!!value.isExclusive); setPresenterName(value.presenterName); setProducerName(value.producerName);
       setBroadcastDays(value.broadcastDays); setBroadcastTime(value.broadcastTime);
       setDurationMinutes(value.durationMinutes); setChannelName(value.channelName);
       setStudioName(value.studioName); setCoverImageUrl(value.coverImageUrl);
@@ -98,6 +101,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
     setShortName('');
     setDescription('');
     setTypeId(programTypes[0]?.id || '');
+    setBroadcastCadence('');
+    setIsExclusive(false);
     setPresenterName(currentUser.fullName);
     setProducerName(currentUser.fullName);
     setBroadcastDays(['الأحد']);
@@ -118,6 +123,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
     setShortName(prog.shortName);
     setDescription(prog.description);
     setTypeId(prog.typeId);
+    setBroadcastCadence(prog.broadcastCadence || '');
+    setIsExclusive(!!prog.isExclusive);
     setPresenterName(prog.presenterName);
     setProducerName(prog.producerName);
     setBroadcastDays(prog.broadcastDays);
@@ -171,6 +178,8 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
       shortName: shortName || name,
       description,
       typeId,
+      broadcastCadence: broadcastCadence || undefined,
+      isExclusive,
       typeName: typeObj?.nameAr || typeObj?.name || 'نشرة إخبارية',
       presenterName,
       producerName,
@@ -279,6 +288,11 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
               </option>
             ))}
           </select>
+          {RbacService.hasPermission(currentUser, 'system.settings') && <button type="button"
+            onClick={() => navigateTo.emit('/settings/programme-types')}
+            className="min-h-11 px-2 text-xs font-semibold text-blue-700 underline sm:min-h-8">
+            إدارة أنواع البرامج
+          </button>}
         </div>
         <label className="grid min-w-24 gap-1 text-xs font-semibold text-slate-700">حالة البرنامج
           <select className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm" value={statusFilter} onChange={event => {
@@ -357,7 +371,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
                 <div className="absolute top-3 right-3 flex items-center gap-2">
                   <Badge variant="primary" size="sm">
-                    {prog.typeName}
+                    {prog.typeName}{prog.broadcastCadence ? ' · ' + PROGRAM_CADENCES[prog.broadcastCadence] : ''}{prog.isExclusive ? ' · حصري' : ''}
                   </Badge>
                 </div>
                 <div className="absolute bottom-3 right-3 left-3 text-white">
@@ -508,6 +522,18 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="grid min-w-0 flex-1 gap-1 text-xs font-bold text-slate-700">دورية العرض
+              <select value={broadcastCadence} onChange={event => setBroadcastCadence(event.target.value as ProgramCadence | '')}
+                className="min-h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                <option value="">غير محددة</option>
+                {Object.entries(PROGRAM_CADENCES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
+            <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={isExclusive}
+              onChange={event => setIsExclusive(event.target.checked)} /> برنامج حصري</label>
           </div>
 
           <div>

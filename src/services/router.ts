@@ -83,7 +83,7 @@ export function routeToPath(s: RouteState): string {
     case 'work-log-settings':
       return '/settings/work-log';
     case 'settings':
-      return s.focusId === 'monitor' || s.focusId === 'cg' ? '/settings/' + s.focusId : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
+      return s.focusId === 'monitor' || s.focusId === 'cg' || s.focusId === 'bulletins' || s.focusId === 'programme-types' ? '/settings/' + s.focusId : s.focusId === 'workLog' ? '/settings/work-log' : '/settings';
     case 'messages': {
       const { channel, messageId } = splitMessageFocus(s.focusId);
       if (channel && messageId) return messageEntryPath(channel, messageId);
