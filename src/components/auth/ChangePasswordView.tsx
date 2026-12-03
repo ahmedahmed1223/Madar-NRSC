@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { KeyRound, AlertCircle, Loader2, LogOut } from 'lucide-react';
+import { authClient } from '../../services/authClient';
 import { validatePasswordStrength } from '../../shared/passwords';
 import { PasswordFeedback, PasswordVisibilityButton } from './PasswordFields';
 
@@ -20,10 +21,11 @@ export const ChangePasswordView: React.FC<ChangePasswordViewProps> = ({ forced, 
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const rules = authClient.getPasswordRules();
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const weak = validatePasswordStrength(newPassword);
+    const weak = validatePasswordStrength(newPassword, rules);
     if (weak || newPassword !== confirmPassword) {
       setError(weak || 'تأكيد كلمة المرور غير مطابق');
       return;
@@ -66,7 +68,7 @@ export const ChangePasswordView: React.FC<ChangePasswordViewProps> = ({ forced, 
           <div>
             <h1 className="text-lg font-bold text-slate-900 leading-tight">تغيير كلمة المرور</h1>
             <p className="text-xs text-slate-500">
-              {forced ? 'عيّن كلمة مرور جديدة قبل المتابعة. ' : ''}استخدم 10 أحرف على الأقل، على أن تتضمن حروفاً وأرقاماً.
+              {forced ? 'عيّن كلمة مرور جديدة قبل المتابعة. ' : ''}الحد الأدنى {rules.minLength} أحرف حسب سياسة الحسابات.
             </p>
           </div>
         </div>
@@ -76,7 +78,7 @@ export const ChangePasswordView: React.FC<ChangePasswordViewProps> = ({ forced, 
           {field('cp-current', 'كلمة المرور الحالية', currentPassword, setCurrentPassword, 'current-password')}
           {field('cp-new', 'كلمة المرور الجديدة', newPassword, setNewPassword, 'new-password')}
           {field('cp-confirm', 'تأكيد كلمة المرور الجديدة', confirmPassword, setConfirmPassword, 'new-password')}
-          <PasswordFeedback password={newPassword} confirmation={confirmPassword} />
+          <PasswordFeedback password={newPassword} confirmation={confirmPassword} rules={rules} />
 
           {error && (
             <div role="alert" className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">

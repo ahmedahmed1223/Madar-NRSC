@@ -1,3 +1,5 @@
+import { DEFAULT_PASSWORD_RULES, type PasswordRules } from '../shared/passwords';
+import type { AccountSecurityPolicy, AccountSecurityStatus } from '../shared/accountSecurity';
 import type { User } from '../types';
 import { ApiError, apiFetch } from './http';
 import { listPacketMetadata, purgeUser } from './offlineAirStore';
@@ -9,6 +11,7 @@ export interface SessionInfo {
   permissions: string[];
   mustChangePassword: boolean;
   setupReviewId?: string;
+  passwordRules?: PasswordRules;
   /** Days before trashed items are purged by the server (0 = kept forever). */
   trashRetentionDays?: number;
 }
@@ -44,7 +47,7 @@ export const authClient = {
         return null;
       }
       if (res.mustChangePassword) clearOfflineWorkLogSession();
-      session = { user: res.user, permissions: res.permissions, mustChangePassword: res.mustChangePassword, trashRetentionDays: res.trashRetentionDays, setupReviewId: res.setupReviewId };
+      session = { user: res.user, permissions: res.permissions, mustChangePassword: res.mustChangePassword, trashRetentionDays: res.trashRetentionDays, setupReviewId: res.setupReviewId, passwordRules: res.passwordRules };
       return session;
     } catch (error) {
       if (reportConnectionError && (!(error instanceof ApiError) || error.status >= 500)) throw error;
@@ -64,7 +67,7 @@ export const authClient = {
       method: 'POST',
       json: { email, password, totp, rememberMe },
     });
-    session = { user: res.user, permissions: res.permissions, mustChangePassword: res.mustChangePassword, trashRetentionDays: res.trashRetentionDays, setupReviewId: res.setupReviewId };
+    session = { user: res.user, permissions: res.permissions, mustChangePassword: res.mustChangePassword, trashRetentionDays: res.trashRetentionDays, setupReviewId: res.setupReviewId, passwordRules: res.passwordRules };
     return session;
   },
 
@@ -125,6 +128,32 @@ export const authClient = {
   /** Admin: remove 2FA from a user who lost their authenticator device. */
   async resetUserTwoFactor(userId: string): Promise<void> {
     await apiFetch(`/api/v1/users/${encodeURIComponent(userId)}/2fa/reset`, { method: 'POST' });
+  },
+
+  getPasswordRules(): PasswordRules {
+    return session?.passwordRules ?? DEFAULT_PASSWORD_RULES;
+  },
+
+  async accountSecurityPolicy(signal?: AbortSignal): Promise<{ policy: AccountSecurityPolicy; attemptLimit: number }> {
+    return apiFetch('/api/v1/admin/account-security/policy', { cache: 'no-store', signal });
+  },
+
+  async saveAccountSecurityPolicy(policy: AccountSecurityPolicy): Promise<{ policy: AccountSecurityPolicy; attemptLimit: number }> {
+    const saved = await apiFetch<{ policy: AccountSecurityPolicy; attemptLimit: number }>('/api/v1/admin/account-security/policy', { method: 'PUT', json: policy });
+    if (session) session = { ...session, passwordRules: saved.policy };
+    return saved;
+  },
+
+  async getAccountSecurity(userId: string, signal?: AbortSignal): Promise<AccountSecurityStatus> {
+    return apiFetch('/api/v1/users/' + encodeURIComponent(userId) + '/security', { cache: 'no-store', signal });
+  },
+
+  async unlockUser(userId: string): Promise<void> {
+    await apiFetch('/api/v1/users/' + encodeURIComponent(userId) + '/unlock', { method: 'POST' });
+  },
+
+  async issueTemporaryPassword(userId: string): Promise<{ password: string; expiresAt: string }> {
+    return apiFetch('/api/v1/users/' + encodeURIComponent(userId) + '/password', { method: 'POST', json: { generate: true } });
   },
 
   /** Admin: set a user's password (the user must change it at next sign-in). */
