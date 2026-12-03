@@ -5,6 +5,7 @@ import { confirmSaved } from '../../services/confirmSave';
 import { SINGLETON_ID } from '../../shared/collections';
 import { departmentsOf } from '../../shared/departments';
 import { newId } from '../../shared/ids';
+import { TASK_RECURRENCE_LABELS, type TaskRecurrenceFrequency } from '../../shared/taskScheduling';
 import {
   DEFAULT_TASK_TEMPLATES,
   MAX_TASK_CATEGORIES,
@@ -93,6 +94,7 @@ export function TaskCustomizationPanel() {
   const [tplCategoryId, setTplCategoryId] = useState('');
   const [tplPriority, setTplPriority] = useState<TaskTemplatePriority>('NORMAL');
   const [tplDueHours, setTplDueHours] = useState('24');
+  const [tplRecurrence, setTplRecurrence] = useState<TaskRecurrenceFrequency | ''>('');
   const [tplChecklistText, setTplChecklistText] = useState('');
   const [tplDepartmentId, setTplDepartmentId] = useState('');
   const [libraryId, setLibraryId] = useState('');
@@ -201,6 +203,7 @@ export function TaskCustomizationPanel() {
         ...(tplDescription.trim() ? { description: tplDescription.trim() } : {}),
         ...(tplCategoryId ? { categoryId: tplCategoryId } : {}),
         priority: tplPriority,
+        recurrenceFrequency: tplRecurrence || undefined,
         ...(Number.isFinite(hours) && hours > 0 ? { dueHours: hours } : {}),
         ...(checklist.length ? { checklist } : {}),
         ...(tplDepartmentId ? { departmentId: tplDepartmentId } : {}),
@@ -211,6 +214,7 @@ export function TaskCustomizationPanel() {
     setTplTitle('');
     setTplDescription('');
     setTplChecklistText('');
+    setTplRecurrence('');
     setErrorMessage('');
     setStatusMessage('');
   };
@@ -451,6 +455,12 @@ export function TaskCustomizationPanel() {
                   <textarea aria-label={`قائمة تحقق القالب ${tpl.name}`} value={(tpl.checklist || []).join('\n')} onChange={e => editTemplate(tpl.id, { checklist: e.target.value.split('\n') })} className="rounded-lg border p-2" />
                   <select aria-label={`تصنيف القالب ${tpl.name}`} value={tpl.categoryId || ''} onChange={e => editTemplate(tpl.id, { categoryId: e.target.value || undefined })} className="min-h-10 rounded-lg border px-2"><option value="">بدون تصنيف</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
                   <select aria-label={`أولوية القالب ${tpl.name}`} value={tpl.priority || 'NORMAL'} onChange={e => editTemplate(tpl.id, { priority: e.target.value as TaskTemplatePriority })} className="min-h-10 rounded-lg border px-2">{(['URGENT', 'HIGH', 'NORMAL', 'LOW'] as const).map((priority, index) => <option key={priority} value={priority}>{['عاجل', 'عالٍ', 'عادي', 'منخفض'][index]}</option>)}</select>
+                  <label>التكرار الافتراضي<select aria-label={'تكرار القالب ' + tpl.name} value={tpl.recurrenceFrequency || ''}
+                    onChange={event => editTemplate(tpl.id, { recurrenceFrequency: (event.target.value || undefined) as TaskRecurrenceFrequency | undefined })}
+                    className="min-h-10 w-full rounded-lg border px-2">
+                    <option value="">بدون تكرار</option>
+                    {Object.entries(TASK_RECURRENCE_LABELS).map(([frequency, label]) => <option key={frequency} value={frequency}>{label}</option>)}
+                  </select></label>
                   <label>المهلة بالساعات<input type="number" min={1} aria-label={`مهلة القالب ${tpl.name}`} value={tpl.dueHours ?? ''} onChange={e => editTemplate(tpl.id, { dueHours: e.target.value ? Number(e.target.value) : undefined })} className="min-h-10 w-full rounded-lg border px-2" /></label>
                   <select aria-label={`قسم القالب ${tpl.name}`} value={tpl.departmentId || ''} onChange={e => editTemplate(tpl.id, { departmentId: e.target.value || undefined })} className="min-h-10 rounded-lg border px-2"><option value="">كل الأقسام</option>{departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
                 </div>
@@ -529,6 +539,13 @@ export function TaskCustomizationPanel() {
                   </select>
                 )}
               </div>
+              <label className="grid gap-1 text-xs">التكرار الافتراضي
+                <select value={tplRecurrence} onChange={event => setTplRecurrence(event.target.value as TaskRecurrenceFrequency | '')}
+                  className="min-h-10 rounded-lg border border-slate-300 bg-white px-2">
+                  <option value="">بدون تكرار</option>
+                  {Object.entries(TASK_RECURRENCE_LABELS).map(([frequency, label]) => <option key={frequency} value={frequency}>{label}</option>)}
+                </select>
+              </label>
               <input
                 type="text"
                 value={tplDescription}

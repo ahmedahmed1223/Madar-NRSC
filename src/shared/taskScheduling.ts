@@ -5,8 +5,17 @@ import {
 } from "./dates";
 import type { EditorialTask } from "../types";
 
+export const TASK_RECURRENCE_LABELS = {
+	DAILY: "يومي",
+	WEEKDAYS: "أيام العمل",
+	WEEKLY: "أسبوعي",
+	MONTHLY: "شهري",
+} as const;
+
+export type TaskRecurrenceFrequency = keyof typeof TASK_RECURRENCE_LABELS;
+
 export interface TaskRecurrence {
-	frequency: "DAILY" | "WEEKDAYS" | "WEEKLY" | "MONTHLY";
+	frequency: TaskRecurrenceFrequency;
 	until?: string;
 }
 
@@ -16,7 +25,8 @@ export function taskScheduleError(task: EditorialTask): string | null {
 		rule !== undefined &&
 		(!rule ||
 			typeof rule !== "object" ||
-			!["DAILY", "WEEKDAYS", "WEEKLY", "MONTHLY"].includes(rule.frequency) ||
+			typeof rule.frequency !== 'string' ||
+			!Object.hasOwn(TASK_RECURRENCE_LABELS, rule.frequency) ||
 			Object.keys(rule).some((key) => !["frequency", "until"].includes(key)) ||
 			!Number.isFinite(Date.parse(task.dueDate || "")) ||
 			(rule.until !== undefined &&

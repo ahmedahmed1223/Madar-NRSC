@@ -1,8 +1,9 @@
+import type { TaskRecurrenceFrequency } from './taskScheduling';
 import type { TaskTemplateDef, TaskTemplatePriority } from './taskCustomization';
 
 function starter(id: string, name: string, categoryId: string, priority: TaskTemplatePriority,
-  dueHours: number, description: string, checklist: string[]): TaskTemplateDef {
-  return { id: 'tpl-' + id, name, title: name, categoryId, priority, dueHours, description, checklist };
+  dueHours: number, description: string, checklist: string[], recurrenceFrequency?: TaskRecurrenceFrequency): TaskTemplateDef {
+  return { id: 'tpl-' + id, name, title: name, categoryId, priority, dueHours, description, checklist, recurrenceFrequency };
 }
 
 export const ADDITIONAL_TASK_TEMPLATES: TaskTemplateDef[] = [
@@ -42,6 +43,15 @@ export const ADDITIONAL_TASK_TEMPLATES: TaskTemplateDef[] = [
   starter('control-handover', 'تسليم مناوبة الكنترول', 'technical', 'NORMAL', 4,
     'وثّق الحالة التشغيلية والمواعيد المقبلة وأي أعطال أو إجراءات معلّقة.',
     ['توثيق العمليات النشطة', 'تأكيد البلاغات والمواعيد', 'تسليم المناوبة للزميل']),
+  starter('broadcast-monitoring', 'مراقبة البث اليومية', 'technical', 'NORMAL', 8,
+    'راقب خرج البث ومصدره الاحتياطي خلال المناوبة، ووثّق الأعطال والإجراءات المتخذة.',
+    ['التحقق من الصورة والصوت', 'تسجيل وقت أي انقطاع أو تدهور', 'تسليم سجل الملاحظات للمناوبة التالية'], 'DAILY'),
+  starter('equipment-maintenance', 'صيانة الأجهزة الدورية', 'technical', 'NORMAL', 24,
+    'نفّذ الفحص الوقائي للأجهزة المجدولة وفق تعليمات الصيانة، ووثّق حالة كل جهاز.',
+    ['تأكيد الأجهزة ونافذة الصيانة', 'إجراء الفحص وتوثيق الأعطال', 'تحديث سجل الصيانة وإبلاغ المشرف'], 'WEEKLY'),
+  starter('archive-restore-check', 'فحص استرجاع مواد الأرشيف', 'technical', 'NORMAL', 24,
+    'اختبر قراءة عينة من المواد المؤرشفة ووثّق نتائج الاسترجاع.',
+    ['اختيار عينة من المواد', 'التحقق من سلامة الملفات وقابلية القراءة', 'رفع تقرير بالنتائج والإجراءات'], 'MONTHLY'),
   starter('sound-check', 'فحص الصوت والإضاءة', 'technical', 'HIGH', 2,
     'اختبر مصادر الصوت والإضاءة والبدائل قبل التسجيل أو البث.',
     ['فحص الميكروفونات والمستويات', 'معايرة المشهد والإضاءة', 'توثيق نتيجة الاختبار']),

@@ -271,3 +271,41 @@ it('uses linked station identities and isolates capture files and uncertain air 
     fixture.close();
   }
 });
+
+it('keeps the Cinegy exit timer refusal code from its ErrorResponse payload', async () => {
+  const fixture = await createTestServer();
+  try {
+    const actor = fixture.db.listCollection('users').find(row => row.d.role === 'SUPER_ADMIN')!.d;
+    const reply = (status: number, error: string) => ({
+      status, contentType: 'application/json', body: Buffer.from(JSON.stringify({ error, message: 'Bridge internals' })),
+    });
+    const transport = vi.fn().mockResolvedValueOnce(reply(409, 'live_timer_exit_capped'))
+      .mockResolvedValueOnce(reply(403, 'integration_key_scope'))
+      .mockResolvedValueOnce({ status: 404, contentType: 'text/plain', body: Buffer.from('Not Found') })
+      .mockResolvedValueOnce(reply(503, 'live_timer_save_failed'));
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.auth = buildAuthContext(fixture.db, actor, 'cg-timer-test');
+      next();
+    });
+    const audit = vi.fn();
+    app.use('/api/v1/cg', cgBridgeRouter(fixture.db, audit, transport));
+    const client = supertest(app);
+    const station = '/api/v1/cg/gaza';
+    await client.put(station + '/settings').send({
+      url: 'https://bridge.example.net', token: 'a'.repeat(64), allowAir: true, modules: ['urgent'],
+    }).expect(200);
+    const timer = station + '/urgent/layers/7/exit-timer';
+    const cap = await client.post(timer).send({ action: 'previewExit', seconds: 15 }).expect(409);
+    expect(cap.body).toMatchObject({ code: 'live_timer_exit_capped' });
+    expect(cap.body.error).toContain('موعد الإخفاء');
+    const forbidden = await client.post(timer).send({ action: 'inspectExit' }).expect(403);
+    expect(forbidden.body).toMatchObject({ code: 'integration_key_scope' });
+    const missing = await client.post(timer).send({ action: 'inspectExit' }).expect(404);
+    expect(missing.body).toMatchObject({ code: 'cg_exit_timer_unavailable' });
+    const write = await client.post(timer).send({ action: 'applyExit', seconds: 15, review: 'review-test' }).expect(502);
+    expect(write.body).toMatchObject({ code: 'live_timer_save_failed', outcome: 'uncertain' });
+    expect(JSON.stringify(audit.mock.calls)).not.toContain('review-test');
+  } finally { fixture.close(); }
+});

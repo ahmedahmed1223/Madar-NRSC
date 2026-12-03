@@ -1,6 +1,7 @@
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
 import type { TaskCustomFieldValue } from '../../shared/taskCustomization';
 import { taskAssigneeId, taskAssigneeName } from '../../shared/assignedWork';
+import { TASK_RECURRENCE_LABELS } from '../../shared/taskScheduling';
 import { apiService } from '../../services/api';
 import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
@@ -431,6 +432,11 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 {category && (
                   <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-2xs font-bold ${CATEGORY_BADGE_CLASS[category.color]}`}>
                     {category.name}
+                  </span>
+                )}
+                {(task.recurrence || task.recurrenceSourceId) && (
+                  <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-2xs font-bold text-blue-800">
+                    {task.recurrenceSourceId ? 'موعد من مهمة دورية' : 'مهمة دورية · ' + TASK_RECURRENCE_LABELS[task.recurrence!.frequency]}
                   </span>
                 )}
                 {overdueLabel && (

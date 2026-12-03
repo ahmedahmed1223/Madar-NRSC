@@ -106,7 +106,8 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget,
 
   function handleError(error: unknown) {
     if (!(error instanceof ApiError) || (error.code && [
-      'live_timer_stale', 'live_timer_unverified', 'cg_uncertain', 'cg_verify_first', 'integration_expired', 'integration_expiry_invalid',
+      'live_timer_stale', 'live_timer_unverified', 'live_timer_exit_capped', 'live_timer_save_failed', 'bridge_busy',
+      'cg_uncertain', 'cg_verify_first', 'integration_expired', 'integration_expiry_invalid',
     ].includes(error.code))) recover();
     throw new Error(timerError(error));
   }

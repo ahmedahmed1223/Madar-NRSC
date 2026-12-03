@@ -23,7 +23,7 @@ it("creates scheduled tasks once with reset execution and respects a disabled ta
 							priority: "NORMAL",
 							dueDate: "2030-06-12T09:00:00.000Z",
 							recurrence: { frequency: "DAILY" },
-							checklist: [{ id: "check", text: "فحص الصوت", done: true }],
+							checklist: [{ id: "check", text: "فحص الصوت", done: true, doneAt: "2030-06-12T08:00:00Z", doneById: "usr-6" }],
 						},
 					},
 				],
@@ -43,8 +43,11 @@ it("creates scheduled tasks once with reset execution and respects a disabled ta
 		expect(copies).toHaveLength(1);
 		expect(copies[0].d).toMatchObject({
 			status: "TODO",
-			checklist: [{ done: false }],
+			assigneeId: "usr-6",
+			checklist: [{ id: "check", text: "فحص الصوت", done: false }],
 		});
+		expect(copies[0].d.checklist[0]).not.toHaveProperty("doneAt");
+		expect(copies[0].d.checklist[0]).not.toHaveProperty("doneById");
 		const settings = server.db.getRow("settings", "singleton")!;
 		server.db.writeRow(
 			"settings",

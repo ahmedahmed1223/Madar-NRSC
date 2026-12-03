@@ -71,6 +71,9 @@ const errorMessages: Record<string, string> = {
   live_timer_unverified: 'تعذّر التحقق من هوية المشهد الحالي لضبط المؤقّت.',
   live_timer_stale: 'تغيّر المشهد أو انتهت المراجعة. اقرأ الحالة وراجع المؤقّت من جديد.',
   live_timer_exit_capped: 'تتجاوز المدة موعد الإخفاء المسموح للمشهد الحالي.',
+  cg_exit_timer_unavailable: 'مسار مؤقّت الخروج غير متاح على هذا الجسر. اطلب من مسؤول المحطة مراجعة إصدار الجسر ومسار التكامل.',
+  live_timer_managed: 'الطبقة ضمن تشغيل يديره الجسر ولا تقبل مؤقّت خروج فرديًا.',
+  live_timer_invalid: 'طلب مؤقّت الخروج غير صالح. أعد مراجعة المدة.',
   live_text_stale: 'تغيّر المشهد أو انتهت المراجعة. حدّث حالة العرض وأعد مراجعة النص.',
   live_text_conflict: 'تغيّر نص المشهد منذ المراجعة. اقرأ النص الحالي وأعد المراجعة.',
   live_text_unverified: 'تعذّر التحقق من المشهد الحالي لتعديل نصه.',
@@ -282,18 +285,23 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       }
       const json = /application\/json/i.test(reply.contentType) ? JSON.parse(reply.body.toString('utf8')) : null;
       if (!successful || !json) {
-        const code = typeof json?.code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(json.code) ? json.code : 'cg_bridge_error';
+        // Cinegy's ErrorResponse carries the machine code in "error". Older adapters use "code".
+        const upstreamCode = [json?.code, json?.error].find((value): value is string =>
+          typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(value));
+        const timerUnavailable = route.endsWith('/exit-timer') && [404, 405].includes(reply.status) && !upstreamCode;
+        const code = upstreamCode ?? (timerUnavailable ? 'cg_exit_timer_unavailable' : 'cg_bridge_error');
+        const translated = Object.hasOwn(errorMessages, code) ? errorMessages[code] : undefined;
         const ambiguous = command !== 'read' && ((successful && !json) ||
-          (reply.status >= 500 && (command !== 'capture' || !errorMessages[code])));
+          (reply.status >= 500 && (command !== 'capture' || !translated)));
         if (ambiguous && command === 'air') uncertain.set(commandKey, Symbol());
-        if (command !== 'read' || file) detail(ambiguous ? 'unconfirmed' : String(reply.status));
+        if (command !== 'read' || file) detail([ambiguous ? 'unconfirmed' : String(reply.status), code].join(' · '));
         res.status(ambiguous || reply.status < 400 || reply.status >= 500 ? 502 : reply.status === 401 ? 424 : reply.status).json({ ...json, code,
           ...(ambiguous && { outcome: 'uncertain' }),
           error: ambiguous ? 'النتيجة قيد التحقق. حدّث حالة الجسر قبل المحاولة التالية.' :
             capture && (code === 'integration_key_scope' || reply.status === 401) ? 'راجع مفتاح التكامل في الجسر وتحقق من منحه صلاحية التقاط خرج البث.' :
             command === 'capture' && reply.status === 404 ? 'مسار التقاط خرج البث غير متاح في الجسر. تحقّق من تشغيل Cinegy 9.1.29 أو أحدث.' :
             capture && reply.status === 404 ? 'اللقطة غير متاحة لهذا الحساب أو انتهت صلاحيتها.' :
-            errorMessages[code] || 'رفض الجسر العملية. راجع الحالة والصلاحيات ثم أعد المراجعة.',
+            translated || 'رفض الجسر العملية. راجع الحالة والصلاحيات ثم أعد المراجعة.',
         }); return;
       }
       if (identity && json.subject !== subject) {

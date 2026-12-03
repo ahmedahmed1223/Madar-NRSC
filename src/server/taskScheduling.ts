@@ -76,7 +76,7 @@ export function runTaskScheduling(
 							.update(task.id + ":" + due)
 							.digest("hex")
 							.slice(0, 32);
-					if (!db.getRow("tasks", id)) {
+					if (!db.getRow("tasks", id, true)) {
 						const value: EditorialTask = {
 							...task,
 							id,
@@ -92,7 +92,8 @@ export function runTaskScheduling(
 							execution: undefined,
 							statusHistory: [],
 							checklist: task.checklist?.map((item) => ({
-								...item,
+								id: item.id,
+								text: item.text,
 								done: false,
 							})),
 						};
