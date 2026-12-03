@@ -188,8 +188,17 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     isBreakingLive,
   }), sort, newsSortValue);
 
+  const [reviewStage, setReviewStage] = useState<'ALL' | 'QUALITY' | 'DECISION' | 'MINE'>('ALL');
   const reviewMode = activeTab === 'UNDER_REVIEW' && canReview;
-  const reviewNews = reviewMode ? filteredNews.filter(news => canApprove || !isQualityPassed(news)) : [];
+  const reviewBase = reviewMode ? filteredNews.filter(news => canApprove || !isQualityPassed(news)) : [];
+  const reviewStages = {
+    ALL: reviewBase,
+    QUALITY: reviewBase.filter(news => !isQualityPassed(news)),
+    DECISION: reviewBase.filter(isQualityPassed),
+    MINE: reviewBase.filter(news => activeReviewClaim(news)?.userId === currentUser.id),
+  };
+  const activeReviewStage = reviewStage === 'DECISION' && !canApprove ? 'ALL' : reviewStage;
+  const reviewNews = reviewStages[activeReviewStage];
   const reviewNow = Date.now();
   const reviewAccess = reviewBroadcastVisibility(can);
   const deadlines = selectReviewDeadlines(reviewNews, reviewAccess.bulletins ? apiService.getBulletins() : [], reviewAccess.bulletins ? apiService.getBulletinStories() : [], reviewAccess.episodes ? apiService.getEpisodes() : [], apiService.getSettings().defaultTimezone, reviewNow);
@@ -618,6 +627,17 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           <section aria-label="طابور مراجعة الأخبار" className="p-3 sm:p-4 space-y-1">
             <h2 className="text-sm font-bold text-slate-800">طابور المراجعة: {countLabel(reviewQueue.length, { ...AR.news, zero: 'لا أخبار' })}</h2>
             <p className="text-xs text-slate-600">أقرب موعد للبث أولاً، ثم الأولوية ومدة الانتظار. افتح الخبر للمراجعة، وينتقل الاعتماد إلى الخبر التالي.</p>
+            <div role="group" aria-label="مرحلة مراجعة الخبر" className="flex flex-wrap gap-1.5 py-2">
+              {([
+                ['ALL', 'كل المراجعات'], ['QUALITY', 'بانتظار التدقيق'], ['DECISION', 'بانتظار القرار'], ['MINE', 'أراجعها'],
+              ] as const).filter(([id]) => id !== 'DECISION' || canApprove).map(([id, label]) => (
+                <button key={id} type="button" aria-pressed={activeReviewStage === id}
+                  className="min-h-11 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold hover:bg-slate-100 aria-pressed:border-blue-300 aria-pressed:bg-blue-50 aria-pressed:text-blue-900 sm:min-h-8"
+                  onClick={() => { setReviewStage(id); setPage(0); }}>
+                  {label} <span className="ms-1 tabular-nums">{reviewStages[id].length}</span>
+                </button>
+              ))}
+            </div>
             {reviewQueue.length === 0 ? (
               <div className="py-8 text-center text-sm text-slate-600">
                 {searchQuery.trim() ? `لا نتائج لـ«${searchQuery.trim()}» في طابور المراجعة.` : 'لا توجد أخبار تنتظر المراجعة ضمن الفلاتر الحالية.'}
