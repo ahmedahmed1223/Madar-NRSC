@@ -134,6 +134,23 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
     }
   });
 
+  it('grants startup DDL its own bounded budget and retains the normal SQL timeout', async () => {
+    const { PostgresDatabase } = await import('../../src/server/postgres/driver');
+    const schema = 'madar_migration_timeout_' + randomBytes(8).toString('hex');
+    const db = new PostgresDatabase(testUrl!, { schema, timeoutMs: 2_000 });
+    try {
+      const normalTimeout = db.query('SHOW statement_timeout').rows;
+      expect(() => db.migrateSchema(() => {
+        expect(db.query('SHOW statement_timeout').rows).toEqual([{ statement_timeout: '110s' }]);
+        db.exec('SELECT pg_sleep(2.1)');
+        throw new Error('migration rollback probe');
+      })).toThrow('migration rollback probe');
+      expect(db.query('SHOW statement_timeout').rows).toEqual(normalTimeout);
+    } finally {
+      db.close();
+    }
+  });
+
   it('enforces one writer per schema and releases its lock on close', async () => {
     const { PostgresDatabase } = await import('../../src/server/postgres/driver');
     const schema = 'madar_driver_test_' + randomBytes(8).toString('hex');

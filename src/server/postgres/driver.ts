@@ -31,6 +31,7 @@ export class PostgresError extends Error {
 export class PostgresDatabase {
   readonly schema: string;
   private readonly timeoutMs: number;
+  private startupMigration = false;
   private readonly port: MessagePort;
   private readonly worker: Worker;
   private readonly signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
@@ -97,7 +98,7 @@ export class PostgresDatabase {
     if (this.closed) throw new PostgresError('CONNECTION_LOST');
     Atomics.store(this.signal, 0, 0);
     this.port.postMessage(request);
-    const deadline = performance.now() + this.timeoutMs;
+    const deadline = performance.now() + (this.startupMigration ? 120_000 : this.timeoutMs);
     // An expired operation can have reached COMMIT, so never reconnect or replay here.
     if (Atomics.wait(this.signal, 0, 0, Math.max(0, deadline - performance.now())) === 'timed-out') {
       this.dispose();
@@ -146,6 +147,20 @@ export class PostgresDatabase {
       all: (...args: unknown[]) => execute(...args).rows,
       run: (...args: unknown[]) => ({ changes: execute(...args).rowCount }),
     };
+  }
+
+  migrateSchema<T>(fn: () => T): T {
+    if (this.transactionDepth) throw new Error('Schema migration must start outside a transaction');
+    this.startupMigration = true;
+    try {
+      return this.transaction(() => {
+        // Get a SQL cancellation reply before the worker deadline.
+        this.exec('SET LOCAL statement_timeout = 110000');
+        return fn();
+      })();
+    } finally {
+      this.startupMigration = false;
+    }
   }
 
   transaction<T>(fn: () => T) {

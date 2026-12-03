@@ -92,10 +92,10 @@ async function main() {
   const backgroundJobs = new Map<string, Promise<unknown>>();
   let shuttingDown = false;
   const backgroundJob = (name: string, work: () => Promise<unknown>) => () => {
-    if (shuttingDown) return Promise.resolve();
+    if (shuttingDown || db.maintenance.paused) return Promise.resolve();
     const active = backgroundJobs.get(name);
     if (active) return active;
-    const pending = Promise.resolve().then(work).finally(() => backgroundJobs.delete(name));
+    const pending = db.maintenance.background(work).finally(() => backgroundJobs.delete(name));
     backgroundJobs.set(name, pending);
     return pending;
   };
@@ -115,6 +115,7 @@ async function main() {
   await checkBackupIncidents();
   timers.push(
     setInterval(() => {
+      if (db.maintenance.paused) return;
       try {
         db.purgeExpiredSessions();
         runRetention(db, config.dataDir, { ...config.retention, wireDays: config.wires.retentionDays });
@@ -146,6 +147,7 @@ async function main() {
   // Scheduled publishing: checked every 30 seconds.
   timers.push(
     setInterval(() => {
+      if (db.maintenance.paused) return;
       try {
         publishDueScheduledNews(db);
         recordJob(JOBS.publish);
@@ -159,6 +161,7 @@ async function main() {
   const reminderJob = 'تذكيرات المهام الشخصية';
   registerJob(reminderJob, 0.5);
   const remind = () => {
+    if (db.maintenance.paused) return;
     try {
       sendDuePersonalTaskReminders(db);
       recordJob(reminderJob);
@@ -172,6 +175,7 @@ async function main() {
   const workReminderJob = 'تذكيرات التكليفات والمهام';
   registerJob(workReminderJob, 0.5);
   const remindWork = () => {
+    if (db.maintenance.paused) return;
     try {
       runTaskScheduling(db, config.dataDir);
       sendDueWorkReminders(db);
@@ -186,6 +190,7 @@ async function main() {
   const shiftGapJob = 'رصد نواقص مناوبات البث';
   registerJob(shiftGapJob, 5);
   const checkShiftGaps = () => {
+    if (db.maintenance.paused) return;
     try {
       sendShiftGapNotices(db);
       recordJob(shiftGapJob);
@@ -209,6 +214,7 @@ async function main() {
   const stopMediaTranscription = startAutoMediaTranscription(db, config, () => changeBus.emit('rev', db.currentRev()));
   // Scheduled bulletins (only formats set to create automatically).
   const scheduleBulletins = () => {
+    if (db.maintenance.paused) return;
     try {
       createScheduledBulletins(db);
       recordJob(JOBS.bulletins);
@@ -221,6 +227,7 @@ async function main() {
   scheduleBulletins();
 
   const updateMediaPreviews = () => {
+    if (db.maintenance.paused) return;
     try {
       if (approveDueBulletinMedia(db)) changeBus.emit('rev', db.currentRev());
     } catch (error) { logger.error('scheduled bulletin media review failed', { error: String(error) }); }
@@ -258,7 +265,9 @@ async function main() {
       } finally { await checkBackupIncidents(); }
     });
     // Schedule against the last complete delivery, so frequent restarts cannot keep resetting the interval.
-    stopBackupSchedule = startBackupSchedule(() => backupStatus(db, config.backupIntervalHours, config), backup);
+    stopBackupSchedule = startBackupSchedule(() => db.maintenance.paused
+      ? { intervalHours: 0, lastDelivery: null, lastAttempt: null }
+      : backupStatus(db, config.backupIntervalHours, config), backup);
   }
 
   // Deployment settings that put production at risk: loud in the log, and listed in «مراقبة النظام».

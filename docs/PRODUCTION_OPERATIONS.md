@@ -140,7 +140,7 @@ on these backups for production recovery.
 
 ## Recovery Drill
 
-Restore into an isolated environment for verification. For a live recovery, schedule a maintenance window and stop newsroom writes, uploads and background jobs while the original storage is preserved and the recovery decision is recorded.
+Restore into an isolated environment for verification. For live recovery, schedule a maintenance window, preserve the original storage and record the recovery decision. The in-app restore and reset close API admission, allow up to ten seconds for admitted requests and background jobs to finish, and defer new background work. A request rejected during maintenance returns `503 DATABASE_MAINTENANCE` with `Retry-After`. Liveness remains available and readiness returns 503 until the window ends. If the drain times out, the operation aborts before taking the safety snapshot. Reconfirm the operation after the active requests have finished. A database-only restore uses the existing storage locations. Stop the target server for a full bundle recovery that also replaces files.
 Verify every manifest hash, stop the target server, then restore `newsroom.sqlite` and
 `uploads/` together into an empty `DATA_DIR`. Preserve the original live volume first.
 Start the same application version and test login, media access and a newsroom workflow.
@@ -206,6 +206,8 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --wait
 ```
 
 The runtime image uses Node.js 26.13.1 LTS. The second Compose file adds PostgreSQL 19.0 with private networking. Its initialization creates a dedicated application login and a separate administrator. It persists PostgreSQL files in `nrcs-postgres` at `/var/lib/postgresql`. Keep that volume together with `nrcs-data` and the backup location. Bring the stack up with the same Compose project name after updates. Store an independent backup outside the host and follow the recovery rehearsal before switching production.
+
+Madar applies PostgreSQL schema changes at startup in one transaction. A migration statement can run for up to 110 seconds, with a 120-second worker reply deadline. Ordinary application queries retain their shorter timeouts. Rehearse the upgrade on a representative copy before choosing the maintenance window. If the startup fails, check the migration logs and schema version before retrying.
 
 For a volume initialized by PostgreSQL 18, set `MADAR_POSTGRES_IMAGE=postgres:18.7-trixie` before updating the application. Upgrade the database major version separately once a dump and restore or a `pg_upgrade` rehearsal has succeeded.
 

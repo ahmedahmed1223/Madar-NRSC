@@ -62,7 +62,7 @@ export function startAutoMediaTranscription(db: NewsroomDatabase, config: AppCon
   const tick = async () => {
     if (busy) return;
     busy = true;
-    try { await work(controller.signal); }
+    try { await db.maintenance.background(() => work(controller.signal)); }
     catch (error) { logger.error('automatic media transcription job failed', { error: String(error) }); }
     finally { busy = false; }
   };

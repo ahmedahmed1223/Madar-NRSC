@@ -250,9 +250,7 @@ export const POSTGRES_MIGRATIONS = [
 ];
 
 export function initializePostgresSchema(db: PostgresDatabase): void {
-  db.transaction(() => {
-    // Allow large schema/data migrations (e.g., TEXT -> JSONB rewrite) to complete without hitting the interactive 7.5s timeout.
-    db.exec("SET LOCAL statement_timeout = 0");
+  db.migrateSchema(() => {
     // Existing schemas can be used by roles without CREATE on the database.
     const exists = db.query('SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1', [db.schema]).rows.length > 0;
     if (!exists) db.exec(`CREATE SCHEMA "${db.schema}"`);
@@ -272,5 +270,5 @@ export function initializePostgresSchema(db: PostgresDatabase): void {
     `).rows[0]?.operator_class;
     if (operator) db.exec(`CREATE INDEX IF NOT EXISTS idx_news_archive_terms ON news_archive_index USING gin (terms ${operator})`);
     else console.warn('[postgres] pg_trgm extension not installed; archive search will fall back to sequential scan.');
-  })();
+  });
 }

@@ -22,7 +22,7 @@ test('configured CG newsroom renders all three desks on mobile with playout disa
       return route.fulfill({ json: {} });
     });
     await page.goto('/breaking');
-    await expect(page.getByRole('heading', { name: 'التحكم بالجرافيك' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'إدارة الجرافيك' })).toBeVisible();
     await expect(page.getByText('أوامر البث معطّلة لهذه المحطة.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'عاجل اختبار الجسر' })).toBeVisible();
     await page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' }).selectOption('bulletins');
@@ -70,10 +70,12 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
         if (action === 'options') return route.fulfill({ json: { durations: [15] } });
         if (action === 'preview') {
           expect(body).toMatchObject({ itemId: urgent.id, autoHideSeconds: expect.any(Number) });
-          const seconds = body?.autoHideSeconds;
+          const seconds = Number(body?.autoHideSeconds);
           expect([0, 15]).toContain(seconds);
+          const policyMaximum = 10;
+          const effectiveSeconds = revision === 4 ? seconds : Math.min(seconds || policyMaximum, policyMaximum);
           return route.fulfill({ json: { preview: {
-            layer: 7, values: urgent.values, autoHideSeconds: seconds, review: 'display-' + revision + '-' + seconds, replacesGraphic: live,
+            layer: 7, values: urgent.values, autoHideSeconds: effectiveSeconds, review: 'display-' + revision + '-' + seconds, replacesGraphic: live,
           } } });
         }
         if (action === 'show') {
@@ -111,7 +113,8 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await page.goto('/breaking');
     await page.getByRole('button', { name: 'عرض الآن', exact: true }).click();
     const direct = page.getByRole('dialog', { name: 'تأكيد عرض العاجل الآن' });
-    await expect(direct.getByText('الطبقة 7 · إخفاء يدوي')).toBeVisible();
+    await expect(direct.getByText('الطبقة 7 · 10 ثانية')).toBeVisible();
+    await expect(direct.getByText(/يحدّد الجسر مدة الإخفاء التلقائي/)).toBeVisible();
     expect(commandActions).toEqual(['preview']);
     await direct.getByRole('button', { name: 'تأكيد العرض على الهواء' }).click();
     await expect(direct.getByRole('status').filter({ hasText: 'أكد الجسر عرض العاجل' })).toBeVisible();
@@ -120,7 +123,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     const manual = page.getByRole('dialog', { name: 'عرض العاجل بمؤقّت' });
     await expect(manual.getByRole('combobox', { name: 'مدة العرض' })).toHaveValue('15');
     await manual.getByRole('button', { name: 'مراجعة العرض' }).click();
-    await expect(manual.getByText('الطبقة 7 · 15 ثانية')).toBeVisible();
+    await expect(manual.getByText('الطبقة 7 · 10 ثانية')).toBeVisible();
     await manual.getByRole('button', { name: 'تأكيد العرض على الهواء' }).click();
     await expect(manual.getByRole('status').filter({ hasText: 'العرض غير مؤكّد، ولم يُجدول الإخفاء التلقائي' })).toBeVisible();
     await expect(manual.getByText('أكد الجسر عرض العاجل', { exact: false })).toHaveCount(0);
@@ -135,8 +138,10 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     const replace = page.getByRole('dialog', { name: 'مراجعة استبدال الرسم المعروض' });
     await expect(replace.getByText(/حُفظ النص في الجدول/)).toBeVisible();
     expect(displayedTitle).toBe('خبر عاجل للاختبار');
+    await replace.getByRole('combobox', { name: 'مدة العرض' }).selectOption('0');
     await replace.getByRole('button', { name: 'مراجعة العرض' }).click();
     await expect(replace.getByText('عاجل مصحح')).toBeVisible();
+    await expect(replace.getByText('الطبقة 7 · إخفاء يدوي')).toBeVisible();
     expect(displayedTitle).toBe('خبر عاجل للاختبار');
     await replace.getByRole('button', { name: 'تأكيد استبدال الرسم على الهواء' }).click();
     await expect(replace.getByRole('status').filter({ hasText: 'أكد الجسر عرض العاجل' })).toBeVisible();

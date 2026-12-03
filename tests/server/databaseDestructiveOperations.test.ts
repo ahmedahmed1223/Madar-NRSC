@@ -121,3 +121,46 @@ it('rejects destructive execution after the authenticated manager is deactivated
   server.db.writeRow('users', cred.userId, { ...row.d, isActive: false }, row.p, 'test');
   expect((await post(admin, 'backups/restore', { fileName, confirmationToken, localAirEnded: true })).status).toBe(401);
 });
+
+it('keeps employee writes and uploads outside the restore safety snapshot window', async () => {
+  const { admin, fileName, confirmationToken } = await fixture();
+  const employee = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const snapshot = server.db.createBackup.bind(server.db);
+  let started!: () => void;
+  let resume!: () => void;
+  const startedSaving = new Promise<void>(resolve => { started = resolve; });
+  const pending = new Promise<void>(resolve => { resume = resolve; });
+  vi.spyOn(server.db, 'createBackup').mockImplementationOnce(async (...args) => {
+    const saved = await snapshot(...args);
+    started();
+    await pending;
+    return saved;
+  });
+  const restore = post(admin, 'backups/restore', { fileName, confirmationToken, localAirEnded: true })
+    .then((response: { status: number }) => response);
+  await startedSaving;
+  const id = 'task-during-database-restore';
+  const save = (agent = employee) => agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({
+    ops: [{ c: 'personalTasks', id, op: 'upsert', d: { title: 'مهمة اختبار الاستعادة', notes: '', dueAt: null, reminderAt: null, completed: false } }],
+  });
+  try {
+    expect((await request(server.app).get('/api/health')).status).toBe(200);
+    expect((await request(server.app).get('/api/ready')).status).toBe(503);
+    const rejected = await save();
+    expect(rejected.status).toBe(503);
+    expect(rejected.headers['retry-after']).toBe('5');
+    expect(rejected.body.code).toBe('DATABASE_MAINTENANCE');
+    const upload = await employee.post('/api/v1/media/resumable').set('X-NRCS-Client', 'web').send({});
+    expect(upload.status).toBe(503);
+    expect(upload.body.code).toBe('DATABASE_MAINTENANCE');
+  } finally {
+    resume();
+    expect((await restore).status).toBe(200);
+  }
+  expect((await request(server.app).get('/api/ready')).status).toBe(200);
+  // The snapshot predates the employee's original session.
+  const signedInAgain = await loginAgent(server.app, 'journalist@akhbar.tv');
+  expect(server.db.getRow('personalTasks', id)).toBeNull();
+  expect((await save(signedInAgain).expect(200)).body.results[0].ok).toBe(true);
+  expect(server.db.getRow('personalTasks', id)?.d.title).toBe('مهمة اختبار الاستعادة');
+});

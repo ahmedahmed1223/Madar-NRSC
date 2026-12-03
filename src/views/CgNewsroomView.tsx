@@ -25,7 +25,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const identity = useCgQuery<CgIdentity>(station && linked ? bridgePath(station.id, '/identity') : null, 20_000);
   const remote = identity.error ? undefined : identity.data;
   if (!station) return <section className="space-y-4">
-    {!legacy && <header><h1 className="text-xl font-bold">التحكم بالجرافيك</h1><p className="mt-1 text-sm text-slate-600">إدارة العواجل والموجز وشريط الأخبار للمحطة.</p></header>}
+    {!legacy && <header><h1 className="text-xl font-bold">إدارة الجرافيك</h1><p className="mt-1 text-sm text-slate-600">إدارة العواجل والموجز وشريط الأخبار للمحطة.</p></header>}
     {index.pending && <p role="status">جارٍ تحميل إعدادات جسر الجرافيك…</p>}
     {index.error && <div className={cgPanel}><CgError error={index.error} /><button type="button" className={cgButton} onClick={() => void index.refresh()}>إعادة المحاولة</button></div>}
     {index.data && (!legacy || index.data.canConfigure) && (
@@ -58,7 +58,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   return <section className="min-w-0 space-y-3">
     <header className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-bold">التحكم بالجرافيك</h1>
+        <h1 className="text-xl font-bold">إدارة الجرافيك</h1>
         <label className="flex min-w-0 max-w-full items-center gap-2 text-xs font-semibold text-slate-700">
           <span className="shrink-0">المحطة</span>
           <select className={cgInput + ' max-w-48'} value={station.id} onChange={event => { setConnection(undefined); setStationId(event.target.value); }}>
