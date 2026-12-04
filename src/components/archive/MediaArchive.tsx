@@ -1,8 +1,10 @@
+import { Archive, Film, Folder, LibraryBig, Play, RefreshCcw, Search } from 'lucide-react';
+import { confirmDialog } from '../../services/dialogs';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 const base = '/api/v1/media-archive';
-const button = 'min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600';
+const button = 'inline-flex items-center justify-center gap-1.5 min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600';
 const field = 'min-h-11 min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-sm';
 const primary = button + ' bg-blue-700 text-white';
 const encoded = encodeURIComponent;
@@ -13,8 +15,8 @@ interface Material {
   matches?: { text: string; startMs: number | null }[];
 }
 interface Entry { id: string; kind: string; name: string; relativePath: string; material: Material | null }
-interface Chosen { id: string; title: string; storage?: boolean; canPlay: boolean; startMs: number | null; endMs: number | null }
-interface Attachment { id: string; startMs: number | null; endMs: number | null }
+interface Chosen { id: string; title: string; storage?: boolean; canPlay: boolean; startMs: number | null; endMs: number | null; streamPath?: string }
+interface Attachment { id: string; startMs: number | null; endMs: number | null; removable?: boolean }
 interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean }
 interface Page { items: (Material | Entry)[]; nextCursor: string | null; coverage?: string; checkedAt?: string }
 interface Source { id: string; label: string }
@@ -36,12 +38,21 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
 const message = (error: unknown) => error instanceof Error ? error.message : 'تعذّر الوصول إلى الأرشيف.';
 const pathFor = (item: Chosen) => (item.storage ? '/storage/files/' : '/materials/') + encoded(item.id);
 
-function ClipPlayer({ item }: { item: Chosen }) {
+function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds: number) => void }) {
   const [failed, setFailed] = useState(false);
   return <div>
     <video controls playsInline preload="metadata" className="max-h-[45vh] w-full rounded-lg bg-black"
-      aria-label={item.title} src={base + pathFor(item) + '/stream'}
-      onLoadedMetadata={event => { if (item.startMs !== null) event.currentTarget.currentTime = item.startMs / 1000; }}
+      aria-label={item.title} src={base + (item.streamPath ?? pathFor(item) + '/stream')}
+      onLoadedMetadata={event => {
+        const media = event.currentTarget;
+        if (Number.isFinite(media.duration)) onDuration?.(media.duration);
+        if (Number.isFinite(media.duration) && ((item.startMs !== null && item.startMs / 1000 >= media.duration) ||
+          (item.endMs !== null && item.endMs / 1000 > media.duration))) {
+          setFailed(true); return;
+        }
+        if (item.startMs !== null) media.currentTime = item.startMs / 1000;
+      }}
+      onPlay={event => { if (failed) event.currentTarget.pause(); }}
       onTimeUpdate={event => { if (item.endMs !== null && event.currentTarget.currentTime >= item.endMs / 1000) event.currentTarget.pause(); }}
       onError={() => setFailed(true)} />
     {failed && <p role="alert">تعذّر تشغيل الفيديو. تحقّق من اتصال المصدر وصلاحية الوصول.</p>}
@@ -72,6 +83,8 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   const [notice, setNotice] = useState('');
   const [detailNotice, setDetailNotice] = useState('');
   const [chosen, setChosen] = useState<Chosen | null>(null);
+  const [duration, setDuration] = useState<number>();
+  const [previewRange, setPreviewRange] = useState<Pick<Chosen, 'startMs' | 'endMs'> | null>(null);
   const [detail, setDetail] = useState<Material | null>(null);
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
@@ -114,37 +127,52 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   function first() { setCursor(''); setHistory([]); }
   function search(event: FormEvent) { event.preventDefault(); first(); setQuery(input.trim()); setRefresh(value => value + 1); }
   function open(item: Chosen) {
-    setChosen(item); setStart(item.startMs == null ? '' : String(item.startMs / 1000)); setEnd('');
+    setChosen(item); setDuration(undefined); setPreviewRange(null); setStart(item.startMs == null ? '' : String(item.startMs / 1000)); setEnd('');
     requestAnimationFrame(() => preview.current?.focus());
   }
   function openMaterial(item: Material, startMs: number | null = null) {
     open({ id: item.materialId, title: item.title, canPlay: item.canPlay, startMs, endMs: null });
   }
-  async function save() {
-    if (!chosen || !attach) return;
+  function readRange() {
     const startMs = start === '' ? null : Math.round(Number(start) * 1000);
     const endMs = end === '' ? null : Math.round(Number(end) * 1000);
     if ((startMs !== null && (!Number.isSafeInteger(startMs) || startMs < 0)) ||
         (endMs !== null && (!Number.isSafeInteger(endMs) || endMs <= (startMs ?? 0)))) {
-      setDetailNotice('أدخل نطاقًا زمنيًا صالحًا بالثواني. يجب أن تأتي النهاية بعد البداية.'); return;
+      setDetailNotice('أدخل نطاقًا زمنيًا صالحًا بالثواني. يجب أن تأتي النهاية بعد البداية.'); return null;
     }
+    if (duration !== undefined && ((startMs !== null && startMs >= duration * 1000) || (endMs !== null && endMs > duration * 1000))) {
+      setDetailNotice('وقت البداية أو النهاية خارج مدة المادة. عدّل التوقيت قبل المتابعة.'); return null;
+    }
+    setDetailNotice('');
+    return { startMs, endMs };
+  }
+  async function save() {
+    if (!chosen || !attach) return;
+    const range = readRange();
+    if (!range) return;
     setSaving(true);
-    try { await attach({ ...chosen, startMs, endMs }); }
+    try { await attach({ ...chosen, ...range }); }
     catch (error) { setDetailNotice(message(error)); }
     finally { setSaving(false); }
   }
-  return <section aria-labelledby={heading} dir="rtl" className="space-y-4">
-    <h2 id={heading} className="text-lg font-bold">أرشيف MediaDB</h2>
-    <div className="flex flex-wrap gap-2" aria-label="نطاق البحث">
+  return <section aria-labelledby={heading} dir="rtl" className="min-w-0 space-y-4">
+    <header className="flex min-w-0 items-start gap-3 border-b border-slate-200 pb-3">
+      <Archive className="mt-1 shrink-0 text-blue-700" size={21} aria-hidden="true" />
+      <div>
+        <h2 id={heading} className="text-xl font-bold text-slate-900">أرشيف الوسائط</h2>
+        <p className="mt-1 text-sm text-slate-700">ابحث في مواد MediaDB أو تصفّح مصادر التخزين المتاحة لحسابك.</p>
+      </div>
+    </header>
+    <div role="group" className="flex flex-wrap gap-2" aria-label="نطاق البحث">
       {([['materials', 'مواد الأرشيف'], ...(caps.storage ? [['storage', 'ملفات التخزين']] : []), ...(caps.transcript ? [['transcripts', 'داخل التفريغ']] : [])] as [Mode, string][]).map(([id, label]) =>
         <button type="button" key={id} className={mode === id ? primary : button} aria-pressed={mode === id}
           onClick={() => { first(); setMode(id); setQuery(input.trim()); setChosen(null); }}>{label}</button>)}
     </div>
     <form onSubmit={search} className="flex flex-wrap items-end gap-2">
       <label className="flex flex-1 flex-col gap-1 text-sm">عبارة البحث
-        <input className={field} value={input} maxLength={200} onChange={event => setInput(event.target.value)} />
+        <input type="search" placeholder="عنوان، وسم أو عبارة من التفريغ" className={field + ' w-full'} value={input} maxLength={200} onChange={event => setInput(event.target.value)} />
       </label>
-      <button className={primary}>بحث</button>
+      <button className={primary}><Search size={16} aria-hidden="true" />بحث</button>
     </form>
     {mode !== 'storage' && <div className="flex flex-wrap gap-2">
       <select aria-label="حالة المادة" className={field} value={state} onChange={e => { first(); setState(e.target.value); }}>
@@ -172,29 +200,40 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
         <input type="checkbox" checked={deep} onChange={e => { first(); setDeep(e.target.checked); }} /> مع المجلدات الفرعية عند البحث
       </label>
     </div>}
-    {notice && <p role="alert">{notice}</p>}
+    {notice && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{notice}
+      <button type="button" className={button} onClick={() => { first(); setRefresh(value => value + 1); }}>
+        <RefreshCcw size={15} aria-hidden="true" />إعادة المحاولة
+      </button>
+    </div>}
     {pending && <p role="status">جارٍ البحث…</p>}
     {page?.coverage === 'provider_index' && <p className="text-sm">يعتمد البحث على فهرس التخزين. قد تتأخر الملفات الجديدة في الظهور.</p>}
     {page?.checkedAt && <p className="text-sm">آخر قراءة {new Date(page.checkedAt).toLocaleString('ar')}</p>}
     {page && !page.items.length && <p role="status">{page.nextCursor ? 'لا توجد نتائج في هذه الصفحة. تابع إلى الصفحة التالية.' : 'لا توجد نتائج مطابقة.'}</p>}
     {mode === 'transcripts' && query.length < 2 && <p>أدخل حرفين على الأقل للبحث في التفريغ.</p>}
-    {chosen && <div ref={preview} tabIndex={-1} className="space-y-3 rounded-xl border border-blue-300 p-3">
+    <div className={'grid min-w-0 items-start gap-4' + (chosen && !!page?.items.length ? ' lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]' : '')}>
+    {chosen && <div ref={preview} tabIndex={-1} className="min-w-0 space-y-3 rounded-xl border border-slate-200 p-3 lg:order-2">
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-bold">{chosen.title}</h3>
         <button type="button" className={button} onClick={() => setChosen(null)}>إغلاق المعاينة</button>
       </div>
       {detail?.summary && <p>{detail.summary}</p>}
       {!chosen.storage && detail && <p className="text-sm">{detail.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</p>}
-      {chosen.canPlay && <ClipPlayer key={chosen.id + ':' + chosen.startMs + ':' + chosen.endMs} item={chosen} />}
+      {chosen.canPlay && <ClipPlayer key={chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
+        item={{ ...chosen, ...previewRange }} onDuration={setDuration} />}
       {!chosen.canPlay && <p>التشغيل غير متاح لهذه المادة.</p>}
       {attach && chosen.canPlay && !chosen.storage && <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-1 text-sm">البداية بالثواني<input className={field} type="number" min="0" step=".001" value={start} onChange={e => setStart(e.target.value)} /></label>
         <label className="flex flex-col gap-1 text-sm">النهاية بالثواني<input className={field} type="number" min="0" step=".001" value={end} onChange={e => setEnd(e.target.value)} /></label>
+        <button type="button" className={button} disabled={saving} onClick={() => {
+          const range = readRange();
+          if (range) setPreviewRange(range);
+        }}><Play size={15} aria-hidden="true" />معاينة التوقيت</button>
         <button type="button" className={primary} disabled={saving || !detail} onClick={() => void save()}>{saving ? 'جارٍ الحفظ…' : 'إرفاق المادة'}</button>
       </div>}
       {detailNotice && <p role="alert">{detailNotice}</p>}
     </div>}
-    {!!page?.items.length && <ul className="divide-y rounded-xl border border-slate-200">
+    {!!page?.items.length && <ul aria-label="نتائج الأرشيف" className="min-w-0 divide-y divide-slate-200 rounded-xl border border-slate-200 lg:order-1">
       {page.items.map(item => 'kind' in item ? <li key={item.id} className="flex flex-wrap items-center gap-2 p-3">
         <span className="min-w-0 flex-1 wrap-anywhere">{item.name}<small className="block" dir="auto">{item.relativePath}</small></span>
         <span className="text-sm">{item.kind === 'folder' ? 'مجلد' : item.material ? 'مسجّل في الأرشيف' : 'غير مسجّل'}</span>
@@ -202,7 +241,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
           if (item.kind === 'folder') { first(); setFolders([...folders, item]); setInput(''); setQuery(''); }
           else if (item.material) openMaterial(item.material);
           else open({ id: item.id, title: item.name, storage: true, canPlay: Boolean(caps.play), startMs: null, endMs: null });
-        }}>{item.kind === 'folder' ? 'فتح المجلد' : 'معاينة'}</button>
+        }}>{item.kind === 'folder' ? <><Folder size={15} aria-hidden="true" />فتح المجلد</> : <><Film size={15} aria-hidden="true" />معاينة</>}</button>
       </li> : <li key={item.materialId} className="space-y-2 p-3">
         <div className="flex flex-wrap items-center gap-3">
           {item.canPlay && <img className="h-12 w-20 rounded object-cover" alt="" loading="lazy" src={base + '/materials/' + encoded(item.materialId) + '/thumbnail'} onError={event => { event.currentTarget.hidden = true; }} />}
@@ -217,6 +256,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
         </div>)}
       </li>)}
     </ul>}
+    </div>
     <div className="flex flex-wrap gap-2">
       {history.length > 0 && <button type="button" className={button} onClick={() => { setCursor(history.at(-1) || ''); setHistory(history.slice(0, -1)); }}>الصفحة السابقة</button>}
       {page?.nextCursor && <button type="button" className={button} onClick={() => { setHistory([...history, cursor]); setCursor(page.nextCursor || ''); }}>الصفحة التالية</button>}
@@ -272,7 +312,8 @@ export function ArchiveAttachments({ type, recordId }: { type: Target; recordId:
     try {
       const file = await api<Material>(path + '/' + encoded(item.id));
       if (!file.canPlay) { setNotice('التشغيل غير متاح لهذه المادة.'); return; }
-      setOpenItem({ id: file.materialId, title: file.title, canPlay: true, startMs: item.startMs, endMs: item.endMs });
+      setOpenItem({ id: file.materialId, title: file.title, canPlay: true, startMs: item.startMs, endMs: item.endMs,
+        streamPath: path + '/' + encoded(item.id) + '/stream' });
       setNotice('');
     } catch (error) { setOpenItem(null); setNotice(message(error)); }
   }
@@ -287,7 +328,8 @@ export function ArchiveAttachments({ type, recordId }: { type: Target; recordId:
       <button type="button" className={button} onClick={() => void play(item)}>فتح المرفق {i + 1}</button>
       {item.startMs !== null && <span className="text-sm">من {item.startMs / 1000} ث</span>}
       {item.endMs !== null && <span className="text-sm">إلى {item.endMs / 1000} ث</span>}
-      {editable && <button type="button" className={button} disabled={busy} onClick={() => {
+      {item.removable && <button type="button" className={button} disabled={busy} onClick={async () => {
+        if (!await confirmDialog({ title: 'إزالة مرفق الأرشيف', message: 'تُزال الإشارة من السجل وتبقى المادة في أرشيف MediaDB.', confirmLabel: 'إزالة المرفق', danger: true })) return;
         setBusy(true);
         void api(path + '/' + encoded(item.id), { method: 'DELETE' }).then(() => {
           setItems(current => current.filter(value => value.id !== item.id)); setOpenItem(null); setNotice('أُزيل المرفق.');
@@ -310,13 +352,22 @@ export function ArchiveAttachments({ type, recordId }: { type: Target; recordId:
 }
 
 export function MediaLibraryArchive({ children }: { children: import('react').ReactNode }) {
-  const { caps } = useArchive();
+  const { caps, notice, retry } = useArchive();
   const [archive, setArchive] = useState(false);
   return <>
-    {caps?.enabled && <nav aria-label="أقسام مكتبة الوسائط" className="mb-4 flex flex-wrap gap-2">
-      <button type="button" aria-pressed={!archive} className={archive ? button : primary} onClick={() => setArchive(false)}>مكتبة الوسائط</button>
-      <button type="button" aria-pressed={archive} className={archive ? primary : button} onClick={() => setArchive(true)}>الأرشيف</button>
+    {(caps?.enabled || notice || archive) && <nav aria-label="أقسام مكتبة الوسائط" className="mb-4 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <button type="button" aria-pressed={!archive} className={archive ? button : primary} onClick={() => setArchive(false)}>
+        <LibraryBig size={16} aria-hidden="true" />مكتبة الوسائط
+      </button>
+      <button type="button" aria-pressed={archive} className={archive ? primary : button} onClick={() => setArchive(true)}>
+        <Archive size={16} aria-hidden="true" />الأرشيف
+      </button>
     </nav>}
-    {archive && caps?.enabled ? <Browser caps={caps} /> : children}
+    {!archive ? children : notice ? <section role="alert" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+      <h2 className="font-bold">تعذّر الاتصال بالأرشيف</h2>
+      <p className="text-sm text-slate-700">{notice}</p>
+      <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
+    </section> : !caps ? <p role="status">جارٍ الاتصال بالأرشيف…</p> : caps.enabled ? <Browser caps={caps} />
+      : <p className="text-sm text-slate-700">الأرشيف غير متاح لهذا الحساب.</p>}
   </>;
 }

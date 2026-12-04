@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clipRange } from './mediaArchiveRouter';
+import { clipRange } from '../../src/server/mediaArchiveRouter';
 
 describe('archive attachment range', () => {
   it('preserves an optional integer millisecond range', () => {
