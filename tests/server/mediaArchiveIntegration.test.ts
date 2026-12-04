@@ -37,7 +37,7 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     : res.json({ materialId: 'id:archive-fixture', title, canPlay: true }));
   const remote = await listen(upstream);
   vi.stubEnv('MEDIADB_INTERNAL_BASE_URL', remote.baseUrl);
-  vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
+  vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString().split('\n').join('\\n'));
   const server = await createTestServer();
   try {
     const { db } = server;

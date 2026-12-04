@@ -25,7 +25,7 @@ type Audit = (actor: NonNullable<Request['auth']>['user'], action: string, type:
 
 function readArchiveConnection() {
   const url = process.env.MEDIADB_INTERNAL_BASE_URL;
-  const pem = process.env.MEDIADB_ARCHIVE_PRIVATE_KEY?.replace(/\\\\n/g, '\\n');
+  const pem = process.env.MEDIADB_ARCHIVE_PRIVATE_KEY?.replace(/\\n/g, '\n');
   if (!url || !pem) return { state: 'missing' } as const;
   try {
     const base = new URL(url);
