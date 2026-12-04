@@ -13,6 +13,7 @@ import { SINGLETON_ID } from '../../shared/collections';
 import { storageOf, validateStorage, type DropboxCheck, type DropboxCheckStatus, type DropboxVerification, type PrimaryBackupsTarget, type PrimaryStorageTarget, type ResolvedStorageSettings, type StorageStatus } from '../../shared/storage';
 import { copyTextToClipboard } from '../../services/clipboard';
 import { PasswordVisibilityButton } from '../auth/PasswordFields';
+import { MediaArchiveStatus } from './MediaArchiveStatus';
 import { StorageDestinationSettings } from './StorageDestinationSettings';
 import { MediaDestinations } from '../media/MediaDestinations';
 import { RbacService } from '../../services/rbacService';
@@ -205,6 +206,7 @@ export function StorageSettings() {
   return (
     <>
     {canConfigureDestinations && <StorageDestinationSettings panelRef={destinationPanel} />}
+    {canConfigureDestinations && <MediaArchiveStatus />}
     <form onSubmit={save} className="py-4 space-y-8" aria-label="التخزين">
       <section aria-labelledby="storage-overview" className="space-y-3">
         <h2 id="storage-overview" className="text-lg font-bold text-slate-900">التخزين</h2>
