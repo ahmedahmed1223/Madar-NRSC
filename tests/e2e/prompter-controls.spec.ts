@@ -25,6 +25,7 @@ for (const width of [390, 1440]) test(`prompter controls and keyboard at ${width
       await page.getByTestId('story-editor').getByRole('button', { name: /حفظ واعتماد للهواء|اعتمادي/ }).click();
       await expect(page.getByTestId('story-editor')).not.toBeVisible();
     }
+    if (width < 1024) await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
     await page.getByRole('button', { name: 'الملقن', exact: true }).click();
     const modal = page.getByRole('dialog', { name: 'الملقّن', exact: true });
     await expect(modal).toBeVisible();

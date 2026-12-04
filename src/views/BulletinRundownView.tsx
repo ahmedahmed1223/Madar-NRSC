@@ -28,7 +28,6 @@ import {
   Ellipsis,
   SlidersHorizontal,
   Download,
-  Edit2,
   EyeOff,
   FileInput,
   Film,
@@ -778,7 +777,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                     </span>
                   </td>
                   <td className="p-2">
-                    <button type="button" onClick={() => setEditing(s)} className="text-right font-bold text-slate-800 hover:text-blue-700">
+                    <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`}
+                      className="text-right font-bold text-slate-800 hover:text-blue-700">
                       {isLive && <span className="text-red-600 ml-1">●</span>}
                       {s.slug}
                     </button>
@@ -883,9 +883,6 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                           <CheckCircle2 className="w-4 h-4" />
                         </button>
                       )}
-                      <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`} className="hidden sm:inline-flex items-center justify-center min-h-8 min-w-8 rounded-lg text-blue-700 hover:bg-blue-50">
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
                       {canEdit && <button type="button" onClick={() => setActionId(s.id)}
                         aria-haspopup="dialog" aria-label={`إجراءات القصة: ${s.slug}`} title="إجراءات القصة"
                         className="inline-flex size-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 sm:size-8">
