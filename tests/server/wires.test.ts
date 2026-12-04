@@ -2,7 +2,7 @@ import http from 'http';
 import type { AddressInfo } from 'net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
-import { ingestFeed, parseFeed, pollWires, toPlainText } from '../../src/server/wires';
+import { ingestFeed, parseFeed, parseMonitoredPage, pollWires, toPlainText } from '../../src/server/wires';
 
 const RSS = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>وكالة الاختبار</title>
@@ -102,4 +102,25 @@ describe('wire ingestion', () => {
     const data = await editor.get('/api/v1/data');
     expect(data.body.collections.wires.length).toBeGreaterThan(0);
   });
+});
+
+
+it('detects content changes without treating clocks or scripts as updates', () => {
+  const url = 'https://example.org/news';
+  const first = parseMonitoredPage('<title>الأخبار</title><main><p>تغطية جديدة</p><time>11:01</time><script>ping()</script></main>', url);
+  const same = parseMonitoredPage('<title>الأخبار</title><main><p>تغطية جديدة</p><time>11:02</time><script>other()</script></main>', url);
+  const changed = parseMonitoredPage('<title>الأخبار</title><main><p>تغطية محدّثة</p></main>', url);
+  expect(first).toEqual(same);
+  expect(changed.items[0].guid).not.toBe(first.items[0].guid);
+});
+
+it('routes matched source updates to the selected recipient once', () => {
+  const user = server.db.getCredentialsByEmail('editor@akhbar.tv')!;
+  const source = { id: 'watch-rule-test', name: 'رصد تجريبي', monitorRule: { recipient: 'user' as const, id: user.userId, keywords: ['تغطية'] } };
+  const feed = { title: source.name, items: [{ guid: 'first', title: 'تغطية جديدة', summary: '', categories: [] }] };
+  const config = { pollMinutes: 5, retentionDays: 3, allowPrivateHosts: false };
+  expect(ingestFeed(server.db, source, feed, config)).toBe(1);
+  expect(ingestFeed(server.db, source, feed, config)).toBe(0);
+  const notices = server.db.listCollection('notifications').filter(row => row.d.title === 'متابعة رصد تجريبي');
+  expect(notices.map(row => row.d.userId)).toEqual([user.userId]);
 });

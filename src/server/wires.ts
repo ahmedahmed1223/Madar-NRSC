@@ -1,3 +1,4 @@
+import sanitizeHtml from 'sanitize-html';
 import crypto from 'crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -5,7 +6,7 @@ import { isIP } from 'node:net';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { XMLParser } from 'fast-xml-parser';
 import type { NewsroomDatabase } from './db';
-import type { WireItem } from '../types/index';
+import type { NewsSource, WireItem } from '../types/index';
 import { changeBus } from './sync';
 import { logger } from './logger';
 import { alertForWires } from './notifications';
@@ -233,10 +234,11 @@ export const wireIdFor = (sourceId: string, guid: string) =>
   `wire-${crypto.createHash('sha256').update(`${sourceId}|${guid}`).digest('hex').slice(0, 24)}`;
 
 /** Stores new items of a parsed feed; returns how many were added. */
-export function ingestFeed(db: NewsroomDatabase, source: { id: string; name: string }, feed: ParsedFeed, cfg: WireConfig, now = Date.now()): number {
+export function ingestFeed(db: NewsroomDatabase, source: Pick<NewsSource, 'id' | 'name' | 'monitorRule'>, feed: ParsedFeed, cfg: WireConfig, now = Date.now()): number {
   const oldest = now - cfg.retentionDays * 24 * 60 * 60 * 1000;
   const added: WireItem[] = [];
   db.transaction(() => {
+    db.lockMeta('wire-ingest:' + source.id, '');
     for (const item of feed.items.slice(0, MAX_ITEMS_PER_FEED)) {
       if (!item.title || !item.guid) continue;
       const publishedMs = item.publishedAt ? Math.min(Date.parse(item.publishedAt), now) : now;
@@ -260,9 +262,40 @@ export function ingestFeed(db: NewsroomDatabase, source: { id: string; name: str
       added.push(wire);
     }
     // Urgent wires and watch words reach the colleagues who asked for them.
-    alertForWires(db, added, now);
+    alertForWires(db, added, now, source.monitorRule);
   });
   return added.length;
+}
+
+function pageText(html: string) {
+  return sanitizeHtml(html, { allowedTags: [], allowedAttributes: {}, nonTextTags: ['script', 'style', 'noscript', 'template', 'iframe', 'svg'] }).replace(/\s+/g, ' ').trim();
+}
+
+export function parseMonitoredPage(html: string, url: string): ParsedFeed {
+  const rawTitle = html.match(/<title\b[^>]*>([^<]*)<\/title>/i)?.[1] || new URL(url).hostname;
+  const title = pageText(rawTitle).slice(0, 200);
+  const principal = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] || html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1] || html;
+  const text = pageText(principal.replace(/<time\b[^>]*>[\s\S]*?<\/time>/gi, ' '));
+  if (!text) throw new Error('لم تظهر مادة نصية قابلة للمتابعة في الصفحة');
+  const guid = crypto.createHash('sha256').update(text).digest('hex');
+  return { title, items: [{ guid, title, summary: text.slice(0, 700), link: url, categories: ['متابعة ويب'] }] };
+}
+
+export async function readMonitoredSource(url: string, transport: 'feed' | 'web', allowPrivate: boolean): Promise<ParsedFeed> {
+  const body = await fetchFeed(url, transport === 'web' ? false : allowPrivate);
+  return transport === 'web' ? parseMonitoredPage(body, url) : parseFeed(body);
+}
+
+function ingestMonitoredPage(db: NewsroomDatabase, source: NewsSource, feed: ParsedFeed, cfg: WireConfig) {
+  const key = 'wire-web:' + source.id;
+  const fingerprint = JSON.stringify([source.feedUrl, feed.items[0].guid]);
+  return db.transaction(() => {
+    const previous = db.lockMeta(key, '');
+    if (previous === fingerprint) return 0;
+    db.setMeta(key, fingerprint);
+    if (!previous) return 0; // The first reading is the baseline.
+    return ingestFeed(db, source, feed, cfg);
+  });
 }
 
 let polling: Promise<FeedStatus[]> | null = null;
@@ -278,9 +311,9 @@ export function pollWires(db: NewsroomDatabase, cfg: WireConfig): Promise<FeedSt
     for (const source of sources) {
       const status: FeedStatus = { sourceId: source.id, sourceName: source.name, feedUrl: source.feedUrl, ok: false, message: '', added: 0, itemCount: 0, checkedAt: new Date().toISOString() };
       try {
-        const feed = parseFeed(await fetchFeed(source.feedUrl, cfg.allowPrivateHosts));
+        const feed = await readMonitoredSource(source.feedUrl, source.monitorTransport === 'web' ? 'web' : 'feed', cfg.allowPrivateHosts);
         status.itemCount = feed.items.length;
-        status.added = ingestFeed(db, source, feed, cfg);
+        status.added = source.monitorTransport === 'web' ? ingestMonitoredPage(db, source, feed, cfg) : ingestFeed(db, source, feed, cfg);
         status.ok = true;
         status.message = status.added ? `أضيفت ${status.added} مادة جديدة` : 'لا جديد';
         total += status.added;

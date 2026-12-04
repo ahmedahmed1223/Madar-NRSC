@@ -5,6 +5,7 @@ test('bulletin preparation and autocue keep draft copy and reserve stories in th
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
   try {
     await page.goto('/bulletins/bul-demo-main');
+    await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
     await page.getByRole('button', { name: 'تصدير وطباعة', exact: true }).click();
     const menu = page.getByRole('dialog', { name: 'تصدير وطباعة' });
     await menu.getByRole('button', { name: 'نص إعداد النشرة — طباعة' }).click();

@@ -22,10 +22,13 @@ test('a director reaches the first bulletin blocker on mobile and from air prefl
     const openBlocker = preflight.getByRole('button', { name: 'فتح قصة النشرة: القصة المتعطلة للاختبار' });
     await expect(openBlocker).toBeInViewport();
     await expect(preflight).toContainText('لم يكتمل اعتماد القصة');
-    await expect(preflight).toContainText('المسؤول');
+    await preflight.getByText('تفاصيل الموانع والتنبيهات', { exact: true }).click();
+    await expect(preflight.getByText(/المسؤول/).first()).toBeVisible();
+    await preflight.getByText('تفاصيل الموانع والتنبيهات', { exact: true }).click();
     await openBlocker.click();
     await expect(page.locator('#form-page-root .form-page')).toBeVisible();
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
     await page.getByTestId('bulletin-rundown').getByRole('button', { name: 'وضع الهواء', exact: true }).click();
     await expect(page.getByRole('button', { name: 'بدء البث', exact: true })).toBeDisabled();
     await expect(page.getByText('خادم مدار', { exact: true })).toBeVisible();

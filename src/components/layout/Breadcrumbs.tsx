@@ -27,14 +27,14 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
   actions,
 }) => {
   return (
-    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white border border-slate-200/80 px-4 py-2.5 rounded-2xl shadow-2xs mb-4">
+    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1.5 sm:gap-3 border-b border-slate-200 pb-2 mb-3">
       {/* Navigation Breadcrumb Trail */}
       <div className="flex items-center flex-wrap gap-2 min-w-0 max-w-full text-xs">
         {onBack && (
           <button
             type="button"
             onClick={onBack}
-            className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-semibold rounded-lg transition-colors cursor-pointer border border-slate-200"
+            className="inline-flex min-h-11 sm:min-h-8 items-center gap-1.5 px-2.5 py-1 bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-semibold rounded-lg transition-colors cursor-pointer border border-slate-200"
             title="العودة للشاشة السابقة"
           >
             <ArrowRight className="w-3.5 h-3.5" />
@@ -59,7 +59,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
                     <button
                       type="button"
                       onClick={item.onClick}
-                      className="min-h-6 px-1 rounded-md hover:text-blue-600 hover:bg-slate-100 transition-colors font-medium cursor-pointer flex items-center gap-1"
+                      className="min-h-11 sm:min-h-8 px-1 rounded-md hover:text-blue-600 hover:bg-slate-100 transition-colors font-medium cursor-pointer flex items-center gap-1"
                     >
                       {item.icon}
                       {item.label}
@@ -84,7 +84,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
       </div>
 
       {/* Optional action buttons on the left (RTL) */}
-      {actions && <div className="flex items-center gap-2 min-w-0 max-w-full self-end sm:self-auto">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full self-end sm:self-auto">{actions}</div>}
     </div>
   );
 };

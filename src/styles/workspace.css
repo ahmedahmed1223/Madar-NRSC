@@ -4,6 +4,12 @@
     --workspace-toolbar-height: 4rem;
   }
 
+  /* Keep the shell and its forms aligned when moving between short and scrolling views. */
+  .app-scroll {
+    scrollbar-gutter: stable;
+    scroll-padding-block-end: 1rem;
+  }
+
   .workspace-content {
     padding-inline: var(--workspace-gutter);
     padding-block-start: clamp(0.875rem, 1.35vw, 1.75rem);
@@ -50,6 +56,18 @@
 
   .workspace-heading > :not(:first-child) {
     max-inline-size: 100%;
+  }
+
+  .workspace-content[data-layout='reading'] :where(article p, article li) {
+    line-height: 1.8;
+  }
+
+  .workspace-content :where(td, th) {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .workspace-content :where(tbody tr):has(:focus-visible) {
+    box-shadow: inset -2px 0 var(--color-blue-600);
   }
 
   .workspace-heading :is(h1, p) {
@@ -141,6 +159,10 @@
   }
 
   @media (width < 40rem) {
+    .app-scroll {
+      scrollbar-gutter: auto;
+    }
+
     .workspace-topbar {
       padding-inline: 6px;
       column-gap: 0;
@@ -177,4 +199,9 @@
     max-block-size: 65dvh;
     overflow: auto;
   }
+}
+
+/* Extra timing columns are available on compact workstations by request. */
+[data-detailed-timing='true'] .rundown-timing-column {
+  display: table-cell;
 }

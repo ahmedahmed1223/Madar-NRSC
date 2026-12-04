@@ -167,7 +167,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
     const count = unread.get(t.channel) || 0;
     return (
       <li key={t.channel}>
-        <button type="button" onClick={() => onChannel(t.channel)} aria-current={t.channel === channel ? 'page' : undefined} className={`w-full text-right flex items-center gap-3 px-2 py-1.5 rounded-lg ${t.channel === channel ? 'bg-blue-50 border border-blue-200' : 'border border-transparent hover:bg-slate-50'}`}>
+        <button type="button" onClick={() => onChannel(t.channel)} aria-current={t.channel === channel ? 'page' : undefined} className={`w-full min-h-11 text-start flex items-center gap-2 px-2 py-1.5 rounded-lg ${t.channel === channel ? 'bg-blue-50 border border-blue-200' : 'border border-transparent hover:bg-slate-50'}`}>
           {t.kind === 'dm' ? (
             <span className="relative inline-flex size-9 shrink-0">
               <Avatar src={t.avatar?.src} name={t.avatar?.name} className="size-9 rounded-full text-xs" />
@@ -179,7 +179,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
           )}
           <span className="min-w-0 flex-1">
             <span className="flex items-center justify-between gap-2">
-              <span className={`text-sm truncate ${count ? 'font-bold text-slate-900' : 'font-bold text-slate-800'}`}>{t.name}{t.peerId && peerPresence[t.peerId]?.online && <span className="sr-only"> متصل الآن</span>}</span>
+              <span className={`text-sm truncate ${count ? 'font-bold text-slate-900' : 'font-medium text-slate-800'}`}>{t.name}{t.peerId && peerPresence[t.peerId]?.online && <span className="sr-only"> متصل الآن</span>}</span>
               {t.last?.timestamp && <span className="text-2xs text-slate-500 shrink-0 tabular-nums">{stationDay(t.last.timestamp) === stationDay(Date.now()) ? timeOnly(t.last.timestamp) : formatDay(stationDay(t.last.timestamp))}</span>}
             </span>
             <span className="flex items-center justify-between gap-2">

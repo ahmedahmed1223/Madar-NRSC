@@ -20,11 +20,11 @@ function sync(agent: request.Agent, ops: any[]) {
   return agent.post('/api/v1/data/sync').set(H).send({ ops });
 }
 
-const lockOp = (entityId: string, baseV?: number) => ({
+const lockOp = (entityId: string, baseV?: number, explicit = false) => ({
   c: 'editLocks',
   op: 'upsert',
   id: `news:${entityId}`,
-  d: { id: `news:${entityId}`, collection: 'news', entityId },
+  d: { id: `news:${entityId}`, collection: 'news', entityId, explicit },
   ...(baseV ? { baseV } : {}),
 });
 
@@ -55,7 +55,7 @@ describe('story edit locks', () => {
     expect(own.body.results[0].ok).toBe(true);
 
     // An editor may take the lock over, after which the original holder is blocked.
-    const takeover = await sync(editor, [lockOp('nws-5', lock.v)]);
+    const takeover = await sync(editor, [lockOp('nws-5', lock.v, true)]);
     expect(takeover.body.results[0].ok).toBe(true);
     expect(takeover.body.results[0].row.d.userId).toBe('usr-2');
     const latest = await row(journalist, 'news', 'nws-5');
@@ -63,7 +63,7 @@ describe('story edit locks', () => {
     expect(late.body.results[0].code).toBe('CONFLICT');
 
     // Releasing frees the story.
-    await sync(editor, [{ c: 'editLocks', op: 'delete', id: 'news:nws-5' }]);
+    expect((await sync(editor, [{ c: 'editLocks', op: 'delete', id: 'news:nws-5', baseV: takeover.body.results[0].row.v }])).body.results[0].ok).toBe(true);
     const after = await row(journalist, 'news', 'nws-5');
     const free = await sync(journalist, [{ c: 'news', op: 'upsert', id: 'nws-5', d: { ...after.d, title: 'بعد الإفراج' }, baseV: after.v }]);
     expect(free.body.results[0].ok).toBe(true);
@@ -79,7 +79,7 @@ describe('story edit locks', () => {
     const current = server.db.getRow('editLocks', 'news:nws-4')!;
     const res = await sync(reporter, [lockOp('nws-4', current.v)]);
     expect(res.body.results[0].ok).toBe(true);
-    await sync(reporter, [{ c: 'editLocks', op: 'delete', id: 'news:nws-4' }]);
+    expect((await sync(reporter, [{ c: 'editLocks', op: 'delete', id: 'news:nws-4', baseV: res.body.results[0].row.v }])).body.results[0].ok).toBe(true);
   });
 
   it('rejects malformed lock ids', async () => {

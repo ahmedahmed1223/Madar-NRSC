@@ -145,8 +145,8 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
           const channel = channels.find(item => item.id === id)!;
           const playable = channel.format !== 'external';
           return <article key={id} className={surface + ' min-w-0 overflow-hidden'}>
-            <header className="flex min-h-12 items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1">
-              <h3 className="min-w-0 font-semibold break-words">{channel.name}</h3>
+            <header className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1">
+              <h3 className="min-w-0 flex-1 basis-24 font-semibold [overflow-wrap:anywhere]">{channel.name}</h3>
               <div className="flex shrink-0 gap-1">
                 {playable && <button type="button" className={(isPlaying(id) ? action : primary) + ' min-w-11 px-2'}
                   onClick={() => togglePlay(id)} aria-label={(isPlaying(id) ? 'إيقاف ' : 'تشغيل ') + channel.name}

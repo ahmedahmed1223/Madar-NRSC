@@ -3,9 +3,7 @@ import { apiService } from '../services/api';
 import { authClient } from '../services/authClient';
 import { dataStore } from '../services/dataStore';
 import { forgetHeldLock, rememberHeldLock } from '../services/heldLocks';
-import { EDIT_LOCK_TTL_MS, EditLock, isLockActive, isOwnLock, lockIdFor } from '../shared/collections';
-
-type LockTarget = 'news' | 'episodes' | 'bulletinStories';
+import { EDIT_LOCK_TTL_MS, EditLock, EditLockTarget, isLockActive, isOwnLock, lockIdFor } from '../shared/collections';
 
 export type EditLockStatus = 'none' | 'acquiring' | 'held' | 'locked';
 
@@ -23,7 +21,7 @@ export function useNewsEditLock(newsId: string | undefined, canEdit = true) {
 }
 
 /** Generic edit lock for lockable collections (stories and programme episodes). */
-export function useEditLock(collection: LockTarget, entityId: string | undefined, enabled = true) {
+export function useEditLock(collection: EditLockTarget, entityId: string | undefined, enabled = true) {
   const newsId = enabled ? entityId : undefined;
   const [status, setStatus] = useState<EditLockStatus>('none');
   const [holder, setHolder] = useState<EditLock | null>(null);
@@ -49,7 +47,7 @@ export function useEditLock(collection: LockTarget, entityId: string | undefined
       clearInterval(timer);
     };
   }, [collection, entityId, enabled, me]);
-  const acquireRef = useRef<() => Promise<void>>(async () => undefined);
+  const acquireRef = useRef<(explicit?: boolean) => Promise<void>>(async () => undefined);
   const pendingRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
@@ -67,7 +65,7 @@ export function useEditLock(collection: LockTarget, entityId: string | undefined
       setStatus('none');
       return;
     }
-    const acquire = () => {
+    const acquire = (explicit = false) => {
       if (disposed || acquiring) return pendingRef.current;
       acquiring = true;
       const previous = pendingRef.current;
@@ -78,7 +76,7 @@ export function useEditLock(collection: LockTarget, entityId: string | undefined
         setStatus('acquiring');
         rememberLock(); // the server can grant it before the browser gets the reply
         try {
-          const lock = await apiService.acquireEditLock(collection, newsId);
+          const lock = await apiService.acquireEditLock(collection, newsId, explicit);
           if (disposed) return;
           held = !!lock && lock.userId === me && isLockActive(lock);
           // Losing the response leaves the lease's server state unknown, so keep its recovery record.
@@ -87,7 +85,7 @@ export function useEditLock(collection: LockTarget, entityId: string | undefined
             forgetHeldLock(lockId);
           }
           setHolder(held ? null : lock ?? null);
-          setStatus(held ? 'held' : lock && isLockActive(lock) ? 'locked' : 'none');
+          setStatus(held ? 'held' : lock && (isLockActive(lock) || lock.revokedAt) ? 'locked' : 'none');
         } catch {
           if (!disposed) setStatus('none');
         } finally {
@@ -101,6 +99,12 @@ export function useEditLock(collection: LockTarget, entityId: string | undefined
     const evaluate = () => {
       if (disposed || acquiring) return;
       const lock = apiService.getEditLocks().find(l => l.id === lockId);
+      if (lock?.revokedAt && lock.userId === me) {
+        held = false;
+        setHolder(lock);
+        setStatus('locked');
+        return;
+      }
       if (lock && isLockActive(lock)) {
         held = lock.userId === me;
         if (held) rememberLock();
@@ -112,7 +116,11 @@ export function useEditLock(collection: LockTarget, entityId: string | undefined
       }
     };
     const foreign = apiService.getForeignLock(newsId, collection);
-    if (foreign) {
+    const revoked = apiService.getEditLocks().find(lock => lock.id === lockId && lock.revokedAt && lock.userId === me);
+    if (revoked) {
+      setHolder(revoked);
+      setStatus('locked');
+    } else if (foreign) {
       setHolder(foreign);
       setStatus('locked');
     } else {
@@ -174,6 +182,6 @@ export function useEditLock(collection: LockTarget, entityId: string | undefined
     /** A colleague holding the lock while this screen only reads (no lock requested). */
     readerSees: watched,
     /** Editors (news.edit_any) may take a story over from a colleague. */
-    takeOver: () => acquireRef.current(),
+    takeOver: () => acquireRef.current(true),
   };
 }

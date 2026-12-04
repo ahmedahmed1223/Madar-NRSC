@@ -114,6 +114,8 @@ export interface NewsSource {
   /** RSS/Atom feed polled by the server into the wire desk. */
   feedUrl?: string;
   feedEnabled?: boolean;
+  monitorTransport?: 'feed' | 'web';
+  monitorRule?: { recipient: 'user' | 'department'; id: string; keywords?: string[]; urgentOnly?: boolean } | null;
 }
 
 /** Fields prefilled into a new story (e.g. from an agency wire). */
@@ -529,6 +531,8 @@ export interface EditorialTask {
   relatedEntityType?: 'NEWS' | 'EPISODE' | 'PROGRAM' | 'GENERAL' | 'BULLETIN' | 'BULLETIN_STORY' | 'MESSAGE' | 'CARD' | 'REQUEST' | 'DIARY' | 'BOOKING';
   relatedEntityId?: string;
   relatedEntityTitle?: string;
+  relatedSegmentId?: string;
+  productionDuty?: import('../shared/productionDuties').ProductionDuty;
   contextSnapshot?: import('../shared/workContext').WorkContextSnapshot;
   deliverables?: import('../shared/workContext').TaskDeliverable[];
   notes?: string;

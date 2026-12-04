@@ -389,8 +389,8 @@ export function createNewsApi(deps: ApiDomainDeps) {
     return res.data.feeds;
   }
 
-  async function testFeed(url: string): Promise<{ title: string; itemCount: number; sample: string[] }> {
-    const res = await apiFetch<{ data: { title: string; itemCount: number; sample: string[] } }>('/api/v1/wires/test', { method: 'POST', json: { url } });
+  async function testFeed(url: string, mode?: 'feed' | 'web'): Promise<{ title: string; itemCount: number; sample: string[] }> {
+    const res = await apiFetch<{ data: { title: string; itemCount: number; sample: string[] } }>('/api/v1/wires/test', { method: 'POST', json: { url, mode } });
     return res.data;
   }
 

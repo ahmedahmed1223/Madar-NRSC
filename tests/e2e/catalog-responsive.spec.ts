@@ -104,3 +104,25 @@ test('coverage diary shows the chosen day on a phone and the whole week on deskt
     await close();
   }
 });
+
+test('the media catalog retries a failed search without clearing the query', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  try {
+    await page.goto('/media');
+    const search = page.getByRole('searchbox', { name: 'البحث في مكتبة الوسائط' });
+    const query = 'فيديو اختبار البحث';
+    let requests = 0;
+    await page.route('**/api/v1/data/collections/media?**', async route => {
+      if (new URL(route.request().url()).searchParams.get('query') !== query) return route.continue();
+      requests++;
+      if (requests === 1) return route.fulfill({ status: 400, json: { error: 'تعذّر البحث' } });
+      return route.continue();
+    });
+    await search.fill(query);
+    const retry = page.getByRole('button', { name: 'إعادة البحث', exact: true });
+    await retry.click();
+    await expect.poll(() => requests).toBe(2);
+    await expect(retry).toHaveCount(0);
+    await expect(search).toHaveValue(query);
+  } finally { await close(); }
+});

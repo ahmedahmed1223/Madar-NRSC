@@ -1,3 +1,4 @@
+import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { arabicDate } from '../shared/dates';
 import { minutesGap, minutesLabel, minutesOf } from '../shared/durations';
 import { countLabel } from '../shared/arabicPlural';
@@ -259,7 +260,8 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
       />
       </div>
 
-      {lockedByOther && lock.holder && (
+      {lock.holder?.revokedAt && <EditLeaseNotice lease={lock} />}
+      {lockedByOther && lock.holder && !lock.holder?.revokedAt && (
         <div role="alert" className="bg-amber-50 border border-amber-300 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-amber-900">
           <div className="flex items-center gap-2.5">
             <Lock className="w-5 h-5 text-amber-700 shrink-0" />
@@ -513,7 +515,7 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
       </section>
 
       <div className="space-y-2">
-        <ProductionAssignmentForm target={{ kind: 'EPISODE', id: episode.id, title: episode.title }} />
+        <ProductionAssignmentForm target={{ kind: 'EPISODE', id: episode.id, title: episode.title, segments: episode.rundown || episode.rundownSegments }} />
         <ProductionFollowUp entityId={episode.id} kind="EPISODE" user={currentUser} />
       </div>
 

@@ -32,6 +32,7 @@ test('approves only selected rows, then all ready stories throughout the bulleti
     };
 
     await page.goto('/bulletins/' + bulletinId);
+    await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
     await page.getByRole('searchbox', { name: 'بحث في قصص النشرة' }).fill('التغطية');
     const select = page.getByRole('checkbox', { name: 'تحديد القصص المتاحة الظاهرة' });
     await select.check();

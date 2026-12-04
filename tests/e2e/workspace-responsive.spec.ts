@@ -41,7 +41,7 @@ test('calendar modes and announcement history remain usable across phone, tablet
   } finally { await session.close(); }
 });
 
-test('workspace profiles give each newsroom section usable space at phone and desktop widths', async ({ browser }) => {
+test('workspace profiles give each newsroom section usable space at phone and desktop widths', async ({ browser }, testInfo) => {
   test.setTimeout(180000);
   const session = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   const { page } = session;
@@ -70,6 +70,10 @@ test('workspace profiles give each newsroom section usable space at phone and de
           const bounds = root.getBoundingClientRect();
           return Math.max(0, -bounds.left, bounds.right - document.documentElement.clientWidth, root.scrollWidth - root.clientWidth);
         }), path + ' width ' + width).toBeLessThanOrEqual(2);
+        if (process.env.MADAR_WORKSPACE_SCREENSHOTS === 'true') {
+          const screen = path.slice(1).replaceAll('/', '-') || 'dashboard';
+          await page.screenshot({ path: testInfo.outputPath(screen + '-' + width + '.png'), animations: 'disabled' });
+        }
       }
     }
     await page.setViewportSize({ width: 1920, height: 1080 });

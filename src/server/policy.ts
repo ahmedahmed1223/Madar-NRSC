@@ -1,3 +1,4 @@
+import { isProductionDuty } from '../shared/productionDuties';
 import { programClassificationError } from '../shared/programClassification';
 import { announcementCanRead } from '../shared/announcements';
 import { mayHandleDepartmentRequest, mayReadDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
@@ -49,6 +50,7 @@ import { PERSONAL_NOTE_BODY_LIMIT, PERSONAL_NOTE_TITLE_LIMIT } from '../shared/p
 import { isTaskClosed, normalizeTaskStatus, taskTransitionError } from '../shared/taskWorkflow';
 import { customFieldsValueError, taskChecklistError, taskCustomFieldsOf } from '../shared/taskCustomization';
 import { deliverablesError } from '../shared/workContext';
+import { isEditLockTarget } from '../shared/collections';
 import { assignedWorkOnly, cardAssignedTo, taskAssignedTo, taskAssigneeId } from '../shared/assignedWork';
 import { assignmentScope } from '../shared/assignmentScope';
 import { workReminderError, workReminderInstant } from '../shared/workReminders';
@@ -554,6 +556,15 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
       if (!targetRow || !canRead(auth, 'messages', targetRow, lookup)) return 'موضع التكليف غير متاح';
     }
   }
+  const dutyChanged = before?.productionDuty !== after?.productionDuty || before?.relatedSegmentId !== after?.relatedSegmentId;
+  if (after && dutyChanged) {
+    if (!canManage) return 'تحديد مسؤولية الإنتاج أو الفقرة للمخوّل بالإسناد';
+    if (after.productionDuty !== undefined && !isProductionDuty(after.productionDuty)) return 'مسؤولية الإنتاج غير صالحة';
+    if (after.relatedSegmentId !== undefined) {
+      const episode = after.relatedEntityType === 'EPISODE' && list?.('episodes').find(row => row.id === after.relatedEntityId && !row.deletedAt);
+      if (!episode || !(episode.rundown || episode.rundownSegments || []).some((segment: { id?: string }) => segment.id === after.relatedSegmentId)) return 'فقرة التكليف غير موجودة في الحلقة';
+    }
+  }
   if (canManage) return null;
 
   const isAssignedOnly = assignedWorkOnly(auth.can);
@@ -665,6 +676,23 @@ const referencedPolicy = (field: 'categoryId' | 'sourceId', label: string): Poli
   return inUse > 0 ? `لا يمكن حذف ${label} لأنه مرتبط بـ ${inUse} مادة إخبارية نشطة؛ انقل المواد إلى ${label} آخر أولاً` : null;
 };
 
+const sourceReferences = referencedPolicy('sourceId', 'المصدر');
+const sourcePolicy: Policy = input => {
+  const denied = sourceReferences(input);
+  if (denied || !input.after) return denied;
+  const { monitorRule, monitorTransport } = input.after;
+  if (monitorTransport !== undefined && monitorTransport !== 'web' && monitorTransport !== 'feed') return 'نوع متابعة المصدر غير صالح';
+  if (monitorRule === undefined || monitorRule === null) return null;
+  if (!monitorRule || typeof monitorRule.id !== 'string' || !monitorRule.id ||
+    !['user', 'department'].includes(monitorRule.recipient) ||
+    (monitorRule.urgentOnly !== undefined && typeof monitorRule.urgentOnly !== 'boolean') ||
+    (monitorRule.keywords !== undefined && (!Array.isArray(monitorRule.keywords) || monitorRule.keywords.length > 20 ||
+      monitorRule.keywords.some((word: unknown) => typeof word !== 'string' || !word.trim() || word.length > 80)))) return 'قاعدة متابعة المصدر غير صالحة';
+  const allowed = monitorRule.recipient === 'user'
+    ? input.list?.('users').some(user => user.id === monitorRule.id && user.isActive !== false && !user.deletedAt)
+    : departmentsOf(input.list?.('settings')[0]).some(department => department.id === monitorRule.id && !department.archived);
+  return allowed ? null : 'مستلم تنبيه المصدر غير متاح';
+};
 const categoryReferences = referencedPolicy('categoryId', 'القسم');
 const categoryPolicy: Policy = (input) => {
   const denial = categoryReferences(input);
@@ -836,7 +864,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (list?.('productionPeople').some(p => p.id !== after.id && normalizeProductionName(p.name) === name)) return 'الاسم موجود بالفعل في قوائم الإنتاج';
     return null;
   },
-  sources: referencedPolicy('sourceId', 'المصدر'),
+  sources: sourcePolicy,
   pronunciationTerms: ({ auth, kind, after, list }) => {
     if (!auth.can('system.settings')) return DENIED;
     if (kind === 'delete') return null;
@@ -1075,14 +1103,19 @@ export const POLICIES: Record<CollectionName, Policy> = {
   offlineAirSessions: () => 'السجل المحلي يستورد عبر المسار المخصص ولا يعدل أو يحذف',
   editLocks: ({ auth, kind, before, after }) => {
     const target = after ?? before;
-    if (!target || !['news', 'episodes', 'bulletinStories'].includes(target.collection) || target.id !== `${target.collection}:${target.entityId}`) {
+    if (!target || !isEditLockTarget(target.collection) || target.id !== `${target.collection}:${target.entityId}`) {
       return 'قفل تحرير غير صالح';
     }
     const noun = target.collection === 'episodes' ? 'الحلقة' : target.collection === 'bulletinStories' ? 'قصة النشرة' : 'الخبر';
-    const overridePerm = target.collection === 'episodes' ? 'rundown.lock_override' : target.collection === 'bulletinStories' ? 'bulletins.approve' : 'news.edit_any';
+    const overridePerm = target.collection === 'episodes' ? 'rundown.lock_override'
+      : target.collection === 'bulletinStories' ? 'bulletins.approve' : target.collection === 'bulletins' ? 'bulletins.manage'
+      : target.collection === 'tasks' ? 'tasks.create_assign' : 'news.edit_any';
+    if (before?.revokedAt && before.userId === auth.user.id && kind !== 'delete' && !after?.explicit) {
+      return 'حررت الإدارة القفل. اطلب التحرير من جديد';
+    }
     const heldByOther = before && before.userId !== auth.user.id && before.expiresAt && new Date(before.expiresAt).getTime() > Date.now();
     // Taking over (or clearing) a colleague's live lock is reserved for editors / rundown supervisors.
-    if (heldByOther && !auth.can(overridePerm)) {
+    if (heldByOther && (kind === 'delete' || !after?.explicit || !auth.can(overridePerm))) {
       return `${noun} قيد التحرير لدى ${before.userName}`;
     }
     const canHold =
@@ -1090,6 +1123,8 @@ export const POLICIES: Record<CollectionName, Policy> = {
         ? any(auth, 'episodes.edit', 'rundown.edit', 'rundown.reorder', 'rundown.presenter_teleprompter')
         : target.collection === 'bulletinStories'
         ? any(auth, 'bulletins.edit', 'bulletins.approve', 'bulletins.manage')
+        : target.collection === 'bulletins' ? any(auth, 'bulletins.edit', 'bulletins.manage')
+        : target.collection === 'tasks' ? auth.can('tasks.create_assign')
         : any(auth, 'news.create', 'news.edit_any');
     if (kind !== 'delete' && !canHold) return DENIED;
     return null;
@@ -1273,6 +1308,8 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
   const delegated = (kind: string, id: unknown) => typeof id === 'string' && !!auth.productionAssignments?.().has(`${kind}:${id}`);
   const showVisible = (id: unknown) => parentVisible('episodes', id) || parentVisible('bulletins', id);
   switch (collection) {
+    case 'editLocks':
+      return isEditLockTarget(data?.collection) && parentVisible(data.collection, data.entityId);
     case 'requests':
       if (!supportTrack(data?.type)) {
         const settings = lookup?.('settings', 'singleton');

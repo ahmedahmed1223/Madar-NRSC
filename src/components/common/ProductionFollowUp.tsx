@@ -1,3 +1,4 @@
+import { PRODUCTION_DUTIES, isProductionDuty } from '../../shared/productionDuties';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { navigateTo } from '../../services/uiEvents';
@@ -36,12 +37,14 @@ export function ProductionFollowUp({ entityId, kind, storyIds, user }: Props) {
     ...tasks.map(task => ({
       id: task.id, collection: 'tasks' as const, title: task.title,
       owner: task.assigneeName || task.assignedToName || 'بلا مسؤول محدد',
+      duty: isProductionDuty(task.productionDuty) ? PRODUCTION_DUTIES[task.productionDuty] : undefined,
       due: task.dueDate, status: statusLabel(task.status, 'task'),
       closed: isTaskClosed(task.status),
     })),
     ...requests.map(request => ({
       id: request.id, collection: 'requests' as const, title: request.title,
       owner: request.assigneeName || request.addressedToName || departmentName(request.departmentId),
+      duty: undefined,
       due: request.dueAt, status: requestStatusName(request.status), closed: isRequestClosed(request.status),
     })),
   ].sort((left, right) => Number(left.closed) - Number(right.closed) || (left.due || '9999').localeCompare(right.due || '9999'));
@@ -59,6 +62,7 @@ export function ProductionFollowUp({ entityId, kind, storyIds, user }: Props) {
               {row.title}
             </button>
             <span>{row.owner}</span>
+            {row.duty && <span className="rounded-md bg-blue-50 px-1.5 py-0.5 font-semibold text-blue-800">{row.duty}</span>}
             <span>{deadline(row.due)}</span>
             <span>{dataStore.hasPendingWrite(row.collection, row.id) ? 'بانتظار تأكيد الخادم' : row.status}</span>
           </li>
