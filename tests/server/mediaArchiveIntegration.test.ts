@@ -52,6 +52,9 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     db.writeRow('users', noMedia.id, { ...noMedia.d, role: 'SUPPORT_SERVICES', stationId: 'gaza' }, noMedia.p, null);
     db.writeRow('news', 'archive-test-news', { id: 'archive-test-news', authorId: 'usr-2', stationId: 'gaza', title: 'مادة الاختبار', status: 'DRAFT' }, 0, null);
     db.writeRow('news', 'archive-test-away', { id: 'archive-test-away', authorId: 'usr-2', stationId: 'beirut', title: 'خبر محطة أخرى', status: 'DRAFT' }, 0, null);
+    db.writeRow('programs', 'archive-test-program', { id: 'archive-test-program', name: 'برنامج في بيروت', stationId: 'beirut' }, 0, null);
+    db.writeRow('episodes', 'archive-test-episode', { id: 'archive-test-episode', programId: 'archive-test-program',
+      title: 'حلقة برنامج بيروت', status: 'DRAFT' }, 0, null);
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
     const support = await loginAgent(server.app, noMedia.d.email);
     const path = base + '/attachments/news/archive-test-news';
@@ -61,6 +64,8 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     const calls = subjects.length;
     await support.get(base + '/materials/id:archive-fixture').expect(403);
     await editor.get(base + '/attachments/news/archive-test-away').expect(404);
+    await editor.get(base + '/attachments/episodes/archive-test-episode').expect(404);
+    await admin.get(base + '/attachments/episodes/archive-test-episode').expect(200);
     expect(subjects).toHaveLength(calls);
 
     const body = { materialId: 'id:archive-fixture', startMs: 1000, endMs: 3000 };

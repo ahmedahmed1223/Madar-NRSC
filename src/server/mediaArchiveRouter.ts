@@ -139,7 +139,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     }
   }
 
-  const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
+  const lookup = (collection: CollectionName, id: unknown) => typeof id === 'string' ? db.getRow(collection, id)?.d : undefined;
   function target(req: Request) {
     const { type, id } = req.params;
     if (!targetLike(type) || typeof id !== 'string' || !ENTITY_ID_PATTERN.test(id)) return null;
@@ -147,10 +147,11 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     const auth = req.auth!;
     if (!record || record.deletedAt || !canRead(auth, type, record, lookup) ||
         !moduleAllowsRecord(auth, 'media', type, record, lookup)) return null;
-    const stationId = record.stationId ?? record.ownerStationId ??
+    const programStation = type === 'episodes' && record.programId ? lookup('programs', record.programId)?.stationId : undefined;
+    const stationId = record.stationId ?? record.ownerStationId ?? programStation ??
       lookup('users', record.authorId ?? record.assigneeId ?? record.assignedToId ?? record.producerId)?.stationId;
     const settings = lookup('settings', 'singleton');
-    if (!stationBindingVisible(auth, stationId, settings)) return null;
+    if (!stationBindingVisible(auth, stationId, settings) || !moduleAllowed(auth, 'media', stationId)) return null;
     const denial = POLICIES[type]({ auth, collection: type, kind: 'update', before: record,
       after: { ...record, archiveAttachments: true }, list: collection => db.listCollection(collection).map(row => row.d) });
     return { type, id, key: 'media_archive:v1:' + type + ':' + id,
