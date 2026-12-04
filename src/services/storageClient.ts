@@ -68,6 +68,11 @@ export const storageClient = {
   async disconnect(provider: CloudProviderId): Promise<StorageStatus> {
     return (await apiFetch<{ data: StorageStatus }>(`/api/v1/storage/${provider}/disconnect`, { method: 'POST', json: {} })).data;
   },
+  async verifyDriveService(folderId: string): Promise<{ account: string; folderName: string; canAddChildren: boolean }> {
+    return (await apiFetch<{ data: { account: string; folderName: string; canAddChildren: boolean } }>('/api/v1/storage/gdrive/verify', {
+      method: 'POST', json: { folderId }, signal: AbortSignal.timeout(25_000),
+    })).data;
+  },
   async driveAuthorizeUrl(clientId: string, clientSecret: string): Promise<{ url: string; redirectUri: string }> {
     return (await apiFetch<{ data: { url: string; redirectUri: string } }>('/api/v1/storage/gdrive/authorize-url', { method: 'POST', json: { clientId, clientSecret } })).data;
   },

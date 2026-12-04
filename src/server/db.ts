@@ -10,7 +10,7 @@ import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
-import { CollectionName, EntityRow, isCollectionName, type PrivateRecordCollection } from '../shared/collections';
+import { CollectionName, EntityRow, isCollectionName, SETTLED_NEWS_STATUSES, type PrivateRecordCollection } from '../shared/collections';
 import { logger } from './logger';
 import { ARCHIVE_FILTER, MIGRATIONS, PENDING_PERSONAL_REMINDER, SETTLED_SQL } from './dbMigrations';
 import type { WorkReminder, WorkReminderCollection } from './workReminders';
@@ -403,6 +403,21 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  listBulletinStories(bulletinId: string): EntityRow[] {
+    const rows = this.db.prepare(`SELECT * FROM entities
+      WHERE collection = 'bulletinStories' AND deleted = 0 AND json_extract(data, '$.bulletinId') = ?
+      ORDER BY position, id`).all(bulletinId) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
+  listAuditEntriesForTarget(entity: string, id: string, limit: number): EntityRow[] {
+    const rows = this.db.prepare(`SELECT * FROM entities
+      WHERE collection = 'auditLogs' AND deleted = 0
+        AND json_extract(data, '$.targetEntity') = ? AND json_extract(data, '$.targetId') = ?
+      ORDER BY position, id LIMIT ?`).all(entity, id, limit) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   listWorkLogEntriesWithField(departmentId: string, templateId: string, fieldId: string): EntityRow[] {
     const rows = this.db.prepare(`SELECT e.* FROM work_log_field_index f
       JOIN entities e ON e.collection = 'workLogEntries' AND e.id = f.entry_id AND e.deleted = 0
@@ -517,15 +532,22 @@ export class NewsroomDatabase {
   }
 
   /** News still in the working set: unfinished work, or settled work touched since `sinceIso`. */
-  listActiveNews(sinceIso: string): EntityRow[] {
+  listActiveNews(sinceIso: string): { rows: EntityRow[]; nextCutoff?: string } {
     const rows = this.db
       .prepare(
         `SELECT * FROM entities WHERE collection = 'news' AND deleted = 0
            AND (COALESCE(json_extract(data, '$.status'), '') NOT IN (${SETTLED_SQL}) OR updated_at >= ?)
          ORDER BY position ASC`
       )
-      .all(sinceIso) as RawEntityRow[];
-    return rows.map(this.decodeEntityRow);
+      .all(sinceIso) as (RawEntityRow & { updated_at: string })[];
+    let nextCutoff: string | undefined;
+    const active = rows.map(raw => {
+      const row = this.decodeEntityRow(raw);
+      if (SETTLED_NEWS_STATUSES.some(status => status === row.d?.status) &&
+          (!nextCutoff || raw.updated_at < nextCutoff)) nextCutoff = raw.updated_at;
+      return row;
+    });
+    return { rows: active, nextCutoff };
   }
 
   /** Settled news untouched since `beforeIso`, newest first, optionally filtered by text. */

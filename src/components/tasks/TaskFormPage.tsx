@@ -1,3 +1,4 @@
+import { assignmentLocationLabels } from '../../shared/assignmentLocation';
 import { useEditLock } from '../../hooks/useNewsEditLock';
 import { EditLeaseNotice } from '../common/EditLeaseNotice';
 import { FormSaveBar } from '../common/FormSaveBar';
@@ -284,6 +285,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     }
   };
 
+  const location = assignmentLocationLabels(apiService.getSettings());
   const selectedDeadline = dueDate ? Date.parse(fromLocalInputValue(dueDate)) : NaN;
   const pastDueOpenTask = Number.isFinite(selectedDeadline) && selectedDeadline < now && !isTaskClosed(status);
 
@@ -378,7 +380,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                   )}
                   {assignableUsers.map((u) => (
                     <option key={u.id} value={u.id}>
-                      {formatAssigneeOptionLabel(u, assigneeLoadMap.get(u.id))}
+                      {[formatAssigneeOptionLabel(u, assigneeLoadMap.get(u.id)), location.user(u)].filter(Boolean).join(' — ')}
                     </option>
                   ))}
                 </select>
@@ -396,7 +398,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 bg-white"
               >
                 <option value="">متاحة لجميع الأقسام</option>
-                {activeDepartments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                {activeDepartments.map((d) => <option key={d.id} value={d.id}>{location.department(d.id) || d.name}</option>)}
               </select>
             </div>
           )}

@@ -10,7 +10,7 @@ export function availableSources(status: StorageStatus | null): ExternalSource[]
   if (!status) return [];
   const out: ExternalSource[] = [];
   if (status.dropbox.connected) out.push('dropbox');
-  if (status.gdrive.connected) out.push('gdrive');
+  if (status.gdrive.connected && status.gdrive.browseEnabled !== false) out.push('gdrive');
   if (status.share.enabled && status.share.mode !== 'none' && status.share.indexedFiles > 0) out.push('share');
   return out;
 }

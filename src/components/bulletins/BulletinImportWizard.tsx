@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FileSpreadsheet, Upload } from 'lucide-react';
 import { bulletinKindsOf, bulletinStoryChoice, bulletinStoryChoices, STORY_TYPES, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
 import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
   type BulletinColumnMap, type BulletinImportField, type BulletinImportStatus, type BulletinSheetRow } from '../../shared/bulletinImport';
@@ -41,6 +42,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
   const [optionsAttempt, setOptionsAttempt] = useState(0);
   const [book, setBook] = useState<Awaited<ReturnType<typeof readBulletinWorkbook>> | null>(null);
   const [fileName, setFileName] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const [showSheet, setShowSheet] = useState(false);
   const [sheetPage, setSheetPage] = useState(0);
   const [sheet, setSheet] = useState(0);
@@ -131,17 +133,33 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
       </div>
     )}
     {step === 1 && <div className="grid gap-3 sm:grid-cols-2">
-      <label>ملف إعداد النشرة<input className={input} type="file" accept=".xlsx" disabled={busy || !options} onChange={event => {
-        const file = event.target.files?.[0];
-        if (file) void perform(async () => {
-          const source = await readBulletinWorkbook(file);
-          const first = source.names.findIndex(name => /الظهيرة|المنتصف/.test(name));
-          if (!source.names.length) throw new Error('لم نجد أوراق عمل قابلة للقراءة.');
-          await openSheet(source, Math.max(first, 0));
-          setBook(source);
-          setFileName(file.name);
-        });
-      }} /></label>
+      <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-800"><FileSpreadsheet className="size-5" aria-hidden="true" /></span>
+          <div className="min-w-0 flex-1">
+            <p className="font-bold text-slate-900">ملف Excel لإعداد النشرة</p>
+            <p id="bulletin-excel-hint" className="text-slate-600">اختر ملفًا بصيغة ‎.xlsx‎، ثم حدّد ورقة العمل لمعاينة البيانات.</p>
+            {fileName && <p role="status" className="mt-1 break-all font-medium text-slate-800" dir="auto">{fileName}</p>}
+          </div>
+          <button type="button" className={button + ' inline-flex items-center gap-2'} disabled={busy || !options}
+            aria-describedby="bulletin-excel-hint" onClick={() => fileInput.current?.click()}>
+            <Upload className="size-4" aria-hidden="true" />
+            {fileName ? 'تغيير ملف Excel' : 'اختيار ملف Excel'}
+          </button>
+        </div>
+        <input ref={fileInput} hidden type="file" aria-label="ملف إعداد النشرة" accept=".xlsx" disabled={busy || !options} onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void perform(async () => {
+            const source = await readBulletinWorkbook(file);
+            const first = source.names.findIndex(name => /الظهيرة|المنتصف/.test(name));
+            if (!source.names.length) throw new Error('لم نجد أوراق عمل قابلة للقراءة.');
+            await openSheet(source, Math.max(first, 0));
+            setBook(source);
+            setFileName(file.name);
+          });
+        }} />
+      </div>
       {book && <label>ورقة العمل<select className={input} value={sheet} disabled={busy}
         onChange={event => void perform(() => openSheet(book, Number(event.target.value)))}>
         {book.names.map((name, index) => <option key={index} value={index}>{name}</option>)}

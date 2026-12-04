@@ -135,9 +135,8 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   });
   router.get('/:id/activity', requirePermission('system.settings'), (req, res) => {
     const d = requireDestination(db, req.auth!, req.params.id);
-    const rows = db.listCollection('auditLogs').map(row => row.d as AuditLog)
-      .filter(row => row.targetEntity === destinationAuditEntity && row.targetId === d.id)
-      .slice(0, 200).map(row => ({ id: row.id, employee: row.userName, action: row.actionType, file: row.details, at: row.timestamp }));
+    const rows = db.listAuditEntriesForTarget(destinationAuditEntity, d.id, 200)
+      .map(row => row.d as AuditLog).map(row => ({ id: row.id, employee: row.userName, action: row.actionType, file: row.details, at: row.timestamp }));
     res.json({ data: rows });
   });
   router.get('/:id/download', async (req, res) => {

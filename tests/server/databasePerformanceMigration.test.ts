@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { createTestServer } from '../helpers';
 import { PostgresDatabase } from '../../src/server/postgres/driver';
-import { initializePostgresSchema } from '../../src/server/postgres/schema';
+import { initializePostgresSchema, POSTGRES_MIGRATIONS, POSTGRES_SCHEMA_VERSION } from '../../src/server/postgres/schema';
 
 it('derives one deletion marker for trash, restores and tombstones without losing payloads', async () => {
   const server = await createTestServer();
@@ -30,4 +30,49 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('stores native JSONB with reversible t
     expect(row.deleted_at).toBe('2026-01-01');
     expect(db.prepare("SELECT id FROM entities WHERE json_extract(data, '$.completed') = 0").all()).toEqual([{ id: 'jsonb' }]);
   } finally { db.exec(`DROP SCHEMA "${schema}" CASCADE`); db.close(); }
+});
+
+it('reads only the requested rundown and audit target, in stable order', async () => {
+  const { db, close } = await createTestServer();
+  try {
+    db.writeRow('bulletinStories', 'ctx-b', { id: 'ctx-b', bulletinId: 'ctx-bulletin' }, 1, null);
+    db.writeRow('bulletinStories', 'ctx-a', { id: 'ctx-a', bulletinId: 'ctx-bulletin' }, 1, null);
+    db.writeRow('bulletinStories', 'ctx-other', { id: 'ctx-other', bulletinId: 'other-bulletin' }, 0, null);
+    db.writeRow('bulletinStories', 'ctx-old', { id: 'ctx-old', bulletinId: 'ctx-bulletin' }, 0, null);
+    db.deleteRow('bulletinStories', 'ctx-old', null);
+    expect(db.listBulletinStories('ctx-bulletin').map(row => row.id)).toEqual(['ctx-a', 'ctx-b']);
+    for (const [id, targetEntity, targetId, order] of [
+      ['audit-unrelated', 'MEDIA_DESTINATION', 'remote-other', 0],
+      ['audit-other-kind', 'USER', 'remote-test', 1],
+      ['audit-test-a', 'MEDIA_DESTINATION', 'remote-test', 2],
+      ['audit-test-b', 'MEDIA_DESTINATION', 'remote-test', 3],
+    ] as const) db.writeRow('auditLogs', id, { id, targetEntity, targetId }, order, null);
+    expect(db.listAuditEntriesForTarget('MEDIA_DESTINATION', 'remote-test', 1).map(row => row.id)).toEqual(['audit-test-a']);
+  } finally { close(); }
+});
+
+
+it.skipIf(!process.env.POSTGRES_TEST_URL)('adds rundown and activity indexes to an existing PostgreSQL schema without rewriting work', () => {
+  const schema = 'madar_upgrade_' + randomBytes(6).toString('hex');
+  const db = new PostgresDatabase(process.env.POSTGRES_TEST_URL!, { schema });
+  try {
+    db.exec('CREATE SCHEMA "' + schema + '"');
+    db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+    for (let index = 0; index < POSTGRES_SCHEMA_VERSION - 1; index++) {
+      db.exec(POSTGRES_MIGRATIONS[index]);
+      db.query('INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)', [index + 1, '2026-12-01']);
+    }
+    db.query("INSERT INTO entities(collection,id,data,position,rev,created_at,updated_at) VALUES ('bulletinStories','existing',$1,5,42,'2026-12-01','2026-12-02')",
+      [JSON.stringify({ id: 'existing', bulletinId: 'rehearsal', slug: 'فقرة محفوظة' })]);
+    const readExisting = () => db.query("SELECT data, rev, position, updated_at FROM entities WHERE id = 'existing'").rows[0];
+    const before = readExisting();
+    expect(before).toBeDefined();
+    initializePostgresSchema(db);
+    expect(readExisting()).toEqual(before);
+    expect(db.query<{ indexname: string }>("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN ('idx_bulletin_story_context', 'idx_audit_target_activity') ORDER BY indexname", [schema]).rows)
+      .toEqual([{ indexname: 'idx_audit_target_activity' }, { indexname: 'idx_bulletin_story_context' }]);
+  } finally {
+    db.exec('DROP SCHEMA "' + schema + '" CASCADE');
+    db.close();
+  }
 });
