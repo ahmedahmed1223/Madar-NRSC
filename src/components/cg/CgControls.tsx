@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowUp, type LucideIcon } from 'lucide-react';
-import { useEffect, useId, useRef, type ChangeEvent, type ComponentProps, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, Maximize2, Minimize2, type LucideIcon } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ChangeEvent, type ComponentProps, type ReactNode } from 'react';
 import { Modal } from '../common/Modal';
 import type { CgField } from './cgApi';
 
@@ -87,34 +87,56 @@ export function CgEditorForm({ title, onSubmit, children }: { title: string; chi
   </form>;
 }
 
+export function CgTextField({ label, value, onChange, multiline = false, rows = 3, maxLength, required, disabled, counter = false }: {
+  label: string; value: string; onChange: (value: string) => void; multiline?: boolean;
+  rows?: number; maxLength?: number; required?: boolean; disabled?: boolean; counter?: boolean;
+}) {
+  const fieldId = useId();
+  const hintId = fieldId + '-length';
+  const [open, setOpen] = useState(false);
+  const showCount = counter && !!maxLength;
+  const Icon = open ? Minimize2 : Maximize2;
+  const props = {
+    id: fieldId, dir: 'auto', required, maxLength, value, disabled,
+    'aria-describedby': showCount ? hintId : undefined,
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const text = event.target.value;
+      onChange(multiline ? text : text.replace(/[\\r\\n]+/g, ' '));
+    },
+  };
+
+  return <div className="grid min-w-0 gap-1 sm:has-[textarea]:col-span-2">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
+      <label htmlFor={fieldId} className="min-w-0 text-sm font-semibold text-slate-800">{label}</label>
+      <div className="flex max-w-full flex-wrap items-center gap-x-2">
+        {showCount && <span id={hintId} className="text-xs tabular-nums text-slate-600">
+          <bdi>{value.length} / {maxLength}</bdi><span className="sr-only"> حرف</span>
+        </span>}
+        <button type="button" aria-controls={fieldId} aria-expanded={open} disabled={disabled}
+          aria-label={(open ? 'تصغير حقل ' : 'تكبير حقل ') + label}
+          className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50 sm:pointer-fine:min-h-8"
+          onClick={() => setOpen(value => !value)}>
+          <Icon size={14} aria-hidden="true" />{open ? 'تصغير' : 'تكبير'}
+        </button>
+      </div>
+    </div>
+    {multiline || open
+      ? <textarea {...props} className={cgInput + ' min-h-24 resize-y text-base leading-relaxed'} rows={open ? 8 : rows} />
+      : <input {...props} className={cgInput + ' text-base'} />}
+  </div>;
+}
+
 export function CgFields({ fields, values, onChange, expanded = false, bulletin = false }: {
   fields: CgField[]; values: Record<string, string>; onChange: (values: Record<string, string>) => void;
   expanded?: boolean; bulletin?: boolean;
 }) {
-  const formId = useId();
   return <div className={bulletin ? 'grid min-w-0 gap-3' : 'grid min-w-0 gap-3 sm:grid-cols-2'}>
     {fields.map((field, index) => {
-      const value = values[field.name] ?? '';
-      const length = field.maxLength;
-      const multiline = bulletin ? index > 0 || (length ?? 0) > 160 : expanded && (index === 0 || (length ?? 0) > 160);
-      const fieldId = formId + '-' + index;
-      const hintId = fieldId + '-length';
-      const props = {
-        id: fieldId, dir: 'auto', required: field.required, maxLength: length, value,
-        'aria-describedby': bulletin && length ? hintId : undefined,
-        onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-          onChange({ ...values, [field.name]: event.target.value }),
-      };
-      return <div className={'grid min-w-0 gap-1' + (!bulletin && multiline ? ' sm:col-span-2' : '')} key={field.name}>
-        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
-          <label htmlFor={fieldId} className="min-w-0 text-sm font-semibold text-slate-800">{field.label}</label>
-          {bulletin && length && <span id={hintId} className="text-xs tabular-nums text-slate-600">
-            <bdi>{value.length} / {length}</bdi><span className="sr-only"> حرف</span>
-          </span>}
-        </div>
-        {multiline ? <textarea {...props} className={cgInput + ' min-h-24 resize-y text-base leading-relaxed'} rows={3} />
-          : <input {...props} className={cgInput + (bulletin ? ' text-base font-medium' : '')} />}
-      </div>;
+      const long = (field.maxLength ?? 0) > 160;
+      return <CgTextField key={field.name} label={field.label} value={values[field.name] ?? ''}
+        required={field.required} maxLength={field.maxLength} counter={bulletin}
+        multiline={bulletin ? index > 0 || long : expanded && (index === 0 || long)}
+        onChange={value => onChange({ ...values, [field.name]: value })} />;
     })}
   </div>;
 }

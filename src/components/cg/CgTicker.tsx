@@ -3,7 +3,7 @@ import { ListChecks, ListOrdered, Pause, Pencil, RefreshCw, Timer, Trash2, Undo2
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
 import { bridgePath, cgCommand, cgPagePath, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
-import { CgEditorForm, CgError, CgIconButton, CgPager, CgReorderButtons, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
+import { CgEditorForm, CgError, CgIconButton, CgPager, CgReorderButtons, CgTextField, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
 import { CgTickerTools } from './CgTickerTools';
 
 export interface Draft {
@@ -79,11 +79,8 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
       if (canSave) void perform({ action: edit.index === undefined ? 'add' : 'update', text: edit.text.trim(),
         revision: edit.revision, index: edit.index, review: edit.review }, closeEditor);
     }}>
-    <label className="grid min-w-0 gap-1 text-sm font-semibold">نص الخبر
-      <textarea className={cgInput + ' min-h-28 resize-y text-base leading-relaxed'} dir="auto" rows={4} required
-        disabled={command.busy} maxLength={data?.maxItemLength} value={edit.text} onChange={event => setEdit({ ...edit, text: event.target.value })} />
-    </label>
-    {data?.maxItemLength && <p className="text-xs tabular-nums text-slate-700">{edit.text.length} من {data.maxItemLength} حرفًا</p>}
+    <CgTextField label="نص الخبر" multiline rows={4} required counter disabled={command.busy}
+      maxLength={data?.maxItemLength} value={edit.text} onChange={text => setEdit({ ...edit, text })} />
     <CgError error={command.error} />
     {draft?.revision !== edit.revision && <p role="alert">تغيّرت نسخة المسودة. انسخ النص ثم افتح آخر نسخة قبل الحفظ.</p>}
     <div className={cgRow}>
