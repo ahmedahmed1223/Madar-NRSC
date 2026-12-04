@@ -159,3 +159,69 @@ test('administrator configures the per-user limit and expiry of contributor link
     }
   }
 });
+
+
+test('explains empty station destinations and shows stored copy failures from settings', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const { page } = admin;
+  try {
+    const status = (await (await page.request.get('/api/v1/storage/status')).json()).data;
+    await page.route('**/api/v1/storage/status', route => route.fulfill({
+      json: { success: true, data: { ...status, queue: { ...status.queue, failed: 1 } } },
+    }));
+    await page.route('**/api/v1/storage/queue', route => route.fulfill({
+      json: { success: true, data: { pending: 0, done: 0, failed: 1, lastErrors: [
+        { target: 'dropbox', uploadId: 'fixture-copy', error: 'انتهت مهلة النسخ', updatedAt: '2026-12-04T08:00:00Z' },
+      ] } },
+    }));
+    await page.route('**/api/v1/storage/destinations', route => route.fulfill({ json: { data: [] } }));
+    await page.route('**/api/v1/storage/destinations/configuration', route => route.fulfill({
+      json: { data: { accounts: [], destinations: [], stations: [] } },
+    }));
+    await openNav(page, 'الإعدادات');
+    await openSettingsSection(page, 'التخزين');
+    await page.getByRole('button', { name: 'تصفح مجلدات التخزين' }).click();
+    const destinations = page.getByRole('dialog', { name: 'مجلدات التخزين المتصلة' });
+    await destinations.getByRole('button', { name: 'إعداد حسابات التخزين والوجهات' }).click();
+    await expect(destinations).toBeHidden();
+    await expect(page.getByText('لا توجد حسابات وجهات متعددة على الخادم')).toBeVisible();
+    await page.getByRole('button', { name: 'عرض أسباب التعثّر' }).click();
+    await expect(page.getByRole('region', { name: 'آخر أسباب تعثّر النسخ' })).toContainText('انتهت مهلة النسخ');
+  } finally {
+    await admin.close();
+  }
+});
+
+
+test('registers a Drive refresh token in settings and exposes the account for destination selection', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const { page } = admin;
+  let accounts: object[] = [];
+  try {
+    await page.route('**/api/v1/storage/destinations/configuration', route => route.fulfill({
+      json: { data: { accounts, stations: [{ id: 'main', name: 'المركز' }], destinations: [] } },
+    }));
+    await page.route('**/api/v1/storage/destinations/configuration/accounts', async route => {
+      expect(route.request().postDataJSON()).toMatchObject({ provider: 'gdrive', refreshToken: 'synthetic-drive-token' });
+      accounts = [{ remote: 'madar-account-fixture', provider: 'gdrive', native: true, label: 'Drive التحرير', accountName: 'مختبر مدار' }];
+      await route.fulfill({ status: 201, json: { data: accounts[0] } });
+    });
+    await openNav(page, 'الإعدادات');
+    await openSettingsSection(page, 'التخزين');
+    await page.getByText('حسابات التخزين والوجهات المتصلة', { exact: true }).click();
+    const panel = page.getByRole('region', { name: 'حسابات Drive وDropbox' });
+    await panel.getByRole('button', { name: 'إضافة حساب تخزين' }).click();
+    await panel.getByLabel('اسم الحساب في مدار').fill('Drive التحرير');
+    await panel.getByLabel('OAuth Client ID').fill('test-client');
+    await panel.getByLabel('سر التطبيق', { exact: true }).fill('synthetic-secret');
+    const token = panel.getByLabel('Refresh Token', { exact: true });
+    await expect(token).toHaveAttribute('type', 'password');
+    await token.fill('synthetic-drive-token');
+    await panel.getByRole('button', { name: 'فحص وحفظ الحساب' }).click();
+    await expect(panel.getByText('Drive التحرير', { exact: true })).toBeVisible();
+    await expect(token).toBeHidden();
+    const destinationAccount = page.getByRole('combobox', { name: 'حساب التخزين', exact: true });
+    await destinationAccount.selectOption({ label: 'Google Drive · Drive التحرير' }, { timeout: 8_000 });
+    await expect(destinationAccount).toHaveValue('madar-account-fixture');
+  } finally { await admin.close(); }
+});

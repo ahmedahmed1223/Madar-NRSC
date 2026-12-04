@@ -220,7 +220,10 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
         links: links.map((l) => ({ label: l.label.trim(), url: l.url.trim() })).filter((l) => l.url),
     }));
     if (saved) {
-      onSaved(saved, card ? 'حُفظ التكليف' : 'أُنشئ التكليف ووصل التنبيه للمعنيين');
+      const needsAssignment = saved.steps.some(step => !targetOf(step));
+      onSaved(saved, card ? 'حُفظ التكليف' : needsAssignment
+        ? 'أُنشئ التكليف. بعض المهام تنتظر الإسناد.'
+        : 'أُنشئ التكليف.');
       onClose();
     }
   };

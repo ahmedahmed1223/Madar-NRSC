@@ -61,6 +61,12 @@ jobs:
         run: npm run check:bundles && npm run bench:gate
       - name: Install browsers for workflow tests
         run: npx playwright install --with-deps chromium webkit
+      - name: Department work-log approval across stations on PostgreSQL
+        env:
+          DATABASE_ENGINE: postgresql
+          POSTGRES_SCHEMA: madar_work_log_browser
+          POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
+        run: node tests/e2e/run-isolated.mjs tests/e2e/work-log-department-review.spec.ts
       - name: Work controls across Chromium and WebKit on desktop and mobile
         run: npm run test:e2e:work-controls
       - name: Upload work controls failure evidence

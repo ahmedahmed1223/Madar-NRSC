@@ -9,7 +9,7 @@ import { apiService } from '../../services/api';
 import { departmentsOf } from '../../shared/departments';
 import { stationsOf, stationGroupsOf, stationScope } from '../../shared/stations';
 
-interface Destination { id: string; label: string; provider: 'dropbox' | 'gdrive' | 'smb'; stationId: string; writable: boolean }
+interface Destination { id: string; label: string; provider: 'dropbox' | 'gdrive' | 'smb'; stationId: string; writable: boolean; canRemoveFolders?: boolean }
 interface Entry { name: string; folder: boolean; size: number; modifiedAt: string; ambiguous?: boolean }
 interface Recipient { type: 'user' | 'department'; id: string }
 const kinds = { video: 'الفيديو', audio: 'الصوت', image: 'الصور', document: 'الوثائق' };
@@ -30,7 +30,7 @@ const actions: Record<string, string> = {
 const query = (folder: string) => new URLSearchParams({ folder }).toString();
 const explain = (error: unknown) => error instanceof Error ? error.message : 'تعذر إتمام الإجراء';
 
-export function MediaDestinations({ onClose, canManage, isAdmin, userId, onImport, initial }: { onClose: () => void; canManage: boolean; isAdmin: boolean; userId: string; initial?: { id: string; folder: string }; onImport?: (file: UploadedFile) => void }) {
+export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, userId, onImport, initial }: { onClose: () => void; onConfigure?: () => void; canManage: boolean; isAdmin: boolean; userId: string; initial?: { id: string; folder: string }; onImport?: (file: UploadedFile) => void }) {
   const [destinations, setDestinations] = useState<Destination[]>();
   const [id, setId] = useState('');
   const [folder, setFolder] = useState('');
@@ -131,7 +131,13 @@ export function MediaDestinations({ onClose, canManage, isAdmin, userId, onImpor
       {error && <p role="alert" className="rounded-md bg-red-50 p-2.5 text-sm text-red-800">{error}</p>}
       {notice && <p role="status" className="text-sm font-medium text-slate-700">{notice}</p>}
       {!destinations && !error && <p role="status" className="text-sm">جارٍ قراءة الوجهات…</p>}
-      {destinations?.length === 0 && <p className="text-sm">لا توجد وجهات تخزين مخصصة لمحطتك. يربطها مدير النظام على خادم مدار.</p>}
+      {destinations?.length === 0 && (
+        <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+          <p role="status">لا توجد وجهات تخزين مشتركة متاحة لمحطتك.</p>
+          {onConfigure ? <button type="button" className={button} onClick={onConfigure}>إعداد حسابات التخزين والوجهات</button>
+            : <p>يمكن لمدير النظام إتاحة مجلد تخزين لمحطتك.</p>}
+        </div>
+      )}
       {destination && <>
         <div className="flex flex-wrap items-end gap-2">
           <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium">وجهة التخزين
@@ -219,11 +225,11 @@ export function MediaDestinations({ onClose, canManage, isAdmin, userId, onImpor
                   if (nextName?.trim() && nextName.trim() !== entry.name) void command('/entry', 'POST', { folder, operation: 'rename-file', name: entry.name, nextName: nextName.trim() }, 'تم تغيير الاسم');
                 }}><Pencil size={16} aria-hidden /></button>}
                 {!entry.folder && <button type="button" className={button} disabled={busy || !!file || !!move} title="نقل إلى مجلد" aria-label={'نقل ' + entry.name} onClick={() => setMove({ name: entry.name, folder })}><FolderOutput size={16} aria-hidden /></button>}
-                <button type="button" className={button} disabled={busy || !!move} title={entry.folder ? 'حذف مجلد فارغ' : 'حذف الملف'} aria-label={'حذف ' + entry.name} onClick={async () => {
+                {(!entry.folder || destination.canRemoveFolders !== false) && <button type="button" className={button} disabled={busy || !!move} title={entry.folder ? 'حذف مجلد فارغ' : 'حذف الملف'} aria-label={'حذف ' + entry.name} onClick={async () => {
                   if (await confirmDialog({ title: 'حذف من وجهة التخزين', message: 'هل تريد حذف «' + entry.name + '» من الوجهة المتصلة؟', confirmLabel: 'حذف', danger: true })) {
                     void command('/entry', 'POST', { folder, operation: entry.folder ? 'remove-empty-folder' : 'delete-file', name: entry.name }, 'تم الحذف');
                   }
-                }}><Trash2 size={16} aria-hidden /></button>
+                }}><Trash2 size={16} aria-hidden /></button>}
               </>}
             </div>}
           </div>)}

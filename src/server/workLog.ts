@@ -5,7 +5,7 @@ import { departmentHead, departmentsOf, departmentStationIds, findDepartmentId }
 import { newId } from '../shared/ids';
 import { stationTimeZone } from '../shared/dates';
 import { stationWall } from '../shared/stationTime';
-import { departmentWorkLogStarter, isWorkLogStarterFamily, WORK_LOG_NO_REFERENCE, WORK_LOG_NO_REFERENCE_LABEL, WORK_LOG_REFERENCE_KINDS, WORK_LOG_OFFLINE_REFERENCE_LIMIT, type OfflineWorkLogReferences, type OfflineWorkLogReferenceRow, type WorkLogField, type WorkLogReferenceKind, type WorkLogTemplate } from '../shared/workLogTemplates';
+import { departmentWorkLogStarter, isWorkLogStarterFamily, isWorkLogTitleField, WORK_LOG_NO_REFERENCE, WORK_LOG_NO_REFERENCE_LABEL, WORK_LOG_REFERENCE_KINDS, WORK_LOG_OFFLINE_REFERENCE_LIMIT, type OfflineWorkLogReferences, type OfflineWorkLogReferenceRow, type WorkLogField, type WorkLogReferenceKind, type WorkLogTemplate } from '../shared/workLogTemplates';
 import { DEFAULT_DEPARTMENTS, type Department } from '../shared/departments';
 import { normalizeWorkLogTags, WORK_LOG_LONG_TEXT_MAX, WORK_LOG_MAX_FIELDS, workLogDateError, workLogDurationValue, workLogEntriesError, workLogFieldVisible, workLogReferenceDepartment, type WorkLogFieldValue } from '../shared/workLogBatch';
 import { workLogEntryTitle } from '../shared/workLogEntryTitle';
@@ -57,9 +57,11 @@ const fieldPresets = z.array(field).max(30).refine(fields => new Set(fields.map(
 const template = z.object({
   id, title: z.string().trim().min(1).max(120), reviewRequired: z.boolean(),
   profile: z.literal('photography').optional(),
+  titleFieldId: id.optional(),
   fields: z.array(field).min(1).max(WORK_LOG_MAX_FIELDS),
 }).refine(value => {
   const fields = new Map(value.fields.map(item => [item.id, item]));
+  if (value.titleFieldId && !isWorkLogTitleField(fields.get(value.titleFieldId))) return false;
   return fields.size === value.fields.length && value.fields.every(item => {
     if (item.referenceDepartmentField) {
       const controller = fields.get(item.referenceDepartmentField);

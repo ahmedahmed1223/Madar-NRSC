@@ -38,6 +38,7 @@ export interface TaskFormPageProps {
   editingTask: EditorialTask | null;
   messageOrigin: MessageTaskOrigin | null;
   onClose: () => void;
+  onDelegated?: (id: string) => void;
   currentUser: User;
   canAssign: boolean;
   canCreateOwn: boolean;
@@ -63,6 +64,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   editingTask,
   messageOrigin,
   onClose,
+  onDelegated,
   currentUser,
   canAssign,
   canCreateOwn,
@@ -110,10 +112,12 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, TaskCustomFieldValue>>(() => editingTask?.customFieldValues || {});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const newTaskId = useRef<string | null>(null);
+  // Keep the draft identity stable while the save is pending.
+  const [initialTaskId] = useState(() => editingTask ? undefined : newId('tsk'));
+  const newTaskId = useRef(initialTaskId);
   const [queued, setQueued] = useState<{ id: string; snapshot: string } | null>(null);
   const [confirmedSnapshot, setConfirmedSnapshot] = useState('');
-  const formValues = { pendingTaskId: newTaskId.current ?? undefined, title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds };
+  const formValues = { pendingTaskId: newTaskId.current, title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds };
   const snapshot = JSON.stringify(formValues);
 
   const draft = useFormDraft(
@@ -121,7 +125,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     isOpen,
     formValues,
     (value) => {
-      newTaskId.current = value.pendingTaskId ?? null;
+      const recoveredId = value.pendingTaskId;
+      newTaskId.current = recoveredId && !dataStore.confirmedRow('tasks', recoveredId) ? recoveredId : initialTaskId;
       setTitle(value.title);
       setDescription(value.description);
       setPriority(value.priority);
@@ -138,6 +143,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       setRecurrence(value.recurrence);
       setDependsOnTaskIds(Array.isArray(value.dependsOnTaskIds) ? value.dependsOnTaskIds : []);
     },
+    ['pendingTaskId'],
   );
 
   useEffect(() => {
@@ -275,8 +281,9 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       if (saved !== false) {
         draft.clearDraft();
         onClose();
+        if (!editingTask && (assignee ? assignee.id !== currentUser.id : departmentId)) onDelegated?.(id);
       } else if (dataStore.hasPendingWrite('tasks', id)) {
-        setQueued({ id, snapshot: JSON.stringify({ ...formValues, pendingTaskId: newTaskId.current ?? undefined }) });
+        setQueued({ id, snapshot: JSON.stringify({ ...formValues, pendingTaskId: newTaskId.current }) });
       } else {
         setSaveError('لم يؤكد الخادم حفظ المهمة. راجع الرسالة وأعد المحاولة.');
       }

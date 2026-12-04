@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { ListFilter, Search } from 'lucide-react';
 import { useNotificationSnoozes } from '../../hooks/useNotificationSnoozes';
 import { matchesQuery } from '../../shared/search';
 import { useLiveData } from '../../hooks/useLiveData';
@@ -7,9 +7,11 @@ import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
 import { groupNotifications, notificationInboxPath } from '../../shared/notificationInbox';
+import { isNotificationCategory, NOTIFICATION_CATEGORIES, type NotificationCategory } from '../../shared/notifications';
 import type { User } from '../../types';
 import { NotificationInbox } from './NotificationInbox';
 
+type CategoryFilter = '' | NotificationCategory | 'other';
 const PAGE_SIZE = 25;
 const FILTERS = [{ id: 'all', label: 'الكل' }, { id: 'unread', label: 'غير المقروءة' }, { id: 'read', label: 'المقروءة' }, { id: 'urgent', label: 'العاجلة' }] as const;
 type Filter = typeof FILTERS[number]['id'];
@@ -18,6 +20,7 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
   const revision = useLiveData(['notifications', 'roles', 'settings']);
   const [filter, setFilter] = useState<Filter>('all');
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const [category, setCategory] = useState<CategoryFilter>('');
   const [query, setQuery] = useState('');
   const userId = currentUser.id;
   const { entries, now, update, storageFailed } = useNotificationSnoozes(userId);
@@ -27,7 +30,9 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
     : [], [userId, revision]);
   const selected = notices.filter(notice =>
     (filter === 'all' || (filter === 'urgent' ? notice.urgent : notice.isRead === (filter === 'read'))) &&
+    (!category || (category === 'other' ? !isNotificationCategory(notice.category) : notice.category === category)) &&
     matchesQuery(query, notice.title, notice.message));
+  const categories = [...new Set(notices.map(notice => isNotificationCategory(notice.category) ? notice.category : 'other'))];
   const inbox = {
     ...groupNotifications(selected.slice(0, limit), userId, entries, now),
     unreadCount: notices.filter(notice => !notice.isRead).length,
@@ -37,21 +42,37 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
     key={userId}
     inbox={inbox}
     userId={userId}
-    selectionScope={JSON.stringify([filter, query])}
-    emptyMessage={query.trim() ? 'لا إشعارات تطابق البحث.' : undefined}
+    selectionScope={JSON.stringify([filter, category, query])}
+    emptyMessage={query.trim() ? 'لا إشعارات تطابق البحث.' : category ? 'لا إشعارات تطابق النوع والحالة المحددين.' : undefined}
     storageFailed={storageFailed}
     onSnooze={update}
-    onMarkAllRead={() => { if (apiService.getCurrentUser().id === userId) apiService.markAllNotificationsRead(); }}
+    onMarkAllRead={filter === 'all' && !category && !query.trim() ? () => {
+      if (apiService.getCurrentUser().id === userId) apiService.markAllNotificationsRead();
+    } : undefined}
     onMarkRead={id => { if (apiService.getCurrentUser().id === userId) apiService.markNotificationRead(id); }}
     pathFor={notice => notificationInboxPath(notice.linkUrl, screen => RbacService.canOpenScreen(currentUser, screen))}
     onNavigate={path => { if (apiService.getCurrentUser().id === userId) navigateTo.emit(path); }}
-    filters={<div className="min-w-0 space-y-1 border-b border-slate-200 px-3 py-2">
+    filters={<div className="min-w-0 space-y-2 border-b border-slate-200 px-3 py-2.5">
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <label className="relative block">
         <Search size={16} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
         <input type="search" aria-label="بحث في الإشعارات" placeholder="بحث في عنوان الإشعار أو محتواه…"
           value={query} onChange={event => { setQuery(event.target.value); setLimit(PAGE_SIZE); }}
           className="min-h-11 w-full rounded-lg border border-slate-200 bg-white pe-2 ps-8 text-sm text-slate-900" />
       </label>
+      <label className="relative block min-w-0">
+        <ListFilter size={16} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+        <select aria-label="نوع الإشعار" value={category} onChange={event => {
+          setCategory(event.target.value as CategoryFilter);
+          setLimit(PAGE_SIZE);
+        }} className="min-h-11 w-full rounded-lg border border-slate-200 bg-white pe-2 ps-8 text-sm text-slate-900">
+          <option value="">كل أنواع الإشعارات</option>
+          {NOTIFICATION_CATEGORIES.filter(item => categories.includes(item.id) || item.id === category)
+            .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {(categories.includes('other') || category === 'other') && <option value="other">إشعارات أخرى</option>}
+        </select>
+      </label>
+      </div>
       <div role="group" aria-label="تصفية الإشعارات" className="flex flex-wrap gap-1">
       {FILTERS.map(item => <button
         key={item.id}

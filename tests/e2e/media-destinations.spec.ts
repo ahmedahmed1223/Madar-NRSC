@@ -75,7 +75,7 @@ test('a system admin attaches two Drive accounts from mobile storage settings', 
     await page.getByRole('combobox', { name: 'قسم الإعدادات' }).selectOption({ label: 'التخزين' }, { timeout: 10_000 });
     await page.getByText('حسابات التخزين والوجهات المتصلة', { exact: true }).click();
     const name = page.getByRole('textbox', { name: 'اسم الوجهة' });
-    const account = page.getByRole('combobox', { name: 'الحساب على الخادم' });
+    const account = page.getByRole('combobox', { name: 'حساب التخزين', exact: true });
     const details = page.getByRole('region', { name: 'الوجهات المحفوظة' });
 
     await name.fill('درايف النشرات');

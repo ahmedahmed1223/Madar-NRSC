@@ -1,7 +1,7 @@
 import { apiFetch } from '../../services/http';
 import { notify } from '../../services/notify';
 import { PrimaryStorageSettings, type BackupPrimaryReadiness } from './PrimaryStorageSettings';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DropboxAuthorization, DropboxEnvironmentKeys } from './DropboxAuthorization';
 import { CheckCircle2, Cloud, Copy, ExternalLink, FolderTree, KeyRound, RefreshCw, Save, Server, TriangleAlert } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -81,6 +81,9 @@ export function StorageSettings() {
   const [destinationsOpen, setDestinationsOpen] = useState(false);
   const currentUser = apiService.getCurrentUser();
   const canBrowseDestinations = RbacService.hasPermission(currentUser, 'media.view');
+  const canConfigureDestinations = canBrowseDestinations && ['ADMIN', 'SUPER_ADMIN'].includes(currentUser.role);
+  const destinationPanel = useRef<HTMLDetailsElement>(null);
+  const [copyFailures, setCopyFailures] = useState<Awaited<ReturnType<typeof storageClient.queue>>['lastErrors']>();
   const [settings, setSettings] = useState<ResolvedStorageSettings>(() => storageOf(apiService.getSettings()));
   const [baseline, setBaseline] = useState(() => JSON.stringify(storageOf(apiService.getSettings())));
   const [networksText, setNetworksText] = useState(() => settings.share.localNetworks.join('\n'));
@@ -177,7 +180,8 @@ export function StorageSettings() {
   const cloudSummary = (provider: 'dropbox' | 'gdrive') => {
     if (!status?.[provider].connected) return 'غير مربوط';
     if (status.primaryMedia === provider) return 'وجهة الوسائط الأساسية';
-    return status[provider].enabled ? 'النسخ الإضافي مفعّل' : 'متاح للتصفح';
+    if (status[provider].enabled) return 'النسخ الإضافي مفعّل';
+    return provider === 'gdrive' && status.gdrive.browseEnabled === false ? 'التصفح متوقف' : 'متاح للتصفح';
   };
   const checkDropbox = (check: DropboxCheck) => run(`dbx-check-${check}`, async () => {
     setDropboxChecks((prev) => ({ ...prev, [check]: undefined }));
@@ -200,7 +204,7 @@ export function StorageSettings() {
 
   return (
     <>
-    {canBrowseDestinations && ['ADMIN', 'SUPER_ADMIN'].includes(currentUser.role) && <StorageDestinationSettings />}
+    {canConfigureDestinations && <StorageDestinationSettings panelRef={destinationPanel} />}
     <form onSubmit={save} className="py-4 space-y-8" aria-label="التخزين">
       <section aria-labelledby="storage-overview" className="space-y-3">
         <h2 id="storage-overview" className="text-lg font-bold text-slate-900">التخزين</h2>
@@ -233,12 +237,24 @@ export function StorageSettings() {
           <button type="button" className={SECONDARY} disabled={!!busy} onClick={() => run('sync', async () => { setStatus(await storageClient.syncNow()); setMessage({ ok: true, text: 'نُفذت دورة نسخ الآن.' }); })}>
             <RefreshCw className="w-4 h-4" aria-hidden="true" /> انسخ الآن
           </button>
-          {!!q?.failed && (
-            <button type="button" className={SECONDARY} disabled={!!busy} onClick={() => run('retry', async () => { const n = await storageClient.retryFailed(); setMessage({ ok: true, text: `أُعيدت ${n} ملفات إلى قائمة النسخ.` }); await refresh(); })}>
+          {!!q?.failed && <>
+            <button type="button" className={SECONDARY} disabled={!!busy} aria-expanded={copyFailures !== undefined} onClick={() => {
+              if (copyFailures) setCopyFailures(undefined);
+              else void run('queue-details', async () => setCopyFailures((await storageClient.queue()).lastErrors));
+            }}>{copyFailures ? 'إخفاء أسباب التعثّر' : 'عرض أسباب التعثّر'}</button>
+            <button type="button" className={SECONDARY} disabled={!!busy} onClick={() => run('retry', async () => { const n = await storageClient.retryFailed(); setCopyFailures(undefined); setMessage({ ok: true, text: `أُعيدت ${n} ملفات إلى قائمة النسخ.` }); await refresh(); })}>
               <TriangleAlert className="w-4 h-4" aria-hidden="true" /> أعد محاولة ما تعذّر
             </button>
-          )}
+          </>}
         </div>
+        {!!q?.failed && copyFailures && <section className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm" aria-label="آخر أسباب تعثّر النسخ" aria-live="polite">
+          {copyFailures.length === 0 ? <p>لا توجد تفاصيل محفوظة لهذه العمليات.</p> : <ul className="space-y-2">
+            {copyFailures.map(failure => <li key={failure.target + '/' + failure.uploadId} className="break-words">
+              <strong>{failure.target === 'gdrive' ? 'Google Drive' : failure.target === 'dropbox' ? 'Dropbox' : 'المجلد المشترك'}</strong>
+              <span> · {failure.error || 'تعذّر نسخ الملف'}</span>
+            </li>)}
+          </ul>}
+        </section>}
         {settings.primaryMedia === 'local' && <label className="flex items-start gap-3 min-h-11 text-sm max-w-3xl">
           <input type="checkbox" className="mt-1 w-4 h-4" checked={!settings.keepLocalCopy} onChange={(e) => setSettings({ ...settings, keepLocalCopy: !e.target.checked })} />
           <span>
@@ -484,8 +500,18 @@ export function StorageSettings() {
         )}
       </div>
     </form>
-        {destinationsOpen && <MediaDestinations userId={currentUser.id} isAdmin
-          canManage={RbacService.hasPermission(currentUser, 'media.delete')} onClose={() => setDestinationsOpen(false)} />}
+        {destinationsOpen && <MediaDestinations userId={currentUser.id} isAdmin={canConfigureDestinations}
+          canManage={RbacService.hasPermission(currentUser, 'media.delete')} onClose={() => setDestinationsOpen(false)}
+          onConfigure={canConfigureDestinations ? () => {
+            setDestinationsOpen(false);
+            const panel = destinationPanel.current;
+            if (!panel) return;
+            panel.open = true;
+            requestAnimationFrame(() => {
+              panel.querySelector('summary')?.focus();
+              panel.scrollIntoView({ block: 'nearest' });
+            });
+          } : undefined} />}
     </>
   );
 }
