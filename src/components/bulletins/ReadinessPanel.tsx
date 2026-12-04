@@ -29,6 +29,8 @@ export function ReadinessPanel({ issues, stories, users, onOpen, airStoryCount, 
     .sort((a, b) => Number(b.list.some(i => i.severity === 'blocker')) - Number(a.list.some(i => i.severity === 'blocker')));
   const name = (id?: string) => users.find(u => u.id === id)?.fullName;
 
+  const first = groups[0];
+  const firstStory = first?.story;
   const ready = airStoryCount > 0 && blockers.length === 0;
   const renderGroup = ({ storyId, story, list }: typeof groups[number]) => {
       const owners = [...new Set(list.map(i => name(i.responsibleId) || 'غير مسند'))];
@@ -49,10 +51,14 @@ export function ReadinessPanel({ issues, stories, users, onOpen, airStoryCount, 
       <span className="text-xs font-semibold text-slate-700">{timingText}</span>
     </div>
     <p className={`text-sm font-semibold ${ready ? 'text-emerald-700' : 'text-rose-700'}`}>{!airStoryCount ? 'لا توجد قصص مدرجة للبث' : ready ? 'لا موانع مسجلة' : countLabel(blockers.length, AR.blocker)}{warnings > 0 && <span className="text-amber-800"> · {countLabel(warnings, AR.warning)}</span>}</p>
-    {groups[0] && <ul>{renderGroup(groups[0])}</ul>}
-    {groups.length > 1 && <details>
-      <summary className="min-h-11 py-2.5 cursor-pointer text-sm font-semibold text-blue-700">عرض بقية القصص التي تحتاج متابعة</summary>
-      <ul className="divide-y divide-slate-200">{groups.slice(1).map(renderGroup)}</ul>
+    {first && <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+      <p className="min-w-0 break-words text-xs text-slate-700"><strong>{firstStory?.slug || 'قصة غير متاحة'}</strong> · {first.list[0].message}</p>
+      {firstStory && onOpen && <button type="button" onClick={() => onOpen(firstStory)}
+        aria-label={`فتح قصة النشرة: ${firstStory.slug}`} className="min-h-11 shrink-0 px-2 text-xs font-bold text-blue-700 hover:underline">فتح القصة</button>}
+    </div>}
+    {groups.length > 0 && <details>
+      <summary className="min-h-11 py-2.5 cursor-pointer text-sm font-semibold text-blue-700">تفاصيل الموانع والتنبيهات</summary>
+      <ul className="divide-y divide-slate-200">{groups.map(renderGroup)}</ul>
     </details>}
   </section>;
 }

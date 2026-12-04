@@ -25,6 +25,8 @@ import {
   ArrowUp,
   CheckCircle2,
   CircleSlash,
+  Ellipsis,
+  SlidersHorizontal,
   Download,
   Edit2,
   EyeOff,
@@ -46,6 +48,7 @@ import { apiService } from '../services/api';
 import { ProductionNameField } from '../components/common/ProductionNameField';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
+import { Modal } from '../components/common/Modal';
 import { FormPage } from '../components/common/FormPage';
 import { TeleprompterModal } from '../components/rundown/TeleprompterModal';
 import { StoryEditor, anchorCopyFromNews } from '../components/bulletins/StoryEditor';
@@ -107,6 +110,10 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   const settings = apiService.getSettings();
   const bulletin = apiService.getBulletins().find((b) => b.id === bulletinId);
   const all = apiService.getBulletinStories(bulletinId);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [detailedTiming, setDetailedTiming] = useState(false);
+  const [actionId, setActionId] = useState<string | null>(null);
+  const actionStory = all.find(story => story.id === actionId);
   const [showKilled, setShowKilled] = useState(false);
   const batchApproval = useRundownApproval(bulletinId);
   const [rowQuery, setRowQuery] = useState('');
@@ -464,7 +471,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   const delta = timingDelta(timing.overUnder, 10);
 
   return (
-    <div className="space-y-4" data-testid="bulletin-rundown">
+    <div className="space-y-3" data-testid="bulletin-rundown">
       {/* Header */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -487,6 +494,13 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
           </div>
         </div>
         <ReadinessPanel issues={readinessIssues} stories={all} users={users} onOpen={setEditing} airStoryCount={air.length} timingText={`مدة القصص ${mmss(timing.total)} من ${mmss(timing.planned)} · ${delta.text}`} />
+        <button type="button" aria-expanded={toolsOpen} aria-controls="rundown-tools"
+          onClick={() => setToolsOpen(!toolsOpen)}
+          className="flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 lg:hidden">
+          <SlidersHorizontal className="size-4" aria-hidden /> أدوات النشرة والبحث
+          {(rowQuery || statusFilter !== 'ALL' || filteredStep) && <span className="text-xs text-slate-600">· تصفية نشطة</span>}
+        </button>
+        <div id="rundown-tools" className={toolsOpen ? 'space-y-3' : 'hidden space-y-3 lg:block'}>
           <div className="flex flex-wrap items-center gap-1.5">
             {canManage && onAir?.status !== 'LIVE' && (
               <button
@@ -530,6 +544,10 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
             )}
           </div>
 
+        <label className="inline-flex min-h-11 items-center gap-2 text-xs font-semibold text-slate-700 xl:hidden">
+          <input type="checkbox" checked={detailedTiming} onChange={event => setDetailedTiming(event.target.checked)} />
+          إظهار أعمدة القراءة واللقطة والتوقيت العكسي
+        </label>
         {/* Timing strip */}
         <div className="grid grid-cols-3 lg:grid-cols-6 gap-2 bg-white border border-slate-200 text-slate-900 rounded-xl p-3 font-mono text-center" aria-label="توقيت النشرة">
           {[
@@ -581,20 +599,6 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               </button>
             ))}
           </div>
-          {showSelection && <div role="group" aria-label="اعتماد قصص النشرة" className="flex w-full flex-wrap items-center gap-1.5 border-t border-slate-200 pt-2 sm:w-auto sm:border-0 sm:pt-0">
-            <button type="button" disabled={batchApproval.busy || !selectedStories.length}
-              onClick={() => void batchApproval.approve(selectedStories, bulletin, actor, lockOf, 'selected')}
-              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 sm:min-h-8">
-              <CheckCircle2 className="h-4 w-4" aria-hidden /> اعتماد المحدد ({selectedStories.length})
-            </button>
-            <button type="button" disabled={batchApproval.busy || !canBatchApprove}
-              onClick={() => void batchApproval.approve(readyStories, bulletin, actor, lockOf, 'all')}
-              className="inline-flex min-h-11 items-center rounded-lg border border-emerald-300 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 sm:min-h-8"
-              title="القصص الجاهزة في النشرة كلها، بما فيها القصص خارج البحث الحالي">اعتماد الكل</button>
-            {selectedStories.length > 0 && <button type="button" disabled={batchApproval.busy}
-              onClick={() => batchApproval.select(selectedStories.map(story => story.id), false)}
-              className="min-h-11 px-2 text-xs font-semibold text-slate-600 underline sm:min-h-8">إلغاء التحديد</button>}
-          </div>}
           {mine.length > 0 && (
             <button type="button" disabled={batchApproval.busy}
               onClick={async () => {
@@ -610,13 +614,27 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
             <input type="checkbox" checked={showKilled} onChange={(e) => setShowKilled(e.target.checked)} /> إظهار المستبعدة ({all.filter((s) => s.killed).length})
           </label>
         </div>
+          <BulletinApprovalBreakdown bulletin={bulletin} steps={approvalStepsOf(bulletin)} counts={approvalCounts}
+            selected={filteredStep} locked={readyStories.filter(story => lockOf(story.id)).length}
+            onSelect={stepId => { setApprovalStepFilter(stepId); if (stepId) setStatusFilter('ALL'); }} />
+        </div>
       </div>
 
-      <BulletinApprovalBreakdown bulletin={bulletin} steps={approvalStepsOf(bulletin)} counts={approvalCounts}
-        selected={filteredStep} locked={readyStories.filter(story => lockOf(story.id)).length}
-        onSelect={stepId => { setApprovalStepFilter(stepId); if (stepId) setStatusFilter('ALL'); }} />
 
-      <ProductionFollowUp entityId={bulletin.id} kind="BULLETIN" storyIds={new Set(all.map(story => story.id))} user={currentUser} />
+      {showSelection && <div role="group" aria-label="اعتماد قصص النشرة" className="flex w-full flex-wrap items-center gap-1.5 border-t border-slate-200 pt-2 sm:w-auto sm:border-0 sm:pt-0">
+            <button type="button" disabled={batchApproval.busy || !selectedStories.length}
+              onClick={() => void batchApproval.approve(selectedStories, bulletin, actor, lockOf, 'selected')}
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 sm:min-h-8">
+              <CheckCircle2 className="h-4 w-4" aria-hidden /> اعتماد المحدد ({selectedStories.length})
+            </button>
+            <button type="button" disabled={batchApproval.busy || !canBatchApprove}
+              onClick={() => void batchApproval.approve(readyStories, bulletin, actor, lockOf, 'all')}
+              className="inline-flex min-h-11 items-center rounded-lg border border-emerald-300 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 sm:min-h-8"
+              title="القصص الجاهزة في النشرة كلها، بما فيها القصص خارج البحث الحالي">اعتماد الكل</button>
+            {selectedStories.length > 0 && <button type="button" disabled={batchApproval.busy}
+              onClick={() => batchApproval.select(selectedStories.map(story => story.id), false)}
+              className="min-h-11 px-2 text-xs font-semibold text-slate-600 underline sm:min-h-8">إلغاء التحديد</button>}
+          </div>}
       <BulkApprovalFeedback {...batchApproval} />
       {message && (
         <p role="status" className={`text-xs font-bold rounded-xl p-2.5 border ${message.ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
@@ -656,6 +674,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               ))}
             </div>
           )}
+          <div className={toolsOpen ? 'contents' : 'hidden lg:contents'}>
           <button type="button" onClick={() => setSource('NEWS')} className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50">
             <FileInput className="w-4 h-4" /> من غرفة الأخبار
           </button>
@@ -675,13 +694,14 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
           <button type="button" disabled={generatingHeadlines} onClick={makeHeadlines} className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50">
             <Sparkles className="w-4 h-4" /> توليد العناوين
           </button>
+          </div>
         </div>
       )}
 
       {/* Rundown */}
       <SortableScope onDrop={dropStory} disabled={!canEdit}>
       <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-        <table className="w-full text-xs md:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
+        <table data-detailed-timing={detailedTiming || undefined} className="w-full text-xs xl:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
           <thead className="bg-slate-50 text-slate-500 text-2xs">
             <tr>
               {showSelection && <th className="w-9 p-0 text-center">
@@ -693,11 +713,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               <th className="p-2 text-center hidden sm:table-cell">النوع</th>
               <th className="p-2 text-right hidden lg:table-cell">المذيع</th>
               <th className="p-2 text-center">الحالة</th>
-              <th className="p-2 text-center hidden md:table-cell">قراءة</th>
-              <th className="p-2 text-center hidden md:table-cell">لقطة</th>
+              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell">قراءة</th>
+              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell">لقطة</th>
               <th className="p-2 text-center">المدة</th>
               <th className="p-2 text-center hidden sm:table-cell">البداية</th>
-              <th className="p-2 text-center hidden md:table-cell" title="الوقت العكسي: متى يجب أن تبدأ القصة لتنتهي النشرة في موعدها">Back</th>
+              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell" title="الوقت العكسي: متى يجب أن تبدأ القصة لتنتهي النشرة في موعدها">Back</th>
               <th className="p-2 text-center"><span className="sr-only sm:not-sr-only">إجراءات</span></th>
             </tr>
           </thead>
@@ -834,26 +854,20 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                       ) : null;
                     })()}
                   </td>
-                  <td className="p-2 text-center font-mono hidden md:table-cell" dir="ltr">{mmss(st.read)}</td>
-                  <td className="p-2 text-center font-mono hidden md:table-cell" dir="ltr">{st.clip || st.manual ? mmss(st.clip + st.manual) : '—'}</td>
+                  <td className="p-2 text-center font-mono rundown-timing-column hidden xl:table-cell" dir="ltr">{mmss(st.read)}</td>
+                  <td className="p-2 text-center font-mono rundown-timing-column hidden xl:table-cell" dir="ltr">{st.clip || st.manual ? mmss(st.clip + st.manual) : '—'}</td>
                   <td className="p-2 text-center font-mono font-bold" dir="ltr" title={pace && st.read ? `تقدير القراءة: ${pace.wpm} كلمة/دقيقة من ${pace.samples} قراءات في ${pace.sessions} عمليات بث` : undefined}>{mmss(st.total)}</td>
                   <td className="p-2 text-center font-mono text-slate-600 hidden sm:table-cell" dir="ltr">{row ? clockOf(row.front) : '—'}</td>
-                  <td className="p-2 text-center font-mono text-slate-600 hidden md:table-cell" dir="ltr">{row ? clockOf(row.back) : '—'}</td>
+                  <td className="p-2 text-center font-mono text-slate-600 rundown-timing-column hidden xl:table-cell" dir="ltr">{row ? clockOf(row.back) : '—'}</td>
                   <td className="p-2">
                     <div className="flex items-center justify-center gap-0.5">
                       {canEdit && (
-                        <span className="hidden sm:contents">
+                        <span className="hidden xl:contents">
                           <button type="button" disabled={idx === 0} onClick={() => attempt(() => apiService.moveBulletinStory(s.id, -1), s.id)} aria-label={`تقديم ${s.slug}`} className="inline-flex items-center justify-center min-h-8 min-w-8 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-30">
                             <ArrowUp className="w-3.5 h-3.5" />
                           </button>
                           <button type="button" disabled={idx === all.length - 1} onClick={() => attempt(() => apiService.moveBulletinStory(s.id, 1), s.id)} aria-label={`تأخير ${s.slug}`} className="inline-flex items-center justify-center min-h-8 min-w-8 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-30">
                             <ArrowDown className="w-3.5 h-3.5" />
-                          </button>
-                          <button type="button" onClick={() => toggle(s, { floated: !s.floated }, s.floated ? 'عادت القصة للتوقيت' : 'أصبحت القصة عائمة خارج التوقيت')} aria-label={s.floated ? `إرجاع ${s.slug}` : `تعويم ${s.slug}`} title={s.floated ? 'إرجاع للتوقيت' : 'تعويم (احتياط)'} className={`inline-flex items-center justify-center min-h-8 min-w-8 rounded-lg ${s.floated ? 'text-blue-700 bg-blue-50' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}>
-                            <EyeOff className="w-3.5 h-3.5" />
-                          </button>
-                          <button type="button" onClick={() => toggle(s, { killed: !s.killed }, s.killed ? 'أُعيدت القصة' : 'استُبعدت القصة')} aria-label={s.killed ? `إعادة ${s.slug}` : `استبعاد ${s.slug}`} title={s.killed ? 'إعادة' : 'استبعاد (Kill)'} className={`inline-flex items-center justify-center min-h-8 min-w-8 rounded-lg ${s.killed ? 'text-rose-700 bg-rose-50' : 'text-slate-600 hover:text-rose-700 hover:bg-rose-50'}`}>
-                            <CircleSlash className="w-3.5 h-3.5" />
                           </button>
                         </span>
                       )}
@@ -869,14 +883,14 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                           <CheckCircle2 className="w-4 h-4" />
                         </button>
                       )}
-                      <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`} className="inline-flex items-center justify-center min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 rounded-lg text-blue-700 hover:bg-blue-50">
+                      <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`} className="hidden sm:inline-flex items-center justify-center min-h-8 min-w-8 rounded-lg text-blue-700 hover:bg-blue-50">
                         <Edit2 className="w-3.5 h-3.5" />
                       </button>
-                      {canEdit && (approver || s.writerId === currentUser.id || can('bulletins.manage')) && (
-                        <button type="button" onClick={async () => (await confirmDialog(`حذف «${s.slug}» نهائياً من النشرة؟`)) && attempt(() => apiService.deleteBulletinStory(s.id), s.id, 'bulletinStories', 'حُذفت القصة')} aria-label={`حذف ${s.slug}`} className="inline-flex items-center justify-center min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      {canEdit && <button type="button" onClick={() => setActionId(s.id)}
+                        aria-haspopup="dialog" aria-label={`إجراءات القصة: ${s.slug}`} title="إجراءات القصة"
+                        className="inline-flex size-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 sm:size-8">
+                        <Ellipsis className="size-4" aria-hidden />
+                      </button>}
                     </div>
                   </td>
                   </>
@@ -889,6 +903,29 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
       </div>
       </SortableScope>
 
+      <ProductionFollowUp entityId={bulletin.id} kind="BULLETIN" storyIds={new Set(all.map(story => story.id))} user={currentUser} />
+
+      {canEdit && actionStory && <Modal isOpen title={`إجراءات القصة: ${actionStory.slug}`} maxWidth="sm" onClose={() => setActionId(null)}>
+        <div className="grid gap-1">
+          {([
+            { icon: ArrowUp, label: 'تقديم القصة', disabled: actionStory.id === all[0]?.id, run: () => attempt(() => apiService.moveBulletinStory(actionStory.id, -1), actionStory.id) },
+            { icon: ArrowDown, label: 'تأخير القصة', disabled: actionStory.id === all.at(-1)?.id, run: () => attempt(() => apiService.moveBulletinStory(actionStory.id, 1), actionStory.id) },
+            { icon: EyeOff, label: actionStory.floated ? 'إرجاع إلى التوقيت' : 'تعويم خارج التوقيت', run: () => toggle(actionStory, { floated: !actionStory.floated }, actionStory.floated ? 'عادت القصة للتوقيت' : 'أصبحت القصة عائمة خارج التوقيت') },
+            { icon: CircleSlash, label: actionStory.killed ? 'إعادة إلى النشرة' : 'استبعاد من النشرة', run: () => toggle(actionStory, { killed: !actionStory.killed }, actionStory.killed ? 'أُعيدت القصة' : 'استُبعدت القصة') },
+          ]).map(({ icon: Icon, label, disabled, run }) => <button key={label} type="button" disabled={disabled}
+            className="workspace-popover-item disabled:opacity-40" onClick={() => { setActionId(null); void run(); }}>
+            <Icon className="size-4" aria-hidden />{label}
+          </button>)}
+          {(approver || actionStory.writerId === currentUser.id || can('bulletins.manage')) &&
+            <button type="button" className="workspace-popover-item border-t border-slate-200 text-rose-700"
+              onClick={async () => {
+                setActionId(null);
+                if (await confirmDialog(`حذف «${actionStory.slug}» نهائياً من النشرة؟`)) {
+                  await attempt(() => apiService.deleteBulletinStory(actionStory.id), actionStory.id, 'bulletinStories', 'حُذفت القصة');
+                }
+              }}><Trash2 className="size-4" aria-hidden />حذف القصة</button>}
+        </div>
+      </Modal>}
       <StoryEditor bulletin={bulletin} story={editing} currentUser={currentUser} onClose={() => setEditing(null)} onSaved={(t) => flash(true, t)} />
 
       {/* Source picker */}

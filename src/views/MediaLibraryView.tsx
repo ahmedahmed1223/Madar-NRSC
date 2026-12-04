@@ -263,6 +263,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         tags: tags.length > 0 ? tags : ['عام'],
       });
       setPreviewAsset(updated as MediaAsset);
+      setEditTags((updated.tags || []).join('، '));
       await confirmSaved('media', previewAsset.id, 'حُفظت بيانات المادة');
     } catch (err: any) {
       notify({ type: 'error', title: 'تعذر حفظ بيانات المادة', message: err?.message || 'حدث خطأ' });

@@ -52,7 +52,7 @@ export const Modal: React.FC<ModalProps> = ({
   const widthClass = maxWidthClasses[effectiveWidthKey] || maxWidthClasses['2xl'];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
     <div
       ref={dialogRef}
       role="dialog"
@@ -64,7 +64,7 @@ export const Modal: React.FC<ModalProps> = ({
     >
       <div className="flex flex-col max-h-[calc(100dvh-2rem)]">
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-slate-100 bg-slate-50/80">
+        <div className="flex shrink-0 items-center justify-between gap-3 px-3 sm:px-6 py-2 sm:py-3 border-b border-slate-100 bg-slate-50/80">
           <div className="min-w-0 break-words">
             <h3 id={titleId} className="text-lg font-bold text-slate-800">{title}</h3>
             {subtitle && <p id={subtitleId} className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}

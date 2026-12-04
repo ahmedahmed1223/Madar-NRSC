@@ -62,7 +62,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               onClick={() => onNavigate(id)}
               aria-current={isActive ? 'page' : undefined}
               className={`relative flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-2xs transition-colors ${
-                isActive ? 'text-blue-700 font-bold' : 'text-slate-600 hover:text-slate-900 font-medium'
+                isActive ? 'text-blue-800 bg-blue-50 font-bold' : 'text-slate-600 hover:text-slate-900 font-medium'
               }`}
             >
               {isActive && (

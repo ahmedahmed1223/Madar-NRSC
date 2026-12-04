@@ -173,7 +173,7 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
         </button>
         <div className="min-w-0 pt-0.5">
           <h1 className="strap form-page-title">{title}</h1>
-          {subtitle && <p className="text-xs text-slate-600 mt-1.5">{subtitle}</p>}
+          {subtitle && <p className="max-w-prose text-sm leading-relaxed text-slate-600 mt-1">{subtitle}</p>}
         </div>
       </div>
       <div ref={bodyRef} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-5">

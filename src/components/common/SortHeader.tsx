@@ -71,11 +71,11 @@ export function SortTh<K extends string>({
       <button
         type="button"
         onClick={() => onSort(sortKey, defaultDir)}
-        className={`inline-flex items-center gap-1 min-h-6 hover:text-blue-700 ${active ? 'text-blue-700' : ''}`}
+        className={`inline-flex items-center gap-1 min-h-11 sm:min-h-8 rounded-md px-1 hover:bg-blue-50 hover:text-blue-700 ${active ? 'text-blue-700' : ''}`}
         title={`ترتيب حسب ${label}`}
       >
         {label}
-        <Icon className={`w-3.5 h-3.5 ${active ? '' : 'opacity-40'}`} />
+        <Icon aria-hidden className={`shrink-0 w-3.5 h-3.5 ${active ? '' : 'opacity-40'}`} />
       </button>
     </th>
   );
