@@ -7,7 +7,7 @@ import { User, UserRole } from '../../types';
 import { DEPARTMENTS, allDepartments, departmentIdOf, departmentName, departmentOptionLabel, departmentsAtStation, departmentsLedBy } from '../../shared/departments';
 import { assignedWorkOnly } from '../../shared/assignedWork';
 import { ownStationChangeError } from '../../shared/ownStationChange';
-import { allowsModule, moduleForScreen } from '../../shared/moduleAccess';
+import { previewModuleAccess } from '../../shared/permissionsWorkspace';
 import { temporaryPassword, validatePasswordStrength, webRandom } from '../../shared/passwords';
 import { stationGroupsOf } from '../../shared/stations';
 import { RoleDefinition } from '../../services/rbacService';
@@ -147,13 +147,14 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
     if (canEditMembership && !departmentsAtStation(nextStation).some(d => d.id === departmentId)) setDepartmentId('');
     setErrors(current => ({ ...current, stationId: '' }));
   }
-  const previewPermission = (code: string) => evaluatePermission({ role, customRoleId, isActive, customPermissions, departmentId }, code, roles, allDepartments());
-  const leadsTeam = userToEdit && departmentsLedBy(userToEdit.id, allDepartments()).length > 0 && !assignedWorkOnly(previewPermission);
-  const modulePolicy = settings.moduleAccess;
+  const departments = allDepartments();
+  const subject = { id: userToEdit?.id ?? '', role, customRoleId, isActive, customPermissions, departmentId, stationId };
+  const previewPermission = (code: string) => evaluatePermission(subject, code, roles, departments);
+  const leadsTeam = userToEdit && departmentsLedBy(userToEdit.id, departments).length > 0 && !assignedWorkOnly(previewPermission);
   function previewScreen(nav: string) {
-    const module = moduleForScreen(nav);
-    if (module && canReadModulePolicy && !allowsModule(modulePolicy, module, userToEdit?.id || '', selectedRole?.id)) return false;
-    return !!leadsTeam && (nav === 'tasks' || nav === 'workload') || canOpenScreen(nav, selectedRole, previewPermission, role === 'SUPER_ADMIN');
+    if (canReadModulePolicy && !previewModuleAccess(settings.moduleAccess, nav, subject, selectedRole?.id, departments)) return false;
+    return !!leadsTeam && (nav === 'tasks' || nav === 'workload' || nav === 'roster') ||
+      canOpenScreen(nav, selectedRole, previewPermission, role === 'SUPER_ADMIN');
   }
   const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
@@ -615,7 +616,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             onChange={setCustomPermissions}
             rolePermissions={selectedRole?.permissions || []}
             allByRole={role === 'SUPER_ADMIN'}
-            decisionFor={code => resolvePermission({ role, customRoleId, isActive, customPermissions, departmentId }, code, roles, allDepartments())}
+            decisionFor={code => resolvePermission(subject, code, roles, departments)}
           />
         )}
 

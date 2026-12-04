@@ -8,7 +8,7 @@ import { appLocale, zoneOptions } from '../../shared/dateFormat';
 type Props = { kind: 'work'; targetCollection: 'tasks' | 'productionCards'; targetId: string } | { kind: 'upload' } | { kind: 'guest'; episodeId: string; guestId: string } | { kind: 'guest'; bulletinStoryId: string; guestId: string };
 type Link = { path: string; expiresAt: string; emailed?: boolean };
 
-export function ExternalLinkPanel(props: Props) {
+export function ExternalLinkPanel({ className = "w-full min-w-0", ...props }: Props & { className?: string }) {
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const [link, setLink] = useState<Link>();
@@ -35,7 +35,7 @@ export function ExternalLinkPanel(props: Props) {
     finally { setBusy(false); }
   };
   return (
-    <div className="w-full min-w-0">
+    <div className={className}>
       <button type="button" aria-expanded={open} aria-controls={open ? panelId : undefined} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-blue-700" onClick={() => setOpen(previous => !previous)}>
         {isWork ? 'رابط استلام ملف لهذا العمل' : isUpload ? 'رابط رفع خارجي' : 'رابط الفحص الذاتي'}
       </button>

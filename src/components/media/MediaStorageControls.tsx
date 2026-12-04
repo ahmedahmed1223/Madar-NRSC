@@ -55,10 +55,10 @@ export function useMediaStorageFilter(assets: MediaAsset[]) {
 
 export function MediaSourceFilter({ value, onChange }: { value: SourceFilter; onChange: (value: SourceFilter) => void }) {
   return (
-    <label className="inline-flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-700">
+    <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
       مصدر التخزين
       <select value={value} onChange={e => onChange(e.target.value as SourceFilter)}
-        className="min-h-11 max-w-full rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900">
+        className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900">
         <option value="all">كل المصادر</option>
         <option value="local">خادم مدار</option>
         <option value="dropbox">Dropbox</option>
@@ -81,7 +81,7 @@ export function MediaUploadDestination({ value, onChange, status, disabled, shar
   const clouds = (['dropbox', 'gdrive'] as const).filter(id => status?.[id].enabled && status[id].connected);
   const shared = status?.share.enabled && status.share.mode !== 'none' && status.isLocal;
   if (status?.primaryMedia && status.primaryMedia !== 'local') return (
-    <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-slate-800">مكان الحفظ الدائم · <strong>{PRIMARY_STORAGE_NAMES[status.primaryMedia]}</strong></p>
+    <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">مكان الحفظ الدائم · <strong>{PRIMARY_STORAGE_NAMES[status.primaryMedia]}</strong></p>
   );
   if (!clouds.length && !shared) return null;
   return (

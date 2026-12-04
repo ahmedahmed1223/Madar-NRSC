@@ -746,8 +746,10 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
   }
   expect(JSON.stringify((await admin.get(route + '/' + secondDestination)).body)).not.toContain('native.mp4');
   const accountRoute = route + '/configuration/accounts/' + first.body.data.remote;
-  expect((await admin.put(accountRoute).set(H).send({ ...drive, refreshToken: 'native-drive-second' })).status).toBe(409);
-  expect((await admin.put(accountRoute).set(H).send({ ...drive, refreshToken: 'native-drive-renew' })).status).toBe(200);
+  const renamed = await admin.put(accountRoute).set(H).send({ provider: 'gdrive', label: 'تحرير رئيسي' }).expect(200);
+  expect(renamed.body.data).toMatchObject({ remote: first.body.data.remote, folderId: 'native-folder-a', label: 'تحرير رئيسي' });
+  expect((await admin.put(accountRoute).set(H).send({ provider: 'gdrive', label: 'تحرير رئيسي', refreshToken: 'native-drive-second' })).status).toBe(409);
+  expect((await admin.put(accountRoute).set(H).send({ provider: 'gdrive', label: 'تحرير رئيسي', refreshToken: 'native-drive-renew' })).status).toBe(200);
   expect((await admin.get(route + '/' + firstDestination)).text).toContain('native.mp4');
   expect((await admin.delete(accountRoute).set(H)).status).toBe(409);
 

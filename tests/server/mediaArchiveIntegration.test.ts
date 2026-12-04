@@ -1,4 +1,4 @@
-import { generateKeyPairSync, verify } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, verify } from 'node:crypto';
 import express from 'express';
 import { expect, it, vi } from 'vitest';
 import { createTestServer, listen, loginAgent } from '../helpers';
@@ -24,7 +24,7 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     subjects.push(claims.sub);
     next();
   });
-  upstream.get('/internal/v1/archive/capabilities', (_req, res) => res.json({ play: true }));
+  upstream.get('/internal/v1/archive/capabilities', (_req, res) => res.json({ storage: false, transcript: false, play: true }));
   upstream.get('/internal/v1/archive/materials/:id/stream', (req, res) => {
     if (revoked) return res.status(404).json({ code: 'MEDIA_NOT_FOUND' });
     if (req.get('Range') !== 'bytes=0-3') return res.status(416).end();
@@ -68,6 +68,20 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     await admin.get(base + '/attachments/episodes/archive-test-episode').expect(200);
     expect(subjects).toHaveLength(calls);
 
+    const legacyKey = 'media_archive:v1:news:archive-test-news';
+    db.setMeta(legacyKey, JSON.stringify([{ id: 'existing-link', materialId: 'id:archive-fixture', startMs: null, endMs: null, addedBy: editorRow.id }]));
+    await editor.get(path + '/existing-link').expect(200);
+    const other = await listen(upstream);
+    try {
+      vi.stubEnv('MEDIADB_INTERNAL_BASE_URL', other.baseUrl);
+      await editor.get(path + '/existing-link').expect(404);
+    } finally {
+      vi.stubEnv('MEDIADB_INTERNAL_BASE_URL', remote.baseUrl);
+      await other.close();
+    }
+    await editor.get(path + '/existing-link').expect(200);
+    await editor.delete(path + '/existing-link').set(browser).expect(204);
+
     const body = { materialId: 'id:archive-fixture', startMs: 1000, endMs: 3000 };
     const results = await Promise.all([editor, editor].map(agent => agent.post(path).set(browser).send(body)));
     expect(results.map(result => result.status).sort()).toEqual([200, 201]);
@@ -88,6 +102,62 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     await editor.get(path + '/' + id + '/stream').expect(404);
   } finally {
     server.close();
+    vi.unstubAllEnvs();
+    await remote.close();
+  }
+});
+
+
+it('saves a signing key from settings without exposing it and connects without a restart', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privatePem = keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
+  const upstream = express();
+  let fallbackPage = false;
+  upstream.get('/internal/v1/archive/capabilities', (req, res) => {
+    if (fallbackPage) return res.type('html').send('<html>fixture proxy sign-in</html>');
+    const [header, payload, signature] = (req.get('Authorization') || '').slice(7).split('.');
+    const valid = signature && verify('RSA-SHA256', Buffer.from(header + '.' + payload), keys.publicKey, Buffer.from(signature, 'base64url'));
+    res.status(valid ? 200 : 401).json({ storage: false, transcript: false, play: !!valid });
+  });
+  const remote = await listen(upstream);
+  vi.stubEnv('MEDIADB_INTERNAL_BASE_URL', '');
+  vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', '');
+  vi.stubEnv('MEDIADB_INTERNAL_ALLOWED_ORIGINS', remote.baseUrl);
+  const encryptionKey = randomBytes(32).toString('hex');
+  const server = await createTestServer({ STORED_SECRETS_KEY: encryptionKey });
+  const insecure = await createTestServer();
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const insecureAdmin = await loginAgent(insecure.app, 'admin@akhbar.tv');
+    const endpoint = base + '/settings';
+    const save = { origin: remote.baseUrl, privateKey: privatePem };
+    await admin.get(base + '/capabilities').expect(200, { enabled: false });
+    await editor.get(endpoint).expect(403);
+    await editor.put(endpoint).set(browser).send(save).expect(403);
+    await admin.put(endpoint).send(save).expect(403);
+    await insecureAdmin.put(endpoint).set(browser).send(save).expect(409, { code: 'ARCHIVE_ENCRYPTION_REQUIRED' });
+    await admin.put(endpoint).set(browser).send({ ...save, origin: remote.baseUrl + '/other' })
+      .expect(400, { code: 'ARCHIVE_ORIGIN_NOT_ALLOWED' });
+    await admin.put(endpoint).set(browser).send({ ...save, privateKey: 'missing-key' }).expect(400, { code: 'ARCHIVE_KEY_INVALID' });
+    const response = await admin.put(endpoint).set(browser).send(save).expect(200);
+    expect(response.body).toMatchObject({ origin: remote.baseUrl, source: 'database', hasKey: true,
+      publicKey: keys.publicKey.export({ type: 'spki', format: 'pem' }).toString() });
+    expect(response.body).not.toHaveProperty('privateKey');
+    expect(response.text).not.toContain('BEGIN PRIVATE KEY');
+    expect((await admin.get(endpoint).expect(200)).text).not.toContain('BEGIN PRIVATE KEY');
+    await admin.get(base + '/status').expect(200, { state: 'ready' });
+    await editor.get(base + '/capabilities').expect(200, { enabled: true, storage: false, transcript: false, play: true });
+    await admin.put(endpoint).set(browser).send({ origin: remote.baseUrl }).expect(200);
+    await admin.get(base + '/status').expect(200, { state: 'ready' });
+    fallbackPage = true;
+    await admin.get(base + '/status').expect(200, { state: 'unavailable' });
+    await editor.get(base + '/capabilities').expect(503);
+    vi.stubEnv('MEDIADB_INTERNAL_ALLOWED_ORIGINS', '');
+    await admin.get(base + '/status').expect(200, { state: 'invalid' });
+  } finally {
+    server.close();
+    insecure.close();
     vi.unstubAllEnvs();
     await remote.close();
   }

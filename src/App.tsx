@@ -1230,7 +1230,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
             )}
 
             {activeNav === 'media' && (
-              <MediaLibraryArchive><MediaLibraryView
+              <MediaLibraryArchive focusId={focusId}><MediaLibraryView
                 mediaAssets={mediaAssets}
                 currentUser={currentUser}
                 onUploadMedia={handleUploadMedia}
