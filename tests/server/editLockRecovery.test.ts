@@ -45,3 +45,27 @@ it('revokes only the reviewed lease and blocks a delayed heartbeat and save', as
     expect(server.db.listCollection('auditLogs').some(row => row.d.actionType === 'EDIT_LOCK_REVOKED' && row.d.targetId === entityId)).toBe(true);
   } finally { server.close(); }
 });
+
+
+it('keeps two production duties independently assigned inside the same bulletin', async () => {
+  const server = await createTestServer();
+  const headers = { 'X-NRCS-Client': 'web' };
+  try {
+    const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+    const authors = ['editor@akhbar.tv', 'producer@akhbar.tv'].map(mail => server.db.getCredentialsByEmail(mail)!.userId);
+    const stories = server.db.listCollection('bulletinStories').filter(row => row.d.bulletinId === 'bul-demo-main');
+    expect(stories.length).toBeGreaterThan(1);
+    const create = (index: number, productionDuty: string) => {
+      const id = 'assigned-production-duty-' + index;
+      return manager.post('/api/v1/data/sync').set(headers).send({ ops: [{ c: 'tasks', id, op: 'upsert',
+        d: { id, title: 'تكليف إنتاج ' + index, assigneeId: authors[index % 2], status: 'TODO', priority: 'NORMAL',
+          relatedEntityType: 'BULLETIN_STORY', relatedEntityId: stories[index % 2].id, productionDuty }
+      }] });
+    };
+    const results = await Promise.all([create(0, 'write'), create(1, 'review')]);
+    expect(results.map(reply => reply.body.results[0].ok)).toEqual([true, true]);
+    expect(server.db.getRow('tasks', 'assigned-production-duty-0')?.d).toMatchObject({ productionDuty: 'write', relatedEntityId: stories[0].id, assigneeId: authors[0] });
+    expect(server.db.getRow('tasks', 'assigned-production-duty-1')?.d).toMatchObject({ productionDuty: 'review', relatedEntityId: stories[1].id, assigneeId: authors[1] });
+    expect((await create(2, 'unrecognized')).body.results[0]).toMatchObject({ ok: false });
+  } finally { server.close(); }
+});
