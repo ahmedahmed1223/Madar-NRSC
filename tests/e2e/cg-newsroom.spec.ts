@@ -160,7 +160,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await expect(liveStatus.getByText('خبر عاجل للاختبار')).toBeVisible();
     await liveStatus.getByRole('button', { name: 'تعديل العاجل المعروض' }).click();
     const edit = page.getByRole('dialog', { name: 'تعديل العاجل المعروض' });
-    await edit.getByLabel('العنوان').fill('عاجل مصحح');
+    await edit.getByRole('textbox', { name: 'العنوان', exact: true }).fill('عاجل مصحح');
     await edit.getByRole('button', { name: 'حفظ ومراجعة الاستبدال' }).click();
     const replace = page.getByRole('dialog', { name: 'مراجعة استبدال الرسم المعروض' });
     await expect(replace.getByText(/حُفظ النص في الجدول/)).toBeVisible();
@@ -182,8 +182,8 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     const editTicker = page.getByRole('button', { name: 'تعديل الخبر 1' });
     await editTicker.click();
     const tickerEditor = page.getByRole('form', { name: 'تعديل خبر الشريط' });
-    await expect(tickerEditor.getByLabel('نص الخبر')).toBeFocused();
-    await expect(tickerEditor.getByLabel('نص الخبر')).toHaveValue('خبر المسودة');
+    await expect(tickerEditor.getByRole('textbox', { name: 'نص الخبر', exact: true })).toBeFocused();
+    await expect(tickerEditor.getByRole('textbox', { name: 'نص الخبر', exact: true })).toHaveValue('خبر المسودة');
     await expect(page.getByRole('button', { name: 'مراجعة النشر' })).toBeDisabled();
     await tickerEditor.getByRole('button', { name: 'إلغاء' }).click();
     await page.getByRole('button', { name: 'مراجعة النشر' }).click();

@@ -76,7 +76,7 @@ test('bulletin images preserve row text and use a protected revision-bound previ
     await open();
     await page.getByRole('button', { name: 'إضافة صف', exact: true }).click();
     const add = page.getByRole('form', { name: 'إضافة صف للموجز', exact: true });
-    const caption = add.getByLabel('عنوان الفقرة', { exact: false });
+    const caption = add.getByRole('textbox', { name: 'عنوان الفقرة', exact: true });
     expect(await caption.evaluate(field => field.tagName)).toBe('INPUT');
     const body = add.getByLabel('نص الموجز', { exact: true });
     expect(await body.evaluate(field => field.tagName)).toBe('TEXTAREA');
