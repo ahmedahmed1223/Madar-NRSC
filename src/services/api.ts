@@ -4,7 +4,7 @@ import { databaseApi } from './domains/databaseApi';
 import { createChatApi } from './domains/chatApi';
 import { createTasksApi } from './domains/tasksApi';
 import type { NewsArchiveFilters } from '../shared/newsArchive';
-import type { PersonalNote } from '../shared/personalWorkspace';
+import type { PersonalNote, PersonalNoteContent } from '../shared/personalWorkspace';
 import type { PersonalTask, PersonalTaskInput } from '../shared/personalTasks';
 import type { WorkSectionPreferences } from '../shared/workContext';
 import { handoverRequest } from './handoverTransport';
@@ -691,7 +691,7 @@ export class ApiService {
   static getWorkspaceChatInbox() { return referenceApi.getWorkspaceChatInbox(); }
   static saveWorkspaceChatInbox(chatInbox: ChatInboxPreferences) { return referenceApi.saveWorkspaceChatInbox(chatInbox); }
   static getPersonalNotes(): PersonalNote[] { return referenceApi.getPersonalNotes(); }
-  static savePersonalNote(input: Pick<PersonalNote, 'title' | 'body' | 'pinned'> & { id?: string }): PersonalNote { return referenceApi.savePersonalNote(input); }
+  static savePersonalNote(input: PersonalNoteContent & { id?: string }): PersonalNote { return referenceApi.savePersonalNote(input); }
   static deletePersonalNote(id: string): void { return referenceApi.deletePersonalNote(id); }
   static getPersonalTasks(): PersonalTask[] { return referenceApi.getPersonalTasks(); }
   static savePersonalTask(id: string, input: PersonalTaskInput): PersonalTask { return referenceApi.savePersonalTask(id, input); }

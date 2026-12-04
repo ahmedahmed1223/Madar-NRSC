@@ -12,6 +12,7 @@ import { canRead, POLICIES, WriteKind } from './policy';
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
 import { sanitizeWorkSections } from '../shared/workContext';
 import { preparePersonalTask } from '../shared/personalTasks';
+import { preparePersonalNote } from '../shared/personalWorkspace';
 import { normalizeTaskStatus, stampTaskWorkflow } from '../shared/taskWorkflow';
 import { captureBroadcastPlan } from './broadcastArchive';
 import { stampBulletinMediaReview } from './bulletinMediaReview';
@@ -29,6 +30,7 @@ import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
 import { messageActionOrigin } from '../shared/messageActions';
 import { recordOneTimeMediaUse } from './mediaUsage';
+import { fieldMediaTarget, notifyFieldMedia } from './fieldMediaDelivery';
 import { newAutoTranscriptionJob } from './autoMediaTranscription';
 import { archiveRemovedStations, managedScopeError, stationGroupsOf, stationsArchiveOf, stationsOf } from '../shared/stations';
 import { stampWorkflowPublication } from '../shared/workflowPublication';
@@ -131,6 +133,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
           if (current && op.op === 'delete' && op.baseV !== current.v) {
             return { ok: false, code: 'CONFLICT', message: 'تغيّر السجل؛ راجع النسخة الحالية قبل حذفه', current } as SyncOpResult;
+          }
+          if (collection === 'personalNotes' && !current && op.op === 'upsert' && typeof op.baseV === 'number' && op.baseV > 0) {
+            return { ok: false, code: 'NOT_FOUND', message: 'حُذفت الملاحظة التي كنت تعمل عليها' } as SyncOpResult;
           }
           if (owner && !current && op.op === 'upsert' && collection !== 'workspacePrefs') {
             return { ok: false, code: 'CONFLICT', message: 'حُذف هذا السجل؛ أنشئ سجلًا جديدًا' } as SyncOpResult;
@@ -269,9 +274,11 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           };
         }
         if (collection === 'personalNotes') {
-          const now = new Date().toISOString();
-          after = { id, ownerId: auth.user.id, title: typeof after.title === 'string' ? after.title.trim() : '',
-            body: after.body, pinned: after.pinned === true, createdAt: before?.createdAt || now, updatedAt: now };
+          try {
+            after = preparePersonalNote(id, auth.user.id, after, before);
+          } catch (error) {
+            throw new SyncReject('INVALID', error instanceof Error ? error.message : 'الملاحظة غير صالحة');
+          }
         }
         if (collection === 'personalTasks') {
           try {
@@ -532,6 +539,25 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (job && moduleAllowed(auth, 'transcription', after.stationId)) after.autoTranscriptionJob = job;
         }
         if (collection === 'media') {
+          if (id.startsWith('field-upl-') && !before) {
+            const confirmedUploadId = uploadIdFromMedia(after);
+            const upload = confirmedUploadId ? context.db.getUpload(confirmedUploadId) : undefined;
+            if (id !== 'field-' + confirmedUploadId || upload?.scope !== 'media' || upload.uploadedBy !== auth.user.id) {
+              throw new SyncReject('FORBIDDEN', 'يجب أن يؤكد الخادم اكتمال رفع ملفك قبل تسجيله');
+            }
+            if ((after.relatedEntityId || after.relatedEntityType) && !fieldMediaTarget(context, auth, after)) {
+              throw new SyncReject('FORBIDDEN', 'لم يعد الخبر أو التكليف المرتبط متاحًا؛ احفظ الملف في المكتبة دون ربط أو راجع صلاحياتك');
+            }
+          }
+          if (id.startsWith('field-upl-') && before) {
+            const suppliedLink = after.relatedEntityType !== undefined || after.relatedEntityId !== undefined;
+            if (uploadIdFromMedia(after) !== uploadIdFromMedia(before) || suppliedLink &&
+              (after.relatedEntityId !== before.relatedEntityId || after.relatedEntityType !== before.relatedEntityType)) {
+              throw new SyncReject('FORBIDDEN', 'لا يمكن تغيير ملف التسليم أو سياقه بعد تأكيد الرفع');
+            }
+            after.relatedEntityId = before.relatedEntityId;
+            after.relatedEntityType = before.relatedEntityType;
+          }
           // The uploader or a media administrator may attach a file to the library.
           const uploadId = uploadIdFromMedia(after);
           if (uploadId && uploadId !== uploadIdFromMedia(before)) {
@@ -546,6 +572,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if (collection === 'media' && !before && id.startsWith('field-upl-')) notifyFieldMedia(context, auth, row.d);
         if (collection === 'tasks' || collection === 'productionCards') recordWorkLogCompletion(context.db, collection, row.d);
         // A rebind can remove a previously visible record (and a resource's bookings)
         // without a deletion. Refresh old projections instead of sending a hidden ID.

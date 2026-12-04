@@ -1074,6 +1074,13 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               {!canUpload && previewAsset.description && (
                 <p className="text-slate-700 pb-2 border-b border-slate-200">{previewAsset.description}</p>
               )}
+              {previewAsset.id.startsWith('field-upl-') && previewAsset.relatedEntityId &&
+                (previewAsset.relatedEntityType === 'NEWS' || previewAsset.relatedEntityType === 'TASK') && <button type="button"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 font-semibold text-blue-800 hover:bg-blue-50"
+                  onClick={() => navigateTo.emit((previewAsset.relatedEntityType === 'NEWS' ? '/news/' : '/tasks/') + encodeURIComponent(previewAsset.relatedEntityId!))}>
+                  <FileText size={16} aria-hidden="true" />
+                  {previewAsset.relatedEntityType === 'NEWS' ? 'فتح الخبر المرتبط' : 'فتح التكليف المرتبط'}
+                </button>}
               <div className="flex justify-between">
                 <span className="text-slate-500">اسم الملف:</span>
                 <span className="font-mono text-slate-700 break-all" dir="auto">{previewAsset.fileName}</span>

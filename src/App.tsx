@@ -60,13 +60,15 @@ import { SectionTrashLink } from './components/layout/SectionTrashLink';
 import { SetupWizard } from './components/setup/SetupWizard';
 import { configureDateFormat, onDateFormat } from './shared/dateFormat';
 import { applyColorPalette } from './services/theme';
+import { CloudDownload } from 'lucide-react';
+import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const MediaLibraryArchive = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.MediaLibraryArchive })));
 
 interface AppProps {
   onLogout: () => void;
   onChangePassword: () => void;
-  onOpenOfflineWorkLog: () => void;
+  onOpenOfflineWorkLog: (tab?: OfflinePersonalTab) => void;
 }
 
 export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }: AppProps) {
@@ -971,6 +973,15 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
             )}
             {screenAllowed && (<>
             <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
+            {['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
+              <div className="flex justify-end pb-3">
+                <button type="button" onClick={() => onOpenOfflineWorkLog(
+                  activeNav === 'personal-tasks' ? 'tasks' : activeNav === 'personal-notes' ? 'notes' : activeNav === 'my-roster' ? 'roster' : 'achievements',
+                )} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
+                  <CloudDownload size={17} aria-hidden="true" /> مساحة العمل دون اتصال
+                </button>
+              </div>
+            )}
             {activeNav === 'dashboard' && (
               <DashboardView
                 newsList={newsList}
@@ -1216,7 +1227,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
             )}
 
             {activeNav === 'work-calendar' && <WorkCalendarView currentUser={currentUser} onNavigate={openLink} />}
-            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} onOpenLink={openLink} onOpenOffline={onOpenOfflineWorkLog} />}
+            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} onOpenLink={openLink} onOpenOffline={() => onOpenOfflineWorkLog()} />}
             {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} reportOnly />}
             {activeNav === 'announcements' && <AnnouncementsView currentUser={currentUser} />}
             {activeNav === 'calendar' && (
@@ -1230,12 +1241,12 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
             )}
 
             {activeNav === 'media' && (
-              <MediaLibraryArchive focusId={focusId}><MediaLibraryView
+              <MediaLibraryArchive focusId={focusId} user={currentUser}><MediaLibraryView
                 mediaAssets={mediaAssets}
                 currentUser={currentUser}
                 onUploadMedia={handleUploadMedia}
                 onDeleteMedia={handleDeleteMedia}
-                focusId={focusId}
+                focusId={focusId === 'field-uploads' ? undefined : focusId}
                 onClearFocus={() => setFocusId(null)}
               /></MediaLibraryArchive>
             )}

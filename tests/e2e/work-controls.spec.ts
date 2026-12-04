@@ -223,3 +223,67 @@ for (const scenario of [
     await sync(page, [{ c: 'settings', op: 'upsert', id: current.id, baseV: current.v, d: settings.d }]);
   }
 });
+
+test('notes dock stays available, restores a draft and opens two pinned notes', async ({ page }) => {
+  const login = await page.request.post('/api/v1/auth/login', {
+    headers, data: { email: 'reporter@akhbar.tv', password: DEMO_PASSWORD },
+  });
+  expect(login.ok()).toBe(true);
+  const suffix = test.info().project.name;
+  const title = `مهمة تحرير ${suffix}`;
+  const second = `ملصق مراجعة ${suffix}`;
+  await page.goto('/');
+  await revealWorkControls(page);
+  const dock = page.getByRole('complementary', { name: 'ملصقاتي' });
+  const toggle = dock.getByRole('button', { name: /^ملاحظاتي/ });
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  const pins = dock.getByRole('region', { name: 'الملاحظات المثبتة' });
+  await expect(pins).toBeVisible();
+  await pins.getByRole('button', { name: 'ملاحظة جديدة' }).click();
+  const editor = page.getByRole('region', { name: 'ملاحظة جديدة' });
+  await editor.getByLabel('العنوان', { exact: true }).fill(title);
+  await editor.getByLabel('نص الملاحظة', { exact: true }).fill('تدقيق سؤال الضيف');
+  await editor.getByLabel('الوسوم', { exact: true }).fill('نشرة');
+  await editor.getByRole('button', { name: 'إضافة وسم' }).click();
+  await editor.getByRole('button', { name: 'إضافة بند' }).click();
+  await editor.getByLabel('نص البند 1', { exact: true }).fill('مراجعة النص');
+  await editor.getByRole('checkbox', { name: 'إكمال مراجعة النص' }).check();
+  await editor.getByRole('checkbox', { name: 'إظهار الملاحظة في الملصقات' }).check();
+  await expect(editor.getByRole('status')).toContainText('المسودة محفوظة على هذا الجهاز.');
+
+  await page.goto('/personal-notes');
+  await page.getByRole('button', { name: 'متابعة المسودة' }).click();
+  await expect(editor.getByLabel('العنوان', { exact: true })).toHaveValue(title);
+  await expect(editor.getByRole('checkbox', { name: 'إكمال مراجعة النص' })).toBeChecked();
+  await editor.getByRole('button', { name: 'حفظ الملاحظة' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'حُفظت الملاحظة.' })).toBeVisible();
+  await page.getByRole('searchbox', { name: 'بحث في ملاحظاتي' }).fill('نشرة');
+  await expect(page.getByRole('button', { name: title, exact: true })).toBeVisible();
+
+  await sync(page, [{ c: 'personalNotes', op: 'upsert', id: `dock-second-${suffix}`, d: { title: second, body: 'مراجعة', pinned: true } }]);
+  await page.goto('/');
+  await revealWorkControls(page);
+  await toggle.click();
+  await expect(pins.getByRole('button', { name: title, exact: true })).toBeVisible();
+  await expect(pins.getByRole('button', { name: second, exact: true })).toBeVisible();
+  await fitsViewport(page);
+  await pins.getByRole('button', { name: title, exact: true }).focus();
+  await page.keyboard.press('Escape');
+  await expect(pins).toHaveCount(0);
+  await expect(toggle).toBeFocused();
+  await toggle.click();
+  await pins.getByRole('button', { name: title, exact: true }).click();
+  const edit = page.getByRole('region', { name: 'تحرير الملاحظة' });
+  await expect(edit.getByLabel('العنوان', { exact: true })).toHaveValue(title);
+  await edit.getByRole('button', { name: 'إغلاق', exact: true }).click();
+  await page.getByRole('button', { name: `أرشفة ${title}`, exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'أُرشفت الملاحظة.' })).toBeVisible();
+  await page.getByRole('button', { name: /^الأرشيف/ }).click();
+  const archive = page.getByRole('list', { name: 'الملاحظات المؤرشفة' });
+  await expect(archive.getByRole('button', { name: title, exact: true })).toBeVisible();
+  await archive.getByRole('button', { name: `حذف ${title}`, exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'حذف', exact: true }).click();
+  await page.getByRole('button', { name: 'تراجع عن الحذف', exact: true }).click();
+  await expect(archive.getByRole('button', { name: title, exact: true })).toBeVisible();
+});

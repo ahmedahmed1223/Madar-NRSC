@@ -1,7 +1,7 @@
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { awaitsMyReview } from '../../shared/newsWorkflow';
 import React, { useState } from 'react';
-import { ArrowUp, ArrowDown, Settings2, CalendarDays, Radio, AtSign, CheckSquare, ClipboardList, FileEdit, FileSearch, FileText, Inbox, Send, Tv, UserCheck, type LucideIcon } from 'lucide-react';
+import { ArrowUp, ArrowDown, Settings2, CalendarDays, CloudUpload, Radio, AtSign, CheckSquare, ClipboardList, FileEdit, FileSearch, FileText, Inbox, Send, Tv, UserCheck, type LucideIcon } from 'lucide-react';
 import { useWorkSections } from '../../hooks/useWorkSections';
 import { orderWorkSections, stationWorkDay } from '../../shared/myWork';
 import { sanitizeWorkSections, type WorkSectionKey } from '../../shared/workContext';
@@ -378,6 +378,11 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
           </div>}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {canOpen('media') && RbacService.hasPermission(currentUser, 'media.upload') && <button type="button"
+            onClick={() => onNavigate('/media/field-uploads')}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            <CloudUpload size={16} aria-hidden="true" /> رفع ميداني
+          </button>}
           {(canOpen('roster') || canOpen('my-roster')) && (
             <button
               type="button"

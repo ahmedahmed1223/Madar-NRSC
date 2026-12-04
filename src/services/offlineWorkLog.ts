@@ -7,7 +7,7 @@ import type { OfflineWorkLogReferences, WorkLogConfig } from '../shared/workLogT
 interface Profile {
   userId: string;
   dbId: string;
-  configuration: WorkLogConfig;
+  configuration: WorkLogConfig | null;
   offlineReferences?: OfflineWorkLogReferences;
   timeZone: string;
 }
@@ -85,7 +85,6 @@ async function verifiedProfile(userId: string) {
     '/api/v1/work-log?metadataOnly=1&offlineReferences=1', { cache: 'no-store', signal: AbortSignal.timeout(10_000) },
   );
   if (verifiedUserId !== userId || deviceSession() !== session) throw new Error('سجّل الدخول إلى حساب صاحب السجل للمزامنة.');
-  if (!configuration?.templates.length) throw new Error('لا توجد نماذج سجل عمل متاحة لحسابك.');
   return { profile: { userId, dbId, configuration, timeZone, offlineReferences }, session };
 }
 
@@ -142,8 +141,10 @@ export async function unlockOfflineWorkLog(secret: string, currentUserId?: strin
   assertVaultSession(vault);
   if (!verified) return vault;
   assertSameWorkLog(profile, verified.profile);
-  await updateVault(vault, PROFILE, verified.profile, savedSession);
-  return { ...vault, profile: verified.profile };
+  const keptProfile = profile.configuration?.departmentId !== verified.profile.configuration?.departmentId &&
+    (await listOfflineAchievements(vault)).length ? profile : verified.profile;
+  await updateVault(vault, PROFILE, keptProfile, savedSession);
+  return { ...vault, profile: keptProfile };
 }
 
 export function hasVaultSession(vault: Vault) {
@@ -182,6 +183,45 @@ async function updateVault(vault: Vault, key: string, value: unknown, expectedSe
   await mutateVault(vault, store => store.put(record, key), expectedSession);
 }
 
+const workspaceKey = (key: string) => 'workspace:' + key;
+
+export async function loadOfflineWorkspaceData<T>(vault: Vault, key: string): Promise<T | undefined> {
+  assertVaultSession(vault);
+  const record = await storage<OfflineEncryptedValue | undefined>('readonly', store => store.get(workspaceKey(key)));
+  const value = record ? await decryptWithKey(record, vault.key) as T : undefined;
+  assertVaultSession(vault);
+  return value;
+}
+
+export function saveOfflineWorkspaceData(vault: Vault, key: string, value: unknown) {
+  return updateVault(vault, workspaceKey(key), value);
+}
+
+/** Atomically reject concurrent changes from another tab instead of losing queued work. */
+export async function changeOfflineWorkspaceData<T>(
+  vault: Vault, key: string, change: (current: T | undefined) => T,
+): Promise<T> {
+  const id = workspaceKey(key);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    assertVaultSession(vault);
+    const prior = await storage<OfflineEncryptedValue | undefined>('readonly', store => store.get(id));
+    const next = change(prior ? await decryptWithKey(prior, vault.key) as T : undefined);
+    const record = await encryptWithKey(next, vault.key, vault.salt);
+    let changed = false;
+    await mutateVault(vault, store => {
+      const request = store.get(id);
+      request.onsuccess = () => {
+        const current = request.result as OfflineEncryptedValue | undefined;
+        const matches = current ? prior?.iv.every((byte, index) => byte === current.iv[index]) : !prior;
+        if (!matches) { changed = true; return; }
+        store.put(record, id);
+      };
+    });
+    if (!changed) return next;
+  }
+  throw new Error('تغيّرت البيانات في نافذة أخرى. أعد المحاولة.');
+}
+
 export async function saveOfflineAchievement(vault: Vault, draft: OfflineAchievement) {
   await updateVault(vault, PREFIX + draft.id, draft);
 }
@@ -207,18 +247,40 @@ export async function discardOfflineAchievement(vault: Vault, draft: OfflineAchi
 }
 
 export async function removeEmptyWorkLogVault(vault: Vault) {
+  const personalKey = workspaceKey('personal');
+  const noteDraftKey = workspaceKey('note-draft');
+  const records = await storage<OfflineEncryptedValue[]>('readonly', store =>
+    store.getAll(IDBKeyRange.bound('workspace:', 'workspace:\uffff')));
+  const personalRecord = await storage<OfflineEncryptedValue | undefined>('readonly', store => store.get(personalKey));
+  const noteDraftRecord = await storage<OfflineEncryptedValue | undefined>('readonly', store => store.get(noteDraftKey));
+  const personal = personalRecord ? await decryptWithKey(personalRecord, vault.key) as { pending?: Record<string, unknown> } : undefined;
+  if (Object.keys(personal?.pending ?? {}).length || (noteDraftRecord && await decryptWithKey(noteDraftRecord, vault.key))) {
+    throw new Error('زامن التغييرات الشخصية أو احفظ مسودة الملاحظة قبل حذف نسخة الجهاز.');
+  }
+  const known = new Set(records.map(row => row.iv.toString()));
   await mutateVault(vault, store => {
     const count = store.count(IDBKeyRange.bound(PREFIX, PREFIX + '\uffff'));
     count.onsuccess = () => {
-      if (count.result || !hasVaultSession(vault)) store.transaction.abort();
-      else store.delete(PROFILE);
+      if (count.result || !hasVaultSession(vault)) { store.transaction.abort(); return; }
+      const range = IDBKeyRange.bound('workspace:', 'workspace:\uffff');
+      const workspace = store.getAll(range);
+      workspace.onsuccess = () => {
+        const latest = workspace.result as OfflineEncryptedValue[];
+        const current = latest.map(row => row.iv.toString());
+        if (current.length !== known.size || current.some(iv => !known.has(iv))) { store.transaction.abort(); return; }
+        store.delete(range);
+        store.delete(PROFILE);
+      };
     };
   });
 }
 
 function assertSameWorkLog(saved: Profile, verified: Profile) {
   if (verified.dbId !== saved.dbId) throw new Error('تغيّرت قاعدة البيانات. احتفظ بالمسودات وراجع مدير النظام.');
-  if (verified.configuration.departmentId !== saved.configuration.departmentId) {
+}
+
+function assertWorkLogDepartment(saved: Profile, verified: Profile) {
+  if (!saved.configuration || verified.configuration?.departmentId !== saved.configuration.departmentId) {
     throw new Error('تغيّر القسم منذ تجهيز السجل. احتفظ بالمسودات وراجع مدير القسم.');
   }
 }
@@ -227,6 +289,8 @@ export async function syncOfflineAchievements(vault: Vault) {
   assertVaultSession(vault);
   const { profile } = await verifiedProfile(vault.profile.userId);
   assertSameWorkLog(vault.profile, profile);
+  assertWorkLogDepartment(vault.profile, profile);
+  const departmentId = vault.profile.configuration!.departmentId;
   const drafts = await listOfflineAchievements(vault);
   // The server remains the authority on fields and permissions. Keep new templates for further local entries.
   await updateVault(vault, PROFILE, profile);
@@ -240,7 +304,7 @@ export async function syncOfflineAchievements(vault: Vault) {
       const result = await apiFetch<{ batchId: string; pendingCount: number }>('/api/v1/work-log/entries', {
         method: 'POST', signal: AbortSignal.timeout(15_000),
         json: { workDate, entries: [{ templateId, values, source }], offline: {
-          id, userId: vault.profile.userId, departmentId: vault.profile.configuration.departmentId, dbId: vault.profile.dbId,
+          id, userId: vault.profile.userId, departmentId, dbId: vault.profile.dbId,
         } },
       });
       if (!result?.batchId) throw new Error('لم يصل تأكيد الحفظ من الخادم.');

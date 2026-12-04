@@ -11,13 +11,22 @@ import { WorkLogFormFields } from './WorkLogFormFields';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { notify } from '../../services/notify';
 import { confirmDialog } from '../../services/dialogs';
+import { OfflinePersonalPanel, type OfflinePersonalTab } from './OfflinePersonalPanel';
+import { FilterTabs } from '../common/FilterTabs';
+import { syncOfflinePersonalWorkspace } from '../../services/offlinePersonalWorkspace';
+import { FormPageScope } from '../common/FormPage';
 
 const input = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const primary = 'min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50';
 const secondary = 'min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
+const offlineFormRoot = 'offline-form-page-root';
+const tabs: { id: OfflinePersonalTab; label: string }[] = [
+  { id: 'achievements', label: 'سجل العمل' }, { id: 'tasks', label: 'مهامي الشخصية' }, { id: 'notes', label: 'ملاحظاتي' },
+  { id: 'roster', label: 'جدول دوامي' }, { id: 'uploads', label: 'الرفع الميداني' }, { id: 'sync', label: 'المزامنة' },
+];
 
-export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close }: {
-  currentUserId?: string; canVerifyOnline: boolean; visible: boolean; close: () => void;
+export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close, initialTab = 'achievements' }: {
+  currentUserId?: string; canVerifyOnline: boolean; visible: boolean; close: () => void; initialTab?: OfflinePersonalTab;
 }) {
   const { isOnline } = useOnlineStatus();
   const [prepared, setPrepared] = useState<Awaited<ReturnType<typeof offlineWorkLogProtection>>>();
@@ -39,13 +48,18 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
   panelVisible.current = visible;
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [tab, setTab] = useState<OfflinePersonalTab>(initialTab);
+  const [pendingPersonal, setPendingPersonal] = useState(0);
   const needsSync = items.some(item => item.ready && !item.error);
   const configuration = vault?.profile.configuration;
   useUnsavedChangesGuard(changed);
 
   useEffect(() => {
-    if (visible) screenRef.current?.focus({ preventScroll: true });
-  }, [visible]);
+    if (visible) {
+      setTab(initialTab);
+      screenRef.current?.focus({ preventScroll: true });
+    }
+  }, [visible, initialTab]);
   useEffect(() => {
     if (unlocked && !vault) {
       setVault(undefined);
@@ -66,6 +80,21 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
     });
     return () => { active = false; };
   }, [visible, unlocked, currentUserId]);
+
+  useEffect(() => {
+    if (visible || unlocked || !canVerify || !currentUserId) return;
+    let active = true;
+    void offlineWorkLogProtection().then(async protection => {
+      if (!active || protection?.mode !== 'device' || !protection.canOpenOffline) return;
+      const deviceVault = await unlockOfflineWorkLog('', currentUserId, true);
+      const drafts = await listOfflineAchievements(deviceVault);
+      if (!active) return;
+      setItems(drafts);
+      setVault(deviceVault);
+      setPrepared({ mode: 'device', canOpenOffline: true });
+    }).catch(() => { /* The owner can verify or unlock the vault from its screen. */ });
+    return () => { active = false; };
+  }, [visible, unlocked, canVerify, currentUserId]);
 
   useEffect(() => {
     if (!vault?.device) return;
@@ -146,6 +175,11 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
       const unlocked = prepared
         ? await unlockOfflineWorkLog(secret, currentUserId, canVerify)
         : await prepareOfflineWorkLog(needsSecret ? { mode: 'passphrase', secret } : { mode: 'device' }, currentUserId!);
+      if (!prepared) {
+        await syncOfflinePersonalWorkspace(unlocked, AbortSignal.timeout(12_000)).catch(() => {
+          setError('حُفظت إعدادات الجهاز. سيحاول مدار تجهيز المهام والملاحظات والدوام عند الاتصال.');
+        });
+      }
       setItems(await listOfflineAchievements(unlocked));
       setVault(unlocked);
       setPrepared({ mode: unlocked.device ? 'device' : 'passphrase', canOpenOffline: true });
@@ -159,8 +193,8 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
   };
 
   const begin = () => {
-    if (!vault) return;
-    setDraft({ id: crypto.randomUUID(), templateId: vault.profile.configuration.templates[0].id,
+    if (!vault || !configuration?.templates.length) return;
+    setDraft({ id: crypto.randomUUID(), templateId: configuration.templates[0].id,
       workDate: stationWall(Date.now(), vault.profile.timeZone).date, values: {}, ready: false });
     setChanged(false);
     setStatus('');
@@ -169,7 +203,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
   const template = configuration?.templates.find(item => item.id === draft?.templateId);
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!draft || !vault || busy || inFlight.current) return;
+    if (!draft || !vault || !configuration || busy || inFlight.current) return;
     setError('');
     setBusy(true);
     const values = Object.fromEntries((template?.fields ?? []).flatMap(field => {
@@ -177,8 +211,8 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
       const value = draft.values[field.id] ?? (field.kind === 'checkbox' ? false : undefined);
       return value === undefined ? [] : [[field.id, value]];
     }));
-    const problem = workLogDateError(draft.workDate, vault.profile.configuration.graceDays, vault.profile.timeZone, new Date()) ||
-      workLogEntriesError([{ ...draft, values }], vault.profile.configuration.templates);
+    const problem = workLogDateError(draft.workDate, configuration.graceDays, vault.profile.timeZone, new Date()) ||
+      workLogEntriesError([{ ...draft, values }], configuration.templates);
     try {
       // Save incomplete values as a draft. Only a locally valid entry enters the send queue.
       await saveOfflineAchievement(vault, { ...draft, values, ready: !problem, error: undefined });
@@ -248,15 +282,16 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
       setVault(undefined);
       setPrepared(null);
       setStatus('حُذفت النسخة المحلية من هذا الجهاز.');
-    } catch {
-      setError('تعذّر حذف النسخة. تحقق من عدم وجود مسودات في نافذة أخرى.');
+    } catch (issue) {
+      setError(issue instanceof Error && !(issue instanceof DOMException) ? issue.message
+        : 'تعذّر حذف النسخة. تحقق من عدم وجود مسودات في نافذة أخرى.');
     } finally { setBusy(false); }
   };
 
-  return <main ref={screenRef} tabIndex={-1} dir="rtl" className="h-dvh overflow-y-auto bg-slate-50 text-slate-900">
-    <div className="mx-auto grid min-w-0 max-w-2xl gap-4 p-4 sm:p-6">
+  return <section ref={screenRef} tabIndex={-1} dir="rtl" aria-labelledby="offline-workspace-title" className="h-dvh overflow-y-auto bg-slate-50 text-slate-900">
+    <div data-offline-workspace-content className="mx-auto grid min-w-0 max-w-2xl gap-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <div><h1 className="text-xl font-bold">سجل العمل دون اتصال</h1>
+        <div><h1 id="offline-workspace-title" className="text-xl font-bold">مساحة العمل دون اتصال</h1>
           <p className="text-xs text-slate-600">{isOnline ? 'متصل بالشبكة' : 'غير متصل · الحفظ على هذا الجهاز'}</p></div>
         <button type="button" className={secondary} onClick={() => void leave(close)}>العودة إلى مدار</button>
       </header>
@@ -293,7 +328,17 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
         </form> : <p>{prepared
           ? 'سجّل الدخول إلى حساب صاحب السجل أثناء الاتصال لفتح النسخة المحمية على هذا الجهاز.'
           : 'افتح سجل العمل من حسابك أثناء الاتصال لتجهيز نسخة هذا الجهاز.'}</p>)}
-      {vault && configuration && !draft && <>
+      {vault && <FilterTabs<OfflinePersonalTab> active={tab} onChange={value => void leave(() => {
+        if (value !== tab) setDraft(undefined);
+        setTab(value);
+      })} label="أقسام العمل دون اتصال" tabs={tabs.map(item => item.id === 'sync' && pendingPersonal ? {
+        ...item, label: `المزامنة (${pendingPersonal})`,
+      } : item)} />}
+      {vault && <FormPageScope rootId={offlineFormRoot}><OfflinePersonalPanel
+        vault={vault} tab={tab} visible={visible} canSync={canVerify} isOnline={isOnline} onPending={setPendingPersonal}
+        onOpenNotes={() => void leave(() => { setDraft(undefined); setTab('notes'); })} /></FormPageScope>}
+      {vault && tab === 'achievements' && !configuration?.templates.length && <p className="text-sm text-slate-600">لا توجد نماذج سجل عمل مهيأة لهذا الحساب.</p>}
+      {vault && tab === 'achievements' && configuration?.templates.length && !draft ? <>
         <button type="button" className={primary} onClick={begin}>تسجيل إنجاز</button>
         <section aria-label="الإنجازات على الجهاز" className="grid gap-2">
           <h2 className="font-bold">الإنجازات على الجهاز ({items.length})</h2>
@@ -311,11 +356,11 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
         <div className="flex flex-wrap gap-2">
           {!vault.device && <button className={secondary} type="button" disabled={busy || syncing}
             onClick={lockVault}>قفل السجل</button>}
-          {!items.length && <button className={secondary} type="button" disabled={busy || syncing}
+          {!items.length && <button className={secondary} type="button" disabled={busy || syncing || !!pendingPersonal}
             onClick={() => void removeVault()}>حذف النسخة من هذا الجهاز</button>}
         </div>
-      </>}
-      {vault && draft && configuration && <form noValidate onSubmit={save} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4">
+      </> : null}
+      {vault && tab === 'achievements' && draft && configuration && <form noValidate onSubmit={save} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4">
         <label className="grid gap-1 text-sm font-bold">تاريخ العمل
           <input className={input} type="date" value={draft.workDate} onChange={event => {
             setChanged(true); setDraft({ ...draft, workDate: event.target.value });
@@ -339,5 +384,6 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close 
         </FormSaveBar>
       </form>}
     </div>
-  </main>;
+    <div id={offlineFormRoot} />
+  </section>;
 }

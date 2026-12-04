@@ -1,184 +1,347 @@
-import { useEffect, useRef, useState } from 'react';
-import { Copy, FileText, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Archive, ArchiveRestore, Copy, ListChecks, Pin, PinOff, Plus, Search, Trash2, Undo2 } from 'lucide-react';
 import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
+import { PersonalNoteEditor, noteAction, noteInput, notePrimary, noteSecondary } from '../components/notes/PersonalNoteEditor';
+import { checkNoteDraftVersion, type PersonalNoteDraft, type PersonalNotesModel, type PersonalNoteWriteResult } from '../components/notes/personalNotesModel';
 import { useLiveData } from '../hooks/useLiveData';
 import { apiService } from '../services/api';
 import { dataStore } from '../services/dataStore';
 import { confirmDialog } from '../services/dialogs';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { newId } from '../shared/ids';
-import { PERSONAL_NOTE_BODY_LIMIT, PERSONAL_NOTE_TITLE_LIMIT, type PersonalNote } from '../shared/personalWorkspace';
+import type { PersonalNote, PersonalNoteContent } from '../shared/personalWorkspace';
 import { matchesQuery } from '../shared/search';
 import type { User } from '../types';
 import { copyTextToClipboard } from '../services/clipboard';
 
-const action = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-bold';
-const secondary = `${action} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50`;
-const input = 'block w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-slate-900';
+type Feedback = { kind: 'error' | 'pending' | 'success'; text: string };
+type Section = 'active' | 'archived';
+type FocusProps = { focusId?: string | null; onClearFocus?: () => void };
 const order = (a: PersonalNote, b: PersonalNote) =>
   Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
 
-type NoteDraft = Pick<PersonalNote, 'id' | 'title' | 'body' | 'pinned'>;
-type Feedback = { kind: 'error' | 'pending' | 'success'; text: string };
-
-export function PersonalNotesView({ currentUser, focusId, onClearFocus }: { currentUser: User; focusId?: string | null; onClearFocus?: () => void }) {
-  return <AccountNotes key={currentUser.id} userId={currentUser.id} focusId={focusId} onClearFocus={onClearFocus} />;
+function content(note: PersonalNoteContent): PersonalNoteContent {
+  return { title: note.title, body: note.body, pinned: note.pinned, archived: note.archived ?? false, labels: note.labels ?? [], checklist: note.checklist ?? [] };
 }
 
-function AccountNotes({ userId, focusId, onClearFocus }: { userId: string; focusId?: string | null; onClearFocus?: () => void }) {
-  const revision = useLiveData(['personalNotes']);
+function createDraft(note?: PersonalNote): PersonalNoteDraft {
+  return note
+    ? { ...content(note), id: note.id, editing: true, sourceUpdatedAt: note.updatedAt }
+    : { id: newId('note'), title: '', body: '', pinned: false, editing: false };
+}
+
+export function PersonalNotesView({ currentUser, model, ...focus }: { currentUser: Pick<User, 'id'>; model?: PersonalNotesModel } & FocusProps) {
+  return model
+    ? <AccountNotes key={currentUser.id} userId={currentUser.id} model={model} {...focus} />
+    : <ConnectedNotes key={currentUser.id} userId={currentUser.id} {...focus} />;
+}
+
+function ConnectedNotes({ userId, ...focus }: { userId: string } & FocusProps) {
+  useLiveData(['personalNotes']);
+  const draftKey = `madar:personal-note-draft:${userId}`;
+  const assertCurrent = () => {
+    if (apiService.getCurrentUser().id !== userId) throw new Error('انتهت جلسة الحساب. أعد تسجيل الدخول.');
+  };
+
+  return <AccountNotes userId={userId} {...focus} model={{
+    notes: apiService.getPersonalNotes(),
+    pending: id => dataStore.hasPendingWrite('personalNotes', id),
+    save: note => {
+      assertCurrent();
+      apiService.savePersonalNote(note);
+      return dataStore.awaitWrite('personalNotes', note.id);
+    },
+    remove: id => {
+      assertCurrent();
+      apiService.deletePersonalNote(id);
+      return dataStore.awaitWrite('personalNotes', id);
+    },
+    loadDraft: async () => {
+      assertCurrent();
+      const stored = localStorage.getItem(draftKey);
+      return stored ? JSON.parse(stored) as PersonalNoteDraft : null;
+    },
+    storeDraft: async (draft, expected) => {
+      const save = () => {
+        assertCurrent();
+        const stored = localStorage.getItem(draftKey);
+        checkNoteDraftVersion(stored ? JSON.parse(stored) : null, expected);
+        if (draft) localStorage.setItem(draftKey, JSON.stringify(draft));
+        else localStorage.removeItem(draftKey);
+      };
+      if (navigator.locks) await navigator.locks.request(draftKey, save);
+      else save();
+    },
+  }} />;
+}
+
+function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string; model: PersonalNotesModel } & FocusProps) {
+  const [section, setSection] = useState<Section>('active');
   const [query, setQuery] = useState('');
   const [pinnedOnly, setPinnedOnly] = useState(false);
-  const [draft, setDraft] = useState<NoteDraft | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<PersonalNoteDraft | null>(null);
+  const [recoverableDraft, setRecoverableDraft] = useState<PersonalNoteDraft | null>(null);
+  const [draftStorage, setDraftStorage] = useState<'saving' | 'saved' | 'error' | null>(null);
+  const [draftReady, setDraftReady] = useState(!model.loadDraft);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [undo, setUndo] = useState<{ note: PersonalNote; id: string } | null>(null);
   const running = useRef(false);
+  const draftWrites = useRef(Promise.resolve());
+  const persistedDraft = useRef<PersonalNoteDraft | null>(null);
+  const draftWriteCount = useRef(0);
   const search = useRef<HTMLInputElement>(null);
-  const records = apiService.getPersonalNotes().filter(note => note.ownerId === userId).sort(order);
-  const notes = records.filter(note => (!pinnedOnly || note.pinned) && matchesQuery(query, note.title, note.body));
-  const pending = (id: string) => dataStore.hasPendingWrite('personalNotes', id);
-  const currentAccount = () => apiService.getCurrentUser().id === userId;
+  const records = model.notes.filter(note => note.ownerId === userId).sort(order);
+  const active = records.filter(note => !note.archived).length;
+  const notes = records.filter(note => !!note.archived === (section === 'archived') && (section !== 'active' || !pinnedOnly || note.pinned) &&
+    matchesQuery(query, note.title, note.body, ...(note.labels ?? []), ...(note.checklist?.map(item => item.text) ?? [])));
+  const pending = (id: string) => model.pending?.(id) === true;
 
-  const run = async (id: string, write: () => void, success: string, onConfirmed?: () => void) => {
-    if (!currentAccount() || running.current || pending(id)) return;
+  const loadDraft = useEffectEvent(() => model.loadDraft?.());
+  useEffect(() => {
+    let mounted = true;
+    void loadDraft()?.then(saved => {
+      if (mounted && draftWriteCount.current === 0) {
+        persistedDraft.current = saved;
+        setRecoverableDraft(saved);
+      }
+    }).catch(() => {
+      if (mounted && draftWriteCount.current === 0) setDraftStorage('error');
+    }).finally(() => {
+      if (mounted) setDraftReady(true);
+    });
+    return () => { mounted = false; };
+  }, []);
+
+  function persistDraft(value: PersonalNoteDraft | null) {
+    setRecoverableDraft(value);
+    const storeDraft = model.storeDraft;
+    if (!storeDraft) return;
+    const write = ++draftWriteCount.current;
+    setDraftStorage(value ? 'saving' : null);
+    draftWrites.current = draftWrites.current.then(async () => {
+      await storeDraft(value, persistedDraft.current);
+      persistedDraft.current = value;
+    }).then(() => {
+      if (draftWriteCount.current === write) setDraftStorage(value ? 'saved' : null);
+    }).catch(() => {
+      if (draftWriteCount.current === write) setDraftStorage('error');
+    });
+  }
+
+  function changeDraft(value: PersonalNoteDraft) {
+    setDraft(value);
+    persistDraft(value);
+  }
+
+  async function begin(note?: PersonalNote) {
+    if (running.current || !draftReady) return;
+    const previous = recoverableDraft;
+    if (previous && (previous.id === note?.id || (!note && !previous.editing))) {
+      setFeedback(null);
+      setDraft(previous);
+      return;
+    }
+    if (previous && !(await confirmDialog({
+      title: 'مسودة ملاحظة محفوظة',
+      message: 'لديك مسودة لملاحظة أخرى. يمكنك متابعة المسودة من قائمة الملاحظات أو استبدالها.',
+      confirmLabel: 'استبدال المسودة', cancelLabel: 'الاحتفاظ بها', danger: true,
+    }))) return;
+    if (previous) persistDraft(null);
+    setFeedback(null);
+    setDraft(createDraft(note));
+  }
+
+  const openFocus = useEffectEvent((id: string) => {
+    const note = records.find(record => record.id === id);
+    if (!note && id !== 'new') return;
+    void begin(note);
+    onClearFocus?.();
+  });
+  useEffect(() => {
+    if (focusId && draftReady) openFocus(focusId);
+  }, [focusId, draftReady, model.notes]);
+
+  async function run(id: string, write: () => Promise<PersonalNoteWriteResult>, success: string, accepted?: () => void) {
+    if (running.current || pending(id)) return;
     running.current = true;
     setBusy(true);
     setFeedback(null);
     try {
-      write();
-      const result = await dataStore.awaitWrite('personalNotes', id);
-      if (!currentAccount()) return;
-      if (result.ok) {
+      const result = await write();
+      if (result.queued || (result.ok && result.pending)) {
+        setFeedback({ kind: 'pending', text: 'محفوظ على هذا الجهاز · بانتظار المزامنة' });
+        accepted?.();
+      } else if (result.ok) {
         setFeedback({ kind: 'success', text: success });
-        onConfirmed?.();
-      } else if (result.pending) {
-        setFeedback({ kind: 'pending', text: 'التغيير محفوظ على هذا الجهاز بانتظار تأكيد الخادم.' });
+        accepted?.();
       } else {
-        setFeedback({ kind: 'error', text: result.message || 'تعذّر حفظ التغيير. أعد المحاولة.' });
+        setFeedback({ kind: result.pending ? 'pending' : 'error', text: result.message || 'تعذّر حفظ التغيير. أعد المحاولة.' });
       }
     } catch (error) {
-      if (currentAccount()) setFeedback({ kind: 'error', text: error instanceof Error ? error.message : 'تعذّر حفظ التغيير. أعد المحاولة.' });
+      setFeedback({ kind: 'error', text: error instanceof Error ? error.message : 'تعذّر حفظ التغيير. أعد المحاولة.' });
     } finally {
       running.current = false;
       setBusy(false);
     }
-  };
+  }
 
-  const begin = (note?: PersonalNote) => {
-    setFeedback(null);
-    setEditing(!!note);
-    setDraft(note ? { ...note } : { id: newId('note'), title: '', body: '', pinned: false });
-  };
+  const latest = draft?.editing ? records.find(note => note.id === draft.id) : undefined;
+  const conflicting = !!draft?.editing && !busy && !pending(draft.id) &&
+    (!latest || (!!draft.sourceUpdatedAt && latest.updatedAt !== draft.sourceUpdatedAt && JSON.stringify(content(latest)) !== JSON.stringify(content(draft))));
 
-  useEffect(() => {
-    if (!focusId) return;
-    const note = records.find(record => record.id === focusId);
-    if (!note) return;
-    begin(note);
-    onClearFocus?.();
-  }, [focusId, userId, revision]);
-
-  const save = (event: React.FormEvent) => {
+  function save(event: FormEvent) {
     event.preventDefault();
-    if (!draft || !draft.title.trim()) return;
-    void run(draft.id, () => apiService.savePersonalNote(draft), 'حُفظت الملاحظة.', () => setDraft(null));
-  };
+    if (!draft || !draft.title.trim() || conflicting) return;
+    void run(draft.id, () => model.save({ ...content(draft), id: draft.id }), 'حُفظت الملاحظة.', () => {
+      persistDraft(null);
+      setDraft(null);
+    });
+  }
 
-  const remove = async (note: PersonalNote) => {
-    const confirmed = await confirmDialog({ title: 'حذف الملاحظة', message: `حذف «${note.title}»؟`, confirmLabel: 'حذف', danger: true });
-    if (confirmed) void run(note.id, () => apiService.deletePersonalNote(note.id), 'حُذفت الملاحظة.');
-  };
-  const copyNote = async (note: PersonalNote, trigger: HTMLButtonElement) => {
-    const copied = await copyTextToClipboard([note.title, note.body].filter(Boolean).join('\n\n'), trigger);
+  async function remove(note: PersonalNote) {
+    if (!(await confirmDialog({ title: 'حذف الملاحظة', message: `حذف «${note.title}»؟`, confirmLabel: 'حذف', danger: true }))) return;
+    void run(note.id, () => model.remove(note.id), 'حُذفت الملاحظة.', () => setUndo({ note, id: newId('note') }));
+  }
+
+  async function copyNote(note: PersonalNote, trigger: HTMLButtonElement) {
+    const checklist = note.checklist?.map(item => `[${item.checked ? '✓' : ' '}] ${item.text}`).join('\n');
+    const copied = await copyTextToClipboard([note.title, note.body, checklist].filter(Boolean).join('\n\n'), trigger);
     setFeedback({ kind: copied ? 'success' : 'error', text: copied ? 'نُسخ محتوى الملاحظة.' : 'تعذّر النسخ إلى الحافظة.' });
-  };
+  }
 
-  const status = feedback && <p role={feedback.kind === 'error' ? 'alert' : 'status'} className={`rounded-lg border px-3 py-2 text-sm ${feedback.kind === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>{feedback.text}</p>;
+  async function closeDraft() {
+    if (running.current) return false;
+    if (draftStorage === 'error' && draft?.id === recoverableDraft?.id && !(await confirmDialog({
+      title: 'تعذّر حفظ المسودة', message: 'قد تفقد آخر تعديلاتك إذا أغلقت الملاحظة.',
+      confirmLabel: 'إغلاق الملاحظة', cancelLabel: 'استمرار التحرير', danger: true,
+    }))) return false;
+    setDraft(null);
+    return true;
+  }
+
+  const status = feedback && <div className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${feedback.kind === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+    <p role={feedback.kind === 'error' ? 'alert' : 'status'} className="text-sm">{feedback.text}</p>
+    {!draft && undo && <button type="button" disabled={busy || pending(undo.note.id)} className={noteSecondary}
+      onClick={() => void run(undo.id, () => model.save({ ...content(undo.note), id: undo.id }), 'استُعيدت الملاحظة.', () => setUndo(null))}>
+      <Undo2 className="size-4" aria-hidden="true" /> تراجع عن الحذف
+    </button>}
+  </div>;
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1>ملاحظاتي</h1>
-          <p className="mt-2 text-sm text-slate-600">ملاحظات خاصة بحسابك. تظهر المثبتة في «الملصقات» أثناء التنقل.</p>
+          <p className="mt-2 text-sm text-slate-600">مساحتك الخاصة للملاحظات وقوائم التحقق. افتح المثبّتة من زر «ملاحظاتي» أثناء التنقّل.</p>
         </div>
-        <button type="button" onClick={() => begin()} className={`${action} bg-blue-600 text-white hover:bg-blue-700`}><Plus className="size-4" aria-hidden="true" /> ملاحظة جديدة</button>
+        <button type="button" onClick={() => void begin()} disabled={!draftReady || busy} className={notePrimary}><Plus className="size-4" aria-hidden="true" /> ملاحظة جديدة</button>
       </header>
-      {records.length > 0 && <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1 sm:max-w-md">
-          <Search className="pointer-events-none absolute start-3 top-3.5 size-4 text-slate-600" aria-hidden="true" />
-          <input ref={search} type="search" aria-label="بحث في ملاحظاتي" value={query} onChange={event => setQuery(event.target.value)} className={`${input} min-h-11 ps-9`} placeholder="ابحث بالعنوان أو النص" />
+
+      {!draft && recoverableDraft && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2">
+        <p className="min-w-0 text-sm text-amber-900 [overflow-wrap:anywhere]">{recoverableDraft.title || 'مسودة ملاحظة بدون عنوان'}</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={noteSecondary} onClick={() => { setFeedback(null); setDraft(recoverableDraft); }}>متابعة المسودة</button>
+          <button type="button" className={noteAction} onClick={async () => {
+            if (await confirmDialog({ title: 'حذف المسودة', message: 'سيُحذف النص غير المحفوظ من هذا الجهاز.', confirmLabel: 'حذف المسودة', danger: true })) persistDraft(null);
+          }}>حذف المسودة</button>
         </div>
-        <label className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700">
-          <input type="checkbox" checked={pinnedOnly} onChange={event => setPinnedOnly(event.target.checked)} className="size-4 accent-blue-600" />
-          المثبتة فقط
-        </label>
       </div>}
+
+      <div className="space-y-3">
+        <div role="group" aria-label="عرض حالة الملاحظات" className="flex flex-wrap gap-1 border-b border-slate-200">
+          {([
+            { id: 'active', label: 'الحالية', count: active },
+            { id: 'archived', label: 'الأرشيف', count: records.length - active },
+          ] as const).map(tab => (
+            <button key={tab.id} type="button" aria-pressed={section === tab.id} onClick={() => setSection(tab.id)}
+              className={`inline-flex min-h-11 items-center gap-2 border-b-2 px-3 text-sm font-semibold ${section === tab.id ? 'border-blue-600 text-blue-800' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>
+              {tab.label} <span className="tabular-nums text-xs text-slate-600">{tab.count}</span>
+            </button>
+          ))}
+        </div>
+        {records.length > 0 && <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[12rem] flex-1 sm:max-w-md">
+            <Search className="pointer-events-none absolute start-3 top-3.5 size-4 text-slate-600" aria-hidden="true" />
+            <input ref={search} type="search" aria-label="بحث في ملاحظاتي" value={query} onChange={event => setQuery(event.target.value)}
+              className={`${noteInput} min-h-11 ps-9`} placeholder="ابحث بالعنوان أو النص أو الوسم" />
+          </div>
+          {section === 'active' && <label className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700">
+            <input type="checkbox" checked={pinnedOnly} onChange={event => setPinnedOnly(event.target.checked)} className="size-4 accent-blue-700" />
+            المثبتة فقط
+          </label>}
+        </div>}
+      </div>
+
       {!draft && status}
-      {notes.length === 0 ? <ListEmptyState
-        message={records.length ? 'لا توجد ملاحظات مطابقة.' : 'لا توجد ملاحظات محفوظة.'}
-        action={records.length ? { label: 'مسح الفلاتر', run: () => {
+      {!draft && draftStorage === 'error' && <p role="alert" className="text-sm text-rose-800">تعذّر الوصول إلى المسودة المحلية على هذا الجهاز.</p>}
+      {notes.length ? <ul aria-label={section === 'archived' ? 'الملاحظات المؤرشفة' : 'قائمة الملاحظات'} className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+        {notes.map(note => {
+          const waiting = pending(note.id);
+          const controls = busy || waiting;
+          const checks = note.checklist?.length ?? 0;
+          const done = note.checklist?.filter(item => item.checked).length ?? 0;
+          return <li key={note.id} className="flex min-w-0 flex-col gap-2 px-3 py-2 sm:flex-row sm:items-start sm:gap-3 sm:px-4">
+            <div className="min-w-0 flex-1">
+              <button type="button" onClick={() => void begin(note)} disabled={!draftReady || busy} className="flex min-h-11 max-w-full items-center gap-2 text-start text-sm font-bold text-blue-800 hover:underline">
+                {note.pinned && <Pin className="size-4 shrink-0" aria-hidden="true" />}
+                <span dir="auto" className="[overflow-wrap:anywhere]">{note.title}</span>
+              </button>
+              {note.body && <p dir="auto" className="line-clamp-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 [overflow-wrap:anywhere]">{note.body}</p>}
+              {!!note.labels?.length && <ul aria-label={`وسوم ${note.title}`} className="mt-2 flex flex-wrap gap-1.5">
+                {note.labels.map(label => <li key={label} dir="auto" className="max-w-full rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700 [overflow-wrap:anywhere]">{label}</li>)}
+              </ul>}
+              <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                <time dateTime={note.updatedAt}>{new Date(note.updatedAt).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}</time>
+                {checks > 0 && <span className="inline-flex items-center gap-1"><ListChecks className="size-4" aria-hidden="true" /> {done} من {checks} مكتملة</span>}
+                {waiting && <span className="text-amber-800">بانتظار المزامنة</span>}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2">
+              {!note.archived && <button type="button" disabled={controls} onClick={() => void run(note.id,
+                () => model.save({ ...content(note), id: note.id, pinned: !note.pinned }), note.pinned ? 'أُلغي تثبيت الملاحظة.' : 'ثُبّتت الملاحظة.')} className={noteSecondary}>
+                {note.pinned ? <PinOff className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
+                {note.pinned ? 'إلغاء التثبيت' : 'تثبيت'}
+              </button>}
+              <NoteIcon icon={note.archived ? <ArchiveRestore className="size-4" aria-hidden="true" /> : <Archive className="size-4" aria-hidden="true" />}
+                label={`${note.archived ? 'استعادة' : 'أرشفة'} ${note.title}`} disabled={controls} onClick={() => void run(note.id,
+                  () => model.save({ ...content(note), id: note.id, pinned: false, archived: !note.archived }),
+                  note.archived ? 'أُعيدت الملاحظة إلى الحالية.' : 'أُرشفت الملاحظة.')} />
+              <NoteIcon icon={<Copy className="size-4" aria-hidden="true" />} label={`نسخ ${note.title}`} disabled={busy}
+                onClick={event => void copyNote(note, event.currentTarget)} />
+              <NoteIcon icon={<Trash2 className="size-4" aria-hidden="true" />} label={`حذف ${note.title}`} disabled={controls}
+                onClick={() => void remove(note)} />
+            </div>
+          </li>;
+        })}
+      </ul> : <ListEmptyState
+        message={query || (section === 'active' && pinnedOnly) ? 'لا توجد ملاحظات مطابقة.' : section === 'archived' ? 'لا توجد ملاحظات مؤرشفة.' : 'لا توجد ملاحظات محفوظة.'}
+        action={query || (section === 'active' && pinnedOnly) ? { label: 'مسح الفلاتر', run: () => {
           setQuery('');
           setPinnedOnly(false);
           search.current?.focus();
         } } : undefined}
-      /> : (
-        <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
-          {notes.map(note => (
-            <li key={note.id} className="flex flex-col gap-1 p-3 sm:flex-row sm:items-start sm:gap-3">
-              <div className="min-w-0 flex-1">
-                <button type="button" onClick={() => begin(note)} className="flex min-h-11 max-w-full items-center gap-2 text-start text-sm font-bold text-blue-700 hover:underline">
-                  {note.pinned && <Pin className="size-4 shrink-0" aria-label="مثبتة" />}
-                  <span className="[overflow-wrap:anywhere]">{note.title}</span>
-                </button>
-                {note.body && <p className="line-clamp-2 whitespace-pre-wrap text-sm text-slate-700 [overflow-wrap:anywhere]">{note.body}</p>}
-                <p className="mt-1 text-xs text-slate-600">
-                  <time dateTime={note.updatedAt}>{new Date(note.updatedAt).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}</time>
-                  {pending(note.id) && ' · بانتظار المزامنة'}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-wrap gap-2">
-                <button type="button" disabled={busy || pending(note.id)} onClick={() => void run(note.id, () => apiService.savePersonalNote({ ...note, pinned: !note.pinned }), note.pinned ? 'أُلغي تثبيت الملاحظة.' : 'ثُبّتت الملاحظة.')} className={secondary}>
-                  {note.pinned ? <PinOff className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
-                  {note.pinned ? 'إلغاء التثبيت' : 'تثبيت'}
-                </button>
-                <button type="button" disabled={busy || pending(note.id)} onClick={(event) => void copyNote(note, event.currentTarget)} aria-label={`نسخ ${note.title}`} className={`${secondary} min-w-11 justify-center`}>
-                  <Copy className="size-4" aria-hidden="true" />
-                </button>
-                <button type="button" disabled={busy || pending(note.id)} onClick={() => void remove(note)} aria-label={`حذف ${note.title}`} className={`${secondary} min-w-11 justify-center`}>
-                  <Trash2 className="size-4" aria-hidden="true" />
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      <FormPage isOpen={!!draft} onClose={() => { if (running.current) return false; setDraft(null); }} title={editing ? 'تحرير الملاحظة' : 'ملاحظة جديدة'}>
-        {draft && <form onSubmit={save} className="max-w-2xl space-y-3">
-          {status}
-          <fieldset disabled={busy} className="min-w-0 space-y-3">
-          <label className="block space-y-1 text-sm font-semibold">العنوان
-            <input className={`${input} min-h-11`} autoFocus value={draft.title} maxLength={PERSONAL_NOTE_TITLE_LIMIT} required onChange={event => setDraft({ ...draft, title: event.target.value })} />
-          </label>
-          <label className="block space-y-1 text-sm font-semibold">نص الملاحظة
-            <textarea className={input} rows={7} value={draft.body} maxLength={PERSONAL_NOTE_BODY_LIMIT} onChange={event => setDraft({ ...draft, body: event.target.value })} />
-          </label>
-          <label className="flex min-h-11 items-center gap-2 text-sm">
-            <input type="checkbox" checked={draft.pinned} onChange={event => setDraft({ ...draft, pinned: event.target.checked })} /> تثبيت في القائمة وإظهارها في الملصقات
-          </label>
-          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
-            <button type="button" disabled={busy} onClick={() => setDraft(null)} className={secondary}>
-              إلغاء
-            </button>
-            <button type="submit" disabled={busy || pending(draft.id) || !draft.title.trim()} className={`${action} bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50`}>
-              <FileText className="size-4" aria-hidden="true" /> {busy || pending(draft.id) ? 'بانتظار التأكيد' : 'حفظ الملاحظة'}
-            </button>
-          </div>
-          </fieldset>
-        </form>}
+      />}
+
+      <FormPage isOpen={!!draft} onClose={closeDraft} title={draft?.editing ? 'تحرير الملاحظة' : 'ملاحظة جديدة'} size="lg">
+        {draft && <PersonalNoteEditor key={draft.id} draft={draft} onChange={changeDraft} save={save} close={() => void closeDraft()}
+          busy={busy} pending={pending(draft.id)} conflict={conflicting ? {
+            latest,
+            keepCopy: () => changeDraft({ ...content(draft), id: newId('note'), editing: false, archived: false }),
+            useLatest: () => { setDraft(createDraft(latest)); persistDraft(null); },
+          } : undefined}
+          localStatus={status || (draftStorage === 'error'
+            ? <p role="alert" className="text-sm text-rose-800">تعذّر حفظ المسودة على هذا الجهاز. احفظ الملاحظة قبل الإغلاق.</p>
+            : ((draftStorage === 'saving' || (draftStorage === 'saved' && recoverableDraft?.id === draft.id)) &&
+              <p role="status" className="text-xs text-slate-600">{draftStorage === 'saving' ? 'جارٍ حفظ المسودة…' : 'المسودة محفوظة على هذا الجهاز.'}</p>))} />}
       </FormPage>
     </div>
   );
+}
+
+function NoteIcon({ icon, label, disabled, onClick }: {
+  icon: ReactNode; label: string; disabled: boolean; onClick(event: React.MouseEvent<HTMLButtonElement>): void;
+}) {
+  return <button type="button" disabled={disabled} aria-label={label} title={label} onClick={onClick} className={`${noteSecondary} min-w-11`}>{icon}</button>;
 }

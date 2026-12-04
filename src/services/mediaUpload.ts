@@ -12,12 +12,12 @@ export interface UploadedFile {
 
 const RESUMABLE_ENDPOINT = '/api/v1/media/resumable';
 const RESUMABLE_MIN_BYTES = 8 * 1024 * 1024;
-const resumeIds = new WeakMap<File, string>();
+const resumeIds = new WeakMap<ResumableMediaSource, string>();
 const destinationResumeKeys = new WeakMap<File, string>();
-function rememberResume(file: File, id?: string) {
+function rememberResume(file: ResumableMediaSource, id?: string) {
   if (id) resumeIds.set(file, id);
   else resumeIds.delete(file);
-  const key = destinationResumeKeys.get(file);
+  const key = destinationResumeKeys.get(file as File);
   if (!key) return;
   try {
     if (id) sessionStorage.setItem(key, id);
@@ -35,12 +35,20 @@ export async function discardMediaUpload(file: File): Promise<void> {
 
 interface UploadCursor { id: string; offset: number; chunkBytes: number; completed?: UploadedFile }
 
-async function resumeMediaFile(file: File, signal: AbortSignal, onProgress?: (percent: number) => void, headers?: Record<string, string>, destination?: { id: string; folder: string }): Promise<UploadedFile> {
+export interface ResumableMediaSource {
+  name: string;
+  type: string;
+  size: number;
+  slice(start: number, end: number): { arrayBuffer(): Promise<ArrayBuffer> };
+}
+
+async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, onProgress?: (percent: number) => void, headers?: Record<string, string>, destination?: { id: string; folder: string }, clientUploadId?: string): Promise<UploadedFile> {
   let cursor: UploadCursor | undefined;
+  const requestSignal = () => clientUploadId ? AbortSignal.any([signal, AbortSignal.timeout(90_000)]) : signal;
   const known = resumeIds.get(file);
   if (known) {
     try {
-      cursor = (await apiFetch<{ data: UploadCursor }>(`${RESUMABLE_ENDPOINT}/${encodeURIComponent(known)}`, { signal, cache: 'no-store' })).data;
+      cursor = (await apiFetch<{ data: UploadCursor }>(`${RESUMABLE_ENDPOINT}/${encodeURIComponent(known)}`, { signal: requestSignal(), headers, cache: 'no-store' })).data;
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 404) throw error;
       rememberResume(file);
@@ -48,7 +56,7 @@ async function resumeMediaFile(file: File, signal: AbortSignal, onProgress?: (pe
   }
   if (!cursor) {
     cursor = (await apiFetch<{ data: UploadCursor }>(RESUMABLE_ENDPOINT, {
-      method: 'POST', signal, json: { name: file.name, mimeType: file.type, size: file.size, destination },
+      method: 'POST', signal: requestSignal(), headers, json: { name: file.name, mimeType: file.type, size: file.size, destination, clientUploadId },
     })).data;
     rememberResume(file, cursor.id);
   }
@@ -69,16 +77,32 @@ async function resumeMediaFile(file: File, signal: AbortSignal, onProgress?: (pe
     const hash = await crypto.subtle.digest('SHA-256', bytes);
     const checksum = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     const confirmation = await apiFetch<{ data: { offset: number } }>(target, {
-      method: 'PUT', signal, body: bytes, headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Offset': String(offset), 'X-Upload-Sha256': checksum },
+      method: 'PUT', signal: requestSignal(), body: bytes, headers: { ...headers, 'Content-Type': 'application/octet-stream', 'X-Upload-Offset': String(offset), 'X-Upload-Sha256': checksum },
     });
     if (confirmation.data.offset !== end) throw new Error('لم يؤكد الخادم جزء الرفع كاملاً. أعد المحاولة.');
     offset = end;
     onProgress?.(Math.min(99, Math.floor(offset * 100 / file.size)));
   }
-  const { data } = await apiFetch<{ data: UploadedFile }>(`${target}/complete`, { method: 'POST', signal, headers });
+  const { data } = await apiFetch<{ data: UploadedFile }>(`${target}/complete`, { method: 'POST', signal: requestSignal(), headers });
   rememberResume(file);
   onProgress?.(100);
   return data;
+}
+
+export function uploadQueuedMedia(file: ResumableMediaSource, scope: { queueId: string; userId: string; dbId?: string }, signal: AbortSignal, onProgress?: (percent: number) => void) {
+  if (!globalThis.crypto?.subtle) throw new Error('الرفع الميداني يتطلب اتصال HTTPS');
+  return resumeMediaFile(file, signal, onProgress, fieldUploadHeaders(scope), undefined, scope.queueId);
+}
+
+export function fieldUploadHeaders(scope: { userId: string; dbId?: string }): Record<string, string> {
+  return { 'X-Madar-Upload-Owner': encodeURIComponent(scope.userId),
+    ...(scope.dbId ? { 'X-Madar-Upload-Database': encodeURIComponent(scope.dbId) } : {}) };
+}
+
+export async function discardQueuedMedia(scope: { queueId: string; userId: string; dbId: string }, signal: AbortSignal) {
+  await apiFetch(RESUMABLE_ENDPOINT + '/pending/' + encodeURIComponent(scope.queueId), {
+    method: 'DELETE', signal, headers: fieldUploadHeaders(scope),
+  });
 }
 
 export async function uploadDestinationFile(file: File, destination: { id: string; folder: string }, userId: string, signal: AbortSignal, onProgress: (percent: number) => void) {

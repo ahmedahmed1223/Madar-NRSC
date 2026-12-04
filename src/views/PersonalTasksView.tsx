@@ -11,7 +11,7 @@ import { confirmDialog } from '../services/dialogs';
 import { appLocale, basisZone, zoneOptions } from '../shared/dateFormat';
 import { fromLocalInputValue, toLocalInputValue, tomorrowMorningInput } from '../shared/dates';
 import { newId } from '../shared/ids';
-import { PERSONAL_TASK_NOTES_LIMIT, PERSONAL_TASK_TITLE_LIMIT, type PersonalTask } from '../shared/personalTasks';
+import { PERSONAL_TASK_NOTES_LIMIT, PERSONAL_TASK_TITLE_LIMIT, type PersonalTask, type PersonalTaskInput } from '../shared/personalTasks';
 import { matchesQuery } from '../shared/search';
 import { copyTextToClipboard } from '../services/clipboard';
 
@@ -21,7 +21,7 @@ const primary = `${button} bg-blue-600 text-white hover:bg-blue-700`;
 const field = 'mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900';
 type Filter = 'OPEN' | 'DONE' | 'ALL';
 type ReminderMode = 'none' | 'due' | 'custom';
-type Draft = Pick<PersonalTask, 'id' | 'title' | 'notes' | 'completed'> & { due: string; reminder: string; mode: ReminderMode };
+type Draft = Pick<PersonalTask, 'id' | 'title' | 'notes' | 'completed'> & { due: string; reminder: string; mode: ReminderMode; sourceUpdatedAt?: string };
 type Feedback = { text: string; error?: boolean };
 
 const filters: { id: Filter; label: string }[] = [
@@ -34,6 +34,7 @@ function taskDraft(task?: PersonalTask): Draft {
     title: task?.title || '',
     notes: task?.notes || '',
     completed: task?.completed || false,
+    sourceUpdatedAt: task?.updatedAt,
     due: task?.dueAt ? toLocalInputValue(task.dueAt) : '',
     reminder: task?.reminderAt ? toLocalInputValue(task.reminderAt) : '',
     mode: !task?.reminderAt ? 'none' : task.reminderAt === task.dueAt ? 'due' : 'custom',
@@ -44,8 +45,15 @@ function TaskTime({ value }: { value: string }) {
   return <time dateTime={value}>{new Date(value).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}</time>;
 }
 
-export function PersonalTasksView({ userId, focusId, onClearFocus }: {
-  userId: string; focusId?: string | null; onClearFocus: () => void;
+export interface PersonalTasksModel {
+  tasks: readonly PersonalTask[];
+  save(id: string, input: PersonalTaskInput): Promise<{ ok: boolean; pending?: boolean; message?: string }>;
+  remove(id: string): Promise<{ ok: boolean; pending?: boolean; message?: string }>;
+  pending?(id: string): boolean;
+}
+
+export function PersonalTasksView({ userId, focusId, onClearFocus, model }: {
+  userId: string; focusId?: string | null; onClearFocus: () => void; model?: PersonalTasksModel;
 }) {
   useLiveData(['personalTasks'], 30_000);
   const [filter, setFilter] = useState<Filter>('OPEN');
@@ -56,25 +64,24 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const writing = useRef(false);
   const search = useRef<HTMLInputElement>(null);
-  const tasks = apiService.getPersonalTasks().filter(task => task.ownerId === userId);
+  const tasks = (model?.tasks ?? apiService.getPersonalTasks()).filter(task => task.ownerId === userId);
   const now = Date.now();
   const visible = tasks.filter(task => focusId ? task.id === focusId : filter === 'ALL' || task.completed === (filter === 'DONE'))
     .filter(task => !focusId && query ? matchesQuery(query, task.title, task.notes) : true)
     .filter(task => !focusId && overdueOnly ? !task.completed && !!task.dueAt && Date.parse(task.dueAt) < now : true)
     .sort((a, b) => (a.dueAt || '\uffff').localeCompare(b.dueAt || '\uffff') || b.updatedAt.localeCompare(a.updatedAt));
   const editing = !!draft && tasks.some(task => task.id === draft.id);
-  const pending = (id: string) => dataStore.hasPendingWrite('personalTasks', id);
+  const pending = (id: string) => model ? !!model.pending?.(id) : dataStore.hasPendingWrite('personalTasks', id);
 
-  const write = async (id: string, apply: () => void, success: string, afterSave?: () => void) => {
-    if (writing.current || pending(id) || apiService.getCurrentUser().id !== userId) return;
+  const write = async (id: string, apply: () => ReturnType<PersonalTasksModel['save']>, success: string, afterSave?: () => void) => {
+    if (writing.current || pending(id) || (!model && apiService.getCurrentUser().id !== userId)) return;
     writing.current = true;
     setBusy(true);
     setFeedback(null);
     try {
-      apply();
-      const result = await dataStore.awaitWrite('personalTasks', id);
-      if (apiService.getCurrentUser().id !== userId) return;
-      if (result.ok || result.pending || result.queued) {
+      const result = await apply();
+      if (!model && apiService.getCurrentUser().id !== userId) return;
+      if (result.ok || result.pending) {
         setFeedback({ text: result.ok ? success : 'حُفظ التغيير على هذا الجهاز. تبدأ التذكيرات بعد المزامنة مع الخادم.' });
         afterSave?.();
       } else {
@@ -86,6 +93,17 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
       writing.current = false;
       setBusy(false);
     }
+  };
+
+  const saveTask = (id: string, input: PersonalTaskInput) => {
+    if (model) return model.save(id, input);
+    apiService.savePersonalTask(id, input);
+    return dataStore.awaitWrite('personalTasks', id);
+  };
+  const deleteTask = (id: string) => {
+    if (model) return model.remove(id);
+    apiService.deletePersonalTask(id);
+    return dataStore.awaitWrite('personalTasks', id);
   };
 
   const start = (task?: PersonalTask) => {
@@ -102,13 +120,17 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!draft) return;
+    if (model && draft.sourceUpdatedAt && tasks.find(task => task.id === draft.id)?.updatedAt !== draft.sourceUpdatedAt) {
+      setFeedback({ error: true, text: 'تغيّرت المهمة منذ فتحها. انسخ تعديلك قبل إعادة فتح أحدث نسخة.' });
+      return;
+    }
     const dueAt = draft.due ? fromLocalInputValue(draft.due) : null;
     const reminderAt = draft.mode === 'due' ? dueAt : draft.mode === 'custom' ? fromLocalInputValue(draft.reminder) : null;
     if ((draft.due && !dueAt) || (draft.mode !== 'none' && !reminderAt)) {
       setFeedback({ error: true, text: 'أدخل تاريخًا ووقتًا صالحين للموعد أو التذكير.' });
       return;
     }
-    void write(draft.id, () => apiService.savePersonalTask(draft.id, { title: draft.title, notes: draft.notes, completed: draft.completed, dueAt, reminderAt }), 'حُفظت المهمة الشخصية.', () => {
+    void write(draft.id, () => saveTask(draft.id, { title: draft.title, notes: draft.notes, completed: draft.completed, dueAt, reminderAt }), 'حُفظت المهمة الشخصية.', () => {
       setDraft(null);
       if (!editing) {
         setFilter('OPEN');
@@ -119,7 +141,7 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
 
   const remove = async (task: PersonalTask) => {
     if (await confirmDialog({ title: 'حذف المهمة الشخصية', message: `نقل «${task.title}» إلى سلة محذوفات المهام الشخصية؟ يتوقف تذكيرها أثناء وجودها في السلة.`, confirmLabel: 'حذف', danger: true })) {
-      void write(task.id, () => apiService.deletePersonalTask(task.id), 'نُقلت المهمة إلى سلة محذوفات المهام الشخصية.', () => { if (focusId) onClearFocus(); });
+      void write(task.id, () => deleteTask(task.id), 'نُقلت المهمة إلى سلة محذوفات المهام الشخصية.', () => { if (focusId) onClearFocus(); });
     }
   };
   const copyTask = async (task: PersonalTask, trigger: HTMLButtonElement) => {
@@ -193,7 +215,7 @@ export function PersonalTasksView({ userId, focusId, onClearFocus }: {
                 </div>
               </div>
               <div className="flex shrink-0 flex-wrap gap-2">
-                <button type="button" disabled={busy || pending(task.id)} className={secondary} onClick={() => void write(task.id, () => apiService.savePersonalTask(task.id, { ...task, completed: !task.completed }), task.completed ? 'أُعيد فتح المهمة.' : 'أُكملت المهمة.')}>
+                <button type="button" disabled={busy || pending(task.id)} className={secondary} onClick={() => void write(task.id, () => saveTask(task.id, { ...task, completed: !task.completed }), task.completed ? 'أُعيد فتح المهمة.' : 'أُكملت المهمة.')}>
                   {task.completed ? <Circle className="size-4" aria-hidden="true" /> : <CheckCircle2 className="size-4" aria-hidden="true" />}
                   {task.completed ? 'إعادة فتح' : 'إكمال'}
                 </button>

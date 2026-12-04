@@ -53,3 +53,51 @@ it('keeps inbox organization private and preserves it when an older client saves
     await server.close();
   }
 });
+
+it('preserves typed note organization across old clients and rejects malformed checklist entries', async () => {
+  const owner = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const id = 'note-organized';
+  const content = { title: 'تحضير النشرة', body: 'محتوى', pinned: true };
+  const checklist = [{ id: 'item-1', text: 'مراجعة التسجيل', checked: false }];
+  const write = (d: object, baseV?: number) => change(owner, { c: 'personalNotes', id, op: 'upsert', d, baseV });
+  const saved = await write({ ...content, labels: ['المناوبة', 'المناوبة', 'غزة'], checklist, archived: true });
+  expect(saved.row.d).toMatchObject({ labels: ['المناوبة', 'غزة'], checklist, archived: true, pinned: false });
+  const olderClient = await write({ ...content, title: 'المناوبة القادمة' }, saved.row.v);
+  expect(olderClient.row.d).toMatchObject({ labels: ['المناوبة', 'غزة'], checklist, archived: true, pinned: false });
+  const malformed = await write({ ...content, checklist: [...checklist, ...checklist] }, olderClient.row.v);
+  expect(malformed).toMatchObject({ ok: false, code: 'INVALID' });
+  expect(server.db.getRow('personalNotes', id)?.v).toBe(olderClient.row.v);
+});
+
+it('rejects stale deletes and preserves the deletion against a queued note edit', async () => {
+  const owner = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const id = 'note-conflict';
+  const content = { title: 'نسخة قديمة', body: '', pinned: false };
+  const write = (d: object, baseV?: number) => change(owner, { c: 'personalNotes', id, op: 'upsert', d, baseV });
+  const erase = (baseV: number) => change(owner, { c: 'personalNotes', id, op: 'delete', baseV });
+  const first = await write(content);
+  const second = await write({ ...content, title: 'نسخة أحدث' }, first.row.v);
+  expect(await erase(first.row.v)).toMatchObject({ ok: false, code: 'CONFLICT', current: { v: second.row.v } });
+  expect(await erase(second.row.v)).toMatchObject({ ok: true });
+  expect(await write(content, second.row.v)).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+  expect(await write(content)).toMatchObject({ ok: false, code: 'CONFLICT' });
+});
+
+it('binds offline personal operations to the account and database captured at preparation', async () => {
+  const employee = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const second = await loginAgent(server.app, 'editor@akhbar.tv');
+  const initial = await employee.get('/api/v1/data/personal-workspace').expect(200);
+  expect(initial.headers['cache-control']).toBe('no-store');
+  const { userId, dbId } = initial.body;
+  const operation = { c: 'personalNotes', id: 'scoped-offline-note', op: 'upsert', d: { title: 'مسودة محفوظة', body: '', pinned: false } };
+  const send = (agent: Agent, scope: object, ops = [operation]) => agent.post('/api/v1/data/sync').set('X-NRCS-Client', 'web')
+    .send({ offlineWorkspace: scope, ops });
+  await send(second, { userId, dbId }).expect(409);
+  await send(employee, { userId, dbId: 'other-database' }).expect(409);
+  await send(employee, { userId, dbId }, [{ ...operation, c: 'news' }]).expect(400);
+  expect(server.db.getRow('personalNotes', operation.id)).toBeFalsy();
+  expect((await send(employee, { userId, dbId }).expect(200)).body.results[0].ok).toBe(true);
+  expect((await employee.get('/api/v1/data/personal-workspace')).body.collections.personalNotes)
+    .toMatchObject([{ id: operation.id, d: { ownerId: userId } }]);
+  expect((await second.get('/api/v1/data/personal-workspace')).body.collections.personalNotes).toEqual([]);
+});

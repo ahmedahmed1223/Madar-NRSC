@@ -3,7 +3,7 @@ import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { pronunciationDraftConflict, type PronunciationTerm } from '../../shared/pronunciation';
 import { savedNewsFilterError, type SavedNewsFilterInput, type SavedNewsFilterRow } from '../../shared/savedNewsFilters';
 import { CATEGORY_HAS_CHILDREN, categoryParentError } from '../../shared/newsCategories';
-import type { PersonalNote, WorkspacePreferences } from '../../shared/personalWorkspace';
+import { preparePersonalNote, type PersonalNote, type PersonalNoteContent, type WorkspacePreferences } from '../../shared/personalWorkspace';
 import { preparePersonalTask, type PersonalTask, type PersonalTaskInput } from '../../shared/personalTasks';
 import { sanitizeWorkSections, type WorkSectionPreferences } from '../../shared/workContext';
 import { savedFilterRequest } from '../savedNewsFilterTransport';
@@ -213,19 +213,10 @@ export function createReferenceApi(deps: ApiDomainDeps) {
     return getSnapshot<PersonalNote[]>(COLLECTIONS.personalNotes.storageKey, []).filter(({ ownerId }) => ownerId === userId);
   }
 
-  function savePersonalNote(input: Pick<PersonalNote, 'title' | 'body' | 'pinned'> & { id?: string }): PersonalNote {
+  function savePersonalNote(input: PersonalNoteContent & { id?: string }): PersonalNote {
     const notes = getPersonalNotes();
     const previous = notes.find(({ id }) => id === input.id);
-    const updatedAt = new Date().toISOString();
-    const saved: PersonalNote = {
-      id: previous?.id || input.id || newId('note'),
-      ownerId: deps.getCurrentUser().id,
-      title: input.title.trim(),
-      body: input.body,
-      pinned: input.pinned,
-      createdAt: previous?.createdAt || updatedAt,
-      updatedAt,
-    };
+    const saved = preparePersonalNote(input.id || newId('note'), deps.getCurrentUser().id, input, previous);
     setStored(COLLECTIONS.personalNotes.storageKey, [saved, ...notes.filter(({ id }) => id !== saved.id)]);
     return saved;
   }
