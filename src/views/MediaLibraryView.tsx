@@ -13,7 +13,7 @@ import { RbacService } from '../services/rbacService';
 import { confirmSaved } from '../services/confirmSave';
 import { notify } from '../services/notify';
 import { navigateTo } from '../services/uiEvents';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ACCEPTED_UPLOAD_TYPES, UploadedFile, discardMediaUpload, mediaTypeForMime, readMediaDuration, uploadMediaFile } from '../services/mediaUpload';
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
@@ -24,8 +24,14 @@ import { MediaQuoteDialog } from '../components/media/MediaQuoteDialog';
 import { ExternalLinkPanel } from '../components/common/ExternalLinkPanel';
 import { mediaRightsIssue, type MediaTranscriptSegment } from '../shared/mediaEditorial';
 import { TARGET_NAMES, type StorageLocations, type StorageStatus } from '../shared/storage';
-import { UploadCloud, Image as ImageIcon, Video, Music, FileText, Search, Tag, Trash2, Eye, X, Sparkles, Copy, Check, Clock, HardDrive, Download } from 'lucide-react';
+import { UploadCloud, Image as ImageIcon, Video, Music, FileText, Search, SlidersHorizontal, ChevronDown, Tag, Trash2, Eye, X, Sparkles, Copy, Check, Clock, HardDrive, Download } from 'lucide-react';
 import { MediaAsset, MediaType, User } from '../types';
+
+/** Ask the library endpoint for an attachment. Preview and third-party links retain their original URL. */
+function downloadHref(value: string | undefined) {
+  if (!value) return value;
+  return /^\/api\/v1\/media\/files\/[A-Za-z0-9_-]+$/.test(value) ? value + '?download=1' : value;
+}
 
 /** «PDF», «MP3»… from a file name, for tiles without a picture. */
 const fileExtension = (name?: string) => (name && /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toUpperCase()) || '';
@@ -136,7 +142,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [uploadedFrom, setUploadedFrom] = useState('');
   const [uploadedTo, setUploadedTo] = useState('');
   const [order, setOrder] = useState<MediaOrder>('library');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const advancedFiltersId = useId();
   const sourceFilter = useMediaStorageFilter(mediaAssets);
+  const hasDateOrOrder = Boolean(uploadedFrom || uploadedTo) || order !== 'library';
+  const advancedFilterCount = Number(sourceFilter.source !== 'all') + Number(order !== 'library') + Number(Boolean(uploadedFrom || uploadedTo));
   const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
   const [destination, setDestination] = useState<UploadDestination>('default');
   const [dropboxOpen, setDropboxOpen] = useState(false);
@@ -431,95 +441,106 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="workspace-heading">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <ImageIcon className="w-5 h-5 text-blue-600" />
-            مكتبة الوسائط
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">الصور والفيديو والصوت والوثائق، مع الوسوم والبحث.</p>
-        </div>
-
+    <div className="space-y-4">
+      <div role="group" aria-label="إجراءات مكتبة الوسائط" className="flex min-w-0 flex-wrap items-start gap-2">
         {canUpload && (
-        <button
-          type="button"
-          onClick={() => handleOpenUpload()}
-          className="flex items-center gap-2 min-h-11 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold self-start sm:self-auto"
-        >
-          <UploadCloud className="w-4 h-4" />
-          رفع مادة وسائط جديدة
-        </button>
+          <button type="button" onClick={() => handleOpenUpload()}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700">
+            <UploadCloud className="size-4 shrink-0" aria-hidden="true" />
+            رفع مادة وسائط جديدة
+          </button>
         )}
-        {externalSources.includes('dropbox') && <button type="button" onClick={() => setDropboxOpen(true)} className="min-h-11 rounded-xl border border-blue-200 px-4 text-sm font-bold text-blue-800 hover:bg-blue-50">تصفّح Dropbox</button>}
-        <button type="button" onClick={() => setDestinationsOpen(true)} className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-100">
-          <HardDrive className="h-4 w-4" aria-hidden /> مجلدات التخزين
+        <button type="button" onClick={() => setDestinationsOpen(true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
+          <HardDrive className="size-4 shrink-0" aria-hidden="true" /> مجلدات التخزين
         </button>
-        {canUpload && <ExternalLinkPanel kind="upload" />}
+        {externalSources.includes('dropbox') && <button type="button" onClick={() => setDropboxOpen(true)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">تصفّح Dropbox</button>}
+        {canUpload && <ExternalLinkPanel kind="upload" className="min-w-0" />}
       </div>
 
-      <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} />
+      <div role="group" aria-label="تصفية مكتبة الوسائط" className="@container grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+        <div className="grid min-w-0 gap-3 @4xl:grid-cols-[minmax(0,1fr)_auto] @4xl:items-center">
+          <div className="relative min-w-0">
+            <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="media-search-input"
+              type="search"
+              aria-label="البحث في مكتبة الوسائط"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث في الملفات والوسوم…"
+              autoComplete="off"
+              spellCheck="false"
+              className="w-full min-h-11 ps-10 pe-12 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute end-0 inset-y-0 w-11 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-slate-900"
+                aria-label="مسح البحث"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
 
-      {/* Filter Bar */}
-      <div role="group" aria-label="تصفية مكتبة الوسائط" className="bg-white p-3 rounded-xl border border-slate-200 grid gap-2 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center">
-        <div className="relative min-w-0">
-          <Search className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            id="media-search-input"
-            type="search"
-            aria-label="البحث في مكتبة الوسائط"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ابحث في الملفات والوسوم…"
-            autoComplete="off"
-            spellCheck="false"
-            className="w-full min-h-11 pr-10 pl-12 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus-visible:ring-2 focus-visible:ring-blue-500 [&::-webkit-search-cancel-button]:hidden"
+          <FilterTabs<MediaFilter>
+            label="نوع الوسائط"
+            active={selectedType}
+            onChange={setSelectedType}
+            className="min-w-0 [&_[role=tab]]:min-h-11"
+            tabs={MEDIA_FILTERS.map((tab) => ({ ...tab, count: typeCounts[tab.id] }))}
           />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute left-0 inset-y-0 w-11 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-slate-900"
-              aria-label="مسح البحث"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
 
-        <FilterTabs<MediaFilter>
-          label="نوع الوسائط"
-          active={selectedType}
-          onChange={setSelectedType}
-          tabs={MEDIA_FILTERS.map((tab) => ({ ...tab, count: typeCounts[tab.id] }))}
-        />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        {!!searchQuery.trim() && <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={folders.searchEverywhere} onChange={event => folders.setSearchEverywhere(event.target.checked)} /> البحث في كل المجلدات</label>}
-        <MediaSourceFilter value={sourceFilter.source} onChange={sourceFilter.setSource} />
-        <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">ترتيب المواد
-          <select value={order} onChange={event => setOrder(event.target.value as MediaOrder)}
-            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm">
-            <option value="library">ترتيب المكتبة</option><option value="newest">آخر المرفوعات</option>
-            <option value="oldest">الأقدم رفعًا</option><option value="name">اسم المادة</option>
-          </select>
-        </label>
-        <QueueDateRange label="تاريخ الرفع" from={uploadedFrom} to={uploadedTo}
-          onFrom={setUploadedFrom} onTo={setUploadedTo} />
-        {(uploadedFrom || uploadedTo || order !== 'library') && <button type="button"
-          className="min-h-11 self-end rounded-lg border border-slate-300 px-3 text-sm"
-          onClick={() => { setUploadedFrom(''); setUploadedTo(''); setOrder('library'); }}>إعادة ضبط الفترة والترتيب</button>}
-        {hasMoreMedia && (uploadedFrom || uploadedTo || order !== 'library') && <p className="basis-full text-xs text-slate-700">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <button type="button" aria-expanded={showAdvancedFilters} aria-controls={advancedFiltersId}
+            onClick={() => setShowAdvancedFilters(open => !open)}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50">
+            <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
+            الفلاتر والترتيب
+            {advancedFilterCount > 0 && <span className="rounded bg-blue-100 px-1.5 text-blue-900 tabular-nums">{advancedFilterCount}</span>}
+            <ChevronDown className={'size-4 shrink-0' + (showAdvancedFilters ? ' rotate-180' : '')} aria-hidden="true" />
+          </button>
+          {!!searchQuery.trim() && <label className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-700">
+            <input type="checkbox" checked={folders.searchEverywhere} onChange={event => folders.setSearchEverywhere(event.target.checked)} /> البحث في كل المجلدات
+          </label>}
+        </div>
+        <div id={advancedFiltersId} hidden={!showAdvancedFilters}>
+          <div className="grid min-w-0 gap-3 border-t border-slate-200 pt-3 @lg:grid-cols-2 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] @4xl:items-end">
+            <MediaSourceFilter value={sourceFilter.source} onChange={sourceFilter.setSource} />
+            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">ترتيب المواد
+              <select value={order} onChange={event => setOrder(event.target.value as MediaOrder)}
+                className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                <option value="library">ترتيب المكتبة</option><option value="newest">آخر المرفوعات</option>
+                <option value="oldest">الأقدم رفعًا</option><option value="name">اسم المادة</option>
+              </select>
+            </label>
+            <QueueDateRange label="تاريخ الرفع" from={uploadedFrom} to={uploadedTo}
+              onFrom={setUploadedFrom} onTo={setUploadedTo} />
+          </div>
+          {hasDateOrOrder && <button type="button"
+            className="mt-2 min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50"
+            onClick={() => { setUploadedFrom(''); setUploadedTo(''); setOrder('library'); }}>إعادة ضبط الفترة والترتيب</button>}
+        </div>
+        {hasMoreMedia && hasDateOrOrder && <p className="text-xs text-slate-700">
           تُحدَّث النتيجة عند تحميل المزيد من المواد.
         </p>}
         {sourceFilter.loading && <p role="status" className="text-sm text-slate-600">جارٍ التحقق من أماكن التخزين…</p>}
         {sourceFilter.error && <div className="flex items-center gap-2 text-sm"><p role="alert" className="text-rose-800">{sourceFilter.error}</p><button type="button" onClick={sourceFilter.retry} className="min-h-11 rounded-lg px-2 font-bold text-blue-800">إعادة المحاولة</button></div>}
       </div>
 
-      {/* Assets Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
+      <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} />
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+        <h2 className="text-lg font-bold text-slate-900">المواد</h2>
+        {filteredAssets.length > 0 && <p className="text-sm text-slate-600">
+          {assetPage.remaining > 0
+            ? 'عرض ' + assetPage.visible.length + ' من ' + filteredAssets.length
+            : 'المواد المطابقة' + (hasMoreMedia ? ' المحمّلة' : '') + ': ' + filteredAssets.length}
+        </p>}
+      </div>
+      <div className="grid gap-3 sm:gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr))]">
         {assetPage.visible.map((asset) => (
           <article
             key={asset.id}
@@ -575,18 +596,18 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             {/* Content info */}
             <div className="p-4 space-y-2 flex-1 flex flex-col justify-between">
               <div>
-                <h2 className="text-sm font-bold leading-snug">
+                <h3 className="text-sm font-bold leading-snug">
                   <button
                     type="button"
                     onClick={() => setPreviewAsset(asset)}
                     aria-label={`معاينة المادة: ${asset.title || asset.fileName}`}
                     title="معاينة المادة"
-                    className="w-full min-h-11 sm:min-h-9 flex items-center justify-between gap-2 text-start rounded-lg text-slate-800 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500"
+                    className="w-full min-h-11 flex items-center justify-between gap-2 text-start rounded-lg text-slate-800 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500"
                   >
                     <span dir="auto" className="min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{asset.title || breakable(asset.fileName)}</span>
                     <Eye className="w-5 h-5 shrink-0 text-blue-700" aria-hidden="true" />
                   </button>
-                </h2>
+                </h3>
                 {mediaRightsIssue(asset) && <p className="mt-1 text-2xs font-bold text-amber-800">{mediaRightsIssue(asset)}</p>}
                 {(asset.mediaType === 'VIDEO' || usageCount(asset.id) > 0) && (
                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-2xs font-bold">
@@ -606,7 +627,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                         key={tg}
                         onClick={() => setSearchQuery(tg)}
                         title={`تصفية بالوسم #${tg}`}
-                        className="max-w-full text-2xs font-semibold text-slate-600 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 px-2 py-0.5 rounded-md [overflow-wrap:anywhere]"
+                        className="max-w-full text-2xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 hover:text-slate-900 px-2 py-0.5 rounded-md [overflow-wrap:anywhere]"
                       >
                         #{tg}
                       </button>
@@ -622,11 +643,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 <div className="flex items-center gap-1">
                   {(asset.fileUrl || asset.url) && (
                     <a
-                      href={asset.fileUrl || asset.url}
+                      href={downloadHref(asset.fileUrl || asset.url)}
                       download={asset.originalName || asset.fileName || true}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                      className="size-11 inline-flex items-center justify-center text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded-lg transition-colors"
                       title="تنزيل الملف"
                       aria-label={`تنزيل ${asset.title || asset.fileName}`}
                     >
@@ -644,7 +665,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                       const action = asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات';
                       if (await confirmDialog({ title: action, message, confirmLabel: action, danger: true })) onDeleteMedia(asset.id);
                     }}
-                    className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                    className="size-11 inline-flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                     title={asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات'}
                     aria-label={`${asset.privateMessageMedia ? 'إزالة مرجع المرفق' : 'نقل إلى سلة المحذوفات'}: ${asset.title || asset.fileName}`}
                   >
@@ -709,7 +730,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               accept={ACCEPTED_UPLOAD_TYPES.join(',')}
               disabled={uploadProgress !== null}
               onChange={(e) => handleFileSelected(e.target.files?.[0])}
-              className="block w-full text-xs text-slate-700 file:ml-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-blue-600 file:text-white file:text-xs file:font-bold"
+              className="block w-full text-xs text-slate-700 file:me-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-800 file:text-xs file:font-bold"
             />
             {uploadProgress !== null && (
               <div className="space-y-1">
@@ -804,7 +825,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                       key={dp.value}
                       type="button"
                       onClick={() => setDurationSeconds(dp.value)}
-                      className="text-2xs bg-slate-100 hover:bg-blue-50 text-slate-600 px-1.5 py-0.5 rounded"
+                      className="text-2xs bg-slate-100 hover:bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded"
                     >
                       {dp.label}
                     </button>
@@ -886,7 +907,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                   key={tag}
                   type="button"
                   onClick={() => handleAddTag(tag)}
-                  className="text-2xs bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 px-1.5 py-0.5 rounded transition-colors"
+                  className="text-2xs bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-blue-700 px-1.5 py-0.5 rounded transition-colors"
                 >
                   +{tag}
                 </button>
@@ -1177,7 +1198,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               <div className="flex flex-wrap items-center gap-2">
               {(previewAsset.fileUrl || previewAsset.url) && (
                 <a
-                  href={previewAsset.fileUrl || previewAsset.url}
+                  href={downloadHref(previewAsset.fileUrl || previewAsset.url)}
                   download={previewAsset.originalName || previewAsset.fileName || true}
                   target="_blank"
                   rel="noopener noreferrer"

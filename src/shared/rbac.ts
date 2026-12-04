@@ -665,7 +665,7 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     code: 'system.settings',
     nameAr: 'تعديل إعدادات المحطة والبث',
     nameEn: 'Station Configuration',
-    description: 'تغيير اسم القناة، التوقيت، التصنيفات، والمصادر',
+    description: 'تغيير اسم القناة والتوقيت والتصنيفات والمصادر. إدارة مفاتيح التخزين والربط مخصّصة لحسابات إدارة النظام.',
     category: 'SYSTEM',
     categoryNameAr: 'إعدادات النظام',
     riskLevel: 'HIGH',

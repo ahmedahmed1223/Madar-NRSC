@@ -369,6 +369,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     changed: () => changeBus.emit('rev', db.currentRev()), maxSessions: MAX_SESSIONS_PER_USER }));
 
   // --- Media uploads ---------------------------------------------------------
+  const auditMediaTransfer = (req: Request, action: 'STORAGE_FILE_UPLOAD' | 'STORAGE_FILE_DOWNLOAD', record: { id: string; originalName: string }) => {
+    try {
+      audit(req.auth!.user, action, 'MEDIA_FILE', record.id, 'INFO', record.originalName, req.ip);
+    } catch {
+      logger.error('could not record media transfer audit', { id: record.id, action });
+    }
+  };
   app.use('/api/v1/external-intake', externalIntakeRouter(db, config));
 
   app.use('/api/v1/media-archive', mediaArchiveRouter(db, audit));
@@ -376,7 +383,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   app.use('/api/v1/media/resumable', requirePermission('media.upload'), requireModule('media'),
     createResumableUploadRouter(db, config.dataDir, config.mediaMaxUploadBytes,
-      (record, req) => queueCopiesForUpload(db, record, req),
+      (record, req) => {
+        auditMediaTransfer(req, 'STORAGE_FILE_UPLOAD', record);
+        queueCopiesForUpload(db, record, req);
+      },
       () => mediaUploadPersistence(db, config), destinationUploadHooks(db, audit)));
   app.use('/api/v1/storage/destinations', mediaDestinationRouter(db, config, audit));
 
@@ -388,6 +398,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       try {
         const record = await receiveUpload(req, db, config.dataDir, config.mediaMaxUploadBytes, req.auth!.user.id,
           { persistence: mediaUploadPersistence(db, config) });
+        auditMediaTransfer(req, 'STORAGE_FILE_UPLOAD', record);
         // Copied to the connected cloud (and the shared folder, when asked for on the local network).
         queueCopiesForUpload(db, record, req);
         res.status(201).json({
@@ -412,10 +423,24 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     if (!record) throw new HttpError(404, 'الملف غير موجود');
     // Prevent execution and recheck authorization before reusing a cached asset.
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
-    res.setHeader('Cache-Control', record.scope === 'legacy' ? 'private, no-store' : 'private, no-cache');
-    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(record.originalName)}`);
+    const download = req.query.download === '1';
+    res.setHeader('Cache-Control', download ? 'private, no-store, no-transform' : record.scope === 'legacy' ? 'private, no-store' : 'private, no-cache');
+    const trackDownload = download && req.method === 'GET';
+    let streamedBytes: number | undefined;
+    if (trackDownload) {
+      res.once('finish', () => {
+        // Record the completed attachment transfer; browsing a preview, seeking or partial reads do not count.
+        const size = record.sizeBytes;
+        const wholeRange = res.statusCode === 206 && res.getHeader('Content-Range') === ('bytes 0-' + (size - 1) + '/' + size);
+        if ((res.statusCode === 200 || wholeRange) && size > 0 &&
+            (streamedBytes ?? Number(res.getHeader('Content-Length'))) === size) {
+          auditMediaTransfer(req, 'STORAGE_FILE_DOWNLOAD', record);
+        }
+      });
+    }
+    res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(record.originalName)}`);
     // From the server's disk, else from Dropbox/Google Drive/the shared folder (see storage.ts).
-    await sendStoredFile(db, config, req, res, record, HttpError);
+    await sendStoredFile(db, config, req, res, record, HttpError, trackDownload ? bytes => { streamedBytes = bytes; } : undefined);
   }));
 
   // --- Isolated task/assignment deliverable uploads -------------------------

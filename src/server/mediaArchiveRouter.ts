@@ -1,4 +1,4 @@
-import { createPrivateKey, randomUUID, sign } from 'node:crypto';
+import { randomUUID, sign } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
@@ -6,10 +6,11 @@ import type { NewsroomDatabase } from './db';
 import { requireAuth, requirePermission } from './auth';
 import { moduleAllowed, moduleAllowsRecord, requireModule } from './moduleAccess';
 import { canRead, POLICIES, stationBindingVisible } from './policy';
+import { initializeLegacyArchiveOrigin, legacyArchiveOrigin, publicArchiveSettings, readArchiveConnection, saveArchiveSettings } from './mediaArchiveConnection';
 import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
 
 type Target = 'news' | 'tasks' | 'episodes';
-interface Attachment { id: string; materialId: string; startMs: number | null; endMs: number | null; addedBy?: string }
+interface Attachment { id: string; materialId: string; startMs: number | null; endMs: number | null; addedBy?: string; origin?: string }
 const idLike = (value: unknown): value is string => typeof value === 'string' && /^[\w:.-]{1,200}$/.test(value);
 const targetLike = (type: unknown): type is Target => type === 'news' || type === 'tasks' || type === 'episodes';
 const error = (res: Response, status: number, code: string) => res.status(status).json({ code });
@@ -23,33 +24,53 @@ export function clipRange(start: unknown, end: unknown) {
 
 type Audit = (actor: NonNullable<Request['auth']>['user'], action: string, type: string, id: string, severity: string, details: string, ip?: string) => void;
 
-function readArchiveConnection() {
-  const url = process.env.MEDIADB_INTERNAL_BASE_URL;
-  const pem = process.env.MEDIADB_ARCHIVE_PRIVATE_KEY?.replace(/\\n/g, '\n');
-  if (!url || !pem) return { state: 'missing' } as const;
-  try {
-    const base = new URL(url);
-    if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.pathname !== '/' || base.search || base.hash) {
-      return { state: 'invalid' } as const;
-    }
-    const key = createPrivateKey(pem);
-    if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) return { state: 'invalid' } as const;
-    return { state: 'configured', base, key } as const;
-  } catch {
-    return { state: 'invalid' } as const;
+type Connection = ReturnType<typeof readArchiveConnection>;
+
+async function readCapabilities(response: globalThis.Response) {
+  if (!response.headers.get('Content-Type')?.includes('application/json')) {
+    await response.body?.cancel();
+    throw new Error('Invalid archive capabilities');
   }
+  const data = await response.json();
+  if (!data || typeof data.storage !== 'boolean' || typeof data.transcript !== 'boolean' || typeof data.play !== 'boolean') {
+    throw new Error('Invalid archive capabilities');
+  }
+  return { storage: data.storage, transcript: data.transcript, play: data.play };
 }
 
 export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   const router = Router();
-  const connection = readArchiveConnection();
+  initializeLegacyArchiveOrigin(db);
   router.use(requireAuth, (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
+  const settings = Router();
+  settings.use(requirePermission('system.settings'), (req, res, next) => {
+    if (!['ADMIN', 'SUPER_ADMIN'].includes(req.auth!.user.role)) { error(res, 403, 'ARCHIVE_ADMIN_REQUIRED'); return; }
+    next();
+  });
+  settings.get('/', (_req, res) => res.json(publicArchiveSettings(db)));
+  settings.put('/', (req, res) => {
+    const { origin, privateKey } = req.body ?? {};
+    if (typeof origin !== 'string' || origin.length > 500 ||
+      (privateKey !== undefined && (typeof privateKey !== 'string' || privateKey.length > 8192))) {
+      return error(res, 400, 'ARCHIVE_SETTINGS_INVALID');
+    }
+    const issue = saveArchiveSettings(db, { origin, privateKey });
+    if (issue) return error(res, issue === 'ARCHIVE_ENCRYPTION_REQUIRED' ? 409 : 400, issue);
+    audit(req.auth!.user, 'ARCHIVE_CONNECTION_UPDATED', 'mediaArchive', 'connection', 'SECURITY', 'تحديث إعداد ربط الأرشيف', req.ip);
+    return res.json(publicArchiveSettings(db));
+  });
+  router.use('/settings', settings);
   router.get('/status', requirePermission('system.settings'), async (req, res) => {
+    const connection = readArchiveConnection(db);
     if (connection.state !== 'configured') return res.json({ state: connection.state });
     try {
-      const response = await call(req, '/capabilities');
+      const response = await call(req, '/capabilities', connection);
+      if (response.ok) {
+        await readCapabilities(response);
+        return res.json({ state: 'ready' });
+      }
       await response.body?.cancel();
-      const state = response.ok ? 'ready' : response.status === 403 ? 'denied' : response.status === 401 ? 'invalid' : 'unavailable';
+      const state = response.status === 403 ? 'denied' : response.status === 401 ? 'invalid' : 'unavailable';
       return res.json({ state });
     } catch {
       return res.json({ state: 'unavailable' });
@@ -62,13 +83,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     }
     next();
   });
-  if (connection.state !== 'configured') {
-    router.get('/capabilities', (_req, res) => connection.state === 'missing'
-      ? res.json({ enabled: false }) : error(res, 503, 'ARCHIVE_UNAVAILABLE'));
-    return router;
-  }
-
-  async function call(req: Request, path: string, signal?: AbortSignal) {
+  async function call(req: Request, path: string, connection: Connection, signal?: AbortSignal) {
     if (connection.state !== 'configured') throw new Error('Archive is not configured');
     const { base, key } = connection;
     const now = Math.floor(Date.now() / 1000);
@@ -83,16 +98,17 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     });
   }
 
-  function proxy(pathFor: (req: Request) => string | null, media = false, missingStatus = 400) {
+  function proxy(pathFor: (req: Request, connection: Connection) => string | null, media = false, missingStatus = 400) {
     return async (req: Request, res: Response) => {
-      const path = pathFor(req);
+      const connection = readArchiveConnection(db);
+      const path = pathFor(req, connection);
       if (!path) return error(res, missingStatus, 'INVALID_ARCHIVE_REQUEST');
       if (media) db.maintenance.detachRequest();
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), 20_000);
       res.once('close', () => abort.abort());
       try {
-        const result = await call(req, path, abort.signal);
+        const result = await call(req, path, connection, abort.signal);
         if (result.headers.has('X-Request-Id')) res.set('X-Request-Id', result.headers.get('X-Request-Id')!);
         if (!media || ![200, 206, 416].includes(result.status) || !result.body)
           return res.status(result.status).json(await result.json());
@@ -119,9 +135,11 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   }
   const filters = ['q', 'state', 'category', 'tag', 'type', 'from', 'to', 'cursor', 'limit'];
   router.get('/capabilities', async (req, res) => {
+    const connection = readArchiveConnection(db);
+    if (connection.state === 'missing') return res.json({ enabled: false });
     try {
-      const result = await call(req, '/capabilities');
-      if (result.ok) return res.json({ ...(await result.json()), enabled: true });
+      const result = await call(req, '/capabilities', connection);
+      if (result.ok) return res.json({ ...(await readCapabilities(result)), enabled: true });
       await result.body?.cancel();
       return result.status < 500 ? res.json({ enabled: false }) : error(res, 503, 'ARCHIVE_UNAVAILABLE');
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
@@ -159,16 +177,18 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   }
   function attachments(value: string | null): Attachment[] { return value ? JSON.parse(value) as Attachment[] : []; }
   const reference = ({ id, startMs, endMs }: Attachment) => ({ id, startMs, endMs });
-  const attachmentPath = (req: Request) => {
+  const attachmentPath = (req: Request, connection: Connection) => {
+    if (connection.state !== 'configured') return null;
     const dest = target(req);
     const item = dest && attachments(db.getMeta(dest.key)).find(value => value.id === req.params.attachmentId);
-    return item ? '/materials/' + encodeURIComponent(item.materialId) : null;
+    return item && (item.origin ?? legacyArchiveOrigin(db)) === connection.base.origin
+      ? '/materials/' + encodeURIComponent(item.materialId) : null;
   };
   const canRemove = (req: Request, dest: NonNullable<ReturnType<typeof target>>, item: Attachment) =>
     dest.editable && (dest.type !== 'tasks' || item.addedBy === req.auth!.user.id || req.auth!.can('tasks.create_assign'));
   router.get('/attachments/:type/:id/:attachmentId', proxy(attachmentPath, false, 404));
-  router.get('/attachments/:type/:id/:attachmentId/stream', proxy(req => {
-    const path = attachmentPath(req);
+  router.get('/attachments/:type/:id/:attachmentId/stream', proxy((req, connection) => {
+    const path = attachmentPath(req, connection);
     return path ? path + '/stream' : null;
   }, true, 404));
   router.get('/attachments/:type/:id', (req, res) => {
@@ -183,8 +203,11 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     const materialId: unknown = req.body?.materialId;
     const range = clipRange(req.body?.startMs, req.body?.endMs);
     if (!idLike(materialId) || !range) return error(res, 400, 'INVALID_ATTACHMENT');
+    const connection = readArchiveConnection(db);
+    if (connection.state !== 'configured') return error(res, 503, 'ARCHIVE_UNAVAILABLE');
+    const origin = connection.base.origin;
     try {
-      const material = await call(req, '/materials/' + encodeURIComponent(materialId) + '/availability');
+      const material = await call(req, '/materials/' + encodeURIComponent(materialId) + '/availability', connection);
       if (!material.ok) {
         await material.body?.cancel();
         return error(res, material.status, 'MATERIAL_UNAVAILABLE');
@@ -195,10 +218,11 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       const current = target(req);
       if (!current?.editable) return { status: 403, code: 'ATTACHMENT_FORBIDDEN' } as const;
       const items = attachments(db.lockMeta(current.key, '[]'));
-      const existing = items.find(item => item.materialId === materialId && item.startMs === range.startMs && item.endMs === range.endMs);
+      const existing = items.find(item => (item.origin ?? legacyArchiveOrigin(db)) === origin &&
+        item.materialId === materialId && item.startMs === range.startMs && item.endMs === range.endMs);
       if (existing) return { status: 200, item: { ...reference(existing), removable: canRemove(req, current, existing) } } as const;
       if (items.length >= 50) return { status: 409, code: 'ATTACHMENT_LIMIT' } as const;
-      const item = { id: randomUUID(), materialId, ...range, addedBy: req.auth!.user.id };
+      const item = { id: randomUUID(), materialId, ...range, addedBy: req.auth!.user.id, origin };
       db.setMeta(current.key, JSON.stringify([...items, item]));
       audit(req.auth!.user, 'ARCHIVE_ATTACHMENT_ADDED', current.type, current.id, 'INFO', item.id, req.ip);
       return { status: 201, item: { ...reference(item), removable: true } } as const;

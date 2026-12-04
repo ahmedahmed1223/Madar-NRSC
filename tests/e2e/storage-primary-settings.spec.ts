@@ -22,10 +22,22 @@ for (const { device, width, height } of [{ device: 'desktop', width: 1440, heigh
       } }));
       await page.goto('/settings');
       await openSettingsSection(page, 'التخزين');
+      const destinations = page.getByRole('tab', { name: 'الحسابات والوجهات' });
+      const retention = page.getByRole('tab', { name: 'الحفظ والنسخ' });
+      await expect(destinations).toHaveAttribute('aria-selected', 'true');
+      await destinations.press('ArrowLeft');
+      await expect(retention).toBeFocused();
+      await expect(retention).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByRole('tabpanel', { name: 'الحفظ والنسخ' })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await page.getByRole('combobox', { name: 'التخزين الأساسي للوسائط', exact: true }).selectOption(mediaTarget);
       await page.getByRole('combobox', { name: 'التخزين الأساسي للنسخ الاحتياطية', exact: true }).selectOption(backupTarget);
       const schedule = page.getByRole('checkbox', { name: 'تشغيل النسخ الاحتياطية المجدولة' });
       await schedule.setChecked(scheduledBackups);
+      await destinations.click();
+      await expect(page.getByRole('status').filter({ hasText: 'تعديلات التخزين بانتظار الحفظ' })).toBeVisible();
+      await retention.click();
+      await expect(page.getByRole('combobox', { name: 'التخزين الأساسي للوسائط', exact: true })).toHaveValue(mediaTarget);
       await page.getByRole('button', { name: 'حفظ إعدادات التخزين' }).click();
       await expect(page.getByRole('status').filter({ hasText: 'حُفظت إعدادات التخزين.' })).toBeVisible();
       const settings = (await (await page.request.get('/api/v1/data')).json()).collections.settings[0].d;
@@ -34,7 +46,9 @@ for (const { device, width, height } of [{ device: 'desktop', width: 1440, heigh
       });
       await page.reload();
       await openSettingsSection(page, 'التخزين');
+      await page.getByRole('tab', { name: 'الحفظ والنسخ' }).click();
       await expect(schedule).toHaveJSProperty('checked', scheduledBackups);
+      await page.getByRole('tab', { name: 'اتصال الخدمات' }).click();
       await page.getByRole('button', { name: 'فحص أذونات القراءة والكتابة' }).click();
       const toast = page.getByRole('alert').filter({ hasText: 'الإذن غير ممنوح' });
       await expect(toast).toBeVisible();
@@ -42,6 +56,9 @@ for (const { device, width, height } of [{ device: 'desktop', width: 1440, heigh
       const box = await toast.boundingBox();
       expect(box?.y).toBeGreaterThanOrEqual(0);
       expect(box && viewport && box.y + box.height <= viewport.height).toBe(true);
+      await expect(page.getByText('التفويض الحالي لا يمنح كل أذونات نقل الملفات.')).toBeVisible();
+      await page.getByRole('button', { name: 'فتح نموذج تجديد التفويض' }).click();
+      await expect(page.getByRole('radio', { name: 'مساحة الفريق (Team Space)' })).toBeVisible();
     } finally {
       await admin.close();
     }
@@ -55,6 +72,7 @@ test('allows disabling primary backups without disabling media storage', async (
     page.setDefaultTimeout(10_000);
     await page.goto('/settings');
     await openSettingsSection(page, 'التخزين');
+    await page.getByRole('tab', { name: 'الحفظ والنسخ' }).click();
     const media = page.getByRole('combobox', { name: 'التخزين الأساسي للوسائط', exact: true });
     const backups = page.getByRole('combobox', { name: 'التخزين الأساسي للنسخ الاحتياطية', exact: true });
     expect(await media.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value))).not.toContain('none');

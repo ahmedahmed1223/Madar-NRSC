@@ -3,17 +3,21 @@ import { useEffect, useState, type Ref } from 'react';
 import { FolderTree, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
+import { ALL_STORAGE_STATIONS, type StorageDestinationScope } from '../../shared/storage';
 
 const endpoint = '/api/v1/storage/destinations/configuration';
 const providers = { gdrive: 'Google Drive', dropbox: 'Dropbox', smb: 'SMB' };
 type Provider = keyof typeof providers;
 interface Connection { remote: string; provider: Provider }
 interface Station { id: string; name: string }
-interface Destination extends Connection { id: string; label: string; stationId: string; root: string; writable?: boolean; managed: boolean }
+interface Destination extends Connection, StorageDestinationScope { id: string; label: string; root: string; writable?: boolean; managed: boolean }
 interface Configuration {
   accounts: StorageAccountOption[];
   accountsError?: string;
   stations: Station[];
+  allStations?: boolean;
+  exclusionStations?: Station[];
+  roles?: Station[];
   destinations: Destination[];
 }
 
@@ -34,9 +38,22 @@ function DestinationForm() {
   const [data, setData] = useState<Configuration>();
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
-  const [draft, setDraft] = useState({ label: '', remote: '', root: '', stationId: '', writable: false });
+  const [draft, setDraft] = useState({
+    label: '', remote: '', root: '', stationId: '', writable: false, excludedStationIds: [] as string[], excludedRoleIds: [] as string[],
+  });
+  const shared = draft.stationId === ALL_STORAGE_STATIONS;
+  function toggleException(field: 'excludedStationIds' | 'excludedRoleIds', id: string, checked: boolean) {
+    setDraft(previous => ({ ...previous, [field]: checked ? [...previous[field], id] : previous[field].filter(value => value !== id) }));
+  }
+  const stationOptions = data?.exclusionStations ?? data?.stations ?? [];
+  const roleOptions = data?.roles ?? [];
+  const exceptionCount = draft.excludedStationIds.length + draft.excludedRoleIds.length;
+  const payload = {
+    label: draft.label, remote: draft.remote, root: draft.root, stationId: draft.stationId, writable: draft.writable,
+    ...(shared && { excludedStationIds: draft.excludedStationIds, excludedRoleIds: draft.excludedRoleIds }),
+  };
   const provider = data?.accounts.find(account => account.remote === draft.remote)?.provider;
-  const valid = !!(draft.label.trim() && provider && draft.stationId && (provider !== 'smb' || draft.root.trim()));
+  const valid = !!(draft.label.trim() && provider && draft.stationId && (provider !== 'smb' || draft.root.trim()) && (!shared || draft.excludedStationIds.length < stationOptions.length));
 
   const refresh = async (signal?: AbortSignal) => {
     const response = await apiFetch<{ data: Configuration }>(endpoint, { signal });
@@ -62,7 +79,7 @@ function DestinationForm() {
 
   return <div className="space-y-4 border-t border-slate-200 p-4">
     <p className="max-w-3xl text-sm text-slate-700">
-      أضف حساب تخزين، ثم خصّص مجلدًا لمحطة. يمكن اختيار حسابات مدار وحسابات الخادم الموجودة.
+      أضف حساب تخزين، ثم اربط مجلدًا بمحطة واحدة أو بكل المحطات. تظهر الوجهات المضافة تحت «مجلدات التخزين» في مكتبة الوسائط.
     </p>
     <button type="button" className={secondary} disabled={!!busy} onClick={() => void action('reload', () => refresh())}>
       <RefreshCw size={15} aria-hidden /> تحديث الحسابات
@@ -80,7 +97,7 @@ function DestinationForm() {
       event.preventDefault();
       if (!valid) return;
       void action('save', async () => {
-        await apiFetch(endpoint, { method: 'POST', json: draft });
+        await apiFetch(endpoint, { method: 'POST', json: payload });
         setDraft(previous => ({ ...previous, label: '', root: '' }));
         setMessage({ text: 'أُضيفت الوجهة. يمكنك اختيارها من مجلدات التخزين في مكتبة الوسائط.' });
         await refresh();
@@ -97,8 +114,11 @@ function DestinationForm() {
           </select>
         </label>
         <label className="grid min-w-0 gap-1 text-sm">المحطة
-          <select required className={input} disabled={!!busy} value={draft.stationId} onChange={event => setDraft({ ...draft, stationId: event.target.value })}>
+          <select required className={input} disabled={!!busy} value={draft.stationId} onChange={event => setDraft({
+            ...draft, stationId: event.target.value, excludedStationIds: [], excludedRoleIds: [],
+          })}>
             <option value="">اختر محطة</option>
+            {data.allStations && <option value={ALL_STORAGE_STATIONS}>كل المحطات</option>}
             {data.stations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
           </select>
         </label>
@@ -108,13 +128,33 @@ function DestinationForm() {
             onChange={event => setDraft({ ...draft, root: event.target.value })} />
         </label>
       </div>
+      {shared && <details className="rounded-lg border border-slate-200 bg-slate-50 px-3">
+        <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-slate-800">
+          ما عدا المحطات أو الأدوار التالية{exceptionCount > 0 ? ' (' + exceptionCount + ')' : ''}
+        </summary>
+        <div className="grid gap-3 pb-3 sm:grid-cols-2">
+          {([{ field: 'excludedStationIds', options: stationOptions, title: 'المحطات المستثناة' },
+            { field: 'excludedRoleIds', options: roleOptions, title: 'الأدوار المستثناة' }] as const).map(({ field, options, title }) => (
+            <fieldset key={field} disabled={!!busy} className="min-w-0">
+              <legend className="pb-1 text-sm font-semibold text-slate-800">{title}</legend>
+              <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white px-2">
+                {options.map(option => <label key={option.id} className="flex min-h-11 items-center gap-2 text-sm">
+                  <input type="checkbox" checked={draft[field].includes(option.id)}
+                    onChange={event => toggleException(field, option.id, event.target.checked)} />
+                  <span className="min-w-0 wrap-anywhere">{option.name}</span>
+                </label>)}
+              </div>
+            </fieldset>
+          ))}
+        </div>
+      </details>}
       <label className="flex min-h-11 items-center gap-2 text-sm">
         <input type="checkbox" checked={draft.writable} disabled={!!busy} onChange={event => setDraft({ ...draft, writable: event.target.checked })} />
         السماح بالرفع وإدارة الملفات لمن لديه الصلاحية
       </label>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={secondary} disabled={!valid || !!busy} onClick={() => void action('test', async () => {
-          await apiFetch(endpoint + '/test', { method: 'POST', json: draft });
+          await apiFetch(endpoint + '/test', { method: 'POST', json: payload });
           setMessage({ text: 'نجح اختبار قراءة المجلد.' });
         })}>{busy === 'test' ? 'جارٍ الاختبار…' : 'اختبار الوصول'}</button>
         <button type="submit" disabled={!valid || !!busy} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
@@ -129,7 +169,11 @@ function DestinationForm() {
         {data.destinations.map(item => <li key={item.id} className="flex min-w-0 items-center justify-between gap-2 py-2">
           <div className="min-w-0 break-words">
             <p className="text-sm font-semibold">{item.label}</p>
-            <p className="text-xs text-slate-600">{providers[item.provider]} · {data.stations.find(station => station.id === item.stationId)?.name} · {item.writable ? 'قراءة ورفع' : 'قراءة فقط'}{!item.managed && ' · إعداد الخادم'}</p>
+            <p className="text-xs text-slate-600">{providers[item.provider]} · {item.stationId === ALL_STORAGE_STATIONS ? 'كل المحطات' : data.stations.find(station => station.id === item.stationId)?.name} · {item.writable ? 'قراءة ورفع' : 'قراءة فقط'}{!item.managed && ' · إعداد الخادم'}</p>
+            {(!!item.excludedStationIds?.length || !!item.excludedRoleIds?.length) && <p className="text-xs text-slate-700">
+              ما عدا {[...(item.excludedStationIds ?? []).map(id => stationOptions.find(station => station.id === id)?.name ?? id),
+                ...(item.excludedRoleIds ?? []).map(id => roleOptions.find(role => role.id === id)?.name ?? id)].join('، ')}
+            </p>}
           </div>
           {item.managed && <button type="button" aria-label={'فصل ' + item.label} title="فصل الوجهة" className={secondary} disabled={!!busy}
             onClick={async () => {

@@ -1,12 +1,12 @@
 import { Archive, Film, Folder, LibraryBig, Play, RefreshCcw, Search } from 'lucide-react';
 import { confirmDialog } from '../../services/dialogs';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 
 const base = '/api/v1/media-archive';
-const button = 'inline-flex items-center justify-center gap-1.5 min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600';
-const field = 'min-h-11 min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-sm';
-const primary = button + ' bg-blue-700 text-white';
+const button = 'inline-flex max-w-full items-center justify-center gap-1.5 min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600';
+const field = 'min-h-11 min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-500';
+const primary = 'inline-flex max-w-full items-center justify-center gap-1.5 min-h-11 rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60';
 const encoded = encodeURIComponent;
 type Mode = 'materials' | 'storage' | 'transcripts';
 type Target = 'news' | 'episodes' | 'tasks';
@@ -89,6 +89,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const preview = useRef<HTMLDivElement>(null);
+  const previewOpener = useRef<HTMLButtonElement>(null);
   const heading = useId();
   useEffect(() => {
     const controller = new AbortController();
@@ -126,12 +127,17 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   }, [chosen]);
   function first() { setCursor(''); setHistory([]); }
   function search(event: FormEvent) { event.preventDefault(); first(); setQuery(input.trim()); setRefresh(value => value + 1); }
-  function open(item: Chosen) {
+  function open(item: Chosen, opener: HTMLButtonElement) {
+    previewOpener.current = opener;
     setChosen(item); setDuration(undefined); setPreviewRange(null); setStart(item.startMs == null ? '' : String(item.startMs / 1000)); setEnd('');
     requestAnimationFrame(() => preview.current?.focus());
   }
-  function openMaterial(item: Material, startMs: number | null = null) {
-    open({ id: item.materialId, title: item.title, canPlay: item.canPlay, startMs, endMs: null });
+  function openMaterial(item: Material, opener: HTMLButtonElement, startMs: number | null = null) {
+    open({ id: item.materialId, title: item.title, canPlay: item.canPlay, startMs, endMs: null }, opener);
+  }
+  function closePreview() {
+    setChosen(null);
+    if (previewOpener.current?.isConnected) previewOpener.current.focus();
   }
   function readRange() {
     const startMs = start === '' ? null : Math.round(Number(start) * 1000);
@@ -155,7 +161,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
     catch (error) { setDetailNotice(message(error)); }
     finally { setSaving(false); }
   }
-  return <section aria-labelledby={heading} dir="rtl" className="min-w-0 space-y-4">
+  return <section aria-labelledby={heading} dir="rtl" className="@container min-w-0 space-y-4">
     <header className="flex min-w-0 items-start gap-3 border-b border-slate-200 pb-3">
       <Archive className="mt-1 shrink-0 text-blue-700" size={21} aria-hidden="true" />
       <div>
@@ -163,43 +169,45 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
         <p className="mt-1 text-sm text-slate-700">ابحث في مواد MediaDB أو تصفّح مصادر التخزين المتاحة لحسابك.</p>
       </div>
     </header>
-    <div role="group" className="flex flex-wrap gap-2" aria-label="نطاق البحث">
-      {([['materials', 'مواد الأرشيف'], ...(caps.storage ? [['storage', 'ملفات التخزين']] : []), ...(caps.transcript ? [['transcripts', 'داخل التفريغ']] : [])] as [Mode, string][]).map(([id, label]) =>
-        <button type="button" key={id} className={mode === id ? primary : button} aria-pressed={mode === id}
-          onClick={() => { first(); setMode(id); setQuery(input.trim()); setChosen(null); }}>{label}</button>)}
-    </div>
-    <form onSubmit={search} className="flex flex-wrap items-end gap-2">
-      <label className="flex flex-1 flex-col gap-1 text-sm">عبارة البحث
-        <input type="search" placeholder="عنوان، وسم أو عبارة من التفريغ" className={field + ' w-full'} value={input} maxLength={200} onChange={event => setInput(event.target.value)} />
-      </label>
-      <button className={primary}><Search size={16} aria-hidden="true" />بحث</button>
-    </form>
-    {mode !== 'storage' && <div className="flex flex-wrap gap-2">
-      <select aria-label="حالة المادة" className={field} value={state} onChange={e => { first(); setState(e.target.value); }}>
-        <option value="all">كل الحالات</option><option value="active">نشطة</option><option value="archived">مؤرشفة</option>
-      </select>
-      {mode === 'materials' && <>
-        <select aria-label="التصنيف" className={field} value={category} onChange={event => { first(); setCategory(event.target.value); }}>
-          <option value="">التصنيف</option>{facets.categories.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+    <div className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+      <div role="group" className="flex flex-wrap gap-2" aria-label="نطاق البحث">
+        {([['materials', 'مواد الأرشيف'], ...(caps.storage ? [['storage', 'ملفات التخزين']] : []), ...(caps.transcript ? [['transcripts', 'داخل التفريغ']] : [])] as [Mode, string][]).map(([id, label]) =>
+          <button type="button" key={id} className={mode === id ? primary : button} aria-pressed={mode === id}
+            onClick={() => { first(); setMode(id); setQuery(input.trim()); setChosen(null); }}>{label}</button>)}
+      </div>
+      <form onSubmit={search} className="flex min-w-0 flex-wrap items-end gap-2">
+        <label className="flex min-w-0 flex-[1_1_10rem] flex-col gap-1 text-sm font-semibold text-slate-800">عبارة البحث
+          <input type="search" placeholder="عنوان، وسم أو عبارة من التفريغ" className={field + ' w-full'} value={input} maxLength={200} onChange={event => setInput(event.target.value)} />
+        </label>
+        <button className={primary}><Search size={16} aria-hidden="true" />بحث</button>
+      </form>
+      {mode !== 'storage' && <div className="grid min-w-0 grid-cols-2 items-end gap-2 border-t border-slate-200 pt-3 @xl:grid-cols-4 @4xl:grid-cols-6">
+        <select aria-label="حالة المادة" className={field} value={state} onChange={e => { first(); setState(e.target.value); }}>
+          <option value="all">كل الحالات</option><option value="active">نشطة</option><option value="archived">مؤرشفة</option>
         </select>
-        {([{ label: 'النوع', values: facets.types, value: type, set: setType }, { label: 'الوسم', values: facets.tags, value: tag, set: setTag }]).map(filter =>
-          <select key={filter.label} aria-label={filter.label} className={field} value={filter.value} onChange={event => { first(); filter.set(event.target.value); }}>
-            <option value="">{filter.label}</option>{filter.values.map(value => <option key={value}>{value}</option>)}
-          </select>)}
-        <label className="text-sm">فُهرس من <input className={field} type="date" value={from} onChange={e => { first(); setFrom(e.target.value); }} /></label>
-        <label className="text-sm">إلى <input className={field} type="date" value={to} onChange={e => { first(); setTo(e.target.value); }} /></label>
-      </>}
-    </div>}
-    {mode === 'storage' && <div className="flex flex-wrap items-center gap-2">
-      <select aria-label="مصدر التخزين" className={field} value={source} onChange={e => { first(); setFolders([]); setSource(e.target.value); }}>
-        {sources.map(value => <option key={value.id} value={value.id}>{value.label}</option>)}
-      </select>
-      {folders.length > 0 && <button type="button" className={button} onClick={() => { first(); setFolders(folders.slice(0, -1)); }}>المجلد الأعلى</button>}
-      {folders.length > 0 && <span className="break-all text-sm">{folders.map(folder => folder.name).join(' / ')}</span>}
-      <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input type="checkbox" checked={deep} onChange={e => { first(); setDeep(e.target.checked); }} /> مع المجلدات الفرعية عند البحث
-      </label>
-    </div>}
+        {mode === 'materials' && <>
+          <select aria-label="التصنيف" className={field} value={category} onChange={event => { first(); setCategory(event.target.value); }}>
+            <option value="">التصنيف</option>{facets.categories.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+          {([{ label: 'النوع', values: facets.types, value: type, set: setType }, { label: 'الوسم', values: facets.tags, value: tag, set: setTag }]).map(filter =>
+            <select key={filter.label} aria-label={filter.label} className={field} value={filter.value} onChange={event => { first(); filter.set(event.target.value); }}>
+              <option value="">{filter.label}</option>{filter.values.map(value => <option key={value}>{value}</option>)}
+            </select>)}
+          <label className="grid min-w-0 gap-1 text-sm">فُهرس من <input className={field + ' w-full'} type="date" value={from} onChange={e => { first(); setFrom(e.target.value); }} /></label>
+          <label className="grid min-w-0 gap-1 text-sm">إلى <input className={field + ' w-full'} type="date" value={to} onChange={e => { first(); setTo(e.target.value); }} /></label>
+        </>}
+      </div>}
+      {mode === 'storage' && <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
+        <select aria-label="مصدر التخزين" className={field} value={source} onChange={e => { first(); setFolders([]); setSource(e.target.value); }}>
+          {sources.map(value => <option key={value.id} value={value.id}>{value.label}</option>)}
+        </select>
+        {folders.length > 0 && <button type="button" className={button} onClick={() => { first(); setFolders(folders.slice(0, -1)); }}>المجلد الأعلى</button>}
+        {folders.length > 0 && <span className="min-w-0 text-sm wrap-anywhere">{folders.map(folder => folder.name).join(' / ')}</span>}
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input type="checkbox" checked={deep} onChange={e => { first(); setDeep(e.target.checked); }} /> مع المجلدات الفرعية عند البحث
+        </label>
+      </div>}
+    </div>
     {notice && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{notice}
       <button type="button" className={button} onClick={() => { first(); setRefresh(value => value + 1); }}>
         <RefreshCcw size={15} aria-hidden="true" />إعادة المحاولة
@@ -210,14 +218,37 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
     {page?.checkedAt && <p className="text-sm">آخر قراءة {new Date(page.checkedAt).toLocaleString('ar')}</p>}
     {page && !page.items.length && <p role="status">{page.nextCursor ? 'لا توجد نتائج في هذه الصفحة. تابع إلى الصفحة التالية.' : 'لا توجد نتائج مطابقة.'}</p>}
     {mode === 'transcripts' && query.length < 2 && <p>أدخل حرفين على الأقل للبحث في التفريغ.</p>}
-    <div className={'grid min-w-0 items-start gap-4' + (chosen && !!page?.items.length ? ' lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]' : '')}>
-    {chosen && <div ref={preview} tabIndex={-1} className="min-w-0 space-y-3 rounded-xl border border-slate-200 p-3 lg:order-2">
+    <div className={'grid min-w-0 items-start gap-4' + (chosen && !!page?.items.length ? ' @3xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]' : '')}>
+    {!!page?.items.length && <ul aria-label="نتائج الأرشيف" className="min-w-0 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+      {page.items.map(item => 'kind' in item ? <li key={item.id} className="flex flex-wrap items-center gap-2 p-3">
+        <span className="min-w-0 flex-1 wrap-anywhere">{item.name}<small className="block" dir="auto">{item.relativePath}</small></span>
+        <span className="text-sm">{item.kind === 'folder' ? 'مجلد' : item.material ? 'مسجّل في الأرشيف' : 'غير مسجّل'}</span>
+        <button type="button" className={button} onClick={event => {
+          if (item.kind === 'folder') { first(); setFolders([...folders, item]); setInput(''); setQuery(''); }
+          else if (item.material) openMaterial(item.material, event.currentTarget);
+          else open({ id: item.id, title: item.name, storage: true, canPlay: Boolean(caps.play), startMs: null, endMs: null }, event.currentTarget);
+        }}>{item.kind === 'folder' ? <><Folder size={15} aria-hidden="true" />فتح المجلد</> : <><Film size={15} aria-hidden="true" />معاينة</>}</button>
+      </li> : <li key={item.materialId} className="space-y-2 p-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {item.canPlay && <img className="h-12 w-20 rounded object-cover" alt="" loading="lazy" src={base + '/materials/' + encoded(item.materialId) + '/thumbnail'} onError={event => { event.currentTarget.hidden = true; }} />}
+          <span className="min-w-0 flex-1 wrap-anywhere font-semibold">{item.title}</span>
+          <span className="text-sm">{item.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</span>
+          <button type="button" className={button} onClick={event => openMaterial(item, event.currentTarget)}>التفاصيل والمعاينة</button>
+        </div>
+        {item.matches?.map((match, i) => <div key={i} className="space-y-1 rounded bg-slate-50 p-2">
+          <p className="text-sm">{match.text}</p>
+          {match.startMs == null ? <span className="text-sm">التوقيت غير متاح</span> :
+            <button type="button" className={button} onClick={event => openMaterial(item, event.currentTarget, match.startMs)}>تشغيل من {match.startMs / 1000} ث</button>}
+        </div>)}
+      </li>)}
+    </ul>}
+    {chosen && <div ref={preview} tabIndex={-1} className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 focus-visible:outline-2 focus-visible:outline-blue-600">
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-bold">{chosen.title}</h3>
-        <button type="button" className={button} onClick={() => setChosen(null)}>إغلاق المعاينة</button>
+        <h3 className="min-w-0 wrap-anywhere font-bold">{chosen.title}</h3>
+        <button type="button" className={button} onClick={closePreview}>إغلاق المعاينة</button>
       </div>
-      {detail?.summary && <p>{detail.summary}</p>}
+      {detail?.summary && <p className="wrap-anywhere text-sm text-slate-700">{detail.summary}</p>}
       {!chosen.storage && detail && <p className="text-sm">{detail.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</p>}
       {chosen.canPlay && <ClipPlayer key={chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
         item={{ ...chosen, ...previewRange }} onDuration={setDuration} />}
@@ -233,29 +264,6 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
       </div>}
       {detailNotice && <p role="alert">{detailNotice}</p>}
     </div>}
-    {!!page?.items.length && <ul aria-label="نتائج الأرشيف" className="min-w-0 divide-y divide-slate-200 rounded-xl border border-slate-200 lg:order-1">
-      {page.items.map(item => 'kind' in item ? <li key={item.id} className="flex flex-wrap items-center gap-2 p-3">
-        <span className="min-w-0 flex-1 wrap-anywhere">{item.name}<small className="block" dir="auto">{item.relativePath}</small></span>
-        <span className="text-sm">{item.kind === 'folder' ? 'مجلد' : item.material ? 'مسجّل في الأرشيف' : 'غير مسجّل'}</span>
-        <button type="button" className={button} onClick={() => {
-          if (item.kind === 'folder') { first(); setFolders([...folders, item]); setInput(''); setQuery(''); }
-          else if (item.material) openMaterial(item.material);
-          else open({ id: item.id, title: item.name, storage: true, canPlay: Boolean(caps.play), startMs: null, endMs: null });
-        }}>{item.kind === 'folder' ? <><Folder size={15} aria-hidden="true" />فتح المجلد</> : <><Film size={15} aria-hidden="true" />معاينة</>}</button>
-      </li> : <li key={item.materialId} className="space-y-2 p-3">
-        <div className="flex flex-wrap items-center gap-3">
-          {item.canPlay && <img className="h-12 w-20 rounded object-cover" alt="" loading="lazy" src={base + '/materials/' + encoded(item.materialId) + '/thumbnail'} onError={event => { event.currentTarget.hidden = true; }} />}
-          <span className="min-w-0 flex-1 wrap-anywhere font-semibold">{item.title}</span>
-          <span className="text-sm">{item.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</span>
-          <button type="button" className={button} onClick={() => openMaterial(item)}>التفاصيل والمعاينة</button>
-        </div>
-        {item.matches?.map((match, i) => <div key={i} className="space-y-1 rounded bg-slate-50 p-2">
-          <p className="text-sm">{match.text}</p>
-          {match.startMs == null ? <span className="text-sm">التوقيت غير متاح</span> :
-            <button type="button" className={button} onClick={() => openMaterial(item, match.startMs)}>تشغيل من {match.startMs / 1000} ث</button>}
-        </div>)}
-      </li>)}
-    </ul>}
     </div>
     <div className="flex flex-wrap gap-2">
       {history.length > 0 && <button type="button" className={button} onClick={() => { setCursor(history.at(-1) || ''); setHistory(history.slice(0, -1)); }}>الصفحة السابقة</button>}
@@ -351,23 +359,38 @@ export function ArchiveAttachments({ type, recordId }: { type: Target; recordId:
   </section>;
 }
 
-export function MediaLibraryArchive({ children }: { children: import('react').ReactNode }) {
+export function MediaLibraryArchive({ children, focusId }: { children: ReactNode; focusId?: string | null }) {
   const { caps, notice, retry } = useArchive();
   const [archive, setArchive] = useState(false);
-  return <>
-    {(caps?.enabled || notice || archive) && <nav aria-label="أقسام مكتبة الوسائط" className="mb-4 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-      <button type="button" aria-pressed={!archive} className={archive ? button : primary} onClick={() => setArchive(false)}>
-        <LibraryBig size={16} aria-hidden="true" />مكتبة الوسائط
-      </button>
-      <button type="button" aria-pressed={archive} className={archive ? primary : button} onClick={() => setArchive(true)}>
-        <Archive size={16} aria-hidden="true" />الأرشيف
-      </button>
-    </nav>}
-    {!archive ? children : notice ? <section role="alert" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
-      <h2 className="font-bold">تعذّر الاتصال بالأرشيف</h2>
-      <p className="text-sm text-slate-700">{notice}</p>
-      <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
-    </section> : !caps ? <p role="status">جارٍ الاتصال بالأرشيف…</p> : caps.enabled ? <Browser caps={caps} />
-      : <p className="text-sm text-slate-700">الأرشيف غير متاح لهذا الحساب.</p>}
-  </>;
+  const libraryId = useId();
+  const archiveId = useId();
+  useEffect(() => {
+    if (focusId) setArchive(false);
+  }, [focusId]);
+  return <div className="min-w-0 space-y-4">
+    <header className="space-y-3 border-b border-slate-200 pb-3">
+      <div className="min-w-0">
+        <h1 className="text-xl font-bold text-slate-900">مكتبة الوسائط</h1>
+        <p className="mt-1.5 text-sm text-slate-600">الصور والفيديو والصوت والوثائق، مع الوسوم والبحث.</p>
+      </div>
+      {(caps?.enabled || notice || archive) && <nav aria-label="أقسام مكتبة الوسائط"
+        className="grid w-full grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-fit">
+        <button type="button" aria-pressed={!archive} aria-controls={libraryId} className={archive ? button : primary} onClick={() => setArchive(false)}>
+          <LibraryBig size={16} className="shrink-0" aria-hidden="true" />مكتبة الوسائط
+        </button>
+        <button type="button" aria-pressed={archive} aria-controls={archiveId} className={archive ? primary : button} onClick={() => setArchive(true)}>
+          <Archive size={16} className="shrink-0" aria-hidden="true" />الأرشيف
+        </button>
+      </nav>}
+    </header>
+    <div id={libraryId} hidden={archive}>{children}</div>
+    <div id={archiveId} hidden={!archive}>
+      {archive && (notice ? <section role="alert" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="font-bold">تعذّر الاتصال بالأرشيف</h2>
+        <p className="text-sm text-slate-700">{notice}</p>
+        <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
+      </section> : !caps ? <p role="status">جارٍ الاتصال بالأرشيف…</p> : caps.enabled ? <Browser caps={caps} />
+        : <p className="text-sm text-slate-700">الأرشيف غير متاح لهذا الحساب.</p>)}
+    </div>
+  </div>;
 }

@@ -46,6 +46,19 @@ describe('stored secrets', () => {
     finally { reopened.close(); }
   });
 
+  it('keeps the Archive integration credential encrypted on disk', () => {
+    const database = new NewsroomDatabase(dataDir, undefined, undefined, undefined, { key });
+    const archiveKey = 'integrations.mediaArchive.credentials';
+    const raw = new Database(path.join(dataDir, 'newsroom.sqlite'), { readonly: true, fileMustExist: true });
+    try {
+      database.setMeta(archiveKey, credential);
+      expect(database.getMeta(archiveKey)).toEqual(credential);
+      const stored = raw.prepare('SELECT value FROM meta WHERE key = ?').pluck().get(archiveKey);
+      expect(stored).toMatch(/^enc:v1:/);
+      expect(stored).not.toContain('existing-test-value');
+    } finally { raw.close(); database.close(); }
+  });
+
   it('restores an encrypted authenticator secret with the previous key and protects it with the active key', async () => {
     const id = 'restore-test-user';
     const secret = 'JBSWY3DPEHPK3PXP';

@@ -16,6 +16,8 @@ export interface DropboxCredentials {
   teamRootNamespaceId?: string;
   /** The member ID was resolved from the token's authorizing administrator. */
   automaticTeamMember?: boolean;
+  /** A user OAuth token can access the Team Space using Path-Root without impersonating the user. */
+  useTeamSpace?: boolean;
 }
 
 interface DropboxAccount {
@@ -211,6 +213,8 @@ export class DropboxClient {
       if (/not_found/.test(summary)) throw new DropboxError(404, 'الملف غير موجود في Dropbox', summary);
       if (/insufficient_space/.test(summary)) throw new DropboxError(507, 'مساحة Dropbox ممتلئة', summary);
       if (/^invalid_root(\/|$)/.test(summary)) throw new DropboxError(409, 'تغيّر جذر مساحة Dropbox. تحقق من مسارات ملفات المكتبة ثم جدّد الربط.', 'invalid_root');
+      if (/^missing_scope(\/|$)/.test(summary)) throw new DropboxError(403, 'التفويض الحالي لا يمنح إذن العملية في Dropbox. جدّد التفويض ثم أعد المحاولة.', 'missing_scope');
+      if (/^path\/no_permission(\/|$)/.test(summary)) throw new DropboxError(403, 'عضو Dropbox المختار لا يملك صلاحية العملية في المجلد المشترك.', 'path/no_permission');
       throw new DropboxError(res.status, 'تعذر إكمال الطلب في Dropbox', summary);
     }
     return res;
@@ -221,11 +225,15 @@ export class DropboxClient {
     const res = await this.raw(`${this.hosts.api}/2/users/get_current_account`, { signal, headers });
     const body: any = await res.json();
     const name = String(body?.name?.display_name || body?.email || 'Dropbox');
-    if (!teamMemberId) return { name, id: body?.account_id };
-    if (body?.disabled || (body?.team_member_id && body.team_member_id !== teamMemberId)) {
+    if (!teamMemberId && !this.creds.useTeamSpace) return { name, id: body?.account_id };
+    if (body?.disabled || (teamMemberId && body?.team_member_id && body.team_member_id !== teamMemberId)) {
       throw new DropboxError(400, 'عضو Dropbox المحدد غير نشط أو غير متاح لهذا التفويض.', 'invalid_team_member');
     }
-    const rootNamespaceId = body?.root_info?.root_namespace_id;
+    const root = body?.root_info;
+    const rootNamespaceId = root?.root_namespace_id;
+    if (this.creds.useTeamSpace && root?.['.tag'] !== 'team') {
+      throw new DropboxError(400, 'التفويض الحالي لا يعرّف مساحة فريق. اختر الحساب التلقائي أو جدّد تفويض عضو الفريق.', 'invalid_root');
+    }
     if (typeof rootNamespaceId !== 'string' || !/^\d+$/.test(rootNamespaceId)) {
       throw new DropboxError(400, 'تعذر تحديد جذر مساحة Dropbox للعضو المختار.', 'invalid_root');
     }
@@ -282,12 +290,12 @@ export class DropboxClient {
 
   private async selectAccount(signal: AbortSignal): Promise<DropboxAccount> {
     if (this.creds.teamMemberId) return this.teamAccount(signal, this.creds.teamMemberId);
-    if (this.creds.teamRootNamespaceId) return this.teamAccount(signal);
+    if (this.creds.teamRootNamespaceId && !this.creds.useTeamSpace) return this.teamAccount(signal);
     try {
       return await this.currentAccount(signal);
     } catch (error) {
       if (teamTokenNeedsMember(error)) return this.teamAccount(signal);
-      if (!dropboxMissingScope(error)) throw error;
+      if (this.creds.useTeamSpace || !dropboxMissingScope(error)) throw error;
     }
     // Older user-linked grants may have file scopes without account_info.read.
     try {

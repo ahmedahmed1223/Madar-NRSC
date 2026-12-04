@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
-test('browses archive materials and attaches a timed reference without leaving the editor', async ({ browser }) => {
+test('browses archive materials and attaches a timed reference without leaving the editor', async ({ browser }, testInfo) => {
   const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const video = readFileSync(resolve('tests/fixtures/archive-timing.webm'));
   const title = 'مقابلة من أرشيف الاختبار';
@@ -45,12 +45,38 @@ test('browses archive materials and attaches a timed reference without leaving t
     });
 
     await page.goto('/media');
-    await page.getByRole('navigation', { name: 'أقسام مكتبة الوسائط' }).getByRole('button', { name: 'الأرشيف', exact: true }).click();
+    const libraryHeading = page.getByRole('heading', { name: 'مكتبة الوسائط', level: 1 });
+    const librarySearch = page.getByRole('searchbox', { name: 'البحث في مكتبة الوسائط' });
+    const switcher = page.getByRole('navigation', { name: 'أقسام مكتبة الوسائط' });
+    const archiveTab = switcher.getByRole('button', { name: 'الأرشيف', exact: true });
+    await librarySearch.fill('بحث يبقى في المكتبة');
+    await archiveTab.click();
+    await expect(libraryHeading).toBeVisible();
+    await expect(librarySearch).toBeHidden();
     await expect(page.getByRole('heading', { name: 'تعذّر الاتصال بالأرشيف' })).toBeVisible();
     outage = false;
     await page.getByRole('button', { name: 'إعادة الاتصال' }).click();
     const archive = page.getByRole('region', { name: 'أرشيف الوسائط' });
     await expect(archive.getByText(title, { exact: true })).toBeVisible();
+    const itemPreview = archive.getByRole('button', { name: 'التفاصيل والمعاينة' });
+    await itemPreview.click();
+    const closePreview = archive.getByRole('button', { name: 'إغلاق المعاينة' });
+    await expect(closePreview).toBeVisible();
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect((await closePreview.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      if (width === 390 || width === 1440) {
+        await page.screenshot({ path: testInfo.outputPath('archive-' + width + '.png') });
+      }
+    }
+    await closePreview.click();
+    await expect(itemPreview).toBeFocused();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await switcher.getByRole('button', { name: 'مكتبة الوسائط', exact: true }).click();
+    await expect(librarySearch).toHaveValue('بحث يبقى في المكتبة');
+    await expect(archive).toHaveCount(0);
+    await archiveTab.click();
     await archive.getByRole('button', { name: 'داخل التفريغ' }).click();
     await archive.getByRole('searchbox', { name: 'عبارة البحث' }).fill('تفريغ');
     await archive.getByRole('button', { name: 'بحث', exact: true }).click();

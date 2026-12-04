@@ -181,3 +181,37 @@ it('lets system admins register two separate Drive accounts and test the configu
   }
   await operator.get(url + '/' + second.body.data.id).expect(404);
 });
+
+
+it('shares one destination across stations while enforcing station and role exceptions on direct access', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const gaza = await loginAgent(server.app, 'media@akhbar.tv');
+  const beirutRow = server.db.getRow('users', 'usr-6')!;
+  const beirut = await loginAgent(server.app, beirutRow.d.email);
+  const config = url + '/configuration';
+  const settings = await admin.get(config).expect(200);
+  expect(settings.body.data.allStations).toBe(true);
+  const draft = { label: 'وسائط المحطات', remote: 'drive-news', stationId: '*', writable: false, root: 'Shared/Team' };
+  const first = await admin.post(config).set(headers).send({ ...draft, excludedStationIds: ['beirut'] }).expect(201);
+  const second = await admin.post(config).set(headers).send({ ...draft, root: 'Shared/Editors', excludedRoleIds: ['role-media'] }).expect(201);
+  const stationPath = url + '/' + first.body.data.id;
+  const rolesPath = url + '/' + second.body.data.id;
+  try {
+    await gaza.get(stationPath).expect(200);
+    await gaza.post(stationPath + '/entry').set(headers).send({ operation: 'mkdir', folder: '', name: 'محاولة' }).expect(403);
+    await beirut.get(stationPath).expect(404);
+    await beirut.get(stationPath + '/download').query({ folder: '', name: 'محاولة.pdf' }).expect(404);
+    await gaza.get(rolesPath).expect(404);
+    await beirut.get(rolesPath).expect(200);
+    await admin.post(config).set(headers).send({ ...draft, excludedRoleIds: ['unknown-role'] }).expect(400);
+    await admin.post(config).set(headers).send({ ...draft, excludedStationIds: ['gaza', 'beirut', 'main'] }).expect(400);
+    const roleList = (await admin.get(config).expect(200)).body.data.destinations;
+    expect(roleList).toContainEqual(expect.objectContaining({ id: second.body.data.id, excludedRoleIds: ['role-media'] }));
+    server.db.writeRow('users', beirutRow.id, { ...beirutRow.d, role: 'ADMIN', stationId: 'beirut' }, beirutRow.p, null);
+    await beirut.post(config).set(headers).send({ ...draft, root: 'Shared/Unauthorized' }).expect(403);
+  } finally {
+    server.db.writeRow('users', beirutRow.id, beirutRow.d, beirutRow.p, null);
+    await admin.delete(config + '/' + first.body.data.id).set(headers).expect(200);
+    await admin.delete(config + '/' + second.body.data.id).set(headers).expect(200);
+  }
+});

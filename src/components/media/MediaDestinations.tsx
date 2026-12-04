@@ -7,9 +7,12 @@ import { matchesQuery } from '../../shared/search';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import { departmentsOf } from '../../shared/departments';
+import { ALL_STORAGE_STATIONS, storageDestinationServesStation, type StorageDestinationScope } from '../../shared/storage';
+import { findUserRole } from '../../shared/rbac';
+import { RbacService } from '../../services/rbacService';
 import { stationsOf, stationGroupsOf, stationScope } from '../../shared/stations';
 
-interface Destination { id: string; label: string; provider: 'dropbox' | 'gdrive' | 'smb'; stationId: string; writable: boolean; canRemoveFolders?: boolean }
+interface Destination extends StorageDestinationScope { id: string; label: string; provider: 'dropbox' | 'gdrive' | 'smb'; writable: boolean; canRemoveFolders?: boolean }
 interface Entry { name: string; folder: boolean; size: number; modifiedAt: string; ambiguous?: boolean }
 interface Recipient { type: 'user' | 'department'; id: string }
 const kinds = { video: 'الفيديو', audio: 'الصوت', image: 'الصور', document: 'الوثائق' };
@@ -121,10 +124,21 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
   const lastPage = Math.max(0, Math.ceil(visible.length / pageLength) - 1);
   const currentPage = Math.min(page, lastPage);
   const settings = apiService.getSettings();
-  const users = isAdmin && recipientType === 'user' && destination ? apiService.getUsers().filter(u => u.isActive !== false && !u.deletedAt &&
-    stationScope(stationsOf(settings), u, stationGroupsOf(settings)).has(destination.stationId)) : [];
-  const departments = isAdmin && recipientType === 'department' ? departmentsOf(settings)
-    .filter(d => !d.archived && (!d.stationIds?.length || d.stationIds.includes(destination?.stationId ?? ''))) : [];
+  const stations = stationsOf(settings);
+  const roles = RbacService.getRoleDefinitions();
+  const users = isAdmin && recipientType === 'user' && destination ? apiService.getUsers().filter(user => {
+    if (user.isActive === false || user.deletedAt) return false;
+    const role = findUserRole(user, roles)?.id;
+    const base = roles.find(item => item.isSystemRole && item.roleCode === user.role)?.id;
+    if (destination.excludedRoleIds?.some(id => id === role || id === base)) return false;
+    const scope = stationScope(stations, user, stationGroupsOf(settings));
+    if (destination.stationId === ALL_STORAGE_STATIONS && user.stationId) {
+      return scope.has(user.stationId) && storageDestinationServesStation(destination, user.stationId);
+    }
+    return [...scope].some(id => storageDestinationServesStation(destination, id));
+  }) : [];
+  const departments = isAdmin && recipientType === 'department' && destination ? departmentsOf(settings)
+    .filter(item => !item.archived && (!item.stationIds?.length || item.stationIds.some(id => storageDestinationServesStation(destination, id)))) : [];
 
   return <Modal isOpen onClose={() => { if (!busy && !file) onClose(); }} maxWidth="4xl" title="مجلدات التخزين المتصلة">
     <div className="space-y-3">

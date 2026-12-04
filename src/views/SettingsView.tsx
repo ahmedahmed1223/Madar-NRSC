@@ -40,7 +40,7 @@ import { SystemMonitor } from '../components/settings/SystemMonitor';
 import { BackupReadinessSummary } from '../components/settings/BackupReadinessSummary';
 import { AppUpdatesPanel } from '../components/settings/AppUpdatesPanel';
 import { StorageSettings } from '../components/settings/StorageSettings';
-import { ContributorDropLinkSettings } from '../components/settings/ContributorDropLinkSettings';
+import { getStorageTabForHash } from '../components/settings/StorageWorkflowTabs';
 import { BulletinTypesSettings } from '../components/settings/BulletinTypesSettings';
 import { ProgramTypesSettings } from '../components/settings/ProgramTypesSettings';
 import { dataStore } from '../services/dataStore';
@@ -145,7 +145,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (workLogOnly) return 'workLog';
     if (isSettingsSection(initialSection)) return initialSection;
     // Back from a cloud provider's consent page (see StorageSettings).
-    if (new URLSearchParams(window.location.search).has('storage')) return 'storage';
+    if (new URLSearchParams(window.location.search).has('storage') || getStorageTabForHash(window.location.hash)) return 'storage';
     try {
       const saved = localStorage.getItem(SETTINGS_SECTION_KEY);
       return isSettingsSection(saved) && (saved !== 'workLog' || canManageWorkLog) ? saved : 'system';
@@ -779,12 +779,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'departments' && <DepartmentsSettings />}
       {section === 'structure' && <OrgStructureSettings onOpenSection={(next) => void chooseSection(next)} />}
       {section === 'monitor' && <SystemMonitor />}
-      {section === 'storage' && (
-        <div className="space-y-6">
-          <SettingsPanelTarget id="providers"><StorageSettings /></SettingsPanelTarget>
-          <SettingsPanelTarget id="drop-links"><ContributorDropLinkSettings /></SettingsPanelTarget>
-        </div>
-      )}
+      {section === 'storage' && <StorageSettings />}
       {section === 'categories' && (
       <div className="bg-white p-6 sm:p-7 rounded-2xl border border-slate-200 shadow-2xs space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">

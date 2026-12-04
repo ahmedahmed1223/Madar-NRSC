@@ -60,9 +60,9 @@ export const storageClient = {
   async dropboxAuthorizeUrl(appKey: string): Promise<string> {
     return (await apiFetch<{ data: { url: string } }>('/api/v1/storage/dropbox/authorize-url', { method: 'POST', json: { appKey } })).data.url;
   },
-  async connectDropbox(appKey: string, appSecret: string, credential: string | { refreshToken: string }, teamMemberId?: string): Promise<StorageStatus> {
+  async connectDropbox(appKey: string, appSecret: string, credential: string | { refreshToken: string }, teamMemberId?: string, useTeamSpace = false): Promise<StorageStatus> {
     const authorization = typeof credential === 'string' ? { code: credential } : credential;
-    const account = teamMemberId ? { accountMode: 'member', teamMemberId } : {};
+    const account = teamMemberId ? { accountMode: 'member', teamMemberId } : useTeamSpace ? { accountMode: 'team-space' } : {};
     return (await apiFetch<{ data: StorageStatus }>('/api/v1/storage/dropbox/connect', { method: 'POST', json: { appKey, appSecret, ...authorization, ...account }, signal: AbortSignal.timeout(27_000) })).data;
   },
   async disconnect(provider: CloudProviderId): Promise<StorageStatus> {

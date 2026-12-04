@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
+import { previewModuleAccess } from '../../src/shared/permissionsWorkspace';
+import { departmentsOf } from '../../src/shared/departments';
 import { buildAuthContext } from '../../src/server/auth';
 import { canRead, POLICIES } from '../../src/server/policy';
 let server: Awaited<ReturnType<typeof createTestServer>>;
@@ -308,4 +310,81 @@ it('rejects forged department administrative grants', async () => {
 it('refuses an ordinary employee access to the workspace', async () => {
   const viewer = await loginAgent(server.app, 'producer@akhbar.tv');
   expect((await viewer.get('/api/v1/admin/permissions')).status).toBe(403);
+});
+
+
+it('lets a scoped general manager manage delegated permissions without granting profile edits or access to other stations', async () => {
+  const fixture = await createTestServer();
+  try {
+    const { db } = fixture;
+    const settings = db.getRow('settings', 'singleton')!;
+    const stationSettings = { ...settings.d, stations: [
+      { id: 'main', name: 'الرئيسية', isMain: true }, { id: 'gaza', name: 'غزة', linkedIds: [] },
+      { id: 'beirut', name: 'بيروت', linkedIds: [] }, { id: 'istanbul', name: 'إسطنبول', linkedIds: [] },
+    ] };
+    db.writeRow('settings', 'singleton', stationSettings, settings.p, null);
+    const users = db.listCollection('users');
+    const manager = users.find(r => r.d.email === 'producer@akhbar.tv')!;
+    const editor = users.find(r => r.d.email === 'editor@akhbar.tv')!;
+    const reporter = users.find(r => r.d.email === 'reporter@akhbar.tv')!;
+    db.writeRow('users', manager.id, { ...manager.d, role: 'GENERAL_MANAGER', stationId: 'gaza',
+      managedStationIds: ['beirut'], customPermissions: ['users.manage_roles_permissions'] }, manager.p, null);
+    db.writeRow('users', editor.id, { ...editor.d, stationId: 'beirut' }, editor.p, null);
+    db.writeRow('users', reporter.id, { ...reporter.d, stationId: 'istanbul' }, reporter.p, null);
+
+    const actor = await loginAgent(fixture.app, manager.d.email);
+    const recipient = await loginAgent(fixture.app, editor.d.email);
+    expect((await recipient.get('/api/v1/auth/me').expect(200)).body.permissions).toContain('news.breaking_push');
+    const identity = await actor.get('/api/v1/auth/me').expect(200);
+    expect(identity.body.permissions).toContain('users.manage_roles_permissions');
+    expect(identity.body.permissions).not.toContain('users.edit_profile');
+
+    const endpoint = '/api/v1/admin/permissions';
+    const before = (await actor.get(endpoint).expect(200)).body.data;
+    await actor.put(endpoint).set('X-NRCS-Client', 'web').send({
+      version: before.version, kind: 'user', id: editor.id, permissions: ['!news.breaking_push'],
+    }).expect(200);
+    expect((await recipient.get('/api/v1/auth/me').expect(200)).body.permissions).not.toContain('news.breaking_push');
+    const current = (await actor.get(endpoint).expect(200)).body.data;
+    await actor.put(endpoint).set('X-NRCS-Client', 'web').send({
+      version: current.version, kind: 'user', id: reporter.id, permissions: ['!news.breaking_push'],
+    }).expect(403);
+    await actor.put(endpoint).set('X-NRCS-Client', 'web').send({
+      version: current.version, kind: 'user', id: manager.id, permissions: ['users.edit_profile'],
+    }).expect(403);
+    await actor.put(endpoint).set('X-NRCS-Client', 'web').send({
+      version: current.version, kind: 'role', id: 'role-general-manager', permissions: ['users.edit_profile'],
+    }).expect(403);
+    const row = db.getRow('users', editor.id)!;
+    const profile = await actor.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [
+      { c: 'users', op: 'upsert', id: row.id, baseV: row.v, d: { ...row.d, jobTitle: 'مسمى جديد' } },
+    ] }).expect(200);
+    expect(profile.body.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  } finally { fixture.close(); }
+});
+
+it('previews station and inherited department module restrictions with the same inputs as the server', async () => {
+  const fixture = await createTestServer();
+  try {
+    const settings = fixture.db.getRow('settings', 'singleton')!;
+    const role = DEFAULT_ROLE_DEFINITIONS.find(item => item.roleCode === 'GENERAL_MANAGER')!;
+    const config = {
+      ...settings.d,
+      departments: [{ id: 'operations', name: 'العمليات' }, { id: 'field', parentId: 'operations', name: 'عمليات الميدان' }],
+      moduleAccess: {
+        media: { mode: 'everyone', scopes: [{ stationId: 'gaza', departmentId: 'operations', descendants: true, mode: 'disabled' }] },
+        news: { mode: 'selected', audiences: [{ stationIds: ['gaza'], departmentIds: ['field'] }] },
+        programmes: { mode: 'disabled' }, bulletins: { mode: 'disabled' },
+      },
+    };
+    fixture.db.writeRow('settings', 'singleton', config, settings.p, null);
+    const actor = { ...fixture.db.getRow('users', 'usr-2')!.d, role: 'GENERAL_MANAGER', departmentId: 'field', stationId: 'gaza' };
+    const auth = buildAuthContext(fixture.db, actor, 'permission-preview');
+    expect(auth.can('media.view')).toBe(true);
+    expect(previewModuleAccess(config.moduleAccess, 'media', actor, role.id, departmentsOf(config))).toBe(auth.moduleAllowed?.('media'));
+    expect(previewModuleAccess(config.moduleAccess, 'media', actor, role.id, departmentsOf(config))).toBe(false);
+    expect(previewModuleAccess(config.moduleAccess, 'news', actor, role.id, departmentsOf(config))).toBe(auth.moduleAllowed?.('news'));
+    expect(previewModuleAccess(config.moduleAccess, 'news', actor, role.id, departmentsOf(config))).toBe(true);
+    expect(previewModuleAccess(config.moduleAccess, 'on-air', actor, role.id, departmentsOf(config))).toBe(false);
+  } finally { fixture.close(); }
 });

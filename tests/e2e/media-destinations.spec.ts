@@ -102,3 +102,53 @@ test('a system admin attaches two Drive accounts from mobile storage settings', 
     await session.close();
   }
 });
+
+
+test('a mobile admin renames a storage account and configures the archive without retrieving a private key', async ({ browser }) => {
+  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+  const { page } = session;
+  let name = 'حساب التحرير';
+  let archiveSaved = false;
+  const origin = 'http://mediadb-internal:3000';
+  try {
+    await page.route('**/api/v1/storage/destinations/configuration**', async route => {
+      if (route.request().method() === 'PUT') {
+        const json = route.request().postDataJSON();
+        expect(json).toMatchObject({ label: 'تحرير المحطة', clientId: '', clientSecret: '', refreshToken: '' });
+        name = json.label;
+        await route.fulfill({ json: { data: true } });
+        return;
+      }
+      await route.fulfill({ json: { data: { destinations: [], stations: [],
+        accounts: [{ remote: 'madar-account-fixture', provider: 'gdrive', native: true, label: name, folderId: 'test-folder' }] } } });
+    });
+    await page.route('**/api/v1/media-archive/settings', async route => {
+      if (route.request().method() === 'PUT') {
+        expect(route.request().postDataJSON()).toEqual({ origin, privateKey: 'fixture-pem-for-browser-mock-only' });
+        archiveSaved = true;
+      }
+      await route.fulfill({ json: { origin: archiveSaved ? origin : '', hasKey: archiveSaved,
+        publicKey: archiveSaved ? 'fixture-public-key' : undefined, canSave: true, allowedOrigins: [origin] } });
+    });
+    await page.route('**/api/v1/media-archive/status', route => route.fulfill({ json: { state: archiveSaved ? 'ready' : 'missing' } }));
+    await page.goto('/settings');
+    await page.getByRole('combobox', { name: 'قسم الإعدادات' }).selectOption({ label: 'التخزين' });
+    await page.getByText('حسابات التخزين والوجهات المتصلة', { exact: true }).click();
+    await page.getByRole('button', { name: 'تعديل الحساب' }).click();
+    await page.getByRole('textbox', { name: 'اسم الحساب في مدار' }).fill('تحرير المحطة');
+    await page.getByRole('button', { name: 'حفظ التعديلات' }).click();
+    await expect(page.getByText('تحرير المحطة', { exact: true })).toBeVisible();
+
+    await page.getByRole('tab', { name: 'اتصال الخدمات' }).click();
+    await page.getByText('ربط أرشيف MediaDB', { exact: true }).click();
+    const key = page.getByRole('textbox', { name: 'مفتاح التوقيع الخاص (PEM)', exact: true });
+    await key.fill('fixture-pem-for-browser-mock-only');
+    await page.getByRole('button', { name: 'حفظ إعداد الربط' }).click();
+    await expect(key).toHaveValue('');
+    await page.getByRole('button', { name: 'فحص ربط الأرشيف' }).click();
+    await expect(page.getByText('نجح الاتصال. MediaDB يمنح حسابك الوصول إلى الأرشيف.')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  } finally {
+    await session.close();
+  }
+});

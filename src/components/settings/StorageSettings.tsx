@@ -17,6 +17,9 @@ import { MediaArchiveStatus } from './MediaArchiveStatus';
 import { StorageDestinationSettings } from './StorageDestinationSettings';
 import { MediaDestinations } from '../media/MediaDestinations';
 import { RbacService } from '../../services/rbacService';
+import { ContributorDropLinkSettings } from './ContributorDropLinkSettings';
+import { getStorageTabForHash, StorageWorkflowPanel, StorageWorkflowTabs, type StorageTabId } from './StorageWorkflowTabs';
+import { FormSaveBar } from '../common/FormSaveBar';
 
 const INPUT = 'w-full min-h-11 px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm text-slate-900';
 const BTN = 'min-h-11 px-4 rounded-lg text-sm font-bold inline-flex items-center gap-2 disabled:opacity-50';
@@ -80,10 +83,16 @@ function DropboxCheckAccount({ result }: { result: DropboxVerification }) {
  */
 export function StorageSettings() {
   const [destinationsOpen, setDestinationsOpen] = useState(false);
+  const [tab, setTab] = useState<StorageTabId>(() => {
+    const address = new URL(window.location.href);
+    if (address.searchParams.has('storage')) return 'connections';
+    return getStorageTabForHash(address.hash) ?? 'destinations';
+  });
   const currentUser = apiService.getCurrentUser();
   const canBrowseDestinations = RbacService.hasPermission(currentUser, 'media.view');
   const canConfigureDestinations = canBrowseDestinations && ['ADMIN', 'SUPER_ADMIN'].includes(currentUser.role);
   const destinationPanel = useRef<HTMLDetailsElement>(null);
+  const dropboxAuthorization = useRef<HTMLDetailsElement>(null);
   const [copyFailures, setCopyFailures] = useState<Awaited<ReturnType<typeof storageClient.queue>>['lastErrors']>();
   const [settings, setSettings] = useState<ResolvedStorageSettings>(() => storageOf(apiService.getSettings()));
   const [baseline, setBaseline] = useState(() => JSON.stringify(storageOf(apiService.getSettings())));
@@ -129,8 +138,17 @@ export function StorageSettings() {
       address.searchParams.delete('storage');
       writeBrowserHistory('replace', window.history.state, address.pathname + address.search + address.hash);
     }
+    const showLinkedTab = () => {
+      const linkedTab = getStorageTabForHash(window.location.hash);
+      if (linkedTab) setTab(linkedTab);
+    };
+    window.addEventListener('hashchange', showLinkedTab);
     const t = window.setInterval(refresh, 30_000);
-    return () => { window.clearInterval(t); backupCheck.abort(); };
+    return () => {
+      window.removeEventListener('hashchange', showLinkedTab);
+      window.clearInterval(t);
+      backupCheck.abort();
+    };
   }, []);
 
   const run = async (label: string, fn: () => Promise<void>) => {
@@ -148,7 +166,7 @@ export function StorageSettings() {
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || !dirty) return;
     const invalid = validateStorage(current);
     if (invalid) return setMessage({ ok: false, text: invalid });
     if (status?.gdrive.serviceAccount && (current.gdrive.enabled || current.gdrive.serviceBrowseEnabled || current.primaryMedia === 'gdrive') &&
@@ -193,6 +211,7 @@ export function StorageSettings() {
       { label: 'مجلد Dropbox', status: result.folder },
       { label: 'قراءة ملفات Dropbox', status: result.read },
       { label: 'كتابة ملفات Dropbox', status: result.write },
+      { label: 'كتابة العضو في المجلد المشترك', status: result.folderWrite },
     ];
     const problem = checks.find(item => item.status && item.status !== 'verified');
     setMessage(problem?.status ? { ok: false, text: problem.label + ' · ' + DROPBOX_CHECK_MESSAGES[problem.status] } : {
@@ -201,36 +220,48 @@ export function StorageSettings() {
   });
   const connectionCheck = dropboxChecks.connection;
   const permissionCheck = dropboxChecks.permissions;
+  const scopeMissing = permissionCheck?.read === 'missing_scope' || permissionCheck?.write === 'missing_scope';
+  const sharedFolderDenied = permissionCheck?.folderWrite === 'folder_denied' || permissionCheck?.write === 'folder_denied';
   const bridgeCommand = `MADAR_URL=${window.location.origin} MADAR_BRIDGE_TOKEN=${token || '<الرمز>'} SHARE_PATH=${settings.share.displayPath || '/mnt/news'} node madar-bridge.mjs`;
 
   return (
-    <>
-    {canConfigureDestinations && <StorageDestinationSettings panelRef={destinationPanel} />}
-    {canConfigureDestinations && <MediaArchiveStatus />}
-    <form onSubmit={save} className="py-4 space-y-8" aria-label="التخزين">
-      <section aria-labelledby="storage-overview" className="space-y-3">
-        <h2 id="storage-overview" className="text-lg font-bold text-slate-900">التخزين</h2>
+    <section className="min-w-0 space-y-4" aria-label="إعدادات التخزين">
+      <StorageWorkflowTabs active={tab} onChange={setTab} />
+      <StorageWorkflowPanel tab="destinations" active={tab}>
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+          <div className="max-w-prose">
+            <h2 className="text-lg font-bold text-slate-900">الحسابات والوجهات</h2>
+            <p className="mt-1 text-sm leading-6 text-slate-700">
+              اربط حساب Drive أو Dropbox، ثم أضف مجلدًا منه كوجهة للمحطات المطلوبة. تظهر الوجهات المتاحة أيضًا في مكتبة الوسائط.
+            </p>
+          </div>
+          {canBrowseDestinations && <button type="button" className={SECONDARY} onClick={() => setDestinationsOpen(true)}>
+            <FolderTree className="size-4" aria-hidden="true" /> تصفح مجلدات التخزين
+          </button>}
+        </div>
+        {canConfigureDestinations && <StorageDestinationSettings panelRef={destinationPanel} />}
+      </StorageWorkflowPanel>
+      <StorageWorkflowPanel tab="retention" active={tab}>
+        <h2 className="text-lg font-bold text-slate-900">أماكن الحفظ والنسخ</h2>
+        <form id="storage-retention-form" onSubmit={save} className="min-w-0 space-y-4" aria-label="الحفظ والنسخ">
         <PrimaryStorageSettings settings={settings} status={status} backups={backupReadiness} disabled={saving}
           onChange={(key, value) => setSettings(previous => key === 'primaryMedia'
             ? { ...previous, primaryMedia: value as PrimaryStorageTarget }
             : { ...previous, primaryBackups: value as PrimaryBackupsTarget, scheduledBackups: value === 'none' ? false : previous.scheduledBackups })}
           onScheduleChange={scheduledBackups => setSettings(previous => ({ ...previous, scheduledBackups }))} />
         <p className="text-sm text-slate-600 max-w-3xl leading-6">
-          عند اختيار خادم مدار للوسائط، تعمل خيارات النسخ الإضافية إلى الخدمات المربوطة أدناه. يمكن تصفّح الملفات الموجودة أصلًا في الخدمة وإضافتها إلى المكتبة من مكانها.
+          عند اختيار خادم مدار للوسائط، يمكن حفظ نسخ إضافية في الخدمات المرتبطة. لتفعيلها، افتح تبويب «اتصال الخدمات».
         </p>
-        {canBrowseDestinations && <button type="button" className={SECONDARY} onClick={() => setDestinationsOpen(true)}>
-          <FolderTree className="h-4 w-4" aria-hidden /> تصفح مجلدات التخزين
-        </button>}
         {statusError && <p role="alert" className="text-sm text-red-700">{statusError}</p>}
-        <dl className="grid grid-cols-2 lg:grid-cols-4 border-y border-slate-200 divide-x divide-x-reverse divide-slate-200">
+        <dl className="grid gap-2 min-[360px]:grid-cols-2 lg:grid-cols-4">
           {[
             { label: 'Dropbox', value: cloudSummary('dropbox'), ok: !!status?.dropbox.connected },
             { label: 'Google Drive', value: cloudSummary('gdrive'), ok: !!status?.gdrive.connected },
             { label: 'المجلد المشترك', value: status?.primaryMedia === 'nas' && status.share.mode === 'direct' ? 'وجهة الوسائط الأساسية' : !status?.share.enabled ? 'غير مفعّل' : status.share.mode === 'direct' ? 'مركّب على الخادم' : status.share.bridgeOnline ? 'الجسر متصل' : status.share.mode === 'bridge' ? 'الجسر غير متصل' : 'بلا جسر', ok: (status?.primaryMedia === 'nas' || !!status?.share.enabled) && (status.share.mode === 'direct' || status.share.bridgeOnline) },
             { label: 'بانتظار النسخ', value: q ? `${q.pending}${q.failed ? ` · ${q.failed} تعذّر` : ''}` : '—', ok: !!q && !q.failed },
           ].map((m) => (
-            <div key={m.label} className="px-4 py-3">
-              <dt className="text-xs text-slate-500">{m.label}</dt>
+            <div key={m.label} className="min-w-0 border-b border-slate-200 py-2">
+              <dt className="text-xs text-slate-600">{m.label}</dt>
               <dd className={`mt-1 text-sm font-bold ${m.ok ? 'text-emerald-800' : 'text-slate-800'}`}>{m.value}</dd>
             </div>
           ))}
@@ -264,10 +295,14 @@ export function StorageSettings() {
             <span className="block text-slate-600">يُحذف ملف الخادم بعد التأكد من وجوده في Dropbox أو Google Drive، ويُقرأ منهما عند فتحه.</span>
           </span>
         </label>}
-      </section>
-
+        </form>
+      </StorageWorkflowPanel>
+      <StorageWorkflowPanel tab="connections" active={tab}>
+        <h2 className="text-lg font-bold text-slate-900">اتصال الخدمات</h2>
+        <p className="max-w-prose text-sm leading-6 text-slate-700">افحص التفويض والوصول قبل تشغيل النسخ إلى الخدمة.</p>
+        <form id="storage-connections-form" onSubmit={save} className="min-w-0 space-y-6" aria-label="ربط خدمات التخزين">
       {/* Dropbox */}
-      <fieldset className="space-y-4 border-t border-slate-200 pt-6" disabled={saving}>
+      <fieldset className="min-w-0 space-y-4 border-t border-slate-200 pt-4" disabled={saving}>
         <legend className="text-lg font-bold text-slate-900 inline-flex items-center gap-2"><Cloud className="w-5 h-5 text-blue-600" aria-hidden="true" /> Dropbox</legend>
         <div className="flex flex-wrap items-center gap-2">
           {status && (status.dropbox.connected ? <StatusChip ok={false}>بيانات الربط محفوظة{status.dropbox.account ? ` · ${status.dropbox.account}` : ''}</StatusChip> : <StatusChip ok={false}>غير مربوط</StatusChip>)}
@@ -296,6 +331,17 @@ export function StorageSettings() {
             </button>
           </div>
           <p className="text-sm text-slate-600">يستخدم الفحص إعدادات Dropbox المحفوظة ويتحقق من الأذونات دون رفع ملفات.</p>
+          {(scopeMissing || sharedFolderDenied) && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <p className="font-bold">{sharedFolderDenied ? 'المجلد المشترك متاح للقراءة، والكتابة غير متاحة لهذا العضو.' : 'التفويض الحالي لا يمنح كل أذونات نقل الملفات.'}</p>
+            <p>{sharedFolderDenied
+              ? 'تحقق من دور العضو في المجلد المشترك، واختر «مساحة الفريق» إذا كان المجلد ضمن Team Space.'
+              : <>إذا كانت الأذونات مفعّلة في Dropbox، جدّد التفويض ليحصل الرمز الحالي على الأذونات المطلوبة. {permissionCheck?.read === 'missing_scope' && <bdi>files.content.read</bdi>}{permissionCheck?.read === 'missing_scope' && permissionCheck?.write === 'missing_scope' && ' و'}{permissionCheck?.write === 'missing_scope' && <bdi>files.content.write</bdi>}</>}</p>
+            {!status?.dropbox.managedByEnvironment && <button type="button" className={SECONDARY} onClick={() => {
+              const panel = dropboxAuthorization.current;
+              if (panel) { panel.open = true; panel.querySelector('summary')?.focus(); }
+            }}>فتح نموذج تجديد التفويض</button>}
+          </div>}
+
           <div aria-live="polite" className="space-y-2">
             {busy.startsWith('dbx-check-') && <p className="text-sm text-slate-600">جارٍ التحقق من Dropbox…</p>}
             {connectionCheck && (
@@ -312,6 +358,7 @@ export function StorageSettings() {
                 {permissionCheck.folder && <DropboxCheckRow label={<>الوصول إلى المجلد <bdi>{permissionCheck.root}</bdi></>} result={permissionCheck.folder} />}
                 {permissionCheck.read && <DropboxCheckRow label="تفويض قراءة الملفات" result={permissionCheck.read} />}
                 {permissionCheck.write && <DropboxCheckRow label="تفويض كتابة الملفات" result={permissionCheck.write} />}
+                {permissionCheck.folderWrite && <DropboxCheckRow label="كتابة العضو في المجلد المشترك" result={permissionCheck.folderWrite} />}
               </dl>
             )}
           </div>
@@ -327,7 +374,7 @@ export function StorageSettings() {
                 setDropboxChecks({});
               })}>فصل Dropbox</button>
             )}
-            <DropboxAuthorization connected={!!status?.dropbox.connected} onFeedback={setMessage} onConnected={next => {
+            <DropboxAuthorization panelRef={dropboxAuthorization} connected={!!status?.dropbox.connected} onFeedback={setMessage} onConnected={next => {
               setStatus(next);
               setDropboxChecks({});
             }} />
@@ -336,7 +383,7 @@ export function StorageSettings() {
       </fieldset>
 
       {/* Google Drive */}
-      <fieldset className="space-y-4 border-t border-slate-200 pt-6" disabled={saving}>
+      <fieldset className="min-w-0 space-y-4 border-t border-slate-200 pt-4" disabled={saving}>
         <legend className="text-lg font-bold text-slate-900 inline-flex items-center gap-2"><Cloud className="w-5 h-5 text-blue-600" aria-hidden="true" /> Google Drive</legend>
         <div className="flex flex-wrap items-center gap-2">
           {status?.gdrive.connected ? <StatusChip ok><CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> {status.gdrive.serviceAccount ? 'مُعدّ بحساب خدمة' : 'مربوط بحساب'} {status.gdrive.account || 'Google'}</StatusChip> : <StatusChip ok={false}>غير مربوط</StatusChip>}
@@ -416,7 +463,7 @@ export function StorageSettings() {
       </fieldset>
 
       {/* Shared folder */}
-      <fieldset className="space-y-4 border-t border-slate-200 pt-6" disabled={saving}>
+      <fieldset className="min-w-0 space-y-4 border-t border-slate-200 pt-4" disabled={saving}>
         <legend className="text-lg font-bold text-slate-900 inline-flex items-center gap-2"><FolderTree className="w-5 h-5 text-blue-600" aria-hidden="true" /> المجلد المشترك على شبكة المحطة (SMB)</legend>
         <p className="text-sm text-slate-600 max-w-3xl leading-6">
           للزملاء داخل شبكة المحطة: عند الرفع يظهر لهم خيار «احفظ نسخة في المجلد المشترك». يكتب في المجلد «جسر مدار» — برنامج صغير يعمل على جهاز داخل الشبكة يرى المجلد — أو الخادم نفسه إن كان المجلد مركّباً عليه. الجسر يرسل أيضاً قائمة ملفات المجلد ليُبحث فيها من المكتبة.
@@ -493,19 +540,23 @@ export function StorageSettings() {
         )}
       </fieldset>
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-4">
-        <button type="submit" className={PRIMARY} disabled={!dirty || saving}>
-          <Save className="w-4 h-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ...' : 'حفظ إعدادات التخزين'}
+        </form>
+        {canConfigureDestinations && <MediaArchiveStatus />}
+      </StorageWorkflowPanel>
+      <StorageWorkflowPanel tab="links" active={tab}>
+        <ContributorDropLinkSettings />
+      </StorageWorkflowPanel>
+      {message && <p className={'text-sm font-semibold ' + (message.ok ? 'text-emerald-800' : 'text-red-700')}>{message.text}</p>}
+      {(dirty || saving) && <FormSaveBar saving={saving} status={dirty ? 'تعديلات التخزين بانتظار الحفظ' : undefined}>
+        <button type="submit" form={tab === 'connections' ? 'storage-connections-form' : 'storage-retention-form'} className={PRIMARY} disabled={!dirty || saving}>
+          <Save className="size-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ…' : 'حفظ إعدادات التخزين'}
         </button>
-        {message && (
-          <p className={`text-sm font-semibold ${message.ok ? 'text-emerald-800' : 'text-red-700'}`}>{message.text}</p>
-        )}
-      </div>
-    </form>
+      </FormSaveBar>}
         {destinationsOpen && <MediaDestinations userId={currentUser.id} isAdmin={canConfigureDestinations}
           canManage={RbacService.hasPermission(currentUser, 'media.delete')} onClose={() => setDestinationsOpen(false)}
           onConfigure={canConfigureDestinations ? () => {
             setDestinationsOpen(false);
+            setTab('destinations');
             const panel = destinationPanel.current;
             if (!panel) return;
             panel.open = true;
@@ -514,6 +565,6 @@ export function StorageSettings() {
               panel.scrollIntoView({ block: 'nearest' });
             });
           } : undefined} />}
-    </>
+    </section>
   );
 }

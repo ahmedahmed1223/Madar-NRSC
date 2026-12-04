@@ -19,7 +19,7 @@ function accounts(db: NewsroomDatabase): Account[] {
 }
 
 export function publicStorageAccounts(db: NewsroomDatabase) {
-  return accounts(db).map(({ remote, label, provider, accountName }) => ({ remote, label, provider, accountName, native: true as const }));
+  return accounts(db).map(({ remote, label, provider, accountName, folderId }) => ({ remote, label, provider, accountName, folderId, native: true as const }));
 }
 
 function build(account: Credentials): Clients {
@@ -59,20 +59,37 @@ function field(value: unknown, max: number) {
 
 export async function saveStorageAccount(db: NewsroomDatabase, body: Record<string, unknown>, remote?: string) {
   const label = field(body.label, 100);
-  const clientId = field(body.clientId, 300);
-  const clientSecret = field(body.clientSecret, 400);
-  const refreshToken = field(body.refreshToken, 4096);
+  const submitted = {
+    clientId: field(body.clientId, 300),
+    clientSecret: field(body.clientSecret, 400),
+    refreshToken: field(body.refreshToken, 4096),
+  };
   const previous = remote ? accounts(db).find(row => row.remote === remote) : undefined;
+  if (remote && !previous) throw new UploadError(404, 'الحساب غير موجود');
   const folderId = field(body.folderId, 200) || previous?.folderId || 'root';
   const provider = body.provider;
-  if (!label || !clientId || !clientSecret || !refreshToken ||
-      (typeof body.folderId === 'string' && body.folderId.length > 200) || !/^[A-Za-z0-9_-]+$/.test(folderId) || (provider !== 'gdrive' && provider !== 'dropbox')) {
-    throw new UploadError(400, 'أدخل الاسم ومعرّف التطبيق وسرّه ورمز التحديث الصحيح');
+  const bounds = { clientId: 300, clientSecret: 400, refreshToken: 4096, folderId: 200 } as const;
+  if (!label || Object.entries(bounds).some(([name, max]) =>
+      body[name] !== undefined && (typeof body[name] !== 'string' || body[name].length > max)) ||
+      !/^[A-Za-z0-9_-]+$/.test(folderId) || (provider !== 'gdrive' && provider !== 'dropbox')) {
+    throw new UploadError(400, 'أدخل الاسم وبيانات الربط بصيغة صحيحة');
   }
-  if (remote && !previous) throw new UploadError(404, 'الحساب غير موجود');
   if (previous && (previous.provider !== provider || (provider === 'gdrive' && previous.folderId !== folderId))) {
     throw new UploadError(409, 'عرّف حسابًا جديدًا عند تغيير الخدمة أو جذر Drive');
   }
+  if (previous && !Object.values(submitted).some(Boolean)) {
+    db.transaction(() => {
+      db.lockMeta(key, '[]');
+      const rows = accounts(db);
+      if (!rows.some(row => row.remote === previous.remote)) throw new UploadError(404, 'الحساب غير موجود');
+      db.setMeta(key, JSON.stringify(rows.map(row => row.remote === previous.remote ? { ...row, label } : row)));
+    });
+    return publicStorageAccounts(db).find(item => item.remote === previous.remote)!;
+  }
+  const clientId = submitted.clientId || (previous?.provider === 'gdrive' ? previous.credentials.clientId : previous?.credentials.appKey);
+  const clientSecret = submitted.clientSecret || (previous?.provider === 'gdrive' ? previous.credentials.clientSecret : previous?.credentials.appSecret);
+  const refreshToken = submitted.refreshToken || previous?.credentials.refreshToken;
+  if (!clientId || !clientSecret || !refreshToken) throw new UploadError(400, 'أدخل معرّف التطبيق وسرّه ورمز التحديث');
   const input: Credentials = provider === 'gdrive' ? { provider, folderId, credentials: { clientId, clientSecret, refreshToken } }
     : { provider, credentials: { appKey: clientId, appSecret: clientSecret, refreshToken } };
   const probe = build(input);
@@ -96,7 +113,7 @@ export async function saveStorageAccount(db: NewsroomDatabase, body: Record<stri
   db.transaction(() => {
     db.lockMeta(key, '[]');
     const rows = accounts(db);
-    if (previous && !rows.some(row => row.remote === id && row.identity === identity)) throw new UploadError(409, 'تغيّر الحساب أثناء الفحص');
+    if (previous && !rows.some(row => row.remote === id && JSON.stringify(row) === JSON.stringify(previous))) throw new UploadError(409, 'تغيّر الحساب أثناء الفحص');
     if (!previous && rows.length >= 40) throw new UploadError(409, 'الحد الأقصى 40 حسابًا');
     db.setMeta(key, JSON.stringify([...rows.filter(row => row.remote !== id), {
       ...input, remote: id, label, identity, accountName: account.name,

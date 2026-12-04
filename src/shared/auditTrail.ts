@@ -36,6 +36,14 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   STATION_CHANGE: 'تعديل المحطات', STATION_REMOVE: 'حذف محطة', DEPARTMENT_CHANGE: 'تعديل الأقسام الإدارية',
   BROADCAST_LOCK: 'تفعيل قفل البث', BROADCAST_UNLOCK: 'رفع قفل البث',
   STORAGE_UPDATE: 'تعديل التخزين',
+  STORAGE_CONNECTED: 'ربط خدمة تخزين', STORAGE_DISCONNECTED: 'فصل خدمة تخزين',
+  STORAGE_ACCOUNT_SAVED: 'حفظ حساب تخزين', STORAGE_ACCOUNT_REMOVED: 'فصل حساب تخزين',
+  STORAGE_DESTINATION_ADDED: 'إضافة وجهة تخزين', STORAGE_DESTINATION_REMOVED: 'فصل وجهة تخزين',
+  STORAGE_FILE_UPLOAD: 'رفع ملف', STORAGE_FILE_DOWNLOAD: 'تنزيل ملف', STORAGE_FILE_IMPORT: 'استيراد ملف إلى المكتبة',
+  STORAGE_FILE_DISCOVERED: 'رصد ملف جديد', STORAGE_FILE_RENAMED: 'إعادة تسمية ملف', STORAGE_FILE_MOVED: 'نقل ملف',
+  STORAGE_FILE_DELETED: 'حذف ملف', STORAGE_FOLDER_CREATED: 'إنشاء مجلد', STORAGE_FOLDER_REMOVED: 'إزالة مجلد',
+  ARCHIVE_CONNECTION_UPDATED: 'تحديث ربط الأرشيف',
+  ARCHIVE_ATTACHMENT_ADDED: 'إرفاق مادة من الأرشيف', ARCHIVE_ATTACHMENT_REMOVED: 'إزالة مرفق من الأرشيف',
   BULLETIN_IMPORT: 'استيراد إعداد نشرة',
   OFFLINE_AIR_IMPORT: 'استيراد سجل بث دون اتصال',
   WORK_LOG_CREATE: 'توثيق إنجاز',
@@ -44,6 +52,31 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   MONITOR_ROOM_SETTINGS: 'تعديل مصادر غرفة المراقبة',
 };
 export const auditActionName = (action: string) => AUDIT_ACTION_LABELS[action] || action;
+
+export const AUDIT_CATEGORIES = {
+  storage: 'الملفات والتخزين',
+  access: 'الدخول والحسابات والصلاحيات',
+  editorial: 'التحرير والإنتاج والبث',
+  work: 'المهام والتكليفات والإنجاز',
+  system: 'النظام والنسخ الاحتياطي',
+  other: 'أخرى',
+} as const;
+
+export type AuditCategory = keyof typeof AUDIT_CATEGORIES;
+
+export function auditCategory(action: string, entity: string): AuditCategory {
+  const target = entity.toUpperCase();
+  if (/^(STORAGE_|ARCHIVE_|MEDIA_)/.test(action) || ['MEDIA', 'STORAGE'].includes(target)) return 'storage';
+  if (['AUTH', 'USER', 'ROLE', 'DEPARTMENT'].includes(target) ||
+      /^(LOGIN|LOGOUT|ACCOUNT_|PASSWORD_|2FA_|TWO_FACTOR_|SESSIONS_|USER_|ROLE_|PERMISSION|SECURITY_)/.test(action)) return 'access';
+  if (['NEWS', 'BREAKING_NEWS', 'EPISODE', 'PROGRAM', 'GUEST', 'STORY', 'BROADCAST'].includes(target) ||
+      /^(CG_|NEWS_|BROADCAST_|BULLETIN|OFFLINE_AIR)/.test(action) || target.startsWith('BULLETIN')) return 'editorial';
+  if (['TASK', 'REQUEST', 'PRODUCTION_CARD', 'WORK_LOG', 'DIARY', 'BOOKING', 'RESOURCE'].includes(target) ||
+      /^(WORK_LOG_|TASK_|REQUEST_)/.test(action)) return 'work';
+  if (['SETTINGS', 'SYSTEM', 'BACKUP', 'DATABASE', 'STATION'].includes(target) ||
+      /^(DB_|BACKUP_|DEMO_|APP_UPDATE_|MONITOR_ROOM_)/.test(action)) return 'system';
+  return 'other';
+}
 
 export interface AuditEntryDraft {
   actionType: string;

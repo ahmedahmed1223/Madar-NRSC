@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { TransferStore } from './databaseTransfer';
 
 export const storedSecretKeyFormat = /^[a-f0-9]{64}$/i;
-const protectedMetaKeys = ['storage.dropbox.credentials', 'storage.gdrive.credentials', 'storage.destinations.accounts', 'vapid_keys', 'integrations.cg.credentials'];
+const protectedMetaKeys = ['storage.dropbox.credentials', 'storage.gdrive.credentials', 'storage.destinations.accounts', 'vapid_keys', 'integrations.cg.credentials', 'integrations.mediaArchive.credentials'];
 const prefix = 'enc:v1:';
 
 export interface StoredSecretsOptions {

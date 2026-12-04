@@ -36,15 +36,15 @@ export function StationNetworkChart({ network, stations, onEditStations, canEdit
   };
 
   return (
-    <section aria-label="خريطة تعاون المحطات" className="overflow-hidden rounded-xl border border-slate-300 bg-white">
+    <section aria-label="خريطة تعاون المحطات" className="@container min-w-0 overflow-hidden rounded-xl border border-slate-300 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-3 py-2 sm:px-4">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900"><GitBranch size={17} aria-hidden="true" />المحطات وروابط التعاون</h3>
           <p className="mt-0.5 text-xs text-slate-600">الخطوط المتصلة تبيّن التبعية للمحطة الأم، والمتقطعة روابط تعاون مصرّح بها.</p>
         </div>
-        <div role="group" aria-label="طريقة عرض المحطات" className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1">
-          <button type="button" aria-pressed={mode === 'map'} onClick={() => setMode('map')} className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-bold ${mode === 'map' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><MapIcon size={15} aria-hidden="true" />عرض الخريطة</button>
-          <button type="button" aria-pressed={mode === 'list'} onClick={() => setMode('list')} className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs font-bold ${mode === 'list' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><List size={15} aria-hidden="true" />عرض قائمة المحطات</button>
+        <div role="group" aria-label="طريقة عرض المحطات" className="grid w-full min-w-0 grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-white p-1 @sm:w-fit">
+          <button type="button" aria-pressed={mode === 'map'} onClick={() => setMode('map')} className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-bold focus-visible:outline-2 focus-visible:outline-blue-600 @sm:px-3 ${mode === 'map' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><MapIcon size={15} aria-hidden="true" />عرض الخريطة</button>
+          <button type="button" aria-pressed={mode === 'list'} onClick={() => setMode('list')} className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-bold focus-visible:outline-2 focus-visible:outline-blue-600 @sm:px-3 ${mode === 'list' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><List size={15} aria-hidden="true" />عرض قائمة المحطات</button>
         </div>
       </div>
 
@@ -70,19 +70,19 @@ export function StationNetworkChart({ network, stations, onEditStations, canEdit
         autoLayout={!hasHierarchy}
         height={460}
       /> : <ul aria-label="قائمة المحطات وروابطها" className="grid gap-3 bg-slate-50 p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-3">
-        {ordered.map(node => <li key={node.id}>
+        {ordered.map(node => <li key={node.id} className="min-w-0">
           <button type="button" aria-pressed={selected?.id === node.id} onClick={() => setSelectedId(node.id)} className={`min-h-11 w-full rounded-xl border p-3 text-start focus-visible:outline-2 focus-visible:outline-blue-600 ${selected?.id === node.id ? 'border-blue-600 bg-blue-50' : 'border-slate-300 bg-white hover:border-blue-500'}`}>
-            <span className="flex items-center justify-between gap-2"><strong className="text-sm text-slate-900">{node.name}</strong><span className="text-xs text-slate-600">{node.memberCount} زملاء</span></span>
+            <span className="flex items-center justify-between gap-2"><strong className="min-w-0 wrap-anywhere text-sm text-slate-900">{node.name}</strong><span className="shrink-0 text-xs text-slate-700">{node.memberCount} زملاء</span></span>
             <span className="mt-1 block text-xs leading-5 text-slate-600">{nodeSummary(node.id)}</span>
             {!!node.groupNames.length && <span className="mt-1 block text-2xs text-slate-600">{node.groupNames.join('، ')}</span>}
           </button>
         </li>)}
       </ul>}
 
-      {selected && <section aria-label={`تفاصيل محطة ${selected.name}`} className="grid gap-4 border-t border-slate-200 p-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-start">
+      {selected && <section aria-label={`تفاصيل محطة ${selected.name}`} className="grid gap-4 border-t border-slate-200 p-4 @2xl:grid-cols-[minmax(0,1fr)_auto] @2xl:items-start">
         <div className="min-w-0 space-y-2 break-words text-sm">
           <div className="flex flex-wrap items-center gap-2">
-            <h4 className="text-base font-bold text-slate-900">{selected.name}</h4>
+            <h4 className="min-w-0 wrap-anywhere text-base font-bold text-slate-900">{selected.name}</h4>
             {selectedStation && !selected.isMain && <span className="rounded-md bg-slate-100 px-2 py-0.5 text-2xs font-bold text-slate-700">{stationSiteLabel(selectedStation)}</span>}
             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-2xs font-bold text-slate-700">{selected.isMain ? 'المحطة الرئيسية' : selected.open ? 'تعاون مفتوح' : 'تعاون محدد'}</span>
             <span className="text-xs text-slate-600">{selected.memberCount} زملاء نشطين</span>

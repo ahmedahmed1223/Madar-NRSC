@@ -19,7 +19,7 @@ import { Modal } from '../common/Modal';
 import { MEDIA_DRAG_TYPE, resolveMediaDrop } from './mediaFolderDrop';
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
-const iconButton = 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50';
+const iconButton = 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-slate-700 hover:bg-slate-100 disabled:opacity-50';
 
 export function useMediaFolders(user: User, media: MediaAsset[], canUpload: boolean, query: string) {
   useLiveData(['mediaFolders']);
@@ -275,8 +275,8 @@ export function MediaFolderBar({ model, clearSearch }: { model: ReturnType<typeo
   const folderDestinations = folderToMove ? model.validFolderDestinations(folderToMove) : [];
 
   return (
-    <section aria-label="مجلدات الوسائط" className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section aria-label="مجلدات الوسائط" className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {model.folder && (
             <button
@@ -324,17 +324,17 @@ export function MediaFolderBar({ model, clearSearch }: { model: ReturnType<typeo
           )}
         </div>
       </div>
-      {!!model.visible.length && <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3" aria-label="المجلدات">
+      {!!model.visible.length && <ul className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(min(100%,19rem),1fr))]" aria-label="المجلدات">
         {model.visible.map(folder => {
           const canEdit = model.mayChangeFolder(folder);
           return (
-            <li key={folder.id} className="flex items-stretch gap-1.5">
-              <button type="button" aria-label={folder.name} {...dropHandlers(folder.id)} onClick={() => open(folder.id)} className={button + ' min-w-0 flex-1 justify-start text-start'}>
+            <li key={folder.id} className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1">
+              <button type="button" aria-label={folder.name} {...dropHandlers(folder.id)} onClick={() => open(folder.id)} className="flex min-h-11 min-w-0 flex-[1_1_10rem] items-center gap-2 rounded-md px-2 py-1 text-start text-sm font-semibold text-slate-800 hover:bg-slate-50">
                 <Folder className="size-4 shrink-0 text-amber-700" aria-hidden="true" />
                 <span className="min-w-0 [overflow-wrap:anywhere]">{folder.name}<span className="block text-xs font-normal text-slate-500">{model.counts(folder.id).media} ملف · {model.counts(folder.id).folders} مجلد فرعي</span></span>
               </button>
               {canEdit && (
-                <>
+                <div role="group" aria-label={`إجراءات المجلد ${folder.name}`} className="ms-auto flex shrink-0 items-center gap-0.5">
                   <button
                     type="button"
                     aria-label={`إعادة تسمية ${folder.name}`}
@@ -362,7 +362,7 @@ export function MediaFolderBar({ model, clearSearch }: { model: ReturnType<typeo
                   >
                     <Trash2 className="size-4" aria-hidden="true" />
                   </button>
-                </>
+                </div>
               )}
             </li>
           );

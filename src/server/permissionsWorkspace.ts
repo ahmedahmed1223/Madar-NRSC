@@ -5,22 +5,25 @@ import { buildAuthContext, loadRoles, requirePermission } from './auth';
 import { POLICIES } from './policy';
 import { permissionChangeError, permissionListError } from './permissionChanges';
 import { departmentsError, departmentsOf } from '../shared/departments';
-import type { PermissionTarget, PermissionsSnapshot } from '../shared/permissionsWorkspace';
+import { stationGroupsOf, stationsOf } from '../shared/stations';
+import { permissionTargetRestriction, type PermissionTarget, type PermissionsSnapshot } from '../shared/permissionsWorkspace';
 import type { User } from '../types';
 import type { CollectionName } from '../shared/collections';
 import { changeBus } from './sync';
 
 function snapshot(db: NewsroomDatabase): PermissionsSnapshot {
   const roles = loadRoles(db);
-  const departments = departmentsOf(db.getRow('settings', 'singleton')?.d);
+  const settings = db.getRow('settings', 'singleton')?.d;
+  const departments = departmentsOf(settings);
   const users = db.listCollection('users').filter(r => !r.d.deletedAt).map(r => {
     const u = r.d as User;
     // Permission preview needs principal identity, not private contact details.
     return { id: u.id, fullName: u.fullName, role: u.role, customRoleId: u.customRoleId, department: u.department,
       departmentId: u.departmentId, stationId: u.stationId, isActive: u.isActive,
+      managedStationIds: u.managedStationIds, managedGroupIds: u.managedGroupIds,
       customPermissions: u.customPermissions, avatarUrl: u.avatarUrl, jobTitle: u.jobTitle, email: '', createdAt: u.createdAt } as User;
   });
-  const version = createHash('sha256').update(JSON.stringify({ roles, departments, users })).digest('hex');
+  const version = createHash('sha256').update(JSON.stringify({ roles, departments, users, stations: stationsOf(settings), stationGroups: stationGroupsOf(settings) })).digest('hex');
   return { version, roles, departments, users };
 }
 
@@ -42,6 +45,9 @@ export function permissionsWorkspaceRouter(db: NewsroomDatabase) {
         const collection: CollectionName = kind === 'role' ? 'roles' : kind === 'user' ? 'users' : 'settings';
         const row = db.getRow(collection, kind === 'department' ? 'singleton' : id);
         if (!row) fail(404, 'السجل المطلوب غير موجود');
+        const restriction = permissionTargetRestriction(auth.user, kind,
+          kind === 'role' ? row!.d : undefined, kind === 'user' ? row!.d : undefined, db.getRow('settings', 'singleton')?.d);
+        if (restriction) fail(403, restriction);
         // An existing scope-restriction denial stays valid; adding a new one is refused.
         const invalid = permissionListError(permissions, kind === 'department', kind === 'role', kind === 'user' ? row.d.customPermissions || [] : []);
         if (invalid) fail(400, invalid);
@@ -54,7 +60,9 @@ export function permissionsWorkspaceRouter(db: NewsroomDatabase) {
         } else if (kind === 'role') after.permissions = permissions;
         else after.customPermissions = permissions;
         const input = { auth, collection, kind: 'update' as const, before: row!.d, after, list: (c: Parameters<NewsroomDatabase['listCollection']>[0]) => db.listCollection(c).map(r => r.d) };
-        const denied = kind === 'department' ? permissionChangeError(input) : POLICIES[collection](input);
+        // User edits here write only customPermissions. Profile and membership changes
+        // still go through usersPolicy and require their own authorization.
+        const denied = kind === 'role' ? POLICIES.roles(input) : permissionChangeError(input);
         if (denied) fail(403, denied);
         db.recordHistory(collection, row!.id, row!.v, row!.d, auth.user.id, auth.user.fullName);
         db.writeRow(collection, row!.id, after, row!.p, auth.user.id);

@@ -154,18 +154,18 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
   };
 
   return (
-    <form onSubmit={save} className="py-4 space-y-4" aria-label="الأقسام الإدارية">
-      <div className="@container/departments min-w-0 space-y-1">
+    <form onSubmit={save} className="@container/departments min-w-0 space-y-4 py-3" aria-label="الأقسام الإدارية">
+      <div className="min-w-0 space-y-1">
         <h2 className="text-lg font-bold text-slate-900">الأقسام الإدارية</h2>
         <p className="text-sm text-slate-600 max-w-3xl">
           اختر قسماً من المخطط لتعديل اسمه أو رئيسه أو محطاته. يُستخدم الهيكل في توجيه التكليفات والطلبات والمناوبات.
         </p>
       </div>
-      <fieldset disabled={saving} className="space-y-3">
-        <div role="group" aria-label="طريقة عرض الأقسام" className="inline-flex gap-1 rounded-lg border border-slate-200 bg-white p-1">
+      <fieldset disabled={saving} className="min-w-0 space-y-3">
+        <div role="group" aria-label="طريقة عرض الأقسام" className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:w-fit">
           {[{ value: true, icon: GitBranch, title: 'مخطط الهيكل' }, { value: false, icon: List, title: 'قائمة الأقسام' }].map(({ value, icon: Icon, title }) =>
             <button key={title} type="button" aria-pressed={chart === value} onClick={() => setChart(value)}
-              className={`min-h-11 inline-flex items-center gap-2 rounded-md px-3 text-sm font-bold ${chart === value ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}><Icon size={16} aria-hidden="true" />{title}</button>)}
+              className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-md px-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-blue-600 sm:px-3 ${chart === value ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-white'}`}><Icon size={16} className="shrink-0" aria-hidden="true" /><span>{title}</span></button>)}
         </div>
         <div className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
           <label className="relative block sm:col-span-2 xl:col-span-1">
@@ -188,29 +188,29 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
         </div>
         {filtered && <p role="status" className="text-sm text-slate-700">{eligible.length} من {list.length} قسمًا{chart ? ' · تظهر الأقسام الأم للمطابقات' : ''}</p>}
         {!chart && !eligible.length && <p className="rounded-lg border border-slate-200 bg-white p-3 text-sm">لا أقسام تطابق الفلاتر الحالية.</p>}
-        <div className={chart ? 'grid min-w-0 items-start gap-3 @4xl/departments:grid-cols-[minmax(0,1.55fr)_minmax(17rem,1fr)]' : ''}>
-        {chart && <DepartmentChart departments={list} visibleIds={filtered ? chartIds : undefined} stations={stations} users={people} editor={{
-          selectedId: selected?.id,
-          parents: selected ? parentOptions(selected) : [],
-          onSelect: select,
-          onAdd: add,
-          onMove: (id, parentId) => patch(id, { parentId }),
-        }} />}
-        <ul className="min-w-0 space-y-3">
-          {visible.map((d) => {
-            const uses = usage.get(d.id) || 0;
-            const isNew = !savedIds.has(d.id);
-            return (
-              <li key={d.id} className={`border rounded-xl p-4 space-y-2 ${d.archived ? 'border-slate-200 bg-slate-50' : 'border-slate-200 bg-white'}`}>
-                {chart && <h3 className="border-b border-slate-200 pb-2 text-sm font-bold">تفاصيل القسم</h3>}
-                <DepartmentFields department={d} parents={parentOptions(d)} stations={availableStations(d)} people={people} compact={chart}
-                  removable={isNew || uses === 0} uses={uses} patch={patch} toggleStation={toggleStation}
-                  label={(option) => departmentOptionLabel(option, list, stations, people)}
-                  onRemove={() => editList((all) => all.filter((x) => x.id !== d.id).map((x) => x.parentId === d.id ? { ...x, parentId: undefined } : x))} />
-              </li>
-            );
-          })}
-        </ul>
+        <div className={chart ? 'grid min-w-0 items-start gap-3 @3xl/departments:grid-cols-[minmax(0,1.35fr)_minmax(16rem,1fr)]' : ''}>
+          {chart && <DepartmentChart departments={list} visibleIds={filtered ? chartIds : undefined} stations={stations} users={people} editor={{
+            selectedId: selected?.id,
+            parents: selected ? parentOptions(selected) : [],
+            onSelect: select,
+            onAdd: add,
+            onMove: (id, parentId) => patch(id, { parentId }),
+          }} />}
+          <ul className="min-w-0 space-y-3" aria-label={chart ? 'محرر القسم المحدد' : 'الأقسام القابلة للتحرير'}>
+            {visible.map((d) => {
+              const uses = usage.get(d.id) || 0;
+              const isNew = !savedIds.has(d.id);
+              return (
+                <li key={d.id} className={`border rounded-xl p-4 space-y-2 ${d.archived ? 'border-slate-200 bg-slate-50' : 'border-slate-200 bg-white'}`}>
+                  {chart && <h3 className="border-b border-slate-200 pb-2 text-base font-bold text-slate-900">تفاصيل القسم</h3>}
+                  <DepartmentFields department={d} parents={parentOptions(d)} stations={availableStations(d)} people={people} compact={chart}
+                    removable={isNew || uses === 0} uses={uses} patch={patch} toggleStation={toggleStation}
+                    label={(option) => departmentOptionLabel(option, list, stations, people)}
+                    onRemove={() => editList((all) => all.filter((x) => x.id !== d.id).map((x) => x.parentId === d.id ? { ...x, parentId: undefined } : x))} />
+                </li>
+              );
+            })}
+          </ul>
         </div>
         {!chart && list.length < MAX_DEPARTMENTS && (
           <button type="button" onClick={() => add()} className="min-h-11 inline-flex items-center gap-2 px-4 rounded-lg border border-dashed border-slate-300 text-sm font-bold text-slate-700 hover:bg-slate-50">

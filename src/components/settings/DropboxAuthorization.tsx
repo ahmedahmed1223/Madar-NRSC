@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { storageClient } from '../../services/storageClient';
 import { dropboxAuthorizationUrl, validDropboxAppKey, validDropboxTeamMemberId, type DropboxAccountMode, type DropboxTeamMember } from '../../shared/dropboxAuthorization';
@@ -11,12 +11,14 @@ export function DropboxEnvironmentKeys() {
   return <p className="text-sm leading-6 text-slate-600">للربط من إعدادات الخادم، عيّن <bdi>DROPBOX_APP_KEY</bdi> و<bdi>DROPBOX_APP_SECRET</bdi> و<bdi>DROPBOX_REFRESH_TOKEN</bdi> ثم أعد تشغيل الخدمة. مع تفويض فريق، يمكنك تحديد العضو بواسطة <bdi>DROPBOX_TEAM_MEMBER_ID</bdi> وتثبيت جذر مساحة الفريق بواسطة <bdi>DROPBOX_TEAM_NAMESPACE_ID</bdi>.</p>;
 }
 
-export function DropboxAuthorization({ connected, onConnected, onFeedback }: {
+export function DropboxAuthorization({ connected, onConnected, onFeedback, panelRef }: {
   connected: boolean;
+  panelRef?: RefObject<HTMLDetailsElement | null>;
   onConnected: (status: StorageStatus) => void;
   onFeedback: (message: { ok: boolean; text: string }) => void;
 }) {
-  const details = useRef<HTMLDetailsElement>(null);
+  const localRef = useRef<HTMLDetailsElement>(null);
+  const details = panelRef ?? localRef;
   const [appKey, setAppKey] = useState('');
   const [appSecret, setAppSecret] = useState('');
   const [code, setCode] = useState('');
@@ -31,7 +33,7 @@ export function DropboxAuthorization({ connected, onConnected, onFeedback }: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const validKey = validDropboxAppKey(appKey);
-  const canConnect = validKey && Boolean(appSecret && (method === 'code' ? code : refreshToken)) && (accountMode === 'automatic' || validDropboxTeamMemberId(teamMemberId));
+  const canConnect = validKey && Boolean(appSecret && (method === 'code' ? code : refreshToken)) && (accountMode !== 'member' || validDropboxTeamMemberId(teamMemberId));
   const busy = saving || loadingMembers;
 
   function resetMemberList() {
@@ -60,7 +62,7 @@ export function DropboxAuthorization({ connected, onConnected, onFeedback }: {
     setSaving(true);
     setError('');
     try {
-      const status = await storageClient.connectDropbox(appKey, appSecret, method === 'code' ? code : { refreshToken }, accountMode === 'member' ? teamMemberId : undefined);
+      const status = await storageClient.connectDropbox(appKey, appSecret, method === 'code' ? code : { refreshToken }, accountMode === 'member' ? teamMemberId : undefined, accountMode === 'team-space');
       setAppKey('');
       setAppSecret('');
       setCode('');
@@ -102,8 +104,9 @@ export function DropboxAuthorization({ connected, onConnected, onFeedback }: {
       <legend className="font-semibold">حساب Dropbox للتخزين</legend>
       <label className="flex min-h-11 items-center gap-2"><input type="radio" name="dropbox-account" checked={accountMode === 'automatic'} onChange={() => { setAccountMode('automatic'); setError(''); }} />اختيار تلقائي</label>
       <label className="flex min-h-11 items-center gap-2"><input type="radio" name="dropbox-account" checked={accountMode === 'member'} onChange={() => { setAccountMode('member'); setError(''); }} />عضو من فريق Dropbox</label>
+      <label className="flex min-h-11 items-center gap-2"><input type="radio" name="dropbox-account" checked={accountMode === 'team-space'} onChange={() => { setAccountMode('team-space'); setError(''); }} />مساحة الفريق (Team Space)</label>
     </fieldset>
-    <p className="text-sm text-slate-600">الاختيار التلقائي يستخدم الحساب المرتبط بالرمز، أو المسؤول الذي فوّض التطبيق إذا كان الرمز لفريق Dropbox.</p>
+    <p className="text-sm text-slate-600">استخدم «مساحة الفريق» للمجلدات المشتركة في Team Space بحسابك الحالي. اختر عضوًا محددًا عندما يكون التفويض صادرًا للفريق وتحتاج تنفيذ الطلب بصفته.</p>
     {connected && <p className="mt-1 text-sm text-slate-600">عند تبديل الحساب أو جذر مساحة الفريق، تأكد من أن الحساب الجديد يستطيع فتح ملفات المكتبة المحفوظة في مساراتها السابقة.</p>}
     <ol className="mt-3 space-y-4 text-sm text-slate-700 list-decimal pr-5">
       {method === 'code' && <li>افتح تطبيقك في <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">Dropbox App Console</a>. من تبويب Permissions فعّل <bdi>files.metadata.read</bdi> و<bdi>files.content.read</bdi> و<bdi>files.content.write</bdi> واحفظ الأذونات.</li>}
