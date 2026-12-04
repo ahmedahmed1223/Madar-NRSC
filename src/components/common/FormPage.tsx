@@ -125,7 +125,7 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
       window.removeEventListener('keydown', onKey);
       const wasTop = openForms.at(-1) === id;
       openForms.splice(openForms.indexOf(id), 1);
-      if (!openForms.length) document.body.classList.remove(OPEN_CLASS);
+      const revealedForm = openForms.at(-1);
       if (!closedByHistory && history.state?.nrcsFormPage === id) {
         try {
           history.back();
@@ -139,10 +139,12 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
       };
       if (wasTop) {
         window.requestAnimationFrame(() => {
+          if (openForms.at(-1) !== revealedForm) return;
+          if (!revealedForm) document.body.classList.remove(OPEN_CLASS);
+          // Reveal and restore in one frame, before a newly visible control can receive a click.
           restore();
           if (canFocus(trigger) && document.activeElement === document.body) trigger.focus({ preventScroll: true });
         });
-        window.setTimeout(restore, 60); // after the history navigation settles
       }
     };
   };
