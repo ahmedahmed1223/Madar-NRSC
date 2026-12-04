@@ -431,10 +431,15 @@ async function main() {
       const response = await fetch(`${baseUrl}/api/v1/data/sync`, { method: 'POST', headers: { ...CSRF_HEADERS, Cookie: userCookie },
         body: JSON.stringify({ ops: [{ c: 'personalTasks', id, op: 'upsert', d: { id, title: `Load task ${index}`, notes: '', completed: false, dueAt: null, reminderAt: null, ownerId: `usr-bench-${index}` } }] }) });
       const text = await response.text();
-      if (!response.ok || !JSON.parse(text).results?.every((result: { ok: boolean }) => result.ok)) throw new Error(`Load write ${index} refused: ${text}`);
+      if (!response.ok || JSON.parse(text).results?.[0]?.ok !== true) throw new Error(`Load write ${index} refused: ${text}`);
       writeTimes.push(performance.now() - started); writeBytes.push(Buffer.byteLength(text));
-      if (!db.getRow('personalTasks', id)?.d) throw new Error(`Lost load write ${index}`);
     }));
+    // Verify persisted results after the timed HTTP traffic has drained.
+    for (let index = 0; index < cookies.length; index++) {
+      const id = 'task-load-' + index;
+      const data = db.getRow('personalTasks', id)?.d;
+      if (data?.ownerId !== 'usr-bench-' + index || data?.id !== id) throw new Error('Lost or misrouted load write ' + index);
+    }
     results.push(summarize('50 concurrent users: bootstrap', bootstrapTimes, bootstrapBytes, '50 sessions / 4 stations / 5,000 archived news'));
     results.push(summarize('50 concurrent users: personal task write', writeTimes, writeBytes, '50 acknowledged distinct writes; verified persisted'));
     const budgetFailures: string[] = [];
