@@ -109,7 +109,8 @@ export function createRevCoalescer(flush: (rev: number, collections?: Collection
 export class SyncService {
   constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }) {}
 
-  private bootstrapRows = { rev: -1, generation: -1, rows: new Map<CollectionName, EntityRow[]>() };
+  private bootstrapRows = { rev: -1, generation: -1, rows: new Map<CollectionName, EntityRow[]>(), initialBatches: new Map<string, EntityRow[]>() };
+  private activeNews?: { since: string; nextCutoff?: string; rows: EntityRow[] };
   private readCache?: { records: Map<string, any>; lists: Map<CollectionName, any[]> };
   private listData = (c: CollectionName) => {
     if (!this.readCache) return this.db.listCollection(c).map(row => row.d);
@@ -247,7 +248,7 @@ export class SyncService {
     }
   }
 
-  private readCollectionPage(auth: AuthContext, collection: CollectionName, cursor: string | null, limit: number, query = '') {
+  private readCollectionPage(auth: AuthContext, collection: CollectionName, cursor: string | null, limit: number, query = '', reuseBootstrapPage = false) {
     if (!this.canPageCollection(auth, collection)) {
       return { rows: [] as EntityRow[], cursor: null, hasMore: false };
     }
@@ -269,8 +270,18 @@ export class SyncService {
     const rows: EntityRow[] = [];
     let scanAfter = after;
     let hasMore = false;
+    let batchCount = 0;
     while (rows.length <= limit) {
-      const batch = this.db.listCollectionPageAfter(collection, scanAfter, COLLECTION_PAGE_LIMIT);
+      let batch: EntityRow[];
+      if (reuseBootstrapPage && batchCount < 4) {
+        // Share only raw candidates, with a bounded cache per snapshot. Apply scope per request.
+        const key = collection + '/' + (scanAfter ? scanAfter.position + '/' + scanAfter.id : '');
+        batch = this.bootstrapRows.initialBatches.get(key) ?? this.db.listCollectionPageAfter(collection, scanAfter, COLLECTION_PAGE_LIMIT);
+        this.bootstrapRows.initialBatches.set(key, batch);
+      } else {
+        batch = this.db.listCollectionPageAfter(collection, scanAfter, COLLECTION_PAGE_LIMIT);
+      }
+      batchCount++;
       if (!batch.length) break;
       for (const row of batch) {
         scanAfter = { position: row.p, id: row.id };
@@ -354,7 +365,8 @@ export class SyncService {
   private bootstrapSnapshot(auth: AuthContext) {
     const rev = this.db.currentRev();
     if (this.bootstrapRows.rev !== rev || this.bootstrapRows.generation !== this.db.generation) {
-      this.bootstrapRows = { rev, generation: this.db.generation, rows: new Map() };
+      this.bootstrapRows = { rev, generation: this.db.generation, rows: new Map(), initialBatches: new Map() };
+      this.activeNews = undefined;
     }
     const snapshotRows = (name: CollectionName, limit?: number) => {
       let rows = this.bootstrapRows.rows.get(name);
@@ -373,9 +385,10 @@ export class SyncService {
       }
       let rows: EntityRow[];
       if (PAGED_BOOTSTRAP_COLLECTIONS.has(name)) {
-        const page = this.readCollectionPage(auth, name, null, PAGED_BOOTSTRAP_LIMIT);
-        rows = page.rows;
+        const page = this.readCollectionPage(auth, name, null, PAGED_BOOTSTRAP_LIMIT, '', true);
+        collections[name] = page.rows;
         windows[name] = { cursor: page.cursor, hasMore: page.hasMore };
+        continue;
       } else if (name === 'messages') {
         // The newest messages this user may read; most rows of a busy newsroom are other people's conversations.
         rows = snapshotRows(name, MESSAGE_BOOTSTRAP_SCAN).filter((r) => canRead(auth, name, r.d)).slice(0, MESSAGE_BOOTSTRAP_LIMIT);
@@ -386,7 +399,12 @@ export class SyncService {
         rows = name === 'auditLogs' && !auth.can('audit.view') ? [] : snapshotRows(name, LOG_BOOTSTRAP_LIMIT);
       } else if (name === 'news' && this.newsActiveDays > 0) {
         // Old finished news stays on the server (archive search) instead of every browser.
-        rows = this.db.listActiveNews(new Date(Date.now() - this.newsActiveDays * 24 * 60 * 60 * 1000).toISOString());
+        const since = new Date(Date.now() - this.newsActiveDays * 24 * 60 * 60 * 1000).toISOString();
+        // Settled items expire at their exact cutoff, even during a revision with no writes.
+        if (!this.activeNews || since < this.activeNews.since || (this.activeNews.nextCutoff && since > this.activeNews.nextCutoff)) {
+          this.activeNews = { since, ...this.db.listActiveNews(since) };
+        }
+        rows = this.activeNews.rows;
       } else {
         rows = snapshotRows(name);
       }
@@ -434,7 +452,7 @@ export class SyncService {
     if (!parent || !this.visible(auth, parent)) return null;
     const parentRow = this.readableRow(auth, parent);
     const rows = collection === 'bulletins'
-      ? this.db.listCollection('bulletinStories').filter(row => row.d?.bulletinId === id && this.visible(auth, row)).map(row => this.readableRow(auth, row))
+      ? this.db.listBulletinStories(id).filter(row => this.visible(auth, row)).map(row => this.readableRow(auth, row))
       : [];
     return { parent: parentRow, rows };
   }

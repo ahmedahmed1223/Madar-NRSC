@@ -15,7 +15,7 @@ import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, mediaUploadIsTrashed, type
 import { DropboxClient, DropboxError, authorizeUrl as dropboxAuthorizeUrl, dropboxMissingScope, dropboxPath, exchangeAuthorizationCode, type DropboxCredentials } from './dropbox';
 import { validDropboxAppKey, validDropboxTeamMemberId } from '../shared/dropboxAuthorization';
 import { dropboxTeamDirectory } from './dropboxTeamDirectory';
-import { DriveClient, DriveError, driveAuthorizeUrl, exchangeDriveCode } from './gdrive';
+import { DriveClient, DriveError, driveAuthorizeUrl, exchangeDriveCode, parseDriveServiceAccount, type DriveCredentials, type DriveRefreshCredentials } from './gdrive';
 import { newId } from '../shared/ids';
 import {
   CLOUD_NAMES,
@@ -99,15 +99,28 @@ export function dropboxCredentials(db: NewsroomDatabase, env = process.env): Sto
   return stored?.creds?.refreshToken ? { ...stored, fromEnv: false } : null;
 }
 
-export function driveCredentials(db: NewsroomDatabase, env = process.env): StoredCreds<{ clientId: string; clientSecret: string; refreshToken: string }> & { fromEnv: boolean } | null {
+function driveManagedByEnvironment(env = process.env): boolean {
+  return !!env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim() || !!(env.GDRIVE_CLIENT_ID && env.GDRIVE_CLIENT_SECRET && env.GDRIVE_REFRESH_TOKEN);
+}
+
+export function driveCredentials(db: NewsroomDatabase, env = process.env): StoredCreds<DriveCredentials> & { fromEnv: boolean } | null {
+  const serviceJson = env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim();
+  if (serviceJson) {
+    const creds = parseDriveServiceAccount(serviceJson);
+    return creds ? { creds, account: creds.clientEmail, fromEnv: true } : null;
+  }
+  return legacyDriveCredentials(db, env);
+}
+
+function legacyDriveCredentials(db: NewsroomDatabase, env = process.env): StoredCreds<DriveRefreshCredentials> & { fromEnv: boolean } | null {
   if (env.GDRIVE_CLIENT_ID && env.GDRIVE_CLIENT_SECRET && env.GDRIVE_REFRESH_TOKEN) {
     return { creds: { clientId: env.GDRIVE_CLIENT_ID, clientSecret: env.GDRIVE_CLIENT_SECRET, refreshToken: env.GDRIVE_REFRESH_TOKEN }, fromEnv: true };
   }
-  const stored = readMetaJson<StoredCreds<any>>(db, 'storage.gdrive.credentials');
+  const stored = readMetaJson<StoredCreds<DriveRefreshCredentials>>(db, 'storage.gdrive.credentials');
   return stored?.creds?.refreshToken ? { ...stored, fromEnv: false } : null;
 }
 
-const clients: { dropbox?: { key: string; client: DropboxClient }; gdrive?: { key: string; client: DriveClient } } = {};
+const clients: { dropbox?: { key: string; client: DropboxClient }; gdrive?: { key: string; client: DriveClient }; legacyDrive?: { key: string; client: DriveClient } } = {};
 
 function dropboxClient(db: NewsroomDatabase): DropboxClient | null {
   const c = dropboxCredentials(db);
@@ -140,12 +153,30 @@ async function dropboxCheck(
   }
 }
 
-function driveClient(db: NewsroomDatabase): DriveClient | null {
-  const c = driveCredentials(db);
-  if (!c) return null;
-  const key = c.creds.refreshToken;
-  if (clients.gdrive?.key !== key) clients.gdrive = { key, client: new DriveClient(c.creds) };
-  return clients.gdrive.client;
+function driveClient(db: NewsroomDatabase, legacy = false): DriveClient | null {
+  const credentials = legacy ? legacyDriveCredentials(db) : driveCredentials(db);
+  if (!credentials) return null;
+  const key = hashToken(JSON.stringify(credentials.creds));
+  const cache = legacy ? 'legacyDrive' : 'gdrive';
+  if (clients[cache]?.key !== key) clients[cache] = { key, client: new DriveClient(credentials.creds) };
+  return clients[cache].client;
+}
+
+/** Keep existing OAuth-backed media playable during a service-account cutover. */
+async function downloadDriveCopy(db: NewsroomDatabase, id: string, range?: string) {
+  const client = driveClient(db);
+  if (!process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim()) return client?.download(id, range);
+  if (client) {
+    try {
+      return await client.download(id, range);
+    } catch (error) {
+      if (!(error instanceof DriveError) || ![401, 403, 404].includes(error.status)) throw error;
+      const legacy = driveClient(db, true);
+      if (!legacy) throw error;
+      return legacy.download(id, range);
+    }
+  }
+  return driveClient(db, true)?.download(id, range);
 }
 
 function settingsOf(db: NewsroomDatabase) {
@@ -221,8 +252,18 @@ async function mountedShareRoot() {
   return root;
 }
 
+async function serviceDriveRoot(db: NewsroomDatabase, client: DriveClient, id = settingsOf(db).gdrive.rootFolderId) {
+  if (!id) throw new DriveError(422, 'أدخل معرّف مجلد مساحة Google Drive المشتركة');
+  return client.sharedFolder(id);
+}
+
 async function driveRootId(db: NewsroomDatabase, client: DriveClient): Promise<string> {
   const s = settingsOf(db).gdrive;
+  if (process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim()) {
+    const root = await serviceDriveRoot(db, client);
+    if (!root.canAddChildren) throw new DriveError(403, 'حساب الخدمة لا يستطيع رفع الملفات إلى المجلد المشترك');
+    return root.id;
+  }
   if (s.rootFolderId) return s.rootFolderId;
   const key = `storage.gdrive.rootId:${s.rootName}`;
   const known = db.getMeta(key);
@@ -447,8 +488,8 @@ export async function openStoredUpload(db: NewsroomDatabase, config: Pick<AppCon
         const client = dropboxClient(db);
         if (client) return { kind: 'stream', response: await client.download(copy.remotePath!, range) };
       } else if (copy.target === 'gdrive') {
-        const client = driveClient(db);
-        if (client) return { kind: 'stream', response: await client.download(copy.remotePath!, range) };
+        const response = await downloadDriveCopy(db, copy.remotePath!, range);
+        if (response) return { kind: 'stream', response };
       } else if (process.env.SHARE_DIRECTORY) {
         const root = await mountedShareRoot();
         const candidate = path.resolve(root, copy.remotePath!);
@@ -506,7 +547,13 @@ export function storageStatus(db: NewsroomDatabase, req: Request): StorageStatus
       accountMode: dbx ? (dbx.creds.teamMemberId && !dbx.creds.automaticTeamMember ? 'member' : 'automatic') : undefined,
       root: dropboxPath(s.dropbox.rootPath) || '/', lastError: lastErrors.dropbox,
     },
-    gdrive: { enabled: s.gdrive.enabled, connected: !!gd, managedByEnvironment: !!gd?.fromEnv, account: gd?.account, root: s.gdrive.rootFolderId ? `مجلد ${s.gdrive.rootFolderId.slice(0, 8)}…` : s.gdrive.rootName, lastError: lastErrors.gdrive },
+    gdrive: {
+      enabled: s.gdrive.enabled, connected: !!gd, managedByEnvironment: driveManagedByEnvironment(), account: gd?.account,
+      serviceAccount: !!process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim(),
+      browseEnabled: !process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim() || !!(s.gdrive.serviceBrowseEnabled && s.gdrive.rootFolderId),
+      root: s.gdrive.rootFolderId ? 'مجلد ' + s.gdrive.rootFolderId.slice(0, 8) + '…' : s.gdrive.rootName,
+      lastError: !gd && process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim() ? 'إعداد حساب خدمة Google Drive على الخادم غير صالح' : lastErrors.gdrive,
+    },
     share: {
       enabled: s.share.enabled,
       mode: shareMode(db),
@@ -687,8 +734,25 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
 
   // --- Google Drive ---------------------------------------------------------
 
+  app.post('/api/v1/storage/gdrive/verify', admin, wrap(async (req: Request, res: Response) => {
+    const creds = driveCredentials(db)?.creds;
+    if (!creds || !('clientEmail' in creds)) throw new HttpError(409, 'اضبط بيانات حساب خدمة Google Drive على الخادم أولًا');
+    const folderId = str(req.body?.folderId, 201);
+    if (!/^[A-Za-z0-9_-]{5,200}$/.test(folderId)) throw new HttpError(400, 'أدخل معرّف مجلد Drive المشترك');
+    try {
+      const folder = await serviceDriveRoot(db, new DriveClient(creds), folderId);
+      res.json({ success: true, data: { account: creds.clientEmail, folderName: folder.name, canAddChildren: folder.canAddChildren } });
+    } catch (error) {
+      if (error instanceof DriveError) {
+        if (error.status === 404) throw new HttpError(404, 'تعذّر فتح المجلد. تحقق من المعرّف ومشاركة المجلد مع حساب الخدمة.');
+        throw new HttpError(error.status === 401 ? 502 : error.status, error.message);
+      }
+      throw new HttpError(502, 'تعذّر الاتصال بخدمة Google Drive');
+    }
+  }));
+
   app.post('/api/v1/storage/gdrive/authorize-url', admin, (req, res) => {
-    if (driveCredentials(db)?.fromEnv) throw new HttpError(409, 'مفاتيح Google Drive محددة في إعدادات الخادم ولا تُغيّر من هنا');
+    if (driveManagedByEnvironment()) throw new HttpError(409, 'مفاتيح Google Drive محددة في إعدادات الخادم ولا تُغيّر من هنا');
     const clientId = str(req.body?.clientId, 300);
     const clientSecret = str(req.body?.clientSecret, 300);
     if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId) || !clientSecret) throw new HttpError(400, 'معرّف عميل Google وسرّه مطلوبان (المعرّف ينتهي بـ apps.googleusercontent.com)');
@@ -708,7 +772,7 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
       driveStates.delete(state);
       const back = (result: string) => res.redirect(`/settings?storage=${result}`);
       if (!pending || pending.expires < Date.now() || req.auth?.user.id !== pending.userId || !req.auth.can('system.settings')) return back('gdrive-expired');
-      if (req.query.error || !req.query.code) return back('gdrive-denied');
+      if (req.query.error || !req.query.code || driveManagedByEnvironment()) return back('gdrive-denied');
       try {
         const { refreshToken } = await exchangeDriveCode(pending.clientId, pending.clientSecret, str(req.query.code, 1000), pending.redirectUri);
         const creds = { clientId: pending.clientId, clientSecret: pending.clientSecret, refreshToken };
@@ -725,7 +789,7 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
   );
 
   app.post('/api/v1/storage/gdrive/disconnect', admin, (req, res) => {
-    if (driveCredentials(db)?.fromEnv) throw new HttpError(409, 'مفاتيح Google Drive محددة في إعدادات الخادم ولا تُغيّر من هنا');
+    if (driveManagedByEnvironment()) throw new HttpError(409, 'مفاتيح Google Drive محددة في إعدادات الخادم ولا تُغيّر من هنا');
     db.setMeta('storage.gdrive.credentials', '');
     clients.gdrive = undefined;
     audit(req.auth!.user, 'STORAGE_DISCONNECTED', 'SETTINGS', 'gdrive', 'SECURITY', 'فصل Google Drive', req.ip);
@@ -737,12 +801,22 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
   const cloudOr404 = (provider: string): CloudProviderId => {
     if (provider !== 'dropbox' && provider !== 'gdrive') throw new HttpError(404, 'المسار غير موجود');
     if (!(provider === 'dropbox' ? dropboxCredentials(db) : driveCredentials(db))) throw new HttpError(409, `${CLOUD_NAMES[provider]} غير مفعّل أو غير مربوط`);
+    if (provider === 'gdrive' && process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim()) {
+      const { serviceBrowseEnabled, rootFolderId } = settingsOf(db).gdrive;
+      if (!serviceBrowseEnabled || !rootFolderId) throw new HttpError(403, 'تصفح مجلد Google Drive غير متاح في المكتبة');
+    }
     return provider;
   };
   const cloudError = (err: unknown) => {
-    if (err instanceof DropboxError || err instanceof DriveError) throw new HttpError(err.status === 404 ? 404 : 502, err.message);
+    if (err instanceof DropboxError || err instanceof DriveError) throw new HttpError([403, 404, 422].includes(err.status) ? err.status : 502, err.message);
     throw err;
   };
+
+  async function searchDrive(query: string) {
+    const client = driveClient(db)!;
+    const root = process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim() ? await serviceDriveRoot(db, client) : undefined;
+    return client.search(query, 50, root);
+  }
 
   // Registered before the /:provider routes, which would otherwise take «share».
   app.get('/api/v1/storage/share/search', requirePermission('media.view'), requireModule('media'), (req, res) => {
@@ -764,7 +838,7 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
         const items =
           provider === 'dropbox'
             ? (await dropboxClient(db)!.search(query, dropboxPath(settingsOf(db).dropbox.rootPath))).filter(e => !e.isFolder && inDropboxFolder(e.path, settingsOf(db).dropbox.rootPath)).map((e) => ({ ref: e.path, name: e.name, path: e.path, size: e.size, modifiedAt: e.modifiedAt }))
-            : (await driveClient(db)!.search(query)).map((e) => ({ ref: e.id, name: e.name, path: e.name, size: e.size, modifiedAt: e.modifiedAt }));
+            : (await searchDrive(query)).map((e) => ({ ref: e.id, name: e.name, path: e.name, size: e.size, modifiedAt: e.modifiedAt }));
         res.json({ success: true, data: items.map((i) => ({ ...i, supported: !!mimeForName(i.name) })) });
       } catch (err) {
         cloudError(err);
@@ -788,9 +862,15 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
           res.json({ success: true, data: { at: folder, hasMore: entries.length > pageLimit, items: entries.slice(0, pageLimit).map((e) => ({ ref: e.path, name: e.name, path: e.path, size: e.size, modifiedAt: e.modifiedAt, isFolder: e.isFolder, supported: !e.isFolder && !!mimeForName(e.name) })) } });
         } else {
           const client = driveClient(db)!;
-          const folder = /^[A-Za-z0-9_-]{5,200}$/.test(at) ? at : await driveRootId(db, client);
-          const entries = await client.list(folder);
-          res.json({ success: true, data: { at: folder, items: entries.map((e) => ({ ref: e.id, name: e.name, path: e.name, size: e.size, modifiedAt: e.modifiedAt, isFolder: e.isFolder, supported: !e.isFolder && !!mimeForName(e.name) })) } });
+          const root = process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim() ? await serviceDriveRoot(db, client) : undefined;
+          const folder = /^[A-Za-z0-9_-]{5,200}$/.test(at) ? at : root?.id || await driveRootId(db, client);
+          if (root && folder !== root.id) {
+            const entry = await client.get(folder);
+            await client.assertInFolder(entry, root);
+            if (!entry.isFolder) throw new HttpError(400, 'اختر مجلدًا من Google Drive');
+          }
+          const { entries, hasMore } = await client.list(folder);
+          res.json({ success: true, data: { at: folder, hasMore, items: entries.map((e) => ({ ref: e.id, name: e.name, path: e.name, size: e.size, modifiedAt: e.modifiedAt, isFolder: e.isFolder, supported: !e.isFolder && !!mimeForName(e.name) })) } });
         }
       } catch (err) {
         cloudError(err);
@@ -804,6 +884,7 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
     requireModule('media'),
     requirePermission('media.upload'),
     wrap(async (req: Request<Record<string, string>>, res: Response) => {
+      if (!req.auth!.moduleAllowsNewWork('media', req.auth!.user.stationId)) throw new HttpError(403, 'إضافة مواد جديدة متوقفة في هذه المحطة');
       const provider = req.params.provider === 'share' ? 'share' : cloudOr404(req.params.provider);
       const ref = str(req.body?.ref, 1000);
       if (!ref) throw new HttpError(400, 'الملف المطلوب غير محدد');
@@ -827,7 +908,9 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
           size = entry.size;
         } else if (provider === 'gdrive') {
           if (!/^[A-Za-z0-9_-]{5,200}$/.test(ref)) throw new HttpError(400, 'معرّف الملف غير صالح');
-          const entry = await driveClient(db)!.get(ref);
+          const client = driveClient(db)!;
+          const entry = await client.get(ref);
+          if (process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim()) await client.assertInFolder(entry, await serviceDriveRoot(db, client));
           if (entry.isFolder) throw new HttpError(400, 'اختر ملفاً لا مجلداً');
           name = entry.name;
           size = entry.size;

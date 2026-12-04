@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
@@ -105,4 +105,23 @@ describe('news archive window', () => {
     server.db.deleteRow('news', 'nws-indexed-edit', null);
     expect((await lookup('عقيلي')).body.data.total).toBe(0);
   });
+});
+
+
+it('expires a finished item from a cached bootstrap when its archive cutoff passes', async () => {
+  putNews('nws-cutoff', { status: 'PUBLISHED', title: 'Archive cutoff' }, 30 - 60 / 86400);
+  const reporter = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const first = await reporter.get('/api/v1/data');
+  expect(first.body.collections.news.map((row: any) => row.id)).toContain('nws-cutoff');
+  const realNow = Date.now.bind(Date);
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 120_000);
+  try {
+    const after = await reporter.get('/api/v1/data');
+    expect(after.body.rev).toBe(first.body.rev);
+    expect(after.body.collections.news.map((row: any) => row.id)).not.toContain('nws-cutoff');
+  } finally {
+    clock.mockRestore();
+  }
+  const restoredTime = await reporter.get('/api/v1/data');
+  expect(restoredTime.body.collections.news.map((row: any) => row.id)).toContain('nws-cutoff');
 });

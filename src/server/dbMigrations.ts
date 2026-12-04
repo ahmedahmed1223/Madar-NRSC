@@ -341,4 +341,11 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
   },
   { version: 16, sql: SQLITE_PERFORMANCE_MIGRATION },
   { version: 17, sql: SQLITE_WORK_LOG_FIELDS },
+  { version: 18, sql: `
+    CREATE INDEX idx_bulletin_story_context ON entities (json_extract(data, '$.bulletinId'), position, id)
+      WHERE collection = 'bulletinStories' AND deleted = 0;
+    CREATE INDEX idx_audit_target_activity ON entities
+      (json_extract(data, '$.targetEntity'), json_extract(data, '$.targetId'), position, id)
+      WHERE collection = 'auditLogs' AND deleted = 0;
+  ` },
 ];

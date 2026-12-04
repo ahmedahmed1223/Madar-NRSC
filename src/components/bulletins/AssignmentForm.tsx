@@ -1,3 +1,4 @@
+import { assignmentLocationLabels } from '../../shared/assignmentLocation';
 import { PRODUCTION_DUTIES, isProductionDuty, type ProductionDuty } from '../../shared/productionDuties';
 import { useRef, useState } from 'react';
 import { ClipboardPlus } from 'lucide-react';
@@ -39,7 +40,9 @@ export function ProductionAssignmentForm({ target }: { target: Target }) {
     { storyId, title, assignee, due, reminderOptions, duty }, value => { setStoryId(value.storyId); setTitle(value.title); setAssignee(value.assignee); setDue(value.due); setReminderOptions(value.reminderOptions); setDuty(isProductionDuty(value.duty) ? value.duty : ''); });
   const currentUser = apiService.getCurrentUser();
   if (!RbacService.hasPermission(currentUser, 'tasks.create_assign')) return null;
-  const scope = assignmentScope(currentUser, apiService.getSettings());
+  const settings = apiService.getSettings();
+  const scope = assignmentScope(currentUser, settings);
+  const location = assignmentLocationLabels(settings);
   const eligibleUsers = apiService.getUsers().filter(user => !scope.errorFor(user));
   return <>
     <button type="button" className="flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50" onClick={() => { pendingId.current = undefined; setError(''); setOpen(true); }}><ClipboardPlus className="w-4 h-4" /> {label}</button>
@@ -78,7 +81,7 @@ export function ProductionAssignmentForm({ target }: { target: Target }) {
               {Object.entries(PRODUCTION_DUTIES).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
             </select>
           </label>
-          <label className="block">المسؤول عن التكليف<select aria-label="المسؤول عن التكليف" required value={assignee} onChange={e => setAssignee(e.target.value)} className="block w-full min-h-11 border rounded-lg px-3"><option value="">اختر المسؤول</option>{eligibleUsers.map(u => <option key={u.id} value={u.id}>{u.fullName}</option>)}</select></label>
+          <label className="block">المسؤول عن التكليف<select aria-label="المسؤول عن التكليف" required value={assignee} onChange={e => setAssignee(e.target.value)} className="block w-full min-h-11 border rounded-lg px-3"><option value="">اختر المسؤول</option>{eligibleUsers.map(u => <option key={u.id} value={u.id}>{[u.fullName, location.user(u)].filter(Boolean).join(' — ')}</option>)}</select></label>
           <label className="block">موعد التسليم<input required type="datetime-local" value={due} onChange={e => setDue(e.target.value)} className="block w-full min-h-11 border rounded-lg px-3" /></label>
           <WorkReminderFields value={reminderOptions} onChange={setReminderOptions} />
           <button type="submit" className="min-h-11 px-4 bg-blue-600 text-white rounded-lg">{saving ? 'جارٍ تأكيد الحفظ...' : 'حفظ التكليف'}</button>

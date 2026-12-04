@@ -427,8 +427,8 @@ describe('standalone low-privilege work mode — isolated work_uploads deliverab
     const { TRANSFER_TABLES } = await import('../../src/server/databaseTransfer');
     const { uploadsDir } = await import('../../src/server/uploads');
 
-    expect(MIGRATIONS.at(-1)?.version).toBe(17);
-    expect(POSTGRES_SCHEMA_VERSION).toBe(9);
+    expect(MIGRATIONS.at(-1)?.version).toBe(18);
+    expect(POSTGRES_SCHEMA_VERSION).toBe(10);
     expect(TRANSFER_TABLES).toContain('work_uploads');
 
     const dir = uploadsDir(server.config.dataDir);

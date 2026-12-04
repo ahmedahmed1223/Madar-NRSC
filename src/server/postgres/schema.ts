@@ -3,7 +3,7 @@ import { POSTGRES_PERFORMANCE_MIGRATION } from '../dbPerformanceMigration';
 import { SETTLED_NEWS_STATUSES } from '../../shared/collections';
 import type { PostgresDatabase } from './driver';
 
-export const POSTGRES_SCHEMA_VERSION = 9;
+export const POSTGRES_SCHEMA_VERSION = 10;
 
 // Keep raw payloads and timestamps reversible. SQLite BINARY and PostgreSQL C
 // both compare UTF-8 byte order, which also keeps transfer pagination stable.
@@ -247,6 +247,11 @@ export const POSTGRES_MIGRATIONS = [
     WHERE collection = 'news' AND deleted = 0 AND data::jsonb ? 'videoUrl';`,
   POSTGRES_PERFORMANCE_MIGRATION,
   POSTGRES_WORK_LOG_FIELDS,
+  `CREATE INDEX idx_bulletin_story_context ON entities ((data::json ->> 'bulletinId'), position, id)
+    WHERE collection = 'bulletinStories' AND deleted = 0;
+  CREATE INDEX idx_audit_target_activity ON entities
+    ((data::json ->> 'targetEntity'), (data::json ->> 'targetId'), position, id)
+    WHERE collection = 'auditLogs' AND deleted = 0;`,
 ];
 
 export function initializePostgresSchema(db: PostgresDatabase): void {

@@ -33,6 +33,8 @@ export interface DropboxStorageSettings {
 
 export interface DriveStorageSettings {
   enabled: boolean;
+  /** Publish the service account's root to library users, independently of copying. */
+  serviceBrowseEnabled?: boolean;
   /** Name of the folder created in «My Drive» when no folder id is given. */
   rootName: string;
   /** Id of an existing folder (also inside a shared drive); empty creates «rootName». */
@@ -78,7 +80,7 @@ export const DEFAULT_STORAGE: ResolvedStorageSettings = {
   scheduledBackups: true,
   keepLocalCopy: true,
   dropbox: { enabled: false, rootPath: '/مدار' },
-  gdrive: { enabled: false, rootName: 'مدار', rootFolderId: '' },
+  gdrive: { enabled: false, serviceBrowseEnabled: false, rootName: 'مدار', rootFolderId: '' },
   share: { enabled: false, displayPath: '', localNetworks: DEFAULT_LOCAL_NETWORKS, copyByDefault: true },
 };
 
@@ -111,7 +113,7 @@ export interface StorageStatus {
   primaryMedia?: PrimaryStorageTarget;
   primaryBackups?: PrimaryBackupsTarget;
   dropbox: CloudStatus & { accountMode?: DropboxAccountMode; folderNeedsSetup?: boolean };
-  gdrive: CloudStatus;
+  gdrive: CloudStatus & { serviceAccount?: boolean; browseEnabled?: boolean };
   share: {
     enabled: boolean;
     /** direct: the server writes to a mounted folder; bridge: «جسر مدار» writes for it. */
@@ -171,7 +173,7 @@ export function validateStorage(value: unknown): string | null {
     }
   }
   if (v.gdrive) {
-    if (typeof v.gdrive.enabled !== 'boolean') return 'إعدادات Google Drive غير صالحة';
+    if (typeof v.gdrive.enabled !== 'boolean' || (v.gdrive.serviceBrowseEnabled !== undefined && typeof v.gdrive.serviceBrowseEnabled !== 'boolean')) return 'إعدادات Google Drive غير صالحة';
     if (typeof v.gdrive.rootName !== 'string' || !v.gdrive.rootName.trim() || v.gdrive.rootName.length > 100 || /[\\/]/.test(v.gdrive.rootName)) return 'اسم مجلد Google Drive غير صالح';
     if (typeof v.gdrive.rootFolderId !== 'string' || !/^[A-Za-z0-9_-]{0,200}$/.test(v.gdrive.rootFolderId)) return 'معرّف مجلد Google Drive غير صالح';
   }

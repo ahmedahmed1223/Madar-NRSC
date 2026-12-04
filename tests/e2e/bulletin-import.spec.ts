@@ -20,7 +20,11 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await page.getByLabel('عنوان النشرة', { exact: true }).fill('نشرة Excel للاختبار');
     const importDay = '2025-10-01';
     await page.getByLabel('اليوم', { exact: true }).fill(importDay);
-    await page.getByLabel('ملف إعداد النشرة').setInputFiles(file);
+    const picker = page.getByRole('button', { name: 'اختيار ملف Excel' });
+    await expect(picker).toBeVisible();
+    const [fileChooser] = await Promise.all([page.waitForEvent('filechooser'), picker.click()]);
+    await fileChooser.setFiles(file);
+    await expect(page.getByRole('button', { name: 'تغيير ملف Excel' })).toBeVisible();
     await expect(page.getByLabel('ورقة العمل')).toContainText('الظهيرة');
     await page.getByRole('button', { name: 'معاينة بيانات الملف' }).click();
     const workbook = page.getByRole('dialog', { name: 'معاينة ورقة العمل' });

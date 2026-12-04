@@ -147,6 +147,10 @@ export function StorageSettings() {
     if (saving) return;
     const invalid = validateStorage(current);
     if (invalid) return setMessage({ ok: false, text: invalid });
+    if (status?.gdrive.serviceAccount && (current.gdrive.enabled || current.gdrive.serviceBrowseEnabled || current.primaryMedia === 'gdrive') &&
+        !/^[A-Za-z0-9_-]{5,200}$/.test(current.gdrive.rootFolderId)) {
+      return setMessage({ ok: false, text: 'أدخل معرّف مجلد Drive المشترك قبل حفظ إعدادات التخزين.' });
+    }
     setSaving(true);
     setMessage(null);
     try {
@@ -317,7 +321,7 @@ export function StorageSettings() {
       <fieldset className="space-y-4 border-t border-slate-200 pt-6" disabled={saving}>
         <legend className="text-lg font-bold text-slate-900 inline-flex items-center gap-2"><Cloud className="w-5 h-5 text-blue-600" aria-hidden="true" /> Google Drive</legend>
         <div className="flex flex-wrap items-center gap-2">
-          {status?.gdrive.connected ? <StatusChip ok><CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> مربوط بحساب {status.gdrive.account || 'Google'}</StatusChip> : <StatusChip ok={false}>غير مربوط</StatusChip>}
+          {status?.gdrive.connected ? <StatusChip ok><CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> {status.gdrive.serviceAccount ? 'مُعدّ بحساب خدمة' : 'مربوط بحساب'} {status.gdrive.account || 'Google'}</StatusChip> : <StatusChip ok={false}>غير مربوط</StatusChip>}
           {status?.gdrive.lastError && <StatusChip ok={false} warn>آخر خطأ: {status.gdrive.lastError}</StatusChip>}
         </div>
         <div className="grid sm:grid-cols-3 gap-4 max-w-4xl">
@@ -325,16 +329,35 @@ export function StorageSettings() {
             <input type="checkbox" className="w-4 h-4" checked={settings.gdrive.enabled} onChange={(e) => setSettings({ ...settings, gdrive: { ...settings.gdrive, enabled: e.target.checked } })} />
             انسخ ملفات المكتبة إلى Google Drive
           </label>
-          <label className="block text-sm">
+          {!status?.gdrive.serviceAccount && <label className="block text-sm">
             <span className="font-semibold text-slate-800">اسم المجلد</span>
             <input className={`${INPUT} mt-1`} value={settings.gdrive.rootName} onChange={(e) => setSettings({ ...settings, gdrive: { ...settings.gdrive, rootName: e.target.value } })} />
-          </label>
+          </label>}
           <label className="block text-sm">
-            <span className="font-semibold text-slate-800">أو معرّف مجلد موجود (اختياري)</span>
+            <span className="font-semibold text-slate-800">{status?.gdrive.serviceAccount ? 'معرّف مجلد Drive المشترك' : 'أو معرّف مجلد موجود (اختياري)'}</span>
             <input className={`${INPUT} mt-1`} dir="ltr" value={settings.gdrive.rootFolderId} onChange={(e) => setSettings({ ...settings, gdrive: { ...settings.gdrive, rootFolderId: e.target.value.trim() } })} placeholder="Folder ID" aria-describedby="gdrive-folder-hint" /><span id="gdrive-folder-hint" className="block text-xs text-slate-500 mt-1">معرّف مجلد قائم، مثلاً مجلد في Drive مشترك.</span>
           </label>
         </div>
-        {status?.gdrive.managedByEnvironment ? (
+        {status?.gdrive.serviceAccount && (
+          <label className="flex min-h-11 items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1 size-4 shrink-0" checked={!!settings.gdrive.serviceBrowseEnabled}
+              onChange={e => setSettings({ ...settings, gdrive: { ...settings.gdrive, serviceBrowseEnabled: e.target.checked } })} />
+            <span><strong className="block">إتاحة المجلد في مكتبة الوسائط</strong>
+              <span className="text-slate-600">يمكن لمن يملك صلاحية المكتبة تصفّح هذا المجلد المشترك. للمجلدات المخصصة لمحطة، استخدم «مجلدات التخزين».</span>
+            </span>
+          </label>
+        )}
+        {status?.gdrive.serviceAccount ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="min-w-0 flex-1 text-sm text-slate-600">يعمل الربط تلقائيًا من الخادم. شارك المجلد مع حساب الخدمة، ثم افحص الصلاحية واحفظ الإعدادات.</p>
+            <button type="button" className={SECONDARY} disabled={!!busy || !settings.gdrive.rootFolderId} onClick={() => run('gd-verify', async () => {
+              const result = await storageClient.verifyDriveService(settings.gdrive.rootFolderId);
+              setMessage({ ok: true, text: result.canAddChildren
+                ? 'حساب الخدمة يستطيع الوصول والرفع إلى «' + result.folderName + '».'
+                : 'حساب الخدمة يستطيع القراءة من «' + result.folderName + '». امنحه صلاحية إضافة الملفات إذا أردت الرفع.' });
+            })}>فحص مجلد Google Drive</button>
+          </div>
+        ) : status?.gdrive.managedByEnvironment ? (
           <p className="text-sm text-slate-600">مفاتيح Google Drive محددة في إعدادات الخادم (متغيرات البيئة).</p>
         ) : status?.gdrive.connected ? (
           <button type="button" className={SECONDARY} disabled={!!busy} onClick={() => run('gd-off', async () => {
@@ -342,8 +365,10 @@ export function StorageSettings() {
             setStatus(await storageClient.disconnect('gdrive'));
           })}>فصل Google Drive</button>
         ) : (
+          <div className="grid gap-3">
+          <p className="text-sm text-slate-600">للربط المؤسسي الآلي، يضيف مدير الخادم حساب خدمة Google Drive ويشارك معه مجلد مساحة مشتركة. يستطيع الموظفون بعدها استخدام Drive من مدار بحساباتهم الحالية.</p>
           <details className="max-w-3xl rounded-lg border border-slate-200 bg-slate-50 p-4">
-            <summary className="cursor-pointer min-h-11 flex items-center font-semibold text-slate-900">ربط Google Drive</summary>
+            <summary className="cursor-pointer min-h-11 flex items-center font-semibold text-slate-900">ربط حساب شخصي قديم</summary>
             <ol className="mt-3 space-y-4 text-sm text-slate-700 list-decimal pr-5">
               <li>في <a className="text-blue-700 underline" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Google Cloud Console</a> فعّل Google Drive API وأنشئ «OAuth client ID» من نوع Web application.</li>
               <li className="space-y-2">
@@ -368,6 +393,7 @@ export function StorageSettings() {
               </li>
             </ol>
           </details>
+          </div>
         )}
       </fieldset>
 

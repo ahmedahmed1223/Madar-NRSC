@@ -91,7 +91,7 @@ const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-
 <main>${contents}</main></body></html>`;
 
 mkdirSync(new URL('.', output), { recursive: true });
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM });
 try {
   const page = await browser.newPage();
   await page.setContent(html, { waitUntil: 'load' });

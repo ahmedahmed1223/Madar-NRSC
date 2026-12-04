@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -8,6 +9,7 @@ import { NewsroomDatabase } from '../src/server/db';
 import { seedDatabase } from '../src/server/seed';
 import { createApp } from '../src/server/app';
 import { setLogLevel } from '../src/server/logger';
+import { PostgresDatabase } from '../src/server/postgres/driver';
 
 const DEMO_PASSWORD = 'Madar@Bench2026';
 const CSRF_HEADERS = { 'X-NRCS-Client': 'web', 'Content-Type': 'application/json' };
@@ -66,11 +68,19 @@ async function benchLoop(
 
 async function main() {
   setLogLevel('error');
+  const usePostgres = process.argv.includes('--postgres');
+  const postgresUrl = usePostgres ? process.env.POSTGRES_BENCH_URL : undefined;
+  if (usePostgres && (!postgresUrl || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(postgresUrl).hostname))) {
+    throw new Error('Set POSTGRES_BENCH_URL to a dedicated local PostgreSQL benchmark database');
+  }
+  const schema = 'madar_bench_' + randomBytes(6).toString('hex');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'madar-bench-'));
   const config = loadConfig({
     NODE_ENV: 'test',
     DATA_DIR: dir,
-    DATABASE_ENGINE: 'sqlite',
+    DATABASE_ENGINE: usePostgres ? 'postgresql' : 'sqlite',
+    POSTGRES_URL: postgresUrl,
+    POSTGRES_SCHEMA: usePostgres ? schema : undefined,
     SEED_DEMO_DATA: 'true',
     DEMO_USER_PASSWORD: DEMO_PASSWORD,
     LOGIN_RATE_LIMIT_PER_15MIN: '1000',
@@ -79,7 +89,9 @@ async function main() {
     NEWS_ACTIVE_DAYS: '90',
   });
 
-  const db = new NewsroomDatabase(config.dataDir);
+  const db = usePostgres
+    ? new NewsroomDatabase(config.dataDir, { engine: 'postgresql', schema }, postgresUrl)
+    : new NewsroomDatabase(config.dataDir);
   await seedDatabase(db, config);
 
   const seedStart = performance.now();
@@ -362,7 +374,7 @@ async function main() {
         }
         return { bytes: Buffer.byteLength(text) };
       },
-      'FTS5 + Arabic ranking over 5,000 archived stories',
+      (usePostgres ? 'PostgreSQL' : 'SQLite FTS5') + ' Arabic search over 5,000 archived stories',
     ));
 
     // Benchmark 5: Reference rename propagation
@@ -419,22 +431,29 @@ async function main() {
       const response = await fetch(`${baseUrl}/api/v1/data/sync`, { method: 'POST', headers: { ...CSRF_HEADERS, Cookie: userCookie },
         body: JSON.stringify({ ops: [{ c: 'personalTasks', id, op: 'upsert', d: { id, title: `Load task ${index}`, notes: '', completed: false, dueAt: null, reminderAt: null, ownerId: `usr-bench-${index}` } }] }) });
       const text = await response.text();
-      if (!response.ok || !JSON.parse(text).results?.every((result: { ok: boolean }) => result.ok)) throw new Error(`Load write ${index} refused: ${text}`);
+      if (!response.ok || JSON.parse(text).results?.[0]?.ok !== true) throw new Error(`Load write ${index} refused: ${text}`);
       writeTimes.push(performance.now() - started); writeBytes.push(Buffer.byteLength(text));
-      if (!db.getRow('personalTasks', id)?.d) throw new Error(`Lost load write ${index}`);
     }));
+    // Verify persisted results after the timed HTTP traffic has drained.
+    for (let index = 0; index < cookies.length; index++) {
+      const id = 'task-load-' + index;
+      const data = db.getRow('personalTasks', id)?.d;
+      if (data?.ownerId !== 'usr-bench-' + index || data?.id !== id) throw new Error('Lost or misrouted load write ' + index);
+    }
     results.push(summarize('50 concurrent users: bootstrap', bootstrapTimes, bootstrapBytes, '50 sessions / 4 stations / 5,000 archived news'));
     results.push(summarize('50 concurrent users: personal task write', writeTimes, writeBytes, '50 acknowledged distinct writes; verified persisted'));
+    const budgetFailures: string[] = [];
     if (process.argv.includes('--gate')) {
       const budgets = [3000, 1000];
       const measured = results.slice(-2);
       for (let index = 0; index < measured.length; index++) if (measured[index].p95Ms > budgets[index]) {
-        throw new Error(`${measured[index].name} p95 ${measured[index].p95Ms.toFixed(1)}ms exceeds ${budgets[index]}ms budget`);
+        budgetFailures.push(`${measured[index].name} p95 ${measured[index].p95Ms.toFixed(1)}ms exceeds ${budgets[index]}ms budget`);
       }
     }
 
     // Print report
-    console.log('\nMadar NRCS Newsroom Performance Benchmark (SQLite WAL)');
+    console.log('\nMadar NRCS Newsroom Performance Benchmark (' + (usePostgres ? 'PostgreSQL' : 'SQLite WAL') + ')');
+    if (usePostgres) console.log('Isolated benchmark schema: ' + schema);
     console.log(`Dataset seeded in ${seedMs.toFixed(1)} ms: 5,000 archived news, 500 tasks, 200 bookings, 50 users, 4 stations\n`);
     console.log('| Benchmark | Runs | p50 (ms) | p95 (ms) | Avg (ms) | Avg Payload (KB) | Notes |');
     console.log('|---|---:|---:|---:|---:|---:|---|');
@@ -444,13 +463,25 @@ async function main() {
       );
     }
     console.log('');
+    if (budgetFailures.length) throw new Error(budgetFailures.join(' / '));
   } finally {
     await new Promise<void>((resolve) => {
       server.closeAllConnections?.();
       server.close(() => resolve());
     });
     db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    try {
+      if (postgresUrl) {
+        const cleanup = new PostgresDatabase(postgresUrl, { schema });
+        try {
+          cleanup.exec('DROP SCHEMA "' + schema + '" CASCADE');
+        } finally {
+          cleanup.close();
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 }
 

@@ -1,14 +1,15 @@
 import fs from 'fs';
+import { generateKeyPairSync, verify } from 'node:crypto';
 import os from 'os';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import express from 'express';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestServer, listen, loginAgent } from '../helpers';
 import { addressInRanges, parseCidr, safeFileName, storageOf, validateStorage } from '../../src/shared/storage';
 import { headerJson, dropboxPath } from '../../src/server/dropbox';
-import { runStorageSync } from '../../src/server/storage';
+import { openStoredUpload, runStorageSync } from '../../src/server/storage';
 import { runRetention } from '../../src/server/retention';
 import { uploadsDir } from '../../src/server/uploads';
 
@@ -18,15 +19,27 @@ const run = promisify(execFile);
 /** A small in-memory stand-in for the Dropbox and Google Drive APIs. */
 function fakeCloud() {
   const dropbox = new Map<string, Buffer>();
-  const drive = new Map<string, { name: string; parents: string[]; data?: Buffer; folder?: boolean }>();
+  const drive = new Map<string, { name: string; parents: string[]; data?: Buffer; folder?: boolean; driveId?: string }>();
   const sessions = new Map<string, Buffer[]>();
   let nextId = 1;
+  const key = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const serviceEmail = 'media@madar-test.iam.gserviceaccount.com';
   const app = express();
   const raw = express.raw({ type: '*/*', limit: '200mb' });
   const arg = (req: express.Request) => JSON.parse(String(req.get('dropbox-api-arg') || '{}'));
   const entry = (p: string) => ({ '.tag': 'file', id: `id:${p}`, name: path.posix.basename(p), path_display: p, size: dropbox.get(p)!.length, server_modified: '2026-11-19T10:00:00Z' });
 
   app.post('/oauth2/token', express.urlencoded({ extended: false }), (req, res) => {
+    if (req.body.grant_type === 'urn:ietf:params:oauth:grant-type:jwt-bearer') {
+      const [header, payload, signature] = String(req.body.assertion).split('.');
+      const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
+      if (!verify('sha256', Buffer.from(header + '.' + payload), key.publicKey, Buffer.from(signature, 'base64url')) ||
+          claims.iss !== serviceEmail || claims.aud !== base + '/oauth2/token' ||
+          claims.scope !== 'https://www.googleapis.com/auth/drive' || claims.exp <= Math.floor(Date.now() / 1000)) {
+        return res.status(400).json({ error: 'invalid_grant' });
+      }
+      return res.json({ access_token: 'service-token', expires_in: 3600 });
+    }
     if (req.body.grant_type === 'authorization_code') {
       if (req.body.client_secret === 'incorrect-secret') return res.status(401).json({ error: 'invalid_client', error_description: 'private tenant detail' });
       if (req.body.code === 'no-offline-token') return res.json({ access_token: 'short-lived' });
@@ -109,9 +122,15 @@ function fakeCloud() {
     const name = /name = '([^']*)'/.exec(q)?.[1];
     const parent = /'([^']*)' in parents/.exec(q)?.[1];
     const contains = /name contains '([^']*)'/.exec(q)?.[1];
+    if (contains === 'service' && req.query.corpora === 'drive') {
+      return res.status(403).json({ error: { message: 'Limited folder grant', errors: [{ reason: 'teamDriveMembershipRequired' }] } });
+    }
     const files = [...drive.entries()]
-      .filter(([, f]) => (!name || f.name === name) && (!parent || f.parents.includes(parent)) && (!contains || f.name.includes(contains)) && (!q.includes("!= 'application/vnd.google-apps.folder'") || !f.folder))
-      .map(([id, f]) => ({ id, name: f.name, size: f.data ? String(f.data.length) : undefined, mimeType: f.folder ? 'application/vnd.google-apps.folder' : 'video/mp4' }));
+      .filter(([, f]) => (!req.query.driveId || f.driveId === req.query.driveId) && (!name || f.name === name) && (!parent || f.parents.includes(parent)) && (!contains || f.name.includes(contains)) && (!q.includes("!= 'application/vnd.google-apps.folder'") || !f.folder))
+      .map(([id, f]) => ({ id, name: f.name, size: f.data ? String(f.data.length) : undefined, parents: f.parents, driveId: f.driveId, mimeType: f.folder ? 'application/vnd.google-apps.folder' : 'video/mp4' }));
+    if (contains === 'service' && !req.query.pageToken) {
+      return res.json({ files: files.filter(file => file.id === 'outside-video'), nextPageToken: 'inside' });
+    }
     res.json({ files });
   });
   app.post('/drive/v3/files', express.json(), (req, res) => {
@@ -121,9 +140,11 @@ function fakeCloud() {
   });
   app.get('/drive/v3/files/:id', (req, res) => {
     const f = drive.get(req.params.id);
-    if (!f) return res.status(404).json({ error: { message: 'File not found' } });
+    if (!f || (req.params.id === 'legacy-video' && req.get('authorization') === 'Bearer service-token')) {
+      return res.status(404).json({ error: { message: 'File not found' } });
+    }
     if (req.query.alt === 'media') return res.send(f.data);
-    res.json({ id: req.params.id, name: f.name, size: String(f.data?.length || 0), mimeType: f.folder ? 'application/vnd.google-apps.folder' : 'video/mp4' });
+    res.json({ id: req.params.id, name: f.name, size: String(f.data?.length || 0), parents: f.parents, driveId: f.driveId, capabilities: { canAddChildren: !!f.folder }, mimeType: f.folder ? 'application/vnd.google-apps.folder' : 'video/mp4' });
   });
   app.post('/upload/drive/v3/files', express.json(), (req, res) => {
     const id = `file${nextId++}`;
@@ -139,7 +160,10 @@ function fakeCloud() {
     res.json({ id: req.params.id, name: f.name, size: String(f.data.length), mimeType: 'video/mp4' });
   });
   let base = '';
-  return { app, dropbox, drive, setBase: (b: string) => (base = b) };
+  return { app, dropbox, drive, serviceEmail, serviceJson: JSON.stringify({
+    type: 'service_account', client_email: serviceEmail, private_key: key.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    token_uri: 'https://example.invalid/never-use-the-credential-file-token-url',
+  }), setBase: (b: string) => (base = b) };
 }
 
 let server: Awaited<ReturnType<typeof createTestServer>>;
@@ -490,6 +514,50 @@ it('browses nested Dropbox folders, hides sibling roots, and respects server-onl
 });
 
 describe('Google Drive', () => {
+  it('connects by signed service identity and limits the library to its configured folder', async () => {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    cloud.drive.set('legacy-video', { name: 'legacy.mp4', data: Buffer.from('historical'), parents: ['otherDrive'] });
+    server.db.setMeta('storage.gdrive.credentials', JSON.stringify({ creds: { clientId: 'legacy', clientSecret: 's', refreshToken: 'g-rt' } }));
+    const historical = await editor.post('/api/v1/storage/gdrive/import').set(H).send({ ref: 'legacy-video' });
+    expect(historical.status).toBe(201);
+    vi.stubEnv('GDRIVE_SERVICE_ACCOUNT_JSON', cloud.serviceJson);
+    try {
+      cloud.drive.set('folder-media', { name: 'Media', folder: true, parents: ['drive-news'], driveId: 'drive-news' });
+      cloud.drive.set('folder-raw', { name: 'Raw', folder: true, parents: ['folder-media'], driveId: 'drive-news' });
+      cloud.drive.set('scoped-video', { name: 'service-clip.mp4', data: Buffer.from('video'), parents: ['folder-raw'], driveId: 'drive-news' });
+      cloud.drive.set('outside-video', { name: 'service-outside.mp4', data: Buffer.from('hidden'), parents: ['drive-news'], driveId: 'drive-news' });
+      const checked = await admin.post('/api/v1/storage/gdrive/verify').set(H).send({ folderId: 'folder-media' });
+      expect(checked.status).toBe(200);
+      expect(checked.body.data).toMatchObject({ account: cloud.serviceEmail, canAddChildren: true });
+      expect(checked.text).not.toMatch(/PRIVATE KEY|service-token/);
+      const redirect = await admin.post('/api/v1/storage/gdrive/authorize-url').set(H).send({});
+      expect(redirect.status).toBe(409);
+      await saveSettings(admin, (s) => ({ ...s, storage: { gdrive: { enabled: true, rootName: 'Media', rootFolderId: 'folder-media' } } }));
+      expect((await editor.get('/api/v1/storage/gdrive/list')).status).toBe(403);
+      await saveSettings(admin, (s) => ({ ...s, storage: { gdrive: { ...s.storage.gdrive, serviceBrowseEnabled: true } } }));
+      const found = await editor.get('/api/v1/storage/gdrive/search').query({ q: 'service' });
+      expect(found.body.data.map((file: any) => file.ref)).toEqual(['scoped-video']);
+      const imported = await editor.post('/api/v1/storage/gdrive/import').set(H).send({ ref: 'outside-video' });
+      expect(imported.status).toBe(403);
+      const inside = await editor.get('/api/v1/storage/gdrive/list').query({ at: 'folder-raw' });
+      expect(inside.body.data.items.map((file: any) => file.ref)).toEqual(['scoped-video']);
+      const data = Buffer.from('service account bytes');
+      const uploaded = await uploadToLibrary(editor, 'خدمة-drive.mp4', data);
+      expect(await runStorageSync(server.db, server.config)).toBeGreaterThanOrEqual(1);
+      const copy = server.db.copiesOf(uploaded).find(entry => entry.target === 'gdrive');
+      expect(copy?.state).toBe('DONE');
+      expect(cloud.drive.get(copy!.remotePath!)?.data).toEqual(data);
+      const originalFile = await openStoredUpload(server.db, server.config, server.db.getUpload(historical.body.data.id)!);
+      expect(originalFile?.kind).toBe('stream');
+      if (originalFile?.kind === 'stream') expect(await originalFile.response.text()).toBe('historical');
+
+    } finally {
+      vi.unstubAllEnvs();
+      for (const id of ['folder-media', 'folder-raw', 'scoped-video', 'outside-video', 'legacy-video']) cloud.drive.delete(id);
+    }
+  });
+
   it('uploads in resumable chunks into dated folders and serves the file back', async () => {
     server.db.setMeta('storage.gdrive.credentials', JSON.stringify({ creds: { clientId: 'x.apps.googleusercontent.com', clientSecret: 's', refreshToken: 'g-rt' }, account: 'أرشيف المحطة' }));
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
