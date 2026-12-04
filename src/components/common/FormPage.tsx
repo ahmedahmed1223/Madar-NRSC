@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight } from 'lucide-react';
 import { DraftStatus } from './DraftStatus';
@@ -20,6 +20,12 @@ interface FormPageProps {
 }
 
 export const FORM_PAGE_ROOT_ID = 'form-page-root';
+const FormPageRootContext = createContext<string | undefined>(undefined);
+
+export function FormPageScope({ rootId, children }: { rootId: string; children: React.ReactNode }) {
+  return <FormPageRootContext.Provider value={rootId}>{children}</FormPageRootContext.Provider>;
+}
+
 const OPEN_CLASS = 'form-page-open';
 const openForms: string[] = [];
 // The app restores scroll itself after closing a form when the browser allows it.
@@ -48,6 +54,8 @@ const WIDTHS: Record<string, string> = {
  */
 export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subtitle, children, maxWidth, size, draft }) => {
   const [root, setRoot] = useState<HTMLElement | null>(null);
+  const scopedRootId = useContext(FormPageRootContext);
+  const rootId = scopedRootId ?? FORM_PAGE_ROOT_ID;
   const onCloseRef = useRef<() => boolean | Promise<boolean>>(() => true);
   const requestClose = async () => {
     if (draft?.dirty && draft.error && !(await confirmDialog({
@@ -61,13 +69,13 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
   const bodyRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    setRoot(document.getElementById(FORM_PAGE_ROOT_ID));
-  }, []);
+    setRoot(document.getElementById(rootId));
+  }, [rootId]);
 
   const openForm = () => {
     const id = `form-page-${++seq}`;
     // Whichever actually scrolls: the content column or the window.
-    const column = document.getElementById(FORM_PAGE_ROOT_ID)?.parentElement;
+    const column = document.getElementById(rootId)?.parentElement;
     const scroller = column && column.scrollHeight > column.clientHeight ? column : null;
     const savedScroll = scroller ? scroller.scrollTop : window.scrollY;
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -183,7 +191,9 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
     </section>
   );
 
-  if (root) return createPortal(page, root);
+  if (root) return createPortal(scopedRootId
+    ? <div className="fixed inset-0 z-30 overflow-y-auto bg-slate-50 p-4 sm:p-6">{page}</div>
+    : page, root);
   if (typeof document === 'undefined') return page;
   // Outside the app shell: fall back to a full-screen page.
   return createPortal(

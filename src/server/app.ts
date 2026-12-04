@@ -43,7 +43,7 @@ import { MEDIA_FILE_URL_PREFIX, UploadError, mediaUploadIsTrashed, receiveUpload
 import { externalIntakeRouter } from './externalIntake';
 import { monitorRoomRouter } from './monitorRoomRouter';
 import { monitorPlayerRouter } from './monitorPlayerRouter';
-import { createResumableUploadRouter } from './resumableUploads';
+import { checkFieldUploadOwner, createResumableUploadRouter } from './resumableUploads';
 import { destinationUploadHooks, mediaDestinationRouter } from './mediaDestinationRoutes';
 import { mediaTranscriptionRouter } from './mediaTranscription';
 import { messageActionsRouter } from './messageActions';
@@ -588,8 +588,24 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   app.post('/api/v1/data/sync', requireAuth, (req, res) => {
     const ops = req.body?.ops;
+    if (req.get('X-Madar-Upload-Owner') !== undefined || req.get('X-Madar-Upload-Database') !== undefined) {
+      try { checkFieldUploadOwner(req, db.dbId); }
+      catch (error) {
+        if (error instanceof UploadError) throw new HttpError(error.status, error.message);
+        throw error;
+      }
+    }
     if (!Array.isArray(ops) || ops.length === 0) throw new HttpError(400, 'الطلب لا يحمل أي عملية مزامنة (ops)', 'NO_OPS');
     if (ops.length > MAX_OPS_PER_REQUEST) throw new HttpError(413, 'عدد العمليات في الطلب الواحد كبير جداً');
+    const offlineWorkspace = req.body?.offlineWorkspace;
+    if (offlineWorkspace !== undefined) {
+      if (offlineWorkspace?.userId !== req.auth!.user.id || offlineWorkspace?.dbId !== db.dbId) {
+        throw new HttpError(409, 'تغيّر الحساب أو قاعدة البيانات. تبقى تعديلاتك محفوظة على الجهاز.', 'OFFLINE_WORKSPACE_CHANGED');
+      }
+      if (ops.some(op => op?.c !== 'personalTasks' && op?.c !== 'personalNotes')) {
+        throw new HttpError(400, 'المجموعة غير متاحة للمزامنة من مساحة العمل الشخصية.');
+      }
+    }
     const results = sync.apply(req.auth!, ops as SyncOp[], req.ip);
     res.json({ success: true, rev: db.currentRev(), dbId: db.dbId, results });
   });

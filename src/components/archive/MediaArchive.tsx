@@ -1,7 +1,13 @@
-import { Archive, Film, Folder, LibraryBig, Play, RefreshCcw, Search } from 'lucide-react';
+import { Archive, CloudUpload, Film, Folder, LibraryBig, Play, RefreshCcw, Search } from 'lucide-react';
 import { confirmDialog } from '../../services/dialogs';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
+import { OfflineMediaQueuePanel } from '../media/OfflineMediaQueuePanel';
+import { useLiveData } from '../../hooks/useLiveData';
+import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
+import { navigateTo } from '../../services/uiEvents';
+import type { User } from '../../types';
 
 const base = '/api/v1/media-archive';
 const button = 'inline-flex max-w-full items-center justify-center gap-1.5 min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600';
@@ -359,11 +365,19 @@ export function ArchiveAttachments({ type, recordId }: { type: Target; recordId:
   </section>;
 }
 
-export function MediaLibraryArchive({ children, focusId }: { children: ReactNode; focusId?: string | null }) {
+export function MediaLibraryArchive({ children, focusId, user }: { children: ReactNode; focusId?: string | null; user: User }) {
   const { caps, notice, retry } = useArchive();
   const [archive, setArchive] = useState(false);
+  const canUpload = RbacService.hasPermission(user, 'media.upload');
+  const uploads = canUpload && focusId === 'field-uploads';
   const libraryId = useId();
   const archiveId = useId();
+  const uploadId = useId();
+  useLiveData(uploads ? ['news', 'tasks'] : []);
+  const contexts = uploads ? [
+    ...apiService.getTasks().slice(0, 40).map(row => ({ kind: 'task' as const, id: row.id, title: row.title })),
+    ...apiService.getNews().filter(row => !row.deletedAt).slice(0, 40).map(row => ({ kind: 'news' as const, id: row.id, title: row.title })),
+  ] : [];
   useEffect(() => {
     if (focusId) setArchive(false);
   }, [focusId]);
@@ -373,19 +387,28 @@ export function MediaLibraryArchive({ children, focusId }: { children: ReactNode
         <h1 className="text-xl font-bold text-slate-900">مكتبة الوسائط</h1>
         <p className="mt-1.5 text-sm text-slate-600">الصور والفيديو والصوت والوثائق، مع الوسوم والبحث.</p>
       </div>
-      {(caps?.enabled || notice || archive) && <nav aria-label="أقسام مكتبة الوسائط"
-        className="grid w-full grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-fit">
-        <button type="button" aria-pressed={!archive} aria-controls={libraryId} className={archive ? button : primary} onClick={() => setArchive(false)}>
+      {(caps?.enabled || notice || archive || canUpload) && <nav aria-label="أقسام مكتبة الوسائط"
+        className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
+        <button type="button" aria-pressed={!archive && !uploads} aria-controls={libraryId} className={archive || uploads ? button : primary}
+          onClick={() => { setArchive(false); if (uploads) navigateTo.emit('/media'); }}>
           <LibraryBig size={16} className="shrink-0" aria-hidden="true" />مكتبة الوسائط
         </button>
-        <button type="button" aria-pressed={archive} aria-controls={archiveId} className={archive ? primary : button} onClick={() => setArchive(true)}>
+        {(caps?.enabled || notice || archive) && <button type="button" aria-pressed={archive && !uploads} aria-controls={archiveId}
+          className={archive && !uploads ? primary : button} onClick={() => { if (uploads) navigateTo.emit('/media'); setArchive(true); }}>
           <Archive size={16} className="shrink-0" aria-hidden="true" />الأرشيف
-        </button>
+        </button>}
+        {canUpload && <button type="button" aria-pressed={uploads} aria-controls={uploadId} className={uploads ? primary : button}
+          onClick={() => navigateTo.emit('/media/field-uploads')}>
+          <CloudUpload size={16} className="shrink-0" aria-hidden="true" />الرفع
+        </button>}
       </nav>}
     </header>
-    <div id={libraryId} hidden={archive}>{children}</div>
-    <div id={archiveId} hidden={!archive}>
-      {archive && (notice ? <section role="alert" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+    <div id={libraryId} hidden={archive || uploads}>{children}</div>
+    <div id={uploadId} hidden={!uploads}>
+      {uploads && <OfflineMediaQueuePanel key={user.id} userId={user.id} contexts={contexts} />}
+    </div>
+    <div id={archiveId} hidden={!archive || uploads}>
+      {archive && !uploads && (notice ? <section role="alert" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="font-bold">تعذّر الاتصال بالأرشيف</h2>
         <p className="text-sm text-slate-700">{notice}</p>
         <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>

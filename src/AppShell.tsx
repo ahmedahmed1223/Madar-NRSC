@@ -9,6 +9,8 @@ import { ChangePasswordView } from './components/auth/ChangePasswordView';
 import { hasPreparedOfflineShell } from './services/offlineAirShell';
 
 import { hasOfflineWorkLog } from './services/offlineWorkLog';
+import { useFieldUploadSession } from './components/media/useFieldUploadSession';
+import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 
 const OfflineWorkLog = lazy(() => import('./components/tasks/OfflineWorkLog').then(module => ({ default: module.OfflineWorkLog })));
 const App = lazy(() => import('./App'));
@@ -56,8 +58,12 @@ export default function AppShell() {
   phaseRef.current = phase;
   const [workLogOpen, setWorkLogOpen] = useState(false);
   const [workLogStarted, setWorkLogStarted] = useState(false);
-  const openWorkLog = () => { setWorkLogStarted(true); setWorkLogOpen(true); };
+  const [offlineTab, setOfflineTab] = useState<OfflinePersonalTab>('achievements');
+  const openWorkLog = (tab: OfflinePersonalTab = 'achievements') => {
+    setOfflineTab(tab); setWorkLogStarted(true); setWorkLogOpen(true);
+  };
   const lockWorkLog = () => { setWorkLogOpen(false); setWorkLogStarted(false); };
+  useFieldUploadSession(phase === 'ready' ? authClient.getSession()?.user.id : undefined);
   const [workLogReady, setWorkLogReady] = useState(false);
   useEffect(() => {
     if (workLogOpen) return;
@@ -65,6 +71,9 @@ export default function AppShell() {
     void hasOfflineWorkLog().then(ready => { if (active) setWorkLogReady(ready); }).catch(() => {});
     return () => { active = false; };
   }, [workLogOpen]);
+  useEffect(() => {
+    if (phase === 'ready' && workLogReady) setWorkLogStarted(true);
+  }, [phase, workLogReady]);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
@@ -207,7 +216,7 @@ export default function AppShell() {
   const offlineWorkLog = workLogStarted && <div hidden={!workLogOpen} className="fixed inset-0 z-[120]">
     <Suspense fallback={<FullScreenMessage><span role="status">جارٍ فتح السجل المحلي…</span></FullScreenMessage>}>
       <OfflineWorkLog visible={workLogOpen} currentUserId={authClient.getSession()?.user.id}
-        canVerifyOnline={phase === 'ready'} close={() => setWorkLogOpen(false)} />
+        canVerifyOnline={phase === 'ready'} initialTab={offlineTab} close={() => setWorkLogOpen(false)} />
     </Suspense>
   </div>;
 
@@ -221,7 +230,7 @@ export default function AppShell() {
     );
   }
 
-  if (phase === 'offline') return screen(<OfflineMessage retry={() => retryBoot.current()} workLog={workLogReady ? openWorkLog : undefined} />);
+  if (phase === 'offline') return screen(<OfflineMessage retry={() => retryBoot.current()} workLog={workLogReady ? () => openWorkLog() : undefined} />);
 
   if (phase === 'login') return screen(<LoginView onLogin={handleLogin} notice={notice} />);
 

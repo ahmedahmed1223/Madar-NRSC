@@ -10,7 +10,7 @@ import {
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
 export function dataReadRouter(
 	databaseId: string | (() => string),
-	sync: Pick<SyncService, "bootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "workloadSummary">,
+	sync: Pick<SyncService, "bootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "workloadSummary" | "personalWorkspace">,
 	error: (status: number, message: string) => Error,
 ) {
 	const router = Router();
@@ -21,6 +21,10 @@ export function dataReadRouter(
 			dbId: typeof databaseId === "function" ? databaseId() : databaseId,
 			...sync.bootstrap(req.auth!),
 		});
+	});
+	router.get("/personal-workspace", requireAuth, (req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		res.json(sync.personalWorkspace(req.auth!));
 	});
   router.get('/operational-summary', requireAuth, requireModule('reports'), (req, res) => {
     const { days = '30', category = '', department = '' } = req.query;

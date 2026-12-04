@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { addDaysIso } from '../shared/dates';
+import { departmentName, departmentsOf } from '../shared/departments';
+import type { PersonalRosterResponse } from '../shared/personalRosterCache';
 import { rosterHours } from '../shared/roster';
+import { stationName, stationsArchiveOf, stationsOf } from '../shared/stations';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { projectDatabaseRoster } from './rosterProjection';
@@ -24,13 +27,19 @@ export function myRosterRouter(db: NewsroomDatabase): Router {
       return;
     }
     const { from, to } = parsed.data;
+    const settings = db.getRow('settings', 'singleton')?.d;
+    const departments = departmentsOf(settings);
+    const stations = stationsOf(settings);
+    const archive = stationsArchiveOf(settings);
     const shifts = projectDatabaseRoster(db, from, to, [auth.user]).flatMap(entry => {
-      if (entry.userId !== auth.user.id || !moduleAllowed(auth, 'planning', entry.stationId ?? auth.user.stationId)) return [];
+      const stationId = entry.stationId ?? auth.user.stationId;
+      if (entry.userId !== auth.user.id || !moduleAllowed(auth, 'planning', stationId)) return [];
       const hours = rosterHours(entry);
-      return hours ? [{ id: entry.id, date: entry.date, departmentId: entry.departmentId, stationId: entry.stationId,
-        isLead: entry.isLead, ...hours }] : [];
+      return hours ? [{ id: entry.id, date: entry.date, departmentId: entry.departmentId,
+        departmentLabel: departmentName(entry.departmentId, departments), stationId,
+        stationLabel: stationId ? stationName(stations, stationId, archive) : undefined, isLead: entry.isLead, ...hours }] : [];
     });
-    res.json({ shifts });
+    res.json({ shifts, from, to, fetchedAt: new Date().toISOString(), userId: auth.user.id, dbId: db.dbId } satisfies PersonalRosterResponse);
   });
   return router;
 }

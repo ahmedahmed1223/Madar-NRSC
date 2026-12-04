@@ -380,6 +380,7 @@
 /* While a create/edit page is open it replaces the current screen. */
 body.form-page-open #app-main,
 body.form-page-open .pinned-notes-dock { display: none; }
+body.form-page-open [data-offline-workspace-content] { visibility: hidden; }
 
 .madar-flowchart .react-flow__nodes {
   position: absolute;

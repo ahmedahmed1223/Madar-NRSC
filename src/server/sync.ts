@@ -109,6 +109,18 @@ export function createRevCoalescer(flush: (rev: number, collections?: Collection
 export class SyncService {
   constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }) {}
 
+  personalWorkspace(auth: AuthContext) {
+    const read = (collection: 'personalTasks' | 'personalNotes') => this.db.listPrivateRecords(collection, auth.user.id)
+      .filter(row => this.visible(auth, row))
+      .map(row => this.readableRow(auth, row));
+    const tasks = moduleAllowed(auth, 'personalTasks');
+    return {
+      userId: auth.user.id, dbId: this.db.dbId, rev: this.db.currentRev(), tasks, roster: moduleAllowed(auth, 'planning'),
+      media: moduleAllowed(auth, 'media') && auth.can('media.upload'),
+      collections: { personalTasks: tasks ? read('personalTasks') : [], personalNotes: read('personalNotes') },
+    };
+  }
+
   private bootstrapRows = { rev: -1, generation: -1, rows: new Map<CollectionName, EntityRow[]>(), initialBatches: new Map<string, EntityRow[]>() };
   private activeNews?: { since: string; nextCutoff?: string; rows: EntityRow[] };
   private readCache?: { records: Map<string, any>; lists: Map<CollectionName, any[]> };
@@ -187,6 +199,14 @@ export class SyncService {
   }
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
+    if (row.c === 'media' && row.id.startsWith('field-upl-') && row.d?.relatedEntityId) {
+      const collection = row.d.relatedEntityType === 'NEWS' ? 'news' : row.d.relatedEntityType === 'TASK' ? 'tasks' : undefined;
+      const target = collection ? this.db.getRow(collection, row.d.relatedEntityId) : undefined;
+      if (!target || target.deleted || target.d?.deletedAt || !this.visible(auth, target)) {
+        const { relatedEntityId: _id, relatedEntityType: _type, ...d } = row.d;
+        return { ...row, d };
+      }
+    }
     if (row.c === 'announcements' && row.d && !row.deleted) {
       const { recipientIds, ...announcement } = row.d;
       return { ...row, d: { ...announcement, isRecipient: !Array.isArray(recipientIds) || recipientIds.includes(auth.user.id) } };

@@ -76,12 +76,27 @@ describe('v5.9.0 QA Wave 1 security hardening & missing server route coverage', 
     }
   });
 
-  it('P1-4: serves GET /api/v1/my-roster scoped strictly to the logged-in user and enforces read-only sqlConsole', async () => {
+  it('P1-4: serves GET /api/v1/my-roster scoped strictly to the logged-in user', async () => {
+    const own = server.db.getRow('users', 'usr-3')!.d;
+    const colleague = server.db.getRow('users', 'usr-2')!.d;
+    for (const [id, user, shift] of [['personal-roster-own', own, 'NIGHT'], ['personal-roster-colleague', colleague, 'EVENING']] as const) {
+      server.db.writeRow('roster', id, {
+        id, date: '2026-12-03', userId: user.id, userName: user.name, departmentId: 'newsroom', stationId: user.stationId, shift,
+      }, -10, null);
+    }
     const journalist = await loginAgent(server.app, 'journalist@akhbar.tv');
     const res = await journalist.get('/api/v1/my-roster?from=2026-12-01&to=2026-12-07');
     expect(res.status).toBe(200);
-    expect(Array.isArray(res.body.shifts)).toBe(true);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body).toMatchObject({ userId: own.id, dbId: server.db.dbId, from: '2026-12-01', to: '2026-12-07' });
+    expect(Number.isFinite(Date.parse(res.body.fetchedAt))).toBe(true);
+    expect(res.body.shifts).toEqual(expect.arrayContaining([expect.objectContaining({
+      id: 'personal-roster-own', label: 'الليلية', start: '22:00', end: '06:00', departmentLabel: expect.any(String),
+    })]));
+    expect(res.body.shifts.some((shift: { id: string }) => shift.id === 'personal-roster-colleague')).toBe(false);
+  });
 
+  it('P1-4: enforces read-only sqlConsole on SQLite', () => {
     const readOk = readConsoleQuery((server.db as any).db, 'SELECT count(*) AS total FROM entities', 10);
     expect(readOk.rowCount).toBe(1);
     expect(() => readConsoleQuery((server.db as any).db, 'DELETE FROM entities', 10)).toThrow();
