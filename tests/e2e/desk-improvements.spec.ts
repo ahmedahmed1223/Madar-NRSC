@@ -120,7 +120,7 @@ test('failed save offers retry and compact actions remain reachable on mobile', 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/editor-actions-mobile.png' });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect.poll(async () => { const rect = await page.locator('aside').boundingBox(); return Math.round(rect!.x + rect!.width); }).toBeLessThanOrEqual(1440);
+  await expect.poll(async () => { const rect = await page.locator('#workspace-navigation').boundingBox(); return Math.round(rect!.x + rect!.width); }).toBeLessThanOrEqual(1440);
   await expect(bar).toBeVisible();
   const desktopRect = await bar.boundingBox();
   expect(desktopRect!.y).toBeGreaterThanOrEqual(0);

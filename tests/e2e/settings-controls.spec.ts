@@ -102,9 +102,10 @@ test('station timezone changes the clock and entered dates, and persists after r
   await expect(page.locator('#station-timezone-input')).toHaveValue('Asia/Tokyo');
   await page.setViewportSize({ width: 390, height: 844 });
   const closeMenu = page.getByTitle('إغلاق القائمة', { exact: true });
-  if (await page.locator('aside').getAttribute('aria-hidden') !== 'true') await closeMenu.click();
-  await expect(page.locator('aside')).toHaveAttribute('aria-hidden', 'true');
-  await expect.poll(async () => (await page.locator('aside').boundingBox())?.x ?? 390).toBeGreaterThanOrEqual(390);
+  const navigationRail = page.locator('#workspace-navigation');
+  if (await navigationRail.getAttribute('aria-hidden') !== 'true') await closeMenu.click();
+  await expect(navigationRail).toHaveAttribute('aria-hidden', 'true');
+  await expect.poll(async () => (await navigationRail.boundingBox())?.x ?? 390).toBeGreaterThanOrEqual(390);
   await timezone.scrollIntoViewIfNeeded();
   await timezone.selectOption('Europe/Istanbul');
   await expect(timezone).toHaveValue('Europe/Istanbul');

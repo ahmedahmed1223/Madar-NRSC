@@ -53,8 +53,9 @@ test('capture newsroom list and editor on desktop and mobile', async ({ browser 
     await openNav(page, 'الأخبار');
     await page.screenshot({ path: 'test-results/news-list-desktop.png' });
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.locator('aside')).toHaveAttribute('aria-hidden', 'true');
-    await expect.poll(async () => (await page.locator('aside').boundingBox())!.x).toBeGreaterThanOrEqual(390);
+    const navigationRail = page.locator('#workspace-navigation');
+    await expect(navigationRail).toHaveAttribute('aria-hidden', 'true');
+    await expect.poll(async () => (await navigationRail.boundingBox())!.x).toBeGreaterThanOrEqual(390);
     await page.screenshot({ path: 'test-results/news-list-mobile.png' });
     await page.locator('[data-news-id="nws-5"]').getByRole('button', { name: 'تحرير الخبر' }).click();
     await expect(page.locator('#news-headline-input')).toBeVisible();
