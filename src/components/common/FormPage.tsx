@@ -74,6 +74,7 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
 
   const openForm = () => {
     const id = `form-page-${++seq}`;
+    const address = window.location.href;
     // Whichever actually scrolls: the content column or the window.
     const column = document.getElementById(rootId)?.parentElement;
     const scroller = column && column.scrollHeight > column.clientHeight ? column : null;
@@ -126,25 +127,40 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
       const wasTop = openForms.at(-1) === id;
       openForms.splice(openForms.indexOf(id), 1);
       const revealedForm = openForms.at(-1);
-      if (!closedByHistory && history.state?.nrcsFormPage === id) {
-        try {
-          history.back();
-        } catch {
-          // ignore
-        }
-      }
-      const restore = () => {
-        if (scroller) scroller.scrollTop = savedScroll;
-        else window.scrollTo(0, savedScroll);
-      };
-      if (wasTop) {
+      if (!wasTop) return;
+      const reveal = () => {
         window.requestAnimationFrame(() => {
           if (openForms.at(-1) !== revealedForm) return;
           if (!revealedForm) document.body.classList.remove(OPEN_CLASS);
-          // Reveal and restore in one frame, before a newly visible control can receive a click.
-          restore();
+          if (scroller) scroller.scrollTop = savedScroll;
+          else window.scrollTo(0, savedScroll);
           if (canFocus(trigger) && document.activeElement === document.body) trigger.focus({ preventScroll: true });
         });
+      };
+      if (closedByHistory || history.state?.nrcsFormPage !== id) { reveal(); return; }
+
+      // A pending same-document traversal can cancel an immediate reload or click in the old view.
+      let timeout: number;
+      const settle = () => {
+        window.clearTimeout(timeout);
+        window.removeEventListener('popstate', onReturn);
+        reveal();
+      };
+      const onReturn = () => { if (history.state?.nrcsFormPage !== id) settle(); };
+      const recoverHistory = () => {
+        if (history.state?.nrcsFormPage === id) {
+          const { nrcsFormPage: _, ...currentEntry } = history.state;
+          writeBrowserHistory('replace', revealedForm ? { ...currentEntry, nrcsFormPage: revealedForm } : currentEntry);
+        }
+        settle();
+      };
+      if (window.location.href !== address) { recoverHistory(); return; }
+      window.addEventListener('popstate', onReturn);
+      timeout = window.setTimeout(recoverHistory, 1500);
+      try {
+        history.back();
+      } catch {
+        recoverHistory();
       }
     };
   };
