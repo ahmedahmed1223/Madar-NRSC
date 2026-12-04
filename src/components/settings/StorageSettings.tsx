@@ -547,7 +547,7 @@ export function StorageSettings() {
         <ContributorDropLinkSettings />
       </StorageWorkflowPanel>
       {message && <p className={'text-sm font-semibold ' + (message.ok ? 'text-emerald-800' : 'text-red-700')}>{message.text}</p>}
-      {(tab === 'retention' || tab === 'connections' || dirty) && <FormSaveBar saving={saving} status={dirty ? 'تعديلات التخزين بانتظار الحفظ' : undefined}>
+      {(dirty || saving) && <FormSaveBar saving={saving} status={dirty ? 'تعديلات التخزين بانتظار الحفظ' : undefined}>
         <button type="submit" form={tab === 'connections' ? 'storage-connections-form' : 'storage-retention-form'} className={PRIMARY} disabled={!dirty || saving}>
           <Save className="size-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ…' : 'حفظ إعدادات التخزين'}
         </button>
