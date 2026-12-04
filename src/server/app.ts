@@ -648,7 +648,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   /** An unload releases only the exact lease still owned by the caller. */
   app.post('/api/v1/data/locks/release', requireAuth, (req, res) => {
     const id = req.body?.id;
-    if (!parseEditLockId(id)) throw new HttpError(400, 'معرّف القفل غير صالح');
+    const target = parseEditLockId(id);
+    if (!target) throw new HttpError(400, 'معرّف القفل غير صالح');
+    const module = moduleForScreen(target.collection === 'bulletinStories' ? 'bulletins' : target.collection);
+    if (module && !moduleAllowed(req.auth!, module)) throw new HttpError(403, MODULE_UNAVAILABLE);
     const lock = db.getRow('editLocks', id);
     if (!lock || lock.d?.revokedAt || lock.d?.userId !== req.auth!.user.id) {
       res.json({ success: true, released: false });

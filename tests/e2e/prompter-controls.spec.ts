@@ -77,6 +77,7 @@ for (const width of [390, 1440]) test(`prompter controls and keyboard at ${width
     await reader.focus(); await page.keyboard.press('Escape');
     await expect(modal).not.toBeVisible();
     await page.reload();
+    if (width < 1024) await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
     await page.getByRole('button', { name: 'الملقن', exact: true }).click();
     await expect(modal.getByLabel('سرعة التمرير', { exact: true })).toHaveValue('54');
     await expect(modal.getByLabel('حجم الخط', { exact: true })).toHaveText('38');

@@ -1097,7 +1097,10 @@ export class DataStore {
       if (op.op === 'delete' || row.deleted) return;
       const m = metaMap.get(op.id);
       const serverJson = JSON.stringify(row.d);
-      if (this.dirty.has(k)) {
+      const queued = this.dirty.get(k);
+      if (queued) {
+        // Closing an editor before the acquisition response must release that exact lease.
+        if (op.c === 'editLocks' && queued.op === 'delete') queued.baseV = row.v;
         // Edited again while in flight: keep the newer local data, adopt the new version.
         if (m) metaMap.set(op.id, { ...m, v: row.v });
         return;

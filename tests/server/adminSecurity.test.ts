@@ -96,11 +96,11 @@ describe('reference data in use', () => {
 });
 
 describe('episode edit locks', () => {
-  const epLock = (id: string, baseV?: number) => ({
+  const epLock = (id: string, baseV?: number, explicit = false) => ({
     c: 'editLocks',
     op: 'upsert',
     id: `episodes:${id}`,
-    d: { id: `episodes:${id}`, collection: 'episodes', entityId: id },
+    d: { id: `episodes:${id}`, collection: 'episodes', entityId: id, explicit },
     ...(baseV ? { baseV } : {}),
   });
 
@@ -117,10 +117,10 @@ describe('episode edit locks', () => {
     expect(blocked.body.results[0].code).toBe('CONFLICT');
 
     const lockRow = server.db.getRow('editLocks', `episodes:${ep.id}`)!;
-    const presenterTakeover = await sync(presenter, [epLock(ep.id, lockRow.v)]);
+    const presenterTakeover = await sync(presenter, [epLock(ep.id, lockRow.v, true)]);
     expect(presenterTakeover.body.results[0].code).toBe('FORBIDDEN');
 
-    const editorTakeover = await sync(editor, [epLock(ep.id, lockRow.v)]);
+    const editorTakeover = await sync(editor, [epLock(ep.id, lockRow.v, true)]);
     expect(editorTakeover.body.results[0].ok).toBe(true); // rundown.lock_override
     const producerSave = await sync(producer, [{ c: 'episodes', op: 'upsert', id: ep.id, d: { ...ep.d, title: 'x' }, baseV: ep.v }]);
     expect(producerSave.body.results[0].code).toBe('CONFLICT');
