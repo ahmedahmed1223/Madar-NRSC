@@ -55,10 +55,11 @@ export function DepartmentChart({ departments, stations, users, editor, visibleI
   };
   const sourceDetails = source && describe(source);
 
-  const renderBranch = (department: Department, parent?: Department, across = false) => {
+  const renderBranch = (department: Department, parent?: Department, across = false, depth = 0) => {
     const { name, scope, headName } = describe(department);
     const reports = children.get(department.id);
     const current = selected?.id === department.id;
+    const compactLink = depth > 3;
     const unavailable = !!source && (
       department.archived || source.parentId === department.id || !editor?.parents.some(p => p.id === department.id)
     );
@@ -67,9 +68,10 @@ export function DepartmentChart({ departments, stations, users, editor, visibleI
     const cardContent = (
       <>
         <span className="flex items-start justify-between gap-2 text-sm font-bold text-slate-900">
-          <span>{name}{department.archived && ' (مؤرشف)'}</span>
+          <span className="min-w-0 wrap-anywhere">{name}{department.archived && ' (مؤرشف)'}</span>
           {current && <Check size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-blue-700" />}
         </span>
+        {compactLink && parent && <span className="mt-0.5 block text-xs leading-5 text-slate-700">يتبع {describe(parent).name}</span>}
         <span className="mt-1 flex items-start gap-1.5 text-xs leading-5 text-slate-700">
           <MapPin size={14} aria-hidden="true" className="mt-0.5 shrink-0" />{scope}
         </span>
@@ -78,18 +80,18 @@ export function DepartmentChart({ departments, stations, users, editor, visibleI
         </span>
       </>
     );
-    const branchPosition = parent
+    const branchPosition = parent && !compactLink
       ? 'not-last:pb-2 not-last:before:pointer-events-none not-last:before:absolute not-last:before:-start-4 not-last:before:inset-y-0 not-last:before:border-s not-last:before:border-slate-400'
-      : reports ? '@sm:col-span-2' : '';
+      : !parent && reports ? '@sm:col-span-2' : '';
     const rowPosition = across
       ? '@lg:flex-1 @lg:px-1.5 @lg:pt-5 @lg:not-last:pb-0 @lg:not-last:before:hidden @lg:after:pointer-events-none @lg:after:absolute @lg:after:inset-x-0 @lg:after:top-3 @lg:after:border-t @lg:after:border-slate-400 @lg:first:after:start-1/2 @lg:last:after:end-1/2 @lg:only:after:hidden'
       : '';
     return (
-      <li key={department.id} className={`relative min-w-28 ${branchPosition} ${rowPosition}`}>
+      <li key={department.id} className={`relative min-w-0 ${branchPosition} ${rowPosition}`}>
         <div className={`relative ${spread ? '@lg:mx-auto @lg:max-w-64' : ''} ${across ? '@lg:static' : ''}`}>
           {parent && (
             <span aria-hidden="true" data-testid={`department-link-${parent.id}-${department.id}`}
-              className={`pointer-events-none absolute -start-4 top-0 h-1/2 w-4 rounded-es-md border-s border-b border-slate-400 ${across ? '@lg:start-1/2 @lg:top-3 @lg:h-2 @lg:w-px @lg:rounded-none @lg:border-b-0' : ''}`} />
+              className={compactLink ? 'pointer-events-none absolute end-3 top-0 w-3 border-t border-slate-400' : `pointer-events-none absolute -start-4 top-0 h-1/2 w-4 rounded-es-md border-s border-b border-slate-400 ${across ? '@lg:start-1/2 @lg:top-3 @lg:h-2 @lg:w-px @lg:rounded-none @lg:border-b-0' : ''}`} />
           )}
           {editor ? (
             <button type="button" id={chartId + department.id} aria-pressed={current} disabled={unavailable}
@@ -101,8 +103,8 @@ export function DepartmentChart({ departments, stations, users, editor, visibleI
         </div>
         {reports && (
           <ul aria-label={`فروع ${name}`}
-            className={`relative ms-3 ps-4 pt-3 before:pointer-events-none before:absolute before:start-0 before:top-0 before:h-3 before:border-s before:border-slate-400 ${spread ? '@lg:ms-0 @lg:flex @lg:ps-0 @lg:pt-0 @lg:before:start-1/2' : ''}`}>
-            {reports.map(child => renderBranch(child, department, spread))}
+            className={depth >= 3 ? 'relative space-y-2 ps-0 pt-2' : `relative ms-3 ps-4 pt-3 before:pointer-events-none before:absolute before:start-0 before:top-0 before:h-3 before:border-s before:border-slate-400 ${spread ? '@lg:ms-0 @lg:flex @lg:ps-0 @lg:pt-0 @lg:before:start-1/2' : ''}`}>
+            {reports.map(child => renderBranch(child, department, spread, depth + 1))}
           </ul>
         )}
       </li>
@@ -145,7 +147,7 @@ export function DepartmentChart({ departments, stations, users, editor, visibleI
           </div>
         </div>
       )}
-      <div className="max-h-[min(34rem,63dvh)] overflow-auto overscroll-contain px-3 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 sm:px-4"
+      <div className="max-h-[min(34rem,63dvh)] min-w-0 overflow-y-auto overscroll-contain px-3 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 sm:px-4"
         role="group" aria-label="التسلسل الإداري للأقسام" tabIndex={0}>
         {!visible.length && <p role="status" className="p-2 text-sm text-slate-700">لا أقسام تطابق معايير العرض.</p>}
         <ul className="grid items-start gap-3 @sm:grid-cols-2">{children.get('')?.map(department => renderBranch(department))}</ul>

@@ -8,6 +8,7 @@ test('Dropbox approval opens directly and a rejected code can be corrected witho
     const status = (await (await page.request.get('/api/v1/storage/status')).json()).data;
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'التخزين');
+    await page.getByRole('tab', { name: 'اتصال الخدمات' }).click();
     const dropbox = page.getByRole('group', { name: 'Dropbox', exact: true });
     await dropbox.getByText('ربط Dropbox', { exact: true }).click();
     await dropbox.getByLabel('App key', { exact: true }).fill('samplekey');
@@ -64,6 +65,7 @@ test('administrator checks Dropbox and restores a media upload from trash', asyn
   try {
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'التخزين');
+    await page.getByRole('tab', { name: 'اتصال الخدمات' }).click();
     const dropbox = page.getByRole('group', { name: 'Dropbox', exact: true });
     await dropbox.getByRole('button', { name: 'فحص الاتصال والمجلد' }).click();
     await expect(dropbox.getByText('بيانات الربط غير محفوظة أو غير مكتملة')).toBeVisible();
@@ -120,6 +122,7 @@ test('administrator configures the per-user limit and expiry of contributor link
   try {
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'التخزين');
+    await page.getByRole('tab', { name: 'روابط الرفع', exact: true }).click();
     const form = page.getByRole('form', { name: 'روابط رفع المتعاونين' });
     const limit = form.getByRole('spinbutton', { name: 'عدد الروابط لكل مستخدم خلال 24 ساعة' });
     const expiry = form.getByRole('spinbutton', { name: 'صلاحية الرابط بالساعات' });
@@ -129,7 +132,8 @@ test('administrator configures the per-user limit and expiry of contributor link
     await expiry.fill('2');
     await form.getByRole('button', { name: 'حفظ إعدادات الروابط' }).click();
     await expect(form.getByRole('status')).toHaveText('حُفظت إعدادات روابط الرفع.');
-    await page.reload();
+    await page.goto('/settings#settings-panel-drop-links');
+    await expect(page.getByRole('tab', { name: 'روابط الرفع', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(limit).toHaveValue('1');
     await expect(expiry).toHaveValue('2');
 
@@ -185,6 +189,7 @@ test('explains empty station destinations and shows stored copy failures from se
     await destinations.getByRole('button', { name: 'إعداد حسابات التخزين والوجهات' }).click();
     await expect(destinations).toBeHidden();
     await expect(page.getByText('لا توجد حسابات وجهات متعددة على الخادم')).toBeVisible();
+    await page.getByRole('tab', { name: 'الحفظ والنسخ' }).click();
     await page.getByRole('button', { name: 'عرض أسباب التعثّر' }).click();
     await expect(page.getByRole('region', { name: 'آخر أسباب تعثّر النسخ' })).toContainText('انتهت مهلة النسخ');
   } finally {

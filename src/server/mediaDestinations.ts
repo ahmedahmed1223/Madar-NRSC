@@ -12,7 +12,8 @@ import type { NewsroomDatabase } from './db';
 import { UploadError } from './uploads';
 import { writeNotification } from './notifications';
 import { stationGroupsOf, stationsOf, stationScope } from '../shared/stations';
-import { safeFileName } from '../shared/storage';
+import { ALL_STORAGE_STATIONS, safeFileName, storageDestinationServesStation, type StorageDestinationScope } from '../shared/storage';
+import { findUserRole } from '../shared/rbac';
 
 const exec = promisify(execFile);
 const configuredKey = 'storage.destinations.configured';
@@ -20,11 +21,10 @@ const watchKey = 'storage.destinations.watches';
 export const destinationAuditEntity = 'MEDIA_DESTINATION';
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-export interface MediaDestination {
+export interface MediaDestination extends StorageDestinationScope {
   id: string;
   label: string;
   provider: 'dropbox' | 'gdrive' | 'smb';
-  stationId: string;
   writable?: boolean;
   remote: string;
   root: string;
@@ -60,6 +60,12 @@ export function configuredMediaDestinations(raw = process.env.MADAR_MEDIA_DESTIN
       !['dropbox', 'gdrive', 'smb'].includes(value.provider) || typeof value.label !== 'string' || !value.label.trim() ||
       value.label.length > 100 || typeof value.stationId !== 'string' || !value.stationId.trim() ||
       (value.writable !== undefined && typeof value.writable !== 'boolean')) throw new Error('Invalid media destination configuration');
+    for (const values of [value.excludedStationIds, value.excludedRoleIds]) {
+      if (values !== undefined && (value.stationId !== ALL_STORAGE_STATIONS || !Array.isArray(values) ||
+        values.length > 200 || values.some(id => typeof id !== 'string' || !id || id.length > 160))) {
+        throw new Error('Invalid media destination exclusions');
+      }
+    }
     destinationPath(value.root);
     ids.add(value.id);
     return value;
@@ -102,17 +108,39 @@ function entryName(value: unknown) {
   return name;
 }
 
+function stationIdsForDestination(scope: Set<string>, auth: AuthContext, d: MediaDestination) {
+  if (d.stationId !== ALL_STORAGE_STATIONS) return scope.has(d.stationId) ? [d.stationId] : [];
+  const assignedStation = auth.user.stationId;
+  const candidates = assignedStation ? (scope.has(assignedStation) ? [assignedStation] : []) : [...scope];
+  return candidates.filter(id => storageDestinationServesStation(d, id));
+}
+
+function stationAccess(db: NewsroomDatabase, auth: AuthContext) {
+  const settings = db.getRow('settings', 'singleton')?.d;
+  return stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings));
+}
+
 export function accessibleDestinations(db: NewsroomDatabase, auth: AuthContext) {
   if (!auth.can('media.view')) return [];
-  const settings = db.getRow('settings', 'singleton')?.d;
-  const scope = stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings));
-  return allMediaDestinations(db).filter(d => scope.has(d.stationId) && auth.moduleAllowed('media', d.stationId));
+  const scope = stationAccess(db, auth);
+  const chosenRole = findUserRole(auth.user, auth.roles)?.id;
+  const baseRole = auth.roles.find(role => role.isSystemRole && role.roleCode === auth.user.role)?.id;
+  return allMediaDestinations(db).filter(d => {
+    if (d.excludedRoleIds?.some(id => id === chosenRole || id === baseRole)) return false;
+    return stationIdsForDestination(scope, auth, d).some(id => auth.moduleAllowed('media', id));
+  });
+}
+
+export function destinationAllowsNewWork(db: NewsroomDatabase, auth: AuthContext, d: MediaDestination) {
+  return stationIdsForDestination(stationAccess(db, auth), auth, d).some(id => auth.moduleAllowsNewWork('media', id));
 }
 
 export function requireDestination(db: NewsroomDatabase, auth: AuthContext, id: unknown, write = false) {
   const destination = accessibleDestinations(db, auth).find(value => value.id === id);
   if (!destination) throw new UploadError(404, 'وجهة التخزين غير متاحة لحسابك');
-  if (write && (!destination.writable || !auth.can('media.upload') || !auth.moduleAllowsNewWork('media', destination.stationId))) throw new UploadError(403, 'الوجهة متاحة للقراءة فقط');
+  if (write && (!destination.writable || !auth.can('media.upload') || !destinationAllowsNewWork(db, auth, destination))) {
+    throw new UploadError(403, 'الوجهة متاحة للقراءة فقط');
+  }
   return destination;
 }
 

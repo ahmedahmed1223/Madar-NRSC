@@ -6,6 +6,7 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
   const { page } = admin;
   const added = new Set<string>();
   try {
+    await page.setViewportSize({ width: 1536, height: 900 });
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'الهيكل التنظيمي');
     await page.getByRole('group', { name: 'طرق عرض الهيكل التنظيمي' }).getByRole('button', { name: 'مخطط الأقسام', exact: true }).click();
@@ -60,12 +61,20 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await expect(connection(rootId, deskIds[0])).toHaveCount(0);
     await expect(connection(destinationId, deskIds[0])).toBeVisible();
     await expect(form.getByLabel('تابع لقسم')).toHaveValue(destinationId);
+    const inspector = form.getByRole('list', { name: 'محرر القسم المحدد' });
+    const [desktopChart, desktopInspector] = await Promise.all([chart.boundingBox(), inspector.boundingBox()]);
+    expect(desktopChart!.x).toBeGreaterThan(desktopInspector!.x);
+    expect(Math.abs(desktopChart!.y - desktopInspector!.y)).toBeLessThan(2);
     await page.setViewportSize({ width: 375, height: 812 });
     await branches.getByRole('button', { name: beirut }).click();
     await expect(name).toBeFocused();
     await expect(form.getByLabel('رئيس القسم')).toHaveValue('usr-2');
     await expect(form.getByLabel('تابع لقسم')).toHaveValue(rootId);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const viewport = chart.getByRole('group', { name: 'التسلسل الإداري للأقسام' });
+    expect(await viewport.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const [mobileChart, mobileInspector] = await Promise.all([chart.boundingBox(), inspector.boundingBox()]);
+    expect(mobileInspector!.y).toBeGreaterThan(mobileChart!.y + mobileChart!.height);
     await form.getByRole('button', { name: 'حفظ الأقسام' }).click();
     const confirmation = page.getByRole('alertdialog', { name: 'تأكيد التغييرات' });
     await expect(confirmation).toContainText(destination);

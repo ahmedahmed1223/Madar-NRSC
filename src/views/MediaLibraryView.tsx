@@ -27,6 +27,12 @@ import { TARGET_NAMES, type StorageLocations, type StorageStatus } from '../shar
 import { UploadCloud, Image as ImageIcon, Video, Music, FileText, Search, SlidersHorizontal, ChevronDown, Tag, Trash2, Eye, X, Sparkles, Copy, Check, Clock, HardDrive, Download } from 'lucide-react';
 import { MediaAsset, MediaType, User } from '../types';
 
+/** Ask the library endpoint for an attachment. Preview and third-party links retain their original URL. */
+function downloadHref(value: string | undefined) {
+  if (!value) return value;
+  return /^\/api\/v1\/media\/files\/[A-Za-z0-9_-]+$/.test(value) ? value + '?download=1' : value;
+}
+
 /** «PDF», «MP3»… from a file name, for tiles without a picture. */
 const fileExtension = (name?: string) => (name && /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toUpperCase()) || '';
 
@@ -637,7 +643,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 <div className="flex items-center gap-1">
                   {(asset.fileUrl || asset.url) && (
                     <a
-                      href={asset.fileUrl || asset.url}
+                      href={downloadHref(asset.fileUrl || asset.url)}
                       download={asset.originalName || asset.fileName || true}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -1192,7 +1198,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               <div className="flex flex-wrap items-center gap-2">
               {(previewAsset.fileUrl || previewAsset.url) && (
                 <a
-                  href={previewAsset.fileUrl || previewAsset.url}
+                  href={downloadHref(previewAsset.fileUrl || previewAsset.url)}
                   download={previewAsset.originalName || previewAsset.fileName || true}
                   target="_blank"
                   rel="noopener noreferrer"

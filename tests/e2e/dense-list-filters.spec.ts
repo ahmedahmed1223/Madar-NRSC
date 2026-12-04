@@ -36,3 +36,35 @@ test('audit and media lists offer date bounds and ordering on a phone', async ({
     await account.close();
   }
 });
+
+test('filters uploaded and downloaded files by storage category, action and employee', async ({ browser }) => {
+  const account = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page } = account;
+  try {
+    const uploaded = await page.request.post('/api/v1/media/upload', {
+      headers: { 'X-NRCS-Client': 'web', 'Content-Type': 'video/mp4', 'X-File-Name': 'audit-test-clip.mp4' },
+      data: Buffer.from('media audit fixture'),
+    });
+    expect(uploaded.status()).toBe(201);
+    const { data } = await uploaded.json();
+    const download = await page.request.get(data.url, { params: { download: '1' } });
+    expect(download.ok()).toBe(true);
+    await page.goto('/audit');
+    await page.getByRole('combobox', { name: 'فئة التدقيق' }).selectOption('storage');
+    const filename = page.getByRole('cell', { name: 'audit-test-clip.mp4' });
+    await expect(filename).toHaveCount(2);
+    await page.getByLabel('نوع الإجراء', { exact: true }).selectOption('STORAGE_FILE_DOWNLOAD');
+    const row = page.getByRole('row').filter({ hasText: 'audit-test-clip.mp4' });
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('تنزيل ملف');
+    const actor = 'أحمد المنصوري';
+    await expect(row.getByRole('cell', { name: actor })).toBeVisible();
+    await page.getByLabel('المستخدم', { exact: true }).selectOption({ label: actor });
+    await expect(row).toHaveCount(1);
+    await page.getByRole('combobox', { name: 'فئة التدقيق' }).selectOption('access');
+    await expect(filename).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  } finally {
+    await account.close();
+  }
+});

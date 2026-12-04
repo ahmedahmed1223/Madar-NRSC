@@ -14,6 +14,21 @@
 import type { DropboxAccountMode } from './dropboxAuthorization';
 
 export type CloudProviderId = 'dropbox' | 'gdrive';
+
+export const ALL_STORAGE_STATIONS = '*';
+
+export interface StorageDestinationScope {
+  stationId: string;
+  excludedStationIds?: readonly string[];
+  excludedRoleIds?: readonly string[];
+}
+
+export function storageDestinationServesStation(destination: StorageDestinationScope, stationId: string) {
+  return destination.stationId === ALL_STORAGE_STATIONS
+    ? !destination.excludedStationIds?.includes(stationId)
+    : destination.stationId === stationId;
+}
+
 export type CopyTarget = CloudProviderId | 'share';
 export type PrimaryStorageTarget = 'local' | CloudProviderId | 'nas';
 export type PrimaryBackupsTarget = PrimaryStorageTarget | 'none';

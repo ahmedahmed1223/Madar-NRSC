@@ -139,6 +139,7 @@ test('a mobile admin renames a storage account and configures the archive withou
     await page.getByRole('button', { name: 'حفظ التعديلات' }).click();
     await expect(page.getByText('تحرير المحطة', { exact: true })).toBeVisible();
 
+    await page.getByRole('tab', { name: 'اتصال الخدمات' }).click();
     await page.getByText('ربط أرشيف MediaDB', { exact: true }).click();
     const key = page.getByRole('textbox', { name: 'مفتاح التوقيع الخاص (PEM)', exact: true });
     await key.fill('fixture-pem-for-browser-mock-only');

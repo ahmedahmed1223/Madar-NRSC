@@ -11,7 +11,7 @@ import { dataStore } from '../services/dataStore';
 import { downloadCsv } from '../services/csvExport';
 import { filterLogRows, logUsers } from '../services/logFilters';
 import { localDateString } from '../shared/dates';
-import { AUDIT_ACTION_LABELS, readableAuditDetails } from '../shared/auditTrail';
+import { AUDIT_ACTION_LABELS, AUDIT_CATEGORIES, auditCategory, readableAuditDetails, type AuditCategory } from '../shared/auditTrail';
 
 interface AuditLogsViewProps {
   logs: AuditLog[];
@@ -24,7 +24,7 @@ const actionName = (a: string) => ACTION_LABELS[a] || a;
 /** What the action touched, in Arabic (the codes stay searchable). */
 const ENTITY_LABELS: Record<string, string> = {
   AUTH: 'الدخول', USER: 'مستخدم', NEWS: 'خبر', BREAKING_NEWS: 'عاجل', EPISODE: 'حلقة', PROGRAM: 'برنامج', GUEST: 'ضيف',
-  STORY: 'تغطية', TASK: 'مهمة', MEDIA: 'وسائط', BULLETIN: 'نشرة', BULLETIN_FORMAT: 'قالب نشرة', BULLETIN_STORY: 'قصة نشرة',
+  STORY: 'تغطية', TASK: 'مهمة', MEDIA: 'وسائط', MEDIA_FILE: 'ملف وسائط', MEDIA_DESTINATION: 'وجهة تخزين', BULLETIN: 'نشرة', BULLETIN_FORMAT: 'قالب نشرة', BULLETIN_STORY: 'قصة نشرة',
   DIARY: 'أجندة', BOOKING: 'حجز', RESOURCE: 'مورد', REQUEST: 'طلب قسم', SETTINGS: 'الإعدادات', BACKUP: 'النسخ الاحتياطي',
   BROADCAST: 'البث', ROLE: 'دور', DATABASE: 'قاعدة البيانات', STATION: 'محطة', DEPARTMENT: 'الأقسام الإدارية', PRODUCTION_CARD: 'تكليف', STORAGE: 'التخزين', WORK_LOG: 'سجل العمل',
 };
@@ -33,6 +33,7 @@ const entityName = (e: string) => ENTITY_LABELS[e] || e;
 // The server writes actionType/targetEntity/timestamp; older rows may use action/entityType/createdAt.
 const actionOf = (log: AuditLog) => log.actionType || log.action || '';
 const entityOf = (log: AuditLog) => log.targetEntity || log.entityType || '';
+const categoryOf = (log: AuditLog) => auditCategory(actionOf(log), entityOf(log));
 const timeOf = (log: AuditLog) => log.timestamp || log.createdAt || '';
 const fullTime = (iso: string) =>
   iso ? new Date(iso).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
@@ -45,6 +46,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
   const [tab, setTab] = useState<LogTab>('AUDIT');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedAction, setSelectedAction] = useState('ALL');
+  const [category, setCategory] = useState<AuditCategory | 'ALL'>('ALL');
   const [fromDay, setFromDay] = useState('');
   const [toDay, setToDay] = useState('');
   const [userId, setUserId] = useState('ALL');
@@ -61,19 +63,23 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
     []
   );
 
+  const categoryLogs = useMemo(
+    () => category === 'ALL' ? logs : logs.filter(log => categoryOf(log) === category),
+    [logs, category],
+  );
   const filter = { fromDay, toDay, userId };
   const filteredLogs = useMemo(
     () =>
-      filterLogRows(logs || [], filter, timeOf, (l) => l.userId, direction).filter((log) => {
+      filterLogRows(categoryLogs, filter, timeOf, (l) => l.userId, direction).filter((log) => {
         if (entity !== 'ALL' && entityOf(log) !== entity) return false;
         if (selectedAction !== 'ALL' && actionOf(log) !== selectedAction) return false;
         if (searchQuery.trim()) {
-          return matchesQuery(searchQuery, log.userName, readableAuditDetails(log.details), entityOf(log), ENTITY_LABELS[entityOf(log)], actionOf(log), ACTION_LABELS[actionOf(log)]);
+          return matchesQuery(searchQuery, log.userName, readableAuditDetails(log.details), entityOf(log), ENTITY_LABELS[entityOf(log)], actionOf(log), ACTION_LABELS[actionOf(log)], AUDIT_CATEGORIES[categoryOf(log)]);
         }
         return true;
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [logs, fromDay, toDay, userId, selectedAction, searchQuery, entity, direction]
+    [categoryLogs, fromDay, toDay, userId, selectedAction, searchQuery, entity, direction]
   );
   const filteredActivity = useMemo(
     () =>
@@ -83,7 +89,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [activity, fromDay, toDay, userId, searchQuery, entity, direction]
   );
-  const resetKey = `${tab}|${fromDay}|${toDay}|${userId}|${selectedAction}|${searchQuery}|${entity}|${direction}`;
+  const resetKey = `${tab}|${fromDay}|${toDay}|${userId}|${category}|${selectedAction}|${searchQuery}|${entity}|${direction}`;
   const auditPage = useIncremental(filteredLogs, 100, resetKey);
   const activityPage = useIncremental(filteredActivity, 100, resetKey);
 
@@ -101,8 +107,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
     if (tab === 'AUDIT') {
       downloadCsv(`سجل-التدقيق-${stamp}.csv`, [
         // ISO time first: sortable and importable; the Arabic time stays for reading.
-        ['الوقت (ISO 8601)', 'التاريخ والوقت', 'المستخدم', 'معرف المستخدم', 'رمز الإجراء', 'نوع الإجراء', 'الكيان المتأثر', 'معرف الكيان', 'الخطورة', 'التفاصيل', 'عنوان IP'],
-        ...filteredLogs.map((l) => [timeOf(l), fullTime(timeOf(l)), l.userName, l.userId, actionOf(l), actionName(actionOf(l)), entityName(entityOf(l)), l.targetId || '', SEVERITY_LABELS[l.severity || ''] || l.severity || '', readableAuditDetails(l.details), l.ipAddress || '']),
+        ['الوقت (ISO 8601)', 'التاريخ والوقت', 'المستخدم', 'معرف المستخدم', 'الفئة', 'رمز الإجراء', 'نوع الإجراء', 'الكيان المتأثر', 'معرف الكيان', 'الخطورة', 'التفاصيل', 'عنوان IP'],
+        ...filteredLogs.map((l) => [timeOf(l), fullTime(timeOf(l)), l.userName, l.userId, AUDIT_CATEGORIES[categoryOf(l)], actionOf(l), actionName(actionOf(l)), entityName(entityOf(l)), l.targetId || '', SEVERITY_LABELS[l.severity || ''] || l.severity || '', readableAuditDetails(l.details), l.ipAddress || '']),
       ]);
     } else {
       downloadCsv(`سجل-النشاط-${stamp}.csv`, [
@@ -132,21 +138,22 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
     }
   };
 
-  const hasActiveFilters = searchQuery.trim() !== '' || selectedAction !== 'ALL' || !!fromDay || !!toDay || userId !== 'ALL' || entity !== 'ALL' || direction === 'asc';
+  const hasActiveFilters = searchQuery.trim() !== '' || selectedAction !== 'ALL' || (tab === 'AUDIT' && category !== 'ALL') || !!fromDay || !!toDay || userId !== 'ALL' || entity !== 'ALL' || direction === 'asc';
 
   const handleResetFilters = () => {
     setSearchQuery('');
     setSelectedAction('ALL');
+    setCategory('ALL');
     setFromDay('');
     setToDay('');
     setUserId('ALL');
     setEntity('ALL');
     setDirection('desc');
   };
-  const entities = [...new Set([...logs.map(entityOf), ...activity.map(item => item.entityType)])]
+  const entities = [...new Set(tab === 'AUDIT' ? categoryLogs.map(entityOf) : activity.map(item => item.entityType))]
     .filter(Boolean).sort((a, b) => entityName(a).localeCompare(entityName(b), 'ar'));
   const shownCount = tab === 'AUDIT' ? filteredLogs.length : filteredActivity.length;
-  const totalCount = tab === 'AUDIT' ? (logs || []).length : activity.length;
+  const totalCount = tab === 'AUDIT' ? categoryLogs.length : activity.length;
 
   return (
     <div className="space-y-6">
@@ -158,7 +165,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
             سجل التدقيق
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            يكتبه الخادم ولا يُعدَّل: الدخول والنشر والاعتمادات وتغيير الحسابات والصلاحيات. «سجل النشاط» يروي عمل الزملاء في المواد.
+            يكتبه الخادم ولا يُعدَّل: الدخول والنشر والاعتمادات وتغيير الحسابات والصلاحيات وعمليات رفع الملفات وتنزيلها. «سجل النشاط» يروي عمل الزملاء في المواد.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
@@ -194,6 +201,22 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
           { id: 'ACTIVITY', label: 'سجل النشاط', count: filteredActivity.length, tone: 'slate' },
         ]}
       />
+
+      {tab === 'AUDIT' && (
+        <FilterTabs<AuditCategory | 'ALL'>
+          label="فئة التدقيق"
+          active={category}
+          onChange={(value) => {
+            setCategory(value);
+            setSelectedAction('ALL');
+            setEntity('ALL');
+          }}
+          tabs={[
+            { id: 'ALL', label: 'جميع الفئات' },
+            ...(Object.keys(AUDIT_CATEGORIES) as AuditCategory[]).map(id => ({ id, label: AUDIT_CATEGORIES[id] })),
+          ]}
+        />
+      )}
 
       {/* Filter Bar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
@@ -234,9 +257,9 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
               className={`${FIELD} w-full sm:w-auto`}
             >
               <option value="ALL">جميع الإجراءات</option>
-              {[...new Set((logs || []).map(actionOf))]
+              {[...new Set(categoryLogs.map(actionOf))]
                 .filter(Boolean)
-                .sort()
+                .sort((a, b) => actionName(a).localeCompare(actionName(b), 'ar'))
                 .map((a) => (
                   <option key={a} value={a}>
                     {actionName(a)}

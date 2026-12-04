@@ -21,6 +21,7 @@ test('selects an active Dropbox member from a second directory page', async ({ b
     } }));
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'التخزين');
+    await page.getByRole('tab', { name: 'اتصال الخدمات' }).click();
     const dropbox = page.getByRole('group', { name: 'Dropbox', exact: true });
     await dropbox.getByText('ربط Dropbox', { exact: true }).click();
     await dropbox.getByRole('radio', { name: 'لديّ Refresh token' }).check();

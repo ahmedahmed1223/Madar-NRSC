@@ -52,6 +52,36 @@ it('acknowledges an ordinary NAS upload after remote commit without a local copy
   expect(part.headers['content-range']).toBe(`bytes 1-5/${bytes.length}`);
 });
 
+it('records the uploader and explicit downloader without logging preview ranges', async () => {
+  chooseNas();
+  vi.stubEnv('SHARE_DIRECTORY', share);
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const { body } = await admin.post('/api/v1/media/upload').set(H).type(payload.mimeType)
+    .set('X-File-Name', 'audit-clip.mp4').send(bytes).expect(201);
+  const { id, url } = body.data;
+  const events = () => server.db.listCollection('auditLogs').map(row => row.d)
+    .filter(event => event.targetId === id && event.actionType.startsWith('STORAGE_FILE_'));
+  const uploaded = events();
+  expect(uploaded).toEqual([expect.objectContaining({
+    actionType: 'STORAGE_FILE_UPLOAD', userId: expect.any(String), userName: expect.any(String), details: 'audit-clip.mp4',
+  })]);
+  server.db.writeRow('media', 'media-audit-clip', {
+    id: 'media-audit-clip', title: 'Shared clip', fileName: 'audit-clip.mp4', mediaType: 'VIDEO', url,
+  }, 0, uploaded[0].userId);
+  await editor.get(url).set('Range', 'bytes=1-5').expect(206);
+  await editor.get(url).query({ download: '1' }).set('Range', 'bytes=0-5').expect(206);
+  expect(events()).toHaveLength(1);
+  await editor.head(url).query({ download: '1' }).expect(200);
+  await request(server.app).get(url).query({ download: '1' }).expect(401);
+  expect(events()).toHaveLength(1);
+  const downloaded = await editor.get(url).query({ download: '1' }).expect(200);
+  expect(downloaded.headers['content-disposition']).toMatch(/^attachment;/);
+  const downloadEvent = events().find(event => event.actionType === 'STORAGE_FILE_DOWNLOAD');
+  expect(downloadEvent).toMatchObject({ userId: expect.any(String), userName: expect.any(String), details: 'audit-clip.mp4' });
+  expect(downloadEvent!.userId).not.toBe(uploaded[0].userId);
+});
+
 it('does not materialize a remote-primary file through the legacy bridge cache', async () => {
   chooseNas();
   vi.stubEnv('SHARE_DIRECTORY', share);
@@ -112,6 +142,9 @@ it('keeps a resumable upload retryable until the primary destination confirms it
   expect((await admin.post(`${prefix}/${id}/complete`).set(H)).status).toBe(200);
   requireRemoteCopy(id);
   expect((await admin.post(`${prefix}/${id}/complete`).set(H)).body.data.id).toBe(id);
+  const uploads = server.db.listCollection('auditLogs').map(row => row.d)
+    .filter(event => event.targetId === id && event.actionType === 'STORAGE_FILE_UPLOAD');
+  expect(uploads).toEqual([expect.objectContaining({ userName: expect.any(String), details: payload.name })]);
 });
 
 it('keeps a one-time contributor link usable until the primary destination confirms its file', async () => {

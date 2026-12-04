@@ -453,16 +453,21 @@ export async function runStorageSync(db: NewsroomDatabase, config: AppConfig): P
 // Reading a file wherever it is
 // ---------------------------------------------------------------------------
 
-async function pipeRemote(upstream: globalThis.Response, res: Response, record: UploadRecord) {
+async function pipeRemote(upstream: globalThis.Response, res: Response, record: UploadRecord, observeBytes?: (count: number) => void) {
   res.status(upstream.status === 206 ? 206 : 200);
   for (const h of ['content-length', 'content-range', 'accept-ranges']) {
     const v = upstream.headers.get(h);
     if (v) res.setHeader(h, v);
   }
   res.type(record.mimeType);
+  observeBytes?.(0);
   if (!upstream.body) return res.end();
   await new Promise<void>((resolve) => {
     const stream = Readable.fromWeb(upstream.body as any);
+    if (observeBytes) {
+      let bytes = 0;
+      stream.on('data', (chunk: Buffer) => observeBytes(bytes += chunk.length));
+    }
     stream.on('error', () => {
       res.destroy();
       resolve();
@@ -507,11 +512,11 @@ export async function openStoredUpload(db: NewsroomDatabase, config: Pick<AppCon
 }
 
 /** Sends an uploaded file or asks a legacy bridge to fetch it and the browser to retry. */
-export async function sendStoredFile(db: NewsroomDatabase, config: AppConfig, req: Request, res: Response, record: UploadRecord, HttpError: Deps['HttpError']) {
+export async function sendStoredFile(db: NewsroomDatabase, config: AppConfig, req: Request, res: Response, record: UploadRecord, HttpError: Deps['HttpError'], observeBytes?: (count: number) => void) {
   const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
   const source = await openStoredUpload(db, config, record, range);
   if (source?.kind === 'file') return res.type(record.mimeType).sendFile(source.path, { dotfiles: 'allow' });
-  if (source?.kind === 'stream') return pipeRemote(source.response, res, record);
+  if (source?.kind === 'stream') return pipeRemote(source.response, res, record, observeBytes);
   // Legacy bridge fetches retain a local file. Remote-primary uploads remain remote.
   if (record.remotePrimary) throw new HttpError(503, 'تعذر الوصول إلى ملف الوسائط في التخزين الخارجي', 'PRIMARY_MEDIA_UNAVAILABLE');
   const share = db.copiesOf(record.id).find((c) => c.target === 'share' && c.state === 'DONE' && c.remotePath);
