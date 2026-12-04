@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DropboxClient } from '../../src/server/dropbox';
 
 const creds = { appKey: 'demo-app', appSecret: 'demo-secret', refreshToken: 'demo-refresh' };
@@ -9,7 +12,7 @@ const teamAccount = {
   root_info: { '.tag': 'team', root_namespace_id: '13', home_namespace_id: '7' },
 };
 
-function fakeDropbox(options: { active?: boolean; personal?: boolean } = {}) {
+function fakeDropbox(options: { active?: boolean; personal?: boolean; userInTeam?: boolean; readOnly?: boolean } = {}) {
   const requests: { path: string; headers: Headers }[] = [];
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
@@ -24,6 +27,7 @@ function fakeDropbox(options: { active?: boolean; personal?: boolean } = {}) {
         expect(JSON.parse(String(init.body))).toEqual({ members: [{ '.tag': 'team_member_id', team_member_id: memberId }] });
         return Response.json({ members: [{ '.tag': 'member_info', profile: { team_member_id: memberId, status: { '.tag': options.active === false ? 'suspended' : 'active' } } }] });
       case '/2/users/get_current_account':
+        if (options.userInTeam) return Response.json(teamAccount);
         if (options.personal) return Response.json({ name: { display_name: 'Personal Account' } });
         if (headers.get('dropbox-api-select-user') === memberId) return Response.json(teamAccount);
         return new Response('The OAuth 2 access token you provided is for an entire Dropbox Business team. Please specify a team member using the Dropbox-API-Select-User header.', { status: 400 });
@@ -31,6 +35,10 @@ function fakeDropbox(options: { active?: boolean; personal?: boolean } = {}) {
         return Response.json({ entries: [{ '.tag': 'file', path_display: '/News/clip.mp4' }] });
       case '/2/files/download':
         return new Response('clip');
+      case '/2/files/upload':
+        return Response.json({ '.tag': 'file', path_display: '/News/clip.mp4' });
+      case '/2/files/get_metadata':
+        return Response.json({ '.tag': 'folder', sharing_info: { read_only: !!options.readOnly } });
       default:
         throw new Error(`Unexpected Dropbox request ${path}`);
     }
@@ -77,4 +85,30 @@ describe('Dropbox account selection', () => {
     expect(headers?.has('dropbox-api-select-user')).toBe(false);
     expect(headers?.has('dropbox-api-path-root')).toBe(false);
   });
+
+  it('uses the team root for a user-linked Team Space token without impersonation', async () => {
+    const requests = fakeDropbox({ userInTeam: true });
+    const client = new DropboxClient({ ...creds, useTeamSpace: true, teamRootNamespaceId: '13' }, hosts);
+    const dir = await mkdtemp(join(tmpdir(), 'madar-team-space-'));
+    const file = join(dir, 'fixture.mp4');
+    try {
+      await writeFile(file, 'test');
+      await expect(client.list('/News')).resolves.toMatchObject([{ path: '/News/clip.mp4' }]);
+      await expect(client.upload(file, '/News/clip.mp4', 4)).resolves.toMatchObject({ path: '/News/clip.mp4' });
+      expect(requests.some(({ path }) => path.startsWith('/2/team/'))).toBe(false);
+      for (const { headers } of requests.filter(({ path }) => path.startsWith('/2/files/'))) {
+        expect(headers.has('dropbox-api-select-user')).toBe(false);
+        expect(headers.get('dropbox-api-path-root')).toBe('{".tag":"root","root":"13"}');
+      }
+    } finally { await rm(dir, { recursive: true }); }
+  });
+
+  it('rejects a read-only shared folder using the selected team root', async () => {
+    const requests = fakeDropbox({ userInTeam: true, readOnly: true });
+    const client = new DropboxClient({ ...creds, useTeamSpace: true }, hosts);
+    await expect(client.verifyFolderWriteAccess('/News', AbortSignal.timeout(1000)))
+      .rejects.toMatchObject({ status: 403, summary: 'path/no_permission' });
+    expect(requests.at(-1)?.headers.get('dropbox-api-path-root')).toBe('{".tag":"root","root":"13"}');
+  });
+
 });

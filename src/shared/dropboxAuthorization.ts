@@ -1,6 +1,6 @@
 export const DROPBOX_AUTHORIZE_URL = 'https://www.dropbox.com/oauth2/authorize';
 
-export type DropboxAccountMode = 'automatic' | 'member';
+export type DropboxAccountMode = 'automatic' | 'member' | 'team-space';
 
 export interface DropboxTeamMember {
   id: string;

@@ -84,6 +84,7 @@ export function StorageSettings() {
   const canBrowseDestinations = RbacService.hasPermission(currentUser, 'media.view');
   const canConfigureDestinations = canBrowseDestinations && ['ADMIN', 'SUPER_ADMIN'].includes(currentUser.role);
   const destinationPanel = useRef<HTMLDetailsElement>(null);
+  const dropboxAuthorization = useRef<HTMLDetailsElement>(null);
   const [copyFailures, setCopyFailures] = useState<Awaited<ReturnType<typeof storageClient.queue>>['lastErrors']>();
   const [settings, setSettings] = useState<ResolvedStorageSettings>(() => storageOf(apiService.getSettings()));
   const [baseline, setBaseline] = useState(() => JSON.stringify(storageOf(apiService.getSettings())));
@@ -193,6 +194,7 @@ export function StorageSettings() {
       { label: 'مجلد Dropbox', status: result.folder },
       { label: 'قراءة ملفات Dropbox', status: result.read },
       { label: 'كتابة ملفات Dropbox', status: result.write },
+      { label: 'كتابة العضو في المجلد المشترك', status: result.folderWrite },
     ];
     const problem = checks.find(item => item.status && item.status !== 'verified');
     setMessage(problem?.status ? { ok: false, text: problem.label + ' · ' + DROPBOX_CHECK_MESSAGES[problem.status] } : {
@@ -201,6 +203,8 @@ export function StorageSettings() {
   });
   const connectionCheck = dropboxChecks.connection;
   const permissionCheck = dropboxChecks.permissions;
+  const scopeMissing = permissionCheck?.read === 'missing_scope' || permissionCheck?.write === 'missing_scope';
+  const sharedFolderDenied = permissionCheck?.folderWrite === 'folder_denied' || permissionCheck?.write === 'folder_denied';
   const bridgeCommand = `MADAR_URL=${window.location.origin} MADAR_BRIDGE_TOKEN=${token || '<الرمز>'} SHARE_PATH=${settings.share.displayPath || '/mnt/news'} node madar-bridge.mjs`;
 
   return (
@@ -296,6 +300,17 @@ export function StorageSettings() {
             </button>
           </div>
           <p className="text-sm text-slate-600">يستخدم الفحص إعدادات Dropbox المحفوظة ويتحقق من الأذونات دون رفع ملفات.</p>
+          {(scopeMissing || sharedFolderDenied) && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <p className="font-bold">{sharedFolderDenied ? 'المجلد المشترك متاح للقراءة، والكتابة غير متاحة لهذا العضو.' : 'التفويض الحالي لا يمنح كل أذونات نقل الملفات.'}</p>
+            <p>{sharedFolderDenied
+              ? 'تحقق من دور العضو في المجلد المشترك، واختر «مساحة الفريق» إذا كان المجلد ضمن Team Space.'
+              : <>إذا كانت الأذونات مفعّلة في Dropbox، جدّد التفويض ليحصل الرمز الحالي على الأذونات المطلوبة. {permissionCheck?.read === 'missing_scope' && <bdi>files.content.read</bdi>}{permissionCheck?.read === 'missing_scope' && permissionCheck?.write === 'missing_scope' && ' و'}{permissionCheck?.write === 'missing_scope' && <bdi>files.content.write</bdi>}</>}</p>
+            {!status?.dropbox.managedByEnvironment && <button type="button" className={SECONDARY} onClick={() => {
+              const panel = dropboxAuthorization.current;
+              if (panel) { panel.open = true; panel.querySelector('summary')?.focus(); }
+            }}>فتح نموذج تجديد التفويض</button>}
+          </div>}
+
           <div aria-live="polite" className="space-y-2">
             {busy.startsWith('dbx-check-') && <p className="text-sm text-slate-600">جارٍ التحقق من Dropbox…</p>}
             {connectionCheck && (
@@ -312,6 +327,7 @@ export function StorageSettings() {
                 {permissionCheck.folder && <DropboxCheckRow label={<>الوصول إلى المجلد <bdi>{permissionCheck.root}</bdi></>} result={permissionCheck.folder} />}
                 {permissionCheck.read && <DropboxCheckRow label="تفويض قراءة الملفات" result={permissionCheck.read} />}
                 {permissionCheck.write && <DropboxCheckRow label="تفويض كتابة الملفات" result={permissionCheck.write} />}
+                {permissionCheck.folderWrite && <DropboxCheckRow label="كتابة العضو في المجلد المشترك" result={permissionCheck.folderWrite} />}
               </dl>
             )}
           </div>
@@ -327,7 +343,7 @@ export function StorageSettings() {
                 setDropboxChecks({});
               })}>فصل Dropbox</button>
             )}
-            <DropboxAuthorization connected={!!status?.dropbox.connected} onFeedback={setMessage} onConnected={next => {
+            <DropboxAuthorization panelRef={dropboxAuthorization} connected={!!status?.dropbox.connected} onFeedback={setMessage} onConnected={next => {
               setStatus(next);
               setDropboxChecks({});
             }} />

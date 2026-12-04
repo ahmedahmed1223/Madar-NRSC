@@ -544,7 +544,7 @@ export function storageStatus(db: NewsroomDatabase, req: Request): StorageStatus
     primaryBackups: s.primaryBackups,
     dropbox: {
       enabled: s.dropbox.enabled, connected: !!dbx, managedByEnvironment: !!dbx?.fromEnv, account: dbx?.account,
-      accountMode: dbx ? (dbx.creds.teamMemberId && !dbx.creds.automaticTeamMember ? 'member' : 'automatic') : undefined,
+      accountMode: dbx ? (dbx.creds.useTeamSpace ? 'team-space' : dbx.creds.teamMemberId && !dbx.creds.automaticTeamMember ? 'member' : 'automatic') : undefined,
       root: dropboxPath(s.dropbox.rootPath) || '/', lastError: lastErrors.dropbox,
     },
     gdrive: {
@@ -643,12 +643,12 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
       if (data.credentials === 'verified') {
         data.folder = await dropboxCheck(() => client.list(root, 1, signal), 'folder');
         if (check === 'permissions' && data.folder === 'verified') {
-          [data.read, data.write] = await Promise.all([
+          [data.read, data.write, data.folderWrite] = await Promise.all([
             dropboxCheck(() => client.verifyScope('files.content.read', signal), 'scope'),
-            dropboxCheck(async () => {
-              await client.verifyScope('files.content.write', signal);
-              if (data.teamMemberId) await client.verifyFolderWriteAccess(root, signal);
-            }, 'folder'),
+            dropboxCheck(() => client.verifyScope('files.content.write', signal), 'scope'),
+            root && (creds.useTeamSpace || data.teamMemberId)
+              ? dropboxCheck(() => client.verifyFolderWriteAccess(root, signal), 'folder')
+              : undefined,
           ]);
         }
       }
@@ -676,9 +676,9 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
       if (!validDropboxAppKey(appKey)) throw new HttpError(400, 'مفتاح تطبيق Dropbox غير صالح');
       const accountMode = req.body?.accountMode === undefined ? 'automatic' : req.body.accountMode;
       const teamMemberId = typeof req.body?.teamMemberId === 'string' ? req.body.teamMemberId.trim() : undefined;
-      if (accountMode !== 'automatic' && accountMode !== 'member') throw new HttpError(400, 'طريقة اختيار حساب Dropbox غير صالحة.');
+      if (accountMode !== 'automatic' && accountMode !== 'member' && accountMode !== 'team-space') throw new HttpError(400, 'طريقة اختيار حساب Dropbox غير صالحة.');
       if (accountMode === 'member' && !validDropboxTeamMemberId(teamMemberId)) throw new HttpError(400, 'أدخل معرّف عضو فريق Dropbox بصيغة dbmid:.');
-      const creds: DropboxCredentials = { appKey, appSecret, refreshToken: suppliedToken, teamMemberId: accountMode === 'member' ? teamMemberId : undefined };
+      const creds: DropboxCredentials = { appKey, appSecret, refreshToken: suppliedToken, teamMemberId: accountMode === 'member' ? teamMemberId : undefined, useTeamSpace: accountMode === 'team-space' || undefined };
       const settings = settingsOf(db);
       const root = dropboxPath(settings.dropbox.rootPath);
       let client: DropboxClient;
@@ -700,7 +700,7 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
         await client.verifyScope('files.content.read', signal);
         if (settings.dropbox.enabled || settings.primaryMedia === 'dropbox') {
           await client.verifyScope('files.content.write', signal);
-          if (account.teamMemberId && !folderNeedsSetup) await client.verifyFolderWriteAccess(root, signal);
+          if (account.rootNamespaceId && !folderNeedsSetup) await client.verifyFolderWriteAccess(root, signal);
         }
       } catch (err) {
         if (err instanceof DropboxError) {
@@ -713,7 +713,7 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
       }
       creds.teamMemberId = account.teamMemberId;
       creds.teamRootNamespaceId = account.rootNamespaceId;
-      creds.automaticTeamMember = account.teamMemberId && accountMode === 'automatic' ? true : undefined;
+      creds.automaticTeamMember = account.teamMemberId && accountMode !== 'member' ? true : undefined;
       db.setMeta('storage.dropbox.credentials', JSON.stringify({ creds, account: account.name, connectedAt: new Date().toISOString() }));
       clients.dropbox = { key: hashToken(JSON.stringify(creds)), client };
       delete lastErrors.dropbox;

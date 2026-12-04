@@ -141,7 +141,10 @@ export function stationScope(stations: Station[], who?: ScopeSubject, groups: St
   // A general manager answers for exactly the stations and groups given to them (and their own
   // station), not for every station those stations work with.
   // Like any branch, they also reach the main station.
-  if (managed.size) return new Set([...(own ? [own.id] : []), ...known.map((s) => s.id), ...stations.filter((s) => s.isMain).map((s) => s.id)]);
+  // A removed or empty group is still an explicit scope, even when it supplies no stations.
+  if (managed.size || subject.managedGroupIds?.length) {
+    return new Set([...(own ? [own.id] : []), ...known.map((s) => s.id), ...stations.filter((s) => s.isMain).map((s) => s.id)]);
+  }
   if (!ownId) return new Set(stations.map((s) => s.id));
   return own ? ownScope(stations, own) : new Set();
 }

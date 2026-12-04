@@ -156,6 +156,7 @@ export interface DropboxVerification {
   folder?: DropboxCheckStatus;
   read?: DropboxCheckStatus;
   write?: DropboxCheckStatus;
+  folderWrite?: DropboxCheckStatus;
 }
 
 export function validateStorage(value: unknown): string | null {

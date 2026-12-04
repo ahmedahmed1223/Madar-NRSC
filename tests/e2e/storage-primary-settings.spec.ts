@@ -42,6 +42,9 @@ for (const { device, width, height } of [{ device: 'desktop', width: 1440, heigh
       const box = await toast.boundingBox();
       expect(box?.y).toBeGreaterThanOrEqual(0);
       expect(box && viewport && box.y + box.height <= viewport.height).toBe(true);
+      await expect(page.getByText('التفويض الحالي لا يمنح كل أذونات نقل الملفات.')).toBeVisible();
+      await page.getByRole('button', { name: 'فتح نموذج تجديد التفويض' }).click();
+      await expect(page.getByRole('radio', { name: 'مساحة الفريق (Team Space)' })).toBeVisible();
     } finally {
       await admin.close();
     }

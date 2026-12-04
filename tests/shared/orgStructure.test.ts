@@ -33,6 +33,8 @@ describe('station scope', () => {
     const groups = [{ id: 'south', name: 'الجنوب', stationIds: ['b', 'd'] }];
     expect(ids(stationScope(stations, { managedStationIds: ['a'] }, groups))).toEqual(['a', 'hq']);
     expect(ids(stationScope(stations, { managedGroupIds: ['south'] }, groups))).toEqual(['b', 'd', 'hq']);
+    expect(ids(stationScope(stations, { managedGroupIds: ['removed'] }, groups))).toEqual(['hq']);
+    expect(ids(stationScope(stations, { stationId: 'a', managedGroupIds: ['empty'] }, [{ id: 'empty', name: 'فارغة', stationIds: [] }]))).toEqual(['a', 'hq']);
     expect(ids(stationScope(stations, { stationId: 'a', managedGroupIds: ['south'] }, groups))).toEqual(['a', 'b', 'd', 'hq']);
     // Nothing given: their own station, as for anyone else.
     expect(ids(stationScope(stations, { stationId: 'a', managedStationIds: [] }, groups))).toEqual(['a', 'hq']);
