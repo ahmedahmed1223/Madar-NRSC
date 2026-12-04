@@ -1,4 +1,5 @@
 import { EDIT_LOCK_LABELS, isLockActive, parseEditLockId } from '../shared/collections';
+import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { chatSearchRouter } from './chatSearchRouter';
 import { databaseAdministrationRouter } from './databaseAdministrationRouter';
 import { authenticationRouter } from './authenticationRouter';
@@ -370,6 +371,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   // --- Media uploads ---------------------------------------------------------
   app.use('/api/v1/external-intake', externalIntakeRouter(db, config));
 
+  app.use('/api/v1/media-archive', mediaArchiveRouter(db, audit));
   app.use('/api/v1/media', mediaTranscriptionRouter(db, config, () => changeBus.emit('rev', db.currentRev())));
 
   app.use('/api/v1/media/resumable', requirePermission('media.upload'), requireModule('media'),

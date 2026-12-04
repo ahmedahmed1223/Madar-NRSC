@@ -1,3 +1,4 @@
+import { ArchiveAttachments } from '../archive/MediaArchive';
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
 import type { TaskCustomFieldValue } from '../../shared/taskCustomization';
 import { taskAssigneeId, taskAssigneeName } from '../../shared/assignedWork';
@@ -757,6 +758,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
           </section>}
 
           {/* Deliverables & Handoff Box */}
+          <ArchiveAttachments key={task.id} type="tasks" recordId={task.id} />
           <section className="space-y-3 rounded-2xl border border-slate-200 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">

@@ -8,7 +8,7 @@ import { onNotify } from './services/notify';
 import { ViewErrorBoundary } from './components/common/ViewErrorBoundary';
 import { PrintPreviewHost } from './components/common/PrintPreview';
 import { CueAlertOverlay } from './components/common/CueAlertOverlay';
-import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
+import { lazy, useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import {
   NewsItem, Story,
   Program,
@@ -60,6 +60,8 @@ import { SectionTrashLink } from './components/layout/SectionTrashLink';
 import { SetupWizard } from './components/setup/SetupWizard';
 import { configureDateFormat, onDateFormat } from './shared/dateFormat';
 import { applyColorPalette } from './services/theme';
+const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
+const MediaLibraryArchive = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.MediaLibraryArchive })));
 
 interface AppProps {
   onLogout: () => void;
@@ -1077,6 +1079,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
 
             {activeNav === 'alerts' && <NotificationSettingsView currentUser={currentUser} />}
 
+            {activeNav === 'news-editor' && editorNewsItem && <ArchiveAttachments key={editorNewsItem.id} type="news" recordId={editorNewsItem.id} />}
             {activeNav === 'news-editor' && (
               <NewsEditorView
                 key={editorNewsItem?.id || `new-${newBreaking}-${newNewsStoryId || ''}-${newsSeed?.wireId || ''}-${newsSeed?.diaryId || ''}`}
@@ -1159,6 +1162,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
               </div>
             )}
 
+            {activeNav === 'episode-workspace' && activeEpisode && <ArchiveAttachments key={activeEpisode.id} type="episodes" recordId={activeEpisode.id} />}
             {activeNav === 'episode-workspace' && activeEpisode && (
               <EpisodeWorkspaceView
                 key={activeEpisode.id}
@@ -1226,14 +1230,14 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
             )}
 
             {activeNav === 'media' && (
-              <MediaLibraryView
+              <MediaLibraryArchive><MediaLibraryView
                 mediaAssets={mediaAssets}
                 currentUser={currentUser}
                 onUploadMedia={handleUploadMedia}
                 onDeleteMedia={handleDeleteMedia}
                 focusId={focusId}
                 onClearFocus={() => setFocusId(null)}
-              />
+              /></MediaLibraryArchive>
             )}
 
             {activeNav === 'reports' && (
