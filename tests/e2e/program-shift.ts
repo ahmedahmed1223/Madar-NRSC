@@ -35,7 +35,7 @@ export async function prepareProgram(browser: Browser) {
     while (await removeStep.count() > 1) await removeStep.last().click();
     await page.getByLabel('المكلف', { exact: true }).selectOption('u:usr-6');
     await page.getByRole('button', { name: 'إنشاء التكليف', exact: true }).click();
-    await expect(page.getByText('أُنشئ التكليف ووصل التنبيه للمعنيين')).toBeVisible();
+    await expect(page.getByText('أُنشئ التكليف.', { exact: true })).toBeVisible();
     const matches = (await data(page)).productionCards.filter((row: any) => row.d.title === assignment);
     expect(matches).toHaveLength(1);
     const cardId = matches[0].id;
