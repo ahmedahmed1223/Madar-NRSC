@@ -146,13 +146,13 @@ test('a chief editor creates a card across stations and the reporter hands it on
     await editor.page.getByRole('button', { name: 'إنشاء التكليف', exact: true }).click();
     await expect(editor.page.getByRole('button', { name: 'جارٍ حفظ التكليف…' })).toBeDisabled();
     await expect(editor.page.getByLabel('عنوان المادة *')).toHaveValue(TITLE);
-    await expect(editor.page.getByText('أُنشئ التكليف ووصل التنبيه للمعنيين')).toHaveCount(0);
+    await expect(editor.page.getByText(/^أُنشئ التكليف\./)).toHaveCount(0);
   } finally {
     confirmWrite();
   }
 
   // The new card leads «كل البطاقات»; it has its own address, and Back returns to the list.
-  await expect(editor.page.getByText('أُنشئ التكليف ووصل التنبيه للمعنيين')).toBeVisible();
+  await expect(editor.page.getByText(/^أُنشئ التكليف\./)).toBeVisible();
   await editor.page.unroute(syncPath);
   await editor.page.getByRole('button', { name: new RegExp(TITLE) }).first().click();
   await expect(editor.page.getByRole('heading', { name: TITLE })).toBeVisible();

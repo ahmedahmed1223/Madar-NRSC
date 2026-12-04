@@ -1,0 +1,147 @@
+import { expect, test } from '@playwright/test';
+import { departmentsOf } from '../../src/shared/departments';
+import type { User } from '../../src/types';
+import { signIn } from './helpers';
+
+const base = '/api/v1/work-log';
+const headers = { 'X-NRCS-Client': 'web' };
+
+test('department heads can return and approve achievements only in their own station scope', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
+  const [settings] = collections.settings;
+  const departments = [
+    { id: 'review-gaza', stationId: 'gaza', name: 'تحرير محطة غزة', head: 'journalist@akhbar.tv', member: 'reporter@akhbar.tv' },
+    { id: 'review-beirut', stationId: 'beirut', name: 'تحرير محطة بيروت', head: 'producer@akhbar.tv', member: 'media@akhbar.tv' },
+  ];
+  const userRow = (email: string): { id: string; v: number; d: User } =>
+    collections.users.find((row: { d: User }) => row.d.email === email);
+  const scopeOps = departments.flatMap(department => [
+    { email: department.head, role: 'JOURNALIST' }, { email: department.member, role: 'REPORTER' },
+  ].map(({ email, role }) => {
+    const row = userRow(email);
+    return { c: 'users', id: row.id, op: 'upsert', baseV: row.v,
+      d: { ...row.d, role, stationId: department.stationId, departmentId: department.id } };
+  }));
+  const scoped = await admin.page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+    { c: 'settings', id: settings.id, op: 'upsert', baseV: settings.v, d: {
+      ...settings.d, departments: [...departmentsOf(settings.d), ...departments.map(department => ({
+        id: department.id, name: department.name, stationIds: [department.stationId], headUserId: userRow(department.head).id,
+      }))],
+    } },
+    ...scopeOps,
+  ] } });
+  expect((await scoped.json()).results.every((result: { ok: boolean }) => result.ok)).toBe(true);
+
+  const [gazaHead, beirutHead, gazaStaff, beirutStaff] = await Promise.all([
+    signIn(browser, departments[0].head, { viewport: { width: 390, height: 844 } }),
+    signIn(browser, departments[1].head),
+    signIn(browser, departments[0].member, { viewport: { width: 390, height: 844 } }),
+    signIn(browser, departments[1].member),
+  ]);
+
+  try {
+    const config = {
+      graceDays: 2,
+      templates: [{ id: 'station-review', title: 'نموذج اعتماد التحرير', reviewRequired: true, titleFieldId: 'subject',
+        fields: [
+          { id: 'subject', kind: 'text', required: true, label: 'عنوان المادة' },
+          { id: 'result', kind: 'text', required: true, label: 'ملخص الإنجاز' },
+        ] }],
+    };
+    const configure = (head: typeof gazaHead, departmentId: string, titleFieldId: string) =>
+      head.page.request.put(base + '/configuration', { headers, data: { ...config, departmentId,
+        templates: config.templates.map(template => ({ ...template, titleFieldId })) } });
+    expect((await configure(gazaHead, departments[1].id, 'subject')).status()).toBe(403);
+    expect((await configure(gazaHead, departments[0].id, 'missing')).status()).toBe(400);
+    const gazaConfig = await configure(gazaHead, departments[0].id, 'subject');
+    expect(gazaConfig.status(), await gazaConfig.text()).toBe(200);
+    const beirutConfig = await configure(beirutHead, departments[1].id, 'subject');
+    expect(beirutConfig.status(), await beirutConfig.text()).toBe(200);
+
+    const gazaTitle = 'متابعة التحرير في غزة';
+    const beirutTitle = 'متابعة التحرير في بيروت';
+    const submit = async (staff: typeof gazaStaff, title: string) => {
+      await staff.page.goto('/work-log');
+      await staff.page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();
+      await staff.page.getByLabel('عنوان المادة *', { exact: true }).fill(title);
+      await staff.page.getByLabel('ملخص الإنجاز *', { exact: true }).fill('مراجعة النص وتثبيت التفاصيل');
+      await staff.page.getByRole('button', { name: 'حفظ الدفعة', exact: true }).click();
+      const row = staff.page.getByRole('row').filter({ hasText: title });
+      await expect(row.getByText('بانتظار الاعتماد', { exact: true }).filter({ visible: true })).toBeVisible();
+      const listed = await staff.page.request.get(base + '/rows', { params: { q: title } });
+      return { row, record: (await listed.json()).items[0].entry };
+    };
+    const [gazaEntry, beirutEntry] = await Promise.all([submit(gazaStaff, gazaTitle), submit(beirutStaff, beirutTitle)]);
+
+    // Changing the setting applies to future submissions and leaves the already submitted title intact.
+    expect((await configure(gazaHead, departments[0].id, 'result')).status()).toBe(200);
+    for (const [head, own, other] of [[gazaHead, gazaTitle, beirutTitle], [beirutHead, beirutTitle, gazaTitle]] as const) {
+      await head.page.goto('/work-log-reports');
+      const table = head.page.getByRole('table', { name: 'سجل الإنجازات والأعمال المنجزة' });
+      await expect(table.getByRole('row').filter({ hasText: own })).toBeVisible();
+      await expect(table.getByRole('row').filter({ hasText: other })).toHaveCount(0);
+    }
+
+    const attempt = (actor: typeof gazaHead, entry: typeof gazaEntry.record) => actor.page.request.post(base + '/entries/' + entry.id + '/review',
+      { headers, data: { status: 'approved', version: entry.version } });
+    expect((await attempt(beirutHead, gazaEntry.record)).status()).toBe(404);
+    expect((await attempt(gazaHead, beirutEntry.record)).status()).toBe(404);
+    expect((await attempt(gazaStaff, gazaEntry.record)).status()).toBe(404);
+
+    const details = async (head: typeof gazaHead, title: string) => {
+      await head.page.getByRole('row').filter({ hasText: title }).getByRole('button', { name: 'مراجعة', exact: true }).click({ timeout: 8_000 });
+    };
+    const note = 'يرجى إضافة مرجع المصدر';
+    await details(gazaHead, gazaTitle);
+    await expect(gazaHead.page.getByRole('button', { name: 'إرجاع', exact: true })).toBeDisabled();
+    await gazaHead.page.getByLabel('سبب الإرجاع', { exact: true }).fill(note);
+    await gazaHead.page.getByRole('button', { name: 'إرجاع', exact: true }).click();
+    await expect(gazaHead.page.getByText('أعيد الإنجاز.', { exact: true })).toBeVisible();
+
+    await expect(gazaEntry.row.getByText('معاد للتعديل', { exact: true }).filter({ visible: true })).toBeVisible();
+    await gazaEntry.row.getByRole('button', { name: 'تعديل الإنجاز' }).click();
+    const editor = gazaStaff.page.getByRole('dialog', { name: 'تعديل الإنجاز' });
+    await expect(editor.getByText(note, { exact: false })).toBeVisible();
+    await editor.getByLabel('ملخص الإنجاز *', { exact: true }).fill('أُضيف مرجع المصدر إلى سجل التحرير');
+    await editor.getByRole('button', { name: 'إعادة الإرسال للاعتماد' }).click();
+    await expect(gazaEntry.row.getByText('بانتظار الاعتماد', { exact: true }).filter({ visible: true })).toBeVisible();
+
+    await gazaHead.page.reload();
+    await details(gazaHead, gazaTitle);
+    await details(beirutHead, beirutTitle);
+    await Promise.all([gazaHead, beirutHead].map(async head => {
+      await head.page.getByRole('button', { name: 'اعتماد', exact: true }).click();
+      await expect(head.page.getByText('اعتمد الإنجاز.', { exact: true })).toBeVisible();
+    }));
+    for (const [staff, { row }, title] of [[gazaStaff, gazaEntry, gazaTitle], [beirutStaff, beirutEntry, beirutTitle]] as const) {
+      await staff.page.reload();
+      await staff.page.getByRole('tab', { name: 'الإنجازات السابقة' }).click();
+      await expect(row.getByText('معتمد', { exact: true }).filter({ visible: true })).toBeVisible();
+      const report = await staff.page.request.get(base + '/mine', { params: { q: title } });
+      expect(report.ok()).toBe(true);
+      const payload = await report.json();
+      expect(JSON.stringify(payload)).toContain(title);
+    }
+    expect([...gazaHead.errors, ...beirutHead.errors, ...gazaStaff.errors, ...beirutStaff.errors]).toEqual([]);
+  } finally {
+    await Promise.all([gazaHead, beirutHead, gazaStaff, beirutStaff].map(session => session.close()));
+    const current = (await (await admin.page.request.get('/api/v1/data')).json()).collections;
+    const [currentSettings] = current.settings;
+    const restored = await admin.page.request.post('/api/v1/data/sync', { headers, data: { ops: [
+      { c: 'settings', id: settings.id, op: 'upsert', baseV: currentSettings.v, d: {
+        ...settings.d,
+        departments: departmentsOf(currentSettings.d).map(item => departments.some(department => item.id === department.id)
+          ? { ...item, archived: true } : item),
+      } },
+      ...departments.flatMap(department => [department.head, department.member]).map(email => {
+        const original = userRow(email);
+        const row = current.users.find((item: { id: string }) => item.id === original.id);
+        return { c: 'users', id: row.id, op: 'upsert', baseV: row.v, d: original.d };
+      }),
+    ] } });
+    expect((await restored.json()).results.every((result: { ok: boolean }) => result.ok)).toBe(true);
+    await admin.close();
+  }
+});

@@ -524,7 +524,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
 
           <label className="block text-xs font-bold text-slate-700">
             ملاحظات للمخرج والكنترول
-            <input readOnly={!canEdit} value={directorNotes} onChange={(e) => setDirectorNotes(e.target.value)} placeholder="مثال: كاميرا 2، خط SNG-1" className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
+            <textarea readOnly={!canEdit} rows={2} dir="auto" value={directorNotes} onChange={(e) => setDirectorNotes(e.target.value)} placeholder="مثال: كاميرا 2، خط SNG-1" className="mt-1 w-full resize-y rounded-xl border border-slate-300 px-3 py-2.5 text-sm leading-relaxed" />
           </label>
 
           {story.returnNote && status === 'DRAFT' && (

@@ -1,4 +1,4 @@
-import { WORK_LOG_NO_REFERENCE } from './workLogTemplates';
+import { isWorkLogTitleField, WORK_LOG_NO_REFERENCE } from './workLogTemplates';
 import type { WorkLogFieldValue } from './workLogBatch';
 import type { WorkLogTemplate } from './workLogTemplates';
 
@@ -7,9 +7,13 @@ export function workLogEntryTitle(entry: {
   values?: Record<string, WorkLogFieldValue>;
   referenceLabels?: Record<string, string>;
 }): string {
-  for (const id of ['summary', 'result', 'subject']) {
-    const field = entry.templateSnapshot.fields?.find(candidate => candidate.id === id);
-    if (field?.kind === 'longText' || field?.kind === 'attachment') continue;
+  const { titleFieldId, fields } = entry.templateSnapshot;
+  const candidates = [...new Set([titleFieldId, 'summary', 'result', 'subject'])];
+  for (const id of candidates) {
+    if (!id) continue;
+    const field = fields?.find(candidate => candidate.id === id);
+    if (id === titleFieldId && !isWorkLogTitleField(field)) continue;
+    if (field?.managerOnly || field?.kind === 'longText' || field?.kind === 'attachment') continue;
     if (entry.values?.[id] === WORK_LOG_NO_REFERENCE && field?.kind === 'reference') continue;
     const value = field?.kind === 'reference' ? entry.referenceLabels?.[id] : entry.values?.[id];
     if (typeof value !== 'string' || !value.trim()) continue;

@@ -10,7 +10,7 @@ test('bulletin images preserve row text and use a protected revision-bound previ
   try {
     const bulletin = { id: 'bulletin-media', name: 'موجز الصور', design: 'نشرة مصورة', revision: 1, page: 0, pageCount: 1,
       total: 0, onAir: false, playbackSupported: false, headlinePaste: false, canUploadPhoto: true, photoFields: ['Picture'], imageField: 'Picture',
-      fields: [{ name: 'Title', label: 'عنوان الفقرة', kind: 'text', required: true }, { name: 'Picture', label: 'الصورة الرئيسية', kind: 'media' }],
+      fields: [{ name: 'Title', label: 'عنوان الفقرة', kind: 'text', required: true, maxLength: 100 }, { name: 'Body', label: 'نص الموجز', kind: 'text', maxLength: 240 }, { name: 'Picture', label: 'الصورة الرئيسية', kind: 'media' }],
       rows: [] as { id: string; values: Record<string, string>; media: string[]; skipped: boolean }[],
     };
     const stages: string[] = [];
@@ -76,8 +76,26 @@ test('bulletin images preserve row text and use a protected revision-bound previ
     await open();
     await page.getByRole('button', { name: 'إضافة صف', exact: true }).click();
     const add = page.getByRole('form', { name: 'إضافة صف للموجز', exact: true });
-    const caption = add.getByLabel('عنوان الفقرة', { exact: false });
+    const caption = add.getByRole('textbox', { name: 'عنوان الفقرة', exact: true });
+    expect(await caption.evaluate(field => field.tagName)).toBe('INPUT');
+    const body = add.getByLabel('نص الموجز', { exact: true });
+    expect(await body.evaluate(field => field.tagName)).toBe('TEXTAREA');
     await caption.fill('عنوان عربي محفوظ');
+    await body.fill('نص تجريبي للموجز');
+    await expect(caption).toHaveAccessibleDescription('16 / 100 حرف');
+    const expandCaption = add.getByRole('button', { name: 'تكبير حقل عنوان الفقرة', exact: true });
+    await expandCaption.press('Enter');
+    await expect(caption).toHaveAttribute('rows', '8');
+    await expect(caption).toHaveValue('عنوان عربي محفوظ');
+    await add.getByRole('button', { name: 'تصغير حقل عنوان الفقرة', exact: true }).click();
+    expect(await caption.evaluate(field => field.tagName)).toBe('INPUT');
+    const expandBody = add.getByRole('button', { name: 'تكبير حقل نص الموجز', exact: true });
+    await expandBody.click();
+    await expect(body).toHaveAttribute('rows', '8');
+    await expect(body).toHaveValue('نص تجريبي للموجز');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await add.getByRole('button', { name: 'تصغير حقل نص الموجز', exact: true }).click();
+    await expect(body).toHaveAttribute('rows', '3');
     await add.getByLabel('الصورة (اختياري)').setInputFiles({ name: 'wrong.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
     await add.getByRole('button', { name: 'حفظ الصف' }).click();
     await expect(add.getByRole('alert')).toContainText('صيغة الصورة غير صالحة');

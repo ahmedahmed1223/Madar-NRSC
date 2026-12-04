@@ -1,3 +1,5 @@
+import { nativeStoragePrefix } from './mediaStorageAccounts';
+import { listNativeDestination, findNativeDestinationEntry, uploadNativeDestination, readNativeDestination, changeNativeDestination } from './nativeMediaDestination';
 import { watchWordHits } from '../shared/notifications';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -134,8 +136,10 @@ export async function linkedMediaAccounts() {
   });
 }
 
-export async function listDestination(d: MediaDestination, folder: string): Promise<DestinationEntry[]> {
-  const rows = JSON.parse(await run(['lsjson', destinationRemotePath(d, folder), '--no-mimetype'])) as Array<{
+export async function listDestination(d: MediaDestination, folder: string, db?: NewsroomDatabase): Promise<DestinationEntry[]> {
+  const rows = d.remote.startsWith(nativeStoragePrefix) && db
+    ? (await listNativeDestination(db, d, folder)).map(row => ({ Name: row.name, IsDir: row.folder, Size: row.size, ModTime: row.modifiedAt }))
+    : JSON.parse(await run(['lsjson', destinationRemotePath(d, folder), '--no-mimetype'])) as Array<{
     Name: string; IsDir: boolean; Size: number; ModTime: string;
   }>;
   const entries = new Map<string, DestinationEntry>();
@@ -150,52 +154,75 @@ export async function listDestination(d: MediaDestination, folder: string): Prom
   return [...entries.values()].sort((a, b) => Number(b.folder) - Number(a.folder) || a.name.localeCompare(b.name, 'ar', { numeric: true }));
 }
 
-export async function changeDestination(d: MediaDestination, folder: string, operation: unknown, name: unknown, nextName: unknown, nextFolder: unknown) {
+export async function changeDestination(d: MediaDestination, folder: string, operation: unknown, name: unknown, nextName: unknown, nextFolder: unknown, db?: NewsroomDatabase) {
   const entry = entryName(name);
-  const current = await listDestination(d, folder);
-  const existing = current.find(row => row.name === entry);
+  const native = db && d.remote.startsWith(nativeStoragePrefix) ? db : undefined;
+  const current = native ? [] : await listDestination(d, folder, db);
+  const lookup = (directory: string, item: string) => native
+    ? findNativeDestinationEntry(native, d, directory, item)
+    : directory === folder ? Promise.resolve(current.find(row => row.name === item))
+      : listDestination(d, directory, db).then(rows => rows.find(row => row.name === item));
+  const existing = await lookup(folder, entry);
   const source = destinationRemotePath(d, destinationChild(folder, entry));
+  const perform = (args: string[], action: string, targetFolder?: string, targetName?: string) => native && db
+    ? changeNativeDestination(db, d, folder, entry, action, targetFolder, targetName)
+    : run(args, action === 'rename-file' || action === 'move-file');
   if (operation === 'mkdir') {
     if (existing) throw new UploadError(409, 'هذا الاسم موجود في المجلد');
-    return run(['mkdir', source]);
+    return perform(['mkdir', source], operation);
   }
   if (!existing) throw new UploadError(404, 'العنصر غير موجود في المجلد');
   if (existing.ambiguous) throw new UploadError(409, 'يوجد أكثر من عنصر بهذا الاسم. ميّز الأسماء في خدمة التخزين أولًا');
-  if (operation === 'remove-empty-folder' && existing.folder) return run(['rmdir', source]);
+  if (operation === 'remove-empty-folder' && existing.folder) return perform(['rmdir', source], operation);
   if (existing.folder) throw new UploadError(400, 'اختر ملفًا لتنفيذ هذا الإجراء');
   if (operation === 'rename-file') {
     const name = entryName(nextName);
-    if (current.some(row => row.name === name)) throw new UploadError(409, 'الاسم الجديد موجود في المجلد');
-    return run(['moveto', source, destinationRemotePath(d, destinationChild(folder, name)), '--immutable'], true);
+    if (await lookup(folder, name)) throw new UploadError(409, 'الاسم الجديد موجود في المجلد');
+    return perform(['moveto', source, destinationRemotePath(d, destinationChild(folder, name)), '--immutable'], operation, undefined, name);
   }
   if (operation === 'move-file') {
     const destination = destinationPath(nextFolder);
     if (destination === folder) throw new UploadError(400, 'اختر مجلداً آخر للنقل');
-    if ((await listDestination(d, destination)).some(row => row.name === entry)) {
+    if (await lookup(destination, entry)) {
       throw new UploadError(409, 'يوجد ملف بالاسم نفسه في المجلد المقصود');
     }
-    return run(['moveto', source, destinationRemotePath(d, destinationChild(destination, entry)), '--immutable'], true);
+    return perform(['moveto', source, destinationRemotePath(d, destinationChild(destination, entry)), '--immutable'], operation, destination);
   }
-  if (operation === 'delete-file') return run(['deletefile', source]);
+  if (operation === 'delete-file') return perform(['deletefile', source], operation);
   throw new UploadError(400, 'إجراء المجلد غير صالح');
 }
 
-export async function uploadToDestination(d: MediaDestination, folder: string, local: string, name: string) {
+export async function uploadToDestination(d: MediaDestination, folder: string, local: string, name: string, db?: NewsroomDatabase) {
   const file = safeFileName(name);
+  if (db && d.remote.startsWith(nativeStoragePrefix)) return uploadNativeDestination(db, d, folder, local, file);
   await run(['copyto', local, destinationRemotePath(d, destinationChild(folder, file)), '--immutable'], true);
   return file;
 }
 
-export async function destinationFile(d: MediaDestination, folder: string, name: unknown) {
+export async function destinationFile(d: MediaDestination, folder: string, name: unknown, db?: NewsroomDatabase) {
   const file = entryName(name);
-  const entry = (await listDestination(d, folder)).find(row => !row.folder && row.name === file);
-  if (!entry) throw new UploadError(404, 'الملف غير موجود');
+  const entry = db && d.remote.startsWith(nativeStoragePrefix)
+    ? await findNativeDestinationEntry(db, d, folder, file)
+    : (await listDestination(d, folder, db)).find(row => !row.folder && row.name === file);
+  if (!entry || entry.folder) throw new UploadError(404, 'الملف غير موجود');
   if (entry.ambiguous) throw new UploadError(409, 'يوجد أكثر من عنصر بهذا الاسم. ميّز الأسماء في خدمة التخزين أولًا');
   return entry;
 }
 
-export function streamDestination(d: MediaDestination, folder: string, entry: DestinationEntry) {
+export function streamDestination(d: MediaDestination, folder: string, entry: DestinationEntry, db?: NewsroomDatabase) {
   async function *read() {
+    if (db && d.remote.startsWith(nativeStoragePrefix)) {
+      const response = await readNativeDestination(db, d, folder, entry.name);
+      if (!response.body) throw new UploadError(502, 'رد التخزين لا يحتوي على ملف');
+      let size = 0;
+      for await (const chunk of Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0])) {
+        size += chunk.length;
+        if (size > entry.size) throw new UploadError(502, 'تغيّر حجم الملف أثناء القراءة');
+        yield chunk;
+      }
+      if (size !== entry.size) throw new UploadError(502, 'انقطع تنزيل الملف');
+      return;
+    }
     const process = spawn('rclone', ['cat', destinationRemotePath(d, destinationChild(folder, entry.name)),
       '--contimeout', '10s', '--timeout', '90s'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     let failure = false;
@@ -217,10 +244,10 @@ export function streamDestination(d: MediaDestination, folder: string, entry: De
   return Readable.from(read(), { objectMode: false });
 }
 
-export async function downloadDestination(d: MediaDestination, folder: string, name: unknown, res: Response) {
-  const entry = await destinationFile(d, folder, name);
+export async function downloadDestination(d: MediaDestination, folder: string, name: unknown, res: Response, db?: NewsroomDatabase) {
+  const entry = await destinationFile(d, folder, name, db);
   res.attachment(entry.name).type('application/octet-stream').set('Content-Length', String(entry.size));
-  await pipeline(streamDestination(d, folder, entry), res);
+  await pipeline(streamDestination(d, folder, entry, db), res);
 }
 
 function watches(db: NewsroomDatabase): Watch[] { return JSON.parse(db.getMeta(watchKey) || '[]'); }
@@ -229,7 +256,7 @@ export function watchedFolders(db: NewsroomDatabase, userId: string, destination
 }
 
 export async function updateDestinationWatch(db: NewsroomDatabase, d: MediaDestination, userId: string, path: string, enabled: boolean, recipient?: DestinationRecipient, kind?: DestinationKind, keywords?: string[], includeUpdates = false) {
-  const files = enabled ? (await listDestination(d, path)).filter(e => !e.folder) : [];
+  const files = enabled ? (await listDestination(d, path, db)).filter(e => !e.folder) : [];
   const seen = files.map(e => e.name);
   const versions = includeUpdates ? Object.fromEntries(files.map(file => [file.name, storageFileVersion(file)])) : undefined;
   db.transaction(() => {
@@ -255,7 +282,7 @@ export async function pollMediaDestinations(db: NewsroomDatabase) {
     const d = accessibleDestinations(db, auth).find(item => item.id === watch.destinationId && destinationBinding(item) === watch.binding);
     if (!d) continue;
     const key = JSON.stringify([d.id, watch.path]);
-    if (!cache.has(key)) cache.set(key, listDestination(d, watch.path));
+    if (!cache.has(key)) cache.set(key, listDestination(d, watch.path, db));
     const result = await cache.get(key)?.catch(() => null);
     if (!result) continue;
     const files = result.filter(e => !e.folder);

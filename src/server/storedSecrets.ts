@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { TransferStore } from './databaseTransfer';
 
 export const storedSecretKeyFormat = /^[a-f0-9]{64}$/i;
-const protectedMetaKeys = ['storage.dropbox.credentials', 'storage.gdrive.credentials', 'vapid_keys', 'integrations.cg.credentials'];
+const protectedMetaKeys = ['storage.dropbox.credentials', 'storage.gdrive.credentials', 'storage.destinations.accounts', 'vapid_keys', 'integrations.cg.credentials'];
 const prefix = 'enc:v1:';
 
 export interface StoredSecretsOptions {
@@ -25,6 +25,8 @@ export class StoredSecrets {
     this.previousKey = parseKey(options.previousKey);
     if (this.previousKey && !this.key) throw new Error('STORED_SECRETS_PREVIOUS_KEY requires STORED_SECRETS_KEY');
   }
+
+  get encrypted(): boolean { return this.key !== undefined; }
 
   encodeMeta(key: string, value: string) {
     return protectedMetaKeys.includes(key) ? this.encode(`meta:${key}`, value) : value;

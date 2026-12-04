@@ -67,8 +67,8 @@ for (const identityMode of ['linked', 'service'] as const) {
       await expect(air.getByText('اسم محرر في الجدول')).toHaveCount(0);
       await air.getByRole('button', { name: 'تصحيح النص على الهواء' }).click();
       const text = page.getByRole('dialog', { name: 'تصحيح النص على الهواء' });
-      await expect(text.getByLabel('عنوان القالب')).toHaveValue('نص الجسر الأول');
-      await text.getByLabel('عنوان القالب').fill('نص مصحح');
+      await expect(text.getByRole('textbox', { name: 'عنوان القالب', exact: true })).toHaveValue('نص الجسر الأول');
+      await text.getByRole('textbox', { name: 'عنوان القالب', exact: true }).fill('نص مصحح');
       await text.getByRole('button', { name: 'مراجعة التصحيح' }).click();
       await text.getByRole('button', { name: 'تأكيد تصحيح النص' }).click();
       await expect(text).toHaveCount(0);

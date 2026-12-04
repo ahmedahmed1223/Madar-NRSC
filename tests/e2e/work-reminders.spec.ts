@@ -17,6 +17,9 @@ test('shows eligible recipients and saves task and production deadline reminders
     await task.getByRole('checkbox', { name: 'تنبيه بعد تأخر الموعد بـ15 دقيقة' }).check();
     await task.getByRole('button', { name: 'حفظ المهمة', exact: true }).click();
     await expect(task).toHaveCount(0);
+    const savedTask = page.getByRole('dialog', { name: 'إسناد تقرير بمواعيد تذكير' });
+    await expect(savedTask).toBeVisible();
+    await savedTask.getByRole('button', { name: 'إغلاق تفاصيل المهمة' }).click();
 
     await openNav(page, 'التكليفات');
     await page.getByRole('button', { name: 'تكليف حر', exact: true }).click();

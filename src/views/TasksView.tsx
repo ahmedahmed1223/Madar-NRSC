@@ -663,6 +663,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
           filterKey={resetKey}
           source={unifiedSource}
           onSource={setUnifiedSource}
+          onOpenTeamTasks={canAssign && !assignedOnly ? () => {
+            setMineOnly(false);
+            setActiveTab('LIST');
+          } : undefined}
           taskContext={relatedChip}
           pageSize={pageSize}
           onPageSize={setPageSize}
@@ -710,6 +714,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         editingTask={editingTask}
         messageOrigin={messageOrigin}
         onClose={() => setIsModalOpen(false)}
+        onDelegated={setSelectedTaskId}
         currentUser={currentUser}
         canAssign={canAssign}
         canCreateOwn={canCreateOwn}

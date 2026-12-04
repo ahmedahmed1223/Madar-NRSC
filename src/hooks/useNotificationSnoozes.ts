@@ -46,11 +46,13 @@ export function useNotificationSnoozes(userId: string) {
     return () => window.clearTimeout(timer);
   }, [entries, now]);
 
-  const update = (id: string, snoozed: boolean) => {
+  const update = (ids: readonly string[], snoozed: boolean) => {
     const time = Date.now();
-    const active = activeNotificationSnoozes(entries, time);
-    if (!snoozed) delete active[id];
-    const next = snoozed ? { ...active, [id]: time + SNOOZE_MS } : active;
+    const next = activeNotificationSnoozes(entries, time);
+    for (const id of ids) {
+      if (snoozed) next[id] = time + SNOOZE_MS;
+      else delete next[id];
+    }
     let stored = true;
     try {
       window.localStorage.setItem(notificationSnoozeKey(userId), JSON.stringify(next));

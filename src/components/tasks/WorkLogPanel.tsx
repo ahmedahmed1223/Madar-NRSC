@@ -247,7 +247,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         values={{ ...entry.values, ...reviewFields[reviewDraftKey] }} employeeId={entry.employeeId} entryId={entry.id} manager
         onChange={(id, value) => setReviewFields(current => ({ ...current, [reviewDraftKey]: patchWorkLogValues(entry.templateSnapshot, current[reviewDraftKey] ?? {}, id, value) }))} />}
       <label className="grid min-w-0 gap-1 text-sm font-semibold">سبب الإرجاع
-        <input className={input} placeholder="أدخل سبب الإرجاع لتفعيل الإرجاع" value={notes[reviewDraftKey] || ''} maxLength={2000} onChange={event => setNotes(current => ({ ...current, [reviewDraftKey]: event.target.value }))} />
+        <textarea className={input + ' min-h-20 resize-y leading-relaxed'} rows={2} dir="auto" placeholder="أدخل سبب الإرجاع لتفعيل الإرجاع" value={notes[reviewDraftKey] || ''} maxLength={2000} onChange={event => setNotes(current => ({ ...current, [reviewDraftKey]: event.target.value }))} />
       </label>
       <div className="flex flex-wrap gap-2">
         <button type="button" className="min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50" disabled={busy} onClick={() => void run(() => request('/entries/' + entry.id + '/review',

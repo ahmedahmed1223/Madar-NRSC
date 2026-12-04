@@ -20,6 +20,7 @@ export interface DropboxCredentials {
 
 interface DropboxAccount {
   name: string;
+  id?: string;
   teamMemberId?: string;
   rootNamespaceId?: string;
 }
@@ -220,7 +221,7 @@ export class DropboxClient {
     const res = await this.raw(`${this.hosts.api}/2/users/get_current_account`, { signal, headers });
     const body: any = await res.json();
     const name = String(body?.name?.display_name || body?.email || 'Dropbox');
-    if (!teamMemberId) return { name };
+    if (!teamMemberId) return { name, id: body?.account_id };
     if (body?.disabled || (body?.team_member_id && body.team_member_id !== teamMemberId)) {
       throw new DropboxError(400, 'عضو Dropbox المحدد غير نشط أو غير متاح لهذا التفويض.', 'invalid_team_member');
     }
@@ -231,7 +232,7 @@ export class DropboxClient {
     if (this.creds.teamRootNamespaceId && this.creds.teamRootNamespaceId !== rootNamespaceId) {
       throw new DropboxError(409, 'تغيّر جذر مساحة Dropbox. تحقق من مسارات ملفات المكتبة ثم جدّد الربط.', 'invalid_root');
     }
-    return { name, teamMemberId, rootNamespaceId };
+    return { name, id: body?.account_id, teamMemberId, rootNamespaceId };
   }
 
   private async teamAccount(signal: AbortSignal, memberId?: string): Promise<DropboxAccount> {
@@ -335,8 +336,8 @@ export class DropboxClient {
   }
 
   /** Uploads a local file; Dropbox renames on a clash. Returns the stored path. */
-  async upload(localPath: string, remotePath: string, size: number): Promise<DropboxEntry> {
-    const commit = { path: remotePath, mode: 'add', autorename: true, mute: true };
+  async upload(localPath: string, remotePath: string, size: number, autorename = true): Promise<DropboxEntry> {
+    const commit = { path: remotePath, mode: 'add', autorename, mute: true };
     if (size <= SINGLE_UPLOAD_LIMIT) {
       const res = await this.storageRaw(`${this.hosts.content}/2/files/upload`, {
         headers: { 'content-type': 'application/octet-stream', 'dropbox-api-arg': headerJson(commit) },
@@ -415,6 +416,18 @@ export class DropboxClient {
 
   async metadata(path: string, signal?: AbortSignal): Promise<DropboxEntry> {
     return toEntry(await this.call('files/get_metadata', { path }, signal));
+  }
+
+  async createFolder(path: string) {
+    await this.call('files/create_folder_v2', { path, autorename: false });
+  }
+
+  async move(from: string, to: string) {
+    await this.call('files/move_v2', { from_path: from, to_path: to, autorename: false });
+  }
+
+  async deleteEntry(path: string) {
+    await this.call('files/delete_v2', { path });
   }
 
   async remove(path: string): Promise<void> {

@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, BookmarkPlus, CopyPlus, Plus, Trash2 } from 'lucide-react';
 import { WORK_LOG_MAX_FIELDS } from '../../shared/workLogBatch';
-import { WORK_LOG_REFERENCE_LABELS, type WorkLogField, type WorkLogTemplate } from '../../shared/workLogTemplates';
+import { isWorkLogTitleField, WORK_LOG_REFERENCE_LABELS, type WorkLogField, type WorkLogTemplate } from '../../shared/workLogTemplates';
 import { GENERAL_INPUT as input } from './SettingsNav';
 import { confirmDialog } from '../../services/dialogs';
 import { moveInArray } from '../dnd/Sortable';
@@ -41,8 +41,14 @@ export function WorkLogTemplateEditor({ template, configurationId, onChange, onA
   onSaveField: (field: WorkLogField) => void;
   libraryFull: boolean;
 }) {
+  const updateFields = (fields: WorkLogField[]) => {
+    const selected = fields.find(field => field.id === template.titleFieldId);
+    const titleFieldId = isWorkLogTitleField(selected) ? selected.id : undefined;
+    if (template.titleFieldId && !titleFieldId) onAnnounce('لم يعد الحقل المختار مناسبًا لعنوان الإنجاز. عاد النموذج إلى العنوان التلقائي.');
+    onChange({ ...template, fields, titleFieldId });
+  };
   const patchField = (id: string, value: Partial<WorkLogField>) =>
-    onChange({ ...template, fields: template.fields.map(field => field.id === id ? { ...field, ...value } : field) });
+    updateFields(template.fields.map(field => field.id === id ? { ...field, ...value } : field));
   const addField = () => {
     const id = crypto.randomUUID();
     onChange({ ...template, fields: [...template.fields, { id, kind: 'text', label: '' }] });
@@ -56,6 +62,19 @@ export function WorkLogTemplateEditor({ template, configurationId, onChange, onA
     <label className={formLabel}>اسم النموذج
       <input id="work-log-template-title" className={input} required maxLength={120} value={template.title} onChange={event => onChange({ ...template, title: event.target.value })} />
     </label>
+    <div className="mt-3 grid gap-1">
+      <label className={formLabel} htmlFor="work-log-title-field">عنوان الإنجاز في السجل</label>
+      <select id="work-log-title-field" className={input} value={template.titleFieldId ?? ''} aria-describedby="work-log-title-field-hint"
+        onChange={event => onChange({ ...template, titleFieldId: event.target.value || undefined })}>
+        <option value="">تلقائي</option>
+        {template.fields.filter(isWorkLogTitleField).map(field => (
+          <option key={field.id} value={field.id}>{editCaption(field.label, 'حقل بلا اسم')}</option>
+        ))}
+      </select>
+      <p id="work-log-title-field-hint" className="text-xs leading-relaxed text-slate-600">
+        يظهر محتوى الحقل في السجل والتقارير بعد التسجيل. إذا تُرك الحقل فارغًا، يظهر العنوان التلقائي.
+      </p>
+    </div>
     <label className="mt-1 flex min-h-11 items-center gap-2 text-sm font-semibold">
       <input type="checkbox" checked={template.reviewRequired} onChange={event => onChange({ ...template, reviewRequired: event.target.checked })} />يتطلب اعتماد الإنجاز
     </label>
@@ -83,7 +102,7 @@ export function WorkLogTemplateEditor({ template, configurationId, onChange, onA
               }} />
               <button type="button" className={toolButton + ' text-rose-700'} aria-label={'حذف ' + label} title="حذف الحقل" disabled={template.fields.length <= 1} onClick={async () => {
                 if (!await confirmDialog({ title: 'حذف حقل', message: 'سيُحذف «' + label + '» من النموذج عند حفظ الإعدادات. تبقى الإنجازات المسجّلة محفوظة.', confirmLabel: 'حذف الحقل', danger: true })) return;
-                onChange({ ...template, fields: template.fields.filter(item => item.id !== field.id) });
+                updateFields(template.fields.filter(item => item.id !== field.id));
               }}><Trash2 size={16} aria-hidden="true" /></button>
             </div>
           </div>

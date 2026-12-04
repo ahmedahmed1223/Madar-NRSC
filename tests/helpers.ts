@@ -33,8 +33,8 @@ export async function createTestServer(env: Record<string, string> = {}) {
     BACKUP_INTERVAL_HOURS: '0',
     ...env,
   });
-  const db = usePostgres ? new NewsroomDatabase(config.dataDir, { engine: 'postgresql', schema: pgSchema }, postgresUrl)
-    : new NewsroomDatabase(config.dataDir);
+  const db = usePostgres ? new NewsroomDatabase(config.dataDir, { engine: 'postgresql', schema: pgSchema }, postgresUrl, undefined, config.database.storedSecrets)
+    : new NewsroomDatabase(config.dataDir, undefined, undefined, undefined, config.database.storedSecrets);
   await seedDatabase(db, config);
   const { app } = createApp(db, config);
   return {

@@ -26,6 +26,9 @@ test('retains work-log settings drafts across scopes and saves the keyboard orde
     await page.getByRole('button', { name: 'إضافة حقل', exact: true }).click();
     const fields = page.getByRole('list', { name: 'حقول النموذج بالترتيب' });
     await fields.getByLabel('اسم الحقل', { exact: true }).last().fill('وصف المادة');
+    const titleField = page.getByRole('combobox', { name: 'عنوان الإنجاز في السجل' });
+    await titleField.selectOption({ label: 'وصف المادة' });
+    const selectedField = await titleField.inputValue();
     await fields.getByRole('button', { name: 'نقل وصف المادة لأعلى', exact: true }).press('Enter');
     const templates = page.getByRole('list', { name: 'النماذج بالترتيب' });
     await templates.getByRole('button', { name: 'نقل نموذج تحقق الترتيب لأعلى', exact: true }).press('Enter');
@@ -47,6 +50,7 @@ test('retains work-log settings drafts across scopes and saves the keyboard orde
     await page.reload();
     await selector.selectOption(scope!);
     await expect(policy).toBeChecked();
+    await expect(titleField).toHaveValue(selectedField);
     await expect(page.getByLabel('اسم النموذج', { exact: true })).toHaveValue('نموذج تحقق الترتيب');
     await expect(fields.getByLabel('اسم الحقل', { exact: true }).first()).toHaveValue('وصف المادة');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
