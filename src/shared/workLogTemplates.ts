@@ -34,6 +34,10 @@ export interface WorkLogField {
   whole?: boolean;
 }
 
+export function isWorkLogTitleField(field: WorkLogField | undefined): field is WorkLogField {
+  return !!field && !field.managerOnly && ['text', 'choice', 'reference'].includes(field.kind);
+}
+
 export interface OfflineWorkLogReferenceRow {
   id: string;
   label: string;
@@ -51,6 +55,7 @@ export interface WorkLogTemplate {
   id: string;
   title: string;
   reviewRequired: boolean;
+  titleFieldId?: string;
   profile?: 'photography';
   fields: WorkLogField[];
 }

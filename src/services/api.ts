@@ -933,6 +933,18 @@ export class ApiService {
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);
   }
 
+  static async markMyNotificationsRead(userId: string, ids: readonly string[]) {
+    if (this.getCurrentUser().id !== userId) throw new Error('تغيّر الحساب. افتح صندوق الإشعارات من جديد.');
+    const all = this.getNotifications();
+    const requested = new Set(ids);
+    const matches = all.filter(notice => requested.has(notice.id) && notice.userId === userId &&
+      notice.userId !== 'all' && !notice.isRead && !requiresNotificationAcknowledgment(notice));
+    if (!matches.length) return [];
+    const matchingIds = new Set(matches.map(notice => notice.id));
+    setStored(STORAGE_KEYS.NOTIFICATIONS, all.map(notice => matchingIds.has(notice.id) ? { ...notice, isRead: true } : notice));
+    return Promise.all(matches.map(async notice => ({ id: notice.id, ...await dataStore.awaitWrite('notifications', notice.id) })));
+  }
+
   static async deleteMyNotifications(userId: string, ids: readonly string[]) {
     if (this.getCurrentUser().id !== userId) throw new Error('تغيّر الحساب. افتح صندوق الإشعارات من جديد.');
     const all = this.getNotifications();

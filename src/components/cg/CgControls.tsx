@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ChangeEvent, type ComponentProps, type ReactNode } from 'react';
 import { Modal } from '../common/Modal';
 import type { CgField } from './cgApi';
 
@@ -87,20 +87,34 @@ export function CgEditorForm({ title, onSubmit, children }: { title: string; chi
   </form>;
 }
 
-export function CgFields({ fields, values, onChange, expanded = false }: {
-  fields: CgField[]; values: Record<string, string>; onChange: (values: Record<string, string>) => void; expanded?: boolean;
+export function CgFields({ fields, values, onChange, expanded = false, bulletin = false }: {
+  fields: CgField[]; values: Record<string, string>; onChange: (values: Record<string, string>) => void;
+  expanded?: boolean; bulletin?: boolean;
 }) {
-  return <div className={expanded ? 'grid min-w-0 gap-2 sm:grid-cols-2' : 'grid min-w-0 gap-3 sm:grid-cols-2'}>
+  const formId = useId();
+  return <div className={bulletin ? 'grid min-w-0 gap-3' : 'grid min-w-0 gap-3 sm:grid-cols-2'}>
     {fields.map((field, index) => {
+      const value = values[field.name] ?? '';
+      const length = field.maxLength;
+      const multiline = bulletin ? index > 0 || (length ?? 0) > 160 : expanded && (index === 0 || (length ?? 0) > 160);
+      const fieldId = formId + '-' + index;
+      const hintId = fieldId + '-length';
       const props = {
-        dir: 'auto', required: field.required, maxLength: field.maxLength, value: values[field.name] ?? '',
+        id: fieldId, dir: 'auto', required: field.required, maxLength: length, value,
+        'aria-describedby': bulletin && length ? hintId : undefined,
+        onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+          onChange({ ...values, [field.name]: event.target.value }),
       };
-      const multiline = expanded && (index === 0 || (field.maxLength ?? 0) > 160);
-      return <label className={'grid min-w-0 gap-1 text-sm font-semibold' + (multiline ? ' sm:col-span-2' : '')} key={field.name}>{field.label}
-        {multiline ? <textarea {...props} className={cgInput + ' min-h-24 resize-y text-base leading-relaxed'} rows={3}
-          onChange={event => onChange({ ...values, [field.name]: event.target.value })} />
-          : <input {...props} className={cgInput} onChange={event => onChange({ ...values, [field.name]: event.target.value })} />}
-      </label>;
+      return <div className={'grid min-w-0 gap-1' + (!bulletin && multiline ? ' sm:col-span-2' : '')} key={field.name}>
+        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
+          <label htmlFor={fieldId} className="min-w-0 text-sm font-semibold text-slate-800">{field.label}</label>
+          {bulletin && length && <span id={hintId} className="text-xs tabular-nums text-slate-600">
+            <bdi>{value.length} / {length}</bdi><span className="sr-only"> حرف</span>
+          </span>}
+        </div>
+        {multiline ? <textarea {...props} className={cgInput + ' min-h-24 resize-y text-base leading-relaxed'} rows={3} />
+          : <input {...props} className={cgInput + (bulletin ? ' text-base font-medium' : '')} />}
+      </div>;
     })}
   </div>;
 }

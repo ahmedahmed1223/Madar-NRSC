@@ -97,7 +97,7 @@ function CgBulletinEditor({ station, canEdit, canAir, onConnection, id, onSelect
         }
       }}>
         <fieldset disabled={command.busy}>
-          <CgFields expanded fields={bulletin.fields.filter(field => field.kind !== 'media')} values={rowEdit.values} onChange={values => setRowEdit({ ...rowEdit, values })} />
+          <CgFields bulletin fields={bulletin.fields.filter(field => field.kind !== 'media')} values={rowEdit.values} onChange={values => setRowEdit({ ...rowEdit, values })} />
         </fieldset>
         {!rowEdit.rowId && bulletin.canUploadPhoto && !!bulletin.photoFields?.length && <fieldset className="grid gap-2 border-t border-slate-200 pt-3" disabled={command.busy}>
           <label className="grid gap-1">الصورة (اختياري)<input type="file" className={cgInput} name="bulletin-image" accept={bulletinPhotoAccept} /></label>

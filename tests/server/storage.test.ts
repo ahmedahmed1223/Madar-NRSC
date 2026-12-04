@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { generateKeyPairSync, verify } from 'node:crypto';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import os from 'os';
 import path from 'path';
 import { execFile } from 'child_process';
@@ -50,13 +50,16 @@ function fakeCloud() {
     }
     if (req.body.client_secret === 'incorrect-secret') return res.status(401).json({ error: 'invalid_client' });
     if (req.body.refresh_token === 'provider-down') return res.status(503).end();
+    if (['native-drive-first', 'native-drive-second', 'native-drive-renew'].includes(req.body.refresh_token)) {
+      return res.json({ access_token: req.body.refresh_token, expires_in: 3600 });
+    }
     if (!['rt', 'g-rt', 'existing-private-refresh-token'].includes(req.body.refresh_token)) return res.status(400).json({ error: 'invalid_grant' });
     if (req.body.scope === 'files.content.write' && req.body.client_id === 'read-only') {
       return res.status(400).json({ error: 'invalid_scope', error_description: 'private provider detail' });
     }
     res.json({ access_token: 'at', expires_in: 14400 });
   });
-  app.post('/2/users/get_current_account', (_req, res) => res.json({ name: { display_name: 'غرفة الأخبار' }, email: 'desk@example.com' }));
+  app.post('/2/users/get_current_account', (_req, res) => res.json({ name: { display_name: 'غرفة الأخبار' }, email: 'desk@example.com', account_id: 'fake-dropbox-main' }));
   app.post('/2/files/upload', raw, (req, res) => {
     const a = arg(req);
     let p = a.path;
@@ -116,7 +119,10 @@ function fakeCloud() {
   });
 
   // Google Drive
-  app.get('/drive/v3/about', (_req, res) => res.json({ user: { displayName: 'أرشيف المحطة' } }));
+  app.get('/drive/v3/about', (req, res) => {
+    const id = req.get('authorization') === 'Bearer native-drive-second' ? 'drive-user-two' : 'drive-user-one';
+    res.json({ user: { displayName: 'أرشيف المحطة', permissionId: id } });
+  });
   app.get('/drive/v3/files', (req, res) => {
     const q = String(req.query.q || '');
     const name = /name = '([^']*)'/.exec(q)?.[1];
@@ -199,7 +205,7 @@ beforeAll(async () => {
     GDRIVE_API_URL: `${cloudServer.baseUrl}/drive/v3`,
     GDRIVE_UPLOAD_URL: `${cloudServer.baseUrl}/upload/drive/v3`,
   });
-  server = await createTestServer({ STORAGE_SYNC_SECONDS: '0' });
+  server = await createTestServer({ STORAGE_SYNC_SECONDS: '0', STORED_SECRETS_KEY: '6a'.repeat(32) });
 });
 
 afterAll(async () => {
@@ -691,4 +697,70 @@ describe('shared folder', () => {
       await live.close();
     }
   }, 30_000);
+});
+
+
+it('connects two native Drive accounts and Dropbox, transfers bytes and guards credential rotation', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const route = '/api/v1/storage/destinations';
+  const settings = server.db.getRow('settings', 'singleton')!;
+  server.db.writeRow('settings', settings.id, {
+    ...settings.d, stations: [{ id: 'main', name: 'المركز', isMain: true, linkedIds: [] }],
+  }, settings.p, null);
+  for (const id of ['native-folder-a', 'native-folder-b']) cloud.drive.set(id, { name: id, parents: [], folder: true });
+  const drive = { label: 'تحرير', provider: 'gdrive', clientId: 'fixture-client', clientSecret: 'fixture-secret' };
+  const save = (data: object) => admin.post(route + '/configuration/accounts').set(H).send(data);
+  const first = await save({ ...drive, refreshToken: 'native-drive-first', folderId: 'native-folder-a' });
+  const second = await save({ ...drive, label: 'أرشيف', refreshToken: 'native-drive-second', folderId: 'native-folder-b' });
+  const dropbox = await save({ ...drive, label: 'مونتاج', provider: 'dropbox', refreshToken: 'rt' });
+  expect([first.status, second.status, dropbox.status]).toEqual([201, 201, 201]);
+  const config = await admin.get(route + '/configuration');
+  expect(config.body.data.accounts.filter((account: any) => account.native)).toHaveLength(3);
+  expect(config.text).not.toMatch(/fixture-secret|native-drive-first|refreshToken/);
+  expect((await editor.get(route + '/configuration')).status).toBe(403);
+  const raw = (server.db as any).db.prepare('SELECT value FROM meta WHERE key = ?').get('storage.destinations.accounts').value;
+  expect(raw).toMatch(/^enc:v1:/);
+  async function destination(remote: string, label: string, root = '') {
+    const result = await admin.post(route + '/configuration').set(H).send({ remote, label, root, stationId: 'main', writable: true });
+    expect(result.status, result.text).toBe(201);
+    return result.body.data.id;
+  }
+  const firstDestination = await destination(first.body.data.remote, 'تحرير');
+  const secondDestination = await destination(second.body.data.remote, 'أرشيف');
+  const dropboxDestination = await destination(dropbox.body.data.remote, 'مونتاج', 'native-dropbox');
+  const bytes = Buffer.from('test bytes');
+  for (const id of [firstDestination, dropboxDestination]) {
+    const started = await admin.post('/api/v1/media/resumable').set(H).send({
+      name: 'native.mp4', mimeType: 'video/mp4', size: bytes.length, destination: { id, folder: '' },
+    });
+    expect(started.status, started.text).toBe(201);
+    const upload = '/api/v1/media/resumable/' + started.body.data.id;
+    expect((await admin.put(upload).set(H).set('Content-Type', 'application/octet-stream')
+      .set('X-Upload-Offset', '0').set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes)).status).toBe(200);
+    const complete = await admin.post(upload + '/complete').set(H);
+    expect(complete.status, complete.text).toBe(200);
+    const downloaded = await admin.get(route + '/' + id + '/download').query({ folder: '', name: 'native.mp4' }).buffer(true);
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.body).toEqual(bytes);
+  }
+  expect(JSON.stringify((await admin.get(route + '/' + secondDestination)).body)).not.toContain('native.mp4');
+  const accountRoute = route + '/configuration/accounts/' + first.body.data.remote;
+  expect((await admin.put(accountRoute).set(H).send({ ...drive, refreshToken: 'native-drive-second' })).status).toBe(409);
+  expect((await admin.put(accountRoute).set(H).send({ ...drive, refreshToken: 'native-drive-renew' })).status).toBe(200);
+  expect((await admin.get(route + '/' + firstDestination)).text).toContain('native.mp4');
+  expect((await admin.delete(accountRoute).set(H)).status).toBe(409);
+
+  for (let index = 0; index < 1002; index++) {
+    cloud.drive.set('crowded-' + index, { name: 'clip-' + index + '.mp4', parents: ['native-folder-a'], folder: false });
+  }
+  cloud.drive.set('native-folder-child', { name: 'داخل المجلد', parents: ['native-folder-a'], folder: true });
+  const busyFolderDownload = await admin.get(route + '/' + firstDestination + '/download')
+    .query({ folder: '', name: 'native.mp4' }).buffer(true);
+  expect(busyFolderDownload.status).toBe(200);
+  expect(busyFolderDownload.body).toEqual(bytes);
+  expect((await admin.get(route + '/' + firstDestination).query({ folder: 'داخل المجلد' })).status).toBe(200);
+  expect((await admin.post(route + '/' + firstDestination + '/entry').set(H)
+    .send({ operation: 'remove-empty-folder', name: 'داخل المجلد', folder: '' })).status).toBe(400);
+  expect(cloud.drive.has('native-folder-child')).toBe(true);
 });

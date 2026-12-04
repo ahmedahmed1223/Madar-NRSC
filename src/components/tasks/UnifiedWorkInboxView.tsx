@@ -29,6 +29,7 @@ interface Props {
   pageSize: TaskPageSize;
   onPageSize: (value: TaskPageSize) => void;
   onSelectTask: (taskId: string) => void;
+  onOpenTeamTasks?: () => void;
   taskContext: (task: EditorialTask) => ReactNode;
   onOpenLink?: (path: string) => void;
 }
@@ -42,7 +43,7 @@ const sources = [
 
 export function UnifiedWorkInboxView({
   currentUser, actorDeptId, now, settings, enabledModules, assignedOnly, tasks, searchQuery, sort, filter, filterKey,
-  source, onSource, pageSize, onPageSize, onSelectTask, taskContext, onOpenLink,
+  source, onSource, pageSize, onPageSize, onSelectTask, onOpenTeamTasks, taskContext, onOpenLink,
 }: Props) {
   const safeCardActor = () => {
     try { return apiService.cardActor(undefined, true); }
@@ -91,9 +92,15 @@ export function UnifiedWorkInboxView({
       </button>)}
     </div>
     <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
-      {page.total === 0 ? <p role="status" className="px-4 py-8 text-sm text-slate-700">
-        {query || selected !== 'ALL' ? 'لا توجد نتائج في صندوق العمل الموحّد تطابق البحث أو النوع المحدد.' : 'لا توجد أعمال مفتوحة تطابق التصفية الحالية.'}
-      </p> : <ul aria-label="نتائج صندوق العمل الموحّد" className="divide-y divide-slate-200">
+      {page.total === 0 ? <div className="space-y-2 px-4 py-6">
+        <p role="status" className="text-sm text-slate-700">
+          {query || selected !== 'ALL' ? 'لا نتائج تطابق البحث أو نوع العمل المحدد.' : 'لا أعمال مفتوحة لك ضمن التصفية الحالية.'}
+        </p>
+        {onOpenTeamTasks && <button type="button" onClick={onOpenTeamTasks}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-800 focus-visible:outline-2 focus-visible:outline-blue-600">
+          عرض قائمة مهام الفريق
+        </button>}
+      </div> : <ul aria-label="نتائج صندوق العمل الموحّد" className="divide-y divide-slate-200">
         {page.items.map(item => {
           const task = item.taskId ? tasksById.get(item.taskId) : undefined;
           const canOpen = Boolean(item.taskId || onOpenLink && canOpenWorkTarget(currentUser, item.path));

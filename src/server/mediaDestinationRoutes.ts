@@ -1,3 +1,4 @@
+import { nativeStoragePrefix, publicStorageAccounts, removeStorageAccount, saveStorageAccount } from './mediaStorageAccounts';
 import { randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import type { AuditLog, User } from '../types';
@@ -36,7 +37,7 @@ export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
     async complete(choice: ResumableDestination, req: Request, record: import('./db').UploadRecord, localFile: string) {
       const d = requireDestination(db, req.auth!, choice.id, true);
       if (destinationBinding(d) !== choice.binding) throw new UploadError(409, 'تغيّرت وجهة الرفع. ابدأ رفع الملف إلى الوجهة الجديدة.');
-      const name = await uploadToDestination(d, choice.folder, localFile, record.originalName);
+      const name = await uploadToDestination(d, choice.folder, localFile, record.originalName, db);
       audit(req.auth!.user, 'STORAGE_FILE_UPLOAD', destinationAuditEntity, d.id, 'INFO', activityName(choice.folder, name), req.ip);
       return destinationDownloadUrl(d.id, choice.folder, name);
     },
@@ -53,6 +54,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     const auth = req.auth!;
     res.json({ data: accessibleDestinations(db, auth).map(d => ({
       id: d.id, label: d.label, provider: d.provider, stationId: d.stationId,
+      ...(d.remote.startsWith(nativeStoragePrefix) && { canRemoveFolders: false }),
       writable: d.writable === true && auth.can('media.upload') && auth.moduleAllowsNewWork('media', d.stationId),
     })) });
   });
@@ -76,10 +78,12 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
         !allowedStations(req).some(station => station.id === stationId)) {
       throw new UploadError(400, 'أدخل اسم الوجهة وحدد محطة متاحة');
     }
-    const account = (await linkedMediaAccounts()).find(item => item.remote === remote);
+    const account = typeof remote === 'string' && remote.startsWith(nativeStoragePrefix)
+      ? publicStorageAccounts(db).find(item => item.remote === remote)
+      : (await linkedMediaAccounts()).find(item => item.remote === remote);
     if (!account) throw new UploadError(400, 'اختر حساب تخزين معرّفًا على الخادم');
     if (account.provider === 'smb' && !root) throw new UploadError(400, 'اكتب اسم مشاركة SMB في مسار المجلد');
-    return { ...account, id: 'dest-' + randomUUID(), label: label.trim(), stationId, root, writable };
+    return { remote: account.remote, provider: account.provider, id: 'dest-' + randomUUID(), label: label.trim(), stationId, root, writable };
   };
 
   manage.get('/', async (req, res) => {
@@ -93,26 +97,50 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       return [];
     });
     res.json({ data: {
-      accounts, accountsError, stations: stations.map(({ id, name }) => ({ id, name })),
+      accounts: [...publicStorageAccounts(db), ...accounts.filter(account => !account.remote.startsWith(nativeStoragePrefix))], accountsError, stations: stations.map(({ id, name }) => ({ id, name })),
       destinations: [...scoped(configuredMediaDestinations(), false), ...scoped(databaseMediaDestinations(db), true)],
     } });
   });
+  const saveAccount = async (req: Request) => {
+    if (!db.hasStoredSecretsEncryption()) throw new UploadError(409, 'اضبط مفتاح تشفير أسرار الخادم قبل حفظ حسابات التخزين');
+    const account = await saveStorageAccount(db, req.body ?? {}, typeof req.params.remote === 'string' ? req.params.remote : undefined);
+    audit(req.auth!.user, 'STORAGE_ACCOUNT_SAVED', destinationAuditEntity, account.remote, 'SECURITY', account.provider, req.ip);
+    return account;
+  };
+  manage.post('/accounts', async (req, res) => {
+    res.status(201).json({ data: await saveAccount(req) });
+  });
+  manage.put('/accounts/:remote', async (req, res) => {
+    res.json({ data: await saveAccount(req) });
+  });
+  manage.delete('/accounts/:remote', (req, res) => {
+    const remote = String(req.params.remote);
+    removeStorageAccount(db, remote, () => [...configuredMediaDestinations(), ...databaseMediaDestinations(db)].some(item => item.remote === remote));
+    audit(req.auth!.user, 'STORAGE_ACCOUNT_REMOVED', destinationAuditEntity, remote, 'SECURITY', 'فصل حساب التخزين', req.ip);
+    res.json({ data: true });
+  });
   manage.post('/test', async (req, res) => {
     const candidate = await getCandidate(req);
-    const entries = await listDestination(candidate, '');
+    const entries = await listDestination(candidate, '', db);
     res.json({ data: { entries: entries.length } });
   });
   manage.post('/', async (req, res) => {
     const candidate = await getCandidate(req);
-    await listDestination(candidate, '');
+    await listDestination(candidate, '', db);
     if (!allowedStations(req).some(station => station.id === candidate.stationId)) {
       throw new UploadError(403, 'المحطة غير متاحة لحسابك');
     }
-    storeMediaDestinations(db, rows => {
+    db.transaction(() => {
+      if (candidate.remote.startsWith(nativeStoragePrefix)) {
+        db.lockMeta('storage.destinations.accounts', '[]');
+        if (!publicStorageAccounts(db).some(account => account.remote === candidate.remote)) throw new UploadError(409, 'حساب التخزين غير متاح');
+      }
+      storeMediaDestinations(db, rows => {
       if ([...configuredMediaDestinations(), ...rows].some(item => destinationBinding(item) === destinationBinding(candidate))) {
         throw new UploadError(409, 'هذا الحساب والمجلد مربوطان بالمحطة بالفعل');
       }
       return [...rows, candidate];
+      });
     });
     audit(req.auth!.user, 'STORAGE_DESTINATION_ADDED', destinationAuditEntity, candidate.id, 'INFO', candidate.label, req.ip);
     res.status(201).json({ data: { id: candidate.id } });
@@ -130,7 +158,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   router.get('/:id', async (req, res) => {
     const d = requireDestination(db, req.auth!, req.params.id);
     const folder = destinationPath(req.query.folder ?? '');
-    const entries = await listDestination(d, folder);
+    const entries = await listDestination(d, folder, db);
     res.json({ data: { entries, watches: watchedFolders(db, req.auth!.user.id, d.id) } });
   });
   router.get('/:id/activity', requirePermission('system.settings'), (req, res) => {
@@ -142,17 +170,17 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   router.get('/:id/download', async (req, res) => {
     const d = requireDestination(db, req.auth!, req.params.id);
     const folder = destinationPath(req.query.folder ?? '');
-    await downloadDestination(d, folder, req.query.name, res);
+    await downloadDestination(d, folder, req.query.name, res, db);
     audit(req.auth!.user, 'STORAGE_FILE_DOWNLOAD', destinationAuditEntity, d.id, 'INFO', activityName(folder, req.query.name), req.ip);
   });
   router.post('/:id/import', requirePermission('media.upload'), async (req, res) => {
     const d = requireDestination(db, req.auth!, req.params.id);
     if (!req.auth!.moduleAllowsNewWork('media', d.stationId)) throw new UploadError(403, 'إضافة مواد جديدة متوقفة في هذه المحطة');
     const folder = destinationPath(req.body?.folder);
-    const entry = await destinationFile(d, folder, req.body?.name);
+    const entry = await destinationFile(d, folder, req.body?.name, db);
     const mimeType = mimeForName(entry.name);
     if (!mimeType) throw new UploadError(415, 'نوع الملف غير مدعوم في المكتبة');
-    const stream = Object.assign(streamDestination(d, folder, entry), {
+    const stream = Object.assign(streamDestination(d, folder, entry, db), {
       headers: { 'content-type': mimeType, 'content-length': String(entry.size), 'x-file-name': encodeURIComponent(entry.name) },
     });
     const record = await receiveUpload(stream, db, config.dataDir, config.mediaMaxUploadBytes, req.auth!.user.id, {
@@ -172,7 +200,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     const { operation, name, nextName, nextFolder, folder } = req.body ?? {};
     if (operation !== 'mkdir' && !req.auth!.can('media.delete')) throw new UploadError(403, 'صلاحية إدارة ملفات الوجهة مطلوبة');
     const parent = destinationPath(folder);
-    await changeDestination(d, parent, operation, name, nextName, nextFolder);
+    await changeDestination(d, parent, operation, name, nextName, nextFolder, db);
     const action = operation === 'mkdir' ? 'STORAGE_FOLDER_CREATED' : operation === 'rename-file' ? 'STORAGE_FILE_RENAMED' :
       operation === 'move-file' ? 'STORAGE_FILE_MOVED' : operation === 'delete-file' ? 'STORAGE_FILE_DELETED' : 'STORAGE_FOLDER_REMOVED';
     const source = activityName(parent, name);

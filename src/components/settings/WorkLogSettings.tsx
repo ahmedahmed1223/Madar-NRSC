@@ -168,7 +168,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
       durationFrom: field.durationFrom && fieldIds.get(field.durationFrom),
       durationTo: field.durationTo && fieldIds.get(field.durationTo),
     }, fieldIds.get(field.id)!));
-    patch({ ...editing, templates: [...editing.templates, { ...source, id, title, fields }] }, id);
+    patch({ ...editing, templates: [...editing.templates, { ...source, id, title, fields, titleFieldId: source.titleFieldId ? fieldIds.get(source.titleFieldId) : undefined }] }, id);
     setReuse(null);
     setStarter('');
     setAnnouncement('أُضيفت مسودة «' + title + '» في النطاق المحدد.');

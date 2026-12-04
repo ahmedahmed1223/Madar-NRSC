@@ -15,6 +15,7 @@ import { AppView } from '../components/layout/Sidebar';
 import { MyWorkPanel } from '../components/dashboard/MyWorkPanel';
 import { PWAMobilePrompt } from '../components/common/PWAMobilePrompt';
 import { TodayStatusPanel } from '../components/dashboard/TodayStatusPanel';
+import { OperationalOverview, type OverviewSection } from '../components/dashboard/OperationalOverview';
 import { DashboardMetrics } from '../components/dashboard/DashboardMetrics';
 import { isManagerRole, issuesInScope, managerScope, reviewableNews, stationGroupsOf } from '../shared/managerToday';
 import { stationsOf } from '../shared/stations';
@@ -74,7 +75,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onCreateTask,
   onOpenBulletin,
 }) => {
-  useLiveData(['settings', 'roles', 'productionCards', 'requests'], 60_000);
+  useLiveData(['settings', 'roles', 'productionCards', 'requests', 'bulletins'], 60_000);
   const referenceTime = Date.now();
   const stationZone = apiService.getSettings().defaultTimezone;
   const [activeQueueTab, setActiveQueueTab] = useState<'DRAFT' | 'UNDER_REVIEW' | 'APPROVED' | 'PUBLISHED'>('UNDER_REVIEW');
@@ -263,6 +264,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         { screen: 'episodes', label: 'حلقات', period: 'اليوم', value: todayEpisodes.length, note: `${countLabel(upcomingEpisodes.length, { zero: 'لا حلقات قادمة', one: 'حلقة قادمة واحدة', two: 'حلقتان قادمتان', few: 'حلقات قادمة', many: 'حلقة قادمة' })} · ${countLabel(programs.length, { zero: 'لا برامج', one: 'برنامج واحد', two: 'برنامجان', few: 'برامج', many: 'برنامجاً' })}`, tone: 'text-slate-900' },
         { screen: 'tasks', label: 'مهام مفتوحة', period: 'الآن', value: openTasks.length, note: `${overdueTasks} متأخرة · من ${visibleTasks.length} في كل الفترات`, tone: overdueTasks ? 'text-amber-700' : 'text-slate-900' },
       ].filter(metric => canOpen(metric.screen)).map(({ screen, ...metric }) => ({ ...metric, onSelect: () => onNavigate(screen) }));
+  const dailyBulletins = canOpen('bulletins') ? apiService.getBulletins().filter(bulletin => bulletin.date === todayKey && !bulletin.deletedAt) : [];
+  const visibleOverview: OverviewSection[] = [
+    { id: 'tasks', rows: [{ label: 'مفتوحة ضمن المهلة', count: openTasks.length - overdueTasks }, { label: 'متأخرة', count: overdueTasks }, { label: 'أُنجزت اليوم', count: completedTasksToday }] },
+    { id: 'cards', rows: [{ label: 'تكليفات جارية', count: openCards.length }, { label: 'منها متأخرة', count: lateCardsCount }, { label: 'منها متعطلة', count: blockedCardsCount }] },
+    { id: 'bulletins', rows: [{ label: 'قيد الإعداد اليوم', count: dailyBulletins.filter(item => item.status === 'PLANNING').length }, { label: 'على الهواء', count: dailyBulletins.filter(item => item.status === 'ON_AIR').length }, { label: 'أُذيعت اليوم', count: dailyBulletins.filter(item => item.status === 'DONE').length }] },
+    { id: 'programs', rows: [{ label: 'نشطة', count: programs.filter(item => item.status === 'ACTIVE').length }, { label: 'متوقفة مؤقتًا', count: programs.filter(item => item.status === 'HIATUS').length }, { label: 'مؤرشفة', count: programs.filter(item => item.status === 'ARCHIVED').length }] },
+    { id: 'work-log', rows: [] },
+  ];
+  const overview = visibleOverview.filter(item => canOpen(item.id) || (item.id === 'work-log' && canOpen('work-log-reports')));
   const todaySummary = (workFirst
     ? [
         canOpen('tasks') &&
@@ -365,6 +375,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
         </section>
       )}
+
+      <OperationalOverview key={currentUser.id} sections={overview} today={todayKey}
+        canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />
 
       {/* Managers first see whether tonight is on track; everyone else starts with their own work. */}
       {isManager && (

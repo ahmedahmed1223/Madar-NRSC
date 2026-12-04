@@ -203,9 +203,9 @@ export class DriveClient {
 
   private common = 'supportsAllDrives=true&includeItemsFromAllDrives=true';
 
-  async account(): Promise<{ name: string; email?: string }> {
-    const body = await this.json(`${this.hosts.api}/about?fields=user(displayName,emailAddress)`);
-    return { name: String(body?.user?.displayName || body?.user?.emailAddress || 'Google Drive'), email: body?.user?.emailAddress };
+  async account(): Promise<{ name: string; email?: string; id?: string }> {
+    const body = await this.json(`${this.hosts.api}/about?fields=user(displayName,emailAddress,permissionId)`);
+    return { name: String(body?.user?.displayName || body?.user?.emailAddress || 'Google Drive'), email: body?.user?.emailAddress, id: body?.user?.permissionId };
   }
 
   /** Finds or creates a folder under a parent ('root' is «My Drive»). */
@@ -272,6 +272,19 @@ export class DriveClient {
     } finally {
       await handle.close();
     }
+  }
+
+  async updateEntry(id: string, change: { name?: string; trashed?: boolean; from?: string; to?: string }) {
+    const params = new URLSearchParams({ supportsAllDrives: 'true' });
+    if (change.from && change.to) {
+      params.set('removeParents', change.from);
+      params.set('addParents', change.to);
+    }
+    await this.json(this.hosts.api + '/files/' + encodeURIComponent(id) + '?' + params, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: change.name, trashed: change.trashed }),
+      signal: AbortSignal.timeout(10_000),
+    });
   }
 
   async download(id: string, range?: string): Promise<Response> {
@@ -346,8 +359,8 @@ export class DriveClient {
     throw new DriveError(422, 'بحث Drive واسع. اكتب اسمًا أدق أو افتح المجلد الذي يحتوي الملف.');
   }
 
-  async list(folderId: string): Promise<{ entries: DriveEntry[]; hasMore: boolean }> {
-    const query = q(folderId) + ' in parents and trashed = false';
+  async list(folderId: string, exactName?: string): Promise<{ entries: DriveEntry[]; hasMore: boolean }> {
+    const query = q(folderId) + ' in parents and trashed = false' + (exactName !== undefined ? ' and name = ' + q(exactName) : '');
     const params = new URLSearchParams({ pageSize: '1000', fields: 'nextPageToken,files(' + FILE_FIELDS + ')', orderBy: 'folder,name', q: query });
     const signal = AbortSignal.timeout(10_000);
     const entries: DriveEntry[] = [];

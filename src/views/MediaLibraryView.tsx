@@ -673,6 +673,10 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       {(destinationsOpen || storageFocus) && <MediaDestinations key={focusId || 'destinations'} initial={storageFocus} userId={currentUser.id} onClose={closeDestinations}
         isAdmin={RbacService.hasPermission(currentUser, 'system.settings')}
         canManage={RbacService.hasPermission(currentUser, 'media.delete')}
+        onConfigure={['ADMIN', 'SUPER_ADMIN'].includes(currentUser.role) && RbacService.hasPermission(currentUser, 'system.settings') ? () => {
+          closeDestinations();
+          navigateTo.emit('/settings/storage');
+        } : undefined}
         onImport={canUpload ? file => { closeDestinations(); handleOpenUpload(file); } : undefined} />}
 
       <Modal isOpen={dropboxOpen} onClose={() => setDropboxOpen(false)} title="تصفّح Dropbox">

@@ -360,6 +360,8 @@ export class NewsroomDatabase {
     return id;
   }
 
+  hasStoredSecretsEncryption(): boolean { return this.storedSecrets.encrypted; }
+
   getMeta(key: string): string | null {
     const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
     return row ? this.storedSecrets.decodeMeta(key, row.value) : null;

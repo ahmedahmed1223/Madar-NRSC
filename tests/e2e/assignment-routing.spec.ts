@@ -40,6 +40,7 @@ test('a manager keeps explicit template choices and can find a saved assignment 
   const poolTarget = `d:newsroom:${stationId}`;
   await recipient.selectOption(poolTarget);
   await page.getByRole('button', { name: 'إنشاء التكليف', exact: true }).click();
+  await expect(page.getByText('أُنشئ التكليف.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: new RegExp(pooled) })).toHaveCount(0);
   await page.getByRole('button', { name: 'فتح التكليف', exact: true }).click();
   await expect(page.getByRole('heading', { name: pooled })).toBeVisible();
