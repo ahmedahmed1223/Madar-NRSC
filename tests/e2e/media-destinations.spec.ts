@@ -33,9 +33,11 @@ test('opens the watched folder from its address and manages a department alert o
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     await dialog.getByRole('combobox', { name: 'المستلم' }).selectOption('department');
     await dialog.getByRole('combobox', { name: 'القسم' }).selectOption('montage');
+    await dialog.getByLabel('كلمات في اسم الملف').fill('مقابلة، تقرير');
+    await dialog.getByRole('checkbox', { name: 'تنبيه عند تحديث ملف موجود' }).check();
     await dialog.getByRole('button', { name: 'متابعة الملفات الجديدة' }).click();
     await expect(dialog.getByRole('button', { name: 'إيقاف المتابعة' })).toBeVisible();
-    expect(watchRequests).toEqual([{ folder: 'وردية/مواد المونتاج', enabled: true, recipient: { type: 'department', id: 'montage' } }]);
+    expect(watchRequests).toEqual([{ folder: 'وردية/مواد المونتاج', enabled: true, keywords: ['مقابلة', 'تقرير'], includeUpdates: true, recipient: { type: 'department', id: 'montage' } }]);
     await dialog.getByRole('button', { name: 'سجل نشاط الموظفين' }).click();
     await expect(dialog.getByRole('region', { name: 'سجل نشاط الموظفين' }).getByText('مصور المحطة · تنزيل ملف')).toBeVisible();
     await dialog.getByRole('button', { name: 'إغلاق', exact: true }).last().click();
