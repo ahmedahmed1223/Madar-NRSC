@@ -1,3 +1,4 @@
+import { watchWordHits } from '../shared/notifications';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Readable } from 'node:stream';
@@ -36,7 +37,7 @@ const extensions: Record<DestinationKind, Set<string>> = {
   document: new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt']),
 };
 export interface DestinationRecipient { type: 'user' | 'department'; id: string }
-interface Watch { userId: string; recipient?: DestinationRecipient; kind?: DestinationKind; destinationId: string; path: string; binding: string; seen: string[] }
+interface Watch { userId: string; recipient?: DestinationRecipient; kind?: DestinationKind; keywords?: string[]; includeUpdates?: boolean; versions?: Record<string, string>; destinationId: string; path: string; binding: string; seen: string[] }
 
 export function destinationPath(value: unknown): string {
   if (typeof value !== 'string' || value.length > 1024 || /[\\:\u0000-\u001f]/.test(value) ||
@@ -224,21 +225,25 @@ export async function downloadDestination(d: MediaDestination, folder: string, n
 
 function watches(db: NewsroomDatabase): Watch[] { return JSON.parse(db.getMeta(watchKey) || '[]'); }
 export function watchedFolders(db: NewsroomDatabase, userId: string, destinationId: string) {
-  return watches(db).filter(w => w.userId === userId && w.destinationId === destinationId).map(w => ({ path: w.path, recipient: w.recipient, kind: w.kind }));
+  return watches(db).filter(w => w.userId === userId && w.destinationId === destinationId).map(w => ({ path: w.path, recipient: w.recipient, kind: w.kind, keywords: w.keywords, includeUpdates: w.includeUpdates }));
 }
 
-export async function updateDestinationWatch(db: NewsroomDatabase, d: MediaDestination, userId: string, path: string, enabled: boolean, recipient?: DestinationRecipient, kind?: DestinationKind) {
-  const seen = enabled ? (await listDestination(d, path)).filter(e => !e.folder).map(e => e.name) : [];
+export async function updateDestinationWatch(db: NewsroomDatabase, d: MediaDestination, userId: string, path: string, enabled: boolean, recipient?: DestinationRecipient, kind?: DestinationKind, keywords?: string[], includeUpdates = false) {
+  const files = enabled ? (await listDestination(d, path)).filter(e => !e.folder) : [];
+  const seen = files.map(e => e.name);
+  const versions = includeUpdates ? Object.fromEntries(files.map(file => [file.name, storageFileVersion(file)])) : undefined;
   db.transaction(() => {
     db.lockMeta(watchKey, '[]');
     const current = watches(db).filter(w => !(w.userId === userId && w.destinationId === d.id && w.path === path));
     if (enabled) {
       if (current.length >= 60 || current.filter(w => w.userId === userId).length >= 10) throw new UploadError(409, 'بلغت الحد المسموح لمتابعة المجلدات');
-      current.push({ userId, recipient, kind, destinationId: d.id, path, binding: destinationBinding(d), seen });
+      current.push({ userId, recipient, kind, keywords, includeUpdates, versions, destinationId: d.id, path, binding: destinationBinding(d), seen });
     }
     db.setMeta(watchKey, JSON.stringify(current));
   });
 }
+
+const storageFileVersion = (file: DestinationEntry) => JSON.stringify([file.modifiedAt, file.size]);
 
 export async function pollMediaDestinations(db: NewsroomDatabase) {
   const snapshots = watches(db);
@@ -255,14 +260,20 @@ export async function pollMediaDestinations(db: NewsroomDatabase) {
     if (!result) continue;
     const files = result.filter(e => !e.folder);
     const seen = files.map(e => e.name);
-    if (JSON.stringify(seen) === JSON.stringify(watch.seen)) continue;
+    const versions = watch.includeUpdates ? Object.fromEntries(files.map(file => [file.name, storageFileVersion(file)])) : undefined;
+    if (JSON.stringify(seen) === JSON.stringify(watch.seen) && JSON.stringify(versions) === JSON.stringify(watch.versions)) continue;
     db.transaction(() => {
       db.lockMeta(watchKey, '[]');
       const current = watches(db);
       const same = current.find(w => w.userId === watch.userId && w.destinationId === d.id && w.path === watch.path);
-      if (!same || same.binding !== destinationBinding(d) || JSON.stringify(same.seen) !== JSON.stringify(watch.seen)) return;
+      if (!same || same.binding !== destinationBinding(d) || JSON.stringify(same) !== JSON.stringify(watch)) return;
       const previous = new Set(same.seen);
-      const added = files.filter(file => !previous.has(file.name) && (!same.kind || extensions[same.kind].has(file.name.split('.').pop()!.toLowerCase())));
+      const added = files.filter(file => {
+        const oldVersion = same.versions && Object.hasOwn(same.versions, file.name) ? same.versions[file.name] : undefined;
+        return (!previous.has(file.name) || (same.includeUpdates && oldVersion && oldVersion !== storageFileVersion(file))) &&
+          (!same.kind || extensions[same.kind].has(file.name.split('.').pop()!.toLowerCase())) &&
+          (!same.keywords?.length || watchWordHits(file.name, same.keywords).length);
+      });
       if (added.length) {
         for (const file of added) {
           const details = destinationChild(watch.path, file.name);
@@ -279,12 +290,13 @@ export async function pollMediaDestinations(db: NewsroomDatabase) {
         for (const candidate of targets) {
           if (candidate.isActive === false || candidate.deletedAt ||
               !accessibleDestinations(db, buildAuthContext(db, candidate, 'storage-watch')).some(item => item.id === d.id)) continue;
-          writeNotification(db, { userId: candidate.id, title: 'مواد جديدة في ' + d.label,
+          writeNotification(db, { userId: candidate.id, title: (same.includeUpdates ? 'ملفات جديدة أو محدّثة في ' : 'مواد جديدة في ') + d.label,
             message: (watch.path || 'المجلد الرئيسي') + ' — ' + added.length + ' ملف: ' + added.slice(0, 3).map(file => file.name).join('، '),
             category: 'system', linkUrl: '/media/storage/' + d.id + (watch.path ? '/' + encodeURIComponent(watch.path) : '') });
         }
       }
       same.seen = seen;
+      same.versions = versions;
       db.setMeta(watchKey, JSON.stringify(current));
     });
   }

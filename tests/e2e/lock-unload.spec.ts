@@ -71,3 +71,29 @@ test('reload releases an episode after the editor closes and its sync delete fai
   await expect.poll(() => hasEpisodeLock(page)).toBe(false);
   await close();
 });
+
+
+test('the administrator frees an episode lock and the original editor must request it again', async ({ browser }) => {
+  const editor = await signIn(browser, 'editor@akhbar.tv');
+  const manager = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    await editor.page.goto('/episodes/ep-101');
+    await manager.page.goto('/settings/monitor');
+    const panel = manager.page.getByRole('region', { name: 'أقفال التحرير', exact: true });
+    await expect.poll(() => hasEpisodeLock(editor.page)).toBe(true);
+    await panel.getByRole('button', { name: 'تحديث الأقفال' }).click();
+    await panel.getByRole('button', { name: /^فك قفل / }).first().click();
+    const prompt = manager.page.getByRole('dialog', { name: 'فك قفل التحرير' });
+    await prompt.getByRole('textbox').fill('انقطع الاتصال في محطة الاختبار');
+    await prompt.getByRole('button', { name: 'فك القفل', exact: true }).click();
+    await expect(panel.getByRole('status')).toContainText('سُجّل السبب في سجل التدقيق');
+    await expect(editor.page.getByRole('button', { name: 'طلب التحرير مجددًا' })).toBeVisible();
+    await expect.poll(() => hasEpisodeLock(editor.page)).toBe(false);
+    await editor.page.getByRole('button', { name: 'طلب التحرير مجددًا' }).click();
+    await expect.poll(() => hasEpisodeLock(editor.page)).toBe(true);
+    await expect(editor.page.getByRole('button', { name: 'طلب التحرير مجددًا' })).toHaveCount(0);
+  } finally {
+    await editor.close();
+    await manager.close();
+  }
+});

@@ -1,3 +1,5 @@
+import { useEditLock } from '../hooks/useNewsEditLock';
+import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { arabicDate } from '../shared/dates';
 import { evaluateBulletinReadiness, stationClock, storyPresenter, timingDelta } from '../shared/bulletinReadiness';
 import { usePresenterPaces } from '../hooks/usePresenterPaces';
@@ -148,6 +150,14 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   const [picked, setPicked] = useState<string[]>([]);
   const [copyFrom, setCopyFrom] = useState('');
   const [meta, setMeta] = useState<(Omit<Bulletin, 'plannedSeconds' | 'anchors'> & { minutes: string; anchorsText: string }) | null>(null);
+  const metaVersion = useRef<number | undefined>(undefined);
+  const openMeta = (record: Bulletin, rounded: boolean) => {
+    metaVersion.current = dataStore.confirmedRow('bulletins', record.id)?.v;
+    const minutes = record.plannedSeconds / 60;
+    setMeta({ ...record, minutes: String(rounded ? Math.round(minutes) : minutes), anchorsText: record.anchors.join('، ') });
+  };
+  const metaLease = useEditLock('bulletins', meta?.id, !!meta);
+  const metaBlocked = metaLease.status === 'locked' || metaLease.status === 'acquiring';
   const metaDirty = Boolean(
     meta &&
       bulletin &&
@@ -214,7 +224,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   useEffect(() => {
     if (!editOnOpen || !bulletin) return;
     if (canManage && apiService.getOnAir(bulletin.id)?.status !== 'LIVE') {
-      setMeta({ ...bulletin, minutes: String(bulletin.plannedSeconds / 60), anchorsText: bulletin.anchors.join('، ') });
+      openMeta(bulletin, false);
     }
     onEditOpened?.();
   }, [bulletin, canManage, editOnOpen, onEditOpened]);
@@ -429,7 +439,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
 
   const saveMeta = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!meta || savingMeta) return;
+    if (!meta || savingMeta || metaBlocked) return;
+    if (metaVersion.current && dataStore.confirmedRow('bulletins', meta.id)?.v !== metaVersion.current) {
+      setMetaError('تغيّرت بيانات النشرة بعد فتحها. راجع النسخة الحالية قبل الحفظ.');
+      return;
+    }
     setSavingMeta(true); setMetaError('');
     const { minutes, anchorsText, ...rest } = meta;
     try {
@@ -504,7 +518,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
             {canManage && onAir?.status !== 'LIVE' && (
               <button
                 type="button"
-                onClick={() => setMeta({ ...bulletin, minutes: String(Math.round(bulletin.plannedSeconds / 60)), anchorsText: bulletin.anchors.join('، ') })}
+                onClick={() => openMeta(bulletin, true)}
                 className="flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
               >
                 <Settings2 className="w-4 h-4" /> تعديل النشرة
@@ -1095,6 +1109,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
       <FormPage isOpen={!!meta} onClose={() => { if (savingMeta) return false; setMeta(null); }} title="بيانات النشرة" maxWidth="xl">
         {meta && (
           <form onSubmit={saveMeta} className="space-y-3">
+            <EditLeaseNotice lease={metaLease} />
             {metaError && <p role="alert" className="text-sm text-rose-700">{metaError}</p>}
             <fieldset disabled={savingMeta} className="space-y-3">
             <label className="block text-xs font-bold text-slate-700">
@@ -1181,7 +1196,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
                 <button type="button" onClick={() => setMeta(null)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">
                   إلغاء
                 </button>
-                <button type="submit" className="px-5 py-2 text-xs font-bold bg-blue-600 text-white rounded-xl">
+                <button type="submit" disabled={metaBlocked || savingMeta} className="px-5 py-2 text-xs font-bold disabled:opacity-50 bg-blue-600 text-white rounded-xl">
                   {savingMeta ? 'جارٍ تأكيد الحفظ...' : 'حفظ'}
                 </button>
               </div>

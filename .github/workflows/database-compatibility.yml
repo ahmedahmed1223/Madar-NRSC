@@ -55,3 +55,4 @@ jobs:
           tests/server/primaryMediaStorage.test.ts tests/server/station-binding-retention.test.ts
           tests/server/station-bound-planning.test.ts tests/server/stationHierarchy.test.ts
           tests/server/referenceRenames.test.ts tests/server/newsArchive.test.ts
+          tests/server/editLockRecovery.test.ts tests/server/wires.test.ts

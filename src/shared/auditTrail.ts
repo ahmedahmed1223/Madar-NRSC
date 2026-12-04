@@ -17,6 +17,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   CREATE: 'إنشاء', UPDATE: 'تعديل', DELETE: 'حذف', RESTORE: 'استعادة', PUBLISH: 'نشر', UNPUBLISH: 'إلغاء نشر',
   STATUS_CHANGE: 'تغيير حالة', LOGIN: 'تسجيل دخول', LOGOUT: 'تسجيل خروج', LOGIN_FAILED: 'محاولة دخول فاشلة',
   ACCOUNT_SECURITY_POLICY_UPDATE: 'تعديل سياسة الدخول', ACCOUNT_UNLOCKED: 'رفع قفل الدخول',
+  EDIT_LOCK_REVOKED: 'فك قفل التحرير',
   SETTINGS_UPDATE: 'تعديل إعدادات', SECURITY_VIOLATION: 'محاولة غير مصرح بها', PASSWORD_CHANGE: 'تغيير كلمة المرور',
   PASSWORD_RESET: 'إصدار كلمة مرور مؤقتة',
   '2FA_ENABLED': 'تفعيل التحقق بخطوتين', '2FA_DISABLED': 'إلغاء التحقق بخطوتين', '2FA_RESET': 'إلغاء التحقق بخطوتين من الإدارة',

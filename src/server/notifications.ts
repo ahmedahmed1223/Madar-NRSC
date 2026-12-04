@@ -1,3 +1,4 @@
+import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { createHash } from 'node:crypto';
 import type { NewsroomDatabase } from './db';
 import { buildAuthContext } from './auth';
@@ -5,7 +6,7 @@ import { canRead } from './policy';
 import { newId } from '../shared/ids';
 import { NotificationCategory, isFlashWire, watchWordHits, WIRE_ALERT_MAX_AGE_MS, NEWS_KEYWORD_NOTICE_PREFIX, NotificationPrefs } from '../shared/notifications';
 import { plainText } from '../shared/newsWorkflow';
-import type { NewsItem, WireItem } from '../types/index';
+import type { NewsItem, NewsSource, WireItem } from '../types/index';
 
 export interface NewNotification {
   userId: string;
@@ -94,7 +95,7 @@ export function alertForNewsKeywords(db: NewsroomDatabase, before: NewsItem | nu
  * whose watch words appear. Old items (first seen long after publication) never alert.
  * Returns the number of notifications written.
  */
-export function alertForWires(db: NewsroomDatabase, wires: WireItem[], now = Date.now()): number {
+export function alertForWires(db: NewsroomDatabase, wires: WireItem[], now = Date.now(), rule?: NewsSource['monitorRule']): number {
   const fresh = wires.filter((w) => now - Date.parse(w.publishedAt) <= WIRE_ALERT_MAX_AGE_MS);
   if (!fresh.length) return 0;
   const users = activeUsers(db);
@@ -102,15 +103,27 @@ export function alertForWires(db: NewsroomDatabase, wires: WireItem[], now = Dat
     .listCollection('notificationPrefs')
     .map((r) => r.d as NotificationPrefs)
     .filter((p) => p && users.has(p.userId) && (p.flashAlerts || p.watchWords?.length));
+  const departments = rule ? departmentsOf(db.getRow('settings', 'singleton')?.d) : [];
+  const candidates = rule ? [...users.values()].filter(user => rule.recipient === 'user' ? rule.id === user.id : rule.id === departmentIdOf(user, departments))
+    .map(user => buildAuthContext(db, user, 'source-monitor')) : [];
   let written = 0;
   for (const wire of fresh) {
     const flash = isFlashWire(wire);
+    const delivered = new Set<string>();
     for (const p of prefs) {
       const hits = watchWordHits(`${wire.title}\n${wire.summary}`, p.watchWords || []);
       if (!(flash && p.flashAlerts) && !hits.length) continue;
       const title = flash ? `عاجل — ${wire.sourceName}` : `مادة تحوي «${hits.slice(0, 3).join('، ')}»`;
       writeNotification(db, { userId: p.userId, title, message: wire.title, linkUrl: `/wires/${wire.id}`, category: 'wire', urgent: flash });
+      delivered.add(p.userId);
       written++;
+    }
+    if (rule && (!rule.urgentOnly || flash) && (!rule.keywords?.length || watchWordHits(`${wire.title}\n${wire.summary}`, rule.keywords).length)) {
+      for (const actor of candidates) {
+        if (delivered.has(actor.user.id) || !canRead(actor, 'wires', wire)) continue;
+        writeNotification(db, { userId: actor.user.id, title: `متابعة ${wire.sourceName}`, message: wire.title, linkUrl: `/wires/${wire.id}`, category: 'wire', urgent: flash });
+        written++;
+      }
     }
   }
   return written;

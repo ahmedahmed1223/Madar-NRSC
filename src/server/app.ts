@@ -1,3 +1,4 @@
+import { EDIT_LOCK_LABELS, isLockActive, parseEditLockId } from '../shared/collections';
 import { chatSearchRouter } from './chatSearchRouter';
 import { databaseAdministrationRouter } from './databaseAdministrationRouter';
 import { authenticationRouter } from './authenticationRouter';
@@ -17,7 +18,7 @@ import { logger } from './logger';
 import { withRequestCorrelation, currentCorrelationId } from './requestCorrelation';
 import { createRateLimiter } from './rateLimit';
 import { changeBus, createRevCoalescer, MAX_OPS_PER_REQUEST, SyncService } from './sync';
-import { canRead } from './policy';
+import { canRead, stationBindingVisible } from './policy';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { canPinAnnouncement, canonicalMessageChannel } from '../shared/chat';
 import { departmentsOf } from '../shared/departments';
@@ -67,7 +68,7 @@ import {
   sessionIdFromToken,
   sessionMiddleware,
 } from './auth';
-import { fetchFeed, getFeedStatus, parseFeed, pollWires } from './wires';
+import { readMonitoredSource, getFeedStatus, pollWires } from './wires';
 import { mailEnabled, notificationEmail, sendEmail, sendPush, vapidKeys } from './delivery';
 import { allowedPushEndpoint } from './networkDestinations';
 import { newId } from '../shared/ids';
@@ -601,21 +602,60 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true });
   });
 
-  /**
-   * Releases an edit lock only if the caller holds it. Pages call this as they unload, even while
-   * their own lock request is unanswered, without risking a colleague's lock (editors may delete
-   * other people's locks through /data/sync, which is a deliberate takeover, not a release).
-   */
+  const editLockTarget = (auth: NonNullable<ApiRequest['auth']>, id: string) => {
+    const target = parseEditLockId(id);
+    const lookup = (collection: Parameters<typeof db.getRow>[0], entityId: string) => db.getRow(collection, entityId)?.d;
+    const entity = target && lookup(target.collection, target.entityId);
+    if (!target || !entity || entity.deletedAt || !canRead(auth, target.collection, entity, lookup)) return;
+    const stationId = entity.stationId || (target.collection === 'bulletinStories' ? lookup('bulletins', entity.bulletinId)?.stationId : undefined)
+      || (target.collection === 'episodes' ? lookup('programs', entity.programId)?.stationId : undefined);
+    if (!stationBindingVisible(auth, stationId, lookup('settings', 'singleton'))) return;
+    return { ...target, title: String(entity.title || entity.slug || entity.name || entity.id), stationId };
+  };
+
+  app.get('/api/v1/admin/edit-locks', requirePermission('system.settings'), (req: ApiRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = db.listCollection('editLocks').flatMap(row => {
+      if (!isLockActive(row.d)) return [];
+      const target = editLockTarget(req.auth!, row.id);
+      return target ? [{ id: row.id, version: row.v, ...target, userName: row.d.userName, expiresAt: row.d.expiresAt }] : [];
+    });
+    res.json({ success: true, data });
+  });
+
+  app.post('/api/v1/admin/edit-locks/revoke', requirePermission('system.settings'), (req: ApiRequest, res) => {
+    const { id, version } = req.body ?? {};
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!parseEditLockId(id) || !Number.isSafeInteger(version) || version < 1 || !reason || reason.length > 500) {
+      throw new HttpError(400, 'حدد القفل ونسخته واكتب سببًا من 1 إلى 500 حرف');
+    }
+    db.transaction(() => {
+      db.serializeEditLock(id);
+      const target = editLockTarget(req.auth!, id);
+      if (!target) throw new HttpError(404, 'السجل غير متاح');
+      const row = db.getRow('editLocks', id);
+      if (!row || row.v !== version || !isLockActive(row.d)) {
+        throw new HttpError(409, 'تغيّر القفل. حدّث القائمة ثم راجع القفل الحالي', 'EDIT_LOCK_CHANGED');
+      }
+      const now = new Date().toISOString();
+      db.writeRow('editLocks', id, { ...row.d, revokedAt: now, expiresAt: now }, row.p, req.auth!.user.id);
+      audit(req.auth!.user, 'EDIT_LOCK_REVOKED', target.collection, target.entityId, 'WARNING',
+        `فك قفل تحرير ${EDIT_LOCK_LABELS[target.collection]} «${target.title}» الذي كان لدى ${row.d.userName}. السبب: ${reason}`, req.ip);
+    });
+    res.json({ success: true });
+  });
+
+  /** An unload releases only the exact lease still owned by the caller. */
   app.post('/api/v1/data/locks/release', requireAuth, (req, res) => {
     const id = req.body?.id;
-    if (typeof id !== 'string' || !/^(news|episodes|bulletinStories):[^\s]{1,200}$/.test(id)) throw new HttpError(400, 'معرّف القفل غير صالح');
-    const collection = id.split(':')[0];
-    const lockModule = moduleForScreen(collection === 'bulletinStories' ? 'bulletins' : collection);
-    if (lockModule && !moduleAllowed(req.auth!, lockModule)) throw new HttpError(403, MODULE_UNAVAILABLE);
+    if (!parseEditLockId(id)) throw new HttpError(400, 'معرّف القفل غير صالح');
     const lock = db.getRow('editLocks', id);
-    const released = !!lock && !lock.deleted && lock.d?.userId === req.auth!.user.id;
-    if (released) sync.apply(req.auth!, [{ c: 'editLocks', op: 'delete', id } as SyncOp], req.ip);
-    res.json({ success: true, released });
+    if (!lock || lock.d?.revokedAt || lock.d?.userId !== req.auth!.user.id) {
+      res.json({ success: true, released: false });
+      return;
+    }
+    const result = sync.apply(req.auth!, [{ c: 'editLocks', op: 'delete', id, baseV: lock.v }], req.ip)[0];
+    res.json({ success: true, released: result.ok });
   });
 
   /** Server-Sent Events: tells browsers a new revision exists so they pull changes immediately. */
@@ -863,7 +903,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
       if (!url) throw new HttpError(400, 'رابط الخلاصة مطلوب');
       try {
-        const feed = parseFeed(await fetchFeed(url, config.wires.allowPrivateHosts));
+        const feed = await readMonitoredSource(url, req.body?.mode === 'web' ? 'web' : 'feed', config.wires.allowPrivateHosts);
         res.json({ success: true, data: { title: feed.title, itemCount: feed.items.length, sample: feed.items.slice(0, 3).map((i) => i.title) } });
       } catch (err: any) {
         const message = err?.name === 'TimeoutError' ? 'انتهت مهلة الاتصال بمصدر الخلاصة' : String(err?.message || err);

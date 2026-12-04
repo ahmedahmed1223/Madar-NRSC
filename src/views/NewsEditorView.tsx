@@ -1,3 +1,4 @@
+import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { notify } from '../services/notify';
 import { ReviewThreads, type ReviewSeed } from '../components/editor/ReviewThreads';
 import { FieldBreakingForm } from '../components/news/FieldBreakingForm';
@@ -867,7 +868,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       )}
 
       {/* Edit lock: someone else is editing this story */}
-      {lockedByOther && lockHolder && (
+      {lock.holder?.revokedAt && <EditLeaseNotice lease={lock} />}
+      {lockedByOther && lockHolder && !lock.holder?.revokedAt && (
         <div role="alert" className="bg-amber-50 border border-amber-300 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-amber-900">
           <div className="flex items-center gap-2.5">
             <Lock className="w-5 h-5 text-amber-700 shrink-0" />

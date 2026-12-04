@@ -115,7 +115,24 @@ export const MERGE_COLLECTIONS: ReadonlySet<CollectionName> = new Set(['producti
 export const MERGE_HISTORY_KEEP = 50;
 
 /** Collections protected by edit locks. */
-export const LOCKABLE_COLLECTIONS: ReadonlySet<CollectionName> = new Set(['news', 'episodes', 'bulletinStories']);
+export const EDIT_LOCK_TARGETS = ['news', 'episodes', 'bulletinStories', 'tasks', 'bulletins'] as const;
+export type EditLockTarget = typeof EDIT_LOCK_TARGETS[number];
+export const LOCKABLE_COLLECTIONS: ReadonlySet<CollectionName> = new Set(EDIT_LOCK_TARGETS);
+export const EDIT_LOCK_LABELS: Record<EditLockTarget, string> = {
+  news: 'خبر', episodes: 'حلقة', bulletinStories: 'قصة نشرة', tasks: 'مهمة', bulletins: 'نشرة',
+};
+
+export function isEditLockTarget(value: unknown): value is EditLockTarget {
+  return EDIT_LOCK_TARGETS.some(target => target === value);
+}
+
+export function parseEditLockId(value: unknown): { collection: EditLockTarget; entityId: string } | undefined {
+  if (typeof value !== 'string') return;
+  const separator = value.indexOf(':');
+  const collection = value.slice(0, separator);
+  const entityId = value.slice(separator + 1);
+  if (separator > 0 && isEditLockTarget(collection) && ENTITY_ID_PATTERN.test(entityId)) return { collection, entityId };
+}
 
 /** A lock expires unless the editor renews it (the client heartbeats well within this window). */
 export const EDIT_LOCK_TTL_MS = 2 * 60 * 1000;
@@ -128,6 +145,8 @@ export interface EditLock {
   userName?: string;
   acquiredAt?: string;
   expiresAt?: string;
+  revokedAt?: string;
+  explicit?: boolean;
 }
 
 export function lockIdFor(collection: CollectionName, entityId: string) {
@@ -144,7 +163,7 @@ export function isOwnLock(lock: EditLock | null | undefined, userId: string | un
 }
 
 export function isLockActive(lock: EditLock | null | undefined, now = Date.now()): boolean {
-  return !!lock && !!lock.expiresAt && new Date(lock.expiresAt).getTime() > now;
+  return !!lock && !lock.revokedAt && !!lock.expiresAt && new Date(lock.expiresAt).getTime() > now;
 }
 
 export type { ChatMessage } from './chat';

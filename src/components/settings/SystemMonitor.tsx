@@ -1,3 +1,4 @@
+import { EditLockManager } from './EditLockManager';
 import { useEffect, useState } from 'react';
 import { AR, countLabel } from '../../shared/arabicPlural';
 import { AlertTriangle, CheckCircle2, LogOut, RefreshCw } from 'lucide-react';
@@ -78,6 +79,8 @@ export function SystemMonitor() {
       {error && <p role="alert" className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-sm font-bold text-rose-700">{error}</p>}
       {message && <p role="status" className="p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-sm font-bold text-emerald-800">{message}</p>}
       {!data && !error && <p role="status" className="text-sm text-slate-600">جارٍ قراءة الحالة…</p>}
+
+      <EditLockManager />
 
       {data && (
         <>

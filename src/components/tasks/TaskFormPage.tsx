@@ -1,3 +1,5 @@
+import { useEditLock } from '../../hooks/useNewsEditLock';
+import { EditLeaseNotice } from '../common/EditLeaseNotice';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { taskAssigneeId } from '../../shared/assignedWork';
 import React, { useEffect, useRef, useState } from 'react';
@@ -181,9 +183,12 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     setDueDate(toLocalInputValue(target));
   };
 
+  const [openedVersion] = useState(() => editingTask && dataStore.confirmedRow('tasks', editingTask.id)?.v);
+  const lease = useEditLock('tasks', editingTask?.id, isOpen && !!editingTask && canAssign);
+  const leaseBlocked = lease.status === 'locked' || lease.status === 'acquiring';
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || saving || !(editingTask ? canManage(editingTask) : canCreateTask)) return;
+    if (leaseBlocked || !title.trim() || saving || !(editingTask ? canManage(editingTask) : canCreateTask)) return;
     const reason = blockedReason.trim();
     const current = editingTask && apiService.getTasks().find(item => item.id === editingTask.id);
     if (editingTask && (!current || normalizeTaskStatus(current.status) !== normalizeTaskStatus(editingTask.status) || current.blockedReason !== editingTask.blockedReason)) {
@@ -234,6 +239,10 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
         if ((nameChange || move) && !await confirmDialog({
           title: 'تأكيد تعديل المهمة', message: [nameChange, move].filter(Boolean).join(' '), confirmLabel: 'حفظ التعديل',
         })) return;
+      }
+      if (editingTask && openedVersion && dataStore.confirmedRow('tasks', editingTask.id)?.v !== openedVersion) {
+        setSaveError('تغيّرت المهمة بعد فتحها. احتفظ بمسودتك وراجع أحدث نسخة قبل الحفظ.');
+        return;
       }
       const id = editingTask?.id || newTaskId.current || newId('tsk');
       if (!editingTask) newTaskId.current = id;
@@ -287,6 +296,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       maxWidth="md"
     >
       <form onSubmit={handleSubmit} aria-busy={saving} className="space-y-4">
+        <EditLeaseNotice lease={lease} />
         {saveError && <p role="alert" className="text-sm font-semibold text-rose-700">{saveError}</p>}
         <fieldset disabled={saving} className="space-y-4">
           <div>
@@ -567,7 +577,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           status={confirmedSnapshot === snapshot ? 'حُفظت المهمة على الخادم' : undefined}>
           <button type="button" disabled={saving} onClick={() => void draft.close(onClose)}
             className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">إلغاء</button>
-          <button type="submit" disabled={saving || queued?.snapshot === snapshot}
+          <button type="submit" disabled={leaseBlocked || saving || queued?.snapshot === snapshot}
             className="min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
             حفظ المهمة
           </button>

@@ -5,7 +5,7 @@ import { canOpenScreen } from '../shared/screens';
 import { findUserRole } from '../shared/rbac';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
 import { canonicalMediaAsset, canonicalNewsItem } from '../shared/mediaCompatibility';
-import { APPEND_ONLY_COLLECTIONS, COLLECTIONS, CollectionName, HISTORY_COLLECTIONS, LOCKABLE_COLLECTIONS, MERGE_COLLECTIONS, MERGE_HISTORY_KEEP, isLockActive, lockIdFor, ENTITY_ID_PATTERN, EntityRow, SINGLETON_ID, SyncOp, SyncOpResult, isCollectionName, isPrivateRecord } from '../shared/collections';
+import { APPEND_ONLY_COLLECTIONS, COLLECTIONS, CollectionName, HISTORY_COLLECTIONS, LOCKABLE_COLLECTIONS, MERGE_COLLECTIONS, MERGE_HISTORY_KEEP, isLockActive, lockIdFor, parseEditLockId, ENTITY_ID_PATTERN, EntityRow, SINGLETON_ID, SyncOp, SyncOpResult, isCollectionName, isPrivateRecord } from '../shared/collections';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { canRead, POLICIES, WriteKind } from './policy';
@@ -76,7 +76,23 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (assignedWorkOnly(auth.can) && !SUPPORT_WRITES.has(collection)) {
           return { ok: false, code: 'FORBIDDEN', message: 'يقتصر هذا الحساب على العمل المسند له' } as SyncOpResult;
         }
+        if (collection === 'editLocks' || LOCKABLE_COLLECTIONS.has(collection)) {
+          context.db.serializeEditLock(collection === 'editLocks' ? id : lockIdFor(collection, id));
+        }
         const current = context.db.getRow(collection, id);
+        if (collection === 'editLocks') {
+          const target = parseEditLockId(id);
+          const row = target && context.db.getRow(target.collection, target.entityId);
+          if (!row || row.d?.deletedAt || !context.visible(auth, row)) {
+            return { ok: false, code: 'FORBIDDEN', message: 'سجل التحرير غير متاح لك' };
+          }
+          if (op.op === 'delete' && current?.d?.revokedAt) {
+            return { ok: true, row: context.readableRow(auth, current) };
+          }
+          if (op.op === 'delete' && current && op.baseV !== current.v) {
+            return { ok: false, code: 'CONFLICT', message: 'تغيّر قفل التحرير قبل رفعه', current };
+          }
+        }
         if (collection === 'shiftHandovers' || collection === 'handoverReceipts') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار تسليم الوردية المخصص' } as SyncOpResult;
         const before = current?.d ?? null;
         if (collection === 'notifications' && !current && op.op === 'upsert' &&
@@ -137,6 +153,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         // A move in the running order is independent of the current copy editor's lock.
         if (LOCKABLE_COLLECTIONS.has(collection) && current && !rankOnly) {
           const lock = context.db.getRow('editLocks', lockIdFor(collection, id))?.d;
+          if (op.op === 'upsert' && lock?.revokedAt && lock.userId === auth.user.id && Date.now() - Date.parse(lock.revokedAt) < 120_000) {
+            return { ok: false, code: 'CONFLICT', message: 'حررت الإدارة القفل. راجع أحدث نسخة واطلب التحرير مجددًا', current };
+          }
           if (isLockActive(lock) && lock.userId !== auth.user.id) {
             return {
               ok: false,
@@ -417,7 +436,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             if (invalid) return { ok: false, code: 'INVALID', message: invalid, current } as SyncOpResult;
           }
         }
-        const denied = POLICIES[collection]({ auth, collection, kind, before, after, list: context.listData });
+        const policyAfter = collection === 'editLocks' ? { ...after, explicit: incoming.explicit === true } : after;
+        const denied = POLICIES[collection]({ auth, collection, kind, before, after: policyAfter, list: context.listData });
         if (denied) return { ok: false, code: 'FORBIDDEN', message: denied, current } as SyncOpResult;
 
         if (collection === 'tasks') {

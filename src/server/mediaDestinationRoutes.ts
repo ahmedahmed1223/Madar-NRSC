@@ -211,7 +211,13 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       }
       target = { type: recipient.type, id: recipient.id };
     }
-    await updateDestinationWatch(db, d, auth.user.id, destinationPath(folder), enabled, target, kind as DestinationKind | undefined);
+    const { keywords, includeUpdates } = req.body ?? {};
+    if (keywords !== undefined && (!Array.isArray(keywords) || keywords.length > 20 ||
+      keywords.some(word => typeof word !== 'string' || !word.trim() || word.length > 80))) {
+      throw new UploadError(400, 'حدد حتى 20 كلمة مفتاحية، بحد أقصى 80 حرفًا لكل كلمة');
+    }
+    if (includeUpdates !== undefined && typeof includeUpdates !== 'boolean') throw new UploadError(400, 'خيار متابعة النسخ المحدّثة غير صالح');
+    await updateDestinationWatch(db, d, auth.user.id, destinationPath(folder), enabled, target, kind as DestinationKind | undefined, keywords, includeUpdates);
     res.json({ data: true });
   });
   router.use((error: unknown, _req: Request, res: import('express').Response, next: import('express').NextFunction) => {

@@ -54,7 +54,7 @@ import type { Bulletin, BulletinFormat, BulletinStory } from '../shared/bulletin
 import { CommentTarget, commentError, TeamComment } from '../shared/comments';
 import { canDeleteNotification, defaultPrefs, NotificationPrefs, prefsError, requiresNotificationAcknowledgment } from '../shared/notifications';
 import type { Booking, DiaryEntry, Resource } from '../shared/planning';
-import { COLLECTIONS, BroadcastState, ChatMessage, EditLock, isLockActive, isOwnLock, lockIdFor } from '../shared/collections';
+import { COLLECTIONS, BroadcastState, ChatMessage, EditLock, EditLockTarget, isLockActive, isOwnLock, lockIdFor } from '../shared/collections';
 import { RbacService } from './rbacService';
 export { formatSecondsToTime, parseTimeToSeconds, recalculateRundown } from '../shared/rundown';
 import { selfHealingService } from './selfHealingService';
@@ -703,7 +703,7 @@ export class ApiService {
   static getWires(): WireItem[] { return newsApi.getWires(); }
   static getWireStatus(): Promise<WireStatusInfo> { return newsApi.getWireStatus(); }
   static refreshWires(): Promise<WireFeedStatus[]> { return newsApi.refreshWires(); }
-  static testFeed(url: string): Promise<{ title: string; itemCount: number; sample: string[] }> { return newsApi.testFeed(url); }
+  static testFeed(url: string, mode?: 'feed' | 'web'): Promise<{ title: string; itemCount: number; sample: string[] }> { return newsApi.testFeed(url, mode); }
 
   // --- NOTIFICATION PREFERENCES & DELIVERY ---
   static getMyNotificationPrefs(): NotificationPrefs {
@@ -785,7 +785,7 @@ export class ApiService {
   }
 
   /** Active lock on a story held by someone else (null when free or held by me). */
-  static getForeignLock(entityId: string, collection: 'news' | 'episodes' | 'bulletinStories' = 'news'): EditLock | null {
+  static getForeignLock(entityId: string, collection: EditLockTarget = 'news'): EditLock | null {
     const me = authClient.getSession()?.user.id;
     const lock = this.getEditLocks().find((l) => l.id === lockIdFor(collection, entityId));
     return lock && isLockActive(lock) && lock.userId !== me ? lock : null;
@@ -799,11 +799,11 @@ export class ApiService {
     return this.acquireEditLock('news', entityId);
   }
 
-  static async acquireEditLock(collection: 'news' | 'episodes' | 'bulletinStories', entityId: string): Promise<EditLock | null | undefined> {
+  static async acquireEditLock(collection: EditLockTarget, entityId: string, explicit = false): Promise<EditLock | null | undefined> {
     const id = lockIdFor(collection, entityId);
     const locks = this.getEditLocks().filter((l) => l.id !== id);
     // `heartbeat` makes every renewal a real change; the server recomputes the expiry.
-    locks.unshift({ id, collection, entityId, heartbeat: Date.now() } as EditLock);
+    locks.unshift({ id, collection, entityId, heartbeat: Date.now(), explicit } as EditLock);
     setStored(COLLECTIONS.editLocks.storageKey, locks);
     const outcome = await dataStore.awaitWrite('editLocks', id);
     if (outcome.pending) return undefined;
@@ -818,7 +818,7 @@ export class ApiService {
    * Asks the server to drop the lock if, and only if, this user holds it. Works while the page is
    * unloading (keepalive) and before the local data has loaded, when the store cannot write yet.
    */
-  static releaseEditLockOnServer(collection: 'news' | 'episodes' | 'bulletinStories', entityId: string): Promise<boolean> {
+  static releaseEditLockOnServer(collection: EditLockTarget, entityId: string): Promise<boolean> {
     return this.releaseLockIdOnServer(lockIdFor(collection, entityId));
   }
 
@@ -837,14 +837,14 @@ export class ApiService {
     }
   }
 
-  static async releaseEditLock(collection: 'news' | 'episodes' | 'bulletinStories', entityId: string): Promise<boolean> {
+  static async releaseEditLock(collection: EditLockTarget, entityId: string): Promise<boolean> {
     const id = lockIdFor(collection, entityId);
     const me = authClient.getSession()?.user.id;
     const locks = this.getEditLocks();
     const lock = locks.find((l) => l.id === id);
     // The store may not have received our lease yet. The direct endpoint checks the owner.
     if (!lock) return this.releaseLockIdOnServer(id);
-    if (!isOwnLock(lock, me)) return true;
+    if (lock.revokedAt || !isOwnLock(lock, me)) return true;
     setStored(COLLECTIONS.editLocks.storageKey, locks.filter((l) => l.id !== id));
     void dataStore.flush();
     return (await dataStore.awaitWrite('editLocks', id)).ok;

@@ -315,6 +315,11 @@ export class NewsroomDatabase {
     try { return database.transaction(fn)(); } finally { this.referenceRows.clear(); }
   }
 
+  /** Serialize lease and entity writes across processes on the same PostgreSQL database. */
+  serializeEditLock(id: string): void {
+    if (this.engine === 'postgresql') this.db.prepare('SELECT pg_advisory_xact_lock(hashtext(?))').get('madar:edit:' + id);
+  }
+
   isHealthy(): boolean {
     try {
       return (this.db.prepare('SELECT 1 AS ok').get() as { ok: number }).ok === 1;

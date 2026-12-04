@@ -1,3 +1,4 @@
+import { EditLeaseNotice } from '../common/EditLeaseNotice';
 import { countLabel } from '../../shared/arabicPlural';
 import { LongTextField } from '../common/TextSizeControls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -317,7 +318,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
           data-testid="story-editor"
         >
           <fieldset disabled={saving} className="space-y-4 [&_button]:min-h-11">
-          {lockedByOther && lock.holder && (
+          {lock.holder?.revokedAt && <EditLeaseNotice lease={lock} />}
+      {lockedByOther && lock.holder && !lock.holder?.revokedAt && (
             <p role="alert" className="flex items-center gap-2 text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl p-3">
               <Lock className="w-4 h-4" /> القصة قيد التحرير الآن لدى {lock.holder.userName}؛ يمكنك القراءة فقط.
             </p>
