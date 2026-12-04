@@ -31,17 +31,21 @@ test('system navigation, contextual trash, role-aware tours and private pinned n
     await page.getByRole('button', { name: 'ملاحظة جديدة' }).click();
     await page.getByLabel('العنوان', { exact: true }).fill('متابعة مراجعة المساء');
     await page.getByLabel('نص الملاحظة').fill('راجِع تسجيل الحلقة قبل التسليم.');
-    await page.getByLabel('تثبيت في القائمة وإظهارها في الملصقات').check();
+    await page.getByLabel('إظهار الملاحظة في الملصقات').check();
     await page.getByRole('button', { name: 'حفظ الملاحظة', exact: true }).click();
     await expect(page.getByText('متابعة مراجعة المساء', { exact: true })).toBeVisible();
     await page.goto('/news');
     const dock = page.getByRole('complementary', { name: 'ملصقاتي' });
-    await dock.getByRole('button', { name: /الملصقات/ }).click();
+    await dock.getByRole('button', { name: /^ملاحظاتي/ }).click();
     await expect(dock.getByText('راجِع تسجيل الحلقة قبل التسليم.')).toBeVisible();
     await reporter.page.goto('/news');
-    await expect(reporter.page.getByRole('complementary', { name: 'ملصقاتي' })).toHaveCount(0);
+    const reporterDock = reporter.page.getByRole('complementary', { name: 'ملصقاتي' });
+    await reporterDock.getByRole('button', { name: 'ملاحظاتي', exact: true }).click();
+    await expect(reporterDock.getByText('ثبّت ملاحظة لتبقى أمامك أثناء التنقّل.')).toBeVisible();
+    await expect(reporterDock.getByText('راجِع تسجيل الحلقة قبل التسليم.')).toHaveCount(0);
     await dock.getByRole('button', { name: 'إلغاء تثبيت متابعة مراجعة المساء' }).click();
-    await expect(dock).toHaveCount(0);
+    await expect(dock.getByText('ثبّت ملاحظة لتبقى أمامك أثناء التنقّل.')).toBeVisible();
+    await expect(dock.getByRole('button', { name: 'ملاحظاتي', exact: true })).toBeVisible();
     expect([...admin.errors, ...reporter.errors]).toEqual([]);
   } finally {
     await Promise.all([reporter.close(), admin.close()]);
