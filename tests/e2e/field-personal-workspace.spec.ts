@@ -37,7 +37,18 @@ test('personal tasks and pinned notes survive offline reopening and sync once wi
     await select('notes');
     await page.getByRole('button', { name: note, exact: true }).click();
     await page.getByLabel('نص الملاحظة').fill('نسخة محفوظة من الميدان');
+    await page.evaluate(() => {
+      const nativeBack = history.back.bind(history);
+      history.back = () => {
+        document.body.dataset.pendingFormBack = 'true';
+        window.addEventListener('finish-test-form-back', nativeBack, { once: true });
+      };
+    });
     await page.getByRole('button', { name: 'حفظ الملاحظة', exact: true }).click();
+    await expect(page.locator('body')).toHaveAttribute('data-pending-form-back', 'true');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))));
+    await expect(workspace.getByRole('heading', { name: 'مساحة العمل دون اتصال', exact: true })).toBeHidden({ timeout: 300 });
+    await page.evaluate(() => window.dispatchEvent(new Event('finish-test-form-back')));
     await expect(page.getByText('نسخة محفوظة من الميدان', { exact: true })).toBeVisible();
     await page.reload();
     await openOffline();
