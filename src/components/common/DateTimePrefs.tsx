@@ -1,3 +1,4 @@
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { FormSaveBar } from './FormSaveBar';
 import React, { useEffect, useState } from 'react';
 import { Check, RotateCcw } from 'lucide-react';
@@ -71,6 +72,7 @@ export const StationDateTimeSettings: React.FC<{ canEdit: boolean }> = ({ canEdi
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string }>();
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  useSettingsFormGuard(canEdit && dirty, saving);
   useEffect(() => onDateFormat(() => {
     if (saving || dirty) return;
     const current = getDateSettings();
@@ -205,6 +207,10 @@ export const StationDateTimeSettings: React.FC<{ canEdit: boolean }> = ({ canEdi
         <button type="button" disabled={!dirty || saving} onClick={save}
           className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
           <Check size={16} aria-hidden="true" /> حفظ للجميع
+        </button>
+        <button type="button" disabled={!dirty || saving} onClick={() => { setDraft(baseline); setFeedback(undefined); }}
+          className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+          إلغاء التغييرات
         </button>
       </FormSaveBar>}
     </div>

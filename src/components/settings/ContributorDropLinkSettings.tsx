@@ -1,3 +1,4 @@
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { useState } from 'react';
 import { Link2 } from 'lucide-react';
@@ -15,6 +16,7 @@ export function ContributorDropLinkSettings() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const changed = dailyLimit !== String(baseline.dailyLimit) || expiryHours !== String(baseline.expiryHours);
+  useSettingsFormGuard(changed, busy);
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -81,6 +83,8 @@ export function ContributorDropLinkSettings() {
         <button type="submit" disabled={busy || !changed} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60">
           {busy ? 'جارٍ الحفظ…' : 'حفظ إعدادات الروابط'}
         </button>
+        <button type="button" disabled={busy || !changed} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          onClick={() => { setDailyLimit(String(baseline.dailyLimit)); setExpiryHours(String(baseline.expiryHours)); setFeedback(null); }}>إلغاء التغييرات</button>
       </FormSaveBar>
       </div>
     </form>

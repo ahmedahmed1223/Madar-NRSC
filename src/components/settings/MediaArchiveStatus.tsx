@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Archive, Copy, RefreshCcw, Save } from 'lucide-react';
+import { FormSaveBar } from '../common/FormSaveBar';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { ApiError, apiFetch } from '../../services/http';
 import { notify } from '../../services/notify';
 
@@ -72,7 +74,9 @@ export function MediaArchiveStatus() {
     finally { setPending(undefined); }
   }
 
-  const changed = !!settings && (origin.trim() !== settings.origin || !!privateKey.trim());
+  const savedOrigin = settings?.origin || settings?.allowedOrigins[0] || '';
+  const changed = !!settings && (origin.trim() !== savedOrigin || !!privateKey.trim());
+  useSettingsFormGuard(changed, pending === 'save');
   return <details className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4"
     onToggle={event => { if (event.currentTarget.open && !settings && !pending) void load(); }}>
     <summary className="min-h-11 cursor-pointer list-none rounded-lg px-1 py-2 font-bold focus-visible:outline-2 focus-visible:outline-blue-600">
@@ -103,15 +107,17 @@ export function MediaArchiveStatus() {
             className={input + ' resize-y font-mono'} />
         </label>
         {saveError && <p role="alert" className="text-sm text-rose-800">{saveError}</p>}
-        <div className="flex flex-wrap gap-2">
+        <FormSaveBar docked={false} saving={pending === 'save'} status={changed ? 'تعديلات بانتظار الحفظ' : undefined}>
           <button type="submit" disabled={!changed || !settings.canSave || !!pending}
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60">
             <Save size={16} aria-hidden="true" />{pending === 'save' ? 'جارٍ حفظ الربط…' : 'حفظ إعداد الربط'}
           </button>
+          <button type="button" disabled={!changed || !!pending} className={secondary}
+            onClick={() => { setOrigin(savedOrigin); setPrivateKey(''); setSaveError(''); }}>إلغاء التغييرات</button>
           <button type="button" disabled={!!pending} onClick={() => void check()} className={secondary}>
             <RefreshCcw size={16} aria-hidden="true" />{pending === 'test' ? 'جارٍ فحص الأرشيف…' : 'فحص ربط الأرشيف'}
           </button>
-        </div>
+        </FormSaveBar>
       </form>
       {status && <p role="status" className={'rounded-lg p-2 text-sm ' + (status === 'ready' ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900')}>
         {changed && settings.origin ? 'نتيجة فحص الإعداد المحفوظ. ' : ''}{messages[status]}

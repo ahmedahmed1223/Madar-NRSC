@@ -519,7 +519,6 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
             </div>
           </div>
         </div>
-        <div className="max-w-lg"><WorkFocusRecordLinks kind="bulletins" recordId={bulletin.id} /></div>
         <ReadinessPanel issues={readinessIssues} stories={all} users={users} onOpen={setEditing} airStoryCount={air.length} timingText={`مدة القصص ${mmss(timing.total)} من ${mmss(timing.planned)} · ${delta.text}`} />
         <button type="button" aria-expanded={toolsOpen} aria-controls="rundown-tools"
           onClick={() => setToolsOpen(!toolsOpen)}
@@ -528,6 +527,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
           {(rowQuery || statusFilter !== 'ALL' || filteredStep) && <span className="text-xs text-slate-600">· تصفية نشطة</span>}
         </button>
         <div id="rundown-tools" className={toolsOpen ? 'space-y-3' : 'hidden space-y-3 lg:block'}>
+          <div className="max-w-lg"><WorkFocusRecordLinks kind="bulletins" recordId={bulletin.id} /></div>
           <div className="flex flex-wrap items-center gap-1.5">
             {canManage && onAir?.status !== 'LIVE' && (
               <button

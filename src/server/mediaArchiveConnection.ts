@@ -30,17 +30,22 @@ const environmentOrigin = () => archiveOrigin(process.env.MEDIADB_INTERNAL_BASE_
 export const archiveProjectBinding = (base: URL) => createHash('sha256').update(base.origin).digest('hex');
 
 export function archiveRequest(connection: ArchiveConnection, userId: string, path: string,
-  options: { signal?: AbortSignal; range?: string; body?: unknown } = {}) {
+  options: { signal?: AbortSignal; range?: string; body?: unknown; media?: boolean; head?: boolean } = {}) {
   if (connection.state !== 'configured') throw new Error('Archive is not configured');
   const now = Math.floor(Date.now() / 1000);
   const unsigned = encode({ alg: 'RS256', typ: 'JWT' }) + '.' + encode({
     sub: userId, aud: 'mediadb-archive-v1', iss: 'madar', iat: now, exp: now + 45,
   });
-  const headers = { Authorization: 'Bearer ' + unsigned + '.' + sign('RSA-SHA256', Buffer.from(unsigned), connection.key).toString('base64url') };
+  const headers = new Headers({
+    Authorization: 'Bearer ' + unsigned + '.' + sign('RSA-SHA256', Buffer.from(unsigned), connection.key).toString('base64url'),
+  });
+  if (options.media && !options.range) headers.set('Accept-Encoding', 'identity');
+  if (options.range) headers.set('Range', options.range);
+  if (options.body !== undefined) headers.set('Content-Type', 'application/json');
   return fetch(new URL('/internal/v1/archive' + path, connection.base), {
-    redirect: 'error', signal: options.signal ?? AbortSignal.timeout(20_000),
-    headers: options.body ? { ...headers, 'Content-Type': 'application/json' } : options.range ? { ...headers, Range: options.range } : headers,
-    ...(options.body && { method: 'POST', body: JSON.stringify(options.body) }),
+    redirect: 'error', signal: options.signal ?? AbortSignal.timeout(20_000), headers,
+    method: options.body !== undefined ? 'POST' : options.head ? 'HEAD' : 'GET',
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
 }
 

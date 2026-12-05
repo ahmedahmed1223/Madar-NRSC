@@ -1,5 +1,7 @@
 import { SettingsPanelTarget, SettingsSectionOverview } from '../components/settings/SettingsSectionOverview';
 import { FormSaveBar } from '../components/common/FormSaveBar';
+import { SettingsDiscardButton } from '../components/settings/SettingsDiscardButton';
+import { SettingsFormGuardContext, type SettingsFormState } from '../hooks/useSettingsFormGuard';
 import { sourceTypeLabel, SOURCE_TYPE_SUGGESTIONS, RELIABILITY_OPTIONS, sameName } from '../shared/sourceLabels';
 import { StationDateTimeSettings } from '../components/common/DateTimePrefs';
 import { RbacService } from '../services/rbacService';
@@ -26,7 +28,7 @@ import { EditorialPublishingSettings } from '../components/settings/EditorialPub
 import { themePreference, setThemePreference, reducedMotion, setReducedMotion, setTextScale, TEXT_SCALES, textScale, type TextScale } from '../services/theme';
 import { apiFetch } from '../services/http';
 import { useFormDraft } from '../hooks/useFormDraft';
-import { DraftStatus } from '../components/common/DraftStatus';
+
 import { NewsTemplatesSettings } from '../components/settings/NewsTemplatesSettings';
 import { ProductionListsSettings } from '../components/settings/ProductionListsSettings';
 import { TaskWorkflowSettings } from '../components/settings/TaskWorkflowSettings';
@@ -140,7 +142,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   focusSourceId,
 }) => {
   const canManageWorkLog = RbacService.canOpenScreen(apiService.getCurrentUser(), 'work-log-settings');
-  const [workLogDirty, setWorkLogDirty] = useState(false);
+  const [stagedForms] = useState(() => new Map<symbol, SettingsFormState>());
   const [section, setSection] = useState<SettingsSection>(() => {
     if (workLogOnly) return 'workLog';
     if (isSettingsSection(initialSection)) return initialSection;
@@ -164,11 +166,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }, [initialSection]);
   const settingsContent = useRef<HTMLDivElement>(null);
+  const sectionPrompt = useRef(false);
   const chooseSection = async (next: SettingsSection) => {
-    if (saving || (workLogOnly && next !== 'workLog') || (next === 'workLog' && !canManageWorkLog)) return false;
+    if (sectionPrompt.current || (workLogOnly && next !== 'workLog') || (next === 'workLog' && !canManageWorkLog)) return false;
     if (next === section) return true;
-    if ((dirty || (section === 'workLog' && workLogDirty)) && !await confirmDialog({ title: 'تغييرات غير محفوظة', message: 'الانتقال دون حفظ التغييرات؟', confirmLabel: 'تجاهل التغييرات' })) return false;
+    const forms = Array.from(stagedForms.values());
+    if (saving || forms.some(form => form.saving)) {
+      notify({ type: 'info', message: 'انتظر تأكيد الحفظ قبل الانتقال إلى قسم آخر.' });
+      return false;
+    }
+    if (dirty || forms.some(form => form.dirty)) {
+      sectionPrompt.current = true;
+      const leave = await confirmDialog({
+        title: 'تغييرات غير محفوظة',
+        message: 'هل تريد تجاهل تعديلات هذا القسم والانتقال؟',
+        confirmLabel: 'تجاهل التغييرات',
+        cancelLabel: 'البقاء في القسم',
+      });
+      sectionPrompt.current = false;
+      if (!leave) return false;
+    }
     if (dirty) resetGeneral();
+    forms.forEach(form => { if (form.dirty) form.discard(); });
     setSection(next);
     onSectionChange?.(next);
     try {
@@ -226,6 +245,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const draft = useFormDraft(`settings:${apiService.getCurrentUser().id}`, true, values, restoreGeneral, ['colorPalette']);
   const resetGeneral = () => {
     restoreGeneral(baseline);
+    draft.clearDraft(baseline);
     setGeneralError(null); setIsSaved(false);
   };
   const [backupMsg, setBackupMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
@@ -622,6 +642,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         query={settingsSearch}
         onQuery={setSettingsSearch}
       />
+      <SettingsFormGuardContext.Provider value={stagedForms}>
       <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 space-y-5 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
       {isSaved && !dirty && (section === 'station' || section === 'editorial') && (
         <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
@@ -636,7 +657,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'preferences' && <section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-preferences-title">
         <div>
           <h2 id="settings-preferences-title" className="text-base font-bold text-slate-900">تفضيلات هذا الجهاز</h2>
-          <p className="text-xs text-slate-600 mt-0.5">تُحفظ في هذا المتصفح فقط، ولا تغيّر شيئاً لدى الزملاء.</p>
+          <p className="text-xs text-slate-600 mt-0.5">تُطبّق هذه التفضيلات فورًا وتُحفظ في هذا المتصفح فقط.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 max-w-2xl">
           <div><label htmlFor="settings-appearance" className="block text-sm font-bold text-slate-700 mb-1">المظهر</label><select id="settings-appearance" value={appearance} onChange={e => { const value = e.target.value as typeof appearance; setAppearance(value); setThemePreference(value); }} className="block w-full min-h-11 border border-slate-300 rounded-lg px-3 bg-white text-sm text-slate-900"><option value="system">حسب الجهاز</option><option value="light">نهاري</option><option value="dark">ليلي</option></select></div>
@@ -647,7 +668,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'system' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && (
         <button type="button" className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" onClick={() => void chooseSection('modules')}>إدارة إتاحة الوحدات</button>
       )}
-      {section === 'workLog' && canManageWorkLog && <WorkLogSettings embedded onDirtyChange={setWorkLogDirty} />}
+      {section === 'workLog' && canManageWorkLog && <WorkLogSettings embedded />}
       {section === 'cg' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <CgSettingsView />}
       {section === 'modules' && RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings') && <ModuleAccessSettings />}
       {section === 'system' && <SettingsPanelTarget id="security"><section className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4" aria-labelledby="settings-system-title">
@@ -682,7 +703,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </h2>
 
           <form onSubmit={handleSaveGeneral} className="space-y-4 text-sm" aria-busy={saving}>
-            <DraftStatus draft={draft} />
+            {draft.recovered && <p role="status" className="text-xs text-slate-700">استُعيدت مسودة من هذا الجهاز. راجع التعديلات قبل حفظها.</p>}
             <fieldset disabled={saving} aria-label="إعدادات المحطة والتحرير" className="space-y-4">
             {section === 'station' && <>
             <div>
@@ -721,7 +742,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Save className="w-4 h-4" aria-hidden="true" />
                 <span>{saving ? 'جارٍ الحفظ...' : 'حفظ الإعدادات العامة'}</span>
               </button>
-              {dirty && <button type="button" disabled={saving} onClick={resetGeneral} className="min-h-11 px-3 rounded-lg text-slate-700 hover:bg-slate-100 font-bold">إلغاء التغييرات</button>}
+              <SettingsDiscardButton disabled={saving || !dirty} onDiscard={resetGeneral} />
             </FormSaveBar>
           </form>
         </div>
@@ -1368,6 +1389,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {section === 'data' && <DataLifecycleSettingsPanel backupMsg={backupMsg} onExport={handleExportBackup} onImport={handleImportBackup} />}
 
       </div>
+      </SettingsFormGuardContext.Provider>
       </div>
 
       {/* MODAL: EDIT CATEGORY */}

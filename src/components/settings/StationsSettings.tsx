@@ -1,4 +1,5 @@
 import { FormSaveBar } from '../common/FormSaveBar';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { useEffect, useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -43,7 +44,17 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
   const [saved, setSaved] = useState(false);
   const [removal, setRemoval] = useState<{ station: Station; usage: Usage | null; replacementId: string; error: string; busy: boolean } | null>(null);
   const dirty = JSON.stringify({ stations, groups, types }) !== baseline;
+  useSettingsFormGuard(dirty, saving || !!removal?.busy);
   const savedStations = (JSON.parse(baseline).stations as Station[]) || [];
+  const discard = () => {
+    if (saving || removal?.busy) return;
+    const initial = JSON.parse(baseline) as { stations: Station[]; groups: StationGroup[]; types: StepType[] };
+    setStations(initial.stations);
+    setGroups(initial.groups);
+    setTypes(initial.types);
+    setSaved(false);
+    setError('');
+  };
   const members = (id: string) => apiService.getUsers().filter((u) => u.stationId === id && !u.deletedAt).length;
 
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
@@ -396,6 +407,8 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
           <Save className="w-4 h-4" aria-hidden="true" />
           {saving ? 'جارٍ الحفظ…' : 'حفظ'}
         </button>
+        <button type="button" disabled={!dirty || saving || !!removal?.busy} onClick={discard}
+          className={CHILD_ACTION + ' disabled:opacity-50'}>إلغاء التعديلات</button>
       </FormSaveBar>
     </form>
   );

@@ -1107,7 +1107,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
             {activeNav === 'alerts' && <NotificationSettingsView currentUser={currentUser} />}
 
-            {activeNav === 'news-editor' && editorNewsItem && <ArchiveAttachments key={editorNewsItem.id} type="news" recordId={editorNewsItem.id} />}
+            {activeNav === 'news-editor' && editorNewsItem && <ArchiveAttachments key={'news-archive:' + editorNewsItem.id} type="news" recordId={editorNewsItem.id} />}
             {activeNav === 'news-editor' && (
               <NewsEditorView
                 key={editorNewsItem?.id || `new-${newBreaking}-${newNewsStoryId || ''}-${newsSeed?.wireId || ''}-${newsSeed?.diaryId || ''}`}
@@ -1190,7 +1190,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               </div>
             )}
 
-            {activeNav === 'episode-workspace' && activeEpisode && <ArchiveAttachments key={activeEpisode.id} type="episodes" recordId={activeEpisode.id} />}
+            {activeNav === 'episode-workspace' && activeEpisode && <ArchiveAttachments key={'episode-archive:' + activeEpisode.id} type="episodes" recordId={activeEpisode.id} />}
             {activeNav === 'episode-workspace' && activeEpisode && (
               <EpisodeWorkspaceView
                 key={activeEpisode.id}

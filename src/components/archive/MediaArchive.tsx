@@ -1,22 +1,25 @@
-import { Archive, Film, Folder, Play, RefreshCcw, Search, X } from 'lucide-react';
+import { Archive, Film, Folder, Play, RefreshCcw, X } from 'lucide-react';
+import { apiService } from '../../services/api';
 import { confirmDialog } from '../../services/dialogs';
 import { navigateTo } from '../../services/uiEvents';
+import { archiveMediaKind, ArchiveImagePreview, ArchiveThumbnail, type ArchiveMedia } from './ArchiveMediaPreview';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import { ArchiveSearch } from './ArchiveSearch';
+import { archiveSearchRequest, archiveSearchSample, mergeArchiveSearchSample, type ArchiveSearchMode } from './archiveSearchSupport';
 
 const base = '/api/v1/media-archive';
 const button = 'inline-flex max-w-full items-center justify-center gap-1.5 min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600';
 const field = 'min-h-11 min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-500';
 const primary = 'inline-flex max-w-full items-center justify-center gap-1.5 min-h-11 rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60';
 const encoded = encodeURIComponent;
-type Mode = 'materials' | 'storage' | 'transcripts';
+const emptySample: string[][] = [];
 type Target = 'news' | 'episodes' | 'tasks';
-interface Material {
-  materialId: string; title: string; state: string; canPlay: boolean; summary?: string;
+interface Material extends ArchiveMedia {
+  materialId: string; title: string; state: string; canPlay: boolean; summary?: string; tags?: string[];
   matches?: { text: string; startMs: number | null }[];
 }
-interface Entry { id: string; kind: string; name: string; relativePath: string; material: Material | null }
-interface Chosen { id: string; title: string; storage?: boolean; canPlay: boolean; startMs: number | null; endMs: number | null; streamPath?: string }
+interface Entry extends ArchiveMedia { id: string; kind: string; name: string; relativePath: string; material: Material | null; canPlay?: boolean }
+interface Chosen extends ArchiveMedia { id: string; title: string; storage?: boolean; canPlay: boolean; startMs: number | null; endMs: number | null; streamPath?: string }
 interface Attachment { id: string; startMs: number | null; endMs: number | null; removable?: boolean }
 interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean; binding?: string }
 interface Page { items: (Material | Entry)[]; nextCursor: string | null; total?: number; coverage?: string; checkedAt?: string }
@@ -37,12 +40,18 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 const message = (error: unknown) => error instanceof Error ? error.message : 'تعذّر الوصول إلى الأرشيف.';
-const pathFor = (item: Chosen) => (item.storage ? '/storage/files/' : '/materials/') + encoded(item.id);
+const pathFor = (item: Pick<Chosen, 'storage' | 'id'>) => (item.storage ? '/storage/files/' : '/materials/') + encoded(item.id);
+const thumbnailFor = (item: ArchiveMedia, id: string, storage = false) =>
+  item.canThumbnail === false ? undefined : base + pathFor({ id, storage }) + '/thumbnail';
 
 function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds: number) => void }) {
   const [failed, setFailed] = useState(false);
-  return <div>
-    <video controls playsInline preload="metadata" className="max-h-[45vh] w-full rounded-lg bg-black"
+  const [attempt, setAttempt] = useState(0);
+  const audio = archiveMediaKind(item, item.title) === 'audio';
+  const Player = audio ? 'audio' : 'video';
+  return <div className="min-w-0 space-y-2">
+    <Player key={attempt} controls playsInline preload="metadata"
+      className={audio ? 'w-full min-w-0' : 'max-h-[45vh] w-full rounded-lg bg-black'}
       aria-label={item.title} src={base + (item.streamPath ?? pathFor(item) + '/stream')}
       onLoadedMetadata={event => {
         const media = event.currentTarget;
@@ -56,14 +65,19 @@ function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds:
       onPlay={event => { if (failed) event.currentTarget.pause(); }}
       onTimeUpdate={event => { if (item.endMs !== null && event.currentTarget.currentTime >= item.endMs / 1000) event.currentTarget.pause(); }}
       onError={() => setFailed(true)} />
-    {failed && <p role="alert">تعذّر تشغيل الفيديو. تحقّق من اتصال المصدر وصلاحية الوصول.</p>}
+    {failed && <div className="flex flex-wrap items-center gap-2">
+      <p role="alert" className="text-sm text-slate-700">تعذّر تشغيل المادة. تحقق من الاتصال أو من دعم صيغة الملف في المتصفح.</p>
+      <button type="button" className={button} onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>إعادة محاولة التشغيل</button>
+    </div>}
   </div>;
 }
 
 function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) => Promise<void> }) {
-  const [mode, setMode] = useState<Mode>('materials');
+  const [mode, setMode] = useState<ArchiveSearchMode>('materials');
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
+  const [sample, setSample] = useState<{ scope: string; rows: string[][] }>();
+  const [resultRequest, setResultRequest] = useState('');
   const [state, setState] = useState('all');
   const [category, setCategory] = useState('');
   const [tag, setTag] = useState('');
@@ -97,6 +111,15 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   const dateInvalid = mode === 'materials' && !!from && !!to && from > to;
   const filtersActive = mode !== 'storage' && (state !== 'all' || (mode === 'materials' && !!(category || tag || type || from || to)));
   const inputHint = mode === 'storage' ? 'اسم ملف أو مجلد' : mode === 'transcripts' ? 'عبارة من التفريغ' : 'عنوان المادة أو وسمها';
+  const request = archiveSearchRequest({ mode, source, folder: folders.at(-1)?.id || '', deep, state, category, tag, type, from, to, limit }, query, cursor);
+  const requestUrl = request.path + '?' + request.params;
+  const userId = apiService.getCurrentUser()?.id || '';
+  const recentScope = 'media-archive:' + (caps.binding || 'connected') + ':' + mode;
+  const sampleScope = JSON.stringify([userId, caps.binding, request.scope]);
+  const canSearch = !dateInvalid && (mode !== 'storage' || !!source) && (mode !== 'transcripts' || query.length >= 2);
+  const resultCount = !pending && !notice && canSearch && resultRequest === requestUrl && page && !cursor
+    ? page.total ?? (!page.nextCursor ? page.items.length : undefined)
+    : undefined;
   useEffect(() => {
     const controller = new AbortController();
     api<Facets>('/facets', { signal: controller.signal }).then(setFacets).catch(() => {});
@@ -107,33 +130,34 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   }, [caps.storage]);
   useEffect(() => {
     const controller = new AbortController();
-    if (dateInvalid || (mode === 'storage' && !source) || (mode === 'transcripts' && query.length < 2)) { setPage(null); setPending(false); setNotice(''); return; }
-    const params = new URLSearchParams({ q: query, state, category, tag, type, cursor });
-    if (from) params.set('from', String(Date.parse(from + 'T00:00:00Z')));
-    if (to) params.set('to', String(Date.parse(to + 'T23:59:59.999Z')));
-    if (mode === 'materials') params.set('limit', limit);
-    if (mode === 'storage') {
-      if (deep) params.set('deep', '1');
-      params.set('folder', folders.at(-1)?.id || '');
-    }
-    const path = mode === 'storage' ? '/storage/' + encoded(source) + '/entries' : '/' + mode;
+    if (!canSearch) { setPage(null); setPending(false); setNotice(''); return; }
     setPending(true); setPage(null); setNotice('');
-    api<Page>(path + '?' + params, { signal: controller.signal }).then(result => {
-      if (!controller.signal.aborted) setPage(result);
-    }).catch(error => { if (!controller.signal.aborted) setNotice(message(error)); })
-      .finally(() => { if (!controller.signal.aborted) setPending(false); });
+    api<Page>(requestUrl, { signal: controller.signal }).then(result => {
+      if (controller.signal.aborted) return;
+      setPage(result);
+      setResultRequest(requestUrl);
+      const rows = archiveSearchSample(mode, result.items);
+      setSample(previous => ({ scope: sampleScope,
+        rows: mergeArchiveSearchSample(rows, previous?.scope === sampleScope ? previous.rows : emptySample) }));
+    }).catch(error => {
+      if (!controller.signal.aborted) { setSample(undefined); setNotice(message(error)); }
+    }).finally(() => { if (!controller.signal.aborted) setPending(false); });
     return () => controller.abort();
-  }, [mode, query, state, category, tag, type, from, to, dateInvalid, limit, source, folders, deep, cursor, refresh]);
+  }, [requestUrl, sampleScope, canSearch, mode, refresh]);
   useEffect(() => {
     setDetail(null); setDetailNotice('');
     if (!chosen || chosen.storage) return;
     const controller = new AbortController();
-    api<Material>(pathFor(chosen), { signal: controller.signal }).then(setDetail)
+    api<Material>(pathFor(chosen), { signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted) setDetail(value);
+    })
       .catch(error => { if (!controller.signal.aborted) setDetailNotice(message(error)); });
     return () => controller.abort();
   }, [chosen]);
   function first() { setCursor(''); setHistory([]); }
-  function search(event: FormEvent) { event.preventDefault(); first(); setQuery(input.trim()); setRefresh(value => value + 1); }
+  function search(value: string) {
+    first(); setInput(value); setQuery(value); setRefresh(revision => revision + 1);
+  }
   function clearFilters() {
     first();
     setState('all');
@@ -146,11 +170,12 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   }
   function open(item: Chosen, opener: HTMLButtonElement) {
     previewOpener.current = opener;
+    setDetail(null);
     setChosen(item); setDuration(undefined); setPreviewRange(null); setStart(item.startMs == null ? '' : String(item.startMs / 1000)); setEnd('');
     requestAnimationFrame(() => preview.current?.focus());
   }
   function openMaterial(item: Material, opener: HTMLButtonElement, startMs: number | null = null) {
-    open({ id: item.materialId, title: item.title, canPlay: item.canPlay, startMs, endMs: null }, opener);
+    open({ ...item, id: item.materialId, canPlay: item.canPlay, startMs, endMs: null }, opener);
   }
   function closePreview() {
     setChosen(null);
@@ -188,17 +213,14 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
     </header>
     <div className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
       <div role="group" className="flex flex-wrap gap-2" aria-label="نطاق البحث">
-        {([['materials', 'مواد الأرشيف'], ...(caps.storage ? [['storage', 'ملفات التخزين']] : []), ...(caps.transcript ? [['transcripts', 'داخل التفريغ']] : [])] as [Mode, string][]).map(([id, label]) =>
+        {([['materials', 'مواد الأرشيف'], ...(caps.storage ? [['storage', 'ملفات التخزين']] : []), ...(caps.transcript ? [['transcripts', 'داخل التفريغ']] : [])] as [ArchiveSearchMode, string][]).map(([id, label]) =>
           <button type="button" key={id} className={mode === id ? primary : button} aria-pressed={mode === id}
             onClick={() => { first(); setMode(id); setQuery(input.trim()); setChosen(null); }}>{label}</button>)}
       </div>
-      <form onSubmit={search} className="flex min-w-0 flex-wrap items-end gap-2">
-        <label className="flex min-w-0 flex-[1_1_10rem] flex-col gap-1 text-sm font-semibold text-slate-800">عبارة البحث
-          <input type="search" placeholder={inputHint} className={field + ' w-full'} value={input} maxLength={200} onChange={event => setInput(event.target.value)} />
-        </label>
-        <button className={primary}><Search size={16} aria-hidden="true" />بحث</button>
-        {(input || query) && <button type="button" className={button} onClick={() => { first(); setInput(''); setQuery(''); }}><X size={16} aria-hidden="true" />مسح البحث</button>}
-      </form>
+      <ArchiveSearch key={JSON.stringify([userId, recentScope])} userId={userId} recentScope={recentScope} mode={mode}
+        input={input} query={query} placeholder={inputHint} sample={sample?.scope === sampleScope && !dateInvalid ? sample.rows : emptySample}
+        resultCount={resultCount} providerSpelling={mode === 'storage' && deep}
+        onInput={setInput} onSearch={search} onClear={() => search('')} styles={{ field, button, primary }} />
       {mode !== 'storage' && <div className="grid min-w-0 grid-cols-2 items-end gap-2 border-t border-slate-200 pt-3 @xl:grid-cols-4 @4xl:grid-cols-6">
         <select aria-label="حالة المادة" className={field} value={state} onChange={e => { first(); setState(e.target.value); }}>
           <option value="all">كل الحالات</option><option value="active">نشطة</option><option value="archived">مؤرشفة</option>
@@ -259,16 +281,24 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
     <div className={'grid min-w-0 items-start gap-4' + (chosen && !!page?.items.length ? ' @3xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]' : '')}>
     {!!page?.items.length && <ul aria-label="نتائج الأرشيف" className="min-w-0 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
       {page.items.map(item => 'kind' in item ? <li key={item.id} className="flex flex-wrap items-center gap-2 p-3">
+        {item.kind === 'folder' ? <span className="grid h-12 w-20 shrink-0 place-items-center rounded-md bg-slate-100 text-slate-500"><Folder size={20} aria-hidden="true" /></span> :
+          <ArchiveThumbnail key={item.id} src={thumbnailFor(item.material ?? item, item.material?.materialId ?? item.id, !item.material)}
+            kind={archiveMediaKind(item.material ?? item, item.name)} />}
         <span className="min-w-0 flex-1 wrap-anywhere">{item.name}<small className="block" dir="auto">{item.relativePath}</small></span>
         <span className="text-sm">{item.kind === 'folder' ? 'مجلد' : item.material ? 'مسجّل في الأرشيف' : 'غير مسجّل'}</span>
         <button type="button" className={button} onClick={event => {
           if (item.kind === 'folder') browseFolder([...folders, item]);
           else if (item.material) openMaterial(item.material, event.currentTarget);
-          else open({ id: item.id, title: item.name, storage: true, canPlay: Boolean(caps.play), startMs: null, endMs: null }, event.currentTarget);
+          else {
+            const mediaKind = archiveMediaKind(item, item.name);
+            const playable = mediaKind === 'audio' || mediaKind === 'video';
+            open({ ...item, title: item.name, storage: true, mediaKind,
+              canPlay: Boolean(caps.play && (item.canPlay ?? playable)), startMs: null, endMs: null }, event.currentTarget);
+          }
         }}>{item.kind === 'folder' ? <><Folder size={15} aria-hidden="true" />فتح المجلد</> : <><Film size={15} aria-hidden="true" />معاينة</>}</button>
       </li> : <li key={item.materialId} className="space-y-2 p-3">
         <div className="flex flex-wrap items-center gap-3">
-          {item.canPlay && <img className="h-12 w-20 rounded object-cover" alt="" loading="lazy" src={base + '/materials/' + encoded(item.materialId) + '/thumbnail'} onError={event => { event.currentTarget.hidden = true; }} />}
+          <ArchiveThumbnail src={thumbnailFor(item, item.materialId)} kind={archiveMediaKind(item, item.title)} />
           <span className="min-w-0 flex-1 wrap-anywhere font-semibold">{item.title}</span>
           <span className="text-sm">{item.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</span>
           <button type="button" className={button} onClick={event => openMaterial(item, event.currentTarget)}>التفاصيل والمعاينة</button>
@@ -288,9 +318,14 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
       </div>
       {detail?.summary && <p className="wrap-anywhere text-sm text-slate-700">{detail.summary}</p>}
       {!chosen.storage && detail && <p className="text-sm">{detail.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</p>}
-      {chosen.canPlay && <ClipPlayer key={chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
-        item={{ ...chosen, ...previewRange }} onDuration={setDuration} />}
-      {!chosen.canPlay && <p>التشغيل غير متاح لهذه المادة.</p>}
+      {archiveMediaKind(detail ?? chosen, chosen.title) === 'image'
+        ? chosen.canThumbnail === false
+          ? <p className="text-sm text-slate-700">لا تتوفر معاينة لهذه الصورة من مصدر التخزين.</p>
+          : <ArchiveImagePreview key={chosen.id} title={chosen.title} src={base + pathFor(chosen) + '/thumbnail'} />
+        : (detail?.canPlay ?? chosen.canPlay)
+          ? <ClipPlayer key={chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
+            item={{ ...chosen, mediaKind: detail?.mediaKind ?? chosen.mediaKind, ...previewRange }} onDuration={setDuration} />
+          : <p className="text-sm text-slate-700">التشغيل غير متاح لهذا الملف ضمن صلاحياتك أو صيغ المعاينة المدعومة.</p>}
       {!attach && chosen.canPlay && !chosen.storage && detail && caps.binding && <button type="button" className={button}
         onClick={() => navigateTo.emit('/media-projects/' + encoded('archive:' + caps.binding + ':' + chosen.id))}>
         <Film size={15} aria-hidden="true" />إضافة إلى مشروع مونتاج
@@ -369,7 +404,7 @@ export function ArchiveAttachments({ type, recordId }: { type: Target; recordId:
     try {
       const file = await api<Material>(path + '/' + encoded(item.id));
       if (!file.canPlay) { setNotice('التشغيل غير متاح لهذه المادة.'); return; }
-      setOpenItem({ id: file.materialId, title: file.title, canPlay: true, startMs: item.startMs, endMs: item.endMs,
+      setOpenItem({ ...file, id: file.materialId, canPlay: true, startMs: item.startMs, endMs: item.endMs,
         streamPath: path + '/' + encoded(item.id) + '/stream' });
       setNotice('');
     } catch (error) { setOpenItem(null); setNotice(message(error)); }

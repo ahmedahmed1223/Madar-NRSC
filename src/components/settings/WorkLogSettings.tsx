@@ -1,6 +1,7 @@
 import { FormSaveBar } from '../common/FormSaveBar';
 import { useEffect, useState } from 'react';
 import { CopyPlus, Plus, Trash2 } from 'lucide-react';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
@@ -120,6 +121,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
   });
   const scopeDirty = Boolean(draft && preset && JSON.stringify(draft.config) !== JSON.stringify(configValue(preset)));
   useUnsavedChangesGuard(dirty);
+  useSettingsFormGuard(dirty, busy);
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
 
   useEffect(() => {
@@ -132,6 +134,14 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
   function patch(config: Config, templateId = template?.id) {
     setDrafts(previous => ({ ...previous, [config.departmentId]: { config: configValue(config), templateId } }));
     setError('');
+  }
+
+  function discardScope() {
+    if (!preset || busy) return;
+    patch(configValue(preset));
+    setReuse(null);
+    setStarter('');
+    setAnnouncement('أُلغيت تعديلات هذا النطاق.');
   }
 
   function saveFieldPreset(field: WorkLogField) {
@@ -284,6 +294,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
       {error && <p role="alert" className="text-rose-800">{error}</p>}
       {editing && <FormSaveBar saving={busy} status={scopeDirty ? 'لديك تعديلات غير محفوظة في هذا النطاق.' : 'الإعدادات مطابقة للنسخة المحفوظة.'}>
         <button type="submit" className={primary} disabled={busy || !scopeDirty}>حفظ الإعدادات</button>
+        <button type="button" className={formButton} disabled={busy || !scopeDirty} onClick={discardScope}>إلغاء التغييرات</button>
       </FormSaveBar>}
       <p role="status" className="sr-only">{announcement}</p>
     </form>}

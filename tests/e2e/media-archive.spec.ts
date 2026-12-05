@@ -84,6 +84,7 @@ test('browses archive materials and attaches a timed reference without leaving t
     await closePreview.click();
     await expect(itemPreview).toBeFocused();
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('#workspace-navigation')).toHaveAttribute('aria-hidden', 'true');
     await openNav(page, 'مكتبة الوسائط');
     await expect(librarySearch).toBeVisible();
     await expect(archive).toHaveCount(0);
@@ -122,6 +123,50 @@ test('browses archive materials and attaches a timed reference without leaving t
     await page.getByRole('button', { name: 'بدء مشروع بهذا المقطع' }).click();
     await expect(page.getByRole('list', { name: 'مقاطع الخط الزمني' })).toContainText(title);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+test('shows archive and storage thumbnails and previews images with read-only access', async ({ browser }) => {
+  const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX2sAAAAASUVORK5CYII=', 'base64');
+  const material = { materialId: 'id:photo', title: 'صورة من غرفة الأخبار', state: 'archived', canPlay: false, mediaKind: 'image' };
+  const storage = { id: 'id:storage-photo', name: 'صورة ميدانية.png', kind: 'file', relativePath: 'صور/صورة ميدانية.png', material: null };
+  const notAvailable = { ...storage, id: 'id:missing', name: 'صورة بلا معاينة.png', relativePath: 'صور/صورة بلا معاينة.png' };
+  const folder = { id: 'id:folder', name: 'صور', kind: 'folder', relativePath: 'صور', material: null };
+  try {
+    await page.route('**/api/v1/media-archive/**', async route => {
+      const url = new URL(route.request().url());
+      const path = decodeURIComponent(url.pathname);
+      if (path.endsWith('/capabilities')) return route.fulfill({ json: { enabled: true, storage: true, play: false } });
+      if (path.endsWith('/facets')) return route.fulfill({ json: { categories: [], tags: [], types: [] } });
+      if (path.endsWith('/materials')) return route.fulfill({ json: { items: [material], total: 1 } });
+      if (path.endsWith('/materials/id:photo')) return route.fulfill({ json: material });
+      if (path.endsWith('/storage/sources')) return route.fulfill({ json: { items: [{ id: 'source', label: 'Dropbox' }] } });
+      if (path.endsWith('/storage/source/entries')) return route.fulfill({ json: { items: url.searchParams.get('folder') ? [storage, notAvailable] : [folder] } });
+      if (path.endsWith('/id:photo/thumbnail') || path.endsWith('/id:storage-photo/thumbnail')) {
+        return route.fulfill({ contentType: 'image/png', body: pixel });
+      }
+      return route.fulfill({ status: 404, json: {} });
+    });
+    await page.goto('/media-archive');
+    const list = page.getByRole('list', { name: 'نتائج الأرشيف' });
+    const loaded = (image: ReturnType<typeof page.locator>) => expect.poll(() => image.evaluate(element =>
+      (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    const materialRow = list.getByRole('listitem').filter({ hasText: material.title });
+    await loaded(materialRow.locator('img'));
+    await materialRow.getByRole('button', { name: 'التفاصيل والمعاينة' }).click();
+    await loaded(page.getByRole('img', { name: material.title }));
+    await page.getByRole('button', { name: 'إغلاق المعاينة' }).click();
+    await page.getByRole('button', { name: 'ملفات التخزين', exact: true }).click();
+    await page.getByRole('button', { name: 'فتح المجلد' }).click();
+    const storageRow = list.getByRole('listitem').filter({ hasText: storage.name });
+    await loaded(storageRow.locator('img'));
+    await storageRow.getByRole('button', { name: 'معاينة' }).click();
+    await loaded(page.getByRole('img', { name: storage.name }));
+    await list.getByRole('listitem').filter({ hasText: notAvailable.name }).getByRole('button', { name: 'معاينة' }).click();
+    await expect(page.getByText('لا تتوفر معاينة لهذه الصورة من مصدر التخزين.')).toBeVisible();
+    await expect(page.locator('main video, main audio')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await close(); }
 });

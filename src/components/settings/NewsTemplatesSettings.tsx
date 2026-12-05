@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { apiService } from '../../services/api';
+import { dataStore } from '../../services/dataStore';
 import { confirmSaved } from '../../services/confirmSave';
 import { confirmDialog } from '../../services/dialogs';
 import { newId } from '../../shared/ids';
 import { settingsError } from '../../shared/settings';
 import { SINGLETON_ID } from '../../shared/collections';
 import { useFormDraft } from '../../hooks/useFormDraft';
-import { DraftStatus } from '../common/DraftStatus';
+import { FormSaveBar } from '../common/FormSaveBar';
+import { SettingsDiscardButton } from './SettingsDiscardButton';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 
 export function NewsTemplatesSettings() {
   const [templates, setTemplates] = useState(() => apiService.getSettings().newsTemplates || []);
@@ -18,6 +21,15 @@ export function NewsTemplatesSettings() {
     if (Array.isArray(recovered) && recovered.every(item => item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.body === 'string')) setTemplates(recovered);
   });
   const dirty = JSON.stringify(templates) !== JSON.stringify(baseline);
+  const discard = () => {
+    const confirmed = dataStore.confirmedRow('settings', SINGLETON_ID);
+    const current = confirmed ? (confirmed.d.newsTemplates || []) as typeof baseline : baseline;
+    setBaseline(current);
+    setTemplates(current);
+    setError('');
+    draft.clearDraft(current);
+  };
+  useSettingsFormGuard(dirty, saving, discard);
   const save = async () => {
     if (saving) return;
     if (JSON.stringify(apiService.getSettings().newsTemplates || []) !== JSON.stringify(baseline)) {
@@ -38,7 +50,6 @@ export function NewsTemplatesSettings() {
   };
   return <section className="space-y-4 border-t border-slate-200 pt-5" aria-label="قوالب الأخبار">
     <h2 className="text-lg font-bold">قوالب الأخبار</h2>
-    <DraftStatus draft={draft} />
     <fieldset disabled={saving} aria-label="تحرير قوالب الأخبار" className="space-y-4">
       {templates.length === 0 && <p className="text-sm text-slate-600">لا توجد قوالب أخبار مخصصة</p>}
       {templates.map((template, index) => <div key={template.id} className="space-y-2 border-b border-slate-200 pb-4">
@@ -50,10 +61,9 @@ export function NewsTemplatesSettings() {
       </div>)}
       <button type="button" disabled={templates.length >= 20} onClick={() => setTemplates(items => [...items, { id: newId('template'), name: '', body: '' }])} className="min-h-11 flex items-center gap-2 text-blue-700 disabled:opacity-50"><Plus className="w-4 h-4" />إضافة قالب أخبار</button>
     </fieldset>
-    {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-    <div className="flex flex-wrap gap-3">
+    <FormSaveBar draft={draft} saving={saving} error={error} status={dirty ? 'تغييرات غير محفوظة' : undefined}>
       <button type="button" disabled={!dirty || saving} onClick={() => void save()} className="min-h-11 px-4 rounded-lg bg-blue-600 text-white inline-flex items-center gap-2 disabled:opacity-50"><Save className="w-4 h-4" />{saving ? 'جارٍ الحفظ...' : 'حفظ قوالب الأخبار'}</button>
-      <button type="button" disabled={!dirty || saving} onClick={() => { setTemplates(baseline); setError(''); }} className="min-h-11 px-3 text-slate-700">إلغاء تغييرات القوالب</button>
-    </div>
+      <SettingsDiscardButton disabled={!dirty || saving} onDiscard={discard} label="إلغاء تغييرات القوالب" />
+    </FormSaveBar>
   </section>;
 }

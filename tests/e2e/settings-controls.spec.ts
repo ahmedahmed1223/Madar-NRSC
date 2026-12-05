@@ -157,3 +157,50 @@ test('rejected settings save keeps entered values and does not announce success'
   await expect(success).not.toBeVisible();
   await close();
 });
+
+test('editorial settings stay local until save, cancel restores them and leaving warns', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const persisted = async () => {
+    const response = await page.request.get('/api/v1/data');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).collections.settings[0].d.editorialPublishing;
+  };
+  try {
+    await openNav(page, 'الإعدادات');
+    await openSettingsSection(page, 'الأخبار والتحرير');
+    const stylebook = page.getByRole('region', { name: 'دليل الأسلوب والنشر الرقمي' });
+    const tags = stylebook.getByLabel('الوسوم المفضلة لـ X وTelegram');
+    const save = stylebook.getByRole('button', { name: 'حفظ دليل الأسلوب والوسوم' });
+    const discard = stylebook.getByRole('button', { name: 'إلغاء التغييرات', exact: true });
+    const originalTags = await tags.inputValue();
+    const original = await persisted();
+    await expect(save).toBeDisabled();
+    await expect(discard).toBeDisabled();
+
+    await tags.fill('#إعدادات_اختبار');
+    await stylebook.getByRole('button', { name: 'إضافة قاعدة عبارة' }).click();
+    await expect(stylebook.getByRole('status')).toHaveText('تغييرات غير محفوظة');
+    expect(await persisted()).toEqual(original);
+    await discard.click();
+    await expect(tags).toHaveValue(originalTags);
+    await expect(save).toBeDisabled();
+    expect(await persisted()).toEqual(original);
+
+    await tags.fill('#تغييرات_معلقة');
+    await openSettingsSection(page, 'تفضيلات هذا الجهاز');
+    const warning = page.getByRole('alertdialog', { name: 'تغييرات غير محفوظة' });
+    await warning.getByRole('button', { name: 'البقاء في القسم' }).click();
+    await expect(tags).toHaveValue('#تغييرات_معلقة');
+    await openSettingsSection(page, 'تفضيلات هذا الجهاز');
+    await warning.getByRole('button', { name: 'تجاهل التغييرات' }).click();
+    await openSettingsSection(page, 'الأخبار والتحرير');
+    await expect(tags).toHaveValue(originalTags);
+
+    await tags.fill('#إعدادات_اختبار');
+    await save.click();
+    await expect(save).toBeDisabled();
+    await expect.poll(async () => (await persisted())?.preferredTags).toEqual(['#إعدادات_اختبار']);
+    await page.reload();
+    await expect(tags).toHaveValue('#إعدادات_اختبار');
+  } finally { await close(); }
+});

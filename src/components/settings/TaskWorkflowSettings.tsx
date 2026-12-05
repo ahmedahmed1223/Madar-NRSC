@@ -8,6 +8,8 @@ import type { TaskWorkflowRules } from '../../shared/taskWorkflow';
 import { buildTaskStatusGraph } from '../../shared/workflowGraph';
 import { WorkflowFlowchart } from '../workflow/WorkflowFlowchart';
 import { TaskCustomizationPanel } from './TaskCustomizationPanel';
+import { SettingsDiscardButton } from './SettingsDiscardButton';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 
 const RULES = [
   { key: 'requireReview', label: 'اشتراط المراجعة قبل إكمال المهمة', hint: 'تنتقل المهمة إلى المراجعة، ثم يقرّ مسؤولو المهام الإكمال بعد المراجعة.' },
@@ -33,6 +35,7 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
   const [error, setError] = useState('');
   const current = apiService.getSettings().taskWorkflow;
   const dirty = Object.keys(draft).length > 0;
+  useSettingsFormGuard(dirty, saving);
 
   const toggle = (key: (typeof RULES)[number]["key"], checked: boolean) => {
     setDraft(previous => {
@@ -105,7 +108,12 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
           <button type="submit" disabled={saving || !dirty} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-xs font-bold text-white disabled:opacity-50">
             <Save aria-hidden="true" className="size-4" /> حفظ قواعد سير العمل
           </button>
-          <p role="status" className="text-xs text-slate-700">{saving ? 'بانتظار تأكيد الخادم' : message}</p>
+          <SettingsDiscardButton disabled={saving || !dirty} onDiscard={() => {
+            setDraft({});
+            setMessage('');
+            setError('');
+          }} />
+          <p role="status" className="text-xs text-slate-700">{saving ? 'بانتظار تأكيد الخادم' : message || (dirty ? 'تغييرات غير محفوظة' : '')}</p>
         </div>
         {error && <p role="alert" className="text-xs font-bold text-rose-800">{error}</p>}
       </form>}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSettingsFormGuard } from '../hooks/useSettingsFormGuard';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 import { confirmDialog } from '../services/dialogs';
 import { cgEndpointOrigin } from '../shared/cgEndpoint';
@@ -61,6 +62,14 @@ function CgStationSettingsForm({ stationId, initial, onEdit, subject }: {
   const command = useCgCommand();
   const dirty = !!token.trim() || JSON.stringify(settings) !== JSON.stringify(baseline);
   useEffect(() => onEdit(dirty, command.busy), [dirty, command.busy, onEdit]);
+  useSettingsFormGuard(dirty, command.busy);
+
+  function discard() {
+    setSettings(baseline);
+    setToken('');
+    setMessage('');
+    command.clearError();
+  }
   const save = () => command.run(async () => {
     setMessage('');
     const saved = await cgCommand<CgSettings>(stationId, '/settings', {
@@ -147,6 +156,7 @@ function CgStationSettingsForm({ stationId, initial, onEdit, subject }: {
     {message && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{message}</p>}
     <FormSaveBar status={command.busy ? 'جارٍ تنفيذ الإجراء…' : dirty ? 'تعديلات بانتظار الحفظ' : undefined}>
       <button type="submit" className={cgPrimary} disabled={command.busy || !dirty}>حفظ الإعدادات</button>
+      <button type="button" className={cgButton} disabled={command.busy || !dirty} onClick={discard}>إلغاء التغييرات</button>
       <button type="button" className={cgButton} disabled={command.busy || !settings.hasToken} onClick={() => void test()}>اختبار الاتصال المحفوظ</button>
     </FormSaveBar>
   </form>;

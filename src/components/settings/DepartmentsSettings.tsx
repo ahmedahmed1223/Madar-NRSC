@@ -1,4 +1,5 @@
 import { FormSaveBar } from '../common/FormSaveBar';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { confirmNamedChanges } from '../../services/dialogs';
 import { useEffect, useMemo, useState } from 'react';
 import { GitBranch, List, Plus, Save, Search } from 'lucide-react';
@@ -62,6 +63,15 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
     select(id);
   };
   const dirty = JSON.stringify(list) !== baseline;
+  useSettingsFormGuard(dirty, saving);
+  const discard = () => {
+    if (saving) return;
+    const initial = JSON.parse(baseline) as Department[];
+    setList(initial);
+    setSelectedId(previous => initial.some(department => department.id === previous) ? previous : initial[0]?.id);
+    setError('');
+    setSaved(false);
+  };
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   const stations = stationsOf(apiService.getSettings());
   const people = apiService.getUsers().filter((u) => !u.deletedAt && u.isActive !== false).sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
@@ -225,7 +235,9 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
           <Save className="w-4 h-4" aria-hidden="true" />
           {saving ? 'جارٍ الحفظ…' : 'حفظ الأقسام'}
         </button>
-        {conflict && <button type="button" className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" onClick={() => {
+        {!conflict && <button type="button" disabled={!dirty || saving} onClick={discard}
+          className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold disabled:opacity-50">إلغاء التعديلات</button>}
+        {conflict && <button type="button" disabled={saving} className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" onClick={() => {
           const latest = departmentsOf(apiService.getSettings());
           setList(latest);
           setBaseline(JSON.stringify(latest));
