@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { authClient, SessionInfo } from './services/authClient';
 import { dataStore } from './services/dataStore';
@@ -17,7 +18,7 @@ import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel
 const OfflineWorkLog = lazy(() => import('./components/tasks/OfflineWorkLog').then(module => ({ default: module.OfflineWorkLog })));
 const App = lazy(() => import('./App'));
 
-type Phase = 'checking' | 'login' | 'change-password' | 'loading-data' | 'ready' | 'error' | 'offline';
+type Phase = 'checking' | 'login' | 'change-password' | 'loading-data' | 'ready' | 'error' | 'offline' | 'signing-out';
 
 const FullScreenMessage: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="theme-fixed min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans text-white" dir="rtl">
@@ -208,10 +209,11 @@ export default function AppShell() {
         outcome = await authClient.logout(() => {
           const session = authClient.getSession();
           if (session) interruptNewsTrashMoves(session);
+          // Unmount the authenticated workspace before clearing its session and local copies.
+          flushSync(() => { lockWorkLog(); setPhase('signing-out'); });
           dataStore.stop();
         });
         if (outcome === 'cancelled') return;
-        lockWorkLog();
       } catch {
         setLogoutError('تعذر إكمال تسجيل الخروج. تحقق من الاتصال ثم أعد المحاولة.');
         return;
@@ -237,7 +239,7 @@ export default function AppShell() {
   };
 
   const offlineWorkLog = workLogStarted && <div hidden={!workLogOpen} className="fixed inset-0 z-[120]">
-    <Suspense fallback={<FullScreenMessage><span role="status">جارٍ فتح السجل المحلي…</span></FullScreenMessage>}>
+    <Suspense fallback={workLogOpen ? <FullScreenMessage><span role="status">جارٍ فتح السجل المحلي…</span></FullScreenMessage> : null}>
       <OfflineWorkLog visible={workLogOpen} currentUserId={authClient.getSession()?.user.id}
         canVerifyOnline={phase === 'ready'} initialTab={offlineTab} close={() => setWorkLogOpen(false)}
         automatic={automaticOffline} onAutomaticChange={changeAutomaticOffline} onReadiness={setWorkLogStatus} />
@@ -245,6 +247,7 @@ export default function AppShell() {
   </div>;
 
   const screen = (content: React.ReactNode) => <><div inert={workLogOpen || undefined}>{content}</div>{offlineWorkLog}</>;
+  if (phase === 'signing-out') return <FullScreenMessage><span role="status">جارٍ إكمال تسجيل الخروج…</span></FullScreenMessage>;
   if (phase === 'checking' || phase === 'loading-data') {
     return screen(
       <FullScreenMessage>

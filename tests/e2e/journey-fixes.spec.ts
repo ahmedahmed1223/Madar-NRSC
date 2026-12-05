@@ -197,7 +197,7 @@ test('news button save stays in the editor like Ctrl+S and offers explicit save-
   await page.locator('button[title="تحرير الخبر"]').first().click();
   await page.getByRole('button', { name: 'حفظ التغييرات', exact: true }).click();
   await expect(page.locator('#news-headline-input')).toBeVisible();
-  await expect(page.locator('header')).not.toContainText('متصل ومحفوظ');
+  await expect(page.getByRole('banner')).not.toContainText('متصل ومحفوظ');
   await page.getByRole('button', { name: 'حفظ وإغلاق', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'الأخبار', exact: true })).toBeVisible();
   expect(errors).toEqual([]);

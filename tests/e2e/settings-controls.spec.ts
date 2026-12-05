@@ -95,9 +95,9 @@ test('station timezone changes the clock and entered dates, and persists after r
   await page.getByRole('button', { name: 'حفظ الإعدادات العامة', exact: true }).click();
   await page.getByRole('button', { name: 'اعتماد التوقيت', exact: true }).click();
   await expect(page.getByText('تم حفظ إعدادات النظام وتطبيقها بنجاح على غرفة الأخبار ولوحة التحكم.', { exact: true })).toBeVisible();
-  await expect(page.locator('header')).toContainText('بتوقيت المحطة');
+  await expect(page.getByRole('banner')).toContainText('بتوقيت المحطة');
   const hour = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Tokyo', hour: '2-digit', hourCycle: 'h23' }).format(new Date());
-  await expect(page.locator('header')).toContainText(`${hour}:`);
+  await expect(page.getByRole('banner')).toContainText(`${hour}:`);
   await page.reload();
   await expect(page.locator('#station-timezone-input')).toHaveValue('Asia/Tokyo');
   await page.setViewportSize({ width: 390, height: 844 });
