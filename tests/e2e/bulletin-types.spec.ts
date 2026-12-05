@@ -27,6 +27,20 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
     await term.getByRole('textbox', { name: 'الاسم الظاهر' }).fill('تقرير متابعة ميدانية');
     await term.getByRole('button', { name: 'حفظ الاسم' }).click();
     await expect(stories.getByText('SP-1', { exact: true })).toBeVisible();
+    await stories.getByRole('button', { name: 'حقول تقرير متابعة ميدانية', exact: true }).click();
+    const fields = page.getByRole('dialog', { name: 'حقول تقرير متابعة ميدانية' });
+    await fields.getByRole('button', { name: 'إضافة حقل' }).click();
+    await fields.getByLabel('اسم الحقل').fill('مكان التصوير');
+    await fields.getByLabel('مطلوب عند الإرسال للمراجعة').check();
+    await fields.getByRole('button', { name: 'إضافة حقل' }).click();
+    await fields.getByLabel('اسم الحقل').last().fill('المراسل الميداني');
+    const moveUp = fields.getByRole('button', { name: 'تحريك المراسل الميداني لأعلى' });
+    await moveUp.press('Enter');
+    await expect(moveUp).toBeFocused();
+    await expect(moveUp).toBeDisabled();
+    await expect(fields.getByLabel('اسم الحقل').first()).toHaveValue('المراسل الميداني');
+    await fields.getByRole('button', { name: 'حفظ الحقول' }).click();
+    await expect(fields).toBeHidden();
 
     await page.goto('/bulletins');
     const day = page.getByRole('tab', { name: 'نشرات اليوم' });
@@ -67,14 +81,23 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
     await expect(editor.getByText('SP-1', { exact: true })).toBeVisible();
     await expect(editor.getByText('تقرير متابعة ميدانية', { exact: true })).toBeVisible();
     await editor.locator('#story-slug').fill('متابعة من الميدان');
-    await page.keyboard.press('Control+s');
+    const selectedType = await editor.getByLabel('نوع القصة', { exact: true }).inputValue();
+    const filmingPlace = editor.getByLabel('مكان التصوير (مطلوب للمراجعة)');
+    await expect(editor.getByRole('group', { name: 'حقول تقرير متابعة ميدانية' }).getByRole('textbox').first()).toHaveAccessibleName('المراسل الميداني');
+    await filmingPlace.fill('محطة الشمال');
+    await editor.getByLabel('نوع القصة', { exact: true }).selectOption('READER');
+    await expect(filmingPlace).toHaveCount(0);
+    await editor.getByLabel('نوع القصة', { exact: true }).selectOption(selectedType);
+    await expect(filmingPlace).toHaveValue('محطة الشمال');
+    await filmingPlace.press('Control+s');
     await expect(editor).not.toBeVisible();
     const tableStory = page.getByRole('row').filter({ hasText: 'متابعة من الميدان' });
     await expect(tableStory.getByText('تقرير متابعة ميدانية', { exact: true }).filter({ visible: true })).toBeVisible();
     await expect.poll(async () => {
       const data = await (await page.request.get('/api/v1/data')).json();
-      return data.collections.bulletinStories.find((row: { d: { slug: string } }) => row.d.slug === 'متابعة من الميدان')?.d;
-    }).toMatchObject({ type: 'PKG', storyKindId: expect.stringMatching(/^bsk-/) });
+      const saved = data.collections.bulletinStories.find((row: { d: { slug: string } }) => row.d.slug === 'متابعة من الميدان')?.d;
+      return saved && { type: saved.type, variant: saved.storyKindId, values: Object.values(saved.customFieldValues?.[selectedType] || {}) };
+    }).toEqual({ type: 'PKG', variant: selectedType, values: ['محطة الشمال'] });
 
     await page.goto('/settings/bulletins');
     await types.getByRole('button', { name: 'تعديل نشرة محلية صباحية', exact: true }).click();

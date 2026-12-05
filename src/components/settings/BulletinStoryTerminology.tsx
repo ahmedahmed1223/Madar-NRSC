@@ -7,6 +7,7 @@ import {
   normalizeBulletinStoryCode, type BulletinTypeSettings, type StoryType,
 } from '../../shared/bulletins';
 import { Modal } from '../common/Modal';
+import { BulletinFieldSettings } from './BulletinFieldSettings';
 
 const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900';
 const primary = 'inline-flex min-h-11 items-center gap-2 justify-self-start rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50';
@@ -22,6 +23,7 @@ export function BulletinStoryTerminology({ settings, canEdit, busy, save }: {
 }) {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [editing, setEditing] = useState<Choice>();
+  const [fieldType, setFieldType] = useState<Choice>();
   const [changes, setChanges] = useState<Draft>(emptyDraft);
   const [feedback, setFeedback] = useState('');
   const list = bulletinStoryChoices(settings);
@@ -80,15 +82,19 @@ export function BulletinStoryTerminology({ settings, canEdit, busy, save }: {
           </div>
           {item.id !== item.base && <p className="mt-0.5 text-xs text-slate-600">الأساس · {bases.find(base => base.id === item.base)?.name}</p>}
         </div>
-        {canEdit && <button type="button" disabled={busy} title={'تعديل ' + item.name} aria-label={'تعديل ' + item.name}
+        {canEdit && <div className="flex shrink-0 items-center gap-2"><button type="button" disabled={busy} aria-label={'حقول ' + item.name}
+          className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold" onClick={() => setFieldType(item)}>الحقول</button>
+          <button type="button" disabled={busy} title={'تعديل ' + item.name} aria-label={'تعديل ' + item.name}
           className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 text-slate-800 hover:bg-slate-50"
           onClick={() => {
             setFeedback('');
             setEditing(item);
             setChanges({ name: item.name, code: item.code, base: item.base });
-          }}><Pencil size={16} aria-hidden="true" /></button>}
+          }}><Pencil size={16} aria-hidden="true" /></button></div>}
       </li>)}
     </ul>
+    {canEdit && fieldType && <BulletinFieldSettings typeId={fieldType.id} typeName={fieldType.name} initial={settings.bulletinStoryFields?.[fieldType.id] ?? []}
+      busy={busy} save={save} onClose={() => setFieldType(undefined)} />}
     {editing && <Modal isOpen title="تعديل مصطلح القصة" maxWidth="md" onClose={() => { if (!busy) setEditing(undefined); }}>
       <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void saveTerm(changes, editing); }}>
         <TermFields value={changes} onChange={setChanges} busy={busy} editing />

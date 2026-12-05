@@ -1,4 +1,6 @@
 import { EditLeaseNotice } from '../common/EditLeaseNotice';
+import { TaskCustomFieldInput } from '../tasks/TaskCustomFieldInput';
+import type { StoryFieldValues } from '../../shared/bulletinStoryFields';
 import { countLabel } from '../../shared/arabicPlural';
 import { LongTextField } from '../common/TextSizeControls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -95,6 +97,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
   const [slug, setSlug] = useState('');
   const [type, setType] = useState<StoryType>('READER');
   const [storyKindId, setStoryKindId] = useState<string>();
+  const [customFieldValues, setCustomFieldValues] = useState<StoryFieldValues>({});
   const [remoteGuest, setRemoteGuest] = useState<BulletinRemoteGuest>();
   const [anchorName, setAnchorName] = useState('');
   const [script, setScript] = useState('');
@@ -121,6 +124,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
     setSlug(value.slug || '');
     setType(value.type || 'READER');
     setStoryKindId(value.storyKindId);
+    setCustomFieldValues(value.customFieldValues ?? {});
     setRemoteGuest(value.remoteGuest);
     setAnchorName(value.anchorName || '');
     setScript(value.script || '');
@@ -145,6 +149,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
   }, [story?.id, isOpen]);
 
   const editorialSettings = apiService.getSettings();
+  const fieldType = storyKindId || type;
+  const customFields = editorialSettings.bulletinStoryFields?.[fieldType] ?? [];
   const meta = bulletinStoryPresentation({ type, storyKindId }, editorialSettings);
   const timing = storyTiming({ type, script, clipSeconds: Number(clipSeconds) || 0, manualSeconds: Number(manualSeconds) || 0 });
   const clip = useMemo(() => (clipMediaId ? apiService.getMedia().find((m) => m.id === clipMediaId) : undefined), [clipMediaId]);
@@ -161,6 +167,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
     slug: slug.trim(),
     type,
     storyKindId,
+    ...(Object.keys(customFieldValues).length ? { customFieldValues } : {}),
     remoteGuest: type === 'LIVE' || type === 'PHONE' ? remoteGuest : undefined,
     anchorName: anchorName.trim() || undefined,
     script,
@@ -172,9 +179,10 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
   });
 
   const recovery = useFormDraft(`bulletin-story:${currentUser.id}:${story?.id || bulletin.id}`, isOpen && canEdit && initialized === (story?.id || `new:${bulletin.id}`),
-    { slug, type, storyKindId, script, anchorName, clipMediaId: clipMediaId || '', clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
+    { slug, type, storyKindId, customFieldValues, script, anchorName, clipMediaId: clipMediaId || '', clipSeconds, manualSeconds, graphics, directorNotes, newsStamp: newsStamp || '', sourceSnapshot: sourceSnapshot ?? '', remoteGuest, base, pendingId },
     value => {
       setSlug(value.slug); setType(value.type); setStoryKindId(value.storyKindId); setScript(value.script); setAnchorName(value.anchorName);
+      if (value.customFieldValues) setCustomFieldValues(value.customFieldValues);
       setClipMediaId(value.clipMediaId || undefined); setClipSeconds(value.clipSeconds); setManualSeconds(value.manualSeconds);
       setGraphics(value.graphics); setDirectorNotes(value.directorNotes); setNewsStamp(value.newsStamp || undefined); setSourceSnapshot(value.sourceSnapshot || undefined);
       setRemoteGuest(value.remoteGuest);
@@ -411,6 +419,14 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
               <span className="text-slate-600">{meta.hint}</span>
             </div>
           </div>
+          {customFields.some(field => !field.archived || customFieldValues[fieldType]?.[field.id] !== undefined) &&
+            <fieldset className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
+              <legend className="px-1 text-sm font-semibold text-slate-800">حقول {meta.name}</legend>
+              {customFields.filter(field => !field.archived || customFieldValues[fieldType]?.[field.id] !== undefined).map(field =>
+                <TaskCustomFieldInput key={field.id} field={{ ...field, label: field.label + (field.archived ? ' (مؤرشف)' : field.requiredForReview ? ' (مطلوب للمراجعة)' : '') }}
+                  value={customFieldValues[fieldType]?.[field.id]} disabled={!canEdit || saving || field.archived}
+                  onChange={value => setCustomFieldValues(previous => ({ ...previous, [fieldType]: { ...previous[fieldType], [field.id]: value } }))} />)}
+            </fieldset>}
           {story && (type === 'LIVE' || type === 'PHONE') && <BulletinGuestFields value={remoteGuest} onChange={setRemoteGuest} story={story} bulletinId={bulletin.id} editorId={bulletin.editorId} disabled={!canEdit || saving} />}
 
           {meta.read && (
