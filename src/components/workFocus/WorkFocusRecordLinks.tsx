@@ -65,7 +65,9 @@ function RecordLinks({ kind, recordId }: { kind: WorkFocusRecordKind; recordId: 
           {data.linked.map(focus => <li key={focus.id} className="flex items-start justify-between gap-2 rounded-lg bg-slate-50">
             <a className={button + ' min-w-0 text-start [overflow-wrap:anywhere]'}
               href={'/work-focus/' + encodeURIComponent(focus.id)} target="_blank" rel="noopener"
-              aria-label={focus.title + ' (يفتح في تبويب جديد)'}>{focus.title}</a>
+              aria-label={focus.title + ' (يفتح في تبويب جديد)'}>{focus.title}
+              {focus.category && <small className="rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-800">{focus.category.name}</small>}
+            </a>
             {focus.canUnlink && <button type="button" aria-label={'إزالة ربط ' + focus.title} title="إزالة الربط" disabled={busy}
               className="grid min-h-11 min-w-11 shrink-0 place-items-center rounded-lg text-rose-700 hover:bg-rose-50 disabled:opacity-50"
               onClick={async () => {
@@ -80,7 +82,7 @@ function RecordLinks({ kind, recordId }: { kind: WorkFocusRecordKind; recordId: 
             <select aria-label="اختر محددًا" className="min-h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-2" disabled={busy}
               value={selection} onChange={event => setSelection(event.target.value)}>
               <option value="">المحددات الجارية المتاحة</option>
-              {data.available.map(focus => <option key={focus.id} value={focus.id}>{focus.title}</option>)}
+              {data.available.map(focus => <option key={focus.id} value={focus.id}>{focus.title}{focus.category ? ' · ' + focus.category.name : ''}</option>)}
             </select>
           </label>
           <button type="button" className={button + ' border border-slate-300'} disabled={!selection || busy}

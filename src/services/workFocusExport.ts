@@ -4,7 +4,7 @@ import { spreadsheetZip } from '../shared/spreadsheetWorkbook';
 export async function exportWorkFocus(focus: WorkFocus, totals: WorkFocusDetail['totals'], rows: string[][]) {
   const spreadsheet = spreadsheetZip([
     { title: 'المحدد', widths: [24, 55], rows: [
-      ['البند', 'القيمة'], ['العنوان', focus.title], ['النتيجة المتوقعة', focus.expectedOutcome],
+      ['البند', 'القيمة'], ['العنوان', focus.title], ['التصنيف', focus.category?.name ?? 'بدون تصنيف'], ['النتيجة المتوقعة', focus.expectedOutcome],
       ['تاريخ البدء', focus.startsOn], ['تاريخ الانتهاء', focus.endsOn],
       ['المرتبطة', totals.linked], ['المكتملة', totals.completed], ['المعتمدة', totals.approved], ['المتأخرة', totals.overdue],
       ['السجلات المدرجة بعد التصفية', rows.length],

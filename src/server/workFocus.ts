@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { newId } from '../shared/ids';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
-import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_STATES, type WorkFocus, type WorkFocusRecordLinks } from '../shared/workFocus';
+import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_STATES, type WorkFocus, type WorkFocusCategory, type WorkFocusRecordLinks } from '../shared/workFocus';
 import { readWorkFocusCatalog, WORK_FOCUS_CATALOG_KEY as catalogKey } from './workLogFocus';
+import { focusCategoryKey, readFocusCategories, WORK_FOCUS_CATEGORIES_KEY } from './workFocusCategories';
 import { focusScope } from './workFocusScope';
 import { linkTotals, recordReader, sourceTarget, targetKey, type FocusTarget } from './workFocusRecords';
 import type { AuthContext } from './auth';
@@ -12,10 +13,15 @@ import type { NewsroomDatabase } from './db';
 const id = z.string().trim().min(1).max(160);
 const ids = z.array(id).max(100).refine(values => new Set(values).size === values.length);
 const fields = z.object({ title: z.string().trim().min(1).max(140), description: z.string().trim().max(4000).optional(),
-  expectedOutcome: z.string().trim().max(2000).optional(), stationIds: ids, departmentIds: ids, startsOn: z.iso.date(),
+  expectedOutcome: z.string().trim().max(2000).optional(), categoryId: id.nullable().optional(), stationIds: ids, departmentIds: ids, startsOn: z.iso.date(),
   endsOn: z.iso.date(), priority: z.enum(['NORMAL', 'URGENT']), state: z.enum(WORK_FOCUS_STATES) }).strict();
 const patch = fields.partial().extend({ revision: z.number().int().positive() }).strict();
 const ref = z.object({ kind: z.enum(WORK_FOCUS_RECORD_KINDS), recordId: id.regex(ENTITY_ID_PATTERN).refine(value => value !== '.' && value !== '..') }).strict();
+const categoryName = z.string().trim().min(1).max(90).refine(name => !!focusCategoryKey(name));
+const categoryCreate = z.object({ name: categoryName }).strict();
+const categoryPatch = z.object({
+  name: categoryName.optional(), archived: z.boolean().optional(), revision: z.number().int().positive(),
+}).strict().refine(value => value.name !== undefined || value.archived !== undefined);
 const linksKey = (id: string) => 'work-focus:v1:links:' + id;
 const inverseKey = (target: FocusTarget) => 'work-focus:v1:record:' + targetKey(target);
 
@@ -24,10 +30,19 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
   const read = <T>(key: string): T[] => JSON.parse(db.getMeta(key) || '[]');
   const catalog = (locked = false) => readWorkFocusCatalog(db, locked);
   const fail = (status: number, message: string): never => { throw error(status, message); };
+  const validateCategory = (categoryId?: string | null, previousId?: string | null) => {
+    if (!categoryId || categoryId === previousId) return;
+    if (!readFocusCategories(db, true).some(category => category.id === categoryId && !category.archived))
+      fail(422, 'اختر تصنيفًا نشطًا من القائمة');
+  };
   const request = (auth: AuthContext) => {
     const scope = focusScope(auth, db.getRow('settings', 'singleton')?.d);
     const record = recordReader(db, auth, scope);
-    const identified = (focus: WorkFocus): WorkFocus => ({ ...focus, canManage: scope.manages(focus) });
+    const categories = readFocusCategories(db);
+    const byCategory = new Map(categories.map(category => [category.id, category]));
+    const identified = (focus: WorkFocus): WorkFocus => ({ ...focus, canManage: scope.manages(focus),
+      ...(focus.categoryId && { category: byCategory.get(focus.categoryId) }),
+    });
     const covers = (focus: WorkFocus, date: string) => date >= focus.startsOn && date <= focus.endsOn;
     const acceptsLinks = (focus: WorkFocus, date = scope.today) => focus.state === 'OPEN' && covers(focus, date);
     const find = (all: WorkFocus[], id: string) => all.find(item => item.id === id && scope.visible(item)) ?? fail(404, 'المحدد غير متاح');
@@ -50,13 +65,43 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
       }
       return result;
     }
-    return { scope, record, identified, covers, acceptsLinks, find, forRecord, targetRecord };
+    return { scope, record, identified, categories, covers, acceptsLinks, find, forRecord, targetRecord };
   };
   const targetOf = (input: unknown) => ref.safeParse(input).data ?? fail(400, 'نوع السجل أو معرّفه غير صالح');
   router.use((_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); });
   router.get('/', (req, res) => {
-    const { scope, identified } = request(req.auth!);
-    res.json({ items: catalog().filter(scope.visible).map(identified), canManage: scope.canManage, stations: scope.stations, departments: scope.choices });
+    const { scope, identified, categories } = request(req.auth!);
+    res.json({ items: catalog().filter(scope.visible).map(identified), canManage: scope.canManage,
+      canManageCategories: req.auth!.can('system.settings'), categories, stations: scope.stations, departments: scope.choices });
+  });
+  const changeCategory = (auth: AuthContext, name: string, edit?: { id: string; archived?: boolean; revision: number }) => {
+    if (!auth.can('system.settings')) return fail(403, 'إدارة تصنيفات المحددات تتطلب صلاحية إعدادات النظام');
+    return db.transaction(() => {
+      const all = readFocusCategories(db, true);
+      const previous = edit && all.find(item => item.id === edit.id);
+      if (edit && !previous) return fail(404, 'التصنيف غير متاح');
+      if (edit && previous?.revision !== edit.revision) return fail(409, 'تغيّر التصنيف. حدّث القائمة ثم أعد المحاولة');
+      if (!edit && all.length >= 80) return fail(409, 'بلغت التصنيفات الحد الأقصى');
+      const label = name || previous!.name;
+      const key = focusCategoryKey(label);
+      const duplicate = all.find(item => item.id !== previous?.id && focusCategoryKey(item.name) === key);
+      if (duplicate) return fail(409, 'يوجد تصنيف بهذا الاسم: ' + duplicate.name + (duplicate.archived ? ' (مؤرشف)' : ''));
+      const saved: WorkFocusCategory = previous
+        ? { ...previous, name: label, archived: edit?.archived ?? previous.archived, revision: previous.revision + 1 }
+        : { id: newId('wfc'), name: label, revision: 1 };
+      db.setMeta(WORK_FOCUS_CATEGORIES_KEY, JSON.stringify(previous ? all.map(item => item.id === saved.id ? saved : item) : [...all, saved]));
+      return saved;
+    });
+  };
+  router.post('/categories', (req, res) => {
+    const data = categoryCreate.safeParse(req.body).data;
+    if (!data) return fail(400, 'أدخل اسمًا صالحًا للتصنيف');
+    res.status(201).json(changeCategory(req.auth!, data.name));
+  });
+  router.patch('/categories/:id', (req, res) => {
+    const data = categoryPatch.safeParse(req.body).data;
+    if (!data) return fail(400, 'تعديلات التصنيف غير صالحة');
+    res.json(changeCategory(req.auth!, data.name ?? '', { ...data, id: req.params.id }));
   });
   router.post('/', (req, res) => {
     const auth = req.auth!;
@@ -68,6 +113,7 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
     const focus = db.transaction(() => {
       const all = catalog(true);
       if (all.length >= 2000) return fail(409, 'بلغت المحددات العدد الأقصى');
+      validateCategory(draft.categoryId);
       const now = new Date().toISOString();
       const focus: WorkFocus = { ...draft, id: newId('wf'), revision: 1, ownerId: auth.user.id, createdAt: now, updatedAt: now };
       db.setMeta(catalogKey, JSON.stringify([focus, ...all]));
@@ -91,6 +137,7 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
       const next = { ...old, ...changes, revision: old.revision + 1, updatedAt: new Date().toISOString() };
       if (next.startsOn > next.endsOn || !scope.valid(next)) return fail(400, 'النطاق أو الفترة غير صالحين');
       if (!scope.manages(next)) return fail(403, 'النطاق الجديد يتجاوز المحطات أو الأقسام التي تديرها');
+      validateCategory(next.categoryId, old.categoryId);
       db.setMeta(catalogKey, JSON.stringify(all.map(item => item.id === old.id ? next : item)));
       return next;
     });

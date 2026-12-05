@@ -126,3 +126,23 @@ it('resolves each editorial destination, protects read-only links, and permits h
   expect((await admin.get(base)).body.links.map((link: { recordId: string }) => link.recordId)).not.toContain('out-of-window');
   await admin.post(api + '/' + old.id + '/links').set(web).send({ kind: 'workLogEntries', recordId: 'out-of-window' }).expect(409);
 });
+
+it('shares normalized categories without duplicates and preserves archived classifications on existing links', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const employee = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const categories = api + '/categories';
+  await employee.post(categories).set(web).send({ name: 'إغاثة ميدانية' }).expect(403);
+  const item = (await admin.post(categories).set(web).send({ name: 'إغاثة ميدانية' }).expect(201)).body;
+  await admin.post(categories).set(web).send({ name: 'اغاثه-ميدانيه' }).expect(409);
+  const focus = (await admin.post(api).set(web).send({ ...draft, categoryId: item.id }).expect(201)).body;
+  expect(focus.category).toMatchObject({ id: item.id, name: 'إغاثة ميدانية' });
+  await admin.post(api).set(web).send({ ...draft, categoryId: 'unknown' }).expect(422);
+  const renamed = (await admin.patch(categories + '/' + item.id).set(web).send({ revision: 1, name: 'متابعة الإغاثة' }).expect(200)).body;
+  await admin.patch(categories + '/' + item.id).set(web).send({ revision: 1, archived: true }).expect(409);
+  const archived = (await admin.patch(categories + '/' + item.id).set(web).send({ revision: renamed.revision, archived: true }).expect(200)).body;
+  await admin.post(api).set(web).send({ ...draft, categoryId: item.id }).expect(422);
+  const persisted = (await admin.get(api + '/' + focus.id).expect(200)).body.focus;
+  expect(persisted.category).toMatchObject({ id: item.id, name: 'متابعة الإغاثة', archived: true });
+  await admin.patch(api + '/' + focus.id).set(web).send({ revision: focus.revision, categoryId: item.id, title: 'العنوان المعدّل' }).expect(200);
+  await admin.patch(categories + '/' + item.id).set(web).send({ revision: archived.revision, archived: false }).expect(200);
+});

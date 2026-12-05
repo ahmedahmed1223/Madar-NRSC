@@ -16,7 +16,7 @@ const sourceTitles = {
 export type WorkLogSourcePrefill = { title: string; description?: string; priority?: string; requester?: string };
 type SourceRow = { id: string; title: string; trail?: string; path?: string; prefill?: WorkLogSourcePrefill };
 type ReferenceContext = { templateId: string; fieldId: string; entryId?: string; departmentId?: string; workDate?: string };
-type ReferenceOptions = { stations: { id: string; name: string }[]; departments: { id: string; name: string }[] };
+type ReferenceOptions = { stations: { id: string; name: string }[]; departments: { id: string; name: string }[]; categories?: { id: string; name: string }[] };
 type FieldProps = { field: WorkLogField; value?: WorkLogFieldValue; employeeId?: string; context?: 'photography';
   referenceContext?: ReferenceContext;
   onChange: (value: WorkLogFieldValue) => void };
@@ -147,13 +147,14 @@ function RecordPicker({ kind, label, value, employeeId, required, allowNoReferen
   const [stationId, setStationId] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [focusFilter, setFocusFilter] = useState(defaultFocusPeriod);
+  const [categoryId, setCategoryId] = useState('');
   const [options, setOptions] = useState<ReferenceOptions>();
   const departmentId = referenceContext?.departmentId ?? departmentFilter;
   const dated = workLogReferenceHasPeriod(kind);
   const invalidPeriod = dated && !!focusFilter.from && !!focusFilter.to && focusFilter.from > focusFilter.to;
   const query = invalidPeriod ? '' : new URLSearchParams({ kind, q: term.trim(),
     ...(dated && {
-      focusPeriod: focusFilter.period, ...(referenceContext?.workDate && { workDate: referenceContext.workDate }),
+      focusPeriod: focusFilter.period, ...(kind === 'workFocus' && categoryId && { categoryId }), ...(referenceContext?.workDate && { workDate: referenceContext.workDate }),
       ...(focusFilter.from && { createdFrom: focusFilter.from }), ...(focusFilter.to && { createdTo: focusFilter.to }),
     }), ...(employeeId ? { employeeId } : {}), ...(context ? { context } : {}),
     ...(referenceContext && {
@@ -199,6 +200,14 @@ function RecordPicker({ kind, label, value, employeeId, required, allowNoReferen
             {options.departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}
           </select>
         </label>}
+      {kind === 'workFocus' && (!!options.categories?.length || categoryId) && <label className="grid min-w-0 gap-1 text-xs font-semibold">تصنيف المحدد
+        <select aria-label="تصنيف المحدد" className={input} value={categoryId} onChange={event => setCategoryId(event.target.value)}>
+          <option value="">كل التصنيفات</option>
+          {!!categoryId && !options.categories?.some(category => category.id === categoryId) &&
+            <option value={categoryId}>التصنيف المختار</option>}
+          {options.categories?.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+        </select>
+      </label>}
     </div>}
     <div className={dated ? 'grid min-w-0 items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,15rem)]' : 'min-w-0'}>
       <label className="grid min-w-0 gap-1 text-sm font-semibold">البحث عن {label.replace(/ \*$/, '')}

@@ -13,9 +13,26 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
     const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: media } });
     expect((await response.json()).results.every((result: { ok: boolean }) => result.ok)).toBe(true);
     await page.route('**/api/v1/media-archive/project-workspace', route => route.fulfill({ json: { href: 'https://archive.example.test/projects', binding: 'a'.repeat(64) } }));
-    await page.route('**/api/v1/media-archive/capabilities', route => route.fulfill({ json: { projects: true, projectCreate: true } }));
+    await page.route('**/api/v1/media-archive/capabilities', route => route.fulfill({ json: { projects: true, projectCreate: true, projectTimeline: true } }));
     await page.route('**/api/v1/media-archive/projects?binding=*', route => route.request().method() === 'POST'
       ? route.fulfill({ status: 201, json: route.request().postDataJSON() }) : route.fulfill({ json: { items: [] } }));
+
+    const sharedClips = [{ id: 'clip-fixture', mediaId: 'id:archive-fixture', label: 'لقطة من الأرشيف', startMs: 0, endMs: 10000 }];
+    let sharedRevision = 'initial';
+    let rejectSave = false;
+    await page.route('**/api/v1/media-archive/projects/*?binding=*', route => {
+      const id = new URL(route.request().url()).pathname.split('/').at(-1);
+      if (route.request().method() === 'PUT') {
+        if (rejectSave) return route.fulfill({ status: 409, json: { code: 'PROJECT_VERSION_CONFLICT' } });
+        const input = route.request().postDataJSON();
+        expect(input.revision).toBe('initial');
+        expect(input.clips).toEqual([{ ...sharedClips[0], endMs: 8000 }]);
+        sharedRevision = 'saved';
+        return route.fulfill({ json: { ...input, id, revision: sharedRevision, editable: true } });
+      }
+      return route.fulfill({ json: { id, title: 'مشروع غرفة الأخبار', description: '', editable: true,
+        revision: sharedRevision, clips: sharedClips } });
+    });
 
     await openNav(page, 'مشاريع المونتاج');
     await expect(page).toHaveURL(/\/media-projects$/);
@@ -23,7 +40,7 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
     await page.getByRole('textbox', { name: 'اسم المشروع الخاص' }).fill('مونتاج نشرة المساء');
     for (const item of media) {
       await page.getByRole('combobox', { name: 'ملف الوسائط' }).selectOption(item.id);
-      await page.getByRole('button', { name: 'إضافة مقطع' }).click();
+      await page.getByRole('button', { name: 'إضافة مقطع', exact: true }).click();
     }
     await page.getByRole('spinbutton', { name: 'نهاية المقطع 1 بالثواني' }).fill('8');
     await page.getByRole('button', { name: 'تقديم المقطع 2' }).click();
@@ -41,8 +58,20 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
 
     await page.getByRole('button', { name: 'مشروع مشترك جديد' }).click();
     await page.getByRole('textbox', { name: 'اسم المشروع المشترك' }).fill('مشروع غرفة الأخبار');
-    await page.getByRole('button', { name: 'إنشاء في MediaDB' }).click();
-    await expect(page.getByRole('link', { name: 'مشروع غرفة الأخبار' })).toHaveAttribute('href', /^https:\/\/archive\.example\.test\/projects\/[a-f0-9-]{36}$/);
+    await page.getByRole('button', { name: 'إنشاء وفتح المحرر' }).click();
+    const editor = page.getByRole('form', { name: 'محرر الخط الزمني' });
+    await expect(editor.getByRole('textbox', { name: 'اسم المشروع المشترك' })).toHaveValue('مشروع غرفة الأخبار');
+    await expect(page).toHaveURL(/\/media-projects$/);
+    expect(page.context().pages()).toHaveLength(1);
+    const endTime = editor.getByRole('spinbutton', { name: 'نهاية المقطع 1 بالثواني' });
+    await endTime.fill('8');
+    await editor.getByRole('button', { name: 'حفظ المشروع' }).click();
+    await expect(page.getByText('حُفظ المشروع المشترك.', { exact: true })).toBeVisible();
+    rejectSave = true;
+    await endTime.fill('7');
+    await editor.getByRole('button', { name: 'حفظ المشروع' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'تغيّر المشروع لدى زميل' })).toBeVisible();
+    await expect(endTime).toHaveValue('7');
   } finally {
     await close();
   }
@@ -58,7 +87,7 @@ test('cancel closes private and shared project creation without saving', async (
   let createdOnArchive = 0;
   try {
     await page.route('**/api/v1/media-archive/project-workspace', route => route.fulfill({ json: { href: 'https://archive.example.test/projects', binding: 'b'.repeat(64) } }));
-    await page.route('**/api/v1/media-archive/capabilities', route => route.fulfill({ json: { projects: true, projectCreate: true } }));
+    await page.route('**/api/v1/media-archive/capabilities', route => route.fulfill({ json: { projects: true, projectCreate: true, projectTimeline: true } }));
     await page.route('**/api/v1/media-archive/projects?binding=*', route => {
       if (route.request().method() === 'POST') createdOnArchive++;
       return route.fulfill({ json: { items: [] } });

@@ -26,6 +26,7 @@ import { assignedWorkOnly } from '../shared/assignedWork';
 import { canRead } from './policy';
 import { moduleAllowed, moduleAllowedForUser } from './moduleAccess';
 import { canManageWorkLogScope, managesWorkLogFamilies, workLogDepartments } from '../shared/workLogScope';
+import { readFocusCategories } from './workFocusCategories';
 import { focusScope } from './workFocusScope';
 import { makeWorkFocusLookup, readWorkFocusCatalog, workLogFocusIds } from './workLogFocus';
 import { WORK_LOG_FOCUS_PERIODS, workLogCreationMatches, workLogFocusDates, workLogFocusMatches, workLogReferenceHasPeriod } from '../shared/workLogFocus';
@@ -342,6 +343,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const sameStation = new Set(stations.filter(station => station.id === auth.user.stationId).map(station => station.id));
     const departmentNames = new Map(departments.map(department => [department.id, department.name]));
     const choices = new Map<string, number>();
+    let focusCategories: ReturnType<typeof readFocusCategories> | undefined;
     for (const template of config.templates) {
       const fields: Record<string, number> = Object.create(null);
       for (const field of template.fields) {
@@ -353,11 +355,16 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           const scope = field.referenceScope === 'sameStation' ? sameStation : allowedStations;
           const records: readonly (Department | User)[] = kind === 'employee' ? staff : departments;
           const focusScope = kind === 'workFocus' ? focusChoices(auth, auth, field, settingsForWork()) : undefined;
+          if (focusScope) focusCategories ??= readFocusCategories(db);
           const rows = focusScope ? readWorkFocusCatalog(db)
             .filter(focus => focus.state === 'OPEN' && focusScope.maySelect(focus))
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
             .slice(0, WORK_LOG_OFFLINE_REFERENCE_LIMIT)
-            .map(focus => ({ id: focus.id, label: focus.title, trail: focusScope.trail(focus), focusDates: workLogFocusDates(focus, zone()) }))
+            .map(focus => {
+              const category = focusCategories?.find(item => item.id === focus.categoryId);
+              return { id: focus.id, label: focus.title, trail: [category?.name, focusScope.trail(focus)].filter(Boolean).join(' · '),
+                focusDates: workLogFocusDates(focus, zone()), ...(category && { focusCategory: { id: category.id, name: category.name } }) };
+            })
             : (kind === 'station' ? stations.map(({ id, name }) => ({ id, label: name })) : records.flatMap((record): OfflineWorkLogReferenceRow[] => {
             const allowed = field.referenceScope ? scopedReferenceVisible(auth, auth.user.id, kind, record, departments, scope, field)
               : kind !== 'workFocus' && mayReference(auth, auth, kind, record, departments);
@@ -616,13 +623,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const filters = z.object({ kind: referenceKind, employeeId: id.optional(), q: z.string().max(160).optional(),
       context: z.literal('photography').optional(), templateId: id.optional(), fieldId: id.optional(), entryId: id.optional(),
       departmentId: id.optional(), stationId: id.optional(),
-      workDate: z.iso.date().optional(), focusPeriod: z.enum(WORK_LOG_FOCUS_PERIODS).optional(),
+      workDate: z.iso.date().optional(), categoryId: id.optional(), focusPeriod: z.enum(WORK_LOG_FOCUS_PERIODS).optional(),
       createdFrom: z.iso.date().optional(), createdTo: z.iso.date().optional(),
     }).refine(value => !value.createdFrom || !value.createdTo || value.createdFrom <= value.createdTo).refine(value => !(value.templateId || value.fieldId || value.entryId || value.departmentId || value.stationId) ||
       Boolean(value.templateId && value.fieldId)).safeParse(req.query);
     if (!filters.success) { res.status(400).json({ error: 'مرشحات المرجع غير صالحة.' }); return; }
     const { kind, employeeId, q, context, templateId, fieldId, entryId, departmentId, stationId,
-      workDate, focusPeriod = 'active', createdFrom, createdTo } = filters.data;
+      workDate, categoryId, focusPeriod = 'active', createdFrom, createdTo } = filters.data;
     const settings = settingsForWork();
     const list = departmentsOf(settings);
     let employeeAuth = auth;
@@ -663,16 +670,20 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       if (!scopedField) { res.status(404).json({ error: 'حقل المحدد غير متاح.' }); return; }
       const scope = focusChoices(auth, employeeAuth, scopedField, settings);
       const date = entryDate ?? workDate ?? scope.today;
-      const rows = readWorkFocusCatalog(db).filter(focus => focus.state === 'OPEN' && scope.maySelect(focus) &&
+      const eligible = readWorkFocusCatalog(db).filter(focus => focus.state === 'OPEN' && scope.maySelect(focus) &&
         (!stationId || !focus.stationIds.length || focus.stationIds.includes(stationId)) &&
-        (!departmentId || !focus.departmentIds.length || focus.departmentIds.includes(departmentId)))
+        (!departmentId || !focus.departmentIds.length || focus.departmentIds.includes(departmentId)));
+      const categories = readFocusCategories(db).filter(category => eligible.some(item => item.categoryId === category.id));
+      const labels = new Map(categories.map(category => [category.id, category.name]));
+      const rows = eligible.filter(focus => !categoryId || focus.categoryId === categoryId)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .flatMap(focus => {
-          const trail = scope.trail(focus);
+          const trail = [focus.categoryId && labels.get(focus.categoryId), scope.trail(focus)].filter(Boolean).join(' · ');
           return workLogFocusMatches(workLogFocusDates(focus, zone()), date, scope.today, focusPeriod, createdFrom, createdTo) &&
             matchesQuery(q || '', focus.title, trail) ? [{ id: focus.id, title: focus.title, trail, path: workLogReferencePath(kind, focus.id) }] : [];
         }).slice(0, 30);
       res.json({ rows, options: { stations: scope.allowedStations.map(({ id, name }) => ({ id, name })),
+        categories: categories.map(({ id, name }) => ({ id, name })),
         departments: scope.employeeDepartments.filter(department => !scopedField.referenceDepartmentIds?.length ||
           scopedField.referenceDepartmentIds.includes(department.id)) } });
       return;

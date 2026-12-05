@@ -59,6 +59,16 @@ export function WorkFocusForm({ catalog, initial, onCancel, onReload, onSave }: 
     } finally { setBusy(false); }
   }}>
     <label className="block space-y-1"><span>عنوان المحدد</span><input className={input} required maxLength={140} value={draft.title} onChange={event => set('title', event.target.value)} /></label>
+    <label className="block space-y-1"><span>التصنيف الرئيسي</span>
+      <select aria-label="التصنيف الرئيسي" className={input} value={draft.categoryId ?? ''}
+        onChange={event => set('categoryId', event.target.value || null)}>
+        <option value="">بدون تصنيف</option>
+        {(catalog.categories ?? []).filter(category => !category.archived || category.id === draft.categoryId)
+          .map(category => <option key={category.id} value={category.id} disabled={category.archived}>
+            {category.name}{category.archived ? ' · مؤرشف' : ''}
+          </option>)}
+      </select>
+    </label>
     <label className="block space-y-1"><span>النتيجة المتوقعة</span><textarea className={input} rows={2} maxLength={2000} value={draft.expectedOutcome || ''} onChange={event => set('expectedOutcome', event.target.value)} /></label>
     <label className="block space-y-1"><span>الوصف</span><textarea className={input} rows={2} maxLength={4000} value={draft.description || ''} onChange={event => set('description', event.target.value)} /></label>
     <div className="grid gap-3 sm:grid-cols-3">

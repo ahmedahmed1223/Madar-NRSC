@@ -24,7 +24,18 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     subjects.push(claims.sub);
     next();
   });
-  upstream.get('/internal/v1/archive/capabilities', (_req, res) => res.json({ storage: false, transcript: false, play: true }));
+  const projectId = '06e714d1-c499-4288-ab07-0bf00d106654';
+  const project = { title: 'مشروع تجربة الربط', description: '', revision: 'original', clips: [] };
+  upstream.use(express.json());
+  upstream.get('/internal/v1/archive/capabilities', (_req, res) => res.json({
+    storage: false, transcript: false, play: true, projects: true, projectTimeline: true,
+  }));
+  upstream.get('/internal/v1/archive/projects/' + projectId, (_req, res) =>
+    res.json({ id: projectId, ...project, editable: true }));
+  upstream.put('/internal/v1/archive/projects/' + projectId, (req, res) => {
+    if (req.body.revision !== project.revision) return res.status(409).end();
+    return res.json({ id: projectId, ...req.body, revision: 'updated', editable: true });
+  });
   upstream.get('/internal/v1/archive/materials/:id/stream', (req, res) => {
     if (revoked) return res.status(404).json({ code: 'MEDIA_NOT_FOUND' });
     if (req.get('Range') !== 'bytes=0-3') return res.status(416).end();
@@ -68,6 +79,24 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     await admin.get(base + '/attachments/episodes/archive-test-episode').expect(200);
     expect(subjects).toHaveLength(calls);
 
+    const caps = (await editor.get(base + '/capabilities').expect(200)).body;
+    expect(caps.projectTimeline).toBe(true);
+    const binding = (await editor.get(base + '/project-workspace').expect(200)).body.binding;
+    const timeline = base + '/projects/' + projectId;
+    await support.get(timeline + '?binding=' + binding).expect(403);
+    await editor.get(timeline + '?binding=' + '0'.repeat(64)).expect(409);
+    const bound = timeline + '?binding=' + binding;
+    await editor.get(bound).expect(200, { id: projectId, ...project, editable: true });
+    expect(subjects.at(-1)).toBe(editorRow.id);
+    const input = { ...project, title: 'مراجعة المونتاج', clips: [
+      { id: 'clip-fixture', mediaId: 'id:archive-fixture', label: 'لقطة', startMs: 1000, endMs: 2000 },
+    ] };
+    await editor.put(bound).set(browser).send(input).expect(200, {
+      id: projectId, ...input, revision: 'updated', editable: true,
+    });
+    await editor.put(bound).set(browser).send({ ...input, revision: 'stale' }).expect(409);
+    await editor.put(bound).set(browser).send({ ...input, clips: [{ ...input.clips[0], endMs: 100 }] }).expect(400);
+
     const legacyKey = 'media_archive:v1:news:archive-test-news';
     db.setMeta(legacyKey, JSON.stringify([{ id: 'existing-link', materialId: 'id:archive-fixture', startMs: null, endMs: null, addedBy: editorRow.id }]));
     await editor.get(path + '/existing-link').expect(200);
@@ -94,7 +123,21 @@ it('checks station and file permissions, keeps a unique timed attachment, and re
     expect((await editor.get(path + '/' + id).expect(200)).body.title).toBe(title);
     const played = await editor.get(path + '/' + id + '/stream').set('Range', 'bytes=0-3').expect(206);
     expect(played.get('Content-Range')).toBe('bytes 0-3/12');
+    const focus = (await admin.post('/api/v1/work-focus').set(browser).send({
+      title: 'متابعة مادة أرشيفية', startsOn: '2025-01-01', endsOn: '2099-01-01', priority: 'NORMAL',
+      state: 'OPEN', categoryId: 'field', stationIds: ['gaza'], departmentIds: [],
+    }).expect(201)).body;
+    const focusPath = base + '/attachments/workFocus/' + focus.id;
+    await editor.post(focusPath).set(browser).send(body).expect(403);
+    const attachedToFocus = (await admin.post(focusPath).set(browser).send(body).expect(201)).body;
+    await admin.post(focusPath).set(browser).send(body).expect(200);
+    expect((await editor.get(focusPath).expect(200)).body).toMatchObject({ editable: false, items: [
+      { id: attachedToFocus.id, removable: false },
+    ] });
+    await support.get(focusPath).expect(403);
+    await editor.get(focusPath + '/' + attachedToFocus.id + '/stream').set('Range', 'bytes=0-3').expect(206);
     revoked = true;
+    await editor.get(focusPath + '/' + attachedToFocus.id + '/stream').set('Range', 'bytes=0-3').expect(404);
     await editor.post(path).set(browser).send({ ...body, endMs: 4000 }).expect(404);
     await editor.get(path + '/' + id + '/stream').set('Range', 'bytes=0-3').expect(404);
     await editor.get(path).expect(200, { items: [{ id, startMs: 1000, endMs: 3000, removable: true }], editable: true });

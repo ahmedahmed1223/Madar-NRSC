@@ -7,10 +7,13 @@ export type WorkFocusRecordKind = keyof typeof WORK_FOCUS_RECORD_LABELS;
 export const WORK_FOCUS_RECORD_KINDS = Object.keys(WORK_FOCUS_RECORD_LABELS) as WorkFocusRecordKind[];
 export const WORK_FOCUS_STATES = ['OPEN', 'CLOSED', 'ARCHIVED'] as const;
 
+export type WorkFocusCategory = { id: string; name: string; revision: number; archived?: boolean };
+
 export type WorkFocusDraft = {
   title: string;
   description?: string;
   expectedOutcome?: string;
+  categoryId?: string | null;
   stationIds: string[];
   departmentIds: string[];
   startsOn: string;
@@ -27,6 +30,7 @@ export type WorkFocus = WorkFocusDraft & {
   updatedAt: string;
   canManage?: boolean;
   canUnlink?: boolean;
+  category?: WorkFocusCategory;
 };
 
 export type WorkFocusLink = {
@@ -51,6 +55,8 @@ export type WorkFocusDetail = {
 export type WorkFocusList = {
   items: WorkFocus[];
   canManage: boolean;
+  canManageCategories?: boolean;
+  categories?: WorkFocusCategory[];
   stations: { id: string; name: string }[];
   departments: { id: string; name: string }[];
 };

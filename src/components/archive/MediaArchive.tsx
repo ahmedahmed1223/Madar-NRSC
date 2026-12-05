@@ -4,6 +4,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { navigateTo } from '../../services/uiEvents';
 import { archiveMediaKind, ArchiveImagePreview, ArchiveThumbnail, type ArchiveMedia } from './ArchiveMediaPreview';
 import { useEffect, useId, useRef, useState } from 'react';
+import { ArchiveFocusLink } from './ArchiveFocusLink';
 import { ArchiveSearch } from './ArchiveSearch';
 import { archiveSearchRequest, archiveSearchSample, mergeArchiveSearchSample, type ArchiveSearchMode } from './archiveSearchSupport';
 
@@ -21,13 +22,13 @@ const storageTypes = [
 const storageNameOrder = new Intl.Collator('ar', { numeric: true, sensitivity: 'base' });
 type StorageType = typeof storageTypes[number]['id'];
 type StorageOrder = 'provider' | 'name-asc' | 'name-desc';
-type Target = 'news' | 'episodes' | 'tasks';
+type Target = 'news' | 'episodes' | 'tasks' | 'workFocus';
 interface Material extends ArchiveMedia {
   materialId: string; title: string; state: string; canPlay: boolean; summary?: string; tags?: string[];
   matches?: { text: string; startMs: number | null }[];
 }
 interface Entry extends ArchiveMedia { id: string; kind: string; name: string; relativePath: string; material: Material | null; canPlay?: boolean }
-interface Chosen extends ArchiveMedia { id: string; title: string; storage?: boolean; canPlay: boolean; startMs: number | null; endMs: number | null; streamPath?: string }
+interface Chosen extends ArchiveMedia { durationMs?: number; id: string; title: string; storage?: boolean; canPlay: boolean; startMs: number | null; endMs: number | null; streamPath?: string }
 interface Attachment { id: string; startMs: number | null; endMs: number | null; removable?: boolean }
 interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean; binding?: string }
 interface Page { items: (Material | Entry)[]; nextCursor: string | null; total?: number; coverage?: string; checkedAt?: string }
@@ -218,7 +219,9 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
     const range = readRange();
     if (!range) return;
     setSaving(true);
-    try { await attach({ ...chosen, ...range }); }
+    try { await attach({ ...chosen, ...range,
+      durationMs: duration === undefined ? undefined : Math.floor(duration * 1000),
+    }); }
     catch (error) { setDetailNotice(message(error)); }
     finally { setSaving(false); }
   }
@@ -378,6 +381,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
         onClick={() => navigateTo.emit('/media-projects/' + encoded('archive:' + caps.binding + ':' + chosen.id))}>
         <Film size={15} aria-hidden="true" />إضافة إلى مشروع مونتاج
       </button>}
+      {!attach && chosen.canPlay && !chosen.storage && detail && <ArchiveFocusLink key={chosen.id} materialId={chosen.id} />}
       {attach && chosen.canPlay && !chosen.storage && <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-1 text-sm">البداية بالثواني<input className={field} type="number" min="0" step=".001" value={start} onChange={e => setStart(e.target.value)} /></label>
         <label className="flex flex-col gap-1 text-sm">النهاية بالثواني<input className={field} type="number" min="0" step=".001" value={end} onChange={e => setEnd(e.target.value)} /></label>
@@ -422,6 +426,31 @@ export function ArchivePage() {
       <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
     </section> : !caps ? <p role="status">جارٍ الاتصال بالأرشيف…</p> : <p>الأرشيف غير متاح لهذا الحساب.</p>}
   </div>;
+}
+
+export function ArchiveProjectMediaPicker({ onSelect, onClose }: {
+  onSelect: (clip: { id: string; title: string; binding: string; startMs: number; endMs: number }) => Promise<void>;
+  onClose: () => void;
+}) {
+  const { caps, notice, retry } = useArchive();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} aria-label="اختيار مقطع من الأرشيف" dir="rtl"
+    className="m-auto max-h-[90dvh] w-[min(95vw,60rem)] overflow-auto rounded-xl bg-white p-4 text-slate-900 backdrop:bg-slate-950/60"
+    onClose={onClose}>
+    <button type="button" className={button + ' mb-3'} onClick={onClose}>إغلاق اختيار المقاطع</button>
+    {notice && <div role="alert" className="mb-3 flex flex-wrap gap-2">
+      <p>{notice}</p><button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
+    </div>}
+    {!caps && !notice && <p role="status">جارٍ الاتصال بأرشيف الوسائط…</p>}
+    {caps?.enabled && caps.binding ? <Browser caps={caps} attach={async item => {
+      const endMs = item.endMs ?? item.durationMs;
+      if (!endMs) throw new Error('حدّد نهاية المقطع بالثواني، أو انتظر تحميل مدة المادة.');
+      await onSelect({ id: item.id, title: item.title, binding: caps.binding!,
+        startMs: item.startMs ?? 0, endMs });
+      onClose();
+    }} /> : caps && <p>أرشيف الوسائط غير متاح للإضافة.</p>}
+  </dialog>;
 }
 
 export function ArchiveAttachments({ type, recordId }: { type: Target; recordId: string }) {

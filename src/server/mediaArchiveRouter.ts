@@ -8,7 +8,9 @@ import { moduleAllowed, moduleAllowsRecord, requireModule } from './moduleAccess
 import { canRead, POLICIES, stationBindingVisible } from './policy';
 import { archiveProjectBinding, archiveRequest, initializeLegacyArchiveOrigin, legacyArchiveOrigin, publicArchiveSettings, readArchiveConnection, saveArchiveSettings } from './mediaArchiveConnection';
 import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
-import { sharedMediaProjectSchema } from '../shared/mediaProjects';
+import { sharedMediaProjectSchema, sharedMediaTimeline, sharedMediaTimelineInput } from '../shared/mediaProjects';
+import { readWorkFocusCatalog } from './workLogFocus';
+import { focusScope } from './workFocusScope';
 import { archiveMediaFacets, archiveMediaMetadata, archiveMediaPage, archiveMediaType } from './mediaArchiveMedia';
 
 type Target = 'news' | 'tasks' | 'episodes';
@@ -47,7 +49,8 @@ async function readCapabilities(response: globalThis.Response) {
   }
   return { storage: data.storage, transcript: data.transcript, play: data.play,
     ...(typeof data.projects === 'boolean' && { projects: data.projects }),
-    ...(typeof data.projectCreate === 'boolean' && { projectCreate: data.projectCreate }) };
+    ...(typeof data.projectCreate === 'boolean' && { projectCreate: data.projectCreate }),
+    ...(typeof data.projectTimeline === 'boolean' && { projectTimeline: data.projectTimeline }) };
 }
 
 export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
@@ -97,7 +100,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   });
   async function call(req: Request, path: string, connection: Connection, signal?: AbortSignal, project?: unknown, media?: MediaAction) {
     return archiveRequest(connection, req.auth!.user.id, path, {
-      signal, body: project, media: !!media, head: !!media && req.method === 'HEAD',
+      signal, body: project, ...(project !== undefined && req.method === 'PUT' && { method: 'PUT' as const }), media: !!media, head: !!media && req.method === 'HEAD',
       range: media === 'stream' ? req.get('Range') : undefined,
     });
   }
@@ -198,6 +201,30 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       return res.status(response.status === 201 ? 201 : 200).json(saved.data);
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
   });
+  async function projectTimeline(req: Request, res: Response) {
+    const connection = readArchiveConnection(db);
+    if (!matchesProjectBinding(req, connection)) return error(res, 409, 'ARCHIVE_SOURCE_CHANGED');
+    const parsedId = sharedMediaProjectSchema.shape.id.safeParse(req.params.id);
+    if (!parsedId.success) return error(res, 400, 'PROJECT_INPUT_INVALID');
+    const input = req.method === 'PUT' ? sharedMediaTimelineInput.safeParse(req.body) : undefined;
+    if (input && !input.success) return error(res, 400, 'PROJECT_INPUT_INVALID');
+    try {
+      const response = await call(req, '/projects/' + encodeURIComponent(parsedId.data), connection, undefined, input?.data);
+      if (!response.ok) {
+        await response.body?.cancel();
+        const status = response.status;
+        const issues = { 403: 'ARCHIVE_FORBIDDEN', 404: 'PROJECT_NOT_FOUND', 409: 'PROJECT_VERSION_CONFLICT', 422: 'PROJECT_CLIP_UNAVAILABLE' } as const;
+        if (status === 403 || status === 404 || status === 409 || status === 422) return error(res, status, issues[status]);
+        return error(res, 503, 'ARCHIVE_UNAVAILABLE');
+      }
+      const parsed = sharedMediaTimeline.safeParse(await response.json());
+      if (!parsed.success || parsed.data.id !== parsedId.data) return error(res, 503, 'ARCHIVE_UNAVAILABLE');
+      if (input) audit(req.auth!.user, 'ARCHIVE_PROJECT_UPDATED', 'mediaProjects', parsedId.data, 'INFO', 'حُفظ الخط الزمني المشترك', req.ip);
+      return res.json(parsed.data);
+    } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
+  }
+  router.get('/projects/:id', projectTimeline);
+  router.put('/projects/:id', projectTimeline);
   router.get('/facets', proxy(req => '/facets' + query(req, filters, true), { adapt: archiveMediaFacets }));
   router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'], true), { adapt: archiveMediaPage }));
   router.get('/storage/sources', proxy(() => '/storage/sources'));
@@ -221,11 +248,25 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   }
 
   const lookup = (collection: CollectionName, id: unknown) => typeof id === 'string' ? db.getRow(collection, id)?.d : undefined;
-  function target(req: Request) {
+  function target(req: Request, locked = false) {
     const { type, id } = req.params;
-    if (!targetLike(type) || typeof id !== 'string' || !ENTITY_ID_PATTERN.test(id)) return null;
-    const record = lookup(type, id);
+    if (typeof id !== 'string' || !ENTITY_ID_PATTERN.test(id)) return null;
     const auth = req.auth!;
+    if (type === 'workFocus') {
+      if (!auth.can('tasks.view') || !moduleAllowed(auth, 'tasks')) return null;
+      const focus = readWorkFocusCatalog(db, locked).find(item => item.id === id);
+      const settings = lookup('settings', 'singleton');
+      const scope = focusScope(auth, settings);
+      if (!focus || !scope.visible(focus)) return null;
+      const stations = focus.stationIds.length ? focus.stationIds : [auth.user.stationId];
+      const visible = (stationId?: string) => stationBindingVisible(auth, stationId, settings) &&
+        moduleAllowed(auth, 'media', stationId) && moduleAllowed(auth, 'tasks', stationId);
+      if (!stations.some(visible)) return null;
+      return { type, id, key: 'media_archive:v1:' + type + ':' + id, editable: focus.state === 'OPEN' && scope.manages(focus) &&
+        stations.every(station => visible(station) && auth.moduleAllowsNewWork?.('media', station) !== false) };
+    }
+    if (!targetLike(type)) return null;
+    const record = lookup(type, id);
     if (!record || record.deletedAt || !canRead(auth, type, record, lookup) ||
         !moduleAllowsRecord(auth, 'media', type, record, lookup)) return null;
     const programStation = type === 'episodes' && record.programId ? lookup('programs', record.programId)?.stationId : undefined;
@@ -278,7 +319,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       if (!(await material.json()).canPlay) return error(res, 403, 'ATTACHMENT_FORBIDDEN');
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
     const result = db.transaction(() => {
-      const current = target(req);
+      const current = target(req, true);
       if (!current?.editable) return { status: 403, code: 'ATTACHMENT_FORBIDDEN' } as const;
       const items = attachments(db.lockMeta(current.key, '[]'));
       const existing = items.find(item => (item.origin ?? legacyArchiveOrigin(db)) === origin &&
@@ -294,7 +335,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   });
   router.delete('/attachments/:type/:id/:attachmentId', (req, res) => {
     const result = db.transaction(() => {
-      const dest = target(req);
+      const dest = target(req, true);
       if (!dest) return { status: 404, code: 'TARGET_NOT_FOUND' } as const;
       if (!dest.editable) return { status: 403, code: 'ATTACHMENT_FORBIDDEN' } as const;
       const items = attachments(db.lockMeta(dest.key, '[]'));

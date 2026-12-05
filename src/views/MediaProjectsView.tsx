@@ -1,13 +1,15 @@
-import { ArrowDown, ArrowUp, ExternalLink, Film, Play, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Film, Play, Plus, Trash2, X } from 'lucide-react';
 import { useLayoutEffect, useEffect, useRef, useState, type FormEvent } from 'react';
-import { apiFetch } from '../services/http';
+import { ApiError, apiFetch } from '../services/http';
 import { confirmDialog } from '../services/dialogs';
 import { newId } from '../shared/ids';
-import { MAX_MEDIA_PROJECT_CLIPS, mediaProjectInputSchema, type MediaProject, type MediaProjectClip } from '../shared/mediaProjects';
+import { MAX_MEDIA_PROJECT_CLIPS, mediaProjectInputSchema, sharedMediaTimelineInput, type MediaProject, type MediaProjectClip, type SharedMediaProject, type SharedMediaTimeline } from '../shared/mediaProjects';
 import { matchesQuery } from '../shared/search';
 import type { MediaAsset } from '../types';
 import { confirmUnsavedDiscard, useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { FormSaveBar } from '../components/common/FormSaveBar';
+
+import { ArchiveProjectMediaPicker } from '../components/archive/MediaArchive';
 
 const localApi = '/api/v1/media-projects';
 const archiveApi = '/api/v1/media-archive';
@@ -24,9 +26,16 @@ const timestamp = (value: number) => {
   return `${minutes}:${(remainder / 1000).toFixed(3).replace(/\.?0+$/, '').padStart(2, '0')}`;
 };
 
-interface SharedProject { id: string; title: string; description: string }
-interface SharedWorkspace { href: string | null; binding?: string | null; projects?: boolean; projectCreate?: boolean; items: SharedProject[] }
-type Draft = Omit<MediaProject, 'updatedAt'>;
+interface SharedWorkspace { binding?: string | null; projects?: boolean; projectCreate?: boolean; projectTimeline?: boolean; items: SharedMediaProject[] }
+type Draft = Omit<MediaProject, 'updatedAt'> & { shared?: {
+  binding: string; revision: string; description: string; editable: boolean; lockedReason?: string;
+} };
+function sharedDraft(project: SharedMediaTimeline, binding: string): Draft {
+  const { id, title, clips, ...details } = project;
+  return { id, title, version: 0, shared: { ...details, binding },
+    clips: clips.map(clip => ({ ...clip, source: 'archive', binding })) };
+}
+const sharedPath = (id: string, binding: string) => archiveApi + '/projects/' + encodeURIComponent(id) + '?binding=' + binding;
 export interface MediaProjectDraftSession { ownerId: string; draft?: Draft; baseline: string }
 
 export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session }: {
@@ -41,7 +50,8 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   const [shared, setShared] = useState<SharedWorkspace>();
   const [sharedFailure, setSharedFailure] = useState('');
   const [sharedBusy, setSharedBusy] = useState(false);
-  const [newShared, setNewShared] = useState<SharedProject>();
+  const [newShared, setNewShared] = useState<SharedMediaProject>();
+  const [archivePicker, setArchivePicker] = useState(false);
   const [filter, setFilter] = useState('');
   const [mediaId, setMediaId] = useState('');
   const [playing, setPlaying] = useState<number>();
@@ -62,6 +72,8 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   };
   const selected = playing === undefined ? undefined : draft?.clips[playing];
   const selectedAsset = selected && clipAsset(selected);
+  const incomingDuplicate = !!draft?.shared && draft.clips.some(clip => clip.mediaId === incoming?.mediaId);
+  const readOnly = draft?.shared?.editable === false;
   const draftDirty = !!draft && baseline !== JSON.stringify(draft);
   const sharedDirty = !!(newShared?.title.trim() || newShared?.description.trim());
   useUnsavedChangesGuard(draftDirty || sharedDirty);
@@ -78,10 +90,10 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   async function loadShared(signal?: AbortSignal) {
     setSharedFailure('');
     try {
-      const workspace = await apiFetch<{ href: string | null; binding?: string | null }>(archiveApi + '/project-workspace', { signal });
-      if (!workspace.href && !workspace.binding) { if (!signal?.aborted) setShared({ ...workspace, items: [] }); return; }
-      const caps = await apiFetch<{ projects?: boolean; projectCreate?: boolean }>(archiveApi + '/capabilities', { signal });
-      const list = caps.projects ? await apiFetch<{ items: SharedProject[] }>(archiveApi + '/projects?binding=' + workspace.binding, { signal }) : { items: [] };
+      const workspace = await apiFetch<{ binding?: string | null }>(archiveApi + '/project-workspace', { signal });
+      if (!workspace.binding) { if (!signal?.aborted) setShared({ ...workspace, items: [] }); return; }
+      const caps = await apiFetch<{ projects?: boolean; projectCreate?: boolean; projectTimeline?: boolean }>(archiveApi + '/capabilities', { signal });
+      const list = caps.projects ? await apiFetch<{ items: SharedMediaProject[] }>(archiveApi + '/projects?binding=' + workspace.binding, { signal }) : { items: [] };
       if (!signal?.aborted) setShared({ ...workspace, ...caps, items: list.items });
     } catch (error) { if (!signal?.aborted) setSharedFailure(message(error)); }
   }
@@ -111,27 +123,35 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     return () => controller.abort();
   }, [archiveClipAddress, shared?.binding]);
 
-  async function edit(next?: Draft) {
-    if (busy || (draftDirty && !await confirmDialog({
-      title: 'تغييرات غير محفوظة', message: 'سيؤدي فتح مشروع آخر إلى تجاهل التغييرات الحالية.',
+  function canSwitch() {
+    return confirmUnsavedDiscard(draftDirty, {
+      message: 'سيؤدي فتح مشروع آخر إلى تجاهل التغييرات الحالية.',
       confirmLabel: 'تجاهل التغييرات', cancelLabel: 'البقاء',
-    }))) return;
-    setPlaying(undefined);
-    setDraft(next); setBaseline(next ? JSON.stringify(next) : '');
+    });
+  }
+
+  async function edit(next: Draft) {
+    if (busy || sharedBusy || !await canSwitch()) return;
+    activate(next);
+  }
+
+  function activate(next: Draft) {
+    setPlaying(undefined); setArchivePicker(false);
+    setDraft(next); setBaseline(JSON.stringify(next));
     setFailure(''); setNotice('');
     setFilter(''); setMediaId('');
-    if (next) requestAnimationFrame(() => privateTitle.current?.focus());
+    requestAnimationFrame(() => privateTitle.current?.focus());
   }
 
   async function cancelPrivate() {
-    if (busy || !await confirmUnsavedDiscard(draftDirty, {
+    if (busy || sharedBusy || !await confirmUnsavedDiscard(draftDirty, {
       message: 'هل تريد إغلاق محرر المشروع وتجاهل التعديلات الحالية؟',
       confirmLabel: 'تجاهل التغييرات',
       cancelLabel: 'البقاء',
     })) return;
     setDraft(undefined); setBaseline(''); setPlaying(undefined);
     setFilter(''); setMediaId(''); setFailure(''); setNotice('');
-    requestAnimationFrame(() => privateCreate.current?.focus());
+    requestAnimationFrame(() => (draft?.shared ? sharedCreate : privateCreate).current?.focus());
   }
 
   async function cancelShared() {
@@ -147,7 +167,8 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!draft || busy) return;
+    if (!draft || busy || readOnly) return;
+    if (draft.shared) { await saveShared(draft, draft.shared); return; }
     const input = mediaProjectInputSchema.safeParse({ title: draft.title, clips: draft.clips, version: draft.version });
     if (!input.success) { setFailure('أدخل عنوانًا وتأكد أن وقت نهاية كل مقطع بعد بدايته.'); return; }
     setBusy(true); setFailure(''); setNotice('');
@@ -158,6 +179,35 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
       setItems(current => [saved, ...current.filter(item => item.id !== saved.id)]);
       setNotice('حُفظ المشروع.');
     } catch (error) { setFailure(message(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function saveShared(current: Draft, details: NonNullable<Draft['shared']>) {
+    const clips = current.clips.flatMap(clip => {
+      if (clip.source !== 'archive' || clip.binding !== details.binding) return [];
+      const { id, mediaId, label, startMs, endMs } = clip;
+      return [{ id, mediaId, label, startMs, endMs }];
+    });
+    const input = sharedMediaTimelineInput.safeParse({
+      title: current.title, description: details.description, revision: details.revision, clips,
+    });
+    if (!input.success || clips.length !== current.clips.length) {
+      setFailure('راجع عنوان المشروع وتوقيت المقاطع ومصدرها.'); return;
+    }
+    setBusy(true); setFailure(''); setNotice('');
+    try {
+      const saved = await apiFetch<SharedMediaTimeline>(sharedPath(current.id, details.binding), { method: 'PUT', json: input.data });
+      activate(sharedDraft(saved, details.binding));
+      setShared(state => state && { ...state, items: state.items.map(item => item.id === saved.id
+        ? { id: saved.id, title: saved.title, description: saved.description } : item) });
+      setNotice('حُفظ المشروع المشترك.');
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'PROJECT_VERSION_CONFLICT') {
+        setFailure('تغيّر المشروع لدى زميل. بقيت تعديلاتك في المحرّر. احفظ ما تحتاجه منها قبل فتح أحدث نسخة.');
+      } else if (error instanceof ApiError && error.code === 'PROJECT_CLIP_UNAVAILABLE') {
+        setFailure('أحد المقاطع غير متاح في مصدر الأرشيف أو توقيته خارج مدة الملف.');
+      } else setFailure(message(error));
+    }
     finally { setBusy(false); }
   }
 
@@ -175,7 +225,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     finally { setBusy(false); }
   }
   function changeClips(next: MediaProjectClip[]) {
-    if (!draft) return;
+    if (!draft || readOnly) return;
     setPlaying(undefined);
     setDraft({ ...draft, clips: next });
   }
@@ -198,14 +248,26 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     if (playAll && playing !== undefined && draft && playing + 1 < draft.clips.length) setPlaying(playing + 1);
     else setPlaying(undefined);
   }
-  async function createShared(event: FormEvent) {
-    event.preventDefault();
-    if (!newShared || !shared?.projectCreate || sharedBusy) return;
+  async function openShared(id: string) {
+    const binding = shared?.binding;
+    if (!binding || !shared.projectTimeline || busy || sharedBusy || !await canSwitch()) return;
     setSharedBusy(true); setSharedFailure('');
     try {
-      const saved = await apiFetch<SharedProject>(archiveApi + '/projects?binding=' + shared.binding, { method: 'POST', json: newShared });
+      activate(sharedDraft(await apiFetch<SharedMediaTimeline>(sharedPath(id, binding)), binding));
+    } catch (error) { setSharedFailure(message(error)); }
+    finally { setSharedBusy(false); }
+  }
+
+  async function createShared(event: FormEvent) {
+    event.preventDefault();
+    const binding = shared?.binding;
+    if (!newShared || !binding || !shared.projectCreate || !shared.projectTimeline || busy || sharedBusy || !await canSwitch()) return;
+    setSharedBusy(true); setSharedFailure('');
+    try {
+      const saved = await apiFetch<SharedMediaProject>(archiveApi + '/projects?binding=' + binding, { method: 'POST', json: newShared });
       setShared(current => current && { ...current, items: [saved, ...current.items.filter(item => item.id !== saved.id)] });
       setNewShared(undefined);
+      activate(sharedDraft(await apiFetch<SharedMediaTimeline>(sharedPath(saved.id, binding)), binding));
     } catch (error) { setSharedFailure(message(error)); }
     finally { setSharedBusy(false); }
   }
@@ -213,7 +275,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   return <div className="min-w-0 space-y-4">
     <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
       <h1 className="flex items-center gap-2 text-xl font-bold"><Film size={21} aria-hidden="true" />مشاريع المونتاج</h1>
-      <button ref={privateCreate} type="button" className={primary} disabled={busy} onClick={() => void edit({ id: newId('montage'), title: '', clips: [], version: 0 })}>
+      <button ref={privateCreate} type="button" className={primary} disabled={busy || sharedBusy} onClick={() => void edit({ id: newId('montage'), title: '', clips: [], version: 0 })}>
         <Plus size={16} aria-hidden="true" />مشروع خاص جديد
       </button>
     </header>
@@ -223,8 +285,9 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     {incoming && <div className={panel}>
       <p className="wrap-anywhere">مقطع من الأرشيف <bdi className="font-bold">{incoming.label}</bdi></p>
       <div className="flex flex-wrap gap-2">
-        {draft && <button type="button" className={button} disabled={busy || draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS}
+        {draft && <button type="button" className={button} disabled={busy || sharedBusy || readOnly || incomingDuplicate || draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS}
           onClick={() => { changeClips([...draft.clips, incoming]); setIncoming(undefined); }}>إضافة إلى المشروع المفتوح</button>}
+        {incomingDuplicate && <p className="text-sm">هذه المادة موجودة في المشروع المشترك.</p>}
         {!draft && <button type="button" className={primary} onClick={() => {
           void edit({ id: newId('montage'), title: '', clips: [incoming], version: 0 }); setIncoming(undefined);
         }}>بدء مشروع بهذا المقطع</button>}
@@ -242,8 +305,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
         </section>
         <section aria-labelledby="archive-projects" className={panel}>
           <h2 id="archive-projects" className="font-bold">مشاريع MediaDB</h2>
-          {shared?.href && <a className={button} href={shared.href} target="_blank" rel="noopener noreferrer"><ExternalLink size={15} aria-hidden="true" />فتح مشاريع الأرشيف</a>}
-          {shared?.projectCreate && !newShared && <button ref={sharedCreate} type="button" className={button}
+          {shared?.projectCreate && shared.projectTimeline && !newShared && <button ref={sharedCreate} type="button" className={button}
             onClick={() => setNewShared({ id: crypto.randomUUID(), title: '', description: '' })}>مشروع مشترك جديد</button>}
           {newShared && <form className="space-y-2" onSubmit={createShared} aria-busy={sharedBusy}>
             <fieldset className="space-y-2" disabled={sharedBusy}>
@@ -253,7 +315,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
                 onChange={event => setNewShared({ ...newShared, description: event.target.value })} /></label>
             </fieldset>
             <FormSaveBar saving={sharedBusy} docked={false}>
-              <button className={primary} disabled={sharedBusy}>إنشاء في MediaDB</button>
+              <button className={primary} disabled={sharedBusy}>إنشاء وفتح المحرر</button>
               <button type="button" className={button} disabled={sharedBusy} onClick={() => void cancelShared()}>
                 <X size={16} aria-hidden="true" />إلغاء
               </button>
@@ -262,19 +324,30 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
           {sharedFailure && <p role="alert" className="text-sm text-rose-700">{sharedFailure}</p>}
           {sharedFailure && <button type="button" className={button} onClick={() => void loadShared()}>إعادة المحاولة</button>}
           {!!shared?.items.length && <ul className="space-y-2">{shared.items.map(item => <li key={item.id}>
-            {shared.href ? <a className={button + ' w-full justify-start text-start wrap-anywhere'} href={shared.href + '/' + encodeURIComponent(item.id)}
-              target="_blank" rel="noopener noreferrer"><ExternalLink size={15} aria-hidden="true" />{item.title}</a> :
-              <span className="break-words">{item.title}</span>}
+            <button type="button" className={button + ' w-full justify-start text-start wrap-anywhere'}
+              aria-pressed={draft?.id === item.id} disabled={busy || sharedBusy || !shared.projectTimeline}
+              onClick={() => void openShared(item.id)}>{item.title}</button>
           </li>)}</ul>}
-          {shared?.projects && !shared.href && <p className="text-sm text-slate-600">يتطلب فتح محرّر MediaDB عنوان HTTPS متاحًا من هذا المتصفح.</p>}
+          {sharedBusy && <p role="status" className="text-sm">جارٍ فتح المشروع المشترك…</p>}
+          {shared?.projects && !shared.projectTimeline && <p className="text-sm">يلزم تحديث ربط MediaDB لفتح محرّر المشاريع المشتركة داخل مدار.</p>}
           {shared && !shared.projectCreate && <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>}
         </section>
       </div>
       {draft && <form className={panel} aria-label="محرر الخط الزمني" aria-busy={busy} onSubmit={save}>
-        <fieldset disabled={busy} className="min-w-0 space-y-4">
-          <label className={label}>اسم المشروع الخاص<input ref={privateTitle} className={field} required maxLength={200} value={draft.title}
+        <h2 className="font-bold">{draft.shared ? 'مونتاج مشروع مشترك' : 'مونتاج مشروع خاص'}</h2>
+        {readOnly && <p role="status">{draft.shared?.lockedReason || 'هذا المشروع متاح للمعاينة فقط.'}</p>}
+        <fieldset disabled={busy || sharedBusy} className="min-w-0 space-y-4">
+          <label className={label}>{draft.shared ? 'اسم المشروع المشترك' : 'اسم المشروع الخاص'}<input ref={privateTitle} readOnly={readOnly} className={field} required maxLength={200} value={draft.title}
             onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
-          <div className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
+          {draft.shared && <label className={label}>وصف المشروع<textarea className={field} readOnly={readOnly} maxLength={2000}
+            value={draft.shared.description} onChange={event => {
+              if (draft.shared) setDraft({ ...draft, shared: { ...draft.shared, description: event.target.value } });
+            }} /></label>}
+          {shared?.binding && !readOnly && <button type="button" className={button}
+            disabled={draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS} onClick={() => setArchivePicker(true)}>
+            <Plus size={16} aria-hidden="true" />إضافة مقطع من الأرشيف
+          </button>}
+          {!draft.shared && <div className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
             <label className={label}>البحث في ملفات المكتبة<input className={field} type="search" value={filter} onChange={event => setFilter(event.target.value)} /></label>
             <label className={label}>ملف الوسائط<select className={field} value={mediaId} onChange={event => setMediaId(event.target.value)}>
               <option value="">اختر ملف فيديو أو صوت</option>
@@ -282,7 +355,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
                 <option key={asset.id} value={asset.id}>{assetName(asset)}</option>)}
             </select></label>
             <button type="button" className={button} disabled={!mediaId || draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS} onClick={addMedia}>إضافة مقطع</button>
-          </div>
+          </div>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-bold">الخط الزمني</h2>
             <p className="text-sm text-slate-700">المدة الإجمالية <bdi>{timestamp(timelineDuration)}</bdi></p>
@@ -295,7 +368,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
               style={{ flex: Math.max(1, ms(clip)) + ' 1 0%' }}><bdi>{index + 1}</bdi></div>)}
           </div>}
           {selectedAsset && selected && playing !== undefined && <PreviewClip key={selected.id} asset={selectedAsset} clip={selected} onEnd={finishClip} />}
-          {!draft.clips.length && <p className="text-sm text-slate-600">أضف أول مقطع من مكتبة الوسائط.</p>}
+          {!draft.clips.length && <p className="text-sm text-slate-600">{readOnly ? 'لا توجد مقاطع في الخط الزمني.' : draft.shared ? 'أضف أول مقطع من الأرشيف.' : 'أضف أول مقطع من المكتبة أو الأرشيف.'}</p>}
           <ol className="space-y-2" aria-label="مقاطع الخط الزمني">{draft.clips.map((clip, index) => {
             const asset = clipAsset(clip);
             const change = (key: 'startMs' | 'endMs', value: string) =>
@@ -307,27 +380,33 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
                 <div className="flex flex-wrap gap-1">
                   <button type="button" className={button} aria-label={'معاينة المقطع ' + (index + 1)} disabled={!asset || ms(clip) <= 0}
                     onClick={() => { setPlayAll(false); setPlaying(index); }}><Play size={15} aria-hidden="true" /></button>
-                  <button type="button" className={button} aria-label={'تقديم المقطع ' + (index + 1)} disabled={!index} onClick={() => reorder(index, -1)}><ArrowUp size={15} aria-hidden="true" /></button>
-                  <button type="button" className={button} aria-label={'تأخير المقطع ' + (index + 1)} disabled={index === draft.clips.length - 1} onClick={() => reorder(index, 1)}><ArrowDown size={15} aria-hidden="true" /></button>
-                  <button type="button" className={button} aria-label={'إزالة المقطع ' + (index + 1)} onClick={() => changeClips(draft.clips.filter(item => item !== clip))}><Trash2 size={15} aria-hidden="true" /></button>
+                  <button type="button" className={button} aria-label={'تقديم المقطع ' + (index + 1)} disabled={readOnly || !index} onClick={() => reorder(index, -1)}><ArrowUp size={15} aria-hidden="true" /></button>
+                  <button type="button" className={button} aria-label={'تأخير المقطع ' + (index + 1)} disabled={readOnly || index === draft.clips.length - 1} onClick={() => reorder(index, 1)}><ArrowDown size={15} aria-hidden="true" /></button>
+                  <button type="button" className={button} aria-label={'إزالة المقطع ' + (index + 1)} disabled={readOnly} onClick={() => changeClips(draft.clips.filter(item => item !== clip))}><Trash2 size={15} aria-hidden="true" /></button>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <label className={label}>بداية المقطع {index + 1} بالثواني<input type="number" className={field} min="0" max="86400" step=".001" required value={clip.startMs / 1000} onChange={event => change('startMs', event.target.value)} /></label>
-                <label className={label}>نهاية المقطع {index + 1} بالثواني<input type="number" className={field} min=".001" max="86400" step=".001" required value={clip.endMs / 1000} onChange={event => change('endMs', event.target.value)} /></label>
+                <label className={label}>بداية المقطع {index + 1} بالثواني<input type="number" readOnly={readOnly} className={field} min="0" max="86400" step=".001" required value={clip.startMs / 1000} onChange={event => change('startMs', event.target.value)} /></label>
+                <label className={label}>نهاية المقطع {index + 1} بالثواني<input type="number" readOnly={readOnly} className={field} min=".001" max="86400" step=".001" required value={clip.endMs / 1000} onChange={event => change('endMs', event.target.value)} /></label>
               </div>
             </li>;
           })}</ol>
         </fieldset>
         <FormSaveBar saving={busy} status={draftDirty ? 'تعديلات بانتظار الحفظ' : undefined}>
-          <button className={primary} disabled={busy}>حفظ المشروع</button>
-          <button type="button" className={button} disabled={busy} onClick={() => void cancelPrivate()}>
-            <X size={16} aria-hidden="true" />{draft.version ? 'إغلاق المحرر' : 'إلغاء إنشاء المشروع'}
+          {!readOnly && <button className={primary} disabled={busy || sharedBusy}>حفظ المشروع</button>}
+          <button type="button" className={button} disabled={busy || sharedBusy} onClick={() => void cancelPrivate()}>
+            <X size={16} aria-hidden="true" />{draft.shared || draft.version ? 'إغلاق المحرر' : 'إلغاء إنشاء المشروع'}
           </button>
           {!!draft.version && <button type="button" className={button + ' text-rose-700'} disabled={busy} onClick={() => void remove()}>حذف المشروع</button>}
         </FormSaveBar>
       </form>}
     </div>
+    {archivePicker && draft && <ArchiveProjectMediaPicker onClose={() => setArchivePicker(false)} onSelect={async clip => {
+      if (draft.shared && clip.binding !== draft.shared.binding) throw new Error('تغيّر مصدر المشروع. أعد فتحه قبل إضافة المقاطع.');
+      if (draft.shared && draft.clips.some(item => item.mediaId === clip.id)) throw new Error('هذه المادة موجودة في المشروع المشترك.');
+      changeClips([...draft.clips, { id: newId('clip'), source: 'archive', mediaId: clip.id,
+        label: clip.title.slice(0, 300), binding: clip.binding, startMs: clip.startMs, endMs: clip.endMs }]);
+    }} />}
   </div>;
 }
 
