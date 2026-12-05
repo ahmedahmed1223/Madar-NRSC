@@ -35,6 +35,7 @@ import { useEditLock } from '../hooks/useNewsEditLock';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { DraftStatus } from '../components/common/DraftStatus';
+import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 import { RundownTable } from '../components/rundown/RundownTable';
 import { Breadcrumbs } from '../components/layout/Breadcrumbs';
 import { PronunciationPanel } from '../components/rundown/PronunciationPanel';
@@ -385,6 +386,8 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
             </div>
           </div>
         </div>
+
+        <div className="max-w-lg"><WorkFocusRecordLinks kind="episodes" recordId={episode.id} /></div>
 
         {editingDetails && (
           <EpisodeDetailsEditor

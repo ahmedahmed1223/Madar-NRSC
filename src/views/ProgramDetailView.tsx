@@ -16,6 +16,7 @@ import { Breadcrumbs } from '../components/layout/Breadcrumbs';
 import { apiService } from '../services/api';
 import { useEpisodeSummaries } from '../hooks/useEpisodeSummaries';
 import { ContextualAssignmentButton } from '../components/tasks/ContextualAssignmentButton';
+import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 
 interface ProgramDetailViewProps {
   program: Program;
@@ -131,6 +132,8 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
           </div>
         }
       />
+
+      <div className="max-w-lg"><WorkFocusRecordLinks kind="programs" recordId={program.id} /></div>
 
       <FilterTabs<typeof activeTab>
         label="أقسام البرنامج"

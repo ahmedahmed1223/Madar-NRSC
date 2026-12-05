@@ -42,7 +42,7 @@ import { BreakingNewsTicker } from './components/layout/BreakingNewsTicker';
 import { CommandPalette } from './components/layout/CommandPalette';
 
 import { DashboardView, WiresView, MonitorRoomView, NewsListView, NewsEditorView, ProgramsView, EpisodesView, EpisodeWorkspaceView, GuestsView, TasksView, AnnouncementsView, WorkCalendarView, CalendarView, MediaLibraryView, ReportsView, AuditLogsView, UsersView, SettingsView, TestingView, OnAirView, StudioScreenView, WallboardView, TrashView, HelpView, GuideView, WhatsNewView, PersonalNotesView, PersonalTasksView, RequestsView, RosterView, MyRosterView, BulletinsView, BulletinRundownView, DatabaseManagerView, ProgramDetailView, StoriesView, DiaryView, BookingsView, ProductionCardsView, MessagesView, WorkloadView, NotificationSettingsView } from './components/layout/appViews';
-import { CgNewsroomView, WorkLogView } from './components/layout/appViews';
+import { CgNewsroomView, WorkFocusView, WorkLogView } from './components/layout/appViews';
 import type { SettingsSection } from './views/SettingsView';
 
 import { ToastContainer, ToastMessage } from './components/common/Toast';
@@ -204,9 +204,11 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [studioEpisodeId, setStudioEpisodeId] = useState<string | null>(null);
   const [bulletinEditId, setBulletinEditId] = useState<string | null>(null);
   const [activeBulletinId, setActiveBulletinId] = useState<string | null>(null);
+  const [bulletinStoryId, setBulletinStoryId] = useState<string>();
   const [onAirShowId, setOnAirShowId] = useState<string | null>(null);
-  const openBulletin = (id: string | null) => {
+  const openBulletin = (id: string | null, storyId?: string) => {
     setActiveBulletinId(id);
+    setBulletinStoryId(storyId);
     setActiveNav('bulletins');
   };
   // Prefilled fields for a new story written from an agency wire.
@@ -420,7 +422,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     if (view === 'on-air') setOnAirShowId(id);
     if (view === 'studio-screen') setStudioEpisodeId(id);
     if (view === 'episodes' && id) handleSelectEpisode(id, route.episodeSegmentId);
-    else if (view === 'bulletins') openBulletin(id);
+    else if (view === 'bulletins') openBulletin(id, route.bulletinStoryId);
     else if (view === 'news' && id === 'new') openNewStory(!!route.newsBreaking);
     else if (view === 'news' && id) handleEditNewsClick(id);
     else if (view === 'programs' && id) handleSelectProgram(id);
@@ -791,6 +793,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     episodeSegmentId,
     programId: selectedProgramId,
     bulletinId: activeBulletinId,
+    bulletinStoryId,
     episodeProgramId: filterProgramId,
     requestSegmentId,
     airShowId: activeNav === 'studio-screen' ? studioEpisodeId : onAirShowId,
@@ -1241,8 +1244,11 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
 
             {activeNav === 'work-calendar' && <WorkCalendarView currentUser={currentUser} onNavigate={openLink} />}
-            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} onOpenLink={openLink} onOpenOffline={() => onOpenOfflineWorkLog()} />}
-            {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} reportOnly />}
+            {activeNav === 'work-focus' && <WorkFocusView key={currentUser.id} focusId={focusId} onNavigate={openLink}
+              canCreateTask={RbacService.canOpenScreen(currentUser, 'tasks') && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser))}
+              canCreateCard={RbacService.canOpenScreen(currentUser, 'cards') && apiService.cardActor(undefined, false).canManage && RbacService.acceptsNewAssignments(currentUser)} />}
+            {activeNav === 'work-log' && <WorkLogView key={currentUser.id} initialEntryId={focusId} onOpenLink={openLink} onOpenOffline={() => onOpenOfflineWorkLog()} />}
+            {activeNav === 'work-log-reports' && <WorkLogView key={currentUser.id} initialEntryId={focusId} reportOnly />}
             {activeNav === 'announcements' && <AnnouncementsView currentUser={currentUser} />}
             {activeNav === 'calendar' && (
               <CalendarView
@@ -1347,10 +1353,18 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 <BulletinRundownView
                   key={activeBulletinId}
                   bulletinId={activeBulletinId}
+                  focusStoryId={bulletinStoryId}
+                  onClearFocusStory={() => {
+                    if (!bulletinStoryId) return;
+                    const bulletinPath = routeToPath({ nav: 'bulletins', bulletinId: activeBulletinId });
+                    writeBrowserHistory('replace', window.history.state, bulletinPath);
+                    replaceNextRoute.current = true;
+                    setBulletinStoryId(undefined);
+                  }}
                   editOnOpen={bulletinEditId === activeBulletinId}
                   onEditOpened={() => setBulletinEditId(null)}
                   currentUser={currentUser}
-                  onBack={() => setActiveBulletinId(null)}
+                  onBack={() => openBulletin(null)}
                   onOpenNews={(id) => handleEditNewsClick(id)}
                   onOpenOnAir={(id) => {
                     setOnAirShowId(id);
@@ -1358,7 +1372,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                   }}
                 />
               ) : (
-                <BulletinsView currentUser={currentUser} onOpenBulletin={(id, edit) => { setBulletinEditId(edit ? id : null); setActiveBulletinId(id); }} />
+                <BulletinsView currentUser={currentUser} onOpenBulletin={(id, edit) => { setBulletinEditId(edit ? id : null); openBulletin(id); }} />
               ))}
 
             {activeNav === 'on-air' && (

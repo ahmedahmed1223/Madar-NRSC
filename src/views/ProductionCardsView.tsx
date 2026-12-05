@@ -26,6 +26,7 @@ import { templateFromCard, type WorkflowTemplate } from '../shared/workflowTempl
 import { promptDialog } from '../services/dialogs';
 import { notify } from '../services/notify';
 import { navigateTo } from '../services/uiEvents';
+import { attachFocusToCreatedRecord, focusIdForCreation } from '../services/workFocus';
 import { takeTaskPromotion, type TaskPromotionDraft } from '../services/taskPromotion';
 import { canOpenWorkTarget, cardTargetPath } from '../services/workTargetAccess';
 import { CARD_STATE_STYLE, STEP_STATUS_STYLE, stationDay, timeOnly, when } from '../components/cards/cardUi';
@@ -107,10 +108,21 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   const [unassignedOnly, setUnassignedOnly] = useQueueFilter(currentUser.id, 'cards', 'unassignedOnly', false);
   const [formOpen, setFormOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [creationFocus, setCreationFocus] = useState<string | null>(null);
+  const requestedFocus = focusIdForCreation(focusId);
   const [guidedMode, setGuidedMode] = useState<CardCreationMode | null>(null);
   const [editing, setEditing] = useState<ProductionCard | null>(null);
   const [promotionDraft, setPromotionDraft] = useState<TaskPromotionDraft | null>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!requestedFocus) return;
+    if (canCreate) {
+      setCreationFocus(requestedFocus);
+      setWizardOpen(true);
+    } else notify({ type: 'error', message: 'صلاحية إنشاء التكليفات مطلوبة لإنشاء تكليف من المحدد.' });
+    onFocus(null);
+  }, [requestedFocus, canCreate, onFocus]);
 
   useEffect(() => {
     const promoted = takeTaskPromotion(currentUser.id);
@@ -279,12 +291,14 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
         setFormOpen(false);
         setPromotionDraft(null);
         setGuidedMode(null);
+        setCreationFocus(null);
       }}
       card={editing}
       draft={editing ? undefined : promotionDraft ?? undefined}
       users={users}
       currentUser={currentUser}
       onSaved={(saved, text) => {
+        if (!editing && creationFocus) void attachFocusToCreatedRecord(creationFocus, 'productionCards', saved.id);
         if (promotionDraft?.sourceTaskId) {
           try {
             const source = apiService.getTasks().find((t) => t.id === promotionDraft.sourceTaskId);
@@ -336,8 +350,10 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
         onClose={() => {
           setAssignForm({ open: false, templateId: null });
           setGuidedMode(null);
+          setCreationFocus(null);
         }}
         onCreated={(card) => {
+          if (creationFocus) void attachFocusToCreatedRecord(creationFocus, 'productionCards', card.id);
           refresh();
           onFocus(card.id);
         }}
@@ -346,7 +362,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   );
 
   // A card has its own address (/cards/<id>): Back returns to the list, and links open it directly.
-  if (focusId) {
+  if (focusId && !requestedFocus) {
     return (
       <>
         {opened ? (
@@ -389,7 +405,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
         </div>
         {canManage && (
           <div className="flex flex-wrap gap-2 self-start">
-            {canCreate && <button type="button" onClick={() => setWizardOpen(true)}
+            {canCreate && <button type="button" onClick={() => { setCreationFocus(null); setWizardOpen(true); }}
               className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-4 py-2 text-xs font-bold text-blue-800 hover:bg-blue-50">
               <ListChecks className="size-4" aria-hidden="true" /> معالج التكليف
             </button>}
@@ -417,7 +433,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
         )}
       </div>
       <CardAssignmentModePicker open={wizardOpen && canCreate} hasTemplates={templates.some(template => !!assignmentTemplate(template))}
-        onClose={() => setWizardOpen(false)} onChoose={mode => {
+        onClose={() => { setWizardOpen(false); setCreationFocus(null); }} onChoose={mode => {
           setWizardOpen(false);
           setGuidedMode(mode);
           if (mode === 'template') setAssignForm({ open: true, templateId: null });

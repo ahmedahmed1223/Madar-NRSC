@@ -1,0 +1,58 @@
+export const WORK_FOCUS_RECORD_LABELS = {
+  tasks: 'مهمة', productionCards: 'تكليف', workLogEntries: 'إنجاز', news: 'خبر',
+  bulletinStories: 'قصة نشرة', bulletins: 'نشرة', programs: 'برنامج', episodes: 'حلقة',
+} as const;
+
+export type WorkFocusRecordKind = keyof typeof WORK_FOCUS_RECORD_LABELS;
+export const WORK_FOCUS_RECORD_KINDS = Object.keys(WORK_FOCUS_RECORD_LABELS) as WorkFocusRecordKind[];
+export const WORK_FOCUS_STATES = ['OPEN', 'CLOSED', 'ARCHIVED'] as const;
+
+export type WorkFocusDraft = {
+  title: string;
+  description?: string;
+  expectedOutcome?: string;
+  stationIds: string[];
+  departmentIds: string[];
+  startsOn: string;
+  endsOn: string;
+  priority: 'NORMAL' | 'URGENT';
+  state: (typeof WORK_FOCUS_STATES)[number];
+};
+
+export type WorkFocus = WorkFocusDraft & {
+  id: string;
+  revision: number;
+  ownerId: string;
+  createdAt: string;
+  updatedAt: string;
+  canManage?: boolean;
+  canUnlink?: boolean;
+};
+
+export type WorkFocusLink = {
+  kind: WorkFocusRecordKind;
+  recordId: string;
+  path?: string;
+  title: string;
+  status?: string;
+  stationId?: string;
+  departmentId?: string;
+  dueAt?: string;
+  date?: string;
+  inherited?: boolean;
+};
+
+export type WorkFocusDetail = {
+  focus: WorkFocus;
+  links: WorkFocusLink[];
+  totals: { linked: number; completed: number; overdue: number; approved: number };
+};
+
+export type WorkFocusList = {
+  items: WorkFocus[];
+  canManage: boolean;
+  stations: { id: string; name: string }[];
+  departments: { id: string; name: string }[];
+};
+
+export type WorkFocusRecordLinks = { linked: WorkFocus[]; available: WorkFocus[]; canChange?: boolean };

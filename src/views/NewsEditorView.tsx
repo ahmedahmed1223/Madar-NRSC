@@ -58,6 +58,7 @@ import { NewsMetadataPanel } from '../components/editor/NewsMetadataPanel';
 import { NewsStoryFields } from '../components/news/NewsStoryFields';
 import { NewsBroadcastToolsBar } from '../components/editor/NewsBroadcastToolsBar';
 import { NewsStatusTransitionModal } from '../components/editor/NewsStatusTransitionModal';
+import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 
 interface NewsEditorViewProps {
   newsItem?: NewsItem | null;
@@ -1192,6 +1193,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           {!lockedByOther && transitions.filter(t => (reviewMode ? t === 'REJECTED' || t === 'DRAFT' : t !== primaryTransition) && TRANSITION_BUTTONS[t]).map(t => <button key={t} type="button" onClick={() => handleTriggerStatusChange(t)} className="min-h-11 px-3 text-sm font-semibold text-blue-700">{t === 'REJECTED' && reviewMode ? 'رفض نهائي' : newsItem?.status === 'SCHEDULED' && t === 'APPROVED' ? 'إلغاء الجدولة' : TRANSITION_BUTTONS[t]!.label}</button>)}
         </div>
       </details>}
+
+      {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
 
       {/* Broadcast Timing & Production Tools Banner (in review mode the text comes first) */}
       {!reviewMode && (

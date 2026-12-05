@@ -1,0 +1,330 @@
+import { ArrowRight, CalendarDays, ChevronLeft, FileSpreadsheet, Pencil, Plus } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ApiError, apiFetch } from '../services/http';
+import { arabicDate, localDateString } from '../shared/dates';
+import { statusLabel } from '../shared/labels';
+import { matchesQuery } from '../shared/search';
+import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_RECORD_LABELS, type WorkFocus, type WorkFocusDetail, type WorkFocusDraft, type WorkFocusLink, type WorkFocusList } from '../shared/workFocus';
+import { WorkFocusForm } from '../components/workFocus/WorkFocusForm';
+
+const endpoint = '/api/v1/work-focus';
+const location = (id?: string) => id ? '/work-focus/' + encodeURIComponent(id) : '/work-focus';
+const field = 'min-h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-slate-900';
+const button = 'inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
+const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-sm font-bold text-white hover:bg-blue-800';
+const panel = 'min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5';
+const stateNames = { OPEN: 'مفتوح', CLOSED: 'مغلق', ARCHIVED: 'مؤرشف' };
+const buckets = { daily: 'اليومية', ongoing: 'الجارية', archive: 'الأرشيف' };
+const groups = { kind: 'حسب النوع', date: 'حسب التاريخ', department: 'حسب القسم', station: 'حسب المحطة' };
+type Bucket = keyof typeof buckets;
+type Group = keyof typeof groups;
+type Navigate = (path: string) => void;
+
+function localLink(link: WorkFocusLink) {
+  if (link.path && /^\/(?:tasks|cards|work-log(?:-reports)?|news|bulletins|programs|episodes)\/[^/\\]/.test(link.path)) return link.path;
+  const screen = {
+    tasks: 'tasks', productionCards: 'cards', workLogEntries: 'work-log',
+    news: 'news', bulletinStories: '', bulletins: 'bulletins', programs: 'programs', episodes: 'episodes',
+  }[link.kind];
+  return screen ? '/' + screen + '/' + encodeURIComponent(link.recordId) : '/bulletins';
+}
+
+function InternalLink({ path, navigate, className, children }: { path: string; navigate: Navigate; className?: string; children: ReactNode }) {
+  return <a href={path} className={className} onClick={event => {
+    if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      navigate(path);
+    }
+  }}>{children}</a>;
+}
+
+function names(ids: string[], options: WorkFocusList['stations']) {
+  const visible = options.filter(option => ids.includes(option.id)).map(option => option.name);
+  return visible.length ? visible.join('، ') : '—';
+}
+
+function bucketOf(item: WorkFocus, today: string): Bucket {
+  if (item.state !== 'OPEN') return 'archive';
+  return item.startsOn === today && item.endsOn === today ? 'daily' : 'ongoing';
+}
+
+function errorText(error: unknown) {
+  if (!(error instanceof Error) || error instanceof TypeError) return 'تعذّر الاتصال. حاول مجددًا.';
+  return error.message;
+}
+
+function useFocusRead<T>(url: string) {
+  const [data, setData] = useState<T>();
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    const request = new AbortController();
+    setError('');
+    apiFetch<T>(url, { cache: 'no-store', signal: request.signal }).then(value => {
+      if (!request.signal.aborted) setData(value);
+    }).catch(reason => {
+      if (request.signal.aborted) return;
+      if (reason instanceof ApiError && (reason.status === 403 || reason.status === 404)) setData(undefined);
+      setError(errorText(reason));
+    });
+    return () => request.abort();
+  }, [url, refresh]);
+  return { data, error, reload: () => setRefresh(value => value + 1) };
+}
+
+function FocusMetadata({ item, catalog }: { item: WorkFocus; catalog: WorkFocusList }) {
+  return <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
+    <span className="inline-flex items-center gap-1.5"><CalendarDays size={16} aria-hidden="true" />
+      {arabicDate(item.startsOn)}{item.startsOn !== item.endsOn && ' – ' + arabicDate(item.endsOn)}
+    </span>
+    <span>المحطة {names(item.stationIds, catalog.stations)}</span>
+    <span>القسم {names(item.departmentIds, catalog.departments)}</span>
+    <span className={item.priority === 'URGENT' ? 'font-bold text-rose-800' : ''}>{item.priority === 'URGENT' ? 'عاجل' : 'أولوية عادية'}</span>
+  </div>;
+}
+
+type ViewProps = { focusId?: string | null; onNavigate: Navigate; canCreateTask?: boolean; canCreateCard?: boolean };
+
+export function WorkFocusView({ focusId, onNavigate, canCreateTask, canCreateCard }: ViewProps) {
+  const catalog = useFocusRead<WorkFocusList>(endpoint);
+  return <section dir="rtl" aria-labelledby="work-focus-title" className="mx-auto min-w-0 max-w-6xl space-y-4">
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <h1 id="work-focus-title" className="text-2xl font-bold text-slate-900">المحددات</h1>
+      {focusId && <InternalLink path={location()} navigate={onNavigate} className={button}><ArrowRight size={16} aria-hidden="true" />كل المحددات</InternalLink>}
+    </header>
+    {catalog.error && <div className="flex flex-wrap items-center gap-3"><p role="alert">{catalog.error}</p>
+      <button className={button} type="button" onClick={catalog.reload}>إعادة تحميل المحددات</button></div>}
+    {!catalog.data && !catalog.error && <p role="status">جارٍ تحميل المحددات…</p>}
+    {catalog.data && (focusId
+      ? <FocusDetail key={focusId} focusId={focusId} catalog={catalog.data} reloadCatalog={catalog.reload} navigate={onNavigate} canCreateTask={canCreateTask} canCreateCard={canCreateCard} />
+      : <FocusList catalog={catalog.data} reload={catalog.reload} navigate={onNavigate} />)}
+  </section>;
+}
+
+function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; reload: () => void; navigate: Navigate }) {
+  const [bucket, setBucket] = useState<Bucket>('daily');
+  const [query, setQuery] = useState('');
+  const [station, setStation] = useState('');
+  const [department, setDepartment] = useState('');
+  const [isCreating, setIsCreating] = useState(false);
+  const today = localDateString();
+  const visible = catalog.items.filter(item => bucketOf(item, today) === bucket
+    && (!station || item.stationIds.includes(station))
+    && (!department || item.departmentIds.includes(department))
+    && matchesQuery(query, item.title, item.description, item.expectedOutcome))
+    .sort((a, b) => Number(b.priority === 'URGENT') - Number(a.priority === 'URGENT') || a.endsOn.localeCompare(b.endsOn) || a.title.localeCompare(b.title, 'ar'));
+  if (isCreating && catalog.canManage) return <section aria-label="محدد جديد" className={panel}>
+    <h2 className="mb-4 text-lg font-bold">محدد جديد</h2>
+    <WorkFocusForm catalog={catalog} onCancel={() => setIsCreating(false)} onSave={async draft => {
+      const saved = await apiFetch<WorkFocus>(endpoint, { method: 'POST', json: draft });
+      reload();
+      navigate(location(saved.id));
+    }} />
+  </section>;
+  return <>
+    <div className={panel + ' space-y-3'}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div role="group" aria-label="حالة المحددات" className="flex flex-wrap gap-2">
+          {(Object.keys(buckets) as Bucket[]).map(key => <button key={key} type="button" aria-pressed={bucket === key}
+            className={button + (bucket === key ? ' border-blue-600 bg-blue-50 text-blue-900' : '')} onClick={() => setBucket(key)}>{buckets[key]}</button>)}
+        </div>
+        {catalog.canManage && <button type="button" className={primary} onClick={() => setIsCreating(true)}><Plus size={18} aria-hidden="true" />محدد جديد</button>}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <label className="space-y-1 text-sm"><span>البحث في المحددات</span><input type="search" className={field} value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <SelectScope label="المحطة" choices={catalog.stations} value={station} onChange={setStation} />
+        <SelectScope label="القسم" choices={catalog.departments} value={department} onChange={setDepartment} />
+      </div>
+    </div>
+    {visible.length ? <ul className="space-y-2" aria-label={buckets[bucket]}>
+      {visible.map(item => <li key={item.id} className={panel}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <InternalLink path={location(item.id)} navigate={navigate} className="inline-flex min-h-11 min-w-0 items-center gap-1.5 font-bold text-blue-800 hover:underline">
+            <span className="break-words">{item.title}</span><ChevronLeft size={16} className="shrink-0" aria-hidden="true" />
+          </InternalLink>
+          <span className="rounded-lg bg-slate-100 px-2 py-1 text-sm text-slate-700">{stateNames[item.state]}</span>
+        </div>
+        {item.expectedOutcome && <p className="mb-2 break-words text-sm text-slate-800">{item.expectedOutcome}</p>}
+        <FocusMetadata item={item} catalog={catalog} />
+      </li>)}
+    </ul> : <p className={panel + ' text-slate-600'}>لا توجد محددات مطابقة.</p>}
+  </>;
+}
+
+function SelectScope({ label, choices, value, onChange }: { label: string; choices: WorkFocusList['stations']; value: string; onChange: (value: string) => void }) {
+  return <label className="space-y-1 text-sm"><span>{label}</span><select className={field} value={value} onChange={event => onChange(event.target.value)}>
+    <option value="">الكل</option>
+    {choices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+  </select></label>;
+}
+
+type DetailProps = Omit<ViewProps, 'onNavigate' | 'focusId'> & { focusId: string; catalog: WorkFocusList; reloadCatalog: () => void; navigate: Navigate };
+
+function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask, canCreateCard }: DetailProps) {
+  const url = endpoint + '/' + encodeURIComponent(focusId);
+  const detail = useFocusRead<WorkFocusDetail>(url);
+  const [localFocus, setLocalFocus] = useState<WorkFocus>();
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<'CLOSED' | 'ARCHIVED'>();
+  if (!detail.data) return detail.error ? <div className={panel}><p role="alert">{detail.error}</p><button type="button" className={button} onClick={detail.reload}>إعادة تحميل المحدد</button></div> : <p role="status">جارٍ تحميل المحدد…</p>;
+  const responseFocus = detail.data.focus;
+  const item = localFocus && localFocus.revision > responseFocus.revision ? localFocus : responseFocus;
+  const canManage = item.canManage && item.state !== 'ARCHIVED' && !detail.error;
+  const hasOpenManagement = canManage && item.state === 'OPEN';
+  const today = localDateString();
+  const canCreateLinked = hasOpenManagement && today >= item.startsOn && today <= item.endsOn;
+  async function update(draft: Partial<WorkFocusDraft>) {
+    const saved = await apiFetch<WorkFocus>(url, { method: 'PATCH', json: { ...draft, revision: item.revision } });
+    setLocalFocus({ ...saved, canManage: saved.canManage ?? item.canManage });
+    setEditing(false);
+    setConfirm(undefined);
+    setError('');
+    detail.reload();
+    reloadCatalog();
+  }
+  return <>
+    <section aria-labelledby="focus-detail-title" className={panel + ' space-y-3'}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0"><p className="text-sm text-slate-600">{stateNames[item.state]}</p>
+          <h2 id="focus-detail-title" className="break-words text-xl font-bold text-slate-900">{item.title}</h2></div>
+        <div className="flex flex-wrap gap-2">
+          {hasOpenManagement && !editing && <button type="button" className={button} onClick={() => { setEditing(true); setConfirm(undefined); }}><Pencil size={15} aria-hidden="true" />تعديل المحدد</button>}
+          {hasOpenManagement && !editing && <button type="button" className={button} onClick={() => setConfirm('CLOSED')}>إغلاق المحدد</button>}
+          {canManage && !editing && <button type="button" className={button} onClick={() => setConfirm('ARCHIVED')}>أرشفة المحدد</button>}
+        </div>
+      </div>
+      <FocusMetadata item={item} catalog={catalog} />
+      {item.description && <p className="whitespace-pre-wrap break-words text-slate-700">{item.description}</p>}
+      {item.expectedOutcome && <dl><dt className="text-sm font-bold">النتيجة المتوقعة</dt><dd className="whitespace-pre-wrap break-words text-slate-700">{item.expectedOutcome}</dd></dl>}
+      {detail.error && <p role="alert">{detail.error}</p>}
+      {(detail.error || error) && <button type="button" className={button} onClick={() => { setError(''); detail.reload(); }}>إعادة تحميل المحدد</button>}
+      {error && <p role="alert">{error}</p>}
+      {canCreateLinked && (canCreateTask || canCreateCard) && <div className="flex flex-wrap gap-2">
+        {canCreateTask && <InternalLink path={'/tasks/' + encodeURIComponent('create-focus:' + item.id)} navigate={navigate} className={button}><Plus size={16} aria-hidden="true" />إنشاء مهمة مرتبطة</InternalLink>}
+        {canCreateCard && <InternalLink path={'/cards/' + encodeURIComponent('create-focus:' + item.id)} navigate={navigate} className={button}><Plus size={16} aria-hidden="true" />إنشاء تكليف مرتبط</InternalLink>}
+      </div>}
+      {confirm && canManage && <div className="rounded-xl bg-slate-50 p-3">
+        <p className="mb-2 font-semibold">{confirm === 'CLOSED' ? 'تأكيد إغلاق المحدد' : 'تأكيد أرشفة المحدد'}</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={busy} className={button} onClick={async () => {
+            setBusy(true);
+            setError('');
+            try { await update({ state: confirm }); }
+            catch (reason) { setError(errorText(reason)); }
+            finally { setBusy(false); }
+          }}>تأكيد</button>
+          <button type="button" disabled={busy} className={button} onClick={() => { setConfirm(undefined); setError(''); }}>إلغاء</button>
+        </div>
+      </div>}
+      {editing && hasOpenManagement && <div className="border-t border-slate-200 pt-4">
+        <WorkFocusForm catalog={catalog} initial={draftOf(item)} onSave={update} onReload={detail.reload} onCancel={() => setEditing(false)} />
+      </div>}
+    </section>
+    <FocusReport key={item.id} detail={detail.data} catalog={catalog} item={item} navigate={navigate} />
+  </>;
+}
+
+function draftOf(item: WorkFocus): WorkFocusDraft {
+  return { title: item.title, description: item.description, expectedOutcome: item.expectedOutcome,
+    stationIds: item.stationIds, departmentIds: item.departmentIds, startsOn: item.startsOn, endsOn: item.endsOn, priority: item.priority, state: item.state };
+}
+
+function rowDate(link: WorkFocusLink) {
+  const value = link.date || link.dueAt;
+  if (!value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : localDateString(date);
+}
+
+function scopeName(id: string | undefined, choices: WorkFocusList['stations']) {
+  return choices.find(item => item.id === id)?.name ?? 'غير محدد';
+}
+
+function recordStatus(link: WorkFocusLink) {
+  const kind = { tasks: 'task', news: 'news', episodes: 'episode', programs: 'program' } as const;
+  return statusLabel(link.status, kind[link.kind as keyof typeof kind]);
+}
+
+function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDetail; catalog: WorkFocusList; item: WorkFocus; navigate: Navigate }) {
+  const [group, setGroup] = useState<Group>('kind');
+  const [kind, setKind] = useState('');
+  const [query, setQuery] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const { linked, completed, approved, overdue } = detail.totals;
+  const progress = linked > 0 ? Math.min(100, Math.round(completed / linked * 100)) : 0;
+  const matching = detail.links.filter(link => (!kind || link.kind === kind) && matchesQuery(query, link.title));
+  const groupKey = (link: WorkFocusLink): string => {
+    if (group === 'kind') return WORK_FOCUS_RECORD_LABELS[link.kind];
+    if (group === 'date') return rowDate(link) || 'بدون تاريخ';
+    if (group === 'station') return scopeName(link.stationId, catalog.stations);
+    return scopeName(link.departmentId, catalog.departments);
+  };
+  const rowsByGroup = new Map<string, WorkFocusLink[]>();
+  for (const link of matching) {
+    const label = groupKey(link);
+    const rows = rowsByGroup.get(label);
+    if (rows) rows.push(link);
+    else rowsByGroup.set(label, [link]);
+  }
+  const kinds = WORK_FOCUS_RECORD_KINDS.filter(recordKind => detail.links.some(link => link.kind === recordKind));
+  return <section aria-labelledby="focus-report-title" className={panel + ' space-y-4'}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div><h2 id="focus-report-title" className="text-lg font-bold">التقدم والسجلات المرتبطة</h2>
+        <p className="text-sm text-slate-600">يشمل التقرير السجلات المتاحة لك ضمن هذا المحدد.</p></div>
+      <button type="button" disabled={exporting} className={button} onClick={async () => {
+        setExporting(true);
+        setExportError('');
+        try {
+          const { exportWorkFocus } = await import('../services/workFocusExport');
+          await exportWorkFocus(item, detail.totals, matching.map(link => [
+            WORK_FOCUS_RECORD_LABELS[link.kind], link.title, recordStatus(link), rowDate(link),
+            scopeName(link.departmentId, catalog.departments), scopeName(link.stationId, catalog.stations),
+          ]));
+        } catch { setExportError('تعذّر تنزيل تقرير المحدد. حاول مجددًا.'); }
+        finally { setExporting(false); }
+      }}><FileSpreadsheet size={16} aria-hidden="true" />{exporting ? 'جارٍ إعداد التقرير…' : 'تنزيل تقرير XLSX'}</button>
+    </div>
+    {exportError && <p role="alert">{exportError}</p>}
+    <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {Object.entries({ 'المرتبطة': linked, 'المكتملة': completed, 'المعتمدة': approved, 'المتأخرة': overdue }).map(([label, value]) =>
+        <div key={label} className="rounded-xl bg-slate-50 p-3"><dt className="text-sm text-slate-600">{label}</dt><dd className="text-xl font-bold">{value}</dd></div>)}
+    </dl>
+    <div>
+      <div className="mb-1 flex justify-between text-sm text-slate-700"><span>نسبة الاكتمال</span><bdi>{progress}%</bdi></div>
+      <progress aria-label="نسبة الاكتمال" className="block h-2 w-full accent-blue-700" value={progress} max={100} />
+    </div>
+    <div className="grid gap-3 sm:grid-cols-3">
+      <label className="space-y-1 text-sm"><span>البحث في السجلات</span><input className={field} type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <label className="space-y-1 text-sm"><span>نوع السجل</span><select className={field} value={kind} onChange={event => setKind(event.target.value)}>
+        <option value="">الكل</option>{kinds.map(key => <option value={key} key={key}>{WORK_FOCUS_RECORD_LABELS[key]}</option>)}
+      </select></label>
+      <label className="space-y-1 text-sm"><span>تجميع السجلات</span><select className={field} value={group} onChange={event => setGroup(event.target.value as Group)}>
+        {(Object.keys(groups) as Group[]).map(key => <option value={key} key={key}>{groups[key]}</option>)}
+      </select></label>
+    </div>
+    {rowsByGroup.size === 0 && <p className="text-sm text-slate-600">لا توجد سجلات مطابقة.</p>}
+    {[...rowsByGroup.entries()].sort(([a], [b]) => group === 'date' ? b.localeCompare(a) : a.localeCompare(b, 'ar')).map(([label, links]) =>
+      <div key={label} className="rounded-xl border border-slate-200">
+        <div className="flex items-center gap-2 bg-slate-50 px-3 py-2">
+          <h3 className="break-words text-sm font-bold">{group === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(label) ? arabicDate(label) : label}</h3>
+          <span className="rounded-lg bg-white px-2 py-0.5 text-xs text-slate-600">{links.length}</span>
+        </div>
+        <ul className="divide-y divide-slate-100">
+          {links.map(link => <li key={link.kind + ':' + link.recordId} className="px-3 py-2">
+            <InternalLink path={localLink(link)} navigate={navigate} className="inline-flex min-h-11 min-w-0 max-w-full items-center break-words font-semibold text-blue-800 hover:underline">{link.title}</InternalLink>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+              <span>{WORK_FOCUS_RECORD_LABELS[link.kind]}</span><span>{recordStatus(link)}</span>
+              {rowDate(link) && <span>{arabicDate(rowDate(link))}</span>}
+              {link.stationId && <span>{scopeName(link.stationId, catalog.stations)}</span>}
+              {link.departmentId && <span>{scopeName(link.departmentId, catalog.departments)}</span>}
+              {link.inherited && <span>ارتباط موروث</span>}
+            </div>
+          </li>)}
+        </ul>
+      </div>)}
+  </section>;
+}
