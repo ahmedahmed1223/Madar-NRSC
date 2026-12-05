@@ -71,7 +71,7 @@ test('المحددات expose scoped progress, records, archive and revision-awa
   }
 });
 
-test('a category administrator creates and reuses a classification without duplicate names', async ({ browser }) => {
+test('reuses a unique classification and navigates between an editorial topic and its branch', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     await page.goto('/work-focus');
@@ -92,10 +92,16 @@ test('a category administrator creates and reuses a classification without dupli
     await page.getByRole('button', { name: 'حفظ المحدد', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'المساعدات في مواقع الإيواء' })).toBeVisible();
     await expect(page.getByText('إغاثة ميدانية', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'إضافة محدد فرعي' }).click();
+    await page.getByLabel('عنوان المحدد', { exact: true }).fill('فرع متابعة مراكز الإيواء');
+    await page.getByRole('button', { name: 'حفظ المحدد', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'فرع متابعة مراكز الإيواء' })).toBeVisible();
+    await page.getByRole('link', { name: 'المساعدات في مواقع الإيواء', exact: true }).click();
+    await expect(page.getByRole('list', { name: 'فروع الموضوع' }).getByText('فرع متابعة مراكز الإيواء')).toBeVisible();
     await page.getByRole('link', { name: 'كل المحددات', exact: true }).click();
     const category = page.getByRole('combobox', { name: 'التصنيف', exact: true });
     await category.selectOption({ label: 'إغاثة ميدانية' });
-    await expect(page.getByRole('link', { name: 'المساعدات في مواقع الإيواء' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'المساعدات في مواقع الإيواء', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   } finally { await close(); }
 });

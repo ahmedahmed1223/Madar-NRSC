@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ApiError } from '../../services/http';
 import { localDateString } from '../../shared/dates';
-import type { WorkFocusDraft, WorkFocusList } from '../../shared/workFocus';
+import { focusWithinScope, type WorkFocusDraft, type WorkFocusList } from '../../shared/workFocus';
 
 const input = 'block min-h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-900';
 const button = 'min-h-11 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50';
@@ -9,12 +9,13 @@ const button = 'min-h-11 rounded-xl border border-slate-300 px-4 py-2 text-sm fo
 type Props = {
   catalog: WorkFocusList;
   initial?: WorkFocusDraft;
+  focusId?: string;
   onCancel: () => void;
   onReload?: () => void;
   onSave: (draft: WorkFocusDraft) => Promise<void>;
 };
 
-function ScopeOptions({ label, options, selected, onChange }: {
+export function ScopeOptions({ label, options, selected, onChange }: {
   label: string; options: WorkFocusList['stations']; selected: string[]; onChange: (ids: string[]) => void;
 }) {
   return <fieldset className="min-w-0 rounded-xl border border-slate-200 p-3">
@@ -29,7 +30,7 @@ function ScopeOptions({ label, options, selected, onChange }: {
   </fieldset>;
 }
 
-export function WorkFocusForm({ catalog, initial, onCancel, onReload, onSave }: Props) {
+export function WorkFocusForm({ catalog, initial, focusId, onCancel, onReload, onSave }: Props) {
   const [draft, setDraft] = useState<WorkFocusDraft>(() => {
     if (initial) return initial;
     const today = localDateString();
@@ -38,6 +39,12 @@ export function WorkFocusForm({ catalog, initial, onCancel, onReload, onSave }: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
+  const hasChildren = !!focusId && catalog.items.some(item => item.parentId === focusId);
+  const topics = catalog.items.filter(item => item.id !== focusId && !item.parentId &&
+    (item.id === draft.parentId || (item.state === 'OPEN' && focusWithinScope(draft, item)
+      && draft.startsOn >= item.startsOn && draft.endsOn <= item.endsOn)));
+  const eligibleCategories = (catalog.categories ?? []).filter(category => category.id === draft.categoryId ||
+    (!category.archived && focusWithinScope(draft, category)));
 
   function set<K extends keyof WorkFocusDraft>(key: K, value: WorkFocusDraft[K]) {
     setDraft(previous => ({ ...previous, [key]: value }));
@@ -63,8 +70,7 @@ export function WorkFocusForm({ catalog, initial, onCancel, onReload, onSave }: 
       <select aria-label="التصنيف الرئيسي" className={input} value={draft.categoryId ?? ''}
         onChange={event => set('categoryId', event.target.value || null)}>
         <option value="">بدون تصنيف</option>
-        {(catalog.categories ?? []).filter(category => !category.archived || category.id === draft.categoryId)
-          .map(category => <option key={category.id} value={category.id} disabled={category.archived}>
+        {eligibleCategories.map(category => <option key={category.id} value={category.id} disabled={category.archived}>
             {category.name}{category.archived ? ' · مؤرشف' : ''}
           </option>)}
       </select>
@@ -86,6 +92,13 @@ export function WorkFocusForm({ catalog, initial, onCancel, onReload, onSave }: 
       <ScopeOptions label="المحطات" options={catalog.stations} selected={draft.stationIds} onChange={ids => set('stationIds', ids)} />
       <ScopeOptions label="الأقسام" options={catalog.departments} selected={draft.departmentIds} onChange={ids => set('departmentIds', ids)} />
     </div>
+    {!hasChildren && <label className="block space-y-1"><span>الموضوع الرئيسي</span>
+      <select className={input} value={draft.parentId ?? ''} onChange={event => set('parentId', event.target.value || null)}>
+        <option value="">محدد مستقل أو موضوع رئيسي</option>
+        {topics.map(topic => <option key={topic.id} value={topic.id}>{topic.title}</option>)}
+      </select>
+      <span className="block text-slate-600">تظهر الموضوعات المفتوحة التي تغطي نطاق المحدد وفترته.</span>
+    </label>}
     {error && <p role="alert" className="font-semibold text-rose-800">{error}</p>}
     <div className="flex flex-wrap gap-2">
       <button type="submit" disabled={busy || conflict} className={button + ' border-blue-700 bg-blue-700 text-white'}>{busy ? 'جارٍ الحفظ…' : 'حفظ المحدد'}</button>

@@ -146,3 +146,56 @@ it('shares normalized categories without duplicates and preserves archived class
   await admin.patch(api + '/' + focus.id).set(web).send({ revision: focus.revision, categoryId: item.id, title: 'العنوان المعدّل' }).expect(200);
   await admin.patch(categories + '/' + item.id).set(web).send({ revision: archived.revision, archived: false }).expect(200);
 });
+
+
+it('scopes category management and limits topic progress to authorized branches and records', async () => {
+  const { db, app } = server;
+  const lead = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+  const worker = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+  const settings = db.getRow('settings', 'singleton')!;
+  db.writeRow('settings', settings.id, { ...settings.d,
+    stations: [{ id: 'gaza', name: 'غزة', linkedIds: [] }, { id: 'beirut', name: 'بيروت', linkedIds: [] }],
+    departments: [{ id: 'reports', name: 'التقارير', headUserId: lead.id, stationIds: ['gaza'] },
+      { id: 'beirut-editors', name: 'تحرير بيروت', stationIds: ['beirut'] }],
+  }, settings.p, null);
+  db.writeRow('users', lead.id, { ...lead.d, departmentId: 'reports', stationId: 'gaza' }, lead.p, null);
+  db.writeRow('users', worker.id, { ...worker.d, departmentId: 'beirut-editors', stationId: 'beirut' }, worker.p, null);
+  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const head = await loginAgent(app, lead.d.email);
+  const staff = await loginAgent(app, worker.d.email);
+  const local = { stationIds: ['gaza'], departmentIds: ['reports'] };
+  const other = { stationIds: ['beirut'], departmentIds: ['beirut-editors'] };
+  const categories = api + '/categories';
+  await head.post(categories).set(web).send({ name: 'تصنيف محلي' }).expect(403);
+  await head.post(categories).set(web).send({ ...other, name: 'تصنيف محلي' }).expect(403);
+  const category = (await head.post(categories).set(web).send({ ...local, name: 'تصنيف محلي' }).expect(201)).body;
+  const headList = (await head.get(api).expect(200)).body;
+  expect(headList).toMatchObject({ canManageCategories: true });
+  expect(headList.categories).toContainEqual(expect.objectContaining({ id: category.id, canManage: true }));
+  expect(headList.categories).toContainEqual(expect.objectContaining({ id: 'field', canManage: false }));
+  expect((await staff.get(api).expect(200)).body.categories).not.toContainEqual(expect.objectContaining({ id: category.id }));
+  await head.patch(categories + '/field').set(web).send({ revision: 1, archived: true }).expect(403);
+  await admin.post(api).set(web).send({ ...draft, ...other, categoryId: category.id }).expect(422);
+  const parent = (await admin.post(api).set(web).send({ ...draft, title: 'موضوع عام' }).expect(201)).body;
+  const child = (await head.post(api).set(web).send({ ...draft, ...local, title: 'فرع غزة',
+    categoryId: category.id, parentId: parent.id }).expect(201)).body;
+  const otherChild = (await admin.post(api).set(web).send({ ...draft, ...other, title: 'فرع بيروت', parentId: parent.id }).expect(201)).body;
+  await admin.post(api).set(web).send({ ...draft, ...local, startsOn: '2019-01-01', parentId: parent.id }).expect(422);
+  await admin.post(api).set(web).send({ ...draft, ...local, parentId: child.id }).expect(422);
+  await admin.patch(api + '/' + parent.id).set(web).send({ parentId: child.id, revision: parent.revision }).expect(422);
+  await admin.patch(api + '/' + parent.id).set(web).send({ state: 'CLOSED', revision: parent.revision }).expect(422);
+  await admin.patch(categories + '/' + category.id).set(web).send({ ...other, revision: category.revision }).expect(422);
+  db.writeRow('tasks', 'topic-duplicated-task', { id: 'topic-duplicated-task', title: 'مهمة تغطية',
+    status: 'COMPLETED', stationId: 'gaza', departmentId: 'reports', assigneeId: lead.id }, 0, null);
+  for (const id of [parent.id, child.id]) {
+    await admin.post(api + '/' + id + '/links').set(web).send({ recordId: 'topic-duplicated-task', kind: 'tasks' }).expect(200);
+  }
+  expect((await admin.get(api + '/' + parent.id).expect(200)).body.topic).toMatchObject({
+    children: [expect.objectContaining({ id: otherChild.id }), expect.objectContaining({ id: child.id })],
+    totals: { linked: 1, completed: 1 },
+  });
+  expect((await staff.get(api + '/' + parent.id).expect(200)).body.topic.children)
+    .toEqual([expect.objectContaining({ id: otherChild.id })]);
+  await staff.get(api + '/' + child.id).expect(404);
+  expect((await head.get(api + '/' + child.id).expect(200)).body.topic.parent.id).toBe(parent.id);
+});
