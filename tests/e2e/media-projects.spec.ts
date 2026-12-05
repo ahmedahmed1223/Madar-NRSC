@@ -47,3 +47,51 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
     await close();
   }
 });
+
+test('cancel closes private and shared project creation without saving', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const projects = async () => {
+    const response = await page.request.get('/api/v1/media-projects');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).items;
+  };
+  let createdOnArchive = 0;
+  try {
+    await page.route('**/api/v1/media-archive/project-workspace', route => route.fulfill({ json: { href: 'https://archive.example.test/projects', binding: 'b'.repeat(64) } }));
+    await page.route('**/api/v1/media-archive/capabilities', route => route.fulfill({ json: { projects: true, projectCreate: true } }));
+    await page.route('**/api/v1/media-archive/projects?binding=*', route => {
+      if (route.request().method() === 'POST') createdOnArchive++;
+      return route.fulfill({ json: { items: [] } });
+    });
+    const before = await projects();
+    await openNav(page, 'مشاريع المونتاج');
+    const createPrivate = page.getByRole('button', { name: 'مشروع خاص جديد' });
+    const privateForm = page.getByRole('form', { name: 'محرر الخط الزمني' });
+    const cancelPrivate = privateForm.getByRole('button', { name: 'إلغاء إنشاء المشروع', exact: true });
+    await createPrivate.click();
+    await cancelPrivate.click();
+    await expect(privateForm).toHaveCount(0);
+    await expect(createPrivate).toBeFocused();
+
+    await createPrivate.click();
+    const privateTitle = privateForm.getByRole('textbox', { name: 'اسم المشروع الخاص' });
+    await privateTitle.fill('مشروع سيُلغى');
+    await cancelPrivate.click();
+    const confirm = page.getByRole('alertdialog', { name: 'تغييرات غير محفوظة' });
+    await confirm.getByRole('button', { name: 'البقاء' }).click();
+    await expect(privateTitle).toHaveValue('مشروع سيُلغى');
+    await cancelPrivate.click();
+    await confirm.getByRole('button', { name: 'تجاهل التغييرات' }).click();
+    await expect(privateForm).toHaveCount(0);
+    expect(await projects()).toEqual(before);
+
+    const shared = page.getByRole('region', { name: 'مشاريع MediaDB' });
+    await shared.getByRole('button', { name: 'مشروع مشترك جديد' }).click();
+    const sharedTitle = shared.getByRole('textbox', { name: 'اسم المشروع المشترك' });
+    await sharedTitle.fill('مشروع مشترك سيُلغى');
+    await shared.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await confirm.getByRole('button', { name: 'تجاهل التغييرات' }).click();
+    await expect(sharedTitle).toHaveCount(0);
+    expect(createdOnArchive).toBe(0);
+  } finally { await close(); }
+});

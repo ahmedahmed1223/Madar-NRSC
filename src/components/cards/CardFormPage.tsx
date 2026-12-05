@@ -19,8 +19,7 @@ import type { User } from '../../types';
 import { INPUT, LABEL, useCardAssigneeDuty } from './cardUi';
 import { useConfirmedCardSave } from './useConfirmedCardSave';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
-import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
-import { CardAssignmentNavigation, useCardAssignmentWizard } from './CardAssignmentWizard';
+import { CANCEL_CARD_CREATION, CardAssignmentNavigation, useCardAssignmentWizard, useCardFormClose } from './CardAssignmentWizard';
 
 interface CardFormPageProps {
   isOpen: boolean;
@@ -139,7 +138,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
     [title, kind, target, brief, urgent, ownerId, dueAt, reminderOptions, airAt, steps, links]
   );
   const isDirty = isOpen && baselineRef.current !== null && currentSnapshot !== baselineRef.current;
-  useUnsavedChangesGuard(isDirty);
+  const requestClose = useCardFormClose({ dirty: isDirty, saving, pending, queuedStatus: status, onClose });
 
   // Supervisors distribute work inside the stations they follow.
   const eligibility = useMemo(() => assignmentScope(currentUser, settings), [currentUser, settings]);
@@ -233,7 +232,9 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
   };
 
   return (
-    <FormPage isOpen={isOpen} onClose={() => { if (pending.current) return false; onClose(); }} title={guided ? 'معالج التكليف · الوضع الحر' : card ? 'تعديل التكليف' : 'تكليف حر جديد'} subtitle="تكليف واحد يرافق المادة بين المحطات والأقسام" maxWidth="4xl">
+    <FormPage isOpen={isOpen} onClose={requestClose} closeLabel={card ? undefined : CANCEL_CARD_CREATION}
+      closeDisabled={saving} stickyHeader={!card} title={guided ? 'معالج التكليف · الوضع الحر' : card ? 'تعديل التكليف' : 'تكليف حر جديد'}
+      subtitle="تكليف واحد يرافق المادة بين المحطات والأقسام" maxWidth="4xl">
       <form onSubmit={submit} className="space-y-5 text-xs">
         <MessageOriginLabel origin={card?.messageOrigin || draft?.messageOrigin} />
         {guided && wizard.heading}
@@ -457,7 +458,8 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
         {(!guided || wizard.step === 2) && steps.some(step => !step.assigneeId && !step.departmentId && !step.stationId) &&
           <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">يمكن الحفظ الآن. تبقى المهام بلا إسناد في الانتظار إلى أن تحدد موظفًا أو قسمًا أو محطة.</p>}
         <FormSaveBar saving={saving} error={error || undefined} status={status || (!title.trim() ? 'أدخل عنوان التكليف للمتابعة.' : undefined)}>
-          <button type="button" disabled={saving} onClick={onClose} className="min-h-11 px-3 py-2 text-slate-600 hover:bg-slate-100 rounded-lg">إلغاء</button>
+          {card && <button type="button" disabled={saving} onClick={() => void requestClose()}
+            className="min-h-11 px-3 py-2 text-slate-600 hover:bg-slate-100 rounded-lg">إلغاء</button>}
           {guided && <CardAssignmentNavigation step={wizard.step} go={wizard.go} canContinue={!!title.trim()} />}
           {(!guided || wizard.step === 2) && <button type="submit" className="min-h-11 px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-50">{saving ? 'جارٍ حفظ التكليف…' : card ? 'حفظ التكليف' : 'إنشاء التكليف'}</button>}
         </FormSaveBar>

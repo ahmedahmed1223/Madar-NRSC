@@ -204,3 +204,30 @@ test('editorial settings stay local until save, cancel restores them and leaving
     await expect(tags).toHaveValue('#إعدادات_اختبار');
   } finally { await close(); }
 });
+
+test('cancelling a new category or source clears the input without creating a record', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    await openNav(page, 'الإعدادات');
+    const cases = [
+      { section: 'تصنيفات الأخبار', input: '#new-cat-name-ar-input', cancel: 'إلغاء إضافة التصنيف', collection: 'categories' },
+      { section: 'الوكالات والمصادر', input: '#new-source-name-input', cancel: 'إلغاء إضافة المصدر', collection: 'sources' },
+    ];
+    const confirmation = page.getByRole('alertdialog', { name: 'إلغاء الإضافة' });
+    for (const item of cases) {
+      await openSettingsSection(page, item.section);
+      const input = page.locator(item.input);
+      const cancel = page.getByRole('button', { name: item.cancel, exact: true });
+      const label = `مسودة ${item.section}`;
+      await input.fill(label);
+      await cancel.click();
+      await confirmation.getByRole('button', { name: 'البقاء', exact: true }).click();
+      await expect(input).toHaveValue(label);
+      await cancel.click();
+      await confirmation.getByRole('button', { name: 'مسح البيانات', exact: true }).click();
+      await expect(input).toHaveValue('');
+      const { collections } = await (await page.request.get('/api/v1/data')).json();
+      expect(collections[item.collection].every((row: { d: { nameAr?: string; name?: string } }) => (row.d.nameAr ?? row.d.name) !== label)).toBe(true);
+    }
+  } finally { await close(); }
+});

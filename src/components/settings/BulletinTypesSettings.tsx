@@ -9,6 +9,7 @@ import { newId } from '../../shared/ids';
 import { bulletinGraphicKindsOf, bulletinKindsOf, type BulletinTypeSettings } from '../../shared/bulletins';
 import { SINGLETON_ID } from '../../shared/collections';
 import { BulletinStoryTerminology } from './BulletinStoryTerminology';
+import { SettingsDiscardButton } from './SettingsDiscardButton';
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 sm:min-h-9';
 
@@ -83,6 +84,7 @@ export function BulletinTypesSettings() {
         <button type="submit" disabled={busy || !name.trim()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
           <Plus size={16} aria-hidden /> إضافة نوع
         </button>
+        <SettingsDiscardButton disabled={busy || !name} onDiscard={() => { setName(''); setMessage(undefined); }} label="إلغاء الإضافة" />
       </form>}
       {feedbackGroup === index && message && <p role={message.error ? 'alert' : 'status'} className={message.error ? 'text-sm text-rose-700' : 'text-sm text-emerald-800'}>{message.text}</p>}
       {index === 1 ? <BulletinStoryTerminology settings={settings} busy={busy} canEdit={canEdit}

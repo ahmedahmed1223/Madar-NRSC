@@ -4,6 +4,7 @@ import type { NewsItem, User } from '../../types';
 import { AttachmentsPanel } from '../media/AttachmentsPanel';
 import { apiService } from '../../services/api';
 import { dataStore, QUEUED_MESSAGE } from '../../services/dataStore';
+import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { sendFieldBreaking } from '../../services/newsReview';
 import { stationName, stationsOf } from '../../shared/stations';
@@ -54,12 +55,24 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({ currentUse
     }
   };
 
+  async function leave(fullEditor = false) {
+    if (sending) return;
+    const dirty = !!(title.trim() || line.trim() || locationName !== station || mediaIds.length);
+    if (dirty && !await confirmDialog({
+      title: fullEditor ? 'الانتقال إلى المحرر الكامل' : 'إلغاء إنشاء العاجل',
+      message: 'ستُفقد البيانات التي أدخلتها في نموذج العاجل.',
+      confirmLabel: fullEditor ? 'فتح المحرر الكامل' : 'إلغاء الإنشاء', cancelLabel: 'متابعة التحرير', danger: true,
+    })) return;
+    if (fullEditor) onOpenFullEditor();
+    else onCancel();
+  }
+
   const field = 'w-full px-3.5 py-3 bg-white border border-slate-300 rounded-xl text-base text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-red-500';
 
   return (
     <form onSubmit={submit} className="max-w-xl mx-auto space-y-4" aria-labelledby="field-breaking-title">
       <div className="flex items-center gap-2">
-        <button type="button" onClick={onCancel} title="العودة لقائمة الأخبار" aria-label="العودة لقائمة الأخبار" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100">
+        <button type="button" disabled={sending} onClick={() => void leave()} title="العودة لقائمة الأخبار" aria-label="العودة لقائمة الأخبار" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-50">
           <ArrowRight className="w-5 h-5" />
         </button>
         <h1 id="field-breaking-title" className="text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -101,9 +114,13 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({ currentUse
           <Send className="w-5 h-5" />
           {sending ? 'جارٍ الإرسال...' : 'إرسال العاجل للمراجعة'}
         </button>
-        <button type="button" onClick={onOpenFullEditor} className="min-h-12 inline-flex items-center gap-1.5 px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+        <button type="button" disabled={sending} onClick={() => void leave(true)} className="min-h-12 inline-flex items-center gap-1.5 px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
           <FileText className="w-4 h-4" />
           المحرر الكامل
+        </button>
+        <button type="button" disabled={sending} onClick={() => void leave()}
+          className="min-h-12 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50">
+          إلغاء إنشاء العاجل
         </button>
       </div>
     </form>

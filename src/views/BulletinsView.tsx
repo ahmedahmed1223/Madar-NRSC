@@ -451,21 +451,22 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
       {/* New bulletin */}
       </div>
 
-      <FormPage isOpen={importing} onClose={() => setImporting(false)} title="استيراد إعداد نشرة من Excel" maxWidth="5xl">
-        {importing && <BulletinImportWizard defaultDate={date} onImported={async result => {
-          try {
-            await dataStore.loadCollectionContext('bulletins', result.id);
-          } catch {
-            setImporting(false);
-            flash(false, 'حُفظت النشرة. افتحها من قائمة النشرات بعد تحديث الصفحة.');
-            return;
-          }
+      {importing && <BulletinImportWizard defaultDate={date} onCancel={() => setImporting(false)} onImported={async result => {
+        try {
+          await dataStore.loadCollectionContext('bulletins', result.id);
+        } catch {
           setImporting(false);
-          if (result.tasks > 0) void dataStore.pull();
-          flash(true, `استوردت ${result.stories} فقرة و${result.tasks} تكليفاً.`);
-          onOpenBulletin(result.id);
-        }} />}
-      </FormPage>
+          flash(false, 'حُفظت النشرة. افتحها من قائمة النشرات بعد تحديث الصفحة.');
+          return;
+        }
+        setImporting(false);
+        if (result.tasks > 0) void dataStore.pull();
+        const tasks = result.completedTasks
+          ? ` وسُجّل ${result.completedTasks} إنجاز في سجل العمل`
+          : result.tasks ? ` وأُضيف ${result.tasks} تكليف` : '';
+        notify({ type: 'success', title: 'حُفظت النشرة', message: `استُوردت ${result.stories} فقرة${tasks}.` });
+        onOpenBulletin(result.id);
+      }} />}
       <FormPage isOpen={!!form} onClose={() => setForm(null)} title="نشرة جديدة" subtitle="حدد الموعد والمحرر المسؤول والمذيعين" maxWidth="2xl">
         {form && (
           <form onSubmit={submitNew} className="space-y-4">

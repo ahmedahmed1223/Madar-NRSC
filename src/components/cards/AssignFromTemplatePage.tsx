@@ -16,7 +16,7 @@ import { WorkReminderFields } from '../common/WorkReminderFields';
 import type { User } from '../../types';
 import { INPUT, LABEL, candidateLabel, cardCandidates, when, useCardAssigneeDuty } from './cardUi';
 import { useConfirmedCardSave } from './useConfirmedCardSave';
-import { CardAssignmentNavigation, useCardAssignmentWizard } from './CardAssignmentWizard';
+import { CANCEL_CARD_CREATION, CardAssignmentNavigation, useCardAssignmentWizard, useCardFormClose } from './CardAssignmentWizard';
 
 interface AssignFromTemplatePageProps {
   isOpen: boolean;
@@ -43,6 +43,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
     const active = assignmentTemplate(t);
     return active ? [active] : [];
   }) : []), [isOpen]);
+  const initialTemplate = templates.find(template => template.id === templateId) ?? templates[0];
   const eligibility = useMemo(() => assignmentScope(currentUser, settings), [currentUser, settings]);
   const scope = eligibility.stations;
   // Managers hand work to colleagues in the stations they follow.
@@ -59,6 +60,12 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
   const [manualPicks, setManualPicks] = useState<Record<string, string>>({});
   const { save, saving, error, status, reset, pending } = useConfirmedCardSave();
   const template: WorkflowTemplate | undefined = templates.find((t) => t.id === chosen);
+  const isDirty = isOpen && !!chosen && (
+    chosen !== initialTemplate?.id || !!title || !!brief || !!dueAt || !!airAt || !!reminderOptions ||
+    ownerId !== currentUser.id || stationId !== (currentUser.stationId || '') ||
+    urgent !== (initialTemplate?.priority === 'URGENT') || Object.keys(manualPicks).length > 0
+  );
+  const requestClose = useCardFormClose({ dirty: isDirty, saving, pending, queuedStatus: status, onClose });
   const selectTemplate = (id: string) => {
     setChosen(id);
     setUrgent(templates.find(t => t.id === id)?.priority === 'URGENT');
@@ -78,8 +85,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
 
   useEffect(() => {
     if (!isOpen) return;
-    const first = templateId && templates.some((t) => t.id === templateId) ? templateId : templates[0]?.id || '';
-    selectTemplate(first);
+    selectTemplate(initialTemplate?.id || '');
     setTitle('');
     setBrief('');
     setDueAt('');
@@ -116,7 +122,8 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
   };
 
   return (
-    <FormPage isOpen={isOpen} onClose={() => { if (pending.current) return false; onClose(); }} title={guided ? 'معالج التكليف · من قالب' : 'تكليف من قالب'} subtitle="اختر سير العمل ثم حدّد من ينفّذ كل مهمة" maxWidth="4xl">
+    <FormPage isOpen={isOpen} onClose={requestClose} closeLabel={CANCEL_CARD_CREATION} closeDisabled={saving} stickyHeader
+      title={guided ? 'معالج التكليف · من قالب' : 'تكليف من قالب'} subtitle="اختر سير العمل ثم حدّد من ينفّذ كل مهمة" maxWidth="4xl">
       {templates.length === 0 ? (
         <p className="text-sm text-slate-600">لا قوالب نشطة. أنشئ قالباً من تبويب «القوالب» أولاً.</p>
       ) : (
@@ -252,7 +259,6 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
           {(!guided || wizard.step === 2) && preview?.steps.some(step => !step.assigneeId && !step.departmentId && !step.stationId) &&
             <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">يمكن الحفظ الآن. المهام بلا إسناد تنتظر تحديد الجهة المنفذة.</p>}
           <FormSaveBar saving={saving} error={error || undefined} status={status || (!title.trim() ? 'أدخل عنوان التكليف للمتابعة.' : undefined)}>
-            <button type="button" disabled={saving} onClick={onClose} className="min-h-11 px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl">إلغاء</button>
             {guided && <CardAssignmentNavigation step={wizard.step} go={wizard.go} canContinue={!!template && !!title.trim()} />}
             {(!guided || wizard.step === 2) && <button type="submit" disabled={!template || !title.trim()} className="min-h-11 px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-50">{saving ? 'جارٍ حفظ التكليف…' : 'إنشاء التكليف'}</button>}
           </FormSaveBar>

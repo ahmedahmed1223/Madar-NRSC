@@ -7,6 +7,7 @@ import { RbacService } from '../../services/rbacService';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { useLiveData } from '../../hooks/useLiveData';
+import { SettingsDiscardButton } from './SettingsDiscardButton';
 import { newId } from '../../shared/ids';
 
 const usedLabel = (n: number) => (n === 1 ? 'برنامج واحد' : n === 2 ? 'برنامجين' : n <= 10 ? `${n} برامج` : `${n} برنامجاً`);
@@ -95,6 +96,7 @@ export function ProgramTypesSettings({ currentUser }: { currentUser: User }) {
             <Plus className="w-4 h-4" />
             {busy === 'new' ? 'جارٍ الحفظ...' : 'إضافة نوع'}
           </button>
+          <SettingsDiscardButton disabled={!!busy || (!name && !error)} onDiscard={() => { setName(''); setError(''); }} label="إلغاء الإضافة" />
           {error && <p id="program-type-error" role="alert" className="basis-full text-sm text-rose-700">{error}</p>}
         </form>
       ) : (

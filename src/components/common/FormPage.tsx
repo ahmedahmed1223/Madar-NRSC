@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, X } from 'lucide-react';
 import { DraftStatus } from './DraftStatus';
 import type { FormDraftStatus } from '../../hooks/useFormDraft';
 import { confirmDialog } from '../../services/dialogs';
@@ -10,6 +10,9 @@ import { writeBrowserHistory } from '../../services/browserHistory';
 interface FormPageProps {
   isOpen: boolean;
   onClose: () => void | boolean | Promise<void | boolean>;
+  closeLabel?: string;
+  closeDisabled?: boolean;
+  stickyHeader?: boolean;
   title: string;
   subtitle?: string;
   children: React.ReactNode;
@@ -52,12 +55,15 @@ const WIDTHS: Record<string, string> = {
  * Create/edit form shown as its own page inside the app shell (the current screen is hidden
  * while it is open). Browser Back closes it, and the screen underneath keeps its scroll position.
  */
-export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subtitle, children, maxWidth, size, draft }) => {
+export const FormPage: React.FC<FormPageProps> = ({
+  isOpen, onClose, closeLabel, closeDisabled, stickyHeader, title, subtitle, children, maxWidth, size, draft,
+}) => {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const scopedRootId = useContext(FormPageRootContext);
   const rootId = scopedRootId ?? FORM_PAGE_ROOT_ID;
   const onCloseRef = useRef<() => boolean | Promise<boolean>>(() => true);
   const requestClose = async () => {
+    if (closeDisabled) return false;
     if (draft?.dirty && draft.error && !(await confirmDialog({
       title: 'تغييرات غير محفوظة', message: 'تعذر حفظ نسخة الاستعادة. المغادرة ستفقد التغييرات.',
       confirmLabel: 'مغادرة دون حفظ', cancelLabel: 'البقاء', danger: true,
@@ -185,17 +191,22 @@ export const FormPage: React.FC<FormPageProps> = ({ isOpen, onClose, title, subt
   if (!isOpen) return null;
 
   const width = WIDTHS[(size || maxWidth || '2xl') as string] || 'max-w-4xl';
+  const CloseIcon = closeLabel ? X : ArrowRight;
+  const headerPosition = stickyHeader
+    ? ' sticky z-20 bg-slate-100 py-2 ' + (scopedRootId ? 'top-0' : 'top-[var(--workspace-toolbar-height,0px)]')
+    : '';
   const page = (
     <section ref={pageRef} tabIndex={-1} className={`form-page w-full ${width} mx-auto space-y-4`} aria-label={title}>
       {/* A form page is a screen: its title is the strap, like every screen title (DESIGN.md). */}
-      <div className="flex min-w-0 items-start gap-2 sm:gap-3">
+      <div className={'flex min-w-0 items-start gap-2 sm:gap-3' + headerPosition}>
         <button
           type="button"
           onClick={requestClose}
-          className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 transition-colors shrink-0"
+          disabled={closeDisabled}
+          className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 transition-colors shrink-0 disabled:opacity-50"
         >
-          <ArrowRight className="w-4 h-4" aria-hidden="true" />
-          رجوع
+          <CloseIcon className="w-4 h-4" aria-hidden="true" />
+          {closeLabel ?? 'رجوع'}
         </button>
         <div className="min-w-0 pt-0.5">
           <h1 className="strap form-page-title">{title}</h1>

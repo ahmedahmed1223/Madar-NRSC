@@ -44,7 +44,7 @@ test('prefills the program in its assignment wizard and recovers the draft for t
     await expect(page.getByLabel('المحتوى المرتبط')).toHaveValue('prg-1');
     const title = `متابعة إعداد البرنامج ${Date.now()}`;
     await titleInput.fill(title);
-    await page.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await page.getByRole('button', { name: 'إغلاق مع الاحتفاظ بالمسودة', exact: true }).click();
     await page.goto('/programs/prg-1');
     await page.getByRole('button', { name: 'معالج التكليف', exact: true }).click();
     await expect(titleInput).toHaveValue(title);
@@ -103,5 +103,32 @@ test('assigns a recurring broadcast monitoring task from a preset and saves its 
       const { collections } = await (await page.request.get('/api/v1/data')).json();
       return collections.tasks.find((row: { d: { title: string } }) => row.d.title === 'مراقبة البث اليومية')?.d;
     }).toMatchObject({ assigneeId: 'usr-6', recurrence: { frequency: 'WEEKLY' } });
+  } finally { await close(); }
+});
+
+test('cancels a contextual assignment after confirmation and discards its recovery draft', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto('/programs/prg-1');
+    const add = page.getByRole('button', { name: 'معالج التكليف', exact: true });
+    await add.click();
+    const title = page.getByLabel('عنوان المهمة');
+    const original = await title.inputValue();
+    const changes = 'تكليف تجريبي غير مطلوب';
+    await title.fill(changes);
+    const cancel = page.getByRole('button', { name: 'إلغاء الإسناد', exact: true });
+    await expect(cancel).toBeInViewport();
+    await cancel.click();
+    const confirmation = page.getByRole('alertdialog', { name: 'تغييرات غير محفوظة' });
+    await confirmation.getByRole('button', { name: 'البقاء في المعالج', exact: true }).click();
+    await expect(title).toHaveValue(changes);
+    await cancel.click();
+    await confirmation.getByRole('button', { name: 'تجاهل التغييرات', exact: true }).click();
+    await expect(title).toHaveCount(0);
+    await expect(page).toHaveURL(/\/programs\/prg-1$/);
+    await add.click();
+    await expect(title).toHaveValue(original);
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    expect(collections.tasks.every((row: { d: { title: string } }) => row.d.title !== changes)).toBe(true);
   } finally { await close(); }
 });

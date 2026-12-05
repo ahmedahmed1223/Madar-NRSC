@@ -5,11 +5,11 @@ test('quick create opens the target form once per action', async ({ browser }) =
   const { page, errors, close } = await signIn(browser, 'admin@akhbar.tv');
   try {
     const create = page.getByRole('button', { name: 'إنشاء جديد', exact: true });
-    for (const [action, title, path] of [
-      ['برنامج تلفزيوني جديد', 'إضافة برنامج تلفزيوني جديد', '/programs'],
-      ['حلقة برنامج جديدة', /حلقة جديدة|إضافة حلقة/, '/episodes'],
-      ['مهمة تحريرية جديدة', 'إسناد مهمة جديدة', '/tasks'],
-      ['تكليف', 'تكليف من قالب', '/cards'],
+    for (const [action, title, path, closeLabel] of [
+      ['برنامج تلفزيوني جديد', 'إضافة برنامج تلفزيوني جديد', '/programs', 'رجوع'],
+      ['حلقة برنامج جديدة', /حلقة جديدة|إضافة حلقة/, '/episodes', 'رجوع'],
+      ['مهمة تحريرية جديدة', 'إسناد مهمة جديدة', '/tasks', 'رجوع'],
+      ['تكليف', 'تكليف من قالب', '/cards', 'إلغاء الإنشاء'],
     ] as const) {
       await create.click();
       const options = page.getByRole('group', { name: 'خيارات الإنشاء' });
@@ -17,7 +17,9 @@ test('quick create opens the target form once per action', async ({ browser }) =
       const form = page.getByRole('region', { name: title });
       await expect(form).toBeVisible();
       await expect(page).toHaveURL(new RegExp(`${path}$`));
-      await form.getByRole('button', { name: 'رجوع', exact: true }).click();
+      const closeForm = form.getByRole('button', { name: closeLabel, exact: true });
+      await expect(closeForm).toBeVisible();
+      await closeForm.click();
       await expect(form).toHaveCount(0);
       await page.goto(path);
       await expect(page.locator('#app-main')).toBeVisible();

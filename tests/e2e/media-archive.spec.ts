@@ -127,13 +127,16 @@ test('browses archive materials and attaches a timed reference without leaving t
   } finally { await close(); }
 });
 
-test('shows archive and storage thumbnails and previews images with read-only access', async ({ browser }) => {
+test('uses the archive source alias and previews archive images with read-only access', async ({ browser }) => {
   const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX2sAAAAASUVORK5CYII=', 'base64');
   const material = { materialId: 'id:photo', title: 'صورة من غرفة الأخبار', state: 'archived', canPlay: false, mediaKind: 'image' };
   const storage = { id: 'id:storage-photo', name: 'صورة ميدانية.png', kind: 'file', relativePath: 'صور/صورة ميدانية.png', material: null };
   const notAvailable = { ...storage, id: 'id:missing', name: 'صورة بلا معاينة.png', relativePath: 'صور/صورة بلا معاينة.png' };
   const folder = { id: 'id:folder', name: 'صور', kind: 'folder', relativePath: 'صور', material: null };
+  const source = { id: 'archive-source-fixture', label: 'الأرشيف السنوي السحابي' };
+  const secondarySource = { id: 'other-source-fixture', label: 'مرجع إضافي' };
+  const requestedFolders: string[] = [];
   try {
     await page.route('**/api/v1/media-archive/**', async route => {
       const url = new URL(route.request().url());
@@ -142,8 +145,13 @@ test('shows archive and storage thumbnails and previews images with read-only ac
       if (path.endsWith('/facets')) return route.fulfill({ json: { categories: [], tags: [], types: [] } });
       if (path.endsWith('/materials')) return route.fulfill({ json: { items: [material], total: 1 } });
       if (path.endsWith('/materials/id:photo')) return route.fulfill({ json: material });
-      if (path.endsWith('/storage/sources')) return route.fulfill({ json: { items: [{ id: 'source', label: 'Dropbox' }] } });
-      if (path.endsWith('/storage/source/entries')) return route.fulfill({ json: { items: url.searchParams.get('folder') ? [storage, notAvailable] : [folder] } });
+      if (path.endsWith('/storage/sources')) return route.fulfill({ json: { items: [secondarySource, source] } });
+      if (path.endsWith('/storage/' + secondarySource.id + '/entries')) return route.fulfill({ json: { items: [] } });
+      if (path.endsWith('/storage/' + source.id + '/entries')) {
+        const folderId = url.searchParams.get('folder') || '';
+        requestedFolders.push(folderId);
+        return route.fulfill({ json: { items: folderId === folder.id ? [storage, notAvailable] : [folder] } });
+      }
       if (path.endsWith('/id:photo/thumbnail') || path.endsWith('/id:storage-photo/thumbnail')) {
         return route.fulfill({ contentType: 'image/png', body: pixel });
       }
@@ -159,14 +167,70 @@ test('shows archive and storage thumbnails and previews images with read-only ac
     await loaded(page.getByRole('img', { name: material.title }));
     await page.getByRole('button', { name: 'إغلاق المعاينة' }).click();
     await page.getByRole('button', { name: 'ملفات التخزين', exact: true }).click();
+    const sourcePicker = page.getByRole('combobox', { name: 'مصدر التخزين', exact: true });
+    await sourcePicker.selectOption({ label: source.label });
+    await expect(sourcePicker).toHaveValue(source.id);
     await page.getByRole('button', { name: 'فتح المجلد' }).click();
+    const breadcrumbs = page.getByRole('navigation', { name: 'مسار المجلد الحالي' });
+    await expect(breadcrumbs.getByText(folder.name, { exact: true })).toBeVisible();
+    await expect(page.getByText(source.id)).toHaveCount(0);
     const storageRow = list.getByRole('listitem').filter({ hasText: storage.name });
     await loaded(storageRow.locator('img'));
+    expect(requestedFolders).toEqual(['', folder.id]);
+    await expect(storageRow.getByText(storage.relativePath, { exact: true })).toBeVisible();
     await storageRow.getByRole('button', { name: 'معاينة' }).click();
     await loaded(page.getByRole('img', { name: storage.name }));
     await list.getByRole('listitem').filter({ hasText: notAvailable.name }).getByRole('button', { name: 'معاينة' }).click();
     await expect(page.getByText('لا تتوفر معاينة لهذه الصورة من مصدر التخزين.')).toBeVisible();
     await expect(page.locator('main video, main audio')).toHaveCount(0);
     expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+test('filters and sorts only the loaded storage page and uses its authorized stream', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const file = (name: string, id: string, canPlay: boolean) => ({ id, kind: 'file', name, relativePath: name, canPlay, material: null });
+  const entries = [
+    file('لقطة 10.mp4', 'id:ten', true),
+    { id: 'id:folder', kind: 'folder', name: 'تقارير', relativePath: 'تقارير', material: null },
+    file('لقطة 2.mp4', 'id:two', true),
+    file('بيان.txt', 'id:text', false),
+  ];
+  const pageCursors: string[] = [];
+  try {
+    await page.route('**/api/v1/media-archive/**', async route => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/capabilities')) return route.fulfill({ json: { enabled: true, storage: true, play: true } });
+      if (url.pathname.endsWith('/facets')) return route.fulfill({ json: { categories: [], tags: [], types: [] } });
+      if (url.pathname.endsWith('/storage/sources')) return route.fulfill({ json: { items: [{ id: 'annual', label: 'الأرشيف السنوي السحابي' }] } });
+      if (url.pathname.endsWith('/storage/annual/entries')) {
+        const cursor = url.searchParams.get('cursor') ?? '';
+        pageCursors.push(cursor);
+        return route.fulfill({ json: cursor ? { items: [entries[3]], nextCursor: null } : { items: entries, nextCursor: 'next-page' } });
+      }
+      return route.fulfill({ json: { items: [] } });
+    });
+    await page.goto('/media-archive');
+    await page.getByRole('button', { name: 'ملفات التخزين', exact: true }).click();
+    const list = page.getByRole('list', { name: 'نتائج الأرشيف' });
+    await expect(list.getByRole('listitem')).toHaveCount(4);
+    await page.getByLabel('نوع العنصر').selectOption('video');
+    await page.getByLabel('ترتيب الصفحة').selectOption('name-asc');
+    const rows = list.getByRole('listitem');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText('لقطة 2.mp4');
+    await expect(rows.nth(1)).toContainText('لقطة 10.mp4');
+    await expect(page.getByRole('status').filter({ hasText: '2 من 4' })).toBeVisible();
+    await rows.first().getByRole('button', { name: 'معاينة' }).click();
+    await expect(page.locator('video')).toHaveAttribute('src', '/api/v1/media-archive/storage/files/id%3Atwo/stream');
+    await page.getByRole('button', { name: 'إغلاق المعاينة' }).click();
+    await page.getByRole('button', { name: /التالي/ }).click();
+    await expect(page.getByText('لا توجد عناصر من النوع المحدد في هذه الصفحة.')).toBeVisible();
+    expect(pageCursors).toContain('next-page');
+    await page.getByRole('button', { name: 'إعادة ضبط عرض الملفات' }).click();
+    await expect(list.getByText('بيان.txt', { exact: false }).first()).toBeVisible();
+    await list.getByRole('button', { name: 'معاينة' }).click();
+    await expect(page.getByText('لا تتوفر معاينة لهذه الصيغة في الأرشيف.')).toBeVisible();
+    await expect(page.locator('video')).toHaveCount(0);
   } finally { await close(); }
 });

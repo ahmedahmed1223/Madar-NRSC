@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { BULLETIN_IMPORT_STATUSES, importedStoryDuration, MAX_BULLETIN_DURATION_SECONDS } from '../shared/bulletinImport';
+import { BULLETIN_IMPORT_STATUSES, BULLETIN_IMPORT_TASK_MODES, importedStoryDuration,
+  MAX_BULLETIN_DURATION_SECONDS, resolveBulletinImportTaskMode } from '../shared/bulletinImport';
 import { BULLETIN_KIND_ID, BULLETIN_STORY_KIND_ID, STORY_TYPES, bulletinError, storyError } from '../shared/bulletins';
 import { departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { fromLocalInputValue, stationTimeZone } from '../shared/dates';
@@ -37,7 +38,7 @@ const importSchema = z.object({
   programmeId: memberId.optional(),
   bulletinStatus: z.enum(BULLETIN_IMPORT_STATUSES.map(status => status.id)).default('PLANNING'),
   includeVideoDurations: z.boolean().default(false),
-  taskMode: z.enum(['none', 'TODO', 'COMPLETED']),
+  taskMode: z.enum(BULLETIN_IMPORT_TASK_MODES),
   rows: z.array(rowSchema).min(1).max(150),
 });
 
@@ -58,7 +59,8 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
     const staff = allowed ? db.listCollection('users').map(row => row.d as User).filter(user =>
       user.isActive !== false && !user.deletedAt &&
       (admin || !!scope.departmentFor(user)) && !eligibility.errorFor(user)) : [];
-    return { allowed, staff, settings, departments };
+    const tasksEnabled = moduleAllowed(auth, 'tasks', auth.user.stationId) && auth.can('tasks.create_assign');
+    return { allowed, staff, settings, departments, tasksEnabled };
   }
   router.get('/options', (req, res) => {
     const scope = context(req.auth!);
@@ -67,7 +69,7 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
       staff: scope.staff.map(({ id, fullName, stationId }) => ({ id, fullName, stationId })),
       programmes: db.listCollection('programs').filter(row => row.d && !row.d.deletedAt && canRead(req.auth!, 'programs', row.d))
         .map(row => ({ id: row.id, title: row.d.title || row.d.name || row.id })),
-      tasksEnabled: moduleAllowed(req.auth!, 'tasks', req.auth!.user.stationId) && req.auth!.can('tasks.create_assign'),
+      tasksEnabled: scope.tasksEnabled,
     });
   });
   router.post('/', (req, res, next) => {
@@ -83,7 +85,8 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
         res.status(403).json({ error: 'البرنامج المحدد غير متاح.' }); return;
       }
     }
-    if (payload.taskMode !== 'none' && (!moduleAllowed(auth, 'tasks', auth.user.stationId) || !auth.can('tasks.create_assign'))) {
+    const taskMode = resolveBulletinImportTaskMode(payload.taskMode, payload.bulletinStatus, scope.tasksEnabled);
+    if (taskMode !== 'none' && !scope.tasksEnabled) {
       res.status(403).json({ error: 'لا تملك صلاحية إنشاء التكليفات.' }); return;
     }
     const people = new Map(scope.staff.map(user => [user.id, user]));
@@ -95,7 +98,7 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
     if (payload.bulletinStatus === 'DONE' && isFuture) {
       res.status(400).json({ error: 'موعد النشرة لم يحن بعد. عدّل اليوم والوقت أو اختر «قيد الإعداد».' }); return;
     }
-    if (payload.taskMode === 'COMPLETED' && isFuture) {
+    if (taskMode === 'COMPLETED' && isFuture) {
       res.status(400).json({ error: 'لا يمكن توثيق تكليف منجز بتاريخ مستقبلي.' }); return;
     }
     const receipt = 'bulletin_import:' + createHash('sha256').update(JSON.stringify([auth.user.id, payload.key])).digest('hex');
@@ -128,14 +131,14 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
         let tasks = 0;
         for (const [index, story] of stories.entries()) {
           db.writeRow('bulletinStories', story.id, story, index, auth.user.id);
-          if (payload.taskMode === 'none') continue;
+          if (taskMode === 'none') continue;
           const row = payload.rows[index];
           const assignments = [[row.editorId, 'تحرير'], [row.montageId, 'مونتاج']] as const;
           for (const [assigneeId, action] of assignments) {
             const person = assigneeId && people.get(assigneeId);
             if (!person) continue;
             const taskId = newId('tsk');
-            const status = payload.taskMode;
+            const status = taskMode;
             const completedAt = status === 'COMPLETED' ? date : undefined;
             const workDate = status === 'COMPLETED' ? payload.date : undefined;
             const task = { id: taskId, title: action + ' · ' + story.slug, priority: 'MEDIUM', status,
@@ -161,9 +164,9 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
           }
         }
         const taskModeSummary =
-          payload.taskMode === 'COMPLETED'
+          taskMode === 'COMPLETED'
             ? `، ${tasks} تكليفات موثقة كمنجزة في سجل العمل`
-            : payload.taskMode === 'TODO'
+            : taskMode === 'TODO'
               ? `، ${tasks} تكليفات جديدة`
               : '';
         const auditDetails = `استيراد إعداد نشرة «${payload.title}» (${payload.date} ${payload.time}) — ${stories.length} قصص${taskModeSummary}`;
@@ -206,7 +209,7 @@ export function bulletinImportRouter(db: NewsroomDatabase, emit: () => void): Ro
           db.positionBounds('activityLogs').min - 1,
           auth.user.id
         );
-        const saved = { id, stories: stories.length, tasks };
+        const saved = { id, stories: stories.length, tasks, completedTasks: taskMode === 'COMPLETED' ? tasks : 0 };
         db.setMeta(receipt, JSON.stringify(saved));
         return saved;
       });

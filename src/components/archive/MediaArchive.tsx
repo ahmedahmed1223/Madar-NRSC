@@ -13,6 +13,14 @@ const field = 'min-h-11 min-w-0 max-w-full rounded-lg border border-slate-300 bg
 const primary = 'inline-flex max-w-full items-center justify-center gap-1.5 min-h-11 rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60';
 const encoded = encodeURIComponent;
 const emptySample: string[][] = [];
+const storageTypes = [
+  { id: 'all', label: 'كل الأنواع' }, { id: 'folder', label: 'مجلدات' },
+  { id: 'video', label: 'فيديو' }, { id: 'audio', label: 'صوت' },
+  { id: 'image', label: 'صور' }, { id: 'other', label: 'ملفات أخرى' },
+] as const;
+const storageNameOrder = new Intl.Collator('ar', { numeric: true, sensitivity: 'base' });
+type StorageType = typeof storageTypes[number]['id'];
+type StorageOrder = 'provider' | 'name-asc' | 'name-desc';
 type Target = 'news' | 'episodes' | 'tasks';
 interface Material extends ArchiveMedia {
   materialId: string; title: string; state: string; canPlay: boolean; summary?: string; tags?: string[];
@@ -90,6 +98,8 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   const [source, setSource] = useState('');
   const [folders, setFolders] = useState<{ id: string; name: string }[]>([]);
   const [deep, setDeep] = useState(true);
+  const [storageType, setStorageType] = useState<StorageType>('all');
+  const [storageOrder, setStorageOrder] = useState<StorageOrder>('provider');
   const [page, setPage] = useState<Page | null>(null);
   const [cursor, setCursor] = useState('');
   const [history, setHistory] = useState<string[]>([]);
@@ -117,6 +127,15 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   const recentScope = 'media-archive:' + (caps.binding || 'connected') + ':' + mode;
   const sampleScope = JSON.stringify([userId, caps.binding, request.scope]);
   const canSearch = !dateInvalid && (mode !== 'storage' || !!source) && (mode !== 'transcripts' || query.length >= 2);
+  const storageRows = mode === 'storage' ? (page?.items ?? []).filter((item): item is Entry => {
+    if (!('kind' in item)) return false;
+    const kind = item.kind === 'folder' ? 'folder' : archiveMediaKind(item.material ?? item, item.name);
+    return storageType === 'all' || kind === storageType;
+  }) : [];
+  if (storageOrder !== 'provider') storageRows.sort((a, b) =>
+    (storageOrder === 'name-asc' ? 1 : -1) * storageNameOrder.compare(a.name, b.name));
+  const visibleItems = mode === 'storage' ? storageRows : page?.items ?? [];
+  const storageViewChanged = storageType !== 'all' || storageOrder !== 'provider';
   const resultCount = !pending && !notice && canSearch && resultRequest === requestUrl && page && !cursor
     ? page.total ?? (!page.nextCursor ? page.items.length : undefined)
     : undefined;
@@ -248,6 +267,25 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
           <input type="checkbox" checked={deep} onChange={e => { first(); setDeep(e.target.checked); }} /> مع المجلدات الفرعية عند البحث
         </label>
       </div>}
+      {mode === 'storage' && !!source && <fieldset className="grid min-w-0 grid-cols-2 items-end gap-2 @xl:grid-cols-[minmax(0,12rem)_minmax(0,14rem)_auto]">
+        <legend className="mb-1 text-sm font-semibold text-slate-800">عرض الصفحة الحالية</legend>
+        <label className="grid min-w-0 gap-1 text-sm text-slate-800">نوع العنصر
+          <select className={field} value={storageType} onChange={e => setStorageType(e.target.value as StorageType)}>
+            {storageTypes.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+          </select>
+        </label>
+        <label className="grid min-w-0 gap-1 text-sm text-slate-800">ترتيب الصفحة
+          <select className={field} value={storageOrder} onChange={e => setStorageOrder(e.target.value as StorageOrder)}>
+            <option value="provider">ترتيب المصدر</option>
+            <option value="name-asc">الاسم تصاعديًا</option>
+            <option value="name-desc">الاسم تنازليًا</option>
+          </select>
+        </label>
+        {storageViewChanged && <button type="button" className={button + ' col-span-2 justify-self-start @xl:col-span-1'}
+          onClick={() => { setStorageType('all'); setStorageOrder('provider'); }}>
+          <X size={16} aria-hidden="true" />إعادة ضبط عرض الملفات
+        </button>}
+      </fieldset>}
       {mode === 'storage' && folders.length > 0 && <nav aria-label="مسار المجلد الحالي">
         <ol className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <li><button type="button" className={button} onClick={() => browseFolder([])}>جذر المصدر</button></li>
@@ -261,7 +299,8 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p role="status" className="text-sm text-slate-700">
         {pending ? (mode === 'storage' && !query ? 'جارٍ تحميل المجلد…' : 'جارٍ البحث…') :
-          page && (typeof page.total === 'number' ? `عدد النتائج ${page.total}` : `${page.items.length} عنصرًا في الصفحة`)}
+          page && (mode === 'storage' && storageType !== 'all' ? `عرض ${visibleItems.length} من ${page.items.length} في الصفحة` :
+            typeof page.total === 'number' ? `عدد النتائج ${page.total}` : `${page.items.length} عنصرًا في الصفحة`)}
       </p>
       {mode === 'materials' && <label className="flex flex-wrap items-center gap-2 text-sm text-slate-800">عدد النتائج في الصفحة
         <select className={field} value={limit} onChange={event => { first(); setLimit(event.target.value); }}>
@@ -277,10 +316,13 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
     {page?.coverage === 'provider_index' && <p className="text-sm">يعتمد البحث على فهرس التخزين. قد تتأخر الملفات الجديدة في الظهور.</p>}
     {page?.checkedAt && <p className="text-sm">آخر قراءة {new Date(page.checkedAt).toLocaleString('ar')}</p>}
     {page && !page.items.length && <p role="status">{page.nextCursor ? 'لا توجد نتائج في هذه الصفحة. تابع إلى الصفحة التالية.' : 'لا توجد نتائج مطابقة.'}</p>}
+    {mode === 'storage' && !!page?.items.length && !visibleItems.length && <p role="status">
+      لا توجد عناصر من النوع المحدد في هذه الصفحة.
+    </p>}
     {mode === 'transcripts' && query.length < 2 && <p>أدخل حرفين على الأقل للبحث في التفريغ.</p>}
-    <div className={'grid min-w-0 items-start gap-4' + (chosen && !!page?.items.length ? ' @3xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]' : '')}>
-    {!!page?.items.length && <ul aria-label="نتائج الأرشيف" className="min-w-0 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
-      {page.items.map(item => 'kind' in item ? <li key={item.id} className="flex flex-wrap items-center gap-2 p-3">
+    <div className={'grid min-w-0 items-start gap-4' + (chosen && !!visibleItems.length ? ' @3xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]' : '')}>
+    {!!visibleItems.length && <ul aria-label="نتائج الأرشيف" className="min-w-0 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+      {visibleItems.map(item => 'kind' in item ? <li key={item.id} className="flex flex-wrap items-center gap-2 p-3">
         {item.kind === 'folder' ? <span className="grid h-12 w-20 shrink-0 place-items-center rounded-md bg-slate-100 text-slate-500"><Folder size={20} aria-hidden="true" /></span> :
           <ArchiveThumbnail key={item.id} src={thumbnailFor(item.material ?? item, item.material?.materialId ?? item.id, !item.material)}
             kind={archiveMediaKind(item.material ?? item, item.name)} />}
@@ -325,7 +367,13 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
         : (detail?.canPlay ?? chosen.canPlay)
           ? <ClipPlayer key={chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
             item={{ ...chosen, mediaKind: detail?.mediaKind ?? chosen.mediaKind, ...previewRange }} onDuration={setDuration} />
-          : <p className="text-sm text-slate-700">التشغيل غير متاح لهذا الملف ضمن صلاحياتك أو صيغ المعاينة المدعومة.</p>}
+          : <p role="status" className="text-sm text-slate-700">
+            {archiveMediaKind(detail ?? chosen, chosen.title) === 'other'
+              ? 'لا تتوفر معاينة لهذه الصيغة في الأرشيف.'
+              : caps.play === false
+                ? 'تصفح الأرشيف متاح لحسابك. اطلب صلاحية تشغيل الوسائط من مدير الأرشيف.'
+                : 'مصدر التخزين لا يتيح تشغيل هذا الملف. قد تختلف الصلاحية أو الصيغة من ملف إلى آخر.'}
+          </p>}
       {!attach && chosen.canPlay && !chosen.storage && detail && caps.binding && <button type="button" className={button}
         onClick={() => navigateTo.emit('/media-projects/' + encoded('archive:' + caps.binding + ':' + chosen.id))}>
         <Film size={15} aria-hidden="true" />إضافة إلى مشروع مونتاج

@@ -77,6 +77,7 @@ import { allowedPushEndpoint } from './networkDestinations';
 import { newId } from '../shared/ids';
 import { HISTORY_COLLECTIONS, SINGLETON_ID } from '../shared/collections';
 import { adminOverview } from './adminOverview';
+import { adminSessions, parseSessionFilters } from './adminSessions';
 import { lastVerifiedExternalBackup } from './backupDelivery';
 import { removeStation, StationRemovalError, stationUsage } from './stationRemoval';
 import { listNewsReportRecords, summarizeNewsReport } from './newsReport';
@@ -351,6 +352,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.get('/api/v1/admin/overview', requirePermission('system.settings'), (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, data: adminOverview(db, config) });
+  });
+
+  app.get('/api/v1/admin/sessions', requirePermission('users.view'), requirePermission('audit.view'), (req: ApiRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const filters = parseSessionFilters(req.query);
+    if (!filters) throw new HttpError(400, 'معرّفات أو خيارات صفحات الجلسات غير صالحة');
+    res.json({ success: true, data: adminSessions(db, req.auth!, filters) });
   });
 
   // Signs a colleague out of every device (a lost phone, a shared computer left open).

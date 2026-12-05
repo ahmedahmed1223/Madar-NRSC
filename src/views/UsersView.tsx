@@ -21,6 +21,7 @@ import { AccountSecuritySettings } from '../components/users/AccountSecuritySett
 import { UserSecurityDialog } from '../components/users/UserSecurityDialog';
 import { UserFormModal } from '../components/users/UserFormModal';
 import { RoleEditModal } from '../components/users/RoleEditModal';
+import { UserSessions } from '../components/users/UserSessions';
 import { PermissionsWorkspace } from '../components/users/PermissionsWorkspace';
 import { confirmSaved } from '../services/confirmSave';
 import { countLabel } from '../shared/arabicPlural';
@@ -43,19 +44,26 @@ import {
   CheckCircle,
   Download,
   LogOut,
+  MonitorCheck,
 } from 'lucide-react';
+
+type UsersTab = 'DIRECTORY' | 'WORKSPACE' | 'SESSIONS';
 
 interface UsersViewProps {
   currentUser: User;
+  sessionsSelected: boolean;
+  onSessionsChange: (selected: boolean) => void;
   onUserSwitch?: (user: User) => void;
   /** Synchronous signal for the app-shell navigation guard. */
   onPermissionDirtyChange?: (dirty: boolean) => void;
 }
 
-export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch, onPermissionDirtyChange }) => {
+export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelected, onSessionsChange, onUserSwitch, onPermissionDirtyChange }) => {
   const [users, setUsers] = useState<User[]>([]);
   const [roles, setRoles] = useState<RoleDefinition[]>([]);
-  const [activeTab, setActiveTab] = useState<'DIRECTORY' | 'WORKSPACE'>('DIRECTORY');
+  const [accountsTab, setAccountsTab] = useState<Exclude<UsersTab, 'SESSIONS'>>('DIRECTORY');
+  const canViewSessions = RbacService.canViewUserSessions(currentUser);
+  const activeTab: UsersTab = sessionsSelected && canViewSessions ? 'SESSIONS' : accountsTab;
   const permissionDirtyRef = useRef(false);
   const [viewMode, setViewModeState] = useState<'GRID' | 'TABLE'>(() => {
     try {
@@ -125,7 +133,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
     return false;
   };
 
-  const changeActiveTab = async (nextTab: 'DIRECTORY' | 'WORKSPACE') => {
+  const changeActiveTab = async (nextTab: UsersTab) => {
     if (nextTab === activeTab) return;
     if (permissionDirtyRef.current) {
       const confirmed = await confirmDialog({
@@ -139,7 +147,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
       permissionDirtyRef.current = false;
       onPermissionDirtyChange?.(false);
     }
-    setActiveTab(nextTab);
+    if (nextTab !== 'SESSIONS') setAccountsTab(nextTab);
+    onSessionsChange(nextTab === 'SESSIONS');
   };
 
   const showToast = (msg: string) => {
@@ -359,7 +368,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
+        {activeTab !== 'SESSIONS' && <div className="flex items-center gap-2.5 flex-wrap">
           {canManageRoles && can('system.settings') && (
             <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-blue-50"
               onClick={() => setSecurityPolicyOpen(true)}>
@@ -388,11 +397,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
             <span>إضافة مستخدم جديد</span>
           </button>
           )}
-        </div>
+        </div>}
       </div>
 
       {/* Account summary: each count filters the directory. */}
-      <div className="flex flex-wrap items-center gap-2 text-xs" aria-label="ملخص الحسابات" role="group">
+      {activeTab !== 'SESSIONS' && <div className="flex flex-wrap items-center gap-2 text-xs" aria-label="ملخص الحسابات" role="group">
         {([
           { label: 'نشطة', count: activeCount, apply: () => { clearFilters(); setSelectedStatusFilter('ACTIVE'); }, on: selectedStatusFilter === 'ACTIVE', warn: false },
           { label: 'مجمّدة', count: suspendedCount, apply: () => { clearFilters(); setSelectedStatusFilter('INACTIVE'); }, on: selectedStatusFilter === 'INACTIVE', warn: false },
@@ -410,20 +419,22 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
           </button>
         ))}
         <span className="text-slate-500">{countLabel(users.length, { one: 'حساب واحد', two: 'حسابان', few: 'حسابات', many: 'حساباً' })}، {countLabel(roles.length, { one: 'دور واحد', two: 'دوران', few: 'أدوار', many: 'دوراً' })}</span>
-      </div>
+      </div>}
 
       {/* Tabs Navigation */}
       <div role="tablist" aria-label="المستخدمون والأدوار" className="flex flex-wrap items-center gap-1 border-b border-slate-200">
         {([
           { id: 'DIRECTORY', label: `الحسابات (${users.length})`, icon: UsersIcon },
           { id: 'WORKSPACE', label: 'مساحة الصلاحيات', icon: KeyRound },
-        ] as const).map((t, index, list) => (
+          { id: 'SESSIONS', label: 'الجلسات', icon: MonitorCheck },
+        ] as const).filter(tab => tab.id !== 'SESSIONS' || canViewSessions).map((t, index, list) => (
           <button
             key={t.id}
             id={`users-tab-${t.id}`}
             type="button"
             role="tab"
             aria-selected={activeTab === t.id}
+            aria-controls={'users-panel-' + t.id}
             tabIndex={activeTab === t.id ? 0 : -1}
             onClick={() => void changeActiveTab(t.id)}
             onKeyDown={(event) => {
@@ -448,7 +459,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
 
       {/* TAB 1: USERS DIRECTORY */}
       {activeTab === 'DIRECTORY' && (
-        <div className="space-y-4">
+        <div id="users-panel-DIRECTORY" role="tabpanel" aria-labelledby="users-tab-DIRECTORY" className="space-y-4">
           {/* Filters Bar */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
@@ -855,7 +866,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
       )}
 
       {activeTab === 'WORKSPACE' && (
-        <PermissionsWorkspace
+        <div id="users-panel-WORKSPACE" role="tabpanel" aria-labelledby="users-tab-WORKSPACE"><PermissionsWorkspace
           currentUser={currentUser}
           canManage={canManageRoles}
           onDirtyChange={(dirty) => {
@@ -872,8 +883,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, onUserSwitch,
           }}
           onDeleteRole={handleDeleteRole}
           onResetDefaults={handleResetDefaults}
-        />
+        /></div>
       )}
+
+      {activeTab === 'SESSIONS' && <div id="users-panel-SESSIONS" role="tabpanel" aria-labelledby="users-tab-SESSIONS">
+        <UserSessions key={currentUser.id} currentUser={currentUser} users={users} stations={stations} />
+      </div>}
 
       {/* MODALS */}
       {securityPolicyOpen && <AccountSecuritySettings onClose={() => setSecurityPolicyOpen(false)} />}

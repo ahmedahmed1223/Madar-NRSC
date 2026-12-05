@@ -683,6 +683,19 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const scheduleInvalid = pendingStatus === 'SCHEDULED' && (!scheduleAt || Date.parse(fromLocalInputValue(scheduleAt)) < Date.now());
 
   const [statusSubmitting, setStatusSubmitting] = useState(false);
+
+  async function discardNewStory() {
+    if (newsItem || savingRef.current || statusSubmitting) return;
+    if ((isDirty || hasEmergencyDraft) && !await confirmDialog({
+      title: 'إلغاء إنشاء الخبر',
+      message: 'ستُحذف تعديلات الخبر غير المحفوظة ونسخة الاستعادة المحلية.',
+      confirmLabel: 'إلغاء الإنشاء', cancelLabel: 'متابعة التحرير', danger: true,
+    })) return;
+    // Prevent the pending recovery timer from persisting the draft again before unmounting.
+    loadedSnapshotRef.current = JSON.stringify(formFieldsRef.current());
+    clearDraft();
+    onCancel();
+  }
   const handleConfirmStatus = async () => {
     if (!newsItem?.id || !pendingStatus || statusSubmitting) return;
     if (needsComment && !statusComment.trim()) return;
@@ -964,8 +977,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
+            disabled={saving || statusSubmitting}
             onClick={async () => {
-              if (isDirty && !ro && !saving) {
+              if (savingRef.current || statusSubmitting) return;
+              if (isDirty && !ro) {
                 const ok = await confirmDialog({
                   title: 'تغييرات غير محفوظة',
                   message: 'لديك تعديلات غير محفوظة على الخبر. هل تريد المغادرة دون حفظ؟',
@@ -974,6 +989,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                   danger: true,
                 });
                 if (!ok) return;
+                persistDraft();
               }
               onCancel();
             }}
@@ -1158,6 +1174,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
               حفظ وإرسال للمراجعة
             </button>
           )}
+
+          {!newsItem && canEditContent && <button type="button" onClick={() => void discardNewStory()} disabled={saving || statusSubmitting}
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50">
+            إلغاء إنشاء الخبر
+          </button>}
 
           {!lockedByOther &&
             transitions

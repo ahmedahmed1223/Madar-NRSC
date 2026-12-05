@@ -1,12 +1,13 @@
-import { ArrowDown, ArrowUp, ExternalLink, Film, Play, Plus, Trash2 } from 'lucide-react';
-import { useLayoutEffect, useEffect, useState, type FormEvent } from 'react';
+import { ArrowDown, ArrowUp, ExternalLink, Film, Play, Plus, Trash2, X } from 'lucide-react';
+import { useLayoutEffect, useEffect, useRef, useState, type FormEvent } from 'react';
 import { apiFetch } from '../services/http';
 import { confirmDialog } from '../services/dialogs';
 import { newId } from '../shared/ids';
 import { MAX_MEDIA_PROJECT_CLIPS, mediaProjectInputSchema, type MediaProject, type MediaProjectClip } from '../shared/mediaProjects';
 import { matchesQuery } from '../shared/search';
 import type { MediaAsset } from '../types';
-import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
+import { confirmUnsavedDiscard, useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
+import { FormSaveBar } from '../components/common/FormSaveBar';
 
 const localApi = '/api/v1/media-projects';
 const archiveApi = '/api/v1/media-archive';
@@ -47,6 +48,9 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   const [playAll, setPlayAll] = useState(false);
   const [incoming, setIncoming] = useState<Extract<MediaProjectClip, { source: 'archive' }>>();
   const [incomingError, setIncomingError] = useState('');
+  const privateCreate = useRef<HTMLButtonElement>(null);
+  const sharedCreate = useRef<HTMLButtonElement>(null);
+  const privateTitle = useRef<HTMLInputElement>(null);
   const playable = assets.filter(asset => !asset.deletedAt && ['VIDEO', 'AUDIO'].includes(asset.mediaType) && !!(asset.fileUrl || asset.url));
   const assetFor = (id: string) => playable.find(asset => asset.id === id);
   const clipAsset = (clip: MediaProjectClip): MediaAsset | undefined => {
@@ -59,7 +63,8 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   const selected = playing === undefined ? undefined : draft?.clips[playing];
   const selectedAsset = selected && clipAsset(selected);
   const draftDirty = !!draft && baseline !== JSON.stringify(draft);
-  useUnsavedChangesGuard(draftDirty);
+  const sharedDirty = !!(newShared?.title.trim() || newShared?.description.trim());
+  useUnsavedChangesGuard(draftDirty || sharedDirty);
   useLayoutEffect(() => { session.current = { ownerId, draft, baseline }; }, [ownerId, draft, baseline, session]);
   const timelineDuration = draft?.clips.reduce((total, clip) => total + Math.max(0, ms(clip)), 0) ?? 0;
 
@@ -112,8 +117,32 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
       confirmLabel: 'تجاهل التغييرات', cancelLabel: 'البقاء',
     }))) return;
     setPlaying(undefined);
-    setDraft(next); setBaseline(next?.version ? JSON.stringify(next) : '');
+    setDraft(next); setBaseline(next ? JSON.stringify(next) : '');
     setFailure(''); setNotice('');
+    setFilter(''); setMediaId('');
+    if (next) requestAnimationFrame(() => privateTitle.current?.focus());
+  }
+
+  async function cancelPrivate() {
+    if (busy || !await confirmUnsavedDiscard(draftDirty, {
+      message: 'هل تريد إغلاق محرر المشروع وتجاهل التعديلات الحالية؟',
+      confirmLabel: 'تجاهل التغييرات',
+      cancelLabel: 'البقاء',
+    })) return;
+    setDraft(undefined); setBaseline(''); setPlaying(undefined);
+    setFilter(''); setMediaId(''); setFailure(''); setNotice('');
+    requestAnimationFrame(() => privateCreate.current?.focus());
+  }
+
+  async function cancelShared() {
+    if (sharedBusy || !await confirmUnsavedDiscard(sharedDirty, {
+      message: 'هل تريد إلغاء إنشاء المشروع المشترك وتجاهل البيانات المدخلة؟',
+      confirmLabel: 'تجاهل التغييرات',
+      cancelLabel: 'البقاء',
+    })) return;
+    setNewShared(undefined);
+    setSharedFailure('');
+    requestAnimationFrame(() => sharedCreate.current?.focus());
   }
 
   async function save(event: FormEvent) {
@@ -184,7 +213,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   return <div className="min-w-0 space-y-4">
     <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
       <h1 className="flex items-center gap-2 text-xl font-bold"><Film size={21} aria-hidden="true" />مشاريع المونتاج</h1>
-      <button type="button" className={primary} disabled={busy} onClick={() => void edit({ id: newId('montage'), title: '', clips: [], version: 0 })}>
+      <button ref={privateCreate} type="button" className={primary} disabled={busy} onClick={() => void edit({ id: newId('montage'), title: '', clips: [], version: 0 })}>
         <Plus size={16} aria-hidden="true" />مشروع خاص جديد
       </button>
     </header>
@@ -214,15 +243,21 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
         <section aria-labelledby="archive-projects" className={panel}>
           <h2 id="archive-projects" className="font-bold">مشاريع MediaDB</h2>
           {shared?.href && <a className={button} href={shared.href} target="_blank" rel="noopener noreferrer"><ExternalLink size={15} aria-hidden="true" />فتح مشاريع الأرشيف</a>}
-          {shared?.projectCreate && !newShared && <button type="button" className={button}
+          {shared?.projectCreate && !newShared && <button ref={sharedCreate} type="button" className={button}
             onClick={() => setNewShared({ id: crypto.randomUUID(), title: '', description: '' })}>مشروع مشترك جديد</button>}
-          {newShared && <form className="space-y-2" onSubmit={createShared}>
-            <label className={label}>اسم المشروع المشترك<input className={field} required maxLength={200} value={newShared.title}
-              onChange={event => setNewShared({ ...newShared, title: event.target.value })} /></label>
-            <label className={label}>وصف المشروع<textarea className={field} maxLength={2000} value={newShared.description}
-              onChange={event => setNewShared({ ...newShared, description: event.target.value })} /></label>
-            <div className="flex flex-wrap gap-2"><button className={primary} disabled={sharedBusy}>إنشاء في MediaDB</button>
-              <button type="button" className={button} disabled={sharedBusy} onClick={() => setNewShared(undefined)}>إلغاء</button></div>
+          {newShared && <form className="space-y-2" onSubmit={createShared} aria-busy={sharedBusy}>
+            <fieldset className="space-y-2" disabled={sharedBusy}>
+              <label className={label}>اسم المشروع المشترك<input className={field} required maxLength={200} value={newShared.title}
+                onChange={event => setNewShared({ ...newShared, title: event.target.value })} /></label>
+              <label className={label}>وصف المشروع<textarea className={field} maxLength={2000} value={newShared.description}
+                onChange={event => setNewShared({ ...newShared, description: event.target.value })} /></label>
+            </fieldset>
+            <FormSaveBar saving={sharedBusy} docked={false}>
+              <button className={primary} disabled={sharedBusy}>إنشاء في MediaDB</button>
+              <button type="button" className={button} disabled={sharedBusy} onClick={() => void cancelShared()}>
+                <X size={16} aria-hidden="true" />إلغاء
+              </button>
+            </FormSaveBar>
           </form>}
           {sharedFailure && <p role="alert" className="text-sm text-rose-700">{sharedFailure}</p>}
           {sharedFailure && <button type="button" className={button} onClick={() => void loadShared()}>إعادة المحاولة</button>}
@@ -235,9 +270,9 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
           {shared && !shared.projectCreate && <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>}
         </section>
       </div>
-      {draft && <form className={panel} aria-label="محرر الخط الزمني" onSubmit={save}>
+      {draft && <form className={panel} aria-label="محرر الخط الزمني" aria-busy={busy} onSubmit={save}>
         <fieldset disabled={busy} className="min-w-0 space-y-4">
-          <label className={label}>اسم المشروع الخاص<input className={field} required maxLength={200} value={draft.title}
+          <label className={label}>اسم المشروع الخاص<input ref={privateTitle} className={field} required maxLength={200} value={draft.title}
             onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
           <div className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
             <label className={label}>البحث في ملفات المكتبة<input className={field} type="search" value={filter} onChange={event => setFilter(event.target.value)} /></label>
@@ -284,10 +319,13 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
             </li>;
           })}</ol>
         </fieldset>
-        <div className="flex flex-wrap gap-2">
+        <FormSaveBar saving={busy} status={draftDirty ? 'تعديلات بانتظار الحفظ' : undefined}>
           <button className={primary} disabled={busy}>حفظ المشروع</button>
+          <button type="button" className={button} disabled={busy} onClick={() => void cancelPrivate()}>
+            <X size={16} aria-hidden="true" />{draft.version ? 'إغلاق المحرر' : 'إلغاء إنشاء المشروع'}
+          </button>
           {!!draft.version && <button type="button" className={button + ' text-rose-700'} disabled={busy} onClick={() => void remove()}>حذف المشروع</button>}
-        </div>
+        </FormSaveBar>
       </form>}
     </div>
   </div>;

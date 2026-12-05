@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../shared/chat';
+import { ADMIN_SESSION_ACTIONS, type AdminSessionAction } from '../shared/adminSessions';
 import { CHAT_PRESENCE_HEARTBEAT_MS, CHAT_PRESENCE_ONLINE_MS, type ChatPresence } from '../shared/chatPresence';
 import type { ChatSearchCursor } from '../shared/chatSearch';
 import { DatabaseMaintenance } from './databaseMaintenance';
@@ -432,6 +433,40 @@ export class NewsroomDatabase {
         AND json_extract(data, '$.targetEntity') = ? AND json_extract(data, '$.targetId') = ?
       ORDER BY position, id LIMIT ?`).all(entity, id, limit) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
+  }
+
+  listSessionAudit(userIds: readonly string[], limit: number, offset: number) {
+    if (!userIds.length) return { items: [], total: 0 };
+    const ids = this.engine === 'postgresql'
+      ? 'SELECT value FROM jsonb_array_elements_text(CAST(@userIds AS jsonb))'
+      : 'SELECT value FROM json_each(@userIds)';
+    const actions = ADMIN_SESSION_ACTIONS.map(action => "'" + action + "'").join(', ');
+    const rows = this.db.prepare(`
+      WITH events AS (
+        SELECT id, position, json_extract(data, '$.targetId') AS user_id,
+          json_extract(data, '$.userId') AS actor_id, json_extract(data, '$.userName') AS actor_name,
+          COALESCE(json_extract(data, '$.actionType'), json_extract(data, '$.action')) AS action,
+          COALESCE(json_extract(data, '$.timestamp'), json_extract(data, '$.createdAt')) AS at
+        FROM entities
+        WHERE collection = 'auditLogs' AND deleted = 0 AND json_extract(data, '$.targetEntity') = 'USER'
+          AND json_extract(data, '$.targetId') IN (${ids})
+      ), matching AS (
+        SELECT * FROM events WHERE action IN (${actions}) AND at IS NOT NULL
+      ), page AS (
+        SELECT * FROM matching ORDER BY at DESC, position, id LIMIT @limit OFFSET @offset
+      )
+      SELECT page.*, totals.total FROM (SELECT COUNT(*) AS total FROM matching) AS totals
+      LEFT JOIN page ON 1 = 1 ORDER BY page.at DESC, page.position, page.id
+    `).all({ userIds: JSON.stringify(userIds), limit, offset }) as {
+      id: string | null; user_id: string; actor_id: string | null; actor_name: string | null;
+      action: AdminSessionAction; at: string; total: number | string;
+    }[];
+    return {
+      total: Number(rows[0]?.total ?? 0),
+      items: rows.flatMap(row => row.id === null ? [] : [{
+        id: row.id, userId: row.user_id, actorId: row.actor_id, actorName: row.actor_name, action: row.action, at: row.at,
+      }]),
+    };
   }
 
   listWorkLogEntriesWithField(departmentId: string, templateId: string, fieldId: string): EntityRow[] {

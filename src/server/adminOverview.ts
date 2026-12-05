@@ -7,6 +7,7 @@ import { evaluatePermission, type RoleDefinition } from '../shared/rbac';
 import { departmentsOf } from '../shared/departments';
 import { stationsOf } from '../shared/stations';
 import type { AdminOverview } from '../shared/adminOverview';
+import { SESSION_RECENT_MINUTES } from '../shared/adminSessions';
 import { deploymentWarnings } from './deploymentChecks';
 import { scheduledBackupInterval } from './databaseDiagnostics';
 
@@ -32,7 +33,7 @@ export function adminOverview(db: NewsroomDatabase, config: AppConfig, now = Dat
     }
   }
   const list = [...byUser.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
-  const recently = new Date(now - 5 * 60_000).toISOString();
+  const recently = new Date(now - SESSION_RECENT_MINUTES * 60_000).toISOString();
 
   const uploads = db.uploadsSummary();
   const unused = db.findOrphanUploads(0);

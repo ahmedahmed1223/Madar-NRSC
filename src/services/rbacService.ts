@@ -148,6 +148,10 @@ export class RbacService {
     return canOpenScreen(nav, findUserRole(user, roles), permission => permission === 'cards.view' && nav === 'cards' ? workflow : can(permission), user.role === 'SUPER_ADMIN');
   }
 
+  static canViewUserSessions(user: User | undefined | null): boolean {
+    return this.canOpenScreen(user, 'users') && this.hasPermission(user, 'users.view') && this.hasPermission(user, 'audit.view');
+  }
+
   static leadsDepartment(user: User): boolean {
     const settings = dataStore.get<SystemSettings | null>(COLLECTIONS.settings.storageKey, null);
     return departmentsLedBy(user.id, departmentsOf(settings)).length > 0 && !assignedWorkOnly(permission => this.hasPermission(user, permission));

@@ -8,6 +8,7 @@ import {
 } from '../../shared/bulletins';
 import { Modal } from '../common/Modal';
 import { BulletinFieldSettings } from './BulletinFieldSettings';
+import { SettingsDiscardButton } from './SettingsDiscardButton';
 
 const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900';
 const primary = 'inline-flex min-h-11 items-center gap-2 justify-self-start rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50';
@@ -69,9 +70,13 @@ export function BulletinStoryTerminology({ settings, canEdit, busy, save }: {
           <span className="text-xs text-slate-600">يحدد الأساس حقول التلقين والفيديو وطريقة حساب المدة.</span>
         </label>
       </div>
-      <button type="submit" className={primary} disabled={busy || !draft.name.trim()}>
-        <Plus size={16} aria-hidden="true" /> إضافة نوع قصة
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className={primary} disabled={busy || !draft.name.trim()}>
+          <Plus size={16} aria-hidden="true" /> إضافة نوع قصة
+        </button>
+        <SettingsDiscardButton disabled={busy || (!draft.name && !draft.code && draft.base === emptyDraft.base)}
+          onDiscard={() => { setDraft(emptyDraft); setFeedback(''); }} label="إلغاء إضافة النوع" />
+      </div>
     </form>}
     <ul className="divide-y divide-slate-200 border-y border-slate-200">
       {list.map(item => <li key={item.id} className="flex min-w-0 items-center justify-between gap-3 py-2.5">
