@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 import { pollMediaDestinations } from '../../src/server/mediaDestinations';
@@ -81,6 +81,41 @@ it('lists separate accounts within a station and validates write access and fold
   expect(fixture.transfers.at(-1)?.slice(0, 2)).toEqual(['mkdir', 'dropbox-a:Newsroom/وردية']);
 });
 
+it('keeps a named field destination through retry and reports the confirmed account path', async () => {
+  const operator = await loginAgent(server.app, 'media@akhbar.tv');
+  const owner = (await operator.get('/api/v1/auth/me')).body.user.id;
+  const fieldHeaders = { ...headers, 'X-Madar-Upload-Owner': owner, 'X-Madar-Upload-Database': server.db.dbId };
+  const bytes = Buffer.from('abc');
+  const plan = { name: 'field-team.mp4', mimeType: 'video/mp4', size: bytes.length,
+    clientUploadId: randomUUID(), destination: { id: 'dropbox-a', folder: 'Incoming' } };
+  expect((await operator.post(uploads).set(fieldHeaders).send({ ...plan, destination: { id: 'dropbox-b', folder: '' } })).status).toBe(403);
+  expect((await operator.post(uploads).set(fieldHeaders).send({ ...plan, destination: { ...plan.destination, binding: 'old-binding' } })).status).toBe(409);
+  const started = await operator.post(uploads).set(fieldHeaders).send(plan);
+  expect(started.status).toBe(201);
+  const id = started.body.data.id as string;
+  const path = uploads + '/' + id;
+  expect((await operator.post(uploads).set(fieldHeaders).send({ ...plan, destination: { id: 'dropbox-a', folder: 'Other' } })).status).toBe(409);
+  expect((await operator.put(path).set(fieldHeaders).set('Content-Type', 'application/octet-stream')
+    .set('X-Upload-Offset', '0').set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes)).status).toBe(200);
+  const done = await operator.post(path + '/complete').set(fieldHeaders);
+  expect(done.status).toBe(200);
+  expect(done.body.data.storageLocation).toMatchObject({ provider: 'dropbox', account: 'dropbox-a', path: expect.stringContaining('Newsroom/Incoming/') });
+  const retried = await operator.post(uploads).set(fieldHeaders).send(plan);
+  expect(retried.body.data.completed).toEqual(done.body.data);
+  const locations = await operator.get('/api/v1/storage/locations/' + id);
+  expect(locations.body.data).toMatchObject({ local: false, primary: done.body.data.storageLocation });
+  const storedName = done.body.data.storageLocation.path.split('/').at(-1);
+  fixture.files.set('dropbox-a:Newsroom/Incoming', [item(storedName)]);
+  const downloaded = await operator.get(done.body.data.url + '?download=1');
+  expect(downloaded.status).toBe(200);
+  expect(downloaded.body).toEqual(bytes);
+  const other = await loginAgent(server.app, 'reporter@akhbar.tv');
+  expect((await other.get(done.body.data.url)).status).toBe(404);
+  const published = await operator.post('/api/v1/data/sync').set(fieldHeaders).send({ ops: [{ c: 'media', op: 'upsert', id: 'field-' + id,
+    d: { id: 'field-' + id, title: 'تغطية ميدانية', mediaType: 'VIDEO', url: done.body.data.url, tags: [] } }] });
+  expect(published.body.results[0]).toMatchObject({ ok: true });
+});
+
 it('retries destination finalization from the acknowledged offset and records the employee once', async () => {
   const operator = await loginAgent(server.app, 'media@akhbar.tv');
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
@@ -103,7 +138,7 @@ it('retries destination finalization from the acknowledged offset and records th
   expect((await operator.post(target + '/complete').set(headers)).body.data).toEqual(accepted.body.data);
   expect((await operator.get(url + '/dropbox-a/activity')).status).toBe(403);
   const audit = await admin.get(url + '/dropbox-a/activity');
-  expect(audit.body.data.filter((row: { action: string }) => row.action === 'STORAGE_FILE_UPLOAD')).toEqual([
+  expect(audit.body.data.filter((row: { action: string; file: string }) => row.action === 'STORAGE_FILE_UPLOAD' && row.file.endsWith('/fixture.mp4'))).toEqual([
     expect.objectContaining({ employee: expect.any(String), file: 'Incoming/fixture.mp4' }),
   ]);
 });
@@ -170,8 +205,8 @@ it('lets system admins register two separate Drive accounts and test the configu
     await admin.post(configuration).set(headers).send(draft).expect(409);
     const destinations = (await operator.get(url).expect(200)).body.data;
     expect(destinations).toEqual(expect.arrayContaining([
-      { id: first.body.data.id, label: 'مجلد النشرات', stationId: 'gaza', provider: 'gdrive', writable: true },
-      { id: second.body.data.id, label: 'مجلد الأرشيف', stationId: 'gaza', provider: 'gdrive', writable: true },
+      expect.objectContaining({ id: first.body.data.id, label: 'مجلد النشرات', stationId: 'gaza', provider: 'gdrive', writable: true }),
+      expect.objectContaining({ id: second.body.data.id, label: 'مجلد الأرشيف', stationId: 'gaza', provider: 'gdrive', writable: true }),
     ]));
     await operator.get(url + '/' + second.body.data.id).expect(200);
     expect(fixture.transfers.at(-1)?.slice(0, 2)).toEqual(['lsjson', 'drive-archive:News']);
@@ -213,5 +248,55 @@ it('shares one destination across stations while enforcing station and role exce
     server.db.writeRow('users', beirutRow.id, beirutRow.d, beirutRow.p, null);
     await admin.delete(config + '/' + first.body.data.id).set(headers).expect(200);
     await admin.delete(config + '/' + second.body.data.id).set(headers).expect(200);
+  }
+});
+
+it('recommends scoped upload defaults without expanding access or changing destination paths', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const gaza = await loginAgent(server.app, 'media@akhbar.tv');
+  const beirutRow = server.db.getRow('users', 'usr-6')!;
+  const beirut = await loginAgent(server.app, beirutRow.d.email);
+  const settings = server.db.getRow('settings', 'singleton')!;
+  const config = url + '/configuration';
+  const field = { label: 'وارد المحطة', remote: 'drive-news', stationId: 'gaza', root: 'Incoming', writable: true };
+  const targets: string[] = [];
+  async function add(body: object) {
+    const result = await admin.post(config).set(headers).send({ ...field, ...body }).expect(201);
+    const id: string = result.body.data.id;
+    targets.push(id);
+    return id;
+  }
+  const list = async () => (await gaza.get(url).expect(200)).body.data;
+  server.db.writeRow('settings', settings.id, { ...settings.d, departments: [
+    { id: 'montage', name: 'المونتاج' },
+    { id: 'beirut-desk', name: 'إنتاج بيروت', stationIds: ['beirut'] },
+    { id: 'beirut-stage', parentId: 'beirut-desk', name: 'استديو بيروت' },
+  ] }, settings.p, null);
+  try {
+    await admin.post(config).set(headers).send({ ...field, stationId: '*', uploadDefault: 'station' }).expect(400);
+    await admin.post(config).set(headers).send({ ...field, writable: false, uploadDefault: 'station' }).expect(400);
+    await admin.post(config).set(headers).send({ ...field, uploadDefault: 'department', uploadDepartmentId: 'beirut-stage' }).expect(400);
+    const station = await add({ uploadDefault: 'station' });
+    const department = await add({ label: 'مونتاج المحطة', root: 'Montage', uploadDefault: 'department', uploadDepartmentId: 'montage' });
+    const alternate = await add({ label: 'المواد الجديدة', root: 'Next' });
+    const route = config + '/' + alternate + '/upload-default';
+    const before = await list();
+    expect(before).toContainEqual(expect.objectContaining({ id: station, recommended: 'station' }));
+    expect(before).toContainEqual(expect.objectContaining({ id: department, recommended: 'department' }));
+    expect((await beirut.get(url).expect(200)).body.data).not.toContainEqual(expect.objectContaining({ id: department }));
+    await gaza.put(route).set(headers).send({ uploadDefault: 'station' }).expect(403);
+    await admin.put(route).set(headers).send({ uploadDefault: 'station' }).expect(200);
+    const after = await list();
+    expect(after.filter((item: { recommended?: string }) => item.recommended === 'station')).toEqual([
+      expect.objectContaining({ id: alternate, root: 'Next', binding: before.find((item: { id: string }) => item.id === alternate).binding }),
+    ]);
+    await admin.put(route).set(headers).send({ uploadDefault: null }).expect(200);
+    expect((await list()).find((item: { id: string }) => item.id === alternate)).not.toHaveProperty('recommended');
+    const archived = server.db.getRow('settings', 'singleton')!;
+    server.db.writeRow('settings', archived.id, { ...archived.d, departments: [{ id: 'montage', name: 'المونتاج', archived: true }] }, archived.p, null);
+    expect((await list()).find((item: { id: string }) => item.id === department)).not.toHaveProperty('recommended');
+  } finally {
+    for (const id of targets) await admin.delete(config + '/' + id).set(headers).expect(200);
+    server.db.writeRow('settings', settings.id, settings.d, settings.p, null);
   }
 });

@@ -11,10 +11,6 @@ test('personal tasks and pinned notes survive offline reopening and sync once wi
   const initialNote = 'محتوى قبل الانقطاع';
   const workspace = page.getByRole('region', { name: 'مساحة العمل دون اتصال', exact: true });
   const select = (value: string) => page.getByRole('combobox', { name: 'أقسام العمل دون اتصال', exact: true }).selectOption(value);
-  const openOffline = async () => {
-    await page.getByRole('button', { name: 'فتح سجل العمل دون اتصال', exact: true }).click();
-    await page.getByRole('button', { name: 'فتح السجل', exact: true }).click();
-  };
   try {
     const data = await (await page.request.get('/api/v1/data/personal-workspace')).json();
     await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: {
@@ -22,13 +18,12 @@ test('personal tasks and pinned notes survive offline reopening and sync once wi
       ops: [{ c: 'personalNotes', id: 'field-e2e-note', op: 'upsert', d: { title: note, body: initialNote, pinned: true } }],
     } }).then(async response => expect((await response.json()).results[0].ok).toBe(true));
     await page.goto('/personal-tasks');
+    await expect(page.getByRole('status').filter({ hasText: 'بيانات العمل جاهزة على هذا الجهاز' })).toBeVisible();
     await page.getByRole('button', { name: 'مساحة العمل دون اتصال', exact: true }).click();
-    await page.getByRole('button', { name: 'تجهيز السجل', exact: true }).click();
     await expect(workspace.getByRole('button', { name: 'مهمة شخصية جديدة', exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(async () => Boolean(await caches.match('/active-app', { cacheName: 'madar-control-app' })))).toBe(true);
     await context.setOffline(true);
     await page.reload();
-    await openOffline();
     await select('tasks');
     await page.getByRole('button', { name: 'مهمة شخصية جديدة', exact: true }).click();
     await page.getByLabel('عنوان المهمة').fill(title);
@@ -51,7 +46,6 @@ test('personal tasks and pinned notes survive offline reopening and sync once wi
     await page.evaluate(() => window.dispatchEvent(new Event('finish-test-form-back')));
     await expect(page.getByText('نسخة محفوظة من الميدان', { exact: true })).toBeVisible();
     await page.reload();
-    await openOffline();
     await select('notes');
     await expect(page.getByText('نسخة محفوظة من الميدان', { exact: true })).toBeVisible();
 

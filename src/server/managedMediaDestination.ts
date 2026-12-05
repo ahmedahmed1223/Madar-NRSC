@@ -1,0 +1,92 @@
+import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import type { Request } from 'express';
+import type { MediaStoragePlace } from '../shared/storage';
+import type { NewsroomDatabase, UploadRecord } from './db';
+import {
+  accessibleDestinations, allMediaDestinations, destinationBinding, destinationFile, type MediaDestination,
+  streamDestination, uploadToDestination,
+} from './mediaDestinations';
+import { safeFileName } from '../shared/storage';
+import { nativeStoragePrefix, publicStorageAccounts } from './mediaStorageAccounts';
+import { readNativeDestination } from './nativeMediaDestination';
+import { UploadError } from './uploads';
+
+const key = (id: string) => 'storage.upload.destination.' + id;
+export interface MediaDestinationReference {
+  id: string;
+  folder: string;
+  binding: string;
+  name: string;
+}
+
+export function registerManagedDestination(db: NewsroomDatabase, record: UploadRecord, reference: MediaDestinationReference) {
+  db.transaction(() => {
+    db.insertUpload({ ...record, localEvicted: true, remotePrimary: true });
+    db.setMeta(key(record.id), JSON.stringify(reference));
+  });
+}
+
+export function managedMediaReference(db: NewsroomDatabase, record: UploadRecord) {
+  const value = record.remotePrimary ? db.getMeta(key(record.id)) : null;
+  return value ? JSON.parse(value) as MediaDestinationReference : undefined;
+}
+
+export function mediaDestinationPlace(db: NewsroomDatabase, destination: MediaDestination, folder = '', name = ''): MediaStoragePlace {
+  const account = destination.remote.startsWith(nativeStoragePrefix)
+    ? publicStorageAccounts(db).find(item => item.remote === destination.remote)?.label : destination.remote;
+  return {
+    provider: destination.provider, account: account || destination.label, destination: destination.label,
+    path: [destination.root, folder, name].filter(Boolean).join('/') || '/',
+  };
+}
+
+function allowedDestination(db: NewsroomDatabase, req: Request, reference: MediaDestinationReference) {
+  return req.auth && accessibleDestinations(db, req.auth)
+    .find(d => d.id === reference.id && destinationBinding(d) === reference.binding);
+}
+
+export function managedMediaPlace(db: NewsroomDatabase, req: Request, record: UploadRecord, reference = managedMediaReference(db, record)) {
+  const destination = reference && allowedDestination(db, req, reference);
+  return reference && destination ? mediaDestinationPlace(db, destination, reference.folder, reference.name) : undefined;
+}
+
+async function fileDigest(stream: Readable) {
+  const digest = createHash('sha256');
+  for await (const chunk of stream) digest.update(chunk);
+  return digest.digest('hex');
+}
+
+export async function commitManagedMedia(db: NewsroomDatabase, destination: MediaDestination, folder: string, localFile: string, record: UploadRecord) {
+  const name = safeFileName(record.id + '-' + record.originalName);
+  try {
+    return await uploadToDestination(destination, folder, localFile, name, db);
+  } catch (error) {
+    // A provider may already have committed the bytes when its response was lost.
+    const entry = await destinationFile(destination, folder, name, db).catch(() => undefined);
+    if (entry?.size === record.sizeBytes) {
+      const sameBytes = await Promise.all([
+        fileDigest(createReadStream(localFile)),
+        fileDigest(streamDestination(destination, folder, entry, db)),
+      ]).then(([local, remote]) => local === remote).catch(() => false);
+      if (sameBytes) return entry.name;
+    }
+    throw error;
+  }
+}
+
+/** Authorized requests use the station policy; trusted backup jobs use the stored binding. */
+export async function accessManagedMedia(db: NewsroomDatabase, record: UploadRecord, reference: MediaDestinationReference, range?: string, req?: Request) {
+  const destination = req ? allowedDestination(db, req, reference) : allMediaDestinations(db)
+    .find(d => d.id === reference.id && destinationBinding(d) === reference.binding);
+  if (!destination) throw new UploadError(404, 'وجهة تخزين الملف غير متاحة لحسابك أو تغيّر إعدادها');
+  const { folder, name } = reference;
+  if (destination.remote.startsWith(nativeStoragePrefix)) {
+    return readNativeDestination(db, destination, folder, name, range);
+  }
+  const entry = await destinationFile(destination, folder, name, db);
+  if (entry.size !== record.sizeBytes) throw new UploadError(409, 'تغيّر الملف في وجهة التخزين');
+  const body = req?.method === 'HEAD' ? null : Readable.toWeb(streamDestination(destination, folder, entry, db)) as ReadableStream;
+  return new Response(body, { headers: { 'Content-Length': String(entry.size) } });
+}

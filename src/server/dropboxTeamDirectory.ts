@@ -3,6 +3,21 @@ import { DropboxClient, DropboxError, dropboxMissingScope, type DropboxCredentia
 import { validDropboxAppKey } from '../shared/dropboxAuthorization';
 
 const trimmed = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+type DirectoryCredentials = Pick<DropboxCredentials, 'appKey' | 'appSecret' | 'refreshToken'>;
+
+export async function listDropboxTeamMembers(credentials: DirectoryCredentials, cursor?: string) {
+  try {
+    return await new DropboxClient(credentials).listActiveTeamMembers(cursor);
+  } catch (error) {
+    if (dropboxMissingScope(error)) {
+      throw new DropboxError(400, 'فعّل إذن members.read في تطبيق Dropbox ثم أعد تفويض حساب الفريق.');
+    }
+    if (error instanceof DropboxError && error.status < 500 && error.status !== 429) {
+      throw new DropboxError(400, 'تعذر قراءة قائمة الفريق. تحقق من أن رمز التجديد مرتبط بفريق Dropbox وأنه يسمح بقراءة أعضائه.');
+    }
+    throw new DropboxError(503, 'تعذر الاتصال بدليل فريق Dropbox الآن. أعد المحاولة.');
+  }
+}
 
 export function dropboxTeamDirectory(saved: () => DropboxCredentials | undefined): RequestHandler {
   return async (req, res) => {
@@ -23,16 +38,11 @@ export function dropboxTeamDirectory(saved: () => DropboxCredentials | undefined
       return;
     }
     try {
-      const data = await new DropboxClient(credentials).listActiveTeamMembers(cursor || undefined);
+      const data = await listDropboxTeamMembers(credentials, cursor || undefined);
       res.json({ success: true, data });
     } catch (error) {
-      if (dropboxMissingScope(error)) {
-        res.status(400).json({ success: false, error: 'فعّل إذن members.read في تطبيق Dropbox ثم أعد تفويض حساب الفريق.' });
-      } else if (error instanceof DropboxError && error.status < 500 && error.status !== 429) {
-        res.status(400).json({ success: false, error: 'تعذر قراءة قائمة الفريق. تحقق من أن رمز التجديد مرتبط بفريق Dropbox وأنه يسمح بقراءة أعضائه.' });
-      } else {
-        res.status(503).json({ success: false, error: 'تعذر الاتصال بدليل فريق Dropbox الآن. أعد المحاولة.' });
-      }
+      if (!(error instanceof DropboxError)) throw error;
+      res.status(error.status).json({ success: false, error: error.message });
     }
   };
 }

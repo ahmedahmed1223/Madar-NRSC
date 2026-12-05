@@ -1,6 +1,66 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('creates an assignment in free mode and keeps the draft when reviewing it', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto('/tasks');
+    const wizard = page.getByRole('button', { name: 'معالج التكليف', exact: true });
+    await expect(wizard).toBeVisible();
+    await wizard.click();
+    await page.getByRole('radio', { name: 'الوضع الحر' }).check();
+    await page.getByRole('button', { name: 'التالي', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('أدخل عنوان المهمة');
+
+    const title = `تكليف حر ${Date.now()}`;
+    await page.getByLabel('عنوان المهمة').fill(title);
+    await page.getByRole('button', { name: 'التالي', exact: true }).click();
+    await page.getByLabel('المسؤول المكلّف').selectOption('usr-6');
+    await page.getByLabel('درجة الأولوية').selectOption('HIGH');
+    await page.getByRole('button', { name: 'التالي', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'مراجعة التكليف' })).toBeVisible();
+    await expect(page.getByText(title, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'السابق', exact: true }).click();
+    await expect(page.getByLabel('المسؤول المكلّف')).toHaveValue('usr-6');
+    await expect(page.getByLabel('درجة الأولوية')).toHaveValue('HIGH');
+    await page.getByRole('button', { name: 'التالي', exact: true }).click();
+    await page.getByRole('button', { name: 'تأكيد الإسناد', exact: true }).click();
+    await expect.poll(async () => {
+      const { collections } = await (await page.request.get('/api/v1/data')).json();
+      return collections.tasks.find((row: { d: { title: string } }) => row.d.title === title)?.d;
+    }).toMatchObject({ assigneeId: 'usr-6', priority: 'HIGH' });
+  } finally { await close(); }
+});
+
+test('prefills the program in its assignment wizard and recovers the draft for that program', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  try {
+    await page.goto('/programs/prg-1');
+    const program = await (await page.request.get('/api/v1/data')).json().then(data =>
+      data.collections.programs.find((row: { id: string }) => row.id === 'prg-1').d);
+    await page.getByRole('button', { name: 'معالج التكليف', exact: true }).click();
+    const titleInput = page.getByLabel('عنوان المهمة');
+    await expect(titleInput).toHaveValue(program.name);
+    await expect(page.getByLabel('المحتوى المرتبط')).toHaveValue('prg-1');
+    const title = `متابعة إعداد البرنامج ${Date.now()}`;
+    await titleInput.fill(title);
+    await page.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await page.goto('/programs/prg-1');
+    await page.getByRole('button', { name: 'معالج التكليف', exact: true }).click();
+    await expect(titleInput).toHaveValue(title);
+    await expect(page.getByLabel('المحتوى المرتبط')).toHaveValue('prg-1');
+    await page.getByRole('button', { name: 'التالي', exact: true }).click();
+    await page.getByLabel('المسؤول المكلّف').selectOption('usr-6');
+    await page.getByRole('button', { name: 'التالي', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'ملخص التكليف' })).toContainText(program.name);
+    await page.getByRole('button', { name: 'تأكيد الإسناد', exact: true }).click();
+    await expect.poll(async () => {
+      const { collections } = await (await page.request.get('/api/v1/data')).json();
+      return collections.tasks.find((row: { d: { title: string } }) => row.d.title === title)?.d;
+    }).toMatchObject({ relatedEntityType: 'PROGRAM', relatedEntityId: 'prg-1', assigneeId: 'usr-6' });
+  } finally { await close(); }
+});
+
 test('finds and applies a photography task template in the mobile assignment form', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
   try {

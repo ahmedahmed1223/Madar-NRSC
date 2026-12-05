@@ -23,6 +23,6 @@ export const GUIDE_FIGURES: Partial<Record<string, GuideFigure[]>> = {
     { file: 'air-desktop.png', caption: 'وضع الهواء في محطة الاختبار. اختر الحلقة أو النشرة وراجع الجاهزية. زر «بدء البث» معطّل هنا لأن الحلقة بلا فقرات.' },
   ],
   'journey-field-offline': [
-    { file: 'offline-mobile.png', caption: 'تهيئة سجل العمل دون اتصال على الجوال. اختر حماية الجهاز أو عبارة مرور منفصلة ثم «تجهيز السجل».', layout: 'mobile' },
+    { file: 'offline-mobile.png', caption: 'خيارات الحماية عند تجهيز سجل العمل يدويًا على الجوال.', layout: 'mobile' },
   ],
 };

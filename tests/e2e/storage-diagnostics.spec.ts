@@ -84,7 +84,7 @@ test('administrator checks Dropbox and restores a media upload from trash', asyn
     await page.getByRole('button', { name: `معاينة المادة: ${title}`, exact: true }).click();
     const preview = page.getByRole('dialog', { name: `معاينة المادة: ${title}` });
     await expect(preview.getByText('أماكن حفظ الملف', { exact: true })).toBeVisible();
-    await expect(preview.getByText('الخادم · نسخة متاحة', { exact: true })).toBeVisible();
+    await expect(preview.getByRole('listitem').filter({ hasText: /الحفظ الأساسي.*خادم مدار/ })).toBeVisible();
     const fileUrl = await preview.getByRole('img', { name: title }).getAttribute('src');
     if (!fileUrl) throw new Error('Media preview did not expose a file URL');
     await page.keyboard.press('Escape');

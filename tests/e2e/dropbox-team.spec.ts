@@ -42,3 +42,67 @@ test('selects an active Dropbox member from a second directory page', async ({ b
     await admin.close();
   }
 });
+
+test('links two Dropbox team accounts and checks the named storage destination on mobile', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const { page } = admin;
+  const base = '**/api/v1/storage/destinations/configuration';
+  const accounts: Array<Record<string, unknown>> = [];
+  const members = [{ id: 'dbmid:montage', name: 'Montage' }];
+  try {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.route(base, route => route.fulfill({ json: { data: { accounts, stations: [{ id: 'main', name: 'المركز' }], destinations: [] } } }));
+    await page.route(base + '/accounts/dropbox/members', route => {
+      expect(route.request().postDataJSON()).toMatchObject({ refreshToken: 'fixture-studio-token' });
+      return route.fulfill({ json: { data: { members } } });
+    });
+    await page.route(base + '/accounts', route => {
+      const { label, provider, dropboxMode, dropboxMemberId, refreshToken } = route.request().postDataJSON();
+      expect(provider).toBe('dropbox');
+      if (accounts.length === 0) {
+        expect({ dropboxMode, refreshToken }).toEqual({ dropboxMode: 'team-space', refreshToken: 'fixture-edit-token' });
+      } else {
+        expect({ dropboxMode, dropboxMemberId, refreshToken }).toEqual({
+          dropboxMode: 'member', dropboxMemberId: members[0].id, refreshToken: 'fixture-studio-token',
+        });
+      }
+      const data = { label, provider, dropboxMode, dropboxMemberId, dropboxTeamSpace: true, native: true, remote: 'madar-account-' + accounts.length };
+      accounts.push(data);
+      return route.fulfill({ status: 201, json: { data } });
+    });
+    await page.route(base + '/test', route => {
+      expect(route.request().postDataJSON()).toMatchObject({ remote: 'madar-account-1', root: 'Field/Arabic', check: 'write' });
+      return route.fulfill({ json: { data: { write: 'folder' } } });
+    });
+    await page.goto('/settings');
+    await openSettingsSection(page, 'التخزين');
+    await page.getByText('حسابات التخزين والوجهات المتصلة', { exact: true }).click();
+    const accountsPanel = page.getByRole('region', { name: 'حسابات Drive وDropbox' });
+    for (const account of [
+      { label: 'Dropbox التحرير', mode: 'team-space', token: 'fixture-edit-token' },
+      { label: 'Dropbox الاستديو', mode: 'member', token: 'fixture-studio-token' },
+    ]) {
+      await accountsPanel.getByRole('button', { name: 'إضافة حساب تخزين' }).click();
+      await accountsPanel.getByRole('combobox', { name: 'الخدمة', exact: true }).selectOption('dropbox');
+      await accountsPanel.getByLabel('اسم الحساب في مدار').fill(account.label);
+      await accountsPanel.getByLabel('نطاق التخزين').selectOption(account.mode);
+      await accountsPanel.getByLabel('مفتاح تطبيق Dropbox (App key)', { exact: true }).fill('samplekey');
+      await accountsPanel.getByLabel('سر التطبيق', { exact: true }).fill('fixture-secret');
+      await accountsPanel.getByLabel('رمز التجديد (Refresh token)', { exact: true }).fill(account.token);
+      if (account.mode === 'member') {
+        await accountsPanel.getByRole('button', { name: 'عرض أعضاء الفريق', exact: true }).click();
+        await accountsPanel.getByLabel('العضو النشط').selectOption(members[0].id);
+      }
+      await accountsPanel.getByRole('button', { name: 'فحص وحفظ الحساب' }).click();
+      await expect(accountsPanel.getByText(account.label, { exact: true })).toBeVisible();
+    }
+    await page.getByRole('textbox', { name: 'اسم الوجهة' }).fill('وارد المراسلين');
+    await page.getByRole('combobox', { name: 'حساب التخزين', exact: true }).selectOption('madar-account-1');
+    await page.getByRole('combobox', { name: 'المحطة', exact: true }).selectOption('main');
+    await page.getByRole('textbox', { name: 'مسار المجلد في الحساب' }).fill('Field/Arabic');
+    await expect(page.getByText(/وجهة التخزين.*Dropbox الاستديو.*Field\/Arabic/)).toBeVisible();
+    await page.getByRole('button', { name: 'فحص إذن الكتابة' }).click();
+    await expect(page.getByText(/إذن الكتابة متاح، ولم يُبلغ Dropbox/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  } finally { await admin.close(); }
+});

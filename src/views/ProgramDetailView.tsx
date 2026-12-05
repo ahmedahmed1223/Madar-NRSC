@@ -15,6 +15,7 @@ import { FilterTabs } from '../components/common/FilterTabs';
 import { Breadcrumbs } from '../components/layout/Breadcrumbs';
 import { apiService } from '../services/api';
 import { useEpisodeSummaries } from '../hooks/useEpisodeSummaries';
+import { ContextualAssignmentButton } from '../components/tasks/ContextualAssignmentButton';
 
 interface ProgramDetailViewProps {
   program: Program;
@@ -84,6 +85,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
         backLabel="العودة لدليل البرامج"
         actions={
           <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <ContextualAssignmentButton user={currentUser} kind="PROGRAM" id={program.id} />
             {allPrograms.length > 0 && onSwitchProgram && (
               <div className="flex items-center gap-1.5 min-w-0 max-w-full bg-slate-50 px-2.5 rounded-xl border border-slate-200">
                 <Tv className="w-3.5 h-3.5 text-blue-600" />

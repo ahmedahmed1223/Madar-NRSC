@@ -15,6 +15,7 @@ import { OfflinePersonalPanel, type OfflinePersonalTab } from './OfflinePersonal
 import { FilterTabs } from '../common/FilterTabs';
 import { syncOfflinePersonalWorkspace } from '../../services/offlinePersonalWorkspace';
 import { FormPageScope } from '../common/FormPage';
+import type { OfflineWorkspaceReadiness } from '../../services/offlineWorkspacePreference';
 
 const input = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const primary = 'min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50';
@@ -25,8 +26,9 @@ const tabs: { id: OfflinePersonalTab; label: string }[] = [
   { id: 'roster', label: 'جدول دوامي' }, { id: 'uploads', label: 'الرفع الميداني' }, { id: 'sync', label: 'المزامنة' },
 ];
 
-export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close, initialTab = 'achievements' }: {
+export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close, initialTab = 'achievements', automatic, onAutomaticChange, onReadiness }: {
   currentUserId?: string; canVerifyOnline: boolean; visible: boolean; close: () => void; initialTab?: OfflinePersonalTab;
+  automatic: boolean; onAutomaticChange: (enabled: boolean) => void; onReadiness: (value: OfflineWorkspaceReadiness) => void;
 }) {
   const { isOnline } = useOnlineStatus();
   const [prepared, setPrepared] = useState<Awaited<ReturnType<typeof offlineWorkLogProtection>>>();
@@ -35,6 +37,12 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
   const [unlocked, setVault] = useState<OfflineWorkLogVault>();
   const vault = unlocked && (!currentUserId || currentUserId === unlocked.profile.userId) && hasVaultSession(unlocked) ? unlocked : undefined;
   const canVerify = canVerifyOnline && isOnline && Boolean(currentUserId);
+  const automaticOnline = automatic && canVerify;
+  const automaticOffline = automatic && visible && !canVerify;
+  const [preparation, setPreparation] = useState<Exclude<OfflineWorkspaceReadiness, 'ready'>>('preparing');
+  const [snapshotReadiness, setSnapshotReadiness] = useState<'preparing' | 'ready' | 'unavailable'>('preparing');
+  const readiness = !automatic ? 'manual' : vault ? snapshotReadiness : preparation;
+  const preparing = readiness === 'preparing' && (automaticOnline || automaticOffline);
   const canOpen = prepared ? prepared.canOpenOffline || canVerify : canVerify;
   const needsSecret = (prepared?.mode ?? protectionMode) === 'passphrase';
   const [items, setItems] = useState<OfflineAchievement[]>([]);
@@ -54,6 +62,8 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
   const configuration = vault?.profile.configuration;
   useUnsavedChangesGuard(changed);
 
+  useEffect(() => { onReadiness(readiness); }, [readiness, onReadiness]);
+
   useEffect(() => {
     if (visible) {
       setTab(initialTab);
@@ -68,12 +78,13 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
       setItems([]);
       setSyncing(false);
       setStatus('');
+      setSnapshotReadiness('preparing');
     }
   }, [unlocked, vault]);
   useEffect(() => {
     if (!visible || unlocked) return;
     let active = true;
-    void offlineWorkLogProtection().then(value => {
+    void offlineWorkLogProtection(currentUserId).then(value => {
       if (active) setPrepared(value);
     }).catch(() => {
       if (active) setError('التخزين المحلي غير متاح على هذا الجهاز.');
@@ -82,19 +93,39 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
   }, [visible, unlocked, currentUserId]);
 
   useEffect(() => {
-    if (visible || unlocked || !canVerify || !currentUserId) return;
-    let active = true;
-    void offlineWorkLogProtection().then(async protection => {
-      if (!active || protection?.mode !== 'device' || !protection.canOpenOffline) return;
-      const deviceVault = await unlockOfflineWorkLog('', currentUserId, true);
+    if (unlocked || (!automaticOnline && !automaticOffline)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setPreparation('preparing');
+    void offlineWorkLogProtection(currentUserId).then(async protection => {
+      if (signal.aborted) return;
+      setPrepared(protection);
+      if (protection?.mode === 'passphrase' || protection?.ownerMatches === false ||
+        (!automaticOnline && !protection?.canOpenOffline)) {
+        setPreparation('manual');
+        return;
+      }
+      const deviceVault = !protection && currentUserId && automaticOnline
+        ? await prepareOfflineWorkLog({ mode: 'device' }, currentUserId, signal).catch(async error => {
+          // Another tab can win the atomic insert while both are preparing the same account.
+          if (error instanceof DOMException && error.name === 'ConstraintError') {
+            return unlockOfflineWorkLog('', currentUserId, true, signal);
+          }
+          throw error;
+        })
+        : await unlockOfflineWorkLog('', currentUserId, automaticOnline, signal);
       const drafts = await listOfflineAchievements(deviceVault);
-      if (!active) return;
+      if (signal.aborted) return;
       setItems(drafts);
+      setSnapshotReadiness('preparing');
       setVault(deviceVault);
-      setPrepared({ mode: 'device', canOpenOffline: true });
-    }).catch(() => { /* The owner can verify or unlock the vault from its screen. */ });
-    return () => { active = false; };
-  }, [visible, unlocked, canVerify, currentUserId]);
+      setPrepared({ mode: 'device', canOpenOffline: true, ownerMatches: true });
+      setError('');
+    }).catch(() => {
+      if (!signal.aborted) setPreparation('unavailable');
+    });
+    return () => controller.abort();
+  }, [automaticOffline, automaticOnline, currentUserId, unlocked]);
 
   useEffect(() => {
     if (!vault?.device) return;
@@ -106,7 +137,8 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
       setItems([]);
       setSyncing(false);
       setStatus('');
-      setPrepared({ mode: 'device', canOpenOffline: false });
+      setPrepared({ mode: 'device', canOpenOffline: false, ownerMatches: true });
+      setSnapshotReadiness('preparing');
       setError('انتهت جلسة الجهاز. سجّل الدخول إلى حسابك أثناء الاتصال لفتح السجل.');
     };
     const timer = window.setInterval(checkSession, 1000);
@@ -125,7 +157,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
   }, [vault]);
 
   useEffect(() => {
-    if (!vault || !isOnline || !needsSync) return;
+    if (!vault || !canVerify || !needsSync) return;
     let stopped = false;
     const sync = async () => {
       if (document.visibilityState !== 'visible' || inFlight.current) return;
@@ -164,11 +196,11 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
       document.removeEventListener('visibilitychange', sync);
       window.removeEventListener('pageshow', sync);
     };
-  }, [isOnline, needsSync, vault]);
+  }, [canVerify, needsSync, vault]);
 
   const open = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || !canOpen || prepared === undefined) return;
+    if (busy || preparing || !canOpen || prepared === undefined) return;
     setBusy(true);
     setError('');
     try {
@@ -182,7 +214,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
       }
       setItems(await listOfflineAchievements(unlocked));
       setVault(unlocked);
-      setPrepared({ mode: unlocked.device ? 'device' : 'passphrase', canOpenOffline: true });
+      setPrepared(unlocked.device ? { mode: 'device', canOpenOffline: true, ownerMatches: true } : { mode: 'passphrase', canOpenOffline: true });
       setSecret('');
     } catch (error) {
       setError(prepared?.mode === 'passphrase'
@@ -279,6 +311,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
     setBusy(true);
     try {
       await removeEmptyWorkLogVault(vault);
+      onAutomaticChange(false);
       setVault(undefined);
       setPrepared(null);
       setStatus('حُذفت النسخة المحلية من هذا الجهاز.');
@@ -295,10 +328,20 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
           <p className="text-xs text-slate-600">{isOnline ? 'متصل بالشبكة' : 'غير متصل · الحفظ على هذا الجهاز'}</p></div>
         <button type="button" className={secondary} onClick={() => void leave(close)}>العودة إلى مدار</button>
       </header>
+      {canVerify && <details className="rounded-lg border border-slate-300 bg-white px-3 text-sm">
+        <summary className="min-h-11 cursor-pointer content-center font-semibold">إعدادات هذا الجهاز</summary>
+        <label className="flex min-h-11 items-center gap-2">
+          <input type="checkbox" className="size-4 accent-blue-600" checked={automatic}
+            onChange={event => onAutomaticChange(event.target.checked)} /> تجهيز العمل دون اتصال تلقائيًا
+        </label>
+        <p className="pb-3 text-xs text-slate-600">أوقف التجهيز التلقائي على المتصفح المشترك. تظل المسودات المشفّرة محفوظة.</p>
+      </details>}
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
       {status && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{status}</p>}
       {syncing && <p role="status" className="text-sm">جارٍ مزامنة الإنجازات…</p>}
-      {!vault && prepared !== undefined && (canOpen ?
+      {!vault && readiness === 'unavailable' && <p role="status" className="text-sm text-slate-600">تعذّر فتح أو تجهيز مساحة الجهاز تلقائيًا. يمكنك المحاولة من هنا أثناء الاتصال.</p>}
+      {!vault && preparing && <p role="status" className="text-sm text-slate-600">جارٍ فتح مساحة الجهاز…</p>}
+      {!vault && !preparing && prepared !== undefined && (canOpen ?
         <form onSubmit={open} className="grid gap-3 rounded-lg border border-slate-200 bg-white p-4">
           {!prepared && <fieldset disabled={busy} className="grid gap-2">
             <legend className="mb-2 text-sm font-semibold">حماية سجل العمل على الجهاز</legend>
@@ -336,6 +379,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
       } : item)} />}
       {vault && <FormPageScope rootId={offlineFormRoot}><OfflinePersonalPanel
         vault={vault} tab={tab} visible={visible} canSync={canVerify} isOnline={isOnline} onPending={setPendingPersonal}
+        onReadiness={setSnapshotReadiness}
         onOpenNotes={() => void leave(() => { setDraft(undefined); setTab('notes'); })} /></FormPageScope>}
       {vault && tab === 'achievements' && !configuration?.templates.length && <p className="text-sm text-slate-600">لا توجد نماذج سجل عمل مهيأة لهذا الحساب.</p>}
       {vault && tab === 'achievements' && configuration?.templates.length && !draft ? <>

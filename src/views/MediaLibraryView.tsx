@@ -14,17 +14,18 @@ import { confirmSaved } from '../services/confirmSave';
 import { notify } from '../services/notify';
 import { navigateTo } from '../services/uiEvents';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ACCEPTED_UPLOAD_TYPES, UploadedFile, discardMediaUpload, mediaTypeForMime, readMediaDuration, uploadMediaFile } from '../services/mediaUpload';
+import { ACCEPTED_UPLOAD_TYPES, UploadedFile, discardMediaUpload, mediaTypeForMime, readMediaDuration, uploadDestinationFile, uploadMediaFile } from '../services/mediaUpload';
 import { storageClient, type ExternalSource, type ImportedFile } from '../services/storageClient';
 import { ExternalFilePicker, availableSources } from '../components/media/ExternalFilePicker';
 import { MediaFolderBar, useMediaFolders } from '../components/media/MediaFolderBar';
-import { MediaSourceFilter, MediaUploadDestination, mediaUploadId, useMediaStorageFilter, type UploadDestination } from '../components/media/MediaStorageControls';
+import { MediaSourceFilter, MediaUploadDestination, mediaUploadId, useMediaStorageFilter, useMediaStorageInventory, type UploadDestination } from '../components/media/MediaStorageControls';
 import { MediaEditorialPanel } from '../components/media/MediaEditorialPanel';
+import { defaultMediaPlace, MediaStorageBadge, NamedMediaDestinationPicker, preferredMediaDestination, StoragePlaceLine, useNamedMediaDestinations } from '../components/media/MediaStoragePlace';
 import { MediaQuoteDialog } from '../components/media/MediaQuoteDialog';
 import { ExternalLinkPanel } from '../components/common/ExternalLinkPanel';
 import { mediaRightsIssue, type MediaTranscriptSegment } from '../shared/mediaEditorial';
-import { TARGET_NAMES, type StorageLocations, type StorageStatus } from '../shared/storage';
-import { UploadCloud, Image as ImageIcon, Video, Music, FileText, Search, SlidersHorizontal, ChevronDown, Tag, Trash2, Eye, X, Sparkles, Copy, Check, Clock, HardDrive, Download } from 'lucide-react';
+import { MEDIA_STORAGE_SERVICES, TARGET_NAMES, type StorageLocations, type StorageStatus } from '../shared/storage';
+import { UploadCloud, Image as ImageIcon, Video, Music, FileText, Search, SlidersHorizontal, ChevronDown, Tag, Trash2, Eye, X, Copy, Check, Clock, HardDrive, Download } from 'lucide-react';
 import { MediaAsset, MediaType, User } from '../types';
 
 /** Ask the library endpoint for an attachment. Preview and third-party links retain their original URL. */
@@ -149,6 +150,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const advancedFilterCount = Number(sourceFilter.source !== 'all') + Number(order !== 'library') + Number(Boolean(uploadedFrom || uploadedTo));
   const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
   const [destination, setDestination] = useState<UploadDestination>('default');
+  const [namedDestination, setNamedDestination] = useState<{ id?: string; folder: string }>({ folder: '' });
+  const [confirmedStorage, setConfirmedStorage] = useState<StorageLocations>();
   const [dropboxOpen, setDropboxOpen] = useState(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [previewAsset, setPreviewAsset] = useState<MediaAsset | null>(null);
@@ -186,6 +189,10 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [keepInShare, setKeepInShare] = useState(true);
   const [showExternal, setShowExternal] = useState(false);
   const [locations, setLocations] = useState<{ id: string; data?: StorageLocations; failed?: boolean } | null>(null);
+  const storageOptions = useNamedMediaDestinations(isUploadModalOpen);
+  const namedDestinations = storageOptions?.choices ?? [];
+  const destinationId = namedDestination.id ?? preferredMediaDestination(namedDestinations)?.id ?? '';
+  const selectedStorageDestination = namedDestinations.find(item => item.id === destinationId);
   useEffect(() => {
     let active = true;
     storageClient.status().then((st) => active && setStorage(st)).catch(() => undefined);
@@ -224,7 +231,15 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const canApproveVideo = RbacService.hasPermission(currentUser, 'news.approve') || RbacService.hasPermission(currentUser, 'media.delete');
   const [tagsInput, setTagsInput] = useState('');
   const [description, setDescription] = useState('');
-  const [uploaded, setUploaded] = useState<(UploadedFile & { source?: ExternalSource }) | null>(null);
+  const [uploaded, setUploaded] = useState<(UploadedFile & { source?: ExternalSource | 'smb' }) | null>(null);
+  const uploadedId = uploaded?.id;
+  useEffect(() => {
+    if (!uploadedId) return;
+    const controller = new AbortController();
+    void storageClient.locations(uploadedId, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setConfirmedStorage(data); }).catch(() => {});
+    return () => controller.abort();
+  }, [uploadedId]);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [retryFile, setRetryFile] = useState<File | null>(null);
@@ -282,12 +297,14 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     }
   };
 
-  const handleOpenUpload = (imported?: ImportedFile) => {
+  const handleOpenUpload = (imported?: ImportedFile, source?: ExternalSource | 'smb') => {
     setTitle('');
     setMediaType('IMAGE');
     setFileUrl('');
     setDurationSeconds(0);
     setDestination('default');
+    setNamedDestination({ folder: '' });
+    setConfirmedStorage(undefined);
     setKeepInShare(apiService.getSettings().storage?.share?.copyByDefault ?? true);
     setShowExternal(false);
     setTagsInput('');
@@ -298,7 +315,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     setRetryFile(null);
     setIsUploadModalOpen(true);
     if (imported) {
-      setUploaded({ ...imported, source: 'dropbox' });
+      setUploaded({ ...imported, source });
       setTitle(imported.originalName.replace(/\.[^.]+$/, ''));
       setFileUrl(imported.url);
       setMediaType(mediaTypeForMime(imported.mimeType));
@@ -316,16 +333,22 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   };
 
   const handleFileSelected = async (file: File | undefined) => {
-    if (!file || activeUpload.current) return;
+    if (!file || activeUpload.current || !storageOptions || (destinationId && !selectedStorageDestination)) return;
     if (retryFile && retryFile !== file) void discardMediaUpload(retryFile);
     setRetryFile(file);
     setUploadError(null);
     if (uploaded) setFileUrl('');
     setUploaded(null);
+    setConfirmedStorage(undefined);
     setUploadProgress(0);
     const selection = ++uploadSelection.current;
     setDurationSeconds(0);
-    const task = uploadMediaFile(file, setUploadProgress, { keepInSharedFolder: destination !== 'local' && shareOffered && keepInShare,
+    const controller = new AbortController();
+    const task = selectedStorageDestination ? {
+      promise: uploadDestinationFile(file, { id: selectedStorageDestination.id, binding: selectedStorageDestination.binding, folder: namedDestination.folder.trim() },
+        currentUser.id, controller.signal, setUploadProgress, true),
+      abort: () => controller.abort(),
+    } : uploadMediaFile(file, setUploadProgress, { keepInSharedFolder: destination !== 'local' && shareOffered && keepInShare,
       cloudTargets: destination === 'default' ? undefined : destination === 'local' ? [] : [destination] });
     activeUpload.current = task;
     try {
@@ -416,6 +439,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   });
   if (order !== 'library') filteredAssets.sort((a, b) => mediaOrder(order, a, b));
   const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}|${sourceFilter.source}|${folders.folder?.id ?? ''}|${folders.searchEverywhere}|${uploadedFrom}|${uploadedTo}|${order}`);
+  const visibleStorage = useMediaStorageInventory(assetPage.visible, sourceFilter.source === 'all');
   const typeCounts = { ALL: mediaAssets.length, IMAGE: 0, VIDEO: 0, AUDIO: 0, DOCUMENT: 0 };
   for (const asset of mediaAssets) typeCounts[mediaFilterType(asset)]++;
   const resetFilters = () => {
@@ -608,6 +632,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                     <Eye className="w-5 h-5 shrink-0 text-blue-700" aria-hidden="true" />
                   </button>
                 </h3>
+                <MediaStorageBadge location={sourceFilter.location(asset) ?? visibleStorage.location(asset)}
+                  external={!mediaUploadId(asset) && /^https?:\/\//i.test(asset.fileUrl || asset.url || '')} />
                 {mediaRightsIssue(asset) && <p className="mt-1 text-2xs font-bold text-amber-800">{mediaRightsIssue(asset)}</p>}
                 {(asset.mediaType === 'VIDEO' || usageCount(asset.id) > 0) && (
                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-2xs font-bold">
@@ -698,12 +724,12 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           closeDestinations();
           navigateTo.emit('/settings/storage');
         } : undefined}
-        onImport={canUpload ? file => { closeDestinations(); handleOpenUpload(file); } : undefined} />}
+        onImport={canUpload ? (file, provider) => { closeDestinations(); handleOpenUpload(file, provider); } : undefined} />}
 
       <Modal isOpen={dropboxOpen} onClose={() => setDropboxOpen(false)} title="تصفّح Dropbox">
         <ExternalFilePicker sources={['dropbox']} onPicked={canUpload ? file => {
           setDropboxOpen(false);
-          handleOpenUpload(file);
+          handleOpenUpload(file, 'dropbox');
         } : undefined} />
       </Modal>
 
@@ -716,22 +742,25 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         maxWidth="lg"
       >
         <form onSubmit={handleSaveUpload} className="space-y-4">
-          {!uploaded?.source && <MediaUploadDestination value={destination} onChange={setDestination} status={storage}
-            disabled={uploadProgress !== null || !!uploaded || !!retryFile} share={keepInShare} onShare={setKeepInShare} />}
+          {!uploaded && <NamedMediaDestinationPicker choices={namedDestinations}
+            id={destinationId} folder={namedDestination.folder} onChange={(id, folder) => setNamedDestination({ id, folder })}
+            disabled={uploadProgress !== null || !!retryFile}
+            loading={!storageOptions} failed={storageOptions?.failed}
+            primary={destination === 'local' ? { provider: 'local' } : defaultMediaPlace(storage)} />}
+          {!uploaded && !destinationId && <MediaUploadDestination value={destination} onChange={setDestination} status={storage}
+            disabled={uploadProgress !== null || !!retryFile} share={keepInShare} onShare={setKeepInShare} />}
           {/* File upload */}
           <div className="p-3 bg-blue-50/50 rounded-xl border border-blue-100 space-y-2">
-            <label htmlFor="media-file-input" className="text-2xs font-bold text-blue-800 flex items-center gap-1">
-              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-              رفع ملف من الجهاز (صور، فيديو، صوت، PDF)
-            </label>
-            <input
-              id="media-file-input"
-              type="file"
-              accept={ACCEPTED_UPLOAD_TYPES.join(',')}
-              disabled={uploadProgress !== null}
-              onChange={(e) => handleFileSelected(e.target.files?.[0])}
-              className="block w-full text-xs text-slate-700 file:me-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-800 file:text-xs file:font-bold"
-            />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <input id="media-file-input" type="file" aria-describedby="media-file-types"
+                accept={ACCEPTED_UPLOAD_TYPES.join(',')}
+                disabled={!storageOptions || uploadProgress !== null || Boolean(destinationId && !selectedStorageDestination)}
+                onChange={(event) => void handleFileSelected(event.target.files?.[0])} className="peer sr-only" />
+              <label htmlFor="media-file-input" className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-600 peer-disabled:cursor-default peer-disabled:opacity-60">
+                <UploadCloud size={16} aria-hidden="true" /> اختر ملفًا من الجهاز
+              </label>
+              <span id="media-file-types" className="text-xs text-slate-700">صور، فيديو، صوت وPDF</span>
+            </div>
             {uploadProgress !== null && (
               <div className="space-y-1">
                 <div className="w-full h-2 bg-blue-100 rounded-full overflow-hidden" role="progressbar" aria-label="تقدم رفع الملف" aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadProgress}>
@@ -742,8 +771,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             )}
             {uploaded && (
               <p className="text-2xs text-emerald-700 font-semibold">
-                {uploaded.source ? `أُضيف الملف من ${TARGET_NAMES[uploaded.source]}` : 'تم رفع الملف'} — {uploaded.originalName} ({(uploaded.sizeBytes / (1024 * 1024)).toFixed(2)} MB)
+                {uploaded.source ? `أُضيف الملف من ${MEDIA_STORAGE_SERVICES[uploaded.source]}` : 'تم رفع الملف'} — {uploaded.originalName} ({(uploaded.sizeBytes / (1024 * 1024)).toFixed(2)} MB)
               </p>
+            )}
+            {uploaded && (uploaded.storageLocation || confirmedStorage?.primary) && (
+              <p className="text-xs text-slate-800">مكان الحفظ الفعلي · <StoragePlaceLine place={(uploaded.storageLocation || confirmedStorage?.primary)!} /></p>
             )}
             {uploadError && <p role="alert" className="text-sm text-rose-800 font-semibold">{uploadError}</p>}
             {uploadError && retryFile && <button type="button" className="min-h-11 px-3 bg-white border border-blue-300 rounded-lg text-sm font-bold text-blue-700 hover:bg-blue-50" onClick={() => void handleFileSelected(retryFile)}>إعادة محاولة رفع الملف</button>}
@@ -1157,7 +1189,14 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                     <p className="text-slate-600">تعذر قراءة أماكن حفظ الملف.</p>
                   ) : previewLocations?.data ? (
                     <ul className="space-y-1">
-                      <li className="text-slate-700">{previewLocations.data.local ? 'الخادم · نسخة متاحة' : 'الخادم · لا توجد نسخة'}</li>
+                      {previewLocations.data.primary && <li className="text-slate-700">
+                        الحفظ الأساسي · <StoragePlaceLine place={previewLocations.data.primary} />
+                      </li>}
+                      {previewLocations.data.primary?.provider !== 'local' && <li className="text-slate-700">
+                        {previewLocations.data.local ? 'خادم مدار · نسخة متاحة' : 'خادم مدار · لا توجد نسخة'}
+                      </li>}
+                      {!previewLocations.data.primary && !previewLocations.data.local && !previewLocations.data.copies.length &&
+                        <li className="text-slate-600">مكان الحفظ الخارجي غير متاح لهذا الحساب.</li>}
                       {previewLocations.data.copies.map((c) => (
                         <li key={c.target} className="flex flex-wrap items-center gap-2 text-slate-700">
                           <span className={`px-1.5 py-0.5 rounded-md text-2xs font-bold ${c.state === 'DONE' ? 'bg-emerald-50 text-emerald-800' : c.state === 'FAILED' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-900'}`}>

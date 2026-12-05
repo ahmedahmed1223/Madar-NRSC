@@ -101,3 +101,17 @@ it('binds offline personal operations to the account and database captured at pr
     .toMatchObject([{ id: operation.id, d: { ownerId: userId } }]);
   expect((await second.get('/api/v1/data/personal-workspace')).body.collections.personalNotes).toEqual([]);
 });
+
+it('scopes offline workspace identity to the session when work log access is disabled', async () => {
+  const employee = await loginAgent(server.app, 'reporter@akhbar.tv');
+  const profile = (await employee.get('/api/v1/data/personal-workspace').expect(200)).body;
+  const settings = server.db.getRow('settings', 'singleton')!;
+  server.db.writeRow('settings', settings.id, {
+    ...settings.d, moduleAccess: { ...settings.d.moduleAccess, tasks: { mode: 'disabled' } },
+  }, settings.p, null);
+  const metadata = await employee.get('/api/v1/work-log').query({ metadataOnly: '1', offlineReferences: '1' }).expect(200);
+  expect(metadata.body).toEqual({ userId: profile.userId, dbId: profile.dbId, timeZone: expect.any(String), configuration: null });
+  expect(metadata.headers['cache-control']).toBe('no-store');
+  await employee.get('/api/v1/work-log').expect(403);
+  await employee.get('/api/v1/work-log/mine').query({ metadataOnly: '1', offlineReferences: '1' }).expect(403);
+});

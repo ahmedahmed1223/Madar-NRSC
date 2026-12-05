@@ -35,7 +35,7 @@ test('queues multiple encrypted files offline, retains pause on reload, and resu
     ]);
     const first = queue.locator('li').filter({ hasText: longFile });
     const second = queue.locator('li').filter({ hasText: shortFile });
-    await expect(first.getByText('بانتظار الشبكة', { exact: false })).toBeVisible();
+    await expect(first.getByText('بانتظار الرفع من هذا الجهاز', { exact: false })).toBeVisible();
     await expect(second.getByRole('button', { name: 'إيقاف مؤقت' })).toBeEnabled();
     await second.getByRole('button', { name: 'إيقاف مؤقت' }).click();
     await expect(second.getByText('متوقف مؤقتًا', { exact: false })).toBeVisible();
@@ -43,6 +43,7 @@ test('queues multiple encrypted files offline, retains pause on reload, and resu
     await page.reload();
     await expect(second.getByText('متوقف مؤقتًا', { exact: false })).toBeVisible();
     await expect(first.getByText('تم الرفع', { exact: false })).toBeVisible({ timeout: 32_000 });
+    await expect(first.getByText('مكان الحفظ الفعلي', { exact: false })).toContainText('خادم مدار');
     expect(interrupted).toBeTruthy();
     expect(chunks).toEqual([0, 2 * 1024 * 1024]);
     await second.getByRole('button', { name: 'استئناف' }).click();

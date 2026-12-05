@@ -1,13 +1,18 @@
 import type { EditorialTask, User } from "../../types";
 import { canonicalTaskPayload } from "../../shared/canonicalTask";
 import { assignmentScope } from "../../shared/assignmentScope";
-import { departmentsOf, departmentWorkScope } from "../../shared/departments";
+import {
+	departmentsOf,
+	departmentIdOf,
+	departmentWorkScope,
+	findDepartmentId,
+} from "../../shared/departments";
 import {
 	assignedWorkOnly,
 	taskAssigneeId,
 	taskAssigneeName,
 } from "../../shared/assignedWork";
-import { normalizeTaskStatus } from "../../shared/taskWorkflow";
+import { isTaskClosed, normalizeTaskStatus } from "../../shared/taskWorkflow";
 import { newId } from "../../shared/ids";
 import { RbacService } from "../rbacService";
 import {
@@ -26,56 +31,66 @@ export function createTasksApi(deps: ApiDomainDeps) {
 	}
 
 	function saveTask(task: Partial<EditorialTask>, user?: User): EditorialTask {
-		const all = getStored<EditorialTask[]>(STORAGE_KEYS.TASKS, []);
+		const all = getStored<(EditorialTask & { deletedAt?: string | null })[]>(STORAGE_KEYS.TASKS, []);
 		const currentUser = user || deps.getCurrentUser();
 		const existingTask = task.id
 			? all.find((t) => t.id === task.id)
 			: undefined;
 		const existingAssignee = taskAssigneeId(existingTask);
-		const nextAssignee =
-			taskAssigneeId(task) || existingAssignee || currentUser.id;
+		const settings = deps.getSettings();
+		const departments = departmentsOf(settings);
+		const allowPool = settings.taskWorkflow?.allowSelfClaim === true;
+		const nextAssignee = taskAssigneeId(task) ??
+			(allowPool && Object.hasOwn(task, "assigneeId")
+				? undefined : existingTask ? existingAssignee : currentUser.id);
+		const nextDepartment = Object.hasOwn(task, "departmentId")
+			? task.departmentId : existingTask?.departmentId;
 		const users = deps.getUsers();
 		const recipient = users.find((member) => member.id === nextAssignee);
-		const settings = deps.getSettings();
 		const team =
 			RbacService.leadsDepartment(currentUser) &&
 			currentUser.role !== "ADMIN" &&
 			currentUser.role !== "SUPER_ADMIN"
-				? departmentWorkScope(currentUser.id, departmentsOf(settings))
+				? departmentWorkScope(currentUser.id, departments)
 				: null;
-		const isInTeam = (id?: string) => {
+		const isInTeam = (id?: string, departmentId?: string) => {
+			if (!id) return !!departmentId && allowPool && team?.led.some(department => department.id === departmentId);
 			const member = users.find((candidate) => candidate.id === id);
 			return !!member && !!team?.departmentFor(member);
 		};
 		const canAssign = team
-			? (!existingTask || isInTeam(existingAssignee)) && isInTeam(nextAssignee)
+			? (!existingTask || isInTeam(existingAssignee, existingTask.departmentId)) && isInTeam(nextAssignee, nextDepartment)
 			: RbacService.hasPermission(currentUser, "tasks.create_assign");
+		const canWorkBeyondAssignments = RbacService.hasPermission(currentUser, "tasks.view") &&
+			!assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission));
 		const canCreateOwn =
 			!existingTask &&
 			settings.taskWorkflow?.allowAssigneeCreateOwn === true &&
-			RbacService.hasPermission(currentUser, "tasks.view") &&
-			!assignedWorkOnly((permission) =>
-				RbacService.hasPermission(currentUser, permission),
-			) &&
+			canWorkBeyondAssignments &&
 			nextAssignee === currentUser.id;
+		const canClaim = allowPool && canWorkBeyondAssignments && existingTask &&
+			!existingTask.deletedAt && !isTaskClosed(existingTask.status) && !existingAssignee &&
+			nextAssignee === currentUser.id &&
+			(!existingTask.departmentId || existingTask.departmentId === (findDepartmentId(currentUser, departments) || departmentIdOf(currentUser, departments))) &&
+			(!existingTask.stationId || !currentUser.stationId || existingTask.stationId === currentUser.stationId);
 		if (
 			!canAssign &&
 			!canCreateOwn &&
+			!canClaim &&
 			!(existingAssignee === currentUser.id && nextAssignee === currentUser.id)
 		) {
 			throw new Error("صلاحياتك لا تسمح بإنشاء المهام أو تعديلها");
 		}
-		if (nextAssignee !== existingAssignee) {
+		if (nextAssignee && nextAssignee !== existingAssignee) {
 			const error = assignmentScope(currentUser, settings).errorFor(recipient);
 			if (error) throw new Error(error);
 		}
 		const now = new Date().toISOString();
 		const cleanTask = canonicalTaskPayload(task);
-		const nextAssigneeName =
-			recipient?.fullName ||
+		const nextAssigneeName = nextAssignee ? recipient?.fullName ||
 			taskAssigneeName(task) ||
 			taskAssigneeName(existingTask) ||
-			currentUser.fullName;
+			currentUser.fullName : undefined;
 
 		if (task.id) {
 			const idx = all.findIndex((t) => t.id === task.id);
@@ -138,7 +153,7 @@ export function createTasksApi(deps: ApiDomainDeps) {
 			"TASK",
 			newTask.id,
 			newTask.title,
-			`تم إسناد مهمة جديدة إلى ${newTask.assigneeName}`,
+			newTask.assigneeName ? `تم إسناد مهمة جديدة إلى ${newTask.assigneeName}` : "أُتيحت المهمة للاستلام",
 		);
 
 		// Assignment notifications are written by the server after accepting the task.

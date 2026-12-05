@@ -6,11 +6,12 @@ import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import React, { useEffect, useRef, useState } from 'react';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
-import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List } from 'lucide-react';
+import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks } from 'lucide-react';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
 import { SavedTaskFilters } from '../components/tasks/SavedTaskFilters';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
+import { getAssignmentReference, type AssignmentReference } from '../services/taskAssignmentReferences';
 import { buildPromotionDraftFromTask, queueTaskPromotion } from '../services/taskPromotion';
 import {
   DEFAULT_TASK_VIEW,
@@ -156,9 +157,12 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', !canAssign);
   const [showCancelled, setShowCancelled] = useQueueFilter(currentUser.id, 'tasks', 'showCancelled', false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [guidedAssignment, setGuidedAssignment] = useState(false);
   const [editingTask, setEditingTask] = useState<EditorialTask | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [messageOrigin, setMessageOrigin] = useState<MessageTaskOrigin | null>(null);
+  const [assignmentOrigin, setAssignmentOrigin] = useState<AssignmentReference | null>(null);
+  const contextualFocus = !!focusId?.startsWith('assign:');
   const selectedTask = selectedTaskId
     ? tasks.find((task) => task.id === selectedTaskId && !(task as EditorialTask & { deletedAt?: string }).deletedAt) ?? null
     : null;
@@ -166,9 +170,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const moving = useRef(new Set<string>());
   const [movingTasks, setMovingTasks] = useState<ReadonlySet<string>>(new Set());
 
-  const handleOpenAdd = () => {
+  const handleOpenAdd = (guided = false) => {
+    setGuidedAssignment(guided);
     setEditingTask(null);
     setMessageOrigin(null);
+    setAssignmentOrigin(null);
     setIsModalOpen(true);
   };
 
@@ -179,11 +185,32 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [focusId, canCreateTask]);
 
   useEffect(() => {
+    if (!focusId || !contextualFocus) return;
+    if (!canAssign) {
+      notify({ type: 'error', message: 'صلاحياتك لا تسمح بإسناد هذا التكليف.' });
+      onClearFocus?.();
+      return;
+    }
+    let active = true;
+    void getAssignmentReference(focusId).catch(() => null).then(origin => {
+      if (!active) return;
+      if (origin) {
+        handleOpenAdd(true);
+        setAssignmentOrigin(origin);
+      } else notify({ type: 'error', message: 'تعذر فتح المحتوى المرتبط. افتح المحتوى من قسمه وأعد المحاولة.' });
+      onClearFocus?.();
+    });
+    return () => { active = false; };
+    // Start one request per contextual address.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId, contextualFocus, canAssign]);
+
+  useEffect(() => {
     const origin = takeMessageTask(currentUser.id);
     if (!origin || !canCreateTask) return;
-    handleOpenAdd();
+    handleOpenAdd(canAssign);
     setMessageOrigin(origin);
-  }, [currentUser.id, canCreateTask]);
+  }, [currentUser.id, canCreateTask, canAssign]);
 
   useEffect(() => {
     if (!openNewRequest) return;
@@ -194,8 +221,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [openNewRequest]);
 
   const handleOpenEdit = (t: EditorialTask) => {
+    setGuidedAssignment(false);
     setEditingTask(t);
     setMessageOrigin(null);
+    setAssignmentOrigin(null);
     setIsModalOpen(true);
   };
 
@@ -497,7 +526,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {focusId && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
+      {contextualFocus && <p role="status" className="text-sm text-slate-600">جارٍ فتح التكليف المرتبط…</p>}
+      {focusId && !contextualFocus && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
         <span>{focusedTask ? 'المهمة المحددة' : 'العنصر المطلوب غير متاح؛ يمكنك متابعة العمل من القائمة.'}</span>
         {focusedTask && (
           <button
@@ -525,10 +555,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
 
+          {canAssign && (
+            <button type="button" onClick={() => handleOpenAdd(true)}
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-blue-200 bg-white px-3 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-700">
+              <ListChecks size={17} aria-hidden="true" /> معالج التكليف
+            </button>
+          )}
           {canCreateTask && (
           <button
             type="button"
-            onClick={handleOpenAdd}
+            onClick={() => handleOpenAdd()}
             className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
           >
             <Plus className="w-4 h-4" />
@@ -713,6 +749,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
         isOpen={isModalOpen}
         editingTask={editingTask}
         messageOrigin={messageOrigin}
+        assignmentOrigin={assignmentOrigin}
+        guidedAssignment={guidedAssignment}
         onClose={() => setIsModalOpen(false)}
         onDelegated={setSelectedTaskId}
         currentUser={currentUser}
@@ -726,7 +764,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         assigneeLoadMap={assigneeLoadMap}
         teamIds={teamIds}
         actorDeptId={actorDeptId}
-        activeDepartments={activeDepartments}
+        activeDepartments={teamIds ? activeDepartments.filter(department => scope.led.some(led => led.id === department.id)) : activeDepartments}
         activeCategories={activeCategories}
         templates={templates}
         customFields={customFields}

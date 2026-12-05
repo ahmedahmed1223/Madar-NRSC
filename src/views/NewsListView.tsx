@@ -1,4 +1,5 @@
 import { NewsVideosList } from '../components/news/NewsVideosEditor';
+import { ContextualAssignmentButton } from '../components/tasks/ContextualAssignmentButton';
 import { SavedNewsFilters } from '../components/news/SavedNewsFilters';
 import { NewsListFilterControls } from '../components/news/NewsListFilterControls';
 import { selectReviewDeadlines, submittedForReview, reviewDeadlineLabel, reviewBroadcastVisibility } from '../shared/reviewDeadlines';
@@ -1087,6 +1088,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4">
+              <ContextualAssignmentButton user={currentUser} kind="NEWS" id={previewNews.id} onNavigate={() => setPreviewNews(null)} />
               <button
                 type="button"
                 onClick={() => setPreviewNews(null)}

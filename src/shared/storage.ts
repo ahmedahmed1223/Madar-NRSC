@@ -157,7 +157,30 @@ export interface StorageCopy {
 export interface StorageLocations {
   local: boolean;
   copies: StorageCopy[];
+  primary?: MediaStoragePlace;
 }
+
+export const MEDIA_STORAGE_SERVICES = { ...PRIMARY_STORAGE_NAMES, smb: 'SMB', share: 'المجلد المشترك' } as const;
+
+export interface MediaStoragePlace {
+  provider: keyof typeof MEDIA_STORAGE_SERVICES;
+  account?: string;
+  destination?: string;
+  path?: string;
+}
+
+export interface NamedMediaDestination {
+  id: string;
+  label: string;
+  provider: 'dropbox' | 'gdrive' | 'smb';
+  account: string;
+  root: string;
+  binding: string;
+  writable: boolean;
+  recommended?: MediaUploadDefaultScope;
+}
+
+export type MediaUploadDefaultScope = 'station' | 'department';
 
 export type DropboxCheck = 'connection' | 'permissions';
 

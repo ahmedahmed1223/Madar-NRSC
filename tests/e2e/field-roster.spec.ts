@@ -26,7 +26,6 @@ test('reads my saved night shift after reopening in airplane mode and identifies
     await page.goto('/work-log');
     await revealWorkControls(page);
     await page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
-    await page.getByRole('button', { name: 'تجهيز السجل', exact: true }).click();
     const offlineTabs = page.getByRole('combobox', { name: 'أقسام العمل دون اتصال' });
     await offlineTabs.selectOption('roster');
     await expect(page.getByText('نسخة على الجهاز · آخر تحديث للجدول', { exact: false })).toBeVisible();
@@ -35,8 +34,6 @@ test('reads my saved night shift after reopening in airplane mode and identifies
 
     await context.setOffline(true);
     await page.reload();
-    await page.getByRole('button', { name: 'فتح سجل العمل دون اتصال', exact: true }).click();
-    await page.getByRole('button', { name: 'فتح السجل', exact: true }).click();
     await offlineTabs.selectOption('roster');
     await expect(page.getByRole('list', { name: 'وردياتي' }).getByText('حتى اليوم التالي', { exact: true }).first()).toBeVisible();
     const roster = page.getByRole('region', { name: 'جدول دوامي', exact: true });

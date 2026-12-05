@@ -1,4 +1,5 @@
-import type { ResumableMediaSource, UploadedFile } from './mediaUpload';
+import type { MediaStoragePlace } from '../shared/storage';
+import type { ResumableMediaSource, UploadedFile, UploadStorageChoice } from './mediaUpload';
 
 export type FieldScope = { userId: string; dbId: string };
 export type FieldUploadContext = { kind: 'news' | 'task'; id: string; title: string };
@@ -13,6 +14,8 @@ export interface FieldUpload extends FieldScope {
   state: FieldUploadState;
   folderId?: string | null;
   context?: FieldUploadContext;
+  destination?: UploadStorageChoice;
+  plannedStorage?: MediaStoragePlace;
   key?: CryptoKey;
   fingerprint?: string;
   copying?: string;

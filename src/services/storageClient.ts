@@ -23,11 +23,11 @@ export interface ImportedFile {
 }
 
 export const storageClient = {
-  async status(): Promise<StorageStatus> {
-    return (await apiFetch<{ data: StorageStatus }>('/api/v1/storage/status')).data;
+  async status(signal?: AbortSignal): Promise<StorageStatus> {
+    return (await apiFetch<{ data: StorageStatus }>('/api/v1/storage/status', { signal })).data;
   },
-  async locations(uploadId: string): Promise<StorageLocations> {
-    return (await apiFetch<{ data: StorageLocations }>(`/api/v1/storage/locations/${encodeURIComponent(uploadId)}`)).data;
+  async locations(uploadId: string, signal?: AbortSignal): Promise<StorageLocations> {
+    return (await apiFetch<{ data: StorageLocations }>(`/api/v1/storage/locations/${encodeURIComponent(uploadId)}`, { signal })).data;
   },
   async copies(uploadIds: string[]): Promise<Record<string, StorageCopy[]>> {
     if (!uploadIds.length) return {};

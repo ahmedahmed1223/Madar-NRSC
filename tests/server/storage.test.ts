@@ -356,7 +356,7 @@ describe('Dropbox', () => {
     const location = (id: string) => `/api/v1/storage/locations/${id}`;
     const result = await editor.get(location(id));
     expect(result.status).toBe(200);
-    expect(result.body.data).toEqual({ local: true, copies: [] });
+    expect(result.body.data).toEqual({ local: true, copies: [], primary: { provider: 'local' } });
     expect((await editor.get(location('does-not-exist'))).status).toBe(404);
 
     const record = server.db.getUpload(id)!;
@@ -511,7 +511,7 @@ it('browses nested Dropbox folders, hides sibling roots, and respects server-onl
     await saveSettings(admin, s => ({ ...s, storage: { ...s.storage, dropbox: { enabled: true, rootPath: root } } }));
     const uploadId = await uploadToLibrary(admin, 'نسخة-الخادم.mp4', Buffer.from('server only'), { 'X-Storage-Cloud-Targets': 'none' });
     const metadata = await admin.post('/api/v1/storage/copies').set(H).send({ ids: [uploadId], inventory: true }).expect(200);
-    expect(metadata.body.locations[uploadId]).toEqual({ local: true, copies: [] });
+    expect(metadata.body.locations[uploadId]).toEqual({ local: true, copies: [], primary: { provider: 'local' } });
   } finally {
     cloud.dropbox.delete(within);
     cloud.dropbox.delete(outside);

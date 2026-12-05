@@ -68,8 +68,6 @@ test('a field employee selects the editing department and its recipient, then ad
     await expect(page.getByText('مونتاج التغطيات', { exact: true })).toBeVisible();
     await expect(page.getByText(/13:20/)).toBeVisible();
     await page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
-    await expect(page.getByRole('radio', { name: 'حماية على هذا الجهاز' })).toBeChecked();
-    await page.getByRole('button', { name: 'تجهيز السجل', exact: true }).click();
     await page.getByRole('button', { name: 'تسجيل إنجاز', exact: true }).click();
     await page.context().setOffline(true);
     try {

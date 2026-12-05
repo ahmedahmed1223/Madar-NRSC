@@ -84,6 +84,7 @@ test('a remembered employee records an achievement after reopening offline and r
     await page.locator('#login-email').fill('journalist@akhbar.tv');
     await page.locator('#login-password').fill(DEMO_PASSWORD);
     await page.getByRole('checkbox', { name: 'تذكّرني على هذا الجهاز' }).check();
+    await page.getByRole('checkbox', { name: /جهاز مشترك/ }).check();
     await page.locator('button[type=submit]').click();
     await enterWorkspace(page);
     expect((await context.cookies()).some(cookie => cookie.httpOnly && cookie.expires > Date.now() / 1000)).toBe(true);
@@ -211,10 +212,8 @@ test('device-protected Work Log reopens only for its eligible browser session an
   try {
     await page.goto('/work-log');
     await open();
-    await expect(page.getByRole('radio', { name: 'حماية على هذا الجهاز' })).toBeChecked();
-    await expect(page.getByLabel('كلمة فتح السجل')).toHaveCount(0);
-    await page.getByRole('button', { name: 'تجهيز السجل', exact: true }).click();
     await expect(page.getByRole('button', { name: 'تسجيل إنجاز' })).toBeVisible();
+    await expect(page.getByLabel('كلمة فتح السجل')).toHaveCount(0);
     const storedKey = await page.evaluate(() => new Promise<{ algorithm: string; extractable: boolean }>((resolve, reject) => {
       const db = indexedDB.open('madar-offline-work-log-v1', 1);
       db.onerror = () => reject(db.error);
@@ -234,14 +233,10 @@ test('device-protected Work Log reopens only for its eligible browser session an
 
     await context.setOffline(true);
     await page.reload();
-    await reopen();
-    await page.getByRole('button', { name: 'فتح السجل', exact: true }).click();
     await page.getByRole('button', { name: 'تسجيل إنجاز' }).click();
     await page.getByRole('button', { name: 'حفظ الإنجاز على الجهاز' }).click();
     await expect(page.getByText('مسودة محلية', { exact: true })).toBeVisible();
     await page.reload();
-    await reopen();
-    await page.getByRole('button', { name: 'فتح السجل', exact: true }).click();
     await expect(page.getByText('مسودة محلية', { exact: true })).toBeVisible();
 
     await context.clearCookies();
@@ -272,7 +267,6 @@ test('device-protected Work Log reopens only for its eligible browser session an
     await enterWorkspace(page);
     await page.goto('/work-log');
     await open();
-    await page.getByRole('button', { name: 'فتح السجل', exact: true }).click();
     await expect(page.getByText('مسودة محلية', { exact: true })).toBeVisible();
 
     const logout = await page.request.post('/api/v1/auth/logout', { headers: { 'X-NRCS-Client': 'web' } });
@@ -282,5 +276,19 @@ test('device-protected Work Log reopens only for its eligible browser session an
     await page.reload();
     await reopen();
     await expect(page.getByRole('button', { name: 'فتح السجل', exact: true })).toHaveCount(0);
+  } finally { await context.close(); }
+});
+
+test('prepares the workspace at sign-in and opens the matching section after an offline reload', async ({ browser }) => {
+  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 360, height: 800 } });
+  const context = page.context();
+  try {
+    await page.goto('/personal-tasks');
+    await expect(page.getByRole('status').filter({ hasText: 'بيانات العمل جاهزة على هذا الجهاز' })).toBeVisible();
+    await expect.poll(() => page.evaluate(async () => Boolean(await caches.match('/active-app', { cacheName: 'madar-control-app' })))).toBe(true);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'مساحة العمل دون اتصال', exact: true })
+      .getByRole('button', { name: 'مهمة شخصية جديدة', exact: true })).toBeVisible();
   } finally { await context.close(); }
 });

@@ -12,7 +12,7 @@ import type { NewsroomDatabase } from './db';
 import { UploadError } from './uploads';
 import { writeNotification } from './notifications';
 import { stationGroupsOf, stationsOf, stationScope } from '../shared/stations';
-import { ALL_STORAGE_STATIONS, safeFileName, storageDestinationServesStation, type StorageDestinationScope } from '../shared/storage';
+import { ALL_STORAGE_STATIONS, safeFileName, storageDestinationServesStation, type MediaUploadDefaultScope, type StorageDestinationScope } from '../shared/storage';
 import { findUserRole } from '../shared/rbac';
 
 const exec = promisify(execFile);
@@ -28,6 +28,8 @@ export interface MediaDestination extends StorageDestinationScope {
   writable?: boolean;
   remote: string;
   root: string;
+  uploadDefault?: MediaUploadDefaultScope;
+  uploadDepartmentId?: string;
 }
 export interface DestinationEntry { name: string; folder: boolean; size: number; modifiedAt: string; ambiguous?: boolean }
 export const destinationKinds = ['video', 'audio', 'image', 'document'] as const;
@@ -66,6 +68,12 @@ export function configuredMediaDestinations(raw = process.env.MADAR_MEDIA_DESTIN
         throw new Error('Invalid media destination exclusions');
       }
     }
+    if ((value.uploadDefault !== undefined && (!value.writable || value.stationId === ALL_STORAGE_STATIONS ||
+      !['station', 'department'].includes(value.uploadDefault))) ||
+      (value.uploadDefault === 'department' && (typeof value.uploadDepartmentId !== 'string' || !value.uploadDepartmentId)) ||
+      (value.uploadDefault !== 'department' && value.uploadDepartmentId !== undefined)) {
+      throw new Error('Invalid media destination upload default');
+    }
     destinationPath(value.root);
     ids.add(value.id);
     return value;
@@ -95,6 +103,17 @@ export function storeMediaDestinations(db: NewsroomDatabase, update: (rows: Medi
       db.lockMeta(watchKey, '[]');
       db.setMeta(watchKey, JSON.stringify(watches(db).filter(watch => !removed.has(watch.destinationId))));
     }
+  });
+}
+
+export function replaceUploadDefault(rows: MediaDestination[], destination: MediaDestination) {
+  return rows.map(row => {
+    if (row.id === destination.id) return destination;
+    if (destination.uploadDefault && row.uploadDefault === destination.uploadDefault &&
+      row.stationId === destination.stationId && row.uploadDepartmentId === destination.uploadDepartmentId) {
+      return { ...row, uploadDefault: undefined, uploadDepartmentId: undefined };
+    }
+    return row;
   });
 }
 

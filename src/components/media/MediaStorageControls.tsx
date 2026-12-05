@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { PRIMARY_STORAGE_NAMES, TARGET_NAMES, type CloudProviderId, type CopyTarget, type StorageLocations, type StorageStatus } from '../../shared/storage';
+import { TARGET_NAMES, type CloudProviderId, type CopyTarget, type StorageLocations, type StorageStatus } from '../../shared/storage';
 import type { MediaAsset } from '../../types';
 import { storageClient } from '../../services/storageClient';
 
-type SourceFilter = CopyTarget | 'all' | 'local' | 'link';
+type SourceFilter = CopyTarget | 'smb' | 'all' | 'local' | 'link';
 export type UploadDestination = CloudProviderId | 'default' | 'local';
 
 export function mediaUploadId(asset: Pick<MediaAsset, 'fileUrl' | 'url'>): string | undefined {
@@ -17,40 +17,52 @@ export function mediaUploadId(asset: Pick<MediaAsset, 'fileUrl' | 'url'>): strin
   }
 }
 
-export function useMediaStorageFilter(assets: MediaAsset[]) {
-  const [source, setSource] = useState<SourceFilter>('all');
-  const [inventory, setInventory] = useState<{ records: Record<string, StorageLocations>; forIds: string[] }>();
+export function useMediaStorageInventory(assets: MediaAsset[], enabled: boolean) {
+  const [inventory, setInventory] = useState<{ records: Record<string, StorageLocations>; key: string }>();
   const [error, setError] = useState('');
   const [request, setRequest] = useState(0);
-  const ids = useMemo(() => [...new Set(assets.map(mediaUploadId).filter((id): id is string => !!id))], [assets]);
-  const needsInventory = source !== 'all' && source !== 'link';
-  const ready = inventory?.forIds === ids;
+  const key = useMemo(() => [...new Set(assets.map(mediaUploadId).filter(Boolean))].sort().join(','), [assets]);
+  const ready = inventory?.key === key;
   useEffect(() => {
     setError('');
-    if (!needsInventory) return;
+    if (!enabled || !key) return;
     const controller = new AbortController();
     const fetchInventory = async () => {
+      const ids = key.split(',');
       const records: Record<string, StorageLocations> = {};
       for (let start = 0; start < ids.length; start += 250) {
         Object.assign(records, await storageClient.inventory(ids.slice(start, start + 250), controller.signal));
       }
-      if (!controller.signal.aborted) setInventory({ records, forIds: ids });
+      if (!controller.signal.aborted) setInventory({ records, key });
     };
     void fetchInventory().catch(err => {
       if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'تعذّر فحص مصادر التخزين');
     });
     return () => controller.abort();
-  }, [ids, needsInventory, request]);
+  }, [enabled, key, request]);
+  return {
+    location: (asset: MediaAsset) => {
+      const id = mediaUploadId(asset);
+      return id && ready ? inventory?.records[id] : undefined;
+    },
+    loading: enabled && !!key && !ready && !error,
+    error, retry: () => setRequest(n => n + 1),
+  };
+}
 
+export function useMediaStorageFilter(assets: MediaAsset[]) {
+  const [source, setSource] = useState<SourceFilter>('all');
+  const inventory = useMediaStorageInventory(assets, source !== 'all' && source !== 'link');
   const accepts = (asset: MediaAsset) => {
     if (source === 'all') return true;
     const id = mediaUploadId(asset);
     if (source === 'link') return !id && /^https?:\/\//i.test(asset.fileUrl || asset.url || '');
-    if (!id || !ready) return false;
-    const location = inventory?.records[id];
-    return source === 'local' ? !!location?.local : !!location?.copies.some(copy => copy.state === 'DONE' && copy.target === source);
+    if (!id) return false;
+    const location = inventory.location(asset);
+    return source === 'local' ? !!location?.local : location?.primary?.provider === source ||
+      source === 'share' && location?.primary?.provider === 'nas' || !!location?.copies.some(copy => copy.state === 'DONE' && copy.target === source);
   };
-  return { source, setSource, accepts, loading: needsInventory && !ready && !error, error, retry: () => setRequest(n => n + 1) };
+  return { ...inventory, source, setSource, accepts };
 }
 
 export function MediaSourceFilter({ value, onChange }: { value: SourceFilter; onChange: (value: SourceFilter) => void }) {
@@ -63,6 +75,7 @@ export function MediaSourceFilter({ value, onChange }: { value: SourceFilter; on
         <option value="local">خادم مدار</option>
         <option value="dropbox">Dropbox</option>
         <option value="gdrive">Google Drive</option>
+        <option value="smb">SMB</option>
         <option value="share">{TARGET_NAMES.share}</option>
         <option value="link">رابط خارجي</option>
       </select>
@@ -80,15 +93,13 @@ export function MediaUploadDestination({ value, onChange, status, disabled, shar
 }) {
   const clouds = (['dropbox', 'gdrive'] as const).filter(id => status?.[id].enabled && status[id].connected);
   const shared = status?.share.enabled && status.share.mode !== 'none' && status.isLocal;
-  if (status?.primaryMedia && status.primaryMedia !== 'local') return (
-    <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">مكان الحفظ الدائم · <strong>{PRIMARY_STORAGE_NAMES[status.primaryMedia]}</strong></p>
-  );
+  if (status?.primaryMedia && status.primaryMedia !== 'local') return null;
   if (!clouds.length && !shared) return null;
   return (
     <fieldset disabled={disabled} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 px-3 py-2">
-      <legend className="px-1 text-sm font-bold text-slate-800">وجهة حفظ الملف المرفوع</legend>
+      <legend className="px-1 text-sm font-bold text-slate-800">نسخ إضافية من الملف</legend>
       {clouds.length > 0 && (
-        <select aria-label="وجهة حفظ الملف" className="min-h-11 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+        <select aria-label="نسخة إضافية من الملف" className="min-h-11 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
           value={value} onChange={event => onChange(event.target.value as UploadDestination)}>
           <option value="default">حسب إعدادات المكتبة</option>
           <option value="local">خادم مدار فقط</option>

@@ -1,16 +1,20 @@
 import { StorageAccountsPanel, type StorageAccountOption } from './StorageAccountsPanel';
 import { useEffect, useState, type Ref } from 'react';
-import { FolderTree, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { FolderTree, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
-import { ALL_STORAGE_STATIONS, type StorageDestinationScope } from '../../shared/storage';
+import { ALL_STORAGE_STATIONS, type MediaUploadDefaultScope, type StorageDestinationScope } from '../../shared/storage';
 
 const endpoint = '/api/v1/storage/destinations/configuration';
 const providers = { gdrive: 'Google Drive', dropbox: 'Dropbox', smb: 'SMB' };
 type Provider = keyof typeof providers;
 interface Connection { remote: string; provider: Provider }
 interface Station { id: string; name: string }
-interface Destination extends Connection, StorageDestinationScope { id: string; label: string; root: string; writable?: boolean; managed: boolean }
+interface UploadDepartment extends Station { stationIds: string[] }
+interface UploadDefaultFieldsValue { uploadDefault?: MediaUploadDefaultScope; uploadDepartmentId?: string }
+interface Destination extends Connection, StorageDestinationScope, UploadDefaultFieldsValue {
+  id: string; label: string; root: string; writable?: boolean; managed: boolean;
+}
 interface Configuration {
   accounts: StorageAccountOption[];
   accountsError?: string;
@@ -18,11 +22,42 @@ interface Configuration {
   allStations?: boolean;
   exclusionStations?: Station[];
   roles?: Station[];
+  uploadDepartments?: UploadDepartment[];
   destinations: Destination[];
 }
 
 const input = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50';
+
+function UploadDefaultFields({ value, onChange, departments, disabled }: {
+  value: UploadDefaultFieldsValue;
+  onChange: (value: UploadDefaultFieldsValue) => void;
+  departments: UploadDepartment[];
+  disabled: boolean;
+}) {
+  return <fieldset disabled={disabled} className="grid min-w-0 gap-2 rounded-lg border border-slate-200 px-3 py-2 sm:grid-cols-2">
+    <legend className="px-1 text-sm font-semibold text-slate-900">توجيه عمليات الرفع الجديدة</legend>
+    <label className="grid min-w-0 gap-1 text-sm">
+      الاستخدام الافتراضي
+      <select className={input} value={value.uploadDefault ?? ''} onChange={event => onChange({
+        uploadDefault: (event.target.value || undefined) as MediaUploadDefaultScope | undefined,
+        uploadDepartmentId: undefined,
+      })}>
+        <option value="">وجهة متاحة للاختيار اليدوي</option>
+        <option value="station">افتراضي للمحطة</option>
+        <option value="department" disabled={!departments.length && value.uploadDefault !== 'department'}>افتراضي لقسم</option>
+      </select>
+    </label>
+    {value.uploadDefault === 'department' && <label className="grid min-w-0 gap-1 text-sm">
+      القسم
+      <select className={input} required value={value.uploadDepartmentId ?? ''} onChange={event => onChange({ ...value, uploadDepartmentId: event.target.value })}>
+        <option value="">اختر القسم</option>
+        {departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}
+      </select>
+    </label>}
+    <p className="text-xs text-slate-600 sm:col-span-2">يحل هذا التعيين محل الافتراضي الحالي للنطاق نفسه عند الحفظ. تبقى الملفات في مجلداتها.</p>
+  </fieldset>;
+}
 
 export function StorageDestinationSettings({ panelRef }: { panelRef?: Ref<HTMLDetailsElement> }) {
   const [open, setOpen] = useState(false);
@@ -38,6 +73,8 @@ function DestinationForm() {
   const [data, setData] = useState<Configuration>();
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
+  const [editingDefault, setEditingDefault] = useState<(UploadDefaultFieldsValue & { id: string })>();
+  const [newDefault, setNewDefault] = useState<UploadDefaultFieldsValue>({});
   const [draft, setDraft] = useState({
     label: '', remote: '', root: '', stationId: '', writable: false, excludedStationIds: [] as string[], excludedRoleIds: [] as string[],
   });
@@ -48,12 +85,18 @@ function DestinationForm() {
   const stationOptions = data?.exclusionStations ?? data?.stations ?? [];
   const roleOptions = data?.roles ?? [];
   const exceptionCount = draft.excludedStationIds.length + draft.excludedRoleIds.length;
+  const departments = data?.uploadDepartments ?? [];
+  const departmentsAt = (stationId: string) => departments.filter(department => department.stationIds.includes(stationId));
   const payload = {
     label: draft.label, remote: draft.remote, root: draft.root, stationId: draft.stationId, writable: draft.writable,
     ...(shared && { excludedStationIds: draft.excludedStationIds, excludedRoleIds: draft.excludedRoleIds }),
   };
-  const provider = data?.accounts.find(account => account.remote === draft.remote)?.provider;
+  const selectedAccount = data?.accounts.find(account => account.remote === draft.remote);
+  const provider = selectedAccount?.provider;
+  const nativeDropbox = provider === 'dropbox' && selectedAccount?.native === true;
   const valid = !!(draft.label.trim() && provider && draft.stationId && (provider !== 'smb' || draft.root.trim()) && (!shared || draft.excludedStationIds.length < stationOptions.length));
+  const validDefault = (value: UploadDefaultFieldsValue, stationId: string) => value.uploadDefault !== 'department' ||
+    departmentsAt(stationId).some(department => department.id === value.uploadDepartmentId);
 
   const refresh = async (signal?: AbortSignal) => {
     const response = await apiFetch<{ data: Configuration }>(endpoint, { signal });
@@ -95,10 +138,11 @@ function DestinationForm() {
     )}
     {!!data?.accounts.length && <form className="space-y-3" onSubmit={event => {
       event.preventDefault();
-      if (!valid) return;
+      if (!valid || !validDefault(newDefault, draft.stationId)) return;
       void action('save', async () => {
-        await apiFetch(endpoint, { method: 'POST', json: payload });
+        await apiFetch(endpoint, { method: 'POST', json: { ...payload, ...newDefault } });
         setDraft(previous => ({ ...previous, label: '', root: '' }));
+        setNewDefault({});
         setMessage({ text: 'أُضيفت الوجهة. يمكنك اختيارها من مجلدات التخزين في مكتبة الوسائط.' });
         await refresh();
       });
@@ -114,9 +158,10 @@ function DestinationForm() {
           </select>
         </label>
         <label className="grid min-w-0 gap-1 text-sm">المحطة
-          <select required className={input} disabled={!!busy} value={draft.stationId} onChange={event => setDraft({
-            ...draft, stationId: event.target.value, excludedStationIds: [], excludedRoleIds: [],
-          })}>
+          <select required className={input} disabled={!!busy} value={draft.stationId} onChange={event => {
+            setDraft({ ...draft, stationId: event.target.value, excludedStationIds: [], excludedRoleIds: [] });
+            setNewDefault({});
+          }}>
             <option value="">اختر محطة</option>
             {data.allStations && <option value={ALL_STORAGE_STATIONS}>كل المحطات</option>}
             {data.stations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
@@ -128,6 +173,10 @@ function DestinationForm() {
             onChange={event => setDraft({ ...draft, root: event.target.value })} />
         </label>
       </div>
+      {selectedAccount && <p className="min-w-0 wrap-anywhere text-sm text-slate-700">
+        <strong>وجهة التخزين</strong> · {providers[selectedAccount.provider]} · <bdi>{selectedAccount.label || selectedAccount.remote}</bdi>
+        {' · '}<bdi dir="auto">{draft.root.trim() || 'جذر الحساب'}</bdi>
+      </p>}
       {shared && <details className="rounded-lg border border-slate-200 bg-slate-50 px-3">
         <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-slate-800">
           ما عدا المحطات أو الأدوار التالية{exceptionCount > 0 ? ' (' + exceptionCount + ')' : ''}
@@ -149,15 +198,28 @@ function DestinationForm() {
         </div>
       </details>}
       <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input type="checkbox" checked={draft.writable} disabled={!!busy} onChange={event => setDraft({ ...draft, writable: event.target.checked })} />
+        <input type="checkbox" checked={draft.writable} disabled={!!busy} onChange={event => {
+          setDraft({ ...draft, writable: event.target.checked });
+          if (!event.target.checked) setNewDefault({});
+        }} />
         السماح بالرفع وإدارة الملفات لمن لديه الصلاحية
       </label>
+      {draft.writable && draft.stationId && !shared && <UploadDefaultFields value={newDefault} onChange={setNewDefault}
+        departments={departmentsAt(draft.stationId)} disabled={!!busy} />}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={secondary} disabled={!valid || !!busy} onClick={() => void action('test', async () => {
           await apiFetch(endpoint + '/test', { method: 'POST', json: payload });
           setMessage({ text: 'نجح اختبار قراءة المجلد.' });
-        })}>{busy === 'test' ? 'جارٍ الاختبار…' : 'اختبار الوصول'}</button>
-        <button type="submit" disabled={!valid || !!busy} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
+        })}>{busy === 'test' ? 'جارٍ فحص القراءة…' : 'فحص القراءة'}</button>
+        {nativeDropbox && <button type="button" className={secondary} disabled={!valid || !!busy} onClick={() => void action('test-write', async () => {
+          const result = await apiFetch<{ data: { write: 'scope' | 'folder' } }>(endpoint + '/test', {
+            method: 'POST', json: { ...payload, check: 'write' },
+          });
+          setMessage({ text: result.data.write === 'folder'
+            ? 'إذن الكتابة متاح، ولم يُبلغ Dropbox عن قيد القراءة فقط على المجلد.'
+            : 'إذن الكتابة متاح للتطبيق. حدّد مسار مجلد لفحص أذوناته أيضًا.' });
+        })}>{busy === 'test-write' ? 'جارٍ فحص الكتابة…' : 'فحص إذن الكتابة'}</button>}
+        <button type="submit" disabled={!valid || !validDefault(newDefault, draft.stationId) || !!busy} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
           <Plus size={16} aria-hidden /> {busy === 'save' ? 'جارٍ الحفظ…' : 'إضافة وجهة'}
         </button>
       </div>
@@ -166,16 +228,28 @@ function DestinationForm() {
     {!!data?.destinations.length && <section aria-label="الوجهات المحفوظة">
       <h3 className="font-bold">الوجهات المحفوظة</h3>
       <ul className="mt-2 divide-y divide-slate-200 border-y border-slate-200">
-        {data.destinations.map(item => <li key={item.id} className="flex min-w-0 items-center justify-between gap-2 py-2">
+        {data.destinations.map(item => <li key={item.id} className="grid min-w-0 gap-2 py-2 sm:grid-cols-[1fr_auto]">
           <div className="min-w-0 break-words">
             <p className="text-sm font-semibold">{item.label}</p>
-            <p className="text-xs text-slate-600">{providers[item.provider]} · {item.stationId === ALL_STORAGE_STATIONS ? 'كل المحطات' : data.stations.find(station => station.id === item.stationId)?.name} · {item.writable ? 'قراءة ورفع' : 'قراءة فقط'}{!item.managed && ' · إعداد الخادم'}</p>
+            <p className="text-xs text-slate-600">{providers[item.provider]} · <bdi>{data.accounts.find(account => account.remote === item.remote)?.label || item.remote}</bdi>
+              {' · '}<bdi dir="auto">{item.root || 'جذر الحساب'}</bdi>
+            </p>
+            <p className="text-xs text-slate-600">{item.stationId === ALL_STORAGE_STATIONS ? 'كل المحطات' : data.stations.find(station => station.id === item.stationId)?.name} · {item.writable ? 'قراءة ورفع' : 'قراءة فقط'}{!item.managed && ' · إعداد الخادم'}</p>
+            {item.uploadDefault && <p className="text-xs font-semibold text-blue-700">
+              {item.uploadDefault === 'station' ? 'افتراضي للمحطة' : 'افتراضي لقسم ' + (departments.find(department => department.id === item.uploadDepartmentId)?.name ?? '(غير متاح)')}
+            </p>}
             {(!!item.excludedStationIds?.length || !!item.excludedRoleIds?.length) && <p className="text-xs text-slate-700">
               ما عدا {[...(item.excludedStationIds ?? []).map(id => stationOptions.find(station => station.id === id)?.name ?? id),
                 ...(item.excludedRoleIds ?? []).map(id => roleOptions.find(role => role.id === id)?.name ?? id)].join('، ')}
             </p>}
           </div>
-          {item.managed && <button type="button" aria-label={'فصل ' + item.label} title="فصل الوجهة" className={secondary} disabled={!!busy}
+          {item.managed && <div className="flex flex-wrap items-start gap-2">
+            {item.writable && item.stationId !== ALL_STORAGE_STATIONS && <button
+              type="button" aria-label={'تعيين الافتراضي لوجهة ' + item.label} aria-expanded={editingDefault?.id === item.id} className={secondary} disabled={!!busy}
+              onClick={() => setEditingDefault(editingDefault?.id === item.id ? undefined : {
+                id: item.id, uploadDefault: item.uploadDefault, uploadDepartmentId: item.uploadDepartmentId,
+              })}><Settings2 size={16} aria-hidden /> تعيين الافتراضي</button>}
+            <button type="button" aria-label={'فصل ' + item.label} title="فصل الوجهة" className={secondary} disabled={!!busy}
             onClick={async () => {
               if (!await confirmDialog({ title: 'فصل وجهة التخزين', message: 'ستتوقف متابعة هذا المجلد والرفع إليه من مدار. ستبقى ملفاته في خدمة التخزين.', confirmLabel: 'فصل الوجهة', danger: true })) return;
               void action(item.id, async () => {
@@ -183,7 +257,30 @@ function DestinationForm() {
                 setMessage({ text: 'فُصلت الوجهة.' });
                 await refresh();
               });
-            }}><Trash2 size={16} aria-hidden /></button>}
+            }}><Trash2 size={16} aria-hidden /></button>
+          </div>}
+          {editingDefault?.id === item.id && <form aria-label={'تعديل الاستخدام الافتراضي لوجهة ' + item.label} className="grid gap-2 sm:col-span-2"
+            onSubmit={event => {
+              event.preventDefault();
+              if (!validDefault(editingDefault, item.stationId)) return;
+              void action('default', async () => {
+                await apiFetch(endpoint + '/' + encodeURIComponent(item.id) + '/upload-default', {
+                  method: 'PUT', json: { uploadDefault: editingDefault.uploadDefault ?? null, uploadDepartmentId: editingDefault.uploadDepartmentId },
+                });
+                setEditingDefault(undefined);
+                await refresh();
+                setMessage({ text: 'حُفظ توجيه الرفع للوجهة «' + item.label + '».' });
+              });
+            }}>
+            <UploadDefaultFields value={editingDefault} onChange={value => setEditingDefault({ id: item.id, ...value })}
+              departments={departmentsAt(item.stationId)} disabled={!!busy} />
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" disabled={!!busy || !validDefault(editingDefault, item.stationId)} className={secondary}>
+                {busy === 'default' ? 'جارٍ الحفظ…' : 'حفظ التعيين'}
+              </button>
+              <button type="button" disabled={!!busy} className={secondary} onClick={() => setEditingDefault(undefined)}>إلغاء</button>
+            </div>
+          </form>}
         </li>)}
       </ul>
     </section>}

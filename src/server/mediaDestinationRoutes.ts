@@ -1,4 +1,4 @@
-import { nativeStoragePrefix, publicStorageAccounts, removeStorageAccount, saveStorageAccount } from './mediaStorageAccounts';
+import { nativeDropboxTeamMembers, nativeStoragePrefix, publicStorageAccounts, removeStorageAccount, saveStorageAccount, verifyDropboxDestination } from './mediaStorageAccounts';
 import { randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import type { AuditLog, User } from '../types';
@@ -6,15 +6,16 @@ import { buildAuthContext, loadRoles, requirePermission } from './auth';
 import { ALL_STORAGE_STATIONS, storageDestinationServesStation } from '../shared/storage';
 import { requireModule } from './moduleAccess';
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
-import { departmentsOf } from '../shared/departments';
+import { departmentsOf, departmentStationIds, findDepartmentId, type Department } from '../shared/departments';
 import type { NewsroomDatabase } from './db';
 import type { ResumableDestination } from './resumableUploads';
 import { MEDIA_FILE_URL_PREFIX, receiveUpload, UploadError } from './uploads';
 import type { AppConfig } from './config';
 import { mediaUploadPersistence, mimeForName } from './storage';
+import { commitManagedMedia, mediaDestinationPlace } from './managedMediaDestination';
 import {
   accessibleDestinations, configuredMediaDestinations, destinationAllowsNewWork, databaseMediaDestinations, linkedMediaAccounts, storeMediaDestinations, changeDestination, destinationAuditEntity, destinationKinds, destinationBinding, destinationFile, destinationPath, downloadDestination, listDestination, streamDestination,
-  requireDestination, updateDestinationWatch, uploadToDestination, watchedFolders, type DestinationKind, type DestinationRecipient, type MediaDestination,
+  requireDestination, replaceUploadDefault, updateDestinationWatch, uploadToDestination, watchedFolders, type DestinationKind, type DestinationRecipient, type MediaDestination,
 } from './mediaDestinations';
 
 type Audit = (actor: Pick<User, 'id' | 'fullName' | 'role'>, action: string, entity: string,
@@ -22,6 +23,11 @@ type Audit = (actor: Pick<User, 'id' | 'fullName' | 'role'>, action: string, ent
 const activityName = (folder: string, file: unknown) => [folder, String(file)].filter(Boolean).join('/');
 
 const root = '/api/v1/storage/destinations';
+const departmentAtStation = (departments: readonly Department[], id: string | undefined, station: string | undefined) => {
+  const department = departments.find(item => item.id === id && !item.archived);
+  if (!department || !station) return false;
+  return departmentStationIds(department, departments)?.includes(station) ?? true;
+};
 
 export function destinationDownloadUrl(id: string, folder: string, name: string) {
   return root + '/' + encodeURIComponent(id) + '/download?' + new URLSearchParams({ folder, name });
@@ -33,14 +39,17 @@ export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
       const choice = req.body?.destination;
       if (choice === undefined) return undefined;
       const d = requireDestination(db, req.auth!, choice?.id, true);
-      return { id: d.id, folder: destinationPath(choice?.folder), binding: destinationBinding(d) };
+      const binding = destinationBinding(d);
+      if (choice.binding !== undefined && choice.binding !== binding) throw new UploadError(409, 'تغيّرت وجهة التخزين بعد اختيارها. راجع إعدادها قبل الرفع.');
+      return { id: d.id, folder: destinationPath(choice?.folder), binding };
     },
-    async complete(choice: ResumableDestination, req: Request, record: import('./db').UploadRecord, localFile: string) {
+    async complete(choice: ResumableDestination, req: Request, record: import('./db').UploadRecord, localFile: string, registerInLibrary: boolean) {
       const d = requireDestination(db, req.auth!, choice.id, true);
       if (destinationBinding(d) !== choice.binding) throw new UploadError(409, 'تغيّرت وجهة الرفع. ابدأ رفع الملف إلى الوجهة الجديدة.');
-      const name = await uploadToDestination(d, choice.folder, localFile, record.originalName, db);
+      const name = await (registerInLibrary ? commitManagedMedia(db, d, choice.folder, localFile, record)
+        : uploadToDestination(d, choice.folder, localFile, record.originalName, db));
       audit(req.auth!.user, 'STORAGE_FILE_UPLOAD', destinationAuditEntity, d.id, 'INFO', activityName(choice.folder, name), req.ip);
-      return destinationDownloadUrl(d.id, choice.folder, name);
+      return { url: destinationDownloadUrl(d.id, choice.folder, name), name, location: mediaDestinationPlace(db, d, choice.folder, name) };
     },
   };
 }
@@ -53,14 +62,24 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   });
   router.get('/', (req, res) => {
     const auth = req.auth!;
-    res.json({ data: accessibleDestinations(db, auth).map(d => ({
-      id: d.id, label: d.label, provider: d.provider, stationId: d.stationId,
-      ...(d.remote.startsWith(nativeStoragePrefix) && { canRemoveFolders: false }),
-      ...(auth.can('system.settings') && d.stationId === ALL_STORAGE_STATIONS && {
-        excludedStationIds: d.excludedStationIds, excludedRoleIds: d.excludedRoleIds,
-      }),
-      writable: d.writable === true && auth.can('media.upload') && destinationAllowsNewWork(db, auth, d),
-    })) });
+    const { stationId } = auth.user;
+    const departments = departmentsOf(db.getRow('settings', 'singleton')?.d);
+    const departmentId = findDepartmentId(auth.user, departments);
+    const activeDepartment = departmentAtStation(departments, departmentId, stationId);
+    res.json({ data: accessibleDestinations(db, auth).map(d => {
+      const writable = d.writable === true && auth.can('media.upload') && destinationAllowsNewWork(db, auth, d);
+      const recommended = writable && d.stationId === stationId && (
+        d.uploadDefault === 'station' || (d.uploadDefault === 'department' && activeDepartment && d.uploadDepartmentId === departmentId)
+      ) ? d.uploadDefault : undefined;
+      return {
+        id: d.id, label: d.label, provider: d.provider, stationId: d.stationId,
+        account: mediaDestinationPlace(db, d).account, root: d.root, binding: destinationBinding(d), writable, recommended,
+        ...(d.remote.startsWith(nativeStoragePrefix) && { canRemoveFolders: false }),
+        ...(auth.can('system.settings') && d.stationId === ALL_STORAGE_STATIONS && {
+          excludedStationIds: d.excludedStationIds, excludedRoleIds: d.excludedRoleIds,
+        }),
+      };
+    }) });
   });
   const manage = Router();
   manage.use(requirePermission('system.settings'), (req, _res, next) => {
@@ -82,6 +101,24 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   };
   const mayManageScope = (req: Request, stationId: string) => stationId === ALL_STORAGE_STATIONS
     ? mayManageAllStations(req) : allowedStations(req).some(station => station.id === stationId);
+  const checkedUploadDefault = (req: Request, stationId: string, writable: boolean): Pick<MediaDestination, 'uploadDefault' | 'uploadDepartmentId'> => {
+    const { uploadDefault, uploadDepartmentId } = req.body ?? {};
+    if (uploadDefault == null && uploadDepartmentId == null) return {};
+    if (uploadDefault !== 'station' && uploadDefault !== 'department') {
+      throw new UploadError(400, 'اختر نوع وجهة الرفع الافتراضية');
+    }
+    if (!writable || stationId === ALL_STORAGE_STATIONS) {
+      throw new UploadError(400, 'تعيين وجهة افتراضية يتطلب اختيار محطة محددة والسماح بالرفع');
+    }
+    if (uploadDefault === 'department') {
+      if (typeof uploadDepartmentId !== 'string' || !departmentAtStation(departmentsOf(db.getRow('settings', 'singleton')?.d), uploadDepartmentId, stationId)) {
+        throw new UploadError(400, 'اختر قسمًا نشطًا يتبع المحطة المحددة');
+      }
+      return { uploadDefault, uploadDepartmentId };
+    }
+    if (uploadDepartmentId != null) throw new UploadError(400, 'أزل القسم قبل اعتماد الوجهة للمحطة');
+    return { uploadDefault };
+  };
   const checkedExclusions = (value: unknown, ids: Set<string>) => {
     if (value === undefined) return [];
     if (!Array.isArray(value) || value.length > 200 || value.some(id => typeof id !== 'string' || !ids.has(id))) {
@@ -105,17 +142,23 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     if (stationId === ALL_STORAGE_STATIONS && stations.length === excludedStationIds.length) {
       throw new UploadError(400, 'أبقِ محطة واحدة على الأقل ضمن النطاق');
     }
+    const uploadRouting = checkedUploadDefault(req, stationId, writable);
     const account = typeof remote === 'string' && remote.startsWith(nativeStoragePrefix)
       ? publicStorageAccounts(db).find(item => item.remote === remote)
       : (await linkedMediaAccounts()).find(item => item.remote === remote);
     if (!account) throw new UploadError(400, 'اختر حساب تخزين معرّفًا على الخادم');
     if (account.provider === 'smb' && !root) throw new UploadError(400, 'اكتب اسم مشاركة SMB في مسار المجلد');
-    return { remote: account.remote, provider: account.provider, id: 'dest-' + randomUUID(), label: label.trim(), stationId, root, writable,
+    return { remote: account.remote, provider: account.provider, id: 'dest-' + randomUUID(), label: label.trim(), stationId, root, writable, ...uploadRouting,
       ...(excludedStationIds.length && { excludedStationIds }), ...(excludedRoleIds.length && { excludedRoleIds }) };
   };
 
   manage.get('/', async (req, res) => {
     const stations = allowedStations(req);
+    const departments = departmentsOf(db.getRow('settings', 'singleton')?.d);
+    const uploadDepartments = departments.flatMap(department => {
+      const stationIds = stations.filter(station => departmentAtStation(departments, department.id, station.id)).map(station => station.id);
+      return stationIds.length ? [{ id: department.id, name: department.name, stationIds }] : [];
+    });
     const scoped = (rows: MediaDestination[], managed: boolean) => rows
       .filter(item => item.stationId === ALL_STORAGE_STATIONS ? mayManageAllStations(req) : stations.some(station => station.id === item.stationId))
       .map(item => ({ ...item, managed }));
@@ -129,6 +172,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       allStations: mayManageAllStations(req),
       exclusionStations: stationsOf(db.getRow('settings', 'singleton')?.d).map(({ id, name }) => ({ id, name })),
       roles: loadRoles(db).map(({ id, nameAr }) => ({ id, name: nameAr })),
+      uploadDepartments,
       destinations: [...scoped(configuredMediaDestinations(), false), ...scoped(databaseMediaDestinations(db), true)],
     } });
   });
@@ -141,6 +185,10 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   manage.post('/accounts', async (req, res) => {
     res.status(201).json({ data: await saveAccount(req) });
   });
+  manage.post('/accounts/dropbox/members', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: await nativeDropboxTeamMembers(db, req.body ?? {}) });
+  });
   manage.put('/accounts/:remote', async (req, res) => {
     res.json({ data: await saveAccount(req) });
   });
@@ -152,8 +200,13 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   });
   manage.post('/test', async (req, res) => {
     const candidate = await getCandidate(req);
+    const check = req.body?.check ?? 'read';
+    if (check !== 'read' && check !== 'write') throw new UploadError(400, 'نوع فحص الوجهة غير صالح');
+    const nativeDropbox = candidate.provider === 'dropbox' && candidate.remote.startsWith(nativeStoragePrefix);
+    if (check === 'write' && !nativeDropbox) throw new UploadError(400, 'فحص الكتابة متاح لحسابات Dropbox المضافة من مدار');
     const entries = await listDestination(candidate, '', db);
-    res.json({ data: { entries: entries.length } });
+    const access = nativeDropbox ? await verifyDropboxDestination(db, candidate.remote, candidate.root, check) : {};
+    res.json({ data: { entries: entries.length, ...access } });
   });
   manage.post('/', async (req, res) => {
     const candidate = await getCandidate(req);
@@ -167,14 +220,26 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
         if (!publicStorageAccounts(db).some(account => account.remote === candidate.remote)) throw new UploadError(409, 'حساب التخزين غير متاح');
       }
       storeMediaDestinations(db, rows => {
-      if ([...configuredMediaDestinations(), ...rows].some(item => destinationBinding(item) === destinationBinding(candidate))) {
-        throw new UploadError(409, 'هذا الحساب والمجلد مربوطان بهذا النطاق بالفعل');
-      }
-      return [...rows, candidate];
+        if ([...configuredMediaDestinations(), ...rows].some(item => destinationBinding(item) === destinationBinding(candidate))) {
+          throw new UploadError(409, 'هذا الحساب والمجلد مربوطان بهذا النطاق بالفعل');
+        }
+        return replaceUploadDefault([...rows, candidate], candidate);
       });
     });
     audit(req.auth!.user, 'STORAGE_DESTINATION_ADDED', destinationAuditEntity, candidate.id, 'INFO', candidate.label, req.ip);
     res.status(201).json({ data: { id: candidate.id } });
+  });
+  manage.put('/:id/upload-default', (req, res) => {
+    if (!req.body || !Object.hasOwn(req.body, 'uploadDefault')) throw new UploadError(400, 'اختر نوع وجهة الرفع الافتراضية أو أزل التعيين');
+    const id = String(req.params.id);
+    storeMediaDestinations(db, rows => {
+      const item = rows.find(row => row.id === id && mayManageScope(req, row.stationId));
+      if (!item) throw new UploadError(404, 'وجهة التخزين غير متاحة للتعديل');
+      const defaults = checkedUploadDefault(req, item.stationId, item.writable === true);
+      return replaceUploadDefault(rows, { ...item, uploadDefault: defaults.uploadDefault, uploadDepartmentId: defaults.uploadDepartmentId });
+    });
+    audit(req.auth!.user, 'STORAGE_UPLOAD_DEFAULT_CHANGED', destinationAuditEntity, id, 'INFO', 'تحديث وجهة الرفع الافتراضية', req.ip);
+    res.json({ data: true });
   });
   manage.delete('/:id', (req, res) => {
     const item = databaseMediaDestinations(db).find(d => d.id === req.params.id && mayManageScope(req, d.stationId));
