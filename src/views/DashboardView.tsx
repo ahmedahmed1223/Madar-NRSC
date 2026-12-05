@@ -333,7 +333,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </header>
 
-      <PWAMobilePrompt key={currentUser.id} userId={currentUser.id} />
+      <PWAMobilePrompt key={'pwa-' + currentUser.id} userId={currentUser.id} />
 
       {canOpen('news') && criticalNews.length > 0 && (
         <section aria-labelledby="dashboard-critical-title" className="rounded-xl border border-red-200 bg-red-50">
@@ -376,7 +376,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      <OperationalOverview key={currentUser.id} sections={overview} today={todayKey}
+      <OperationalOverview key={'overview-' + currentUser.id} sections={overview} today={todayKey}
         canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />
 
       {/* Managers first see whether tonight is on track; everyone else starts with their own work. */}
@@ -403,8 +403,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       />
 
       <DashboardMetrics label="مؤشرات غرفة الأخبار اليوم" metrics={metrics} />
-      {canShowAdminExceptions(can, canOpen) && <AdminExceptionSummary key={currentUser.id} onOpenMonitor={() => onNavigate('/settings/monitor')} />}
-      {canShowApprovedMaterial(can, canOpen) && <ApprovedMaterialSummary key={currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} />}
+      {canShowAdminExceptions(can, canOpen) && <AdminExceptionSummary key={'exceptions-' + currentUser.id} onOpenMonitor={() => onNavigate('/settings/monitor')} />}
+      {canShowApprovedMaterial(can, canOpen) && <ApprovedMaterialSummary key={'approved-' + currentUser.id} items={newsList} now={referenceTime} onOpen={openApprovedMaterial} />}
 
       {/* Main Two-Column Operational Layout */}
       <div className={`grid grid-cols-1 gap-4 ${sideOnly ? '' : '@4xl/dashboard:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'}`}>

@@ -102,7 +102,7 @@ jobs:
       - name: Recycle bin and storage diagnostics
         run: node tests/e2e/run-isolated.mjs trash.spec.ts storage-diagnostics.spec.ts media-archive.spec.ts
       - name: Bulletin assembly and programme templates
-        run: node tests/e2e/run-isolated.mjs bulletin-copy program-preparation
+        run: node tests/e2e/run-isolated.mjs bulletin-copy bulletin-types program-preparation
       - name: Desktop and mobile planning and production layouts
         run: node tests/e2e/run-isolated.mjs tests/e2e/catalog-responsive.spec.ts tests/e2e/planning-responsive.spec.ts tests/e2e/production-mobile.spec.ts tests/e2e/ux.spec.ts
       - name: Workspace navigation and responsive route coverage

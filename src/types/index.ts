@@ -648,6 +648,7 @@ export interface SystemSettings {
   bulletinKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinKinds'];
   bulletinStoryKinds?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryKinds'];
   bulletinStoryLabels?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryLabels'];
+  bulletinStoryCodes?: import('../shared/bulletins').BulletinTypeSettings['bulletinStoryCodes'];
   bulletinGraphicLabels?: import('../shared/bulletins').BulletinTypeSettings['bulletinGraphicLabels'];
   colorPalette?: import('../shared/appearancePalette').ColorPalette;
   moduleAccess?: import('../shared/moduleAccess').ModuleAccessSettings;

@@ -1,6 +1,7 @@
 import { isNasBackupPath } from './primaryBackupStorage';
 import { requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
+import { accessManagedMedia, managedMediaPlace, managedMediaReference } from './managedMediaDestination';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -29,6 +30,7 @@ import {
   type DropboxVerification,
   type StorageCopy,
   type StorageLocations,
+  type MediaStoragePlace,
   type StorageStatus,
 } from '../shared/storage';
 
@@ -486,6 +488,8 @@ export async function openStoredUpload(db: NewsroomDatabase, config: Pick<AppCon
 > {
   const local = localPathOf(config, record);
   if (local) return { kind: 'file', path: local };
+  const managed = managedMediaReference(db, record);
+  if (managed) return { kind: 'stream', response: await accessManagedMedia(db, record, managed, range) };
   const copies = db.copiesOf(record.id).filter((c) => c.state === 'DONE' && c.remotePath);
   for (const copy of copies) {
     try {
@@ -513,6 +517,14 @@ export async function openStoredUpload(db: NewsroomDatabase, config: Pick<AppCon
 
 /** Sends an uploaded file or asks a legacy bridge to fetch it and the browser to retry. */
 export async function sendStoredFile(db: NewsroomDatabase, config: AppConfig, req: Request, res: Response, record: UploadRecord, HttpError: Deps['HttpError'], observeBytes?: (count: number) => void) {
+  const managed = managedMediaReference(db, record);
+  if (managed) {
+    try { return await pipeRemote(await accessManagedMedia(db, record, managed, req.get('Range'), req), res, record, observeBytes); }
+    catch (error) {
+      if (error instanceof UploadError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  }
   const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
   const source = await openStoredUpload(db, config, record, range);
   if (source?.kind === 'file') return res.type(record.mimeType).sendFile(source.path, { dotfiles: 'allow' });
@@ -575,6 +587,17 @@ export function storageStatus(db: NewsroomDatabase, req: Request): StorageStatus
   };
 }
 
+function primaryMediaPlace(db: NewsroomDatabase, req: Request, record: UploadRecord, local: boolean, copies: ReturnType<NewsroomDatabase['copiesOf']>): MediaStoragePlace | undefined {
+  if (local) return { provider: 'local' };
+  if (!record.remotePrimary) return undefined;
+  const managed = managedMediaReference(db, record);
+  if (managed) return managedMediaPlace(db, req, record, managed);
+  const saved = copies.find(copy => copy.state === 'DONE');
+  if (!saved) return undefined;
+  const provider = saved.target === 'share' ? 'nas' : saved.target;
+  return { provider, path: provider === 'dropbox' || (provider === 'nas' && isLocalRequest(db, req)) ? saved.remotePath : undefined };
+}
+
 /** Pending Google sign-ins (state → who asked and with which keys). */
 const driveStates = new Map<string, { clientId: string; clientSecret: string; redirectUri: string; userId: string; expires: number }>();
 
@@ -596,9 +619,12 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
     const record = downloadableMediaUpload(db, req.auth!, req.params.id);
     if (!record) throw new HttpError(404, 'الملف غير موجود');
     const localNetwork = isLocalRequest(db, req);
+    const local = !!localPathOf(config, record);
+    const copies = db.copiesOf(record.id);
     const data: StorageLocations = {
-      local: !!localPathOf(config, record),
-      copies: db.copiesOf(record.id).map((c) => ({
+      local,
+      primary: primaryMediaPlace(db, req, record, local, copies),
+      copies: copies.map((c) => ({
         target: c.target,
         state: c.state,
         path: c.target === 'dropbox' || (c.target === 'share' && localNetwork) ? c.remotePath : undefined,
@@ -618,9 +644,13 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
     for (const id of inventory ? new Set(ids) : map.keys()) {
       const record = downloadableMediaUpload(db, req.auth!, id);
       if (!record) continue;
-      const copies = (map.get(id) || []).map(c => ({ target: c.target, state: c.state, path: c.target === 'gdrive' ? undefined : c.remotePath, error: c.error }));
+      const copiesForUpload = map.get(id) ?? [];
+      const copies = copiesForUpload.map(c => ({ target: c.target, state: c.state, path: c.target === 'gdrive' ? undefined : c.remotePath, error: c.error }));
       data[id] = copies;
-      if (inventory) locations[id] = { local: !!localPathOf(config, record), copies };
+      if (inventory) {
+        const local = !!localPathOf(config, record);
+        locations[id] = { local, copies, primary: primaryMediaPlace(db, req, record, local, copiesForUpload) };
+      }
     }
     res.json({ success: true, data, ...(inventory ? { locations } : {}) });
   });

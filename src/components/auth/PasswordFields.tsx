@@ -1,5 +1,21 @@
 import { Eye, EyeOff } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { authClient } from '../../services/authClient';
 import { passwordChecks, validatePasswordStrength, type PasswordRules } from '../../shared/passwords';
+
+export function usePasswordRules(enabled = true): PasswordRules {
+  const [rules, setRules] = useState(() => authClient.getPasswordRules());
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    setRules(authClient.getPasswordRules());
+    void authClient.refreshPasswordRules(controller.signal).then(latest => {
+      if (!controller.signal.aborted) setRules(latest);
+    }).catch(() => {}); // The server still validates submissions against its current policy.
+    return () => controller.abort();
+  }, [enabled]);
+  return rules;
+}
 
 export function PasswordVisibilityButton({ visible, onClick, className = '' }: {
   visible: boolean; onClick: () => void; className?: string;

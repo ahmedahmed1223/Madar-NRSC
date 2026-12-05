@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileSpreadsheet, Upload } from 'lucide-react';
-import { bulletinKindsOf, bulletinStoryChoice, bulletinStoryChoices, STORY_TYPES, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
+import { bulletinKindsOf, bulletinStoryChoice, bulletinStoryChoices, bulletinStoryImportChoice, bulletinStoryOptionLabel, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
 import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
   type BulletinColumnMap, type BulletinImportField, type BulletinImportStatus, type BulletinSheetRow } from '../../shared/bulletinImport';
 import { Modal } from '../common/Modal';
@@ -20,13 +20,6 @@ type Options = { staff: { id: string; fullName: string; stationId?: string }[]; 
 type Result = { id: string; stories: number; tasks: number };
 type PreviewChoice = { skip?: boolean; type?: StoryType; storyKindId?: string; editorId?: string; montageId?: string };
 type TaskMode = 'none' | 'TODO' | 'COMPLETED';
-
-function storyType(format?: string): StoryType {
-  const tag = format?.trim().toUpperCase();
-  if (tag === 'OOV') return 'VO';
-  if (tag === 'VT' || tag === 'VC') return 'PKG';
-  return STORY_TYPES.find(item => item.id === tag || item.code === tag)?.id ?? 'READER';
-}
 
 async function importRequest<T>(suffix: string, body?: unknown): Promise<T> {
   const response = await fetch('/api/v1/bulletin-import' + suffix, body === undefined ? undefined : {
@@ -87,7 +80,12 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
     const manual = choices[row.row]?.[role === 'editor' ? 'editorId' : 'montageId'];
     return manual ?? resolveImportedColleague(row.values[role] || '', options?.staff ?? []) ?? '';
   };
-  const typeFor = (row: typeof preview[number]) => choices[row.row]?.type ?? storyType(row.values.format);
+  const storyCatalog = apiService.getSettings();
+  const storyChoices = bulletinStoryChoices(storyCatalog);
+  const typeFor = (row: typeof preview[number]) => {
+    const selected = choices[row.row];
+    return selected?.type ? { type: selected.type, storyKindId: selected.storyKindId } : bulletinStoryImportChoice(row.values.format, storyChoices);
+  };
   const matchedTaskCount = selected.reduce((sum, row) => sum + (matched(row, 'editor') ? 1 : 0) + (matched(row, 'montage') ? 1 : 0), 0);
   const step1DisabledReason = !rows.length ? 'اختر ملف Excel أولاً.'
     : !target.title.trim() ? 'أدخل عنوان النشرة للمتابعة.'
@@ -113,7 +111,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         values.mediaUrl && !row.issues.includes('رابط المادة غير صالح') && 'رابط المادة: ' + values.mediaUrl]
         .filter(Boolean).join('\n');
       return { row: row.row, slug: values.headline || values.slug, script: values.script || '',
-        type: typeFor(row), storyKindId: choices[row.row]?.storyKindId, durationSeconds: row.durationSeconds, notes, editorId: matched(row, 'editor') || undefined,
+        ...typeFor(row), durationSeconds: row.durationSeconds, notes, editorId: matched(row, 'editor') || undefined,
         montageId: matched(row, 'montage') || undefined };
     });
     const result = await importRequest<Result>('', { ...target, programmeId: target.programmeId || undefined,
@@ -249,7 +247,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
       </div>
       <div className="grid max-h-[58vh] gap-2 overflow-auto">
         {preview.map(row => {
-          const type = typeFor(row);
+          const { type, storyKindId } = typeFor(row);
           const timing = importedStoryDuration(type, row.durationSeconds, includeVideoDurations);
           const effectiveSeconds = timing.clipSeconds ?? timing.manualSeconds;
           const video = storyTypeOf(type).clip;
@@ -257,12 +255,12 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
             <label className="flex items-center gap-2"><input type="checkbox" checked={selected.some(item => item.row === row.row)}
               onChange={event => update(row.row, { skip: !event.target.checked })} />
               الصف {row.row} · {row.values.headline || row.values.slug || 'بلا عنوان'}</label>
-            <label>نوع الفقرة<select className={input} value={choices[row.row]?.storyKindId || type}
+            <label>نوع الفقرة<select className={input} value={storyKindId || type}
               onChange={event => {
-                const choice = bulletinStoryChoice(event.target.value, apiService.getSettings());
+                const choice = bulletinStoryChoice(event.target.value, storyCatalog);
                 if (choice) update(row.row, choice);
               }}>
-              {bulletinStoryChoices(apiService.getSettings()).map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
+              {storyChoices.map(type => <option key={type.id} value={type.id}>{bulletinStoryOptionLabel(type)}</option>)}
             </select></label>
             {effectiveSeconds !== undefined
               ? <p className="text-slate-700">المدة من الملف · {effectiveSeconds} ث</p>

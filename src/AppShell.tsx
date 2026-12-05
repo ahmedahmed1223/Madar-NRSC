@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { authClient, SessionInfo } from './services/authClient';
 import { dataStore } from './services/dataStore';
@@ -8,14 +9,16 @@ import { LoginView } from './components/auth/LoginView';
 import { ChangePasswordView } from './components/auth/ChangePasswordView';
 import { hasPreparedOfflineShell } from './services/offlineAirShell';
 
-import { hasOfflineWorkLog } from './services/offlineWorkLog';
+import { offlineWorkLogProtection } from './services/offlineWorkLog';
+import { automaticOfflineWorkspaceEnabled, offlineTabForPath, offlineWorkspacePreferenceKey, saveAutomaticOfflineWorkspace,
+  type OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 import { useFieldUploadSession } from './components/media/useFieldUploadSession';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 
 const OfflineWorkLog = lazy(() => import('./components/tasks/OfflineWorkLog').then(module => ({ default: module.OfflineWorkLog })));
 const App = lazy(() => import('./App'));
 
-type Phase = 'checking' | 'login' | 'change-password' | 'loading-data' | 'ready' | 'error' | 'offline';
+type Phase = 'checking' | 'login' | 'change-password' | 'loading-data' | 'ready' | 'error' | 'offline' | 'signing-out';
 
 const FullScreenMessage: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="theme-fixed min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans text-white" dir="rtl">
@@ -58,22 +61,43 @@ export default function AppShell() {
   phaseRef.current = phase;
   const [workLogOpen, setWorkLogOpen] = useState(false);
   const [workLogStarted, setWorkLogStarted] = useState(false);
+  const [automaticOffline, setAutomaticOffline] = useState(automaticOfflineWorkspaceEnabled);
+  const [workLogStatus, setWorkLogStatus] = useState<OfflineWorkspaceReadiness>('preparing');
   const [offlineTab, setOfflineTab] = useState<OfflinePersonalTab>('achievements');
   const openWorkLog = (tab: OfflinePersonalTab = 'achievements') => {
     setOfflineTab(tab); setWorkLogStarted(true); setWorkLogOpen(true);
   };
-  const lockWorkLog = () => { setWorkLogOpen(false); setWorkLogStarted(false); };
+  const lockWorkLog = () => { setWorkLogOpen(false); setWorkLogStarted(false); setWorkLogStatus('preparing'); };
+  const changeAutomaticOffline = useCallback((enabled: boolean) => {
+    saveAutomaticOfflineWorkspace(enabled);
+    setAutomaticOffline(enabled);
+  }, []);
   useFieldUploadSession(phase === 'ready' ? authClient.getSession()?.user.id : undefined);
   const [workLogReady, setWorkLogReady] = useState(false);
   useEffect(() => {
-    if (workLogOpen) return;
-    let active = true;
-    void hasOfflineWorkLog().then(ready => { if (active) setWorkLogReady(ready); }).catch(() => {});
-    return () => { active = false; };
-  }, [workLogOpen]);
+    const sync = (event: StorageEvent) => {
+      if (event.key === offlineWorkspacePreferenceKey || event.key === null) setAutomaticOffline(automaticOfflineWorkspaceEnabled());
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
   useEffect(() => {
-    if (phase === 'ready' && workLogReady) setWorkLogStarted(true);
-  }, [phase, workLogReady]);
+    if (phase !== 'offline') return;
+    let active = true;
+    void offlineWorkLogProtection().then(protection => {
+      if (!active) return;
+      setWorkLogReady(Boolean(protection));
+      if (automaticOffline && protection?.mode === 'device' && protection.canOpenOffline) {
+        setOfflineTab(offlineTabForPath(window.location.pathname));
+        setWorkLogStarted(true);
+        setWorkLogOpen(true);
+      }
+    }).catch(() => { if (active) setWorkLogReady(false); });
+    return () => { active = false; };
+  }, [phase, automaticOffline]);
+  useEffect(() => {
+    if (phase === 'ready' && automaticOffline) setWorkLogStarted(true);
+  }, [phase, automaticOffline]);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
@@ -185,10 +209,11 @@ export default function AppShell() {
         outcome = await authClient.logout(() => {
           const session = authClient.getSession();
           if (session) interruptNewsTrashMoves(session);
+          // Unmount the authenticated workspace before clearing its session and local copies.
+          flushSync(() => { lockWorkLog(); setPhase('signing-out'); });
           dataStore.stop();
         });
         if (outcome === 'cancelled') return;
-        lockWorkLog();
       } catch {
         setLogoutError('تعذر إكمال تسجيل الخروج. تحقق من الاتصال ثم أعد المحاولة.');
         return;
@@ -214,13 +239,15 @@ export default function AppShell() {
   };
 
   const offlineWorkLog = workLogStarted && <div hidden={!workLogOpen} className="fixed inset-0 z-[120]">
-    <Suspense fallback={<FullScreenMessage><span role="status">جارٍ فتح السجل المحلي…</span></FullScreenMessage>}>
+    <Suspense fallback={workLogOpen ? <FullScreenMessage><span role="status">جارٍ فتح السجل المحلي…</span></FullScreenMessage> : null}>
       <OfflineWorkLog visible={workLogOpen} currentUserId={authClient.getSession()?.user.id}
-        canVerifyOnline={phase === 'ready'} initialTab={offlineTab} close={() => setWorkLogOpen(false)} />
+        canVerifyOnline={phase === 'ready'} initialTab={offlineTab} close={() => setWorkLogOpen(false)}
+        automatic={automaticOffline} onAutomaticChange={changeAutomaticOffline} onReadiness={setWorkLogStatus} />
     </Suspense>
   </div>;
 
   const screen = (content: React.ReactNode) => <><div inert={workLogOpen || undefined}>{content}</div>{offlineWorkLog}</>;
+  if (phase === 'signing-out') return <FullScreenMessage><span role="status">جارٍ إكمال تسجيل الخروج…</span></FullScreenMessage>;
   if (phase === 'checking' || phase === 'loading-data') {
     return screen(
       <FullScreenMessage>
@@ -232,7 +259,8 @@ export default function AppShell() {
 
   if (phase === 'offline') return screen(<OfflineMessage retry={() => retryBoot.current()} workLog={workLogReady ? () => openWorkLog() : undefined} />);
 
-  if (phase === 'login') return screen(<LoginView onLogin={handleLogin} notice={notice} />);
+  if (phase === 'login') return screen(<LoginView onLogin={handleLogin} notice={notice}
+    automaticOffline={automaticOffline} onAutomaticOfflineChange={changeAutomaticOffline} />);
 
   if (phase === 'change-password') {
     return screen(<ChangePasswordView forced onSubmit={handleChangePassword} onLogout={handleLogout} loggingOut={loggingOut} logoutError={logoutError} />);
@@ -275,7 +303,8 @@ export default function AppShell() {
           </FullScreenMessage>
         }
       >
-        <App onLogout={handleLogout} onChangePassword={() => setIsChangingPassword(true)} onOpenOfflineWorkLog={openWorkLog} />
+        <App onLogout={handleLogout} onChangePassword={() => setIsChangingPassword(true)} onOpenOfflineWorkLog={openWorkLog}
+          offlineReadiness={automaticOffline ? workLogStatus : 'manual'} />
       </Suspense>
       {isChangingPassword && (
         <div className="fixed inset-0 z-[100]">

@@ -72,13 +72,13 @@ export function uploadNativeDestination(db: NewsroomDatabase, d: MediaDestinatio
   });
 }
 
-export function readNativeDestination(db: NewsroomDatabase, d: MediaDestination, folder: string, name: string) {
+export function readNativeDestination(db: NewsroomDatabase, d: MediaDestination, folder: string, name: string, range?: string) {
   return withStorageProvider(async () => {
     const c = nativeStorageClient(db, d.remote);
-    if (c.provider === 'dropbox') return c.client.download(pathFor(d, folder, name));
+    if (c.provider === 'dropbox') return c.client.download(pathFor(d, folder, name), range);
     const entry = await resolveDriveFile(c.client, await drivePath(c, d, folder), name);
     if (!entry || entry.isFolder) throw new UploadError(404, 'الملف غير موجود');
-    return c.client.download(entry.id);
+    return c.client.download(entry.id, range);
   });
 }
 

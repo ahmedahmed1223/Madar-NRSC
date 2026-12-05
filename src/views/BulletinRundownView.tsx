@@ -64,6 +64,7 @@ import {
   bulletinKindsOf,
   bulletinStoryChoices,
   bulletinStoryName,
+  bulletinStoryPresentation,
   BulletinKind,
   bulletinAsShow,
   bulletinKindName,
@@ -682,7 +683,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
             }} className="absolute top-full mt-1 right-0 z-20 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid gap-1 w-64 max-w-[calc(100vw-2rem)] max-h-[50vh] overflow-auto">
               {bulletinStoryChoices(settings).map((t) => (
                 <button key={t.id} type="button" role="menuitem" tabIndex={-1} onClick={() => { addMenuTrigger.current?.focus(); addStory(t.base, t.id === t.base ? undefined : t.id); }} className="min-h-11 text-right px-2 py-1.5 rounded-lg hover:bg-blue-50 focus:bg-blue-50 text-xs">
-                  <span className="font-mono font-bold text-blue-700">{t.code}</span> {t.name}
+                  {t.code && <bdi className="me-1.5 font-semibold text-blue-700">{t.code}</bdi>}{t.name}
                 </button>
               ))}
             </div>
@@ -756,7 +757,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               const st = storyTiming(s, pace?.wpm);
               const row = timing.rows.get(s.id);
               const n = air.findIndex((x) => x.id === s.id);
-              const t = { ...storyTypeOf(s.type, settings), name: bulletinStoryName(s, settings) };
+              const t = bulletinStoryPresentation(s, settings);
               const news = s.newsId ? apiService.getNews().find((x) => x.id === s.newsId) : undefined;
               const changed = !!news && !!s.newsUpdatedAt && news.updatedAt > s.newsUpdatedAt;
               const lock = lockOf(s.id);

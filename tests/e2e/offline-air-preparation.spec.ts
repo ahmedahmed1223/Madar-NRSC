@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signIn, openNav } from './helpers';
+import { enterWorkspace, signIn } from './helpers';
 
 test.use({ actionTimeout: 15_000, navigationTimeout: 15_000 });
 
@@ -76,6 +76,11 @@ test('prepares through UI and cancels logout before purging local work', async (
     await page.fill('#login-email', 'admin@akhbar.tv');
     await page.fill('#login-password', 'Madar@Demo2026');
     await page.click('button[type=submit]');
-    await expect(page.locator('main')).toBeVisible();
-  } finally { await viewer?.close(); await close(); }
+    await enterWorkspace(page);
+    await expect(page.locator('#workspace-navigation')).toBeAttached();
+  } finally {
+    await viewer?.close();
+    if (await page.locator('#workspace-navigation').count()) await close();
+    else await page.context().close();
+  }
 });

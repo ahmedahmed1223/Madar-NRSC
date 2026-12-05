@@ -50,3 +50,43 @@ it('enforces the saved login policy, unlocks an account and expires issued tempo
     expect((await signIn(issued.body.password)).body.code).toBe('TEMP_PASSWORD_EXPIRED');
   } finally { server.close(); }
 });
+
+it('applies independent character and word rules to account creation, changes and temporary credentials', async () => {
+  const server = await createTestServer();
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const path = '/api/v1/admin/account-security/policy';
+    const headers = { 'X-NRCS-Client': 'web' };
+    const settings = {
+      maxAttempts: 5, lockMinutes: 15, minLength: 10, temporaryHours: 12, complexity: 'custom',
+      requiredClasses: ['uppercase', 'lowercase', 'digit', 'symbol'], minWords: 3,
+    } as const;
+    expect((await admin.put(path).set(headers).send({ ...settings, requiredClasses: [] })).status).toBe(400);
+    expect((await admin.put(path).set(headers).send({ ...settings, requiredClasses: ['unsupported'] })).status).toBe(400);
+    expect((await admin.put(path).set(headers).send({ ...settings, minWords: 21 })).status).toBe(400);
+    expect((await admin.put(path).set(headers).send(settings)).status).toBe(200);
+    expect((await admin.get(path)).body.policy).toMatchObject(settings);
+
+    const staff = await loginAgent(server.app, 'reporter@akhbar.tv');
+    const info = await staff.get('/api/v1/auth/me');
+    expect(info.body.passwordRules).toEqual({
+      minLength: 10, complexity: 'custom', requiredClasses: settings.requiredClasses, minWords: 3,
+    });
+    const user = { fullName: 'حساب اختبار السياسة', email: 'policy-test@akhbar.tv', role: 'JOURNALIST' };
+    expect((await admin.post('/api/v1/users').set(headers).send({ user, password: 'Ab!MissingWords99' })).status).toBe(400);
+    const acceptedPassword = 'Qx! مادة مقطع ٩';
+    expect((await admin.post('/api/v1/users').set(headers).send({ user, password: acceptedPassword })).status).toBe(201);
+    const change = (newPassword: string) => staff.post('/api/v1/auth/change-password').set(headers).send({
+      currentPassword: DEMO_PASSWORD, newPassword,
+    });
+    expect((await change('نص عربي طويل ٩ !')).status).toBe(400);
+    expect((await change(acceptedPassword)).status).toBe(200);
+    const issued = await admin.post('/api/v1/users/' + info.body.user.id + '/password').set(headers).send({ generate: true });
+    expect(issued.status).toBe(200);
+    expect(issued.body.password.trim().split(/\s+/u)).toHaveLength(3);
+    expect(issued.body.password).toMatch(/[A-Z]/);
+    expect(issued.body.password).toMatch(/[a-z]/);
+    expect(issued.body.password).toMatch(/[0-9]/);
+    expect(issued.body.password).toMatch(/[!@#%+=?]/);
+  } finally { server.close(); }
+});

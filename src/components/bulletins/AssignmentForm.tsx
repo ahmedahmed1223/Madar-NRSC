@@ -13,6 +13,7 @@ import { useFormDraft } from '../../hooks/useFormDraft';
 import { assignmentScope } from '../../shared/assignmentScope';
 import type { WorkReminderOptions } from '../../shared/workReminders';
 import { WorkReminderFields } from '../common/WorkReminderFields';
+import { ContextualAssignmentButton } from '../tasks/ContextualAssignmentButton';
 
 type Target = { kind: 'BULLETIN'; id: string; title: string; stories: BulletinStory[] } | { kind: 'EPISODE'; id: string; title: string; segments?: readonly { id: string; title: string }[] };
 
@@ -39,12 +40,15 @@ export function ProductionAssignmentForm({ target }: { target: Target }) {
   const recovery = useFormDraft(`${draftScope}:${apiService.getCurrentUser().id}:${target.id}`, open,
     { storyId, title, assignee, due, reminderOptions, duty }, value => { setStoryId(value.storyId); setTitle(value.title); setAssignee(value.assignee); setDue(value.due); setReminderOptions(value.reminderOptions); setDuty(isProductionDuty(value.duty) ? value.duty : ''); });
   const currentUser = apiService.getCurrentUser();
-  if (!RbacService.hasPermission(currentUser, 'tasks.create_assign')) return null;
+  if (!RbacService.hasPermission(currentUser, 'tasks.create_assign')) {
+    return <ContextualAssignmentButton user={currentUser} kind={target.kind} id={target.id} />;
+  }
   const settings = apiService.getSettings();
   const scope = assignmentScope(currentUser, settings);
   const location = assignmentLocationLabels(settings);
   const eligibleUsers = apiService.getUsers().filter(user => !scope.errorFor(user));
   return <>
+    <ContextualAssignmentButton user={currentUser} kind={target.kind} id={target.id} />
     <button type="button" className="flex items-center gap-1 min-h-11 sm:min-h-9 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50" onClick={() => { pendingId.current = undefined; setError(''); setOpen(true); }}><ClipboardPlus className="w-4 h-4" /> {label}</button>
     <FormPage isOpen={open} draft={recovery} onClose={() => { if (saving) return false; setOpen(false); }} title={label}>
       <form aria-keyshortcuts="Control+S Meta+S Control+Enter Meta+Enter" onKeyDown={e => {

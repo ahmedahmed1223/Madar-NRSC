@@ -26,8 +26,8 @@ test('photography logs reuse an assignment, keep drafts and support scoped revie
     await page.goto('/work-log');
     await expect(page.getByLabel('تاريخ العمل', { exact: true })).toHaveValue(/^\d{4}-\d\d-\d\d$/);
     await page.getByRole('button', { name: 'إضافة إنجاز', exact: true }).click();
-    await page.getByRole('combobox', { name: 'ربط بمهمة أو تكليف قائم', exact: true }).selectOption('task');
-    await page.getByRole('combobox', { name: 'السجل', exact: true }).selectOption(assignment!.id);
+    await page.getByRole('combobox', { name: 'ربط بمهمة أو تكليف قائم (اختياري)', exact: true }).selectOption('task');
+    await page.getByRole('combobox', { name: 'السجل المرتبط', exact: true }).selectOption(assignment!.id);
     await expect(page.getByLabel('عنوان المهمة *', { exact: true })).toHaveValue(assignment!.prefill!.title);
     await page.getByLabel('عنوان المهمة *', { exact: true }).fill('توثيق تصوير الليلة');
     await page.getByRole('combobox', { name: 'المناوبة *', exact: true }).selectOption('ليلية');

@@ -1,4 +1,4 @@
-import type { CloudProviderId } from '../shared/storage';
+import type { CloudProviderId, MediaStoragePlace } from '../shared/storage';
 import type { MediaType } from '../types';
 import { apiFetch, ApiError } from './http';
 
@@ -8,7 +8,10 @@ export interface UploadedFile {
   mimeType: string;
   sizeBytes: number;
   originalName: string;
+  storageLocation?: MediaStoragePlace;
 }
+
+export interface UploadStorageChoice { id: string; folder: string; binding?: string }
 
 const RESUMABLE_ENDPOINT = '/api/v1/media/resumable';
 const RESUMABLE_MIN_BYTES = 8 * 1024 * 1024;
@@ -42,7 +45,7 @@ export interface ResumableMediaSource {
   slice(start: number, end: number): { arrayBuffer(): Promise<ArrayBuffer> };
 }
 
-async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, onProgress?: (percent: number) => void, headers?: Record<string, string>, destination?: { id: string; folder: string }, clientUploadId?: string): Promise<UploadedFile> {
+async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, onProgress?: (percent: number) => void, headers?: Record<string, string>, destination?: UploadStorageChoice, clientUploadId?: string, registerInLibrary?: boolean): Promise<UploadedFile> {
   let cursor: UploadCursor | undefined;
   const requestSignal = () => clientUploadId ? AbortSignal.any([signal, AbortSignal.timeout(90_000)]) : signal;
   const known = resumeIds.get(file);
@@ -56,7 +59,7 @@ async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, 
   }
   if (!cursor) {
     cursor = (await apiFetch<{ data: UploadCursor }>(RESUMABLE_ENDPOINT, {
-      method: 'POST', signal: requestSignal(), headers, json: { name: file.name, mimeType: file.type, size: file.size, destination, clientUploadId },
+      method: 'POST', signal: requestSignal(), headers, json: { name: file.name, mimeType: file.type, size: file.size, destination, clientUploadId, registerInLibrary },
     })).data;
     rememberResume(file, cursor.id);
   }
@@ -89,9 +92,9 @@ async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, 
   return data;
 }
 
-export function uploadQueuedMedia(file: ResumableMediaSource, scope: { queueId: string; userId: string; dbId?: string }, signal: AbortSignal, onProgress?: (percent: number) => void) {
+export function uploadQueuedMedia(file: ResumableMediaSource, scope: { queueId: string; userId: string; dbId?: string; destination?: UploadStorageChoice }, signal: AbortSignal, onProgress?: (percent: number) => void) {
   if (!globalThis.crypto?.subtle) throw new Error('الرفع الميداني يتطلب اتصال HTTPS');
-  return resumeMediaFile(file, signal, onProgress, fieldUploadHeaders(scope), undefined, scope.queueId);
+  return resumeMediaFile(file, signal, onProgress, fieldUploadHeaders(scope), scope.destination, scope.queueId);
 }
 
 export function fieldUploadHeaders(scope: { userId: string; dbId?: string }): Record<string, string> {
@@ -105,9 +108,9 @@ export async function discardQueuedMedia(scope: { queueId: string; userId: strin
   });
 }
 
-export async function uploadDestinationFile(file: File, destination: { id: string; folder: string }, userId: string, signal: AbortSignal, onProgress: (percent: number) => void) {
+export async function uploadDestinationFile(file: File, destination: UploadStorageChoice, userId: string, signal: AbortSignal, onProgress: (percent: number) => void, registerInLibrary = false) {
   if (!globalThis.crypto?.subtle) throw new Error('استخدم اتصال HTTPS لاستكمال رفع الملفات');
-  const input = new Blob([JSON.stringify([userId, destination, file.name, file.type, file.size, file.lastModified]),
+  const input = new Blob([JSON.stringify([userId, destination, file.name, file.type, file.size, file.lastModified, ...(registerInLibrary ? ['library'] : [])]),
     file.slice(0, 64 * 1024), file.slice(Math.max(0, file.size - 64 * 1024))]);
   const hash = await crypto.subtle.digest('SHA-256', await input.arrayBuffer());
   const key = 'madar.storage.upload.' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -116,7 +119,7 @@ export async function uploadDestinationFile(file: File, destination: { id: strin
     const known = sessionStorage.getItem(key);
     if (known) resumeIds.set(file, known);
   } catch { /* Browsers that block session storage support resume in the open dialog. */ }
-  return resumeMediaFile(file, signal, onProgress, undefined, destination);
+  return resumeMediaFile(file, signal, onProgress, undefined, destination, undefined, registerInLibrary);
 }
 
 export const ACCEPTED_UPLOAD_TYPES = [

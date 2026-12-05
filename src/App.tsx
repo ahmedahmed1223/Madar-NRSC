@@ -62,6 +62,7 @@ import { configureDateFormat, onDateFormat } from './shared/dateFormat';
 import { applyColorPalette } from './services/theme';
 import { CloudDownload } from 'lucide-react';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
+import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const MediaLibraryArchive = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.MediaLibraryArchive })));
 
@@ -69,9 +70,17 @@ interface AppProps {
   onLogout: () => void;
   onChangePassword: () => void;
   onOpenOfflineWorkLog: (tab?: OfflinePersonalTab) => void;
+  offlineReadiness: OfflineWorkspaceReadiness;
 }
 
-export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }: AppProps) {
+const offlineReadinessLabel: Record<OfflineWorkspaceReadiness, string> = {
+  preparing: 'جارٍ تجهيز بيانات العمل على الجهاز…',
+  ready: 'بيانات العمل جاهزة على هذا الجهاز',
+  manual: 'يُفتح العمل دون اتصال يدويًا',
+  unavailable: 'تعذّر تجهيز بيانات الجهاز تلقائيًا',
+};
+
+export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, offlineReadiness }: AppProps) {
   const [activeNav, setActiveNavState] = useState('dashboard');
   const activeNavRef = useRef(activeNav);
   activeNavRef.current = activeNav;
@@ -974,7 +983,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog }
             {screenAllowed && (<>
             <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
             {['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
-              <div className="flex justify-end pb-3">
+              <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-3">
+                <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel[offlineReadiness]}</span>
                 <button type="button" onClick={() => onOpenOfflineWorkLog(
                   activeNav === 'personal-tasks' ? 'tasks' : activeNav === 'personal-notes' ? 'notes' : activeNav === 'my-roster' ? 'roster' : 'achievements',
                 )} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">

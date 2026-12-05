@@ -6,6 +6,8 @@ import { newId } from '../shared/ids';
 import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, sendErrorAfterDrain, type StagedUploadPersistence, UploadError, uploadsDir } from './uploads';
 import type { NewsroomDatabase, UploadRecord } from './db';
 import { logger } from './logger';
+import type { MediaStoragePlace } from '../shared/storage';
+import { managedMediaPlace, managedMediaReference, registerManagedDestination } from './managedMediaDestination';
 
 const CHUNK_BYTES = 2 * 1024 * 1024;
 const STAGE_TTL = 2 * 60 * 60 * 1000;
@@ -38,6 +40,7 @@ interface Stage {
   offset: number;
   touchedAt: number;
   destination?: ResumableDestination;
+  registerInLibrary?: boolean;
   completed?: ReturnType<typeof uploaded>;
 }
 
@@ -45,8 +48,9 @@ function safeUploadName(value: unknown) {
   return path.basename(typeof value === 'string' ? value : '').replace(/[\u0000-\u001f]/g, '').slice(0, 200) || 'file';
 }
 
-function uploaded(record: UploadRecord) {
-  return { id: record.id, url: `${MEDIA_FILE_URL_PREFIX}${record.id}`, mimeType: record.mimeType, sizeBytes: record.sizeBytes, originalName: record.originalName };
+function uploaded(record: UploadRecord, storageLocation?: MediaStoragePlace) {
+  return { id: record.id, url: `${MEDIA_FILE_URL_PREFIX}${record.id}`, mimeType: record.mimeType, sizeBytes: record.sizeBytes, originalName: record.originalName,
+    ...(storageLocation && { storageLocation }) };
 }
 
 export function createResumableUploadRouter(
@@ -57,7 +61,8 @@ export function createResumableUploadRouter(
   persistence?: () => StagedUploadPersistence | undefined,
   remote?: {
     choose: (req: Request) => ResumableDestination | undefined;
-    complete: (destination: ResumableDestination, req: Request, record: UploadRecord, localFile: string) => Promise<string>;
+    complete: (destination: ResumableDestination, req: Request, record: UploadRecord, localFile: string, registerInLibrary: boolean) =>
+      Promise<{ url: string; name: string; location: MediaStoragePlace }>;
   },
 ): express.Router {
   const router = express.Router();
@@ -117,19 +122,23 @@ export function createResumableUploadRouter(
   }
 
   router.post('/', (req, res) => {
-    const { name, mimeType, size, clientUploadId } = req.body ?? {};
+    const { name, mimeType, size, clientUploadId, registerInLibrary } = req.body ?? {};
     if (typeof mimeType !== 'string' || !Object.prototype.hasOwnProperty.call(ALLOWED_UPLOAD_TYPES, mimeType)) throw new UploadError(415, 'نوع الملف غير مدعوم');
     if (!Number.isSafeInteger(size) || size <= 0) throw new UploadError(400, 'حجم الملف غير صالح');
     if (size > maxBytes) throw new UploadError(413, 'حجم الملف أكبر من الحد المسموح');
     const fieldId = clientUploadId === undefined ? undefined : fieldStageId(req, clientUploadId);
     const originalName = safeUploadName(name);
+    const destination = remote?.choose(req);
+    const sameDestination = (previous?: ResumableDestination) =>
+      previous?.id === destination?.id && previous?.folder === destination?.folder && previous?.binding === destination?.binding;
     if (fieldId) {
       const ready = db.getUpload(fieldId);
       if (ready?.scope === 'media' && ready.uploadedBy === requestOwner(req)) {
         if (ready.sizeBytes !== size || ready.mimeType !== mimeType || ready.originalName !== originalName) {
           throw new UploadError(409, 'اختر الملف الأصلي المرتبط بهذه العملية');
         }
-        res.json({ data: { id: fieldId, offset: size, chunkBytes: CHUNK_BYTES, completed: uploaded(ready) } });
+        if (!sameDestination(managedMediaReference(db, ready))) throw new UploadError(409, 'تغيّرت وجهة هذا الرفع الميداني');
+        res.json({ data: { id: fieldId, offset: size, chunkBytes: CHUNK_BYTES, completed: uploaded(ready, managedMediaPlace(db, req, ready)) } });
         return;
       }
       const previous = loadStage(fieldId);
@@ -137,6 +146,7 @@ export function createResumableUploadRouter(
         if (previous.owner !== requestOwner(req) || previous.size !== size || previous.mimeType !== mimeType || previous.originalName !== originalName) {
           throw new UploadError(409, 'اختر الملف الأصلي المرتبط بهذه العملية');
         }
+        if (!sameDestination(previous.destination)) throw new UploadError(409, 'تغيّرت وجهة هذا الرفع الميداني');
         res.json({ data: { id: fieldId, offset: previous.offset, chunkBytes: CHUNK_BYTES, completed: previous.completed } });
         return;
       }
@@ -158,8 +168,8 @@ export function createResumableUploadRouter(
     if (pending.filter(stage => stage.owner === owner).length >= 2 || pending.length >= 32 || pending.reduce((total, stage) => total + stage.size, 0) + size > 4 * maxBytes) {
       throw new UploadError(429, 'مساحة الرفع المؤقت مشغولة. أكمل رفعاً سابقاً أو ألغِه ثم أعد المحاولة.');
     }
-    const destination = fieldId ? undefined : remote?.choose(req);
-    const stage = { destination, id: fieldId ?? newId('upl'), owner, originalName, mimeType, size, offset: 0, touchedAt: Date.now() };
+    const stage = { destination, registerInLibrary: !!fieldId || registerInLibrary === true, id: fieldId ?? newId('upl'),
+      owner, originalName, mimeType, size, offset: 0, touchedAt: Date.now() };
     try {
       fs.writeFileSync(bytesPath(stage.id), Buffer.alloc(0), { flag: 'wx' });
       writeStage(stage);
@@ -172,7 +182,7 @@ export function createResumableUploadRouter(
 
   router.get('/:id', (req, res) => {
     const completed = ownedCompletedUpload(req);
-    if (completed) { res.json({ data: { id: completed.id, offset: completed.sizeBytes, chunkBytes: CHUNK_BYTES, completed: uploaded(completed) } }); return; }
+    if (completed) { res.json({ data: { id: completed.id, offset: completed.sizeBytes, chunkBytes: CHUNK_BYTES, completed: uploaded(completed, managedMediaPlace(db, req, completed)) } }); return; }
     const stage = ownedStage(req);
     res.json({ data: { id: stage.id, offset: stage.offset, chunkBytes: CHUNK_BYTES, completed: stage.completed } });
   });
@@ -204,7 +214,7 @@ export function createResumableUploadRouter(
 
   router.post('/:id/complete', async (req, res) => {
     const existing = ownedCompletedUpload(req);
-    if (existing) { res.json({ data: uploaded(existing) }); return; }
+    if (existing) { res.json({ data: uploaded(existing, managedMediaPlace(db, req, existing)) }); return; }
     const stage = ownedStage(req);
     if (stage.completed) { res.json({ data: stage.completed }); return; }
     if (inFlight.has(stage.id) || stage.offset !== stage.size) throw new UploadProgressChanged('لم يكتمل رفع الملف بعد');
@@ -223,8 +233,16 @@ export function createResumableUploadRouter(
       if (stage.destination) {
         if (!remote) throw new UploadError(409, 'لم تعد وجهة الرفع متاحة');
         writeStage({ ...stage, touchedAt: Date.now() });
-        const url = await remote.complete(stage.destination, req, record, awaitingRegistration);
-        const completed = { ...uploaded(record), url };
+        const registered = stage.registerInLibrary === true;
+        const { url, name, location } = await remote.complete(stage.destination, req, record, awaitingRegistration, registered);
+        if (registered) {
+          registerManagedDestination(db, record, { ...stage.destination, name });
+          try { removeStage(stage.id); }
+          catch (error) { logger.warn('upload staging cleanup failed', { id: record.id, error: String(error) }); }
+          res.json({ data: uploaded(record, location) });
+          return;
+        }
+        const completed = { ...uploaded(record, location), url };
         writeStage({ ...stage, completed, touchedAt: Date.now() });
         await fs.promises.rm(part, { force: true }).catch(() => undefined);
         res.json({ data: completed });

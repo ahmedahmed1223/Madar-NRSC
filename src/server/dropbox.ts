@@ -25,6 +25,7 @@ interface DropboxAccount {
   id?: string;
   teamMemberId?: string;
   rootNamespaceId?: string;
+  teamSpace?: boolean;
 }
 
 type DropboxRequest = { headers?: Record<string, string>; body?: any; duplex?: 'half'; signal?: AbortSignal };
@@ -240,7 +241,7 @@ export class DropboxClient {
     if (this.creds.teamRootNamespaceId && this.creds.teamRootNamespaceId !== rootNamespaceId) {
       throw new DropboxError(409, 'تغيّر جذر مساحة Dropbox. تحقق من مسارات ملفات المكتبة ثم جدّد الربط.', 'invalid_root');
     }
-    return { name, id: body?.account_id, teamMemberId, rootNamespaceId };
+    return { name, id: body?.account_id, teamMemberId, rootNamespaceId, teamSpace: root?.['.tag'] === 'team' };
   }
 
   private async teamAccount(signal: AbortSignal, memberId?: string): Promise<DropboxAccount> {

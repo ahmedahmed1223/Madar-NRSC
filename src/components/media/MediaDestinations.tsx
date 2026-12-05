@@ -7,12 +7,13 @@ import { matchesQuery } from '../../shared/search';
 import { confirmDialog, promptDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import { departmentsOf } from '../../shared/departments';
-import { ALL_STORAGE_STATIONS, storageDestinationServesStation, type StorageDestinationScope } from '../../shared/storage';
+import { ALL_STORAGE_STATIONS, storageDestinationServesStation, type NamedMediaDestination, type StorageDestinationScope } from '../../shared/storage';
 import { findUserRole } from '../../shared/rbac';
 import { RbacService } from '../../services/rbacService';
 import { stationsOf, stationGroupsOf, stationScope } from '../../shared/stations';
+import { plannedDestinationPlace, StoragePlaceLine } from './MediaStoragePlace';
 
-interface Destination extends StorageDestinationScope { id: string; label: string; provider: 'dropbox' | 'gdrive' | 'smb'; writable: boolean; canRemoveFolders?: boolean }
+interface Destination extends StorageDestinationScope, NamedMediaDestination { canRemoveFolders?: boolean }
 interface Entry { name: string; folder: boolean; size: number; modifiedAt: string; ambiguous?: boolean }
 interface Recipient { type: 'user' | 'department'; id: string }
 const kinds = { video: 'الفيديو', audio: 'الصوت', image: 'الصور', document: 'الوثائق' };
@@ -33,7 +34,7 @@ const actions: Record<string, string> = {
 const query = (folder: string) => new URLSearchParams({ folder }).toString();
 const explain = (error: unknown) => error instanceof Error ? error.message : 'تعذر إتمام الإجراء';
 
-export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, userId, onImport, initial }: { onClose: () => void; onConfigure?: () => void; canManage: boolean; isAdmin: boolean; userId: string; initial?: { id: string; folder: string }; onImport?: (file: UploadedFile) => void }) {
+export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, userId, onImport, initial }: { onClose: () => void; onConfigure?: () => void; canManage: boolean; isAdmin: boolean; userId: string; initial?: { id: string; folder: string }; onImport?: (file: UploadedFile, provider: Destination['provider']) => void }) {
   const [destinations, setDestinations] = useState<Destination[]>();
   const [id, setId] = useState('');
   const [folder, setFolder] = useState('');
@@ -111,9 +112,9 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
     setError('');
     setNotice('');
     try {
-      await uploadDestinationFile(file, { id, folder }, userId, controller.signal, setPercent);
+      const uploaded = await uploadDestinationFile(file, { id, folder, binding: destination.binding }, userId, controller.signal, setPercent);
       setFile(undefined);
-      setNotice('اكتمل حفظ الملف في الوجهة المحددة');
+      setNotice('اكتمل حفظ الملف · ' + (uploaded.storageLocation?.path || file.name));
       refresh();
     } catch (error) {
       setError(controller.signal.aborted ? 'توقف الرفع. استأنفه من آخر جزء أكّده الخادم.' : explain(error));
@@ -161,6 +162,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
           </label>
           <button type="button" className={button} disabled={busy} onClick={refresh} title="تحديث المجلد" aria-label="تحديث المجلد"><RefreshCw size={16} aria-hidden /></button>
         </div>
+        <p className="text-sm text-slate-700"><StoragePlaceLine place={plannedDestinationPlace(destination, folder)} /></p>
         <nav aria-label="مسار المجلد" className="flex flex-wrap items-center gap-1.5 text-sm">
           <button type="button" className={button} disabled={busy || !!file || !folder} onClick={() => changeFolder('')}>المجلد الرئيسي</button>
           {folder.split('/').filter(Boolean).map((part, i, all) => <button type="button" className={button} key={i} disabled={busy || !!file || i === all.length - 1} onClick={() => changeFolder(all.slice(0, i + 1).join('/'))}>{part}</button>)}
@@ -229,7 +231,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
                 setBusy(true);
                 setError('');
                 setNotice('جارٍ نقل المادة إلى مكتبة الوسائط…');
-                try { onImport((await apiFetch<{ data: UploadedFile }>(path + '/import', { method: 'POST', json: { folder, name: entry.name } })).data); }
+                try { onImport((await apiFetch<{ data: UploadedFile }>(path + '/import', { method: 'POST', json: { folder, name: entry.name } })).data, destination.provider); }
                 catch (error) { setError(explain(error)); }
                 finally { setBusy(false); setNotice(''); }
               }}><FolderInput size={16} aria-hidden /></button>}

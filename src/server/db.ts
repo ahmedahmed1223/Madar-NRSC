@@ -1444,6 +1444,7 @@ export class NewsroomDatabase {
   deleteUpload(id: string) {
     this.db.prepare('DELETE FROM uploads WHERE id = ?').run(id);
     this.deleteCopies(id);
+    this.db.prepare('DELETE FROM meta WHERE key = ?').run('storage.upload.destination.' + id);
   }
 
   uploadsSummary(): { files: number; bytes: number } {

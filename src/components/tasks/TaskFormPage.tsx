@@ -12,12 +12,16 @@ import { BLOCKED_REASON_LIMIT, INITIAL_STATUS_OPTIONS } from './taskUiHelpers';
 import { useFormDraft } from '../../hooks/useFormDraft';
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
 import { TaskTemplatePicker } from './TaskTemplatePicker';
+import { AssignmentReferencePicker, AssignmentReview, AssignmentStepHeading, type AssignmentStep } from './TaskAssignmentWizard';
+import type { AssignmentReference } from '../../services/taskAssignmentReferences';
 import { confirmDialog } from '../../services/dialogs';
 import { dataStore } from '../../services/dataStore';
 import { apiService } from '../../services/api';
 import type { MessageTaskOrigin } from '../../services/messageWorkspace';
 import { formatAssigneeOptionLabel, type AssigneeLoadInfo } from '../../services/taskBoard';
 import { fromLocalInputValue, toLocalInputValue } from '../../shared/dates';
+import { appLocale, zoneOptions } from '../../shared/dateFormat';
+import { priorityLabel } from '../../shared/labels';
 import type { Department } from '../../shared/departments';
 import { newId } from '../../shared/ids';
 import {
@@ -37,6 +41,8 @@ export interface TaskFormPageProps {
   isOpen: boolean;
   editingTask: EditorialTask | null;
   messageOrigin: MessageTaskOrigin | null;
+  guidedAssignment?: boolean;
+  assignmentOrigin?: AssignmentReference | null;
   onClose: () => void;
   onDelegated?: (id: string) => void;
   currentUser: User;
@@ -63,6 +69,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   isOpen,
   editingTask,
   messageOrigin,
+  guidedAssignment,
+  assignmentOrigin,
   onClose,
   onDelegated,
   currentUser,
@@ -92,7 +100,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
         ? assignableUsers[0]?.id || ''
         : currentUser.id;
 
-  const [title, setTitle] = useState(() => editingTask?.title ?? messageOrigin?.suggestedTitle ?? '');
+  const [title, setTitle] = useState(() => editingTask?.title ?? messageOrigin?.suggestedTitle ?? assignmentOrigin?.title ?? '');
   const [description, setDescription] = useState(() => editingTask?.description || '');
   const [priority, setPriority] = useState<NewsPriority>(() => editingTask?.priority || 'NORMAL');
   const [categoryId, setCategoryId] = useState(() => editingTask ? (editingTask.categoryId || '') : (activeCategories[0]?.id || ''));
@@ -112,16 +120,29 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, TaskCustomFieldValue>>(() => editingTask?.customFieldValues || {});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const guided = guidedAssignment && canAssign && !editingTask;
+  const [step, setStep] = useState<AssignmentStep>(0);
+  const [templateMode, setTemplateMode] = useState(false);
+  const [appliedTemplate, setAppliedTemplate] = useState('');
+  const [reference, setReference] = useState<AssignmentReference | null>(assignmentOrigin ?? null);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
+  const focusStep = useRef(false);
+  useEffect(() => {
+    if (!focusStep.current) return;
+    stepHeading.current?.focus();
+    focusStep.current = false;
+  }, [step]);
   // Keep the draft identity stable while the save is pending.
   const [initialTaskId] = useState(() => editingTask ? undefined : newId('tsk'));
   const newTaskId = useRef(initialTaskId);
   const [queued, setQueued] = useState<{ id: string; snapshot: string } | null>(null);
   const [confirmedSnapshot, setConfirmedSnapshot] = useState('');
-  const formValues = { pendingTaskId: newTaskId.current, title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds };
+  const formValues = { pendingTaskId: newTaskId.current, title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds, reference, appliedTemplate };
   const snapshot = JSON.stringify(formValues);
 
   const draft = useFormDraft(
-    `task:${currentUser.id}:${editingTask?.id || (messageOrigin ? `message:${messageOrigin.channel}:${messageOrigin.messageId}` : 'new')}`,
+    `task:${currentUser.id}:${editingTask?.id || (messageOrigin ? `message:${messageOrigin.channel}:${messageOrigin.messageId}` :
+      assignmentOrigin ? `context:${assignmentOrigin.kind}:${assignmentOrigin.id}` : 'new')}`,
     isOpen,
     formValues,
     (value) => {
@@ -142,8 +163,11 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       setReminderOptions(value.reminderOptions);
       setRecurrence(value.recurrence);
       setDependsOnTaskIds(Array.isArray(value.dependsOnTaskIds) ? value.dependsOnTaskIds : []);
+      setReference(value.reference || null);
+      setAppliedTemplate(value.appliedTemplate || '');
+      setTemplateMode(Boolean(value.appliedTemplate));
     },
-    ['pendingTaskId'],
+    ['pendingTaskId', 'reference', 'appliedTemplate'],
   );
 
   useEffect(() => {
@@ -176,6 +200,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     if (tmpl.checklist?.length) {
       setChecklist(tmpl.checklist.map((text) => ({ id: newId('chk'), text, done: false })));
     }
+    setAppliedTemplate(tmpl.name);
+    setSaveError('');
   };
 
   const handleAddChecklistItem = () => {
@@ -193,8 +219,39 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [openedVersion] = useState(() => editingTask && dataStore.confirmedRow('tasks', editingTask.id)?.v);
   const lease = useEditLock('tasks', editingTask?.id, isOpen && !!editingTask && canAssign);
   const leaseBlocked = lease.status === 'locked' || lease.status === 'acquiring';
-  const handleSubmit = async (e: React.FormEvent) => {
+  const effectiveAssigneeId = canCreateOwn && !editingTask ? currentUser.id : assigneeId;
+  const allowPool = canAssign && workflow?.allowSelfClaim === true;
+  const originalAssignee = taskAssigneeId(editingTask);
+  const assignee = effectiveAssigneeId
+    ? (effectiveAssigneeId === originalAssignee ? allUsers : assignableUsers).find(u => u.id === effectiveAssigneeId)
+    : undefined;
+  const deadline = fromLocalInputValue(dueDate);
+  const assigneeError = !assignee && !(allowPool && !effectiveAssigneeId) ? 'اختر مسؤولًا نشطًا عن المهمة.' :
+    !assignee && teamIds && !activeDepartments.some(department => department.id === departmentId) ? 'اختر قسمًا ضمن نطاق إدارتك.' : '';
+  const moveToStep = (next: AssignmentStep) => {
+    focusStep.current = true;
+    setSaveError('');
+    setStep(next);
+  };
+  const customFieldError = (phase: 'create' | 'complete' | 'update') =>
+    customFieldsValueError(customFields, customFieldValues, phase, categoryId || undefined);
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (guided && step === 0) {
+      const error = templateMode && !appliedTemplate ? 'اختر قالبًا للمهمة أو استخدم الوضع الحر.' :
+        !title.trim() ? 'أدخل عنوان المهمة.' : customFieldError('create');
+      if (error) setSaveError(error);
+      else if (e.currentTarget.reportValidity()) moveToStep(1);
+      return;
+    }
+    if (guided && step === 1) {
+      const error = assigneeError || (!deadline ? 'حدد موعد تسليم صالحًا.' : '') ||
+        (status === 'BLOCKED' && workflow?.requireBlockedReason && !blockedReason.trim() ? 'أدخل سبب توقف المهمة.' : '') ||
+        (workflow?.requireDeliverableOrNote && (status === 'IN_REVIEW' || status === 'COMPLETED') && !deliveryNote.trim() ? 'أدخل ملاحظة التسليم.' : '');
+      if (error) setSaveError(error);
+      else moveToStep(2);
+      return;
+    }
     if (leaseBlocked || !title.trim() || saving || !(editingTask ? canManage(editingTask) : canCreateTask)) return;
     const reason = blockedReason.trim();
     const current = editingTask && apiService.getTasks().find(item => item.id === editingTask.id);
@@ -210,28 +267,16 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       setSaveError('الحالة المختارة غير متاحة لهذه المهمة. اختر حالة من القائمة.');
       return;
     }
-    const effectiveAssigneeId = canCreateOwn && !editingTask ? currentUser.id : assigneeId;
-    const allowPool = canAssign && workflow?.allowSelfClaim === true;
-    const originalAssignee = taskAssigneeId(editingTask);
-    const assignee = effectiveAssigneeId
-      ? (effectiveAssigneeId === originalAssignee ? allUsers : assignableUsers).find(u => u.id === effectiveAssigneeId)
-      : undefined;
-    if (!assignee && !(allowPool && !effectiveAssigneeId)) {
-      setSaveError('اختر مسؤولًا نشطًا عن المهمة.');
+    if (assigneeError) {
+      setSaveError(assigneeError);
       return;
     }
-    const deadline = fromLocalInputValue(dueDate);
     if (!deadline) {
       setSaveError('حدد موعد تسليم صالحًا.');
       return;
     }
     const enteringComplete = editingTask && normalizeTaskStatus(editingTask.status) !== status && (status === 'IN_REVIEW' || status === 'COMPLETED');
-    const cfError = customFieldsValueError(
-      customFields,
-      customFieldValues,
-      !editingTask ? 'create' : enteringComplete ? 'complete' : 'update',
-      categoryId || undefined,
-    );
+    const cfError = customFieldError(!editingTask ? 'create' : enteringComplete ? 'complete' : 'update');
     if (cfError) {
       setSaveError(cfError);
       return;
@@ -276,6 +321,10 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           relatedEntityType: 'MESSAGE',
           relatedEntityId: `${messageOrigin.channel}/entry/${messageOrigin.messageId}`,
           relatedEntityTitle: messageOrigin.label,
+        } : reference && !editingTask ? {
+          relatedEntityType: reference.kind,
+          relatedEntityId: reference.id,
+          relatedEntityTitle: reference.title,
         } : {}),
       });
       if (saved !== false) {
@@ -301,14 +350,40 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       isOpen={isOpen}
       draft={draft}
       onClose={() => { if (saving) return false; onClose(); }}
-      title={editingTask ? 'تعديل المهمة' : canAssign ? 'إسناد مهمة جديدة' : 'مهمة جديدة لنفسي'}
+      title={guided ? 'معالج التكليف' : editingTask ? 'تعديل المهمة' : canAssign ? 'إسناد مهمة جديدة' : 'مهمة جديدة لنفسي'}
       maxWidth="md"
     >
-      <form onSubmit={handleSubmit} aria-busy={saving} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate={guided} aria-busy={saving} className="space-y-4">
         <EditLeaseNotice lease={lease} />
+        {guided && <AssignmentStepHeading step={step} headingRef={stepHeading} />}
         {saveError && <p role="alert" className="text-sm font-semibold text-rose-700">{saveError}</p>}
         <fieldset disabled={saving} className="space-y-4">
-          <div>
+          {guided && step === 0 && <>
+            <fieldset className="space-y-2">
+              <legend className="mb-1 text-sm font-bold text-slate-700">طريقة إعداد التكليف</legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-semibold has-[:checked]:border-blue-400 has-[:checked]:bg-blue-50">
+                  <input type="radio" name="assignment-mode" checked={!templateMode} className="size-4 accent-blue-700" onChange={() => {
+                    setTemplateMode(false);
+                    setAppliedTemplate('');
+                    setSaveError('');
+                  }} /> الوضع الحر
+                </label>
+                <label className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-semibold has-[:checked]:border-blue-400 has-[:checked]:bg-blue-50 has-[:disabled]:text-slate-500">
+                  <input type="radio" name="assignment-mode" checked={templateMode} disabled={!matchingTemplates.length}
+                    className="size-4 accent-blue-700" onChange={() => { setTemplateMode(true); setSaveError(''); }} /> من قالب
+                </label>
+              </div>
+              {templateMode && matchingTemplates.length > 0 && <TaskTemplatePicker templates={matchingTemplates} categories={activeCategories} onApply={applyTemplate} />}
+              {templateMode && appliedTemplate && <p className="text-sm text-slate-700">القالب المطبّق <strong>{appliedTemplate}</strong></p>}
+            </fieldset>
+            {messageOrigin ? <p className="text-sm text-slate-700">الرسالة المرتبطة <strong>{messageOrigin.label}</strong></p> :
+              <AssignmentReferencePicker value={reference} onChange={next => {
+                setReference(next);
+                if (next && (!title.trim() || title === reference?.title)) setTitle(next.title);
+              }} />}
+          </>}
+          {(!guided || step === 0) && <div>
             <div className="flex items-center justify-between mb-1">
               <label htmlFor="task-title-input" className="block text-xs font-bold text-slate-700">عنوان المهمة *</label>
               {title && (
@@ -330,11 +405,11 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               placeholder="مثال: تجهيز التقرير أو متابعة طلب القسم"
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:ring-2 focus:ring-blue-500"
             />
-            {!editingTask && matchingTemplates.length > 0 && <TaskTemplatePicker templates={matchingTemplates} categories={activeCategories}
+            {!guided && !editingTask && matchingTemplates.length > 0 && <TaskTemplatePicker templates={matchingTemplates} categories={activeCategories}
               onApply={applyTemplate} />}
-          </div>
+          </div>}
 
-          <div>
+          {(!guided || step === 0) && <div>
             <label htmlFor="task-desc-textarea" className="block text-xs font-bold text-slate-700 mb-1">التفاصيل والتوجيهات</label>
             <textarea
               id="task-desc-textarea"
@@ -344,10 +419,10 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               placeholder="وصف المطلوب، الخطوات الأساسية، وأي ملاحظات تنفيذية..."
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500"
             />
-          </div>
+          </div>}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
+          {(!guided || step !== 2) && <div className={guided ? '' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}>
+            {(!guided || step === 0) && <div>
               <label htmlFor="task-category-select" className="block text-xs font-bold text-slate-700 mb-1">تصنيف المهمة</label>
               <select
                 id="task-category-select"
@@ -360,9 +435,9 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                   <option key={cat.id} value={cat.id}>{cat.name}</option>
                 ))}
               </select>
-            </div>
+            </div>}
 
-            <div>
+            {(!guided || step === 1) && <div>
               <label htmlFor="task-assignee-input" className="block text-xs font-bold text-slate-700 mb-1">المسؤول المكلّف</label>
               {canCreateOwn && !editingTask ? (
                 <input
@@ -392,9 +467,10 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                   ))}
                 </select>
               )}
-            </div>
-          </div>
+            </div>}
+          </div>}
 
+          {(!guided || step === 1) && <>
           {canAssign && workflow?.allowSelfClaim && !assigneeId && activeDepartments.length > 0 && (
             <div>
               <label htmlFor="task-pool-department" className="block text-xs font-bold text-slate-700 mb-1">القسم المستهدف للاستلام</label>
@@ -404,7 +480,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 onChange={(e) => setDepartmentId(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 bg-white"
               >
-                <option value="">متاحة لجميع الأقسام</option>
+                <option value="">{teamIds ? 'اختر القسم المستهدف' : 'متاحة لجميع الأقسام'}</option>
                 {activeDepartments.map((d) => <option key={d.id} value={d.id}>{location.department(d.id) || d.name}</option>)}
               </select>
             </div>
@@ -454,7 +530,9 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           )}
 
           {canAssign && <TaskScheduleFields recurrence={recurrence} onRecurrenceChange={setRecurrence} dependsOnTaskIds={dependsOnTaskIds} onDependenciesChange={setDependsOnTaskIds} tasks={apiService.getTasks()} editingId={editingTask?.id} generated={Boolean(editingTask?.recurrenceSourceId)} disabled={saving} />}
+          </>}
 
+          {(!guided || step === 0) && <>
           {/* Checklist Builder */}
           <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
             <div className="text-xs font-bold text-slate-700">قائمة التحقق ({checklist.length})</div>
@@ -524,7 +602,9 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 onChange={value => setCustomFieldValues(previous => ({ ...previous, [field.id]: value }))} />)}
             </div>
           )}
+          </>}
 
+          {(!guided || step === 1) && <>
           {(workflow?.requireDeliverableOrNote || deliveryNote || status === 'IN_REVIEW' || status === 'COMPLETED') && (
             <div>
               <label htmlFor="task-delivery-note" className="block text-xs font-bold text-slate-700 mb-1">
@@ -581,14 +661,29 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           </div>
 
           <WorkReminderFields value={reminderOptions} onChange={setReminderOptions} />
+          </>}
+          {guided && step === 2 && <AssignmentReview title={title} details={description} rows={[
+            { label: 'الإسناد', value: assignee?.fullName ?? (departmentId ? location.department(departmentId) || 'القسم المحدد' : 'متاحة للاستلام لجميع الأقسام') },
+            { label: 'موعد التسليم', value: deadline && new Date(deadline).toLocaleString(appLocale(), { dateStyle: 'medium', timeStyle: 'short', ...zoneOptions() }) },
+            { label: 'الأولوية', value: priorityLabel(priority) },
+            { label: 'طريقة الإعداد', value: templateMode ? appliedTemplate : 'الوضع الحر' },
+            { label: 'حالة المعالجة', value: INITIAL_STATUS_OPTIONS.find(option => option.value === status)?.label },
+            { label: 'التصنيف', value: activeCategories.find(category => category.id === categoryId)?.name ?? 'بلا تصنيف' },
+            ...((messageOrigin?.label || reference?.title) ? [{ label: 'المحتوى المرتبط', value: messageOrigin?.label || reference?.title }] : []),
+            ...(checklist.length ? [{ label: 'قائمة التحقق', value: <ul className="list-disc ps-4">{checklist.map(item => <li key={item.id}>{item.text}</li>)}</ul> }] : []),
+            ...(dependsOnTaskIds.length ? [{ label: 'التبعيات', value: dependsOnTaskIds.length }] : []),
+          ]} />}
         </fieldset>
         <FormSaveBar draft={draft} saving={saving}
           status={confirmedSnapshot === snapshot ? 'حُفظت المهمة على الخادم' : undefined}>
           <button type="button" disabled={saving} onClick={() => void draft.close(onClose)}
             className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">إلغاء</button>
+          {guided && step !== 0 && <button type="button" disabled={saving}
+            onClick={() => moveToStep(step === 2 ? 1 : 0)}
+            className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">السابق</button>}
           <button type="submit" disabled={leaseBlocked || saving || queued?.snapshot === snapshot}
             className="min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
-            حفظ المهمة
+            {guided ? (step === 2 ? 'تأكيد الإسناد' : 'التالي') : 'حفظ المهمة'}
           </button>
         </FormSaveBar>
       </form>
@@ -598,6 +693,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
 
 export const TaskFormPage: React.FC<TaskFormPageProps> = (props) => {
   if (!props.isOpen) return null;
-  const sessionKey = props.editingTask?.id || (props.messageOrigin ? `msg:${props.messageOrigin.channel}:${props.messageOrigin.messageId}` : 'new');
+  const sessionKey = props.editingTask?.id || (props.messageOrigin ? `msg:${props.messageOrigin.channel}:${props.messageOrigin.messageId}` :
+    props.assignmentOrigin ? `context:${props.assignmentOrigin.kind}:${props.assignmentOrigin.id}` : 'new');
   return <TaskFormBody key={sessionKey} {...props} />;
 };

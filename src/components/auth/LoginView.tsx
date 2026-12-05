@@ -15,9 +15,11 @@ import { PasswordVisibilityButton } from './PasswordFields';
 interface LoginViewProps {
   onLogin: (email: string, password: string, totp?: string, rememberMe?: boolean) => Promise<void>;
   notice?: string | null;
+  automaticOffline: boolean;
+  onAutomaticOfflineChange: (enabled: boolean) => void;
 }
 
-export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice }) => {
+export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automaticOffline, onAutomaticOfflineChange }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -234,6 +236,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice }) => {
               <span id="remember-login-label" className="font-semibold">تذكّرني على هذا الجهاز</span>
               <span id="remember-login-hint" className="text-xs text-slate-600">للأجهزة الخاصة. يفتح مدار جلستك المحفوظة ما دامت صالحة.</span>
             </span>
+          </label>}
+
+          {!needsCode && <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-1 text-sm text-slate-700">
+            <input type="checkbox" checked={!automaticOffline} disabled={isSubmitting}
+              onChange={event => onAutomaticOfflineChange(!event.target.checked)}
+              className="size-5 shrink-0 accent-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" />
+            <span>جهاز مشترك · جهّز العمل دون اتصال يدويًا</span>
           </label>}
 
           {needsCode && (

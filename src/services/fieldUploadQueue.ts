@@ -9,6 +9,7 @@ import {
 import { ApiError, apiFetch } from './http';
 import { ACCEPTED_UPLOAD_TYPES, discardQueuedMedia, fieldUploadHeaders, mediaTypeForMime, uploadQueuedMedia } from './mediaUpload';
 import { notify } from './notify';
+import { storageClient } from './storageClient';
 
 const watchers = new Set<(mode: 'entries' | 'progress') => void>();
 let channel: BroadcastChannel | undefined;
@@ -60,7 +61,7 @@ async function copyFile(entry: FieldUpload, file: File) {
   else await copy();
 }
 
-export async function queueFieldFile(scope: FieldScope, file: File, placement: { folderId?: string | null; context?: FieldUploadContext }) {
+export async function queueFieldFile(scope: FieldScope, file: File, placement: Pick<FieldUpload, 'folderId' | 'context' | 'destination' | 'plannedStorage'>) {
   if (!globalThis.crypto?.subtle || typeof indexedDB === 'undefined') throw new Error('هذا المتصفح لا يتيح حفظ ملفات الرفع محليًا.');
   if (!file.size || !ACCEPTED_UPLOAD_TYPES.includes(file.type)) throw new Error('اختر ملفًا غير فارغ بنوع وسائط مدعوم.');
   const entry: FieldUpload = { ...scope, ...placement, queueId: crypto.randomUUID(), name: file.name,
@@ -128,7 +129,7 @@ async function sendFieldUpload(entry: FieldUpload, parentSignal: AbortSignal) {
   active = { entry, controller, percent: entry.uploaded ? 99 : 0 };
   updateLocal('progress');
   try {
-    const uploaded = entry.uploaded ?? await uploadQueuedMedia(openFieldFile(entry), entry, signal, percent => {
+    let uploaded = entry.uploaded ?? await uploadQueuedMedia(openFieldFile(entry), entry, signal, percent => {
       if (active?.entry.queueId !== entry.queueId) return;
       const next = Math.min(99, percent);
       if (next !== active.percent) {
@@ -136,6 +137,10 @@ async function sendFieldUpload(entry: FieldUpload, parentSignal: AbortSignal) {
         updateLocal('progress');
       }
     });
+    if (!uploaded.storageLocation) {
+      const location = await storageClient.locations(uploaded.id, AbortSignal.any([signal, AbortSignal.timeout(5_000)])).catch(() => undefined);
+      if (location?.primary) uploaded = { ...uploaded, storageLocation: location.primary };
+    }
     const confirmed = await changeFieldUpload(entry, current => ({ ...current, uploaded }));
     if (confirmed?.state !== 'waiting') return;
     signal.throwIfAborted();

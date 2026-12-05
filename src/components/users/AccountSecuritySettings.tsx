@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { securityPolicyFields, type AccountSecurityPolicy } from '../../shared/accountSecurity';
+import { MAX_PASSWORD_WORDS, MIN_PASSWORD_WORDS, PASSWORD_CHARACTER_RULES, passwordCharacterClasses } from '../../shared/passwords';
 import { authClient } from '../../services/authClient';
 import { confirmDialog } from '../../services/dialogs';
 import { Modal } from '../common/Modal';
@@ -30,13 +31,14 @@ export function AccountSecuritySettings({ onClose }: { onClose: () => void }) {
   }, [reload]);
 
   const dirty = JSON.stringify(saved) !== JSON.stringify(policy);
+  const customIncomplete = policy?.complexity === 'custom' && !policy.requiredClasses?.length;
   const close = async () => {
     if (working) return;
     if (!dirty || await confirmDialog({ title: 'تغييرات غير محفوظة', message: 'هل تريد مغادرة سياسة الدخول دون حفظ؟',
       confirmLabel: 'مغادرة دون حفظ', cancelLabel: 'البقاء' })) onClose();
   };
   const save = async () => {
-    if (!policy || !dirty || working) return;
+    if (!policy || !dirty || working || customIncomplete) return;
     setWorking(true);
     setError('');
     setStatus('');
@@ -64,19 +66,46 @@ export function AccountSecuritySettings({ onClose }: { onClose: () => void }) {
                 setPolicy({ ...policy, [key]: event.target.valueAsNumber });
               }} />
           </label>)}
-          <label className="grid min-w-0 gap-1 text-sm font-semibold sm:col-span-2">تعقيد كلمة المرور
+          <label className="grid min-w-0 gap-1 text-sm font-semibold">الحد الأدنى لعدد الكلمات (اختياري)
+            <input type="number" min={MIN_PASSWORD_WORDS} max={MAX_PASSWORD_WORDS} step={1} className={input}
+              value={policy.minWords ?? ''} placeholder="دون حد لعدد الكلمات" aria-describedby="password-word-rule"
+              onChange={event => {
+                setStatus('');
+                setPolicy({ ...policy, minWords: event.target.value ? event.target.valueAsNumber : undefined });
+              }} />
+            <span id="password-word-rule" className="text-xs font-normal text-slate-600">تفصل بين الكلمات مسافات.</span>
+          </label>
+          <label className="grid min-w-0 gap-1 self-start text-sm font-semibold">تعقيد كلمة المرور
             <select className={input} value={policy.complexity} onChange={event => {
               setStatus('');
-              setPolicy({ ...policy, complexity: event.target.value as AccountSecurityPolicy['complexity'] });
+              const complexity = event.target.value as AccountSecurityPolicy['complexity'];
+              setPolicy({ ...policy, complexity, requiredClasses: complexity === 'custom' ? passwordCharacterClasses(policy) : undefined });
             }}>
               <option value="length">الطول فقط</option>
               <option value="letters-and-digits">حروف وأرقام</option>
               <option value="letters-digits-symbol">حروف وأرقام ورمز خاص</option>
+              <option value="custom">متطلبات مخصصة</option>
             </select>
           </label>
+          {policy.complexity === 'custom' && <fieldset className="grid min-w-0 gap-x-4 rounded-lg border border-slate-200 p-3 sm:col-span-2 sm:grid-cols-2">
+            <legend className="px-1 text-sm font-semibold text-slate-800">أنواع المحارف المطلوبة</legend>
+            {PASSWORD_CHARACTER_RULES.map(({ id, name }) => <label key={id} className="flex min-h-11 items-center gap-2 text-sm text-slate-800">
+              <input type="checkbox" checked={policy.requiredClasses?.includes(id) === true} className="size-4 accent-blue-700"
+                onChange={event => {
+                  const selected = new Set(policy.requiredClasses);
+                  if (event.target.checked) selected.add(id);
+                  else selected.delete(id);
+                  setStatus('');
+                  setPolicy({ ...policy, requiredClasses: PASSWORD_CHARACTER_RULES.map(rule => rule.id).filter(key => selected.has(key)) });
+                }} />
+              {name}
+            </label>)}
+            <p className="text-xs text-slate-600 sm:col-span-2">{customIncomplete ? 'حدّد نوعًا واحدًا على الأقل، أو اختر «الطول فقط».' :
+              'الحروف العربية تحقق شرط «حرف بأي لغة». الحروف الكبيرة والصغيرة تتطلب لغة تميّز بين الحالتين.'}</p>
+          </fieldset>}
         </fieldset>
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className={primary} disabled={!dirty || working}>{working ? 'جارٍ الحفظ…' : 'حفظ السياسة'}</button>
+          <button type="submit" className={primary} disabled={!dirty || working || customIncomplete}>{working ? 'جارٍ الحفظ…' : 'حفظ السياسة'}</button>
           <button type="button" className={quiet} disabled={working} onClick={() => void close()}>{dirty ? 'إلغاء' : 'تم'}</button>
         </div>
       </form> : !error && <p role="status" className="text-sm">جارٍ تحميل السياسة…</p>}

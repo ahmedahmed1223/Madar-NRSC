@@ -26,6 +26,8 @@ import {
   bulletinGraphicKindsOf,
   bulletinStoryChoice,
   bulletinStoryChoices,
+  bulletinStoryOptionLabel,
+  bulletinStoryPresentation,
   GraphicKind,
   isApprover,
   mmss,
@@ -35,7 +37,6 @@ import {
   StoryGraphic,
   storyStatusName,
   storyTiming,
-  storyTypeOf,
   StoryType,
   approvalProgress,
 } from '../../shared/bulletins';
@@ -144,7 +145,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
   }, [story?.id, isOpen]);
 
   const editorialSettings = apiService.getSettings();
-  const meta = storyTypeOf(type, editorialSettings);
+  const meta = bulletinStoryPresentation({ type, storyKindId }, editorialSettings);
   const timing = storyTiming({ type, script, clipSeconds: Number(clipSeconds) || 0, manualSeconds: Number(manualSeconds) || 0 });
   const clip = useMemo(() => (clipMediaId ? apiService.getMedia().find((m) => m.id === clipMediaId) : undefined), [clipMediaId]);
   const news = savedStory?.newsId ? apiService.getNews().find((n) => n.id === savedStory.newsId) : undefined;
@@ -402,9 +403,13 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
                 setStoryKindId(choice.storyKindId);
               }} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 disabled:opacity-75">
               {bulletinStoryChoices(editorialSettings).map(choice =>
-                <option key={choice.id} value={choice.id}>{choice.name} · {choice.code}</option>)}
+                <option key={choice.id} value={choice.id}>{bulletinStoryOptionLabel(choice)}</option>)}
             </select>
-            <p id="bulletin-story-type-help" className="mt-1 text-xs text-slate-600">{meta.hint}</p>
+            <div id="bulletin-story-type-help" className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-slate-700">
+              {meta.code && <bdi className="rounded-md bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-900">{meta.code}</bdi>}
+              <span className="font-semibold">{meta.name}</span>
+              <span className="text-slate-600">{meta.hint}</span>
+            </div>
           </div>
           {story && (type === 'LIVE' || type === 'PHONE') && <BulletinGuestFields value={remoteGuest} onChange={setRemoteGuest} story={story} bulletinId={bulletin.id} editorId={bulletin.editorId} disabled={!canEdit || saving} />}
 

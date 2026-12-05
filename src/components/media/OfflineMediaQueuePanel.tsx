@@ -5,6 +5,7 @@ import { controlFieldUpload, fieldUploadProgress, lastFieldScope, observeFieldUp
 import { listFieldUploads, type FieldScope, type FieldUpload, type FieldUploadContext } from '../../services/fieldUploadStore';
 import { ACCEPTED_UPLOAD_TYPES } from '../../services/mediaUpload';
 import { navigateTo } from '../../services/uiEvents';
+import { NamedMediaDestinationPicker, plannedDestinationPlace, preferredMediaDestination, StoragePlaceLine, useNamedMediaDestinations } from './MediaStoragePlace';
 
 interface Props {
   userId: string;
@@ -39,6 +40,7 @@ export function OfflineMediaQueuePanel({ userId, dbId, offline = false, folderId
   const [scope, setScope] = useState<FieldScope | undefined>(() => dbId ? { userId, dbId } : lastFieldScope(userId));
   const [rows, setRows] = useState<FieldUpload[]>();
   const [selectedContext, setSelectedContext] = useState('');
+  const [storageChoice, setStorageChoice] = useState<{ id?: string; folder: string }>({ folder: '' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(navigator.onLine !== false);
@@ -63,6 +65,12 @@ export function OfflineMediaQueuePanel({ userId, dbId, offline = false, folderId
     return () => controller.abort();
   }, [userId, dbId, online]);
   const scoped = scope?.userId === userId && (!dbId || dbId === scope.dbId) ? scope : undefined;
+  const destinations = useNamedMediaDestinations(online && !!scoped, scoped && JSON.stringify([scoped.dbId, scoped.userId]));
+  const options = destinations?.choices ?? [];
+  const destinationId = storageChoice.id ?? preferredMediaDestination(options)?.id ?? '';
+  const chosenDestination = options.find(item => item.id === destinationId);
+  const loadingStorage = online && !!scoped && !destinations;
+  const maySelectFiles = !!scoped && !saving && !loadingStorage && (!destinationId || !!chosenDestination);
   useEffect(() => {
     if (!scoped) return;
     let live = true;
@@ -83,12 +91,16 @@ export function OfflineMediaQueuePanel({ userId, dbId, offline = false, folderId
   const pick = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = '';
-    if (!files.length || !scoped || saving) return;
+    if (!files.length || !scoped || !maySelectFiles) return;
     setSaving(true);
     setError('');
     let refused = 0;
     for (const file of files) {
-      try { await queueFieldFile(scoped, file, { folderId, context: chosen }); }
+      try {
+        await queueFieldFile(scoped, file, { folderId, context: chosen,
+          destination: chosenDestination ? { id: chosenDestination.id, binding: chosenDestination.binding, folder: storageChoice.folder.trim() } : undefined,
+          plannedStorage: chosenDestination ? plannedDestinationPlace(chosenDestination, storageChoice.folder) : destinations?.primary });
+      }
       catch { refused++; }
     }
     if (refused) setError('تعذّر حفظ بعض الملفات على هذا الجهاز. احتفظ بالأصول وراجع حالة كل ملف.');
@@ -120,10 +132,13 @@ export function OfflineMediaQueuePanel({ userId, dbId, offline = false, folderId
         {online ? 'متصل' : 'بانتظار الشبكة'}{upNext > 0 ? ' · ' + new Intl.NumberFormat('ar').format(upNext) + ' في القائمة' : ''}
       </span>
     </header>
+    <NamedMediaDestinationPicker choices={options} primary={destinations?.primary}
+      id={destinationId} folder={storageChoice.folder} onChange={(id, folder) => setStorageChoice({ id, folder })}
+      disabled={saving} loading={loadingStorage} failed={online && destinations?.failed} />
     <div className="flex min-w-0 flex-wrap items-end gap-3">
       <input ref={chooseFiles} type="file" multiple accept={ACCEPTED_UPLOAD_TYPES.join(',')} aria-label="ملفات الرفع الميداني"
-        className="sr-only" tabIndex={-1} disabled={!scoped || saving} onChange={event => void pick(event)} />
-      <button type="button" disabled={!scoped || saving} onClick={() => chooseFiles.current?.click()}
+        className="sr-only" tabIndex={-1} disabled={!maySelectFiles} onChange={event => void pick(event)} />
+      <button type="button" disabled={!maySelectFiles} onClick={() => chooseFiles.current?.click()}
         className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-bold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50">
         <CloudUpload size={18} aria-hidden="true" /> {saving ? 'جارٍ حفظ الملفات…' : 'إضافة ملفات'}
       </button>
@@ -145,14 +160,18 @@ export function OfflineMediaQueuePanel({ userId, dbId, offline = false, folderId
     <ul className="grid min-w-0 gap-2">
       {scopedRows.map(entry => {
         const percent = fieldUploadProgress(entry);
-        const status = percent === undefined ? entry.state === 'waiting' && !online ? 'بانتظار الشبكة' : states[entry.state]
+        const status = percent === undefined ? entry.state === 'waiting' && !online ? 'بانتظار الرفع من هذا الجهاز' : states[entry.state]
           : percent === 99 ? 'جارٍ تأكيد الرفع' : 'جارٍ الرفع';
+        const place = entry.uploaded?.storageLocation ?? (entry.state !== 'done' ? entry.plannedStorage : undefined);
         return <li key={entry.queueId} className="grid min-w-0 gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
           <div className="min-w-0 space-y-1">
             <p dir="auto" className="text-sm font-bold text-slate-900 [overflow-wrap:anywhere]">{entry.name}</p>
             <p className={'text-xs font-semibold ' + (entry.state === 'done' ? 'text-emerald-800' : 'text-slate-700')}>
               {status} · {byteLabel(entry.size)}
             </p>
+            {place && <p className="text-xs text-slate-700">
+              {entry.uploaded?.storageLocation ? 'مكان الحفظ الفعلي · ' : 'الوجهة المطلوبة · '}<StoragePlaceLine place={place} />
+            </p>}
             {entry.context && <p dir="auto" className="text-xs text-slate-600 [overflow-wrap:anywhere]">{entry.context.title}</p>}
             {percent !== undefined && <progress max={100} value={percent} aria-label={'رفع ' + entry.name} className="block h-2 w-full max-w-72 accent-blue-700" />}
             {entry.error && <p className="text-xs text-rose-800 [overflow-wrap:anywhere]">{entry.error}</p>}

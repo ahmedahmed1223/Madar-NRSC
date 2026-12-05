@@ -111,7 +111,10 @@ test('a public message opens an editable task and a verified task retains its ex
     const messageId = await message.getAttribute('data-chat-message');
     await message.getByRole('button', { name: 'إنشاء مهمة', exact: true }).click();
     await expect(page.locator('#task-title-input')).toHaveValue(text);
-    await page.getByRole('button', { name: 'حفظ المهمة', exact: true }).click();
+    const wizard = page.getByRole('region', { name: 'معالج التكليف' });
+    await wizard.getByRole('button', { name: 'التالي', exact: true }).click();
+    await wizard.getByRole('button', { name: 'التالي', exact: true }).click();
+    await wizard.getByRole('button', { name: 'تأكيد الإسناد', exact: true }).click();
     await expect(page.locator('#task-title-input')).not.toBeVisible();
     await page.getByRole('group', { name: 'طريقة العرض' }).getByRole('button', { name: 'قائمة', exact: true }).click();
     const row = page.getByRole('row').filter({ hasText: text });

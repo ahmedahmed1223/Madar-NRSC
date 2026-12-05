@@ -27,6 +27,7 @@ import {
   bulletinKindsOf,
   bulletinStoryChoice,
   bulletinStoryChoices,
+  bulletinStoryOptionLabel,
   BulletinFormat,
   BulletinKind,
   bulletinKindName,
@@ -657,7 +658,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                   }} className="px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
                     {bulletinStoryChoices(settings).map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.code} — {t.name}
+                        {bulletinStoryOptionLabel(t)}
                       </option>
                     ))}
                   </select>

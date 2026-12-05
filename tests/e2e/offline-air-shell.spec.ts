@@ -4,6 +4,7 @@ import { signIn } from './helpers';
 import { createRequire } from 'module';
 import fs from 'fs';
 import path from 'path';
+import { offlineWorkspacePreferenceKey } from '../../src/services/offlineWorkspacePreference';
 const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 test('prepared shell opens offline and restores durable local operation after reload', async ({ browser }) => {
   const manifestPath = path.join(browserBuildDir, 'offline-air-assets.json');
@@ -55,6 +56,8 @@ test('prepared shell opens offline and restores durable local operation after re
       worker.active?.postMessage({ type: 'precache-app' });
     });
     await expect.poll(() => page.evaluate(async () => Boolean(await caches.match('/active-app', { cacheName: 'madar-control-app' })))).toBe(true);
+    // This test uses the offline start screen to open the air player.
+    await page.evaluate(key => localStorage.setItem(key, 'true'), offlineWorkspacePreferenceKey);
     await page.context().setOffline(true);
     await page.goto('/');
     await expect(page.getByRole('status')).toContainText('غير متصل');

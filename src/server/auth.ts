@@ -56,7 +56,7 @@ export { validatePasswordStrength };
 
 /** Generated passwords (first administrator, temporary passwords): no characters that read alike (I l 1 O 0). */
 export function generatePassword(): string {
-  return temporaryPassword((n) => new Uint32Array(crypto.randomBytes(n * 4).buffer));
+  return temporaryPassword(n => crypto.randomFillSync(new Uint32Array(n)));
 }
 
 export function newSessionToken(): string {

@@ -34,10 +34,11 @@ function cachedUploadContexts({ offlineReferences, configuration }: OfflineWorkL
   return [...contexts.values()];
 }
 
-export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, onPending, onOpenNotes }: {
+export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, onPending, onOpenNotes, onReadiness }: {
   vault: OfflineWorkLogVault; tab: OfflinePersonalTab; canSync: boolean; isOnline: boolean; visible: boolean;
   onPending: (count: number) => void;
   onOpenNotes: () => void;
+  onReadiness: (value: 'preparing' | 'ready' | 'unavailable') => void;
 }) {
   const [state, setState] = useState<OfflinePersonalWorkspace>();
   const [error, setError] = useState('');
@@ -62,6 +63,8 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
   }, [isOnline]);
 
   useEffect(() => { onPending(pending.length); }, [onPending, pending.length]);
+  const readiness = state?.snapshot ? 'ready' : error ? 'unavailable' : 'preparing';
+  useEffect(() => { onReadiness(readiness); }, [onReadiness, readiness]);
   useEffect(() => {
     let active = true;
     void readOfflinePersonalWorkspace(vault).then(data => { if (active) setState(data); })

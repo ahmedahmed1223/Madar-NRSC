@@ -22,14 +22,12 @@ import { AdministratorSetup } from './AdministratorSetup';
 import { DatabaseEnginePanel } from '../database/DatabaseEnginePanel';
 import { ColorPalettePicker } from '../settings/ColorPalettePicker';
 import { resolveColorPalette } from '../../shared/appearancePalette';
+import { PasswordFeedback, usePasswordRules } from '../auth/PasswordFields';
 
 const INPUT = 'w-full min-h-11 px-3 border border-slate-300 rounded-lg bg-white text-sm text-slate-900';
 const LABEL = 'block text-sm font-bold text-slate-700 mb-1';
 const ZONES = ['Asia/Gaza', 'Asia/Jerusalem', 'Asia/Beirut', 'Europe/Istanbul', 'Asia/Amman', 'Asia/Riyadh', 'Asia/Dubai', 'Asia/Qatar', 'Africa/Cairo', 'Europe/London', 'UTC'];
 const CATEGORY_COLORS = ['#0e7490', '#b91c1c', '#7c3aed', '#047857', '#b45309', '#1d4ed8', '#be185d', '#475569'];
-
-/** A strong first password for a new colleague, without look-alike characters (they change it at first sign-in). */
-const suggestPassword = () => temporaryPassword(webRandom, authClient.getPasswordRules());
 
 /** Facts the progress is computed from, read from the live data. */
 function useFacts(open: boolean, currentUser: User) {
@@ -91,6 +89,7 @@ interface SetupWizardProps {
  * coming back later resumes where the work stands.
  */
 export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganization, reviewId, onClose, currentUser }) => {
+  const passwordRules = usePasswordRules(isOpen);
   const { settings, facts } = useFacts(isOpen, currentUser);
   const progress = setupProgress(facts);
   const skipped = setupSkipped(facts);
@@ -156,14 +155,14 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
   // --- Team ---
   const roles = RbacService.getRoleDefinitions().filter((r) => r.roleCode !== 'SUPER_ADMIN' || currentUser.role === 'SUPER_ADMIN');
   const stations = stationsOf(settings);
-  const blankMember = () => ({ fullName: '', email: '', roleId: roles.find((r) => r.roleCode === 'JOURNALIST')?.id || roles[0]?.id || '', stationId: '', departmentId: 'newsroom', jobTitle: '', password: suggestPassword() });
+  const blankMember = () => ({ fullName: '', email: '', roleId: roles.find((r) => r.roleCode === 'JOURNALIST')?.id || roles[0]?.id || '', stationId: '', departmentId: 'newsroom', jobTitle: '', password: temporaryPassword(webRandom, passwordRules) });
   const labelDepartment = createDepartmentLabeler();
   const [member, setMember] = useState(blankMember);
   const [added, setAdded] = useState<{ name: string; email: string; password: string }[]>([]);
   const hasPendingMember = Boolean(member.fullName.trim() || member.email.trim());
   const saveMember = async () => {
     if (!member.fullName.trim() || !/^\S+@\S+\.\S+$/.test(member.email.trim())) throw new Error('الاسم والبريد الإلكتروني الصحيح مطلوبان');
-    const weak = validatePasswordStrength(member.password, authClient.getPasswordRules());
+    const weak = validatePasswordStrength(member.password, passwordRules);
     if (weak) throw new Error(`كلمة المرور الأولى: ${weak}`);
     const role = roles.find((r) => r.id === member.roleId);
     const saved = await apiService.createUserWithPassword({
@@ -422,8 +421,11 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
                 </div>
                 <div>
                   <label htmlFor="setup-member-password" className={LABEL}>كلمة المرور الأولى</label>
-                  <input id="setup-member-password" dir="ltr" required minLength={10} value={member.password} onChange={(e) => setMember({ ...member, password: e.target.value })} aria-describedby="setup-member-password-hint" className={`${INPUT} font-mono`} />
-                  <p id="setup-member-password-hint" className="text-xs text-slate-500 mt-1">الحد الأدنى {authClient.getPasswordRules().minLength} أحرف وفق سياسة الحسابات.</p>
+                  <input id="setup-member-password" dir="ltr" required minLength={passwordRules.minLength} maxLength={200} value={member.password} onChange={(e) => setMember({ ...member, password: e.target.value })} aria-describedby="setup-member-password-hint" className={`${INPUT} font-mono`} />
+                  <p id="setup-member-password-hint" className="text-xs text-slate-500 mt-1">الحد الأدنى {passwordRules.minLength} أحرف وفق سياسة الحسابات.</p>
+                  <PasswordFeedback password={member.password} rules={passwordRules} />
+                  <button type="button" disabled={busy} onClick={() => setMember(current => ({ ...current, password: temporaryPassword(webRandom, passwordRules) }))}
+                    className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50">اقتراح كلمة مرور جديدة</button>
                 </div>
                 <div className="sm:col-span-2 lg:col-span-3">
                   <button type="submit" disabled={busy} className="min-h-11 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-50">

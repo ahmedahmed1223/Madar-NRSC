@@ -61,35 +61,33 @@ async function storage<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore)
 
 const loadProfile = () => storage<StoredProfile | undefined>('readonly', store => store.get(PROFILE));
 
-export async function hasOfflineWorkLog() {
-  return !!await loadProfile();
-}
-
-export async function offlineWorkLogProtection() {
+export async function offlineWorkLogProtection(userId?: string) {
   const record = await loadProfile();
   if (!record) return null;
   return record.device
-    ? { mode: 'device' as const, canOpenOffline: record.device.session === deviceSession() }
+    ? { mode: 'device' as const, canOpenOffline: record.device.session === deviceSession(),
+      ownerMatches: !userId || record.device.owner === await deviceOwner(userId, record.salt) }
     : { mode: 'passphrase' as const, canOpenOffline: true };
 }
 
-async function verifiedProfile(userId: string) {
+async function verifiedProfile(userId: string, signal?: AbortSignal) {
+  const timeout = () => signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000);
   const me = await apiFetch<{ user?: { id: string } | null; mustChangePassword?: boolean }>(
-    '/api/v1/auth/me?optional=1', { cache: 'no-store', signal: AbortSignal.timeout(10_000) },
+    '/api/v1/auth/me?optional=1', { cache: 'no-store', signal: timeout() },
   );
   if (me.user?.id !== userId || me.mustChangePassword) throw new Error('سجّل الدخول إلى حساب صاحب السجل للمزامنة.');
   const session = deviceSession();
   const { configuration, timeZone, dbId, userId: verifiedUserId, offlineReferences } = await apiFetch<{
     configuration: WorkLogConfig | null; timeZone: string; dbId: string; userId: string; offlineReferences?: OfflineWorkLogReferences;
   }>(
-    '/api/v1/work-log?metadataOnly=1&offlineReferences=1', { cache: 'no-store', signal: AbortSignal.timeout(10_000) },
+    '/api/v1/work-log?metadataOnly=1&offlineReferences=1', { cache: 'no-store', signal: timeout() },
   );
   if (verifiedUserId !== userId || deviceSession() !== session) throw new Error('سجّل الدخول إلى حساب صاحب السجل للمزامنة.');
   return { profile: { userId, dbId, configuration, timeZone, offlineReferences }, session };
 }
 
-export async function prepareOfflineWorkLog(protection: OfflineWorkLogProtection, userId: string): Promise<Vault> {
-  const { profile, session } = await verifiedProfile(userId);
+export async function prepareOfflineWorkLog(protection: OfflineWorkLogProtection, userId: string, signal?: AbortSignal): Promise<Vault> {
+  const { profile, session } = await verifiedProfile(userId, signal);
   let key: CryptoKey;
   let record: StoredProfile;
   if (protection.mode === 'device') {
@@ -104,6 +102,7 @@ export async function prepareOfflineWorkLog(protection: OfflineWorkLogProtection
   const vault = { profile, key, salt: record.salt, device: record.device };
   // Add the ciphertext and its device key atomically without replacing an existing vault.
   await storage('readwrite', store => {
+    signal?.throwIfAborted();
     assertVaultSession(vault);
     return store.add(record, PROFILE);
   });
@@ -111,7 +110,7 @@ export async function prepareOfflineWorkLog(protection: OfflineWorkLogProtection
   return vault;
 }
 
-export async function unlockOfflineWorkLog(secret: string, currentUserId?: string, verifyOnline = false): Promise<Vault> {
+export async function unlockOfflineWorkLog(secret: string, currentUserId?: string, verifyOnline = false, signal?: AbortSignal): Promise<Vault> {
   const record = await loadProfile();
   if (!record) throw new Error('جهّز السجل أولًا أثناء الاتصال.');
   if (!record.device) {
@@ -126,7 +125,7 @@ export async function unlockOfflineWorkLog(secret: string, currentUserId?: strin
     throw new Error('النسخة على هذا الجهاز تخص حسابًا آخر.');
   }
   const verified = verifyOnline && currentUserId
-    ? await verifiedProfile(currentUserId).catch(error => {
+    ? await verifiedProfile(currentUserId, signal).catch(error => {
       const unavailable = error instanceof TypeError || error instanceof ApiError && error.status >= 500 ||
         error instanceof DOMException && error.name === 'TimeoutError';
       if (deviceSession() === savedSession && unavailable) return undefined;
@@ -143,6 +142,7 @@ export async function unlockOfflineWorkLog(secret: string, currentUserId?: strin
   assertSameWorkLog(profile, verified.profile);
   const keptProfile = profile.configuration?.departmentId !== verified.profile.configuration?.departmentId &&
     (await listOfflineAchievements(vault)).length ? profile : verified.profile;
+  signal?.throwIfAborted();
   await updateVault(vault, PROFILE, keptProfile, savedSession);
   return { ...vault, profile: keptProfile };
 }

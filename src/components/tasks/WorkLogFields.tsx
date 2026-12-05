@@ -240,13 +240,26 @@ export function WorkLogSourcePicker({ value, onChange, employeeId, context }: {
   employeeId?: string; context?: 'photography';
 }) {
   const [kind, setKind] = useState<keyof typeof sourceTitles | ''>(value && Object.hasOwn(sourceTitles, value.kind) ? value.kind as keyof typeof sourceTitles : '');
+  const [expanded, setExpanded] = useState(Boolean(value));
+  const fieldsId = useId();
   return <div className="grid min-w-0 gap-2">
-    <label className="grid gap-1">{context ? 'ربط بمهمة أو تكليف قائم' : 'ربط بسجل في مدار'}<select className={input} value={kind}
-      onChange={event => { setKind(event.target.value as typeof kind); onChange(); }}>
-      <option value="">بدون مرجع</option>{Object.entries(sourceTitles).filter(([id]) => !context || id === 'task' || id === 'productionCard' || id === 'departmentRequest').map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-    </select></label>
-    {kind && <RecordPicker key={kind} kind={kind} label="السجل" value={value?.id ?? ''} employeeId={employeeId} context={context}
-      onChange={id => { if (!id) onChange(); }} onPick={row => onChange({ kind, id: row.id }, row.prefill)} />}
+    {!context && <button type="button" className={secondary + ' justify-self-start'}
+      aria-expanded={expanded} aria-controls={fieldsId} onClick={() => setExpanded(open => !open)}>
+      ربط بسجل في مدار (اختياري)
+    </button>}
+    <div id={fieldsId} hidden={!context && !expanded}>
+      {(context || expanded) && <div className="grid min-w-0 gap-2">
+        <label className="grid gap-1">{context ? 'ربط بمهمة أو تكليف قائم (اختياري)' : 'نوع السجل'}
+          <select className={input} value={kind} onChange={event => { setKind(event.target.value as typeof kind); onChange(); }}>
+            <option value="">بدون مرجع</option>
+            {Object.entries(sourceTitles).filter(([id]) => !context || id === 'task' || id === 'productionCard' || id === 'departmentRequest')
+              .map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        {kind && <RecordPicker key={kind} kind={kind} label="السجل المرتبط" value={value?.id ?? ''} employeeId={employeeId} context={context}
+          onChange={id => { if (!id) onChange(); }} onPick={row => onChange({ kind, id: row.id }, row.prefill)} />}
+      </div>}
+    </div>
   </div>;
 }
 

@@ -49,3 +49,21 @@ it("allows explicitly enabled self-creation while retaining the assigned-only re
 	);
 	expect(() => apiService.saveTask({ title: "Not permitted" }, user)).toThrow();
 });
+
+it("keeps an assignment offered to a department unassigned until someone claims it", () => {
+	const user = { id: "u", fullName: "User", role: "ADMIN" } as User;
+	vi.spyOn(apiService, "getUsers").mockReturnValue([user]);
+	vi.spyOn(apiService, "getSettings").mockReturnValue({
+		taskWorkflow: { allowSelfClaim: true },
+	} as never);
+	vi.spyOn(apiService, "logActivity").mockImplementation(() => undefined);
+	vi.spyOn(RbacService, "hasPermission").mockReturnValue(true);
+	const saved = apiService.saveTask({
+		title: "Department assignment",
+		assigneeId: undefined,
+		departmentId: "production",
+	}, user);
+	expect(saved).toMatchObject({ departmentId: "production" });
+	expect(saved.assigneeId).toBeUndefined();
+	expect(saved.assigneeName).toBeUndefined();
+});

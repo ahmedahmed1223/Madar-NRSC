@@ -506,6 +506,11 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.auth || !moduleAllowed(req.auth, 'tasks') || !req.auth.can('tasks.view')) {
+      // Bind the personal workspace even when this account cannot read the work log.
+      if (req.auth && req.method === 'GET' && req.path === '/' && req.query.metadataOnly === '1' && req.query.offlineReferences === '1') {
+        res.json({ userId: req.auth.user.id, dbId: db.dbId, timeZone: zone(), configuration: null });
+        return;
+      }
       res.status(403).json({ error: 'سجل العمل غير متاح لهذا الحساب.' });
       return;
     }

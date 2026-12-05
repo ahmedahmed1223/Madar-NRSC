@@ -1,6 +1,41 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('shows department and station upload choices and marks the actual saved service on the media card', async ({ browser }, info) => {
+  const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+  const { page } = session;
+  try {
+    await page.route('**/api/v1/storage/destinations', route => route.fulfill({ json: { data: [
+      { id: 'studio', provider: 'dropbox', account: 'فريق الاستديو', label: 'مكتبة التصوير', root: 'Team/Studio', binding: 'studio', recommended: 'department', writable: true },
+      { id: 'station', provider: 'gdrive', account: 'أرشيف المحطة', label: 'مواد المحطة', root: 'Newsdesk', binding: 'station', recommended: 'station', writable: true },
+    ] } }));
+    await page.goto('/media');
+    await page.getByRole('button', { name: 'رفع مادة وسائط جديدة' }).click();
+    const destination = page.getByRole('combobox', { name: 'الحفظ في' });
+    await expect(destination).toHaveValue('studio');
+    await expect(page.getByText('Team/Studio', { exact: true })).toBeVisible();
+    await expect(page.getByText('فريق الاستديو', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    if (process.env.E2E_CAPTURE_MEDIA) await page.screenshot({ path: info.outputPath('media-destination-mobile.png') });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await destination.selectOption('station');
+    await expect(page.getByText('Newsdesk', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+    if (process.env.E2E_CAPTURE_MEDIA) await page.screenshot({ path: info.outputPath('media-destination-desktop.png') });
+    await destination.selectOption('');
+    await page.locator('#media-file-input').setInputFiles({
+      name: 'actual-location.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from([17, 23, 42]),
+    });
+    await expect(page.getByText('مكان الحفظ الفعلي', { exact: false })).toContainText('خادم مدار');
+    await page.getByLabel('عنوان المادة أو الملف').fill('ملف التحقق من التخزين');
+    await page.getByRole('button', { name: 'تسجيل في الأرشيف' }).click();
+    const asset = page.getByRole('article').filter({ has: page.getByRole('button', { name: 'معاينة المادة: ملف التحقق من التخزين' }) });
+    await expect(asset.getByText('خادم مدار', { exact: true })).toBeVisible();
+  } finally {
+    await session.close();
+  }
+});
+
 test('opens the watched folder from its address and manages a department alert on mobile', async ({ browser }) => {
   const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
   const { page } = session;
@@ -60,6 +95,10 @@ test('a system admin attaches two Drive accounts from mobile storage settings', 
       } else if (request.method() === 'POST') {
         saved.push({ ...request.postDataJSON(), id: 'drive-' + (saved.length + 1), provider: 'gdrive', managed: true });
         await route.fulfill({ status: 201, json: { data: { id: saved.at(-1)?.id } } });
+      } else if (request.method() === 'PUT' && request.url().endsWith('/upload-default')) {
+        const id = new URL(request.url()).pathname.split('/').at(-2);
+        Object.assign(saved.find(item => item.id === id)!, request.postDataJSON());
+        await route.fulfill({ json: { data: true } });
       } else if (request.method() === 'DELETE') {
         saved.splice(saved.findIndex(item => request.url().endsWith('/' + item.id)), 1);
         await route.fulfill({ json: { data: true } });
@@ -68,6 +107,7 @@ test('a system admin attaches two Drive accounts from mobile storage settings', 
           accounts: [{ remote: 'gdrive-news', provider: 'gdrive' }, { remote: 'gdrive-archive', provider: 'gdrive' }],
           destinations: saved,
           stations: [{ id: 'main', name: 'المحطة الرئيسية' }],
+          uploadDepartments: [{ id: 'montage', name: 'المونتاج', stationIds: ['main'] }],
         } } });
       }
     });
@@ -82,15 +122,27 @@ test('a system admin attaches two Drive accounts from mobile storage settings', 
     await page.getByRole('combobox', { name: 'المحطة', exact: true }).selectOption('main');
     await account.selectOption('gdrive-news');
     await page.getByRole('textbox', { name: 'مسار المجلد في الحساب' }).fill('Bulletins');
-    await page.getByRole('button', { name: 'اختبار الوصول' }).click();
+    await page.getByRole('checkbox', { name: 'السماح بالرفع وإدارة الملفات لمن لديه الصلاحية' }).check();
+    await page.getByRole('combobox', { name: 'الاستخدام الافتراضي' }).selectOption('station');
+    await page.getByRole('button', { name: 'فحص القراءة' }).click();
     await expect(page.getByText('نجح اختبار قراءة المجلد.')).toBeVisible();
     await page.getByRole('button', { name: 'إضافة وجهة', exact: true }).click();
     await expect(details.getByText('درايف النشرات', { exact: true })).toBeVisible();
+    await expect(details.getByText('افتراضي للمحطة', { exact: true })).toBeVisible();
+    expect(saved[0].uploadDefault).toBe('station');
 
     await name.fill('درايف الأرشيف');
     await account.selectOption('gdrive-archive');
+    await page.getByRole('textbox', { name: 'مسار المجلد في الحساب' }).fill('Archive');
     await page.getByRole('button', { name: 'إضافة وجهة', exact: true }).click();
     await expect(details.getByText('درايف الأرشيف', { exact: true })).toBeVisible();
+    await details.getByRole('button', { name: 'تعيين الافتراضي لوجهة درايف الأرشيف', exact: true }).click();
+    const defaults = details.getByRole('form', { name: 'تعديل الاستخدام الافتراضي لوجهة درايف الأرشيف' });
+    await defaults.getByRole('combobox', { name: 'الاستخدام الافتراضي' }).selectOption('department');
+    await defaults.getByRole('combobox', { name: 'القسم', exact: true }).selectOption('montage');
+    await defaults.getByRole('button', { name: 'حفظ التعيين' }).click();
+    await expect(details.getByText('افتراضي لقسم المونتاج', { exact: true })).toBeVisible();
+    expect(saved[1]).toMatchObject({ root: 'Archive', uploadDefault: 'department', uploadDepartmentId: 'montage' });
     expect(saved.map(item => item.remote)).toEqual(['gdrive-news', 'gdrive-archive']);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 

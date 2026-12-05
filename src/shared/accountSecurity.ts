@@ -1,4 +1,7 @@
-import { DEFAULT_PASSWORD_RULES, PASSWORD_COMPLEXITIES, type PasswordRules } from './passwords';
+import {
+  DEFAULT_PASSWORD_RULES, MAX_PASSWORD_WORDS, MIN_PASSWORD_WORDS, PASSWORD_CHARACTER_RULES, PASSWORD_COMPLEXITIES,
+  type PasswordRules,
+} from './passwords';
 
 export interface AccountSecurityPolicy extends PasswordRules {
   maxAttempts: number;
@@ -26,6 +29,10 @@ export const securityPolicyFields = [
 export const defaultAccountSecurity = (temporaryHours = 72): AccountSecurityPolicy =>
   ({ ...DEFAULT_PASSWORD_RULES, maxAttempts: 5, lockMinutes: 15, temporaryHours });
 
+export function passwordRulesFromPolicy({ minLength, complexity, minWords, requiredClasses }: AccountSecurityPolicy): PasswordRules {
+  return { minLength, complexity, ...(minWords && { minWords }), ...(complexity === 'custom' && { requiredClasses }) };
+}
+
 export function parseAccountSecurityPolicy(value: unknown): AccountSecurityPolicy | null {
   if (!value || typeof value !== 'object') return null;
   const input = value as Partial<AccountSecurityPolicy>;
@@ -34,6 +41,12 @@ export function parseAccountSecurityPolicy(value: unknown): AccountSecurityPolic
     if (typeof number !== 'number' || !Number.isInteger(number) || number < min || number > max) return null;
   }
   if (!input.complexity || !PASSWORD_COMPLEXITIES.includes(input.complexity)) return null;
-  const { maxAttempts, lockMinutes, minLength, temporaryHours, complexity } = input as AccountSecurityPolicy;
-  return { maxAttempts, lockMinutes, minLength, temporaryHours, complexity };
+  const { minWords, requiredClasses } = input;
+  if (minWords !== undefined && (typeof minWords !== 'number' || !Number.isInteger(minWords) ||
+    minWords < MIN_PASSWORD_WORDS || minWords > MAX_PASSWORD_WORDS)) return null;
+  if (input.complexity === 'custom' && (!Array.isArray(requiredClasses) || !requiredClasses.length ||
+    requiredClasses.length > PASSWORD_CHARACTER_RULES.length || new Set(requiredClasses).size !== requiredClasses.length ||
+    requiredClasses.some(id => !PASSWORD_CHARACTER_RULES.some(rule => rule.id === id)))) return null;
+  const { maxAttempts, lockMinutes, temporaryHours } = input as AccountSecurityPolicy;
+  return { maxAttempts, lockMinutes, temporaryHours, ...passwordRulesFromPolicy(input as AccountSecurityPolicy) };
 }

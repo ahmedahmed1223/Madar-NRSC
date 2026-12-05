@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { NewsroomDatabase } from './db';
 import { DriveClient, DriveError, type DriveRefreshCredentials } from './gdrive';
-import { DropboxClient, DropboxError, type DropboxCredentials } from './dropbox';
+import { DropboxClient, DropboxError, exchangeAuthorizationCode, type DropboxCredentials } from './dropbox';
+import { listDropboxTeamMembers } from './dropboxTeamDirectory';
 import { UploadError } from './uploads';
+import { validDropboxAppKey, validDropboxTeamMemberId, type DropboxAccountMode } from '../shared/dropboxAuthorization';
 
 const key = 'storage.destinations.accounts';
 export const nativeStoragePrefix = 'madar-account-';
 type Credentials =
   | { provider: 'gdrive'; credentials: DriveRefreshCredentials; folderId: string }
-  | { provider: 'dropbox'; credentials: DropboxCredentials; folderId?: never };
+  | { provider: 'dropbox'; credentials: DropboxCredentials; folderId?: never; dropboxMode?: DropboxAccountMode; dropboxTeamSpace?: boolean };
 type Account = Credentials & { remote: string; label: string; identity: string; accountName: string };
 type Clients = { provider: 'gdrive'; client: DriveClient; folderId: string } | { provider: 'dropbox'; client: DropboxClient };
 
@@ -19,12 +21,25 @@ function accounts(db: NewsroomDatabase): Account[] {
 }
 
 export function publicStorageAccounts(db: NewsroomDatabase) {
-  return accounts(db).map(({ remote, label, provider, accountName, folderId }) => ({ remote, label, provider, accountName, folderId, native: true as const }));
+  return accounts(db).map(account => {
+    const { remote, label, provider, accountName, folderId } = account;
+    const base = { remote, label, provider, accountName, folderId, native: true as const };
+    if (account.provider !== 'dropbox') return base;
+    const mode = dropboxModeOf(account);
+    return {
+      ...base, dropboxMode: mode, dropboxMemberId: mode === 'member' ? account.credentials.teamMemberId : undefined,
+      dropboxTeamSpace: account.dropboxTeamSpace ?? mode === 'team-space',
+    };
+  });
 }
 
 function build(account: Credentials): Clients {
   if (account.provider === 'gdrive') return { provider: account.provider, client: new DriveClient(account.credentials), folderId: account.folderId };
-  return { provider: account.provider, client: new DropboxClient(account.credentials) };
+  // Older native accounts discovered the authorizing member automatically and persisted its ID without recording the mode.
+  const credentials = !account.dropboxMode && account.credentials.teamMemberId
+    ? { ...account.credentials, automaticTeamMember: true }
+    : account.credentials;
+  return { provider: account.provider, client: new DropboxClient(credentials) };
 }
 
 export function nativeStorageClient(db: NewsroomDatabase, remote: string): Clients {
@@ -44,7 +59,7 @@ export async function withStorageProvider<T>(fn: () => Promise<T>): Promise<T> {
   try { return await fn(); }
   catch (error) {
     if (error instanceof DriveError || error instanceof DropboxError) {
-      throw new UploadError([403, 404, 409, 422].includes(error.status) ? error.status : 502, error.message);
+      throw new UploadError([400, 403, 404, 409, 422, 503].includes(error.status) ? error.status : 502, error.message);
     }
     if (error instanceof TypeError || (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name))) {
       throw new UploadError(502, 'تعذر الاتصال بخدمة التخزين. حاول مجددًا.');
@@ -57,27 +72,83 @@ function field(value: unknown, max: number) {
   return typeof value === 'string' && value.length <= max ? value.trim() : '';
 }
 
+function dropboxModeOf(account?: Extract<Account, { provider: 'dropbox' }>): DropboxAccountMode {
+  return account?.dropboxMode ?? (account?.credentials.useTeamSpace ? 'team-space' : 'automatic');
+}
+
+const credentialBounds = { clientId: 300, clientSecret: 400, refreshToken: 4096 } as const;
+function invalidField(body: Record<string, unknown>, bounds: Record<string, number>) {
+  return Object.entries(bounds).some(([name, max]) => {
+    const value = body[name];
+    return value !== undefined && (typeof value !== 'string' || value.length > max);
+  });
+}
+
+function submittedCredentials(body: Record<string, unknown>) {
+  if (invalidField(body, credentialBounds)) throw new UploadError(400, 'أدخل بيانات الربط بصيغة صحيحة');
+  return {
+    clientId: field(body.clientId, credentialBounds.clientId),
+    clientSecret: field(body.clientSecret, credentialBounds.clientSecret),
+    refreshToken: field(body.refreshToken, credentialBounds.refreshToken),
+  };
+}
+
+export async function nativeDropboxTeamMembers(db: NewsroomDatabase, body: Record<string, unknown>) {
+  if (invalidField(body, { remote: 100, cursor: 4096 })) throw new UploadError(400, 'بيانات قائمة أعضاء الفريق غير صالحة');
+  const remote = field(body.remote, 100);
+  const previous = remote ? accounts(db).find(account => account.remote === remote) : undefined;
+  if (remote && previous?.provider !== 'dropbox') throw new UploadError(404, 'حساب Dropbox غير موجود');
+  const submitted = submittedCredentials(body);
+  const credentials = previous?.provider === 'dropbox' ? previous.credentials : undefined;
+  const appKey = submitted.clientId || credentials?.appKey;
+  const appSecret = submitted.clientSecret || credentials?.appSecret;
+  const refreshToken = submitted.refreshToken || credentials?.refreshToken;
+  if (!appKey || !validDropboxAppKey(appKey) || !appSecret || !refreshToken) {
+    throw new UploadError(400, 'أدخل مفتاح تطبيق Dropbox والرمز السري ورمز التجديد لعرض أعضاء الفريق');
+  }
+  return withStorageProvider(() => listDropboxTeamMembers({ appKey, appSecret, refreshToken }, field(body.cursor, 4096) || undefined));
+}
+
+export async function verifyDropboxDestination(db: NewsroomDatabase, remote: string, folder: string, check: 'read' | 'write') {
+  const connection = nativeStorageClient(db, remote);
+  if (connection.provider !== 'dropbox') throw new UploadError(400, 'فحص أذونات Dropbox متاح لحساب Dropbox فقط');
+  const { client } = connection;
+  const signal = AbortSignal.timeout(12_000);
+  return withStorageProvider(async () => {
+    await client.verifyScope(check === 'read' ? 'files.content.read' : 'files.content.write', signal);
+    if (check === 'read') return { read: 'folder' as const };
+    if (!folder) return { write: 'scope' as const };
+    await client.verifyFolderWriteAccess('/' + folder, signal);
+    return { write: 'folder' as const };
+  });
+}
+
 export async function saveStorageAccount(db: NewsroomDatabase, body: Record<string, unknown>, remote?: string) {
   const label = field(body.label, 100);
-  const submitted = {
-    clientId: field(body.clientId, 300),
-    clientSecret: field(body.clientSecret, 400),
-    refreshToken: field(body.refreshToken, 4096),
-  };
+  const submitted = submittedCredentials(body);
   const previous = remote ? accounts(db).find(row => row.remote === remote) : undefined;
   if (remote && !previous) throw new UploadError(404, 'الحساب غير موجود');
   const folderId = field(body.folderId, 200) || previous?.folderId || 'root';
   const provider = body.provider;
-  const bounds = { clientId: 300, clientSecret: 400, refreshToken: 4096, folderId: 200 } as const;
-  if (!label || Object.entries(bounds).some(([name, max]) =>
-      body[name] !== undefined && (typeof body[name] !== 'string' || body[name].length > max)) ||
+  if (!label || invalidField(body, { folderId: 200, dropboxCode: 400, dropboxMemberId: 134 }) ||
       !/^[A-Za-z0-9_-]+$/.test(folderId) || (provider !== 'gdrive' && provider !== 'dropbox')) {
     throw new UploadError(400, 'أدخل الاسم وبيانات الربط بصيغة صحيحة');
   }
   if (previous && (previous.provider !== provider || (provider === 'gdrive' && previous.folderId !== folderId))) {
     throw new UploadError(409, 'عرّف حسابًا جديدًا عند تغيير الخدمة أو جذر Drive');
   }
-  if (previous && !Object.values(submitted).some(Boolean)) {
+  const previousDropbox = previous?.provider === 'dropbox' ? previous : undefined;
+  const previousMode = dropboxModeOf(previousDropbox);
+  const mode = body.dropboxMode ?? previousMode;
+  if (mode !== 'automatic' && mode !== 'member' && mode !== 'team-space') throw new UploadError(400, 'طريقة اختيار حساب Dropbox غير صالحة');
+  const teamMemberId = mode === 'member' ? (body.dropboxMemberId === undefined ? previousDropbox?.credentials.teamMemberId : field(body.dropboxMemberId, 134)) : undefined;
+  if (provider === 'dropbox' && mode === 'member' && !validDropboxTeamMemberId(teamMemberId)) {
+    throw new UploadError(400, 'أدخل معرّف عضو فريق Dropbox بصيغة dbmid:');
+  }
+  const code = provider === 'dropbox' ? field(body.dropboxCode, 400) : '';
+  if (code && submitted.refreshToken) throw new UploadError(400, 'اختر رمز الموافقة أو رمز التجديد للربط');
+  const scopeChanged = provider === 'dropbox' && (mode !== previousMode || (mode === 'member' && teamMemberId !== previousDropbox?.credentials.teamMemberId));
+  if (previous && !scopeChanged && !code && !Object.values(submitted).some(Boolean)) {
     db.transaction(() => {
       db.lockMeta(key, '[]');
       const rows = accounts(db);
@@ -89,9 +160,15 @@ export async function saveStorageAccount(db: NewsroomDatabase, body: Record<stri
   const clientId = submitted.clientId || (previous?.provider === 'gdrive' ? previous.credentials.clientId : previous?.credentials.appKey);
   const clientSecret = submitted.clientSecret || (previous?.provider === 'gdrive' ? previous.credentials.clientSecret : previous?.credentials.appSecret);
   const refreshToken = submitted.refreshToken || previous?.credentials.refreshToken;
-  if (!clientId || !clientSecret || !refreshToken) throw new UploadError(400, 'أدخل معرّف التطبيق وسرّه ورمز التحديث');
-  const input: Credentials = provider === 'gdrive' ? { provider, folderId, credentials: { clientId, clientSecret, refreshToken } }
-    : { provider, credentials: { appKey: clientId, appSecret: clientSecret, refreshToken } };
+  if (!clientId || !clientSecret || !(code || refreshToken)) throw new UploadError(400, 'أدخل معرّف التطبيق وسرّه ورمز التحديث أو الموافقة');
+  if (code && !validDropboxAppKey(clientId)) throw new UploadError(400, 'مفتاح تطبيق Dropbox غير صالح');
+  const token = code ? (await withStorageProvider(() => exchangeAuthorizationCode(clientId, clientSecret, code))).refreshToken : refreshToken!;
+  const input: Credentials = provider === 'gdrive' ? { provider, folderId, credentials: { clientId, clientSecret, refreshToken: token } }
+    : {
+      provider, dropboxMode: mode, credentials: {
+        appKey: clientId, appSecret: clientSecret, refreshToken: token, teamMemberId, useTeamSpace: mode === 'team-space' || undefined,
+      },
+    };
   const probe = build(input);
   const account = await withStorageProvider(async () => {
     const result = await probe.client.account();
@@ -104,11 +181,15 @@ export async function saveStorageAccount(db: NewsroomDatabase, body: Record<stri
   if (!account.id) throw new UploadError(422, 'تعذر التحقق من هوية الحساب لدى مزوّد التخزين');
   const namespace = 'rootNamespaceId' in account && account.rootNamespaceId ? account.rootNamespaceId : '';
   const identity = namespace ? account.id + '/' + namespace : account.id;
-  if (input.provider === 'dropbox' && 'teamMemberId' in account && account.teamMemberId) {
-    input.credentials.teamMemberId = account.teamMemberId;
+  if (input.provider === 'dropbox') {
+    input.credentials.teamMemberId = 'teamMemberId' in account ? account.teamMemberId : undefined;
     input.credentials.teamRootNamespaceId = namespace || undefined;
+    input.credentials.automaticTeamMember = input.credentials.teamMemberId && mode !== 'member' ? true : undefined;
+    input.dropboxTeamSpace = 'teamSpace' in account && account.teamSpace === true;
   }
-  if (previous && previous.identity !== identity) throw new UploadError(409, 'هذا التفويض يعود إلى حساب مختلف');
+  if (previous && previous.identity !== identity) {
+    throw new UploadError(409, 'التفويض يفتح حسابًا أو جذرًا مختلفًا. أضف حساب تخزين جديدًا لربط وجهاته.');
+  }
   const id = remote || nativeStoragePrefix + randomUUID();
   db.transaction(() => {
     db.lockMeta(key, '[]');
