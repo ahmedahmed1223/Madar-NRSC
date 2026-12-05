@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQueueFilter } from '../hooks/useQueueFilter';
 import { stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
-import { AlertTriangle, ClipboardList, LayoutTemplate, Plus, Radio } from 'lucide-react';
+import { AlertTriangle, ClipboardList, LayoutTemplate, ListChecks, Plus, Radio } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
 import { createDepartmentLabeler } from '../services/departmentLabels';
@@ -19,6 +19,8 @@ import { CardFormPage } from '../components/cards/CardFormPage';
 import { TemplatesPanel } from '../components/cards/TemplatesPanel';
 import { TemplateFormPage } from '../components/cards/TemplateFormPage';
 import { AssignFromTemplatePage } from '../components/cards/AssignFromTemplatePage';
+import { CardAssignmentModePicker, type CardCreationMode } from '../components/cards/CardAssignmentWizard';
+import { assignmentTemplate } from '../shared/workflowPublication';
 import { AssignmentReports } from '../components/cards/AssignmentReports';
 import { templateFromCard, type WorkflowTemplate } from '../shared/workflowTemplates';
 import { promptDialog } from '../services/dialogs';
@@ -104,6 +106,8 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   const [kind, setKind] = useQueueFilter(currentUser.id, 'cards', 'kind', 'ALL', CARD_KINDS.map(item => item.id));
   const [unassignedOnly, setUnassignedOnly] = useQueueFilter(currentUser.id, 'cards', 'unassignedOnly', false);
   const [formOpen, setFormOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [guidedMode, setGuidedMode] = useState<CardCreationMode | null>(null);
   const [editing, setEditing] = useState<ProductionCard | null>(null);
   const [promotionDraft, setPromotionDraft] = useState<TaskPromotionDraft | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -270,9 +274,11 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   const form = (
     <CardFormPage
       isOpen={formOpen}
+      guided={guidedMode === 'free'}
       onClose={() => {
         setFormOpen(false);
         setPromotionDraft(null);
+        setGuidedMode(null);
       }}
       card={editing}
       draft={editing ? undefined : promotionDraft ?? undefined}
@@ -324,9 +330,13 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
       />
       <AssignFromTemplatePage
         isOpen={assignForm.open}
+        guided={guidedMode === 'template'}
         templateId={assignForm.templateId}
         currentUser={currentUser}
-        onClose={() => setAssignForm({ open: false, templateId: null })}
+        onClose={() => {
+          setAssignForm({ open: false, templateId: null });
+          setGuidedMode(null);
+        }}
         onCreated={(card) => {
           refresh();
           onFocus(card.id);
@@ -379,6 +389,10 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
         </div>
         {canManage && (
           <div className="flex flex-wrap gap-2 self-start">
+            {canCreate && <button type="button" onClick={() => setWizardOpen(true)}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-4 py-2 text-xs font-bold text-blue-800 hover:bg-blue-50">
+              <ListChecks className="size-4" aria-hidden="true" /> معالج التكليف
+            </button>}
             <button
               type="button"
               data-tour="card-create"
@@ -402,6 +416,17 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
           </div>
         )}
       </div>
+      <CardAssignmentModePicker open={wizardOpen && canCreate} hasTemplates={templates.some(template => !!assignmentTemplate(template))}
+        onClose={() => setWizardOpen(false)} onChoose={mode => {
+          setWizardOpen(false);
+          setGuidedMode(mode);
+          if (mode === 'template') setAssignForm({ open: true, templateId: null });
+          else {
+            setEditing(null);
+            setPromotionDraft(null);
+            setFormOpen(true);
+          }
+        }} />
 
       <FilterTabs<Tab>
         label="التكليفات"

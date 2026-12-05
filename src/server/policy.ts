@@ -412,7 +412,7 @@ const bulletinStoriesPolicy: Policy = ({ auth, kind, before, after, list }) => {
   }
     const pending = nextApprovalStep(bulletin, before);
     if (before && after.status === 'APPROVED' && pending && !canActOnStep(pending, bulletin, actor)) return `القصة بانتظار اعتماد: ${approvalStepName(pending, bulletin)}`;
-  return storyError(after, list?.('settings')[0]) || storyStatusError(before, after, bulletin, actor);
+  return storyError(after, list?.('settings')[0], before) || storyStatusError(before, after, bulletin, actor);
 };
 
 const TASK_PROTECTED_FIELDS = [

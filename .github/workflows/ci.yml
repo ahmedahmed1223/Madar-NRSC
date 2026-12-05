@@ -53,7 +53,7 @@ jobs:
           tests/server/primaryMediaStorage.test.ts tests/server/station-binding-retention.test.ts
           tests/server/station-bound-planning.test.ts tests/server/stationHierarchy.test.ts
           tests/server/taskScheduling.test.ts tests/server/taskAssigneeIndex.test.ts
-          tests/server/requestRouting.test.ts tests/server/chat.test.ts tests/server/postgresReadPool.test.ts
+          tests/server/requestRouting.test.ts tests/server/chat.test.ts tests/server/postgresReadPool.test.ts tests/server/mediaProjects.test.ts
           tests/server/workLog.test.ts tests/server/mediaArchiveIntegration.test.ts
       - name: Build
         run: npm run build
@@ -99,8 +99,8 @@ jobs:
           node tests/e2e/run-isolated.mjs tests/e2e/department-chart.spec.ts tests/e2e/assignment-routing.spec.ts
           tests/e2e/production-print.spec.ts tests/e2e/workspace-polish.spec.ts
           tests/e2e/org-structure-map.spec.ts tests/e2e/workflow-flowchart.spec.ts tests/e2e/workflow-publication.spec.ts
-      - name: Recycle bin and storage diagnostics
-        run: node tests/e2e/run-isolated.mjs trash.spec.ts storage-diagnostics.spec.ts media-archive.spec.ts
+      - name: Recycle bin, archive, media projects and storage diagnostics
+        run: node tests/e2e/run-isolated.mjs trash.spec.ts storage-diagnostics.spec.ts media-archive.spec.ts media-projects.spec.ts
       - name: Bulletin assembly and programme templates
         run: node tests/e2e/run-isolated.mjs bulletin-copy bulletin-types program-preparation
       - name: Desktop and mobile planning and production layouts

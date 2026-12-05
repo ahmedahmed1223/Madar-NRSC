@@ -445,7 +445,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
       updatedAt: now,
     } as BulletinStory;
     // Same approval chain as the server: one sign-off per step, in order.
-    const err = storyError(next, deps.getSettings()) || storyStatusError(before, next, bulletin, actor) || (!actor.canEdit && !isApprover(bulletin, actor) ? 'صلاحياتك لا تسمح بتعديل قصص النشرة' : null);
+    const err = storyError(next, deps.getSettings(), before) || storyStatusError(before, next, bulletin, actor) || (!actor.canEdit && !isApprover(bulletin, actor) ? 'صلاحياتك لا تسمح بتعديل قصص النشرة' : null);
     if (err) throw new Error(err);
     let approvals = [...(before?.approvals || [])];
     if (before && storyContentChanged(before, next) && !isApprover(bulletin, actor, before)) {

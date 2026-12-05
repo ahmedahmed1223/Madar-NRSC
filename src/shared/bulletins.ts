@@ -1,4 +1,5 @@
 import { arabicDate } from './dates';
+import { bulletinFieldDefinitionsError, bulletinFieldValuesError, type StoryFieldCatalog, type StoryFieldValues } from './bulletinStoryFields';
 import { normalizeArabic } from './search';
 import { anchorScriptWords } from './presenterTiming';
 import type { BulletinMediaReview } from './bulletinMediaReview';
@@ -67,6 +68,7 @@ export const BULLETIN_KINDS = [
 export type BulletinKind = string;
 export interface BulletinKindDefinition { id: BulletinKind; name: string }
 export interface BulletinTypeSettings {
+  bulletinStoryFields?: StoryFieldCatalog;
   bulletinKinds?: BulletinKindDefinition[];
   bulletinStoryKinds?: { id: string; name: string; base: StoryType; code?: string }[];
   bulletinStoryLabels?: Partial<Record<StoryType, string>>;
@@ -165,7 +167,7 @@ export function bulletinTypeSettingsError(settings: BulletinTypeSettings, previo
   if (previous?.bulletinStoryKinds?.some(old => !variants.some(item => item.id === old.id && item.base === old.base))) {
     return 'يمكن تعديل مصطلح نوع القصة مع الاحتفاظ بأساسه التشغيلي وارتباطه بالقصص السابقة';
   }
-  return null;
+  return bulletinFieldDefinitionsError(settings.bulletinStoryFields, previous?.bulletinStoryFields, bulletinStoryChoices(settings).map(item => item.id));
 }
 
 export const BULLETIN_STATUSES = [
@@ -203,6 +205,7 @@ export interface Bulletin {
 }
 
 export interface BulletinStory {
+  customFieldValues?: StoryFieldValues;
   id: string;
   bulletinId: string;
   /** Sort key; moving a story only rewrites that story, so colleagues' edits never collide. */
@@ -367,6 +370,7 @@ const CONTENT_FIELDS = ['slug', 'type', 'storyKindId', 'script', 'clipMediaId', 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 export const storyContentChanged = (before: any, after: any) =>
   CONTENT_FIELDS.some((k) => !same(before?.[k], after?.[k])) ||
+  !same(before?.customFieldValues ?? {}, after?.customFieldValues ?? {}) ||
   !same([before?.remoteGuest?.guestId, before?.remoteGuest?.confirmed], [after?.remoteGuest?.guestId, after?.remoteGuest?.confirmed]);
 
 export interface BulletinActor {
@@ -494,7 +498,7 @@ function validStoryKind(story: { type: StoryType; storyKindId?: string }, settin
   );
 }
 
-export function storyError(s: any, settings?: BulletinCatalog): string | null {
+export function storyError(s: any, settings?: BulletinCatalog, before?: Partial<BulletinStory> | null): string | null {
   if (!s || typeof s.bulletinId !== 'string' || !s.bulletinId) return 'القصة غير مرتبطة بنشرة';
   if (typeof s.slug !== 'string' || !s.slug.trim() || s.slug.length > 200) return 'عنوان القصة (Slug) مطلوب';
   if (!STORY_TYPES.some((t) => t.id === s.type)) return 'نوع القصة غير معروف';
@@ -506,7 +510,8 @@ export function storyError(s: any, settings?: BulletinCatalog): string | null {
       !/^[\w.:-]{1,128}$/.test(s.remoteGuest.guestId) || typeof s.remoteGuest.confirmed !== 'boolean')) return 'بيانات ضيف النشرة غير صالحة';
   if (s.graphics !== undefined && (!Array.isArray(s.graphics) || s.graphics.length > 20 || s.graphics.some((g: any) => !GRAPHIC_KINDS.some((k) => k.id === g?.kind) || !Array.isArray(g.lines))))
     return 'الشارات غير صالحة';
-  return null;
+  const checkReview = s.status !== 'DRAFT' && (s.status !== before?.status || storyContentChanged(before, s));
+  return bulletinFieldValuesError(s.customFieldValues, settings?.bulletinStoryFields, checkReview ? s.storyKindId || s.type : undefined);
 }
 
 /**

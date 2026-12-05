@@ -23,8 +23,10 @@ export const ASSIGNABLE_SCREENS: string[] = SCREEN_GROUPS.flatMap((g) => g.navs)
 /** Open to everyone: the home page, personal settings and help (the user guide included). */
 const ALWAYS_OPEN = new Set(['announcements', 'dashboard', 'help', 'guide', 'whats-new', 'alerts', 'personal-notes', 'personal-tasks', 'work-calendar', 'my-roster']);
 
-/** Pages inside another screen follow that screen. */
+/** Pages that inherit the visibility of another screen. */
 const PARENT_SCREEN: Record<string, string> = {
+  'media-archive': 'media',
+  'media-projects': 'media',
   'work-log': 'tasks',
   'news-editor': 'news',
   wallboard: 'news',

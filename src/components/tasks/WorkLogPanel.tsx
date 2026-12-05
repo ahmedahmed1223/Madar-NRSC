@@ -228,7 +228,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     const reviewDraftKey = entry.id + ':' + (entry.version ?? 0);
     return <div className="grid min-w-0 gap-3">
     <p className="font-semibold">{entry.templateSnapshot?.title}</p>
-    <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {(entry.templateSnapshot?.fields ?? []).filter(field => workLogFieldVisible(field, entry.values) && (!field.managerOnly || entry.values[field.id] !== undefined)).map(field => {
         const value = entry.values[field.id];
         return <div key={field.id} className={'min-w-0' + (field.kind === 'longText' ? ' col-span-full' : '')}>
@@ -417,12 +417,12 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           onChange={event => setReportFilter({ ...reportFilter, from: event.target.value })} /></label>
         <label className="min-w-0">إلى تاريخ<input className={input} type="date" min={reportFilter.from || undefined} value={reportFilter.to}
           onChange={event => setReportFilter({ ...reportFilter, to: event.target.value })} /></label>
-        <label>القسم<select className={input} value={reportFilter.departmentId}
+        <label>القسم<select aria-label="القسم" className={input} value={reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, departmentId: event.target.value, templateId: '', fieldId: '', employeeId: '' })}>
           <option value="">كل الأقسام المتاحة</option>
           {data.reportDepartments.map(department => <option key={department.departmentId} value={department.departmentId}>{department.name}</option>)}
         </select></label>
-        <label>نموذج الإنجاز<select className={input} value={reportFilter.templateId} disabled={!reportFilter.departmentId}
+        <label>نموذج الإنجاز<select aria-label="نموذج الإنجاز" className={input} value={reportFilter.templateId} disabled={!reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, templateId: event.target.value, fieldId: '' })}>
           <option value="">{reportFilter.departmentId ? 'كل نماذج القسم' : 'اختر القسم أولًا'}</option>
           {(data.reportTemplates ?? []).filter(template => template.departmentId === reportFilter.departmentId).map(template =>

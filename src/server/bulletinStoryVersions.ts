@@ -12,7 +12,7 @@ const RESTORE_FIELDS = ['slug', 'type', 'storyKindId', 'anchorName', 'script', '
 /** Changes between the form's starting revision and its submitted content. */
 export function reconcileBulletinStory(base: Record<string, unknown>, current: Record<string, unknown>, incoming: Record<string, unknown>) {
   const keys = [...new Set([...Object.keys(base), ...Object.keys(incoming)])]
-    .filter(key => !SERVER_FIELDS.has(key) && !isDeepStrictEqual(base[key], incoming[key]));
+    .filter(key => !SERVER_FIELDS.has(key) && (key !== 'customFieldValues' || Object.hasOwn(incoming, key)) && !isDeepStrictEqual(base[key], incoming[key]));
   const conflicts = keys.some(key => !isDeepStrictEqual(base[key], current[key]) && !isDeepStrictEqual(incoming[key], current[key]));
   // An editorial decision is about the script and sign-offs the editor actually reviewed.
   const approvalChanged = keys.includes('status') && (storyContentChanged(base, current) ||
@@ -34,5 +34,5 @@ export function bulletinStoryVersionAccess(db: NewsroomDatabase, auth: AuthConte
 /** Historical material returns through the normal editorial workflow. Keep the live placement and source linkage. */
 export function restoreBulletinStoryDraft(current: BulletinStory, historical: BulletinStory): BulletinStory {
   const source = current.newsId === historical.newsId ? { newsUpdatedAt: historical.newsUpdatedAt, newsSourceSnapshot: historical.newsSourceSnapshot } : {};
-  return { ...current, ...Object.fromEntries(RESTORE_FIELDS.map(key => [key, historical[key]])), ...source, status: 'DRAFT', returnNote: undefined };
+  return { ...current, ...Object.fromEntries(RESTORE_FIELDS.map(key => [key, historical[key]])), customFieldValues: historical.customFieldValues ?? {}, ...source, status: 'DRAFT', returnNote: undefined };
 }

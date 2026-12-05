@@ -1,7 +1,7 @@
 {
   "name": "madar-nrcs",
   "private": true,
-  "version": "6.2.1",
+  "version": "6.3.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -32,6 +32,7 @@
     "express": "^5.3.0",
     "fast-xml-parser": "^5.12.1",
     "hls.js": "1.7.4",
+    "jszip": "^3.10.2",
     "nodemailer": "^10.6.1",
     "pg": "^8.23.1",
     "sanitize-html": "2.18.2",
@@ -61,7 +62,6 @@
     "docx": "^9.16.0",
     "dompurify": "^3.5.0",
     "esbuild": "^0.28.2",
-    "jszip": "^3.10.2",
     "lucide-react": "^1.80.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",

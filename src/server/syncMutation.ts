@@ -219,6 +219,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         // A card written from an older version (offline, or while a colleague saved) is merged when
         // the two sides touched different things; the merged card then passes the usual rules.
         let incoming: any = op.d;
+        if (collection === 'bulletinStories' && before?.customFieldValues && !Object.hasOwn(incoming, 'customFieldValues')) {
+          incoming = { ...incoming, customFieldValues: before.customFieldValues };
+        }
         if (current && op.baseV !== undefined && op.baseV !== current.v && MERGE_COLLECTIONS.has(collection)) {
           const base = context.db.getHistoryVersion(collection, id, op.baseV);
           incoming = base ? mergeCardChanges(base, op.d as any, current.d) : null;

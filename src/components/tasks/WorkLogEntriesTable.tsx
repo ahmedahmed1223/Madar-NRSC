@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Eye, Link2, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
 import { appLocale } from '../../shared/dateFormat';
@@ -50,6 +50,13 @@ type WorkLogRows = { items: Row[]; pagination: WorkLogPage; pending: number; has
 type GroupOptions = { departments: { id: string; name: string }[]; employees: { id: string; name: string }[];
   stations: { id: string; name: string }[] };
 const emptyGroups = { departmentId: '', employeeId: '', stationId: '' };
+const desktopColumns = '(min-width: 64rem)';
+const desktopWorkLogLayout = () => window.matchMedia(desktopColumns).matches;
+function subscribeToWorkLogLayout(update: () => void) {
+  const layout = window.matchMedia(desktopColumns);
+  layout.addEventListener('change', update);
+  return () => layout.removeEventListener('change', update);
+}
 
 export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone,
   originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, busy, actions }: {
@@ -83,6 +90,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   const [pageSize, setPageSize] = useState<WorkLogPageSize>(25);
   const [retry, setRetry] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const desktopLayout = useSyncExternalStore(subscribeToWorkLogLayout, desktopWorkLogLayout, () => false);
   const bounds = workLogPeriodBounds(date, period);
   const range = period === 'custom' ? custom : bounds;
   const invalidRange = (range?.from && range.to && range.from > range.to) ||
@@ -242,7 +250,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
           <th scope="col" className={wide + ' w-32 text-start'}>النوع</th>
           <th scope="col" className={wide + ' w-32 text-start'}>الحالة</th>
           <th scope="col" className={wide + ' w-32 text-start'}>تاريخ العمل</th>
-          <th scope="col" className="w-28 px-2 py-3 text-start">الإجراءات</th>
+          <th scope="col" className="w-24 px-2 py-3 text-start sm:w-28">الإجراءات</th>
         </tr>
       </thead>
       {pageRows.map(row => {
@@ -260,8 +268,8 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         return <tbody key={row.key} className="border-b border-slate-200 last:border-b-0">
           <tr className="align-top">
             <th scope="row" className="px-3 py-3 text-start font-normal sm:px-5">
-              <p dir="auto" className="break-words font-semibold leading-relaxed">{row.title}</p>
-              {row.subtitle && <p dir="auto" className="mt-0.5 break-words text-xs text-slate-600">{row.subtitle}</p>}
+              <p dir="auto" className="font-semibold leading-relaxed [overflow-wrap:anywhere]">{row.title}</p>
+              {row.subtitle && <p dir="auto" className="mt-0.5 text-xs text-slate-600 [overflow-wrap:anywhere]">{row.subtitle}</p>}
               {photo && <p className="mt-1 flex flex-wrap gap-x-2 text-xs text-slate-700">
                 {typeof photo.type === 'string' && <span>{photo.type}</span>}
                 {typeof photo.shootingStatus === 'string' && <span>{photo.shootingStatus}</span>}
@@ -295,7 +303,10 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
             </td>
           </tr>
           {isExpanded && row.entry && <tr>
-            <td colSpan={5} className="break-words border-t border-slate-200 bg-slate-50 px-3 py-3 sm:px-5">{renderDetails(row.entry)}</td>
+            <td colSpan={desktopLayout ? 5 : 2} className="border-t border-slate-200 bg-slate-50 px-3 py-3 [overflow-wrap:anywhere] sm:px-5">
+              <h3 dir="auto" className="mb-2 font-semibold leading-relaxed">{row.title}</h3>
+              {renderDetails(row.entry)}
+            </td>
           </tr>}
         </tbody>;
       })}

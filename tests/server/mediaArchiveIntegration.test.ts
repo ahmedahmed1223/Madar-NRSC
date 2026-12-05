@@ -147,7 +147,9 @@ it('saves a signing key from settings without exposing it and connects without a
     expect(response.text).not.toContain('BEGIN PRIVATE KEY');
     expect((await admin.get(endpoint).expect(200)).text).not.toContain('BEGIN PRIVATE KEY');
     await admin.get(base + '/status').expect(200, { state: 'ready' });
-    await editor.get(base + '/capabilities').expect(200, { enabled: true, storage: false, transcript: false, play: true });
+    const capability = await editor.get(base + '/capabilities').expect(200);
+    expect(capability.body).toEqual({ enabled: true, storage: false, transcript: false, play: true,
+      binding: expect.stringMatching(/^[a-f0-9]{64}$/) });
     await admin.put(endpoint).set(browser).send({ origin: remote.baseUrl }).expect(200);
     await admin.get(base + '/status').expect(200, { state: 'ready' });
     fallbackPage = true;
