@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signIn, stationDay } from './helpers';
+import { openNav, signIn, stationDay } from './helpers';
 
 test('a topic creates assignments and links a field achievement across workspaces', async ({ browser }) => {
   test.setTimeout(60_000);
@@ -27,7 +27,11 @@ test('a topic creates assignments and links a field achievement across workspace
     const detail = async () => (await page.request.get('/api/v1/work-focus/' + id)).json();
     await expect.poll(async () => (await detail()).links.map((link: { title: string }) => link.title)).toContain('جمع إفادات ميدانية');
 
-    await page.goto(path);
+    const drawer = page.getByRole('dialog', { name: 'جمع إفادات ميدانية' });
+    await drawer.getByRole('button', { name: 'إغلاق تفاصيل المهمة' }).click();
+    await expect(drawer).toBeHidden();
+    await openNav(page, 'المحددات');
+    await page.getByRole('link', { name: 'متابعة المنخفض الجوي', exact: true }).and(page.locator('a[href="' + path + '"]')).click();
     await page.getByRole('link', { name: 'إنشاء تكليف مرتبط' }).click();
     await page.getByRole('button', { name: /الوضع الحر/ }).click();
     await page.getByLabel('عنوان المادة *', { exact: true }).fill('مونتاج تقرير المنخفض');
