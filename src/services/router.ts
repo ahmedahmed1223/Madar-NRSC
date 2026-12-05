@@ -25,7 +25,7 @@ export interface RouteState {
 }
 
 /** Screens whose list highlights an item given in the address. */
-const FOCUS_SCREENS = new Set(['diary', 'bookings', 'wires', 'monitor-room', 'cards', 'tasks', 'personal-tasks', 'personal-notes', 'media', 'guide', 'trash']);
+const FOCUS_SCREENS = new Set(['diary', 'bookings', 'wires', 'monitor-room', 'cards', 'tasks', 'personal-tasks', 'personal-notes', 'media', 'media-projects', 'guide', 'trash']);
 
 const clean = (id: string) => encodeURIComponent(id);
 const validId = (value?: string | null): value is string => !!value && ENTITY_ID_PATTERN.test(value);
@@ -169,6 +169,7 @@ const TITLES: Record<string, string> = {
   wallboard: 'شاشة غرفة الأخبار',
   media: 'مكتبة الوسائط',
   'media-archive': 'الأرشيف',
+  'media-projects': 'مشاريع المونتاج',
   messages: 'المراسلات',
   'personal-notes': 'ملاحظاتي',
   'personal-tasks': 'مهامي الشخصية',

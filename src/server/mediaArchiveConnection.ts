@@ -1,4 +1,4 @@
-import { createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto';
 import type { NewsroomDatabase } from './db';
 
 const metadata = 'integrations.mediaArchive.credentials';
@@ -25,6 +25,8 @@ function privateKey(value: string): KeyObject | undefined {
 }
 
 const environmentOrigin = () => archiveOrigin(process.env.MEDIADB_INTERNAL_BASE_URL);
+
+export const archiveProjectBinding = (base: URL) => createHash('sha256').update(base.origin).digest('hex');
 
 export function initializeLegacyArchiveOrigin(db: NewsroomDatabase) {
   if (db.getMeta(legacyMetadata) === null) {

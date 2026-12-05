@@ -65,6 +65,7 @@ import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel
 import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
+const MediaProjectsView = lazy(() => import('./views/MediaProjectsView').then(module => ({ default: module.MediaProjectsView })));
 const MediaLibrarySections = lazy(() => import('./components/media/MediaLibrarySections').then(module => ({ default: module.MediaLibrarySections })));
 
 interface AppProps {
@@ -1262,6 +1263,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               /></MediaLibrarySections>
             )}
             {activeNav === 'media-archive' && <ArchivePage key={currentUser.id} />}
+            {activeNav === 'media-projects' && <MediaProjectsView key={currentUser.id} assets={mediaAssets}
+              archiveClipId={focusId?.startsWith('archive:') ? focusId.slice('archive:'.length) : undefined} />}
 
             {activeNav === 'reports' && (
               <ReportsView

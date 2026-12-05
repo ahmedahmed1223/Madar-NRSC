@@ -6,8 +6,9 @@ import type { NewsroomDatabase } from './db';
 import { requireAuth, requirePermission } from './auth';
 import { moduleAllowed, moduleAllowsRecord, requireModule } from './moduleAccess';
 import { canRead, POLICIES, stationBindingVisible } from './policy';
-import { initializeLegacyArchiveOrigin, legacyArchiveOrigin, publicArchiveSettings, readArchiveConnection, saveArchiveSettings } from './mediaArchiveConnection';
+import { archiveProjectBinding, initializeLegacyArchiveOrigin, legacyArchiveOrigin, publicArchiveSettings, readArchiveConnection, saveArchiveSettings } from './mediaArchiveConnection';
 import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
+import { sharedMediaProjectSchema } from '../shared/mediaProjects';
 
 type Target = 'news' | 'tasks' | 'episodes';
 interface Attachment { id: string; materialId: string; startMs: number | null; endMs: number | null; addedBy?: string; origin?: string }
@@ -35,7 +36,9 @@ async function readCapabilities(response: globalThis.Response) {
   if (!data || typeof data.storage !== 'boolean' || typeof data.transcript !== 'boolean' || typeof data.play !== 'boolean') {
     throw new Error('Invalid archive capabilities');
   }
-  return { storage: data.storage, transcript: data.transcript, play: data.play };
+  return { storage: data.storage, transcript: data.transcript, play: data.play,
+    ...(typeof data.projects === 'boolean' && { projects: data.projects }),
+    ...(typeof data.projectCreate === 'boolean' && { projectCreate: data.projectCreate }) };
 }
 
 export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
@@ -83,7 +86,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     }
     next();
   });
-  async function call(req: Request, path: string, connection: Connection, signal?: AbortSignal) {
+  async function call(req: Request, path: string, connection: Connection, signal?: AbortSignal, project?: unknown) {
     if (connection.state !== 'configured') throw new Error('Archive is not configured');
     const { base, key } = connection;
     const now = Math.floor(Date.now() / 1000);
@@ -94,7 +97,8 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     const range = req.get('Range');
     return fetch(new URL('/internal/v1/archive' + path, base), {
       redirect: 'error', signal: signal || AbortSignal.timeout(20_000),
-      headers: range ? { ...headers, Range: range } : headers,
+      headers: project ? { ...headers, 'Content-Type': 'application/json' } : range ? { ...headers, Range: range } : headers,
+      ...(project && { method: 'POST', body: JSON.stringify(project) }),
     });
   }
 
@@ -145,6 +149,28 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
   });
   router.get('/materials', proxy(req => '/materials' + query(req, filters)));
+  router.get('/project-workspace', (_req, res) => {
+    const connection = readArchiveConnection(db);
+    const href = connection.state === 'configured' && connection.base.protocol === 'https:'
+      ? new URL('/projects', connection.base).href : null;
+    res.json({ href, binding: connection.state === 'configured' ? archiveProjectBinding(connection.base) : null });
+  });
+  router.get('/projects', proxy(() => '/projects'));
+  router.post('/projects', async (req, res) => {
+    const project = sharedMediaProjectSchema.safeParse(req.body);
+    if (!project.success) return error(res, 400, 'PROJECT_INPUT_INVALID');
+    try {
+      const response = await call(req, '/projects', readArchiveConnection(db), undefined, project.data);
+      if (!response.ok) {
+        await response.body?.cancel();
+        return error(res, response.status === 403 || response.status === 409 ? response.status : 503,
+          response.status === 403 ? 'ARCHIVE_FORBIDDEN' : response.status === 409 ? 'PROJECT_ID_CONFLICT' : 'ARCHIVE_UNAVAILABLE');
+      }
+      const saved = sharedMediaProjectSchema.safeParse(await response.json());
+      if (!saved.success || saved.data.id !== project.data.id) return error(res, 503, 'ARCHIVE_UNAVAILABLE');
+      return res.status(response.status === 201 ? 201 : 200).json(saved.data);
+    } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
+  });
   router.get('/facets', proxy(req => '/facets' + query(req, filters)));
   router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'])));
   router.get('/storage/sources', proxy(() => '/storage/sources'));

@@ -19,6 +19,7 @@ test('browses archive materials and attaches a timed reference without leaving t
           ? route.fulfill({ status: 503, json: { code: 'ARCHIVE_UNAVAILABLE' } })
           : route.fulfill({ json: { enabled: true, play: true, storage: true, transcript: true } });
       }
+      if (pathname.endsWith('/project-workspace')) return route.fulfill({ json: { href: 'https://archive.example.test/projects', binding: 'a'.repeat(64) } });
       if (pathname.endsWith('/facets')) return route.fulfill({ json: { categories: [], tags: [], types: [] } });
       if (pathname.endsWith('/storage/sources')) return route.fulfill({ json: { items: [] } });
       if (pathname.endsWith('/transcripts')) return route.fulfill({ json: { items: [{ ...material, matches: [{ text: 'تفريغ بلا وقت', startMs: null }] }], nextCursor: null } });
@@ -92,6 +93,11 @@ test('browses archive materials and attaches a timed reference without leaving t
     await archive.getByRole('button', { name: 'بحث', exact: true }).click();
     await expect(archive.getByText('التوقيت غير متاح', { exact: true })).toBeVisible();
     await expect(archive.getByRole('button', { name: /^تشغيل من/ })).toHaveCount(0);
+    await archive.getByRole('button', { name: 'التفاصيل والمعاينة' }).click();
+    await archive.getByRole('button', { name: 'إضافة إلى مشروع مونتاج' }).click();
+    await expect(page).toHaveURL(/\/media-projects\/archive%3Aid%3Afixture$/);
+    await page.getByRole('button', { name: 'بدء مشروع بهذا المقطع' }).click();
+    await expect(page.getByRole('list', { name: 'مقاطع الخط الزمني' })).toContainText(title);
 
     const { collections } = await (await page.request.get('/api/v1/data')).json();
     await page.goto('/news/' + collections.news[0].id);

@@ -1,5 +1,6 @@
 import { Archive, Film, Folder, Play, RefreshCcw, Search, X } from 'lucide-react';
 import { confirmDialog } from '../../services/dialogs';
+import { navigateTo } from '../../services/uiEvents';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -290,6 +291,10 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
       {chosen.canPlay && <ClipPlayer key={chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
         item={{ ...chosen, ...previewRange }} onDuration={setDuration} />}
       {!chosen.canPlay && <p>التشغيل غير متاح لهذه المادة.</p>}
+      {!attach && chosen.canPlay && !chosen.storage && detail && <button type="button" className={button}
+        onClick={() => navigateTo.emit('/media-projects/' + encoded('archive:' + chosen.id))}>
+        <Film size={15} aria-hidden="true" />إضافة إلى مشروع مونتاج
+      </button>}
       {attach && chosen.canPlay && !chosen.storage && <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-1 text-sm">البداية بالثواني<input className={field} type="number" min="0" step=".001" value={start} onChange={e => setStart(e.target.value)} /></label>
         <label className="flex flex-col gap-1 text-sm">النهاية بالثواني<input className={field} type="number" min="0" step=".001" value={end} onChange={e => setEnd(e.target.value)} /></label>

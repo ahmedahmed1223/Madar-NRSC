@@ -26,6 +26,7 @@ const ALWAYS_OPEN = new Set(['announcements', 'dashboard', 'help', 'guide', 'wha
 /** Pages that inherit the visibility of another screen. */
 const PARENT_SCREEN: Record<string, string> = {
   'media-archive': 'media',
+  'media-projects': 'media',
   'work-log': 'tasks',
   'news-editor': 'news',
   wallboard: 'news',
