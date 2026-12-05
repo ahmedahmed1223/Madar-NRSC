@@ -42,7 +42,7 @@ for (const action of ['cancel', 'replace'] as const) {
     const { page, close } = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
     const context = page.context();
     const second = await context.newPage();
-    const name = 'held-' + action + '.mp4';
+    const name = 'held-' + action + '-' + crypto.randomUUID() + '.mp4';
     const size = 2 * 1024 * 1024 + 74;
     const latest = Buffer.alloc(size, 41);
     try {
@@ -108,7 +108,7 @@ test('a sender whose local claim has expired cannot overwrite a confirmed upload
   const { page, close } = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
   const context = page.context();
   const second = await context.newPage();
-  const name = 'stale-completed-field.mp4';
+  const name = 'stale-completed-field-' + crypto.randomUUID() + '.mp4';
   const bytes = Buffer.alloc(2 * 1024 * 1024 + 92, 73);
   const firstPart = deferred<void>();
   const releasePart = deferred<void>();
