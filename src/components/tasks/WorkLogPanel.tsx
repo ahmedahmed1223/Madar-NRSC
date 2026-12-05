@@ -228,7 +228,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     const reviewDraftKey = entry.id + ':' + (entry.version ?? 0);
     return <div className="grid min-w-0 gap-3">
     <p className="font-semibold">{entry.templateSnapshot?.title}</p>
-    <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {(entry.templateSnapshot?.fields ?? []).filter(field => workLogFieldVisible(field, entry.values) && (!field.managerOnly || entry.values[field.id] !== undefined)).map(field => {
         const value = entry.values[field.id];
         return <div key={field.id} className={'min-w-0' + (field.kind === 'longText' ? ' col-span-full' : '')}>

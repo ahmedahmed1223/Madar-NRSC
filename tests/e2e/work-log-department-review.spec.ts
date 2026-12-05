@@ -35,7 +35,7 @@ test('department heads can return and approve achievements only in their own sta
   expect((await scoped.json()).results.every((result: { ok: boolean }) => result.ok)).toBe(true);
 
   const [gazaHead, beirutHead, gazaStaff, beirutStaff] = await Promise.all([
-    signIn(browser, departments[0].head, { viewport: { width: 390, height: 844 } }),
+    signIn(browser, departments[0].head, { viewport: { width: 360, height: 800 } }),
     signIn(browser, departments[1].head),
     signIn(browser, departments[0].member, { viewport: { width: 390, height: 844 } }),
     signIn(browser, departments[1].member),
@@ -60,7 +60,7 @@ test('department heads can return and approve achievements only in their own sta
     const beirutConfig = await configure(beirutHead, departments[1].id, 'subject');
     expect(beirutConfig.status(), await beirutConfig.text()).toBe(200);
 
-    const gazaTitle = 'متابعة التحرير في غزة';
+    const gazaTitle = 'متابعة التحرير في غزة وتحديث عنوان وملخص التغطية قبل اعتماد المادة للنشرة الرئيسية';
     const beirutTitle = 'متابعة التحرير في بيروت';
     const submit = async (staff: typeof gazaStaff, title: string) => {
       await staff.page.goto('/work-log');
@@ -95,6 +95,14 @@ test('department heads can return and approve achievements only in their own sta
     };
     const note = 'يرجى إضافة مرجع المصدر';
     await details(gazaHead, gazaTitle);
+    const detailTitle = gazaHead.page.getByRole('heading', { name: gazaTitle, exact: true });
+    await expect(detailTitle).toBeVisible();
+    expect(await detailTitle.evaluate(heading => {
+      const range = document.createRange();
+      range.selectNodeContents(heading);
+      const lines = Array.from(range.getClientRects());
+      return lines.length > 1 && lines.every(line => line.left >= 0 && line.right <= window.innerWidth);
+    })).toBe(true);
     await expect(gazaHead.page.getByRole('button', { name: 'إرجاع', exact: true })).toBeDisabled();
     await gazaHead.page.getByLabel('سبب الإرجاع', { exact: true }).fill(note);
     await gazaHead.page.getByRole('button', { name: 'إرجاع', exact: true }).click();
