@@ -40,6 +40,7 @@ import {
   CheckSquare,
   Calendar,
   Image as ImageIcon,
+  Archive,
   BarChart3,
   ShieldCheck,
   Settings,
@@ -121,7 +122,7 @@ export interface SidebarProps {
   };
 }
 
-const SIMPLE_NAV_ITEMS = new Set(['work-log', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'help']);
+const SIMPLE_NAV_ITEMS = new Set(['work-log', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'media-archive', 'help']);
 
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
@@ -279,6 +280,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     'studio-screen': { id: 'studio-screen', label: 'شاشة الاستديو', icon: MonitorPlay, badge: null },
     wallboard: { id: 'wallboard', label: 'شاشة غرفة الأخبار', icon: MonitorPlay, badge: null },
     media: { id: 'media', label: 'مكتبة الوسائط', icon: ImageIcon, badge: null },
+    'media-archive': { id: 'media-archive', label: 'الأرشيف', icon: Archive, badge: null },
     bookings: { id: 'bookings', label: 'حجز الموارد', icon: CalendarRange, badge: null },
     'my-roster': { id: 'my-roster', label: 'جدول دوامي', icon: CalendarClock, badge: null },
     roster: { id: 'roster', label: 'جدول الدوام', icon: CalendarClock, badge: null },

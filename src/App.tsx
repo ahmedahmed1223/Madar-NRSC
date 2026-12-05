@@ -64,7 +64,8 @@ import { CloudDownload } from 'lucide-react';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
-const MediaLibraryArchive = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.MediaLibraryArchive })));
+const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
+const MediaLibrarySections = lazy(() => import('./components/media/MediaLibrarySections').then(module => ({ default: module.MediaLibrarySections })));
 
 interface AppProps {
   onLogout: () => void;
@@ -1251,15 +1252,16 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
 
             {activeNav === 'media' && (
-              <MediaLibraryArchive focusId={focusId} user={currentUser}><MediaLibraryView
+              <MediaLibrarySections focusId={focusId} user={currentUser}><MediaLibraryView
                 mediaAssets={mediaAssets}
                 currentUser={currentUser}
                 onUploadMedia={handleUploadMedia}
                 onDeleteMedia={handleDeleteMedia}
                 focusId={focusId === 'field-uploads' ? undefined : focusId}
                 onClearFocus={() => setFocusId(null)}
-              /></MediaLibraryArchive>
+              /></MediaLibrarySections>
             )}
+            {activeNav === 'media-archive' && <ArchivePage key={currentUser.id} />}
 
             {activeNav === 'reports' && (
               <ReportsView

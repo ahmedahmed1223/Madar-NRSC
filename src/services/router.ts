@@ -168,6 +168,7 @@ const TITLES: Record<string, string> = {
   'studio-screen': 'شاشة الاستديو',
   wallboard: 'شاشة غرفة الأخبار',
   media: 'مكتبة الوسائط',
+  'media-archive': 'الأرشيف',
   messages: 'المراسلات',
   'personal-notes': 'ملاحظاتي',
   'personal-tasks': 'مهامي الشخصية',

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { openNav, signIn } from './helpers';
 
 test('browses archive materials and attaches a timed reference without leaving the editor', async ({ browser }, testInfo) => {
   const { page, close, errors } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
@@ -22,7 +22,7 @@ test('browses archive materials and attaches a timed reference without leaving t
       if (pathname.endsWith('/facets')) return route.fulfill({ json: { categories: [], tags: [], types: [] } });
       if (pathname.endsWith('/storage/sources')) return route.fulfill({ json: { items: [] } });
       if (pathname.endsWith('/transcripts')) return route.fulfill({ json: { items: [{ ...material, matches: [{ text: 'تفريغ بلا وقت', startMs: null }] }], nextCursor: null } });
-      if (pathname.endsWith('/materials')) return route.fulfill({ json: { items: [material], nextCursor: null } });
+      if (pathname.endsWith('/materials')) return route.fulfill({ json: { items: [material], total: 1, nextCursor: null } });
       if (pathname.endsWith('/thumbnail')) return route.fulfill({ status: 404, body: '' });
       if (pathname.endsWith('/stream')) {
         const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
@@ -48,16 +48,26 @@ test('browses archive materials and attaches a timed reference without leaving t
     const libraryHeading = page.getByRole('heading', { name: 'مكتبة الوسائط', level: 1 });
     const librarySearch = page.getByRole('searchbox', { name: 'البحث في مكتبة الوسائط' });
     const switcher = page.getByRole('navigation', { name: 'أقسام مكتبة الوسائط' });
-    const archiveTab = switcher.getByRole('button', { name: 'الأرشيف', exact: true });
-    await librarySearch.fill('بحث يبقى في المكتبة');
-    await archiveTab.click();
     await expect(libraryHeading).toBeVisible();
-    await expect(librarySearch).toBeHidden();
+    await expect(switcher.getByRole('button', { name: 'الأرشيف', exact: true })).toHaveCount(0);
+    await openNav(page, 'الأرشيف');
+    await expect(page).toHaveURL(/\/media-archive$/);
+    await expect(librarySearch).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'تعذّر الاتصال بالأرشيف' })).toBeVisible();
     outage = false;
     await page.getByRole('button', { name: 'إعادة الاتصال' }).click();
     const archive = page.getByRole('region', { name: 'أرشيف الوسائط' });
     await expect(archive.getByText(title, { exact: true })).toBeVisible();
+    const size = archive.getByRole('combobox', { name: 'عدد النتائج في الصفحة' });
+    const updatedPage = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname.endsWith('/materials') && url.searchParams.get('limit') === '48';
+    });
+    await size.selectOption('48');
+    await updatedPage;
+    await archive.getByRole('combobox', { name: 'حالة المادة' }).selectOption('archived');
+    await archive.getByRole('button', { name: 'مسح الفلاتر' }).click();
+    await expect(archive.getByRole('combobox', { name: 'حالة المادة' })).toHaveValue('all');
     const itemPreview = archive.getByRole('button', { name: 'التفاصيل والمعاينة' });
     await itemPreview.click();
     const closePreview = archive.getByRole('button', { name: 'إغلاق المعاينة' });
@@ -73,10 +83,10 @@ test('browses archive materials and attaches a timed reference without leaving t
     await closePreview.click();
     await expect(itemPreview).toBeFocused();
     await page.setViewportSize({ width: 390, height: 844 });
-    await switcher.getByRole('button', { name: 'مكتبة الوسائط', exact: true }).click();
-    await expect(librarySearch).toHaveValue('بحث يبقى في المكتبة');
+    await openNav(page, 'مكتبة الوسائط');
+    await expect(librarySearch).toBeVisible();
     await expect(archive).toHaveCount(0);
-    await archiveTab.click();
+    await page.goto('/media-archive');
     await archive.getByRole('button', { name: 'داخل التفريغ' }).click();
     await archive.getByRole('searchbox', { name: 'عبارة البحث' }).fill('تفريغ');
     await archive.getByRole('button', { name: 'بحث', exact: true }).click();

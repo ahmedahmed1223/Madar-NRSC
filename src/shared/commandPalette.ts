@@ -69,6 +69,7 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'studio-screen', label: 'شاشة الاستديو' },
   { nav: 'wallboard', label: 'شاشة غرفة الأخبار', keywords: 'عرض الجدار wallboard', permission: 'news.view' },
   { nav: 'media', label: 'مكتبة الوسائط', keywords: 'صور فيديو' },
+  { nav: 'media-archive', label: 'الأرشيف', keywords: 'أرشيف الوسائط MediaDB Dropbox تفريغ', permission: 'media.view' },
   { nav: 'messages', label: 'المراسلات', keywords: 'رسائل محادثة مجموعات دردشة قنوات' },
   { nav: 'cards', label: 'التكليفات', keywords: 'تكليف تسليم محطات متابعة اليوم', permission: 'cards.view' },
   { nav: 'requests', label: 'طلبات الأقسام' },
