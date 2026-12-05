@@ -30,8 +30,11 @@ export const STORY_TYPES = [
 export type StoryType = (typeof STORY_TYPES)[number]['id'];
 export function storyTypeOf(id?: string, settings?: BulletinTypeSettings | null) {
   const type = STORY_TYPES.find(item => item.id === id) || STORY_TYPES[0];
-  const name = settings?.bulletinStoryLabels?.[type.id];
-  return name ? { ...type, name } : type;
+  return {
+    ...type,
+    name: settings?.bulletinStoryLabels?.[type.id] || type.name,
+    code: settings?.bulletinStoryCodes?.[type.id] || type.code,
+  };
 }
 
 export const STORY_STATUSES = [
@@ -65,8 +68,9 @@ export type BulletinKind = string;
 export interface BulletinKindDefinition { id: BulletinKind; name: string }
 export interface BulletinTypeSettings {
   bulletinKinds?: BulletinKindDefinition[];
-  bulletinStoryKinds?: { id: string; name: string; base: StoryType }[];
+  bulletinStoryKinds?: { id: string; name: string; base: StoryType; code?: string }[];
   bulletinStoryLabels?: Partial<Record<StoryType, string>>;
+  bulletinStoryCodes?: Partial<Record<StoryType, string>>;
   bulletinGraphicLabels?: Partial<Record<GraphicKind, string>>;
 }
 type BulletinCatalog = BulletinTypeSettings | null | undefined;
@@ -79,12 +83,12 @@ export function bulletinKindsOf(settings?: BulletinCatalog): BulletinKindDefinit
 }
 
 export const bulletinKindName = (id?: string, settings?: BulletinCatalog) => bulletinKindsOf(settings).find(kind => kind.id === id)?.name || 'نشرة';
-export const bulletinStoryTypesOf = (settings?: BulletinCatalog) => STORY_TYPES.map(item => ({ ...item, name: settings?.bulletinStoryLabels?.[item.id] || item.name }));
+export const bulletinStoryTypesOf = (settings?: BulletinCatalog) => STORY_TYPES.map(item => storyTypeOf(item.id, settings));
 export const BULLETIN_STORY_KIND_ID = /^bsk-[A-Za-z0-9_-]{1,64}$/;
 export function bulletinStoryChoices(settings?: BulletinCatalog) {
   const bases = bulletinStoryTypesOf(settings);
   const custom = (settings?.bulletinStoryKinds || []).map(kind => ({
-    ...storyTypeOf(kind.base, settings), id: kind.id, name: kind.name, base: kind.base,
+    ...storyTypeOf(kind.base, settings), id: kind.id, name: kind.name, base: kind.base, code: kind.code || '',
   }));
   return [...bases.map(item => ({ ...item, id: String(item.id), base: item.id })), ...custom];
 }
@@ -92,13 +96,33 @@ export function bulletinStoryChoice(id: string, settings?: BulletinCatalog) {
   const choice = bulletinStoryChoices(settings).find(item => item.id === id);
   return choice ? { type: choice.base, storyKindId: choice.id === choice.base ? undefined : choice.id } : null;
 }
+export const bulletinStoryOptionLabel = ({ code, name }: { code: string; name: string }) => code ? `${code} · ${name}` : name;
+
+export function bulletinStoryImportChoice(format: string | undefined, catalog = bulletinStoryChoices()): { type: StoryType; storyKindId?: string } {
+  const tag = normalizeBulletinStoryCode(format ?? '');
+  if (!tag) return { type: 'READER' };
+  const name = normalizeArabic(format ?? '').trim();
+  const configured = catalog.find(item => item.code === tag || normalizeArabic(item.name).trim() === name);
+  if (configured) return { type: configured.base, storyKindId: configured.id === configured.base ? undefined : configured.id };
+  if (tag === 'OOV') return { type: 'VO' };
+  if (tag === 'VT' || tag === 'VC') return { type: 'PKG' };
+  return { type: STORY_TYPES.find(item => item.id === tag || item.code === tag)?.id ?? 'READER' };
+}
 export function bulletinStoryName(story: { type: StoryType; storyKindId?: string }, settings?: BulletinCatalog) {
-  return settings?.bulletinStoryKinds?.find(kind => kind.id === story.storyKindId && kind.base === story.type)?.name
-    ?? storyTypeOf(story.type, settings).name;
+  return bulletinStoryPresentation(story, settings).name;
+}
+export function bulletinStoryPresentation(story: { type: StoryType; storyKindId?: string }, settings?: BulletinCatalog) {
+  const base = storyTypeOf(story.type, settings);
+  const kind = story.storyKindId ? settings?.bulletinStoryKinds?.find(item => item.id === story.storyKindId && item.base === story.type) : undefined;
+  return kind ? { ...base, name: kind.name, code: kind.code || '' } : base;
 }
 export const bulletinGraphicKindsOf = (settings?: BulletinCatalog) => GRAPHIC_KINDS.map(item => ({ ...item, name: settings?.bulletinGraphicLabels?.[item.id] || item.name }));
 
 const validTypeName = (value: unknown): value is string => typeof value === 'string' && !!normalizeArabic(value).trim() && value.length <= 80;
+export const BULLETIN_STORY_CODE_MAX = 20;
+export const normalizeBulletinStoryCode = (value: string) => value.trim().toUpperCase();
+const validStoryCode = (value: unknown): value is string => typeof value === 'string' && value.length <= BULLETIN_STORY_CODE_MAX &&
+  /^[A-Z0-9]+(?:[ /._-][A-Z0-9]+)*$/.test(value);
 
 function typeLabelsError(value: unknown, fixed: readonly { id: string; name: string }[]) {
   if (value === undefined) return null;
@@ -122,16 +146,24 @@ export function bulletinTypeSettingsError(settings: BulletinTypeSettings, previo
   if (bulletinKindsOf(previous).some(item => !known.some(kind => kind.id === item.id))) return 'يمكن تعديل أسماء الأنواع مع الحفاظ على ارتباط النشرات والقوالب بها';
   const invalidLabels = typeLabelsError(settings.bulletinStoryLabels, STORY_TYPES) || typeLabelsError(settings.bulletinGraphicLabels, GRAPHIC_KINDS);
   if (invalidLabels) return invalidLabels;
+  const codes = settings.bulletinStoryCodes;
+  if (codes !== undefined && (!codes || typeof codes !== 'object' || Array.isArray(codes) ||
+    Object.entries(codes).some(([id, code]) => !STORY_TYPES.some(type => type.id === id) || !validStoryCode(code)))) {
+    return 'اختصار نوع القصة غير صالح';
+  }
   const variants = settings.bulletinStoryKinds ?? [];
   if (!Array.isArray(variants) || variants.length > 40 || variants.some(item =>
     !item || typeof item.id !== 'string' || !BULLETIN_STORY_KIND_ID.test(item.id) || !validTypeName(item.name) ||
     !STORY_TYPES.some(base => base.id === item.base)) || new Set(variants.map(item => item.id)).size !== variants.length) {
     return 'أنواع القصص المخصصة غير صالحة أو تتجاوز الحد المسموح';
   }
+  if (variants.some(item => item.code !== undefined && !validStoryCode(item.code))) return 'اختصار نوع القصة غير صالح';
+  const displayCodes = bulletinStoryChoices(settings).map(item => item.code).filter(Boolean);
+  if (new Set(displayCodes).size !== displayCodes.length) return 'اختصار نوع القصة مكرر';
   const storyNames = bulletinStoryChoices(settings).map(item => normalizeArabic(item.name).trim());
   if (new Set(storyNames).size !== storyNames.length) return 'اسم نوع القصة موجود بالفعل';
   if (previous?.bulletinStoryKinds?.some(old => !variants.some(item => item.id === old.id && item.base === old.base))) {
-    return 'يمكن تعديل اسم نوع القصة مع الاحتفاظ بأساسه التشغيلي وارتباطه بالقصص السابقة';
+    return 'يمكن تعديل مصطلح نوع القصة مع الاحتفاظ بأساسه التشغيلي وارتباطه بالقصص السابقة';
   }
   return null;
 }

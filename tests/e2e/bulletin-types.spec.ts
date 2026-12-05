@@ -17,9 +17,16 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
     await expect(stories.getByRole('button', { name: 'تعديل قراءة المذيع', exact: true })).toBeVisible();
 
     await stories.getByRole('textbox', { name: 'اسم نوع القصة' }).fill('متابعة ميدانية');
+    await stories.getByLabel('الاختصار التحريري', { exact: false }).fill('SP');
     await stories.getByRole('combobox', { name: 'الأساس التشغيلي' }).selectOption('PKG');
     await stories.getByRole('button', { name: 'إضافة نوع قصة' }).click();
     await expect(stories.getByRole('status')).toContainText('أُضيف نوع القصة');
+    await stories.getByRole('button', { name: 'تعديل متابعة ميدانية', exact: true }).click();
+    const term = page.getByRole('dialog', { name: 'تعديل مصطلح القصة' });
+    await term.getByLabel('الاختصار التحريري', { exact: false }).fill('SP-1');
+    await term.getByRole('textbox', { name: 'الاسم الظاهر' }).fill('تقرير متابعة ميدانية');
+    await term.getByRole('button', { name: 'حفظ الاسم' }).click();
+    await expect(stories.getByText('SP-1', { exact: true })).toBeVisible();
 
     await page.goto('/bulletins');
     const day = page.getByRole('tab', { name: 'نشرات اليوم' });
@@ -54,14 +61,16 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
     await page.getByRole('button', { name: 'قصة جديدة', exact: true }).click();
     await expect(page.getByRole('menuitem', { name: /قراءة المذيع/ })).toBeVisible();
 
-    await page.getByRole('menuitem', { name: /متابعة ميدانية/ }).click();
+    await page.getByRole('menuitem', { name: /SP-1.*تقرير متابعة ميدانية/ }).click();
     const editor = page.getByTestId('story-editor');
     await expect(editor.getByRole('combobox', { name: 'نوع القصة' })).toHaveValue(/^bsk-/);
+    await expect(editor.getByText('SP-1', { exact: true })).toBeVisible();
+    await expect(editor.getByText('تقرير متابعة ميدانية', { exact: true })).toBeVisible();
     await editor.locator('#story-slug').fill('متابعة من الميدان');
     await page.keyboard.press('Control+s');
     await expect(editor).not.toBeVisible();
     const tableStory = page.getByRole('row').filter({ hasText: 'متابعة من الميدان' });
-    await expect(tableStory.getByText('متابعة ميدانية', { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(tableStory.getByText('تقرير متابعة ميدانية', { exact: true }).filter({ visible: true })).toBeVisible();
     await expect.poll(async () => {
       const data = await (await page.request.get('/api/v1/data')).json();
       return data.collections.bulletinStories.find((row: { d: { slug: string } }) => row.d.slug === 'متابعة من الميدان')?.d;

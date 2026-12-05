@@ -1,7 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { bulletinTiming, clockOf, headlinesFrom, plainText, rankBetween, readSeconds, storyTiming } from '../../src/shared/bulletins';
+import { bulletinStoryChoices, bulletinStoryImportChoice, bulletinStoryPresentation, bulletinTypeSettingsError, bulletinTiming, clockOf, headlinesFrom, plainText, rankBetween, readSeconds, storyTiming } from '../../src/shared/bulletins';
 
 const st = (id: string, rank: number, extra: any = {}) => ({ id, bulletinId: 'b', rank, slug: id, type: 'READER', script: '', status: 'DRAFT', createdAt: '', updatedAt: '', ...extra }) as any;
+
+it('resolves an edited abbreviation and translation without changing the type used for timing', () => {
+  const current = {
+    bulletinStoryCodes: { VO: 'OOV' },
+    bulletinStoryKinds: [{ id: 'bsk-spot', base: 'PKG' as const, name: 'تقرير ميداني', code: 'SP' }],
+  };
+  expect(bulletinTypeSettingsError(current)).toBeNull();
+  expect(bulletinStoryPresentation({ type: 'VO' }, current)).toMatchObject({ name: 'صورة بصوت المذيع', code: 'OOV', clip: true });
+  expect(bulletinStoryPresentation({ type: 'PKG', storyKindId: 'bsk-spot' }, current))
+    .toMatchObject({ name: 'تقرير ميداني', code: 'SP', clip: true });
+  const catalog = bulletinStoryChoices(current);
+  expect(bulletinStoryImportChoice('sp', catalog)).toEqual({ type: 'PKG', storyKindId: 'bsk-spot' });
+  expect(bulletinStoryImportChoice('تقرير ميداني', catalog)).toEqual({ type: 'PKG', storyKindId: 'bsk-spot' });
+  expect(bulletinStoryImportChoice('VO', catalog)).toEqual({ type: 'VO' });
+  expect(bulletinTypeSettingsError({ ...current, bulletinStoryCodes: { VO: 'SP' } })).toContain('مكرر');
+  expect(bulletinTypeSettingsError({ ...current, bulletinStoryCodes: { VO: '<invalid>' } })).toContain('غير صالح');
+  expect(bulletinTypeSettingsError({ ...current, bulletinStoryKinds: [{ ...current.bulletinStoryKinds[0], name: 'المادة الميدانية', code: 'SP-1' }] }, current)).toBeNull();
+});
 
 describe('bulletin timing', () => {
   it('reads Arabic copy at about 130 words a minute, ignoring bracketed directions', () => {
