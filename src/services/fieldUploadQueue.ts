@@ -3,8 +3,9 @@ import type { SyncOpResult } from '../shared/collections';
 import { authClient } from './authClient';
 import { dataStore } from './dataStore';
 import {
-  addFieldUpload, changeFieldUpload, keepFieldFile, listFieldUploads, MissingFieldFile,
-  openFieldFile, readFieldUpload, type FieldScope, type FieldUpload, type FieldUploadContext,
+  addFieldUpload, changeClaimedFieldUpload, changeFieldUpload, claimFieldUpload, keepFieldFile, listFieldUploads, MissingFieldFile,
+  openFieldFile, readFieldUpload, releaseFieldUploadClaim, renewFieldUploadClaim, type FieldScope, type FieldUpload,
+  type FieldUploadClaim, type FieldUploadContext,
 } from './fieldUploadStore';
 import { ApiError, apiFetch } from './http';
 import { ACCEPTED_UPLOAD_TYPES, discardQueuedMedia, fieldUploadHeaders, mediaTypeForMime, uploadQueuedMedia } from './mediaUpload';
@@ -15,7 +16,7 @@ const watchers = new Set<(mode: 'entries' | 'progress') => void>();
 let channel: BroadcastChannel | undefined;
 const verifiedScopes = new Map<string, FieldScope>();
 export const lastFieldScope = (userId: string) => verifiedScopes.get(userId);
-let active: { entry: FieldUpload; controller: AbortController; percent: number } | undefined;
+let active: { claim: FieldUploadClaim; controller: AbortController; percent: number } | undefined;
 
 const sameScope = (a: FieldScope, b: FieldScope) => a.dbId === b.dbId && a.userId === b.userId;
 const scopeName = (scope: FieldScope) => JSON.stringify([scope.dbId, scope.userId]);
@@ -33,7 +34,7 @@ export function observeFieldUploads(listener: (mode: 'entries' | 'progress') => 
 }
 
 export function fieldUploadProgress(entry: FieldUpload) {
-  return active?.entry.queueId === entry.queueId && sameScope(entry, active.entry) ? active.percent : undefined;
+  return active?.claim.entry.queueId === entry.queueId && sameScope(entry, active.claim.entry) ? active.percent : undefined;
 }
 
 export async function verifyFieldScope(userId: string, signal?: AbortSignal): Promise<FieldScope> {
@@ -76,8 +77,12 @@ export const reselectFieldFile = copyFile;
 
 export async function controlFieldUpload(entry: FieldUpload, action: 'pause' | 'resume' | 'clear-context' | 'cancel') {
   const actedOn = await changeFieldUpload(entry, current => {
-    if (action === 'cancel') return current.state === 'done' ? null : { ...current, state: 'cancelled', error: undefined, key: undefined, copying: undefined };
-    if (action === 'pause' && current.state === 'waiting') return { ...current, state: 'paused', error: undefined };
+    // Retain the lease until its sender stops, but fence all further replies from it.
+    const sendLease = current.sendLease && { ...current.sendLease, stopped: true as const };
+    if (action === 'cancel') return current.state === 'done' ? null : {
+      ...current, state: 'cancelled', error: undefined, key: undefined, copying: undefined, sendLease,
+    };
+    if (action === 'pause' && current.state === 'waiting') return { ...current, state: 'paused', error: undefined, sendLease };
     if (action === 'clear-context' && current.state === 'error') {
       return { ...current, state: 'waiting', error: undefined, context: undefined, folderId: null };
     }
@@ -86,7 +91,8 @@ export async function controlFieldUpload(entry: FieldUpload, action: 'pause' | '
     }
     return current;
   }, action === 'cancel');
-  if ((action === 'pause' && actedOn?.state === 'paused' || action === 'cancel') && active?.entry.queueId === entry.queueId) {
+  if ((action === 'pause' && actedOn?.state === 'paused' || action === 'cancel') &&
+      active?.claim.entry.queueId === entry.queueId && sameScope(entry, active.claim.entry)) {
     active.controller.abort();
   }
   updateAll();
@@ -123,17 +129,25 @@ function temporaryError(error: unknown) {
     error instanceof ApiError && (error.code === 'UPLOAD_PROGRESS_CHANGED' || [429, 502, 503, 504].includes(error.status));
 }
 
-async function sendFieldUpload(entry: FieldUpload, parentSignal: AbortSignal) {
+async function sendFieldUpload(claim: FieldUploadClaim, parentSignal: AbortSignal) {
+  const { entry } = claim;
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, parentSignal]);
-  active = { entry, controller, percent: entry.uploaded ? 99 : 0 };
+  const sending = { claim, controller, percent: entry.uploaded ? 99 : 0 };
+  active = sending;
   updateLocal('progress');
+  const heartbeat = window.setInterval(() => {
+    if (signal.aborted) return;
+    void renewFieldUploadClaim(claim).then(current => {
+      if (!current) controller.abort();
+    }).catch(() => controller.abort());
+  }, 10_000);
   try {
     let uploaded = entry.uploaded ?? await uploadQueuedMedia(openFieldFile(entry), entry, signal, percent => {
-      if (active?.entry.queueId !== entry.queueId) return;
+      if (active !== sending) return;
       const next = Math.min(99, percent);
-      if (next !== active.percent) {
-        active.percent = next;
+      if (next !== sending.percent) {
+        sending.percent = next;
         updateLocal('progress');
       }
     });
@@ -141,11 +155,15 @@ async function sendFieldUpload(entry: FieldUpload, parentSignal: AbortSignal) {
       const location = await storageClient.locations(uploaded.id, AbortSignal.any([signal, AbortSignal.timeout(5_000)])).catch(() => undefined);
       if (location?.primary) uploaded = { ...uploaded, storageLocation: location.primary };
     }
-    const confirmed = await changeFieldUpload(entry, current => ({ ...current, uploaded }));
-    if (confirmed?.state !== 'waiting') return;
+    signal.throwIfAborted();
+    const confirmed = await changeClaimedFieldUpload(claim, current => ({ ...current, uploaded }));
+    if (!confirmed) return;
     signal.throwIfAborted();
     const assetId = await publishFieldAsset(confirmed, uploaded, signal);
-    const complete = await changeFieldUpload(confirmed, current => ({ ...current, assetId, state: 'done', error: undefined, key: undefined }), true);
+    signal.throwIfAborted();
+    const complete = await changeClaimedFieldUpload(claim, current => ({
+      ...current, assetId, state: 'done', error: undefined, key: undefined, sendLease: undefined,
+    }), true);
     if (complete) {
       notify({ type: 'success', message: 'وصلت إلى مكتبة الوسائط «' + entry.name + '».' });
       void dataStore.loadReferences('media', [assetId]).catch(() => {});
@@ -153,22 +171,21 @@ async function sendFieldUpload(entry: FieldUpload, parentSignal: AbortSignal) {
   } catch (error) {
     if (signal.aborted) return;
     if (error instanceof MissingFieldFile) {
-      await changeFieldUpload(entry, current => current.state === 'waiting'
-        ? { ...current, key: undefined, state: 'needs-file', error: error.message } : current);
+      await changeClaimedFieldUpload(claim, current => ({ ...current, key: undefined, state: 'needs-file', error: error.message }));
       return;
     }
     const retry = temporaryError(error);
-    await changeFieldUpload(entry, current => current.state === 'waiting' ? {
+    const updated = await changeClaimedFieldUpload(claim, current => ({
       ...current, state: retry ? 'waiting' : 'error',
       error: retry ? error instanceof ApiError && error.code === 'UPLOAD_PROGRESS_CHANGED'
         ? 'يجري التحقق من آخر جزء مؤكد قبل استكمال الرفع.'
         : 'تعذّر الاتصال أثناء الرفع. سيستأنف مدار المحاولة تلقائيًا.'
         : error instanceof Error ? error.message : 'تعذّر رفع الملف.',
-    } : current);
-    if (retry) throw error;
+    }));
+    if (retry && updated) throw error;
   } finally {
-    active = undefined;
-    updateAll();
+    window.clearInterval(heartbeat);
+    if (active === sending) active = undefined;
   }
 }
 
@@ -188,16 +205,23 @@ export function startFieldUploads(userId: string) {
   async function drain() {
     let candidates = (await listFieldUploads(scope!)).filter(row => row.state === 'waiting' || row.state === 'cancelled');
     candidates = candidates.sort((a, b) => Number(b.state === 'cancelled') - Number(a.state === 'cancelled') || a.createdAt.localeCompare(b.createdAt));
+    let blocked = false;
     for (const candidate of candidates) {
-      if (navigator.onLine === false || controller.signal.aborted || authClient.getSession()?.user.id !== userId) return;
-      const latest = await readFieldUpload(candidate);
-      if (latest?.state === 'cancelled') {
-        await discardQueuedMedia(latest, AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]))
-          .catch(error => { if (!(error instanceof ApiError && [403, 404].includes(error.status))) throw error; });
-        await changeFieldUpload(latest, value => value.state === 'cancelled' ? null : value);
-        updateLocal();
-      } else if (latest?.state === 'waiting') await sendFieldUpload(latest, controller.signal);
+      if (navigator.onLine === false || controller.signal.aborted || authClient.getSession()?.user.id !== userId) return blocked;
+      const claim = await claimFieldUpload(candidate);
+      if (!claim) { blocked = true; continue; }
+      try {
+        if (claim.entry.state === 'cancelled') {
+          await discardQueuedMedia(claim.entry, AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]))
+            .catch(error => { if (!(error instanceof ApiError && [403, 404].includes(error.status))) throw error; });
+          await changeClaimedFieldUpload(claim, () => null);
+        } else await sendFieldUpload(claim, controller.signal);
+      } finally {
+        await releaseFieldUploadClaim(claim);
+        updateAll();
+      }
     }
+    return blocked;
   }
   async function run() {
     if (working || navigator.onLine === false || document.visibilityState === 'hidden' ||
@@ -214,10 +238,11 @@ export function startFieldUploads(userId: string) {
       if (navigator.locks) {
         await navigator.locks.request('madar-field-send-' + scopeName(scope),
           { ifAvailable: true }, async (lock) => {
-            if (lock && !controller.signal.aborted) await drain();
-            else retryIn = 5_000;
+            if (lock && !controller.signal.aborted) {
+              if (await drain()) retryIn = 5_000;
+            } else retryIn = 5_000;
           });
-      } else await drain();
+      } else if (await drain()) retryIn = 5_000;
       delay = 5_000;
     } catch {
       retryIn = delay;
@@ -233,6 +258,14 @@ export function startFieldUploads(userId: string) {
   const disconnect = () => active?.controller.abort();
   const unsubscribe = observeFieldUploads(mode => {
     if (mode !== 'entries') return;
+    const sending = active;
+    if (sending?.claim.entry.userId === userId) {
+      void readFieldUpload(sending.claim.entry).then(current => {
+        if (active === sending && (!current || current.state !== 'waiting' || current.sendLease?.stopped)) {
+          sending.controller.abort();
+        }
+      }).catch(() => {});
+    }
     if (working) requested = true;
     else schedule(0);
   });

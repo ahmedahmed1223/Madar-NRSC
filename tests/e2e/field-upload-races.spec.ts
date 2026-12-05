@@ -97,3 +97,95 @@ for (const action of ['cancel', 'replace'] as const) {
     }
   });
 }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+test('a sender whose local claim has expired cannot overwrite a confirmed upload in another tab', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'reporter@akhbar.tv', { serviceWorkers: 'block' });
+  const context = page.context();
+  const second = await context.newPage();
+  const name = 'stale-completed-field.mp4';
+  const bytes = Buffer.alloc(2 * 1024 * 1024 + 92, 73);
+  const firstPart = deferred<void>();
+  const releasePart = deferred<void>();
+  const serverCompleted = deferred<number>();
+  const releaseCompletion = deferred<void>();
+  const endpoint = /\/api\/v1\/media\/resumable(?:\/|$)/;
+  try {
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    });
+    await page.goto('/media/field-uploads');
+    await expect(queue(page).getByRole('button', { name: 'إضافة ملفات' })).toBeEnabled();
+    await page.route(endpoint, async route => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      firstPart.resolve();
+      await releasePart.promise;
+      // Emulate an older server that removed the temporary stage once the other request finished.
+      await route.fulfill({ status: 404, json: { error: 'جلسة الرفع غير متاحة' } });
+    });
+    await second.route(endpoint, async route => {
+      if (route.request().method() !== 'POST' || !route.request().url().endsWith('/complete')) return route.continue();
+      const response = await route.fetch();
+      serverCompleted.resolve(response.status());
+      await releaseCompletion.promise;
+      await route.fulfill({ response });
+    });
+
+    await queue(page).getByLabel('ملفات الرفع الميداني', { exact: true }).setInputFiles({ name, mimeType: 'video/mp4', buffer: bytes });
+    await firstPart.promise;
+
+    // Fast-forward the persisted lease to simulate a suspended tab without waiting for wall time.
+    const expired = await page.evaluate(fileName => new Promise<boolean>((resolve, reject) => {
+      const db = indexedDB.open('madar-field-media-v1');
+      db.onerror = () => reject(db.error);
+      db.onsuccess = () => {
+        const tx = db.result.transaction('entries', 'readwrite');
+        const request = tx.objectStore('entries').openCursor();
+        let updated = false;
+        tx.onerror = () => reject(tx.error);
+        tx.oncomplete = () => { db.result.close(); resolve(updated); };
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          const row = cursor.value;
+          if (row.name !== fileName) { cursor.continue(); return; }
+          if (!row.sendLease) return;
+          cursor.update({ ...row, sendLease: { ...row.sendLease, expiresAt: 0 } });
+          updated = true;
+        };
+      };
+    }), name);
+    expect(expired).toBe(true);
+
+    await second.goto('/media/field-uploads');
+    expect(await serverCompleted.promise).toBe(200);
+    const staleResponse = page.waitForResponse(response => response.request().method() === 'PUT'
+      && endpoint.test(response.url()) && response.status() === 404);
+    releasePart.resolve();
+    await staleResponse;
+    await expect(queue(page).locator('li').filter({ hasText: name }).getByText('محفوظ على الجهاز', { exact: false })).toBeVisible();
+    releaseCompletion.resolve();
+
+    for (const tab of [page, second]) {
+      const row = queue(tab).locator('li').filter({ hasText: name });
+      await expect(row.getByText('تم الرفع', { exact: false })).toBeVisible();
+      await expect(row.getByText('يحتاج مراجعة', { exact: false })).toHaveCount(0);
+    }
+    const data = (await (await page.request.get('/api/v1/data')).json()).collections.media;
+    const assets = data.filter((row: { d: { fileName: string } }) => row.d.fileName === name);
+    expect(assets).toHaveLength(1);
+    expect((await (await page.request.get(assets[0].d.url)).body()).equals(bytes)).toBe(true);
+    expect(await localCopies(page)).toBe(0);
+  } finally {
+    releasePart.resolve();
+    releaseCompletion.resolve();
+    await second.close();
+    await close();
+  }
+});

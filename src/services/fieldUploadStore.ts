@@ -19,6 +19,7 @@ export interface FieldUpload extends FieldScope {
   key?: CryptoKey;
   fingerprint?: string;
   copying?: string;
+  sendLease?: { token: string; expiresAt: number; stopped?: true };
   uploaded?: UploadedFile;
   assetId?: string;
   error?: string;
@@ -27,6 +28,7 @@ export interface FieldUpload extends FieldScope {
 interface StoredChunk { iv: Uint8Array<ArrayBuffer>; cipher: ArrayBuffer }
 
 const CHUNK_BYTES = 2 * 1024 * 1024;
+const SEND_LEASE_MS = 120_000;
 const DB_NAME = 'madar-field-media-v1';
 let opened: Promise<IDBDatabase> | undefined;
 
@@ -86,14 +88,15 @@ export function addFieldUpload(entry: FieldUpload) {
 }
 
 /** A single IndexedDB transaction keeps the last user's action ahead of a delayed network reply. */
-export function changeFieldUpload(entry: FieldUpload, change: (current: FieldUpload) => FieldUpload | null, clearFile = false) {
+export function changeFieldUpload(entry: FieldUpload, change: (current: FieldUpload) => FieldUpload | null,
+  clearFile = false, matches?: (current: FieldUpload) => boolean) {
   return transact<FieldUpload | null>(['entries', 'chunks'], 'readwrite', (tx, finish) => {
     const records = tx.objectStore('entries');
     const key = entryKey(entry);
     const request = records.get(key);
     request.onsuccess = () => {
       const current = request.result as FieldUpload | undefined;
-      if (!current) { finish(null); return; }
+      if (!current || (matches && !matches(current))) { finish(null); return; }
       const next = change(current);
       if (next === current) { finish(current); return; }
       if (clearFile || !next) tx.objectStore('chunks').delete(chunkRange(entry));
@@ -102,6 +105,36 @@ export function changeFieldUpload(entry: FieldUpload, change: (current: FieldUpl
       finish(next);
     };
   });
+}
+
+export type FieldUploadClaim = { entry: FieldUpload; token: string };
+
+export async function claimFieldUpload(entry: FieldUpload): Promise<FieldUploadClaim | null> {
+  const token = crypto.randomUUID();
+  const claimed = await changeFieldUpload(entry, current => ({
+    ...current, sendLease: { token, expiresAt: Date.now() + SEND_LEASE_MS },
+  }), false, current => current.state === entry.state &&
+    (current.state === 'waiting' || current.state === 'cancelled') &&
+    (!current.sendLease || current.sendLease.expiresAt <= Date.now()));
+  return claimed ? { entry: claimed, token } : null;
+}
+
+export function changeClaimedFieldUpload(claim: FieldUploadClaim, change: (current: FieldUpload) => FieldUpload | null,
+  clearFile = false) {
+  return changeFieldUpload(claim.entry, change, clearFile, current =>
+    current.state === claim.entry.state && current.sendLease?.token === claim.token &&
+    !current.sendLease.stopped && current.sendLease.expiresAt > Date.now());
+}
+
+export function renewFieldUploadClaim(claim: FieldUploadClaim) {
+  return changeClaimedFieldUpload(claim, current => ({
+    ...current, sendLease: { token: claim.token, expiresAt: Date.now() + SEND_LEASE_MS },
+  }));
+}
+
+export function releaseFieldUploadClaim(claim: FieldUploadClaim) {
+  return changeFieldUpload(claim.entry, current => ({ ...current, sendLease: undefined }), false,
+    current => current.sendLease?.token === claim.token);
 }
 
 const ownsCopy = (entry: FieldUpload | undefined, copying: string) => entry?.state === 'needs-file' && entry.copying === copying;
