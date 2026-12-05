@@ -8,7 +8,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import { newId } from '../../shared/ids';
 import { fromLocalInputValue, toLocalInputValue, tomorrowMorningInput } from '../../shared/dates';
-import { CARD_KINDS, CARD_STEP_PRESETS, COMPLEXITIES, MAX_CARD_STEPS, stepTypesOf, type CardKind, type CardLink, type CardStep, type CardTarget, type ProductionCard } from '../../shared/productionCards';
+import { CARD_KINDS, CARD_STEP_PRESETS, COMPLEXITIES, MAX_CARD_STEPS, stepAssigneeLabel, stepTypeName, stepTypesOf, type CardKind, type CardLink, type CardStep, type CardTarget, type ProductionCard } from '../../shared/productionCards';
 import { stationsOf } from '../../shared/stations';
 import { departmentsAtStation, departmentsOf } from '../../shared/departments';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
@@ -20,9 +20,11 @@ import { INPUT, LABEL, useCardAssigneeDuty } from './cardUi';
 import { useConfirmedCardSave } from './useConfirmedCardSave';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { CardAssignmentNavigation, useCardAssignmentWizard } from './CardAssignmentWizard';
 
 interface CardFormPageProps {
   isOpen: boolean;
+  guided?: boolean;
   onClose: () => void;
   /** Card being edited; absent for a new card. */
   card?: ProductionCard | null;
@@ -48,7 +50,8 @@ const targetOf = (step: CardStep) => {
 };
 
 /** Creates a production card or edits its details, deadlines and steps (supervisors only). */
-export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, card, draft, users, currentUser, onSaved }) => {
+export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = false, onClose, card, draft, users, currentUser, onSaved }) => {
+  const wizard = useCardAssignmentWizard(isOpen && guided);
   const duty = useCardAssigneeDuty(isOpen);
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
@@ -195,6 +198,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (guided && wizard.step !== 2) return;
     if (card) {
       const changes = [];
       if (title.trim() !== card.title.trim()) changes.push(`تغيير العنوان إلى «${title.trim()}».`);
@@ -229,10 +233,12 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
   };
 
   return (
-    <FormPage isOpen={isOpen} onClose={() => { if (pending.current) return false; onClose(); }} title={card ? 'تعديل التكليف' : 'تكليف حر جديد'} subtitle="تكليف واحد يرافق المادة بين المحطات والأقسام" maxWidth="4xl">
+    <FormPage isOpen={isOpen} onClose={() => { if (pending.current) return false; onClose(); }} title={guided ? 'معالج التكليف · الوضع الحر' : card ? 'تعديل التكليف' : 'تكليف حر جديد'} subtitle="تكليف واحد يرافق المادة بين المحطات والأقسام" maxWidth="4xl">
       <form onSubmit={submit} className="space-y-5 text-xs">
         <MessageOriginLabel origin={card?.messageOrigin || draft?.messageOrigin} />
+        {guided && wizard.heading}
         <fieldset disabled={saving} className="min-w-0 space-y-5">
+        <div className="space-y-5" hidden={guided && wizard.step !== 0}>
         <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
           <div className="sm:col-span-2">
             <label htmlFor="card-title" className={LABEL}>عنوان المادة *</label>
@@ -275,7 +281,9 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
           <label htmlFor="card-brief" className={LABEL}>المطلوب إنجازه</label>
           <textarea id="card-brief" rows={3} maxLength={5000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="ما الذي نريده من هذه المادة؟ الزاوية، المدة، المصادر المطلوبة…" className={INPUT} />
         </div>
+        </div>
 
+        <div className="space-y-5" hidden={guided && wizard.step !== 1}>
         <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
           <div>
             <label htmlFor="card-due" className={LABEL}>موعد التسليم</label>
@@ -434,12 +442,24 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, onClose, car
             إضافة رابط
           </button>
         </fieldset>
+        </div>
 
-        {steps.some(step => !step.assigneeId && !step.departmentId && !step.stationId) &&
+        {guided && wizard.step === 2 && <section aria-label="معاينة التكليف" className="space-y-2 rounded-xl border border-slate-200 p-3 text-sm">
+          <p dir="auto" className="font-bold [overflow-wrap:anywhere]">{title}</p>
+          {target && <p dir="auto" className="[overflow-wrap:anywhere]">{target.title}</p>}
+          {dueAt && <p>التسليم <bdi>{new Date(dueAt).toLocaleString('ar')}</bdi></p>}
+          <ol className="list-decimal space-y-1 ps-5">
+            {steps.map(step => <li key={step.id} className="[overflow-wrap:anywhere]">
+              <bdi>{step.title || stepTypeName(stepTypes, step.type)}</bdi> · {stepAssigneeLabel({ ...step, assigneeName: people.find(person => person.id === step.assigneeId)?.fullName }, stations, labelDepartment)}
+            </li>)}
+          </ol>
+        </section>}
+        {(!guided || wizard.step === 2) && steps.some(step => !step.assigneeId && !step.departmentId && !step.stationId) &&
           <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">يمكن الحفظ الآن. تبقى المهام بلا إسناد في الانتظار إلى أن تحدد موظفًا أو قسمًا أو محطة.</p>}
         <FormSaveBar saving={saving} error={error || undefined} status={status || (!title.trim() ? 'أدخل عنوان التكليف للمتابعة.' : undefined)}>
           <button type="button" disabled={saving} onClick={onClose} className="min-h-11 px-3 py-2 text-slate-600 hover:bg-slate-100 rounded-lg">إلغاء</button>
-          <button type="submit" className="min-h-11 px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-50">{saving ? 'جارٍ حفظ التكليف…' : card ? 'حفظ التكليف' : 'إنشاء التكليف'}</button>
+          {guided && <CardAssignmentNavigation step={wizard.step} go={wizard.go} canContinue={!!title.trim()} />}
+          {(!guided || wizard.step === 2) && <button type="submit" className="min-h-11 px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-50">{saving ? 'جارٍ حفظ التكليف…' : card ? 'حفظ التكليف' : 'إنشاء التكليف'}</button>}
         </FormSaveBar>
         </fieldset>
       </form>

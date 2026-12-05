@@ -16,9 +16,11 @@ import { WorkReminderFields } from '../common/WorkReminderFields';
 import type { User } from '../../types';
 import { INPUT, LABEL, candidateLabel, cardCandidates, when, useCardAssigneeDuty } from './cardUi';
 import { useConfirmedCardSave } from './useConfirmedCardSave';
+import { CardAssignmentNavigation, useCardAssignmentWizard } from './CardAssignmentWizard';
 
 interface AssignFromTemplatePageProps {
   isOpen: boolean;
+  guided?: boolean;
   onClose: () => void;
   /** Template chosen beforehand (from the templates tab); the manager can switch it here. */
   templateId?: string | null;
@@ -29,7 +31,8 @@ interface AssignFromTemplatePageProps {
 const fromInput = (value: string) => (value ? fromLocalInputValue(value) : undefined);
 
 /** «تكليف من قالب»: pick a workflow, fill in the details, resolve who does each step, preview, create. */
-export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ isOpen, onClose, templateId, currentUser, onCreated }) => {
+export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ isOpen, guided = false, onClose, templateId, currentUser, onCreated }) => {
+  const wizard = useCardAssignmentWizard(isOpen && guided);
   const duty = useCardAssigneeDuty(isOpen);
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
@@ -95,7 +98,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!template) return;
+    if (!template || (guided && wizard.step !== 2)) return;
     const saved = await save((id) => {
       let stepIndex = 0;
       const card = cardFromTemplate(template, { ...input, title }, people, {
@@ -113,12 +116,14 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
   };
 
   return (
-    <FormPage isOpen={isOpen} onClose={() => { if (pending.current) return false; onClose(); }} title="تكليف من قالب" subtitle="اختر سير العمل ثم حدّد من ينفّذ كل مهمة" maxWidth="4xl">
+    <FormPage isOpen={isOpen} onClose={() => { if (pending.current) return false; onClose(); }} title={guided ? 'معالج التكليف · من قالب' : 'تكليف من قالب'} subtitle="اختر سير العمل ثم حدّد من ينفّذ كل مهمة" maxWidth="4xl">
       {templates.length === 0 ? (
         <p className="text-sm text-slate-600">لا قوالب نشطة. أنشئ قالباً من تبويب «القوالب» أولاً.</p>
       ) : (
         <form onSubmit={submit} className="space-y-5 text-xs">
+          {guided && wizard.heading}
           <fieldset disabled={saving} className="min-w-0 space-y-5">
+          <div className="space-y-5" hidden={guided && wizard.step !== 0}>
           <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
             <div>
               <label htmlFor="asg-template" className={LABEL}>القالب</label>
@@ -138,6 +143,8 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
             <label htmlFor="asg-brief" className={LABEL}>المطلوب إنجازه (اختياري)</label>
             <textarea id="asg-brief" rows={2} maxLength={5000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={template?.description || ''} className={INPUT} />
           </div>
+          </div>
+          <div className="space-y-5" hidden={guided && wizard.step !== 1}>
           <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
               <label htmlFor="asg-due" className={LABEL}>موعد التسليم</label>
@@ -226,8 +233,9 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
               </ol>
             </fieldset>
           )}
+          </div>
 
-          {preview && (
+          {(!guided || wizard.step === 2) && preview && (
             <section aria-label="معاينة التكليف" className="p-3 rounded-2xl border border-blue-200 bg-blue-50/50 space-y-1">
               <h3 className="font-bold text-slate-900 text-sm">معاينة: {title || 'تكليف بلا عنوان'}</h3>
               <ol className="list-decimal pr-5 space-y-0.5 text-slate-700">
@@ -241,11 +249,12 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
             </section>
           )}
 
-          {preview?.steps.some(step => !step.assigneeId && !step.departmentId && !step.stationId) &&
+          {(!guided || wizard.step === 2) && preview?.steps.some(step => !step.assigneeId && !step.departmentId && !step.stationId) &&
             <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">يمكن الحفظ الآن. المهام بلا إسناد تنتظر تحديد الجهة المنفذة.</p>}
           <FormSaveBar saving={saving} error={error || undefined} status={status || (!title.trim() ? 'أدخل عنوان التكليف للمتابعة.' : undefined)}>
             <button type="button" disabled={saving} onClick={onClose} className="min-h-11 px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl">إلغاء</button>
-            <button type="submit" disabled={!template || !title.trim()} className="min-h-11 px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-50">{saving ? 'جارٍ حفظ التكليف…' : 'إنشاء التكليف'}</button>
+            {guided && <CardAssignmentNavigation step={wizard.step} go={wizard.go} canContinue={!!template && !!title.trim()} />}
+            {(!guided || wizard.step === 2) && <button type="submit" disabled={!template || !title.trim()} className="min-h-11 px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-50">{saving ? 'جارٍ حفظ التكليف…' : 'إنشاء التكليف'}</button>}
           </FormSaveBar>
           </fieldset>
         </form>
