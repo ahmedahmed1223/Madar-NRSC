@@ -123,7 +123,7 @@ const excelRequest = z.object({
 const rowQuery = z.object({ ...datesAndSearch, ...groupFilters, ...paging, sort: listSort,
   view: z.enum(['personal', 'reports']).default('personal'), kind: z.enum(WORK_LOG_ROW_KINDS).optional(),
   status: z.enum(WORK_LOG_ROW_STATUSES).optional(), photography: z.literal('1').optional(),
-  review: z.literal('1').optional(),
+  review: z.literal('1').optional(), entryId: id.optional(),
 }).refine(appliesInOrder);
 const personalQuery = z.object({ ...datesAndSearch, ...paging, source: z.enum(['manual', 'assignments', 'cg']).optional(),
   status: z.enum(['recorded', 'pending', 'approved', 'returned']).optional(), sort: listSort }).refine(appliesInOrder);
@@ -705,7 +705,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       if (entry.departmentId) return reviewable(auth, { ...entry, departmentId: entry.departmentId }, list);
       return isAdmin && moduleAllowed(auth, 'tasks', entry.stationId);
     };
-    const manual = db.listCollection('workLogEntries').filter(row => allowed(row.d));
+    const requested = filters.entryId ? db.getRow('workLogEntries', filters.entryId) : undefined;
+    const manual = (filters.entryId ? requested && !requested.d.deletedAt ? [requested] : [] : db.listCollection('workLogEntries'))
+      .filter(row => allowed(row.d));
     const pending = manual.filter(({ d }) => d.status === 'pending' && reviewable(auth, d, list)).length;
     const hasPhotography = manual.some(({ d }) => d.templateSnapshot?.profile === 'photography');
     const name = (id: string) => lookup('users', id)?.fullName;
@@ -727,13 +729,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           linkable: linkable(entry.source), entry: { ...entry, version, own: entry.employeeId === auth.user.id,
             canReview: reviewable(auth, entry, list), canChange: canChangeEntry(auth, entry, list) } };
       }),
-      ...completions(auth, allowed).map(completion => ({
+      ...(filters.entryId ? [] : completions(auth, allowed)).map(completion => ({
         key: 'automatic:' + completion.id, title: completion.title, subtitle: name(completion.employeeId),
         workDate: completionDate(completion, timeZone), activityAt: completion.completedAt, kind: rowKind(completion),
         status: completion.reviewStatus ?? 'completed' as const, employeeId: completion.employeeId,
         departmentId: completion.departmentId, stationId: completion.stationId, templateId: completion.source.kind, completion, linkable: linkable(completion.source),
       })),
-      ...pendingGraphicsWork().filter(allowed).map(item => ({
+      ...(filters.entryId ? [] : pendingGraphicsWork().filter(allowed)).map(item => ({
         key: 'cg-review:' + item.id, title: item.title, subtitle: name(item.employeeId),
         workDate: item.workDate, activityAt: item.activityAt, kind: item.kind, status: 'pending' as const,
         employeeId: item.employeeId, departmentId: item.departmentId, stationId: item.stationId, templateId: item.kind,
@@ -974,11 +976,11 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     }
     const requestKey = offline ? 'work-log:submission:' + createHash('sha256').update(auth.user.id + ':' + offline.id).digest('hex') : null;
     const fingerprint = offline ? createHash('sha256').update(JSON.stringify(parsed.data)).digest('hex') : '';
-    type Receipt = { fingerprint: string; batchId: string; pendingCount: number };
+    type Receipt = { fingerprint: string; batchId: string; pendingCount: number; entryIds?: string[] };
     const existingReceipt = requestKey && db.getMeta(requestKey);
     const sendReceipt = (receipt: Receipt) => {
       if (receipt.fingerprint !== fingerprint) { res.status(409).json({ error: 'سبق استخدام معرّف هذه الدفعة مع بيانات أخرى.' }); return; }
-      res.json({ batchId: receipt.batchId, pendingCount: receipt.pendingCount });
+      res.json({ batchId: receipt.batchId, pendingCount: receipt.pendingCount, entryIds: receipt.entryIds });
     };
     if (existingReceipt) { sendReceipt(JSON.parse(existingReceipt)); return; }
     const settings = settingsForWork();
@@ -1031,11 +1033,13 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           d.source?.kind === 'task' && uniqueLinks.has(d.source.id))) return null;
       }
       let pending = 0;
+      const entryIds: string[] = [];
       for (const { entry, templateSnapshot, values, referenceLabels, referenceListLabels } of checkedEntries) {
         const status: WorkLogReviewStatus = current.requireApproval || templateSnapshot.reviewRequired ||
           templateSnapshot.fields.some(field => field.managerOnly) ? 'pending' : 'recorded';
         if (status === 'pending') pending++;
         const entryId = newId('work');
+        entryIds.push(entryId);
         db.writeRow('workLogEntries', entryId, { ...entry, values,
           ...(Object.keys(referenceLabels).length && { referenceLabels }),
           ...(Object.keys(referenceListLabels).length && { referenceListLabels }), id: entryId, batchId, status, workDate,
@@ -1057,14 +1061,14 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         details: `توثيق ${checkedEntries.length} إنجاز لـ ${employee.fullName} بتاريخ ${workDate}`,
         ipAddress: req.ip || 'unknown', timestamp: new Date().toISOString(),
       }, db.positionBounds('auditLogs').min - 1, auth.user.id);
-      const receipt = { fingerprint, batchId, pendingCount: pending };
+      const receipt = { fingerprint, batchId, pendingCount: pending, entryIds };
       if (requestKey) db.setMeta(requestKey, JSON.stringify(receipt));
       return { receipt, replay: false };
     });
     if (result === null) { res.status(409).json({ error: 'هذه المهمة مرتبطة بإنجاز تصوير لهذا الموظف في التاريخ نفسه.' }); return; }
     if (result.replay) { sendReceipt(result.receipt); return; }
     changed();
-    res.status(201).json({ batchId, pendingCount: result.receipt.pendingCount });
+    res.status(201).json({ batchId, pendingCount: result.receipt.pendingCount, entryIds: result.receipt.entryIds });
   });
   const entryVersion = z.number().int().positive();
   const saveEntry = z.object({ version: entryVersion, values: fieldValues });

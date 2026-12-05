@@ -59,8 +59,9 @@ function subscribeToWorkLogLayout(update: () => void) {
 }
 
 export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone,
-  originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, busy, actions }: {
+  originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, busy, actions, initialEntryId }: {
   employeeId?: string;
+  initialEntryId?: string | null;
   groups?: GroupOptions;
   refreshVersion: number;
   showReviewFilter: boolean;
@@ -89,9 +90,10 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<WorkLogPageSize>(25);
   const [retry, setRetry] = useState(0);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(() => initialEntryId ? 'entry:' + initialEntryId : null);
+  useEffect(() => { setExpanded(initialEntryId ? 'entry:' + initialEntryId : null); }, [initialEntryId]);
   const desktopLayout = useSyncExternalStore(subscribeToWorkLogLayout, desktopWorkLogLayout, () => false);
-  const bounds = workLogPeriodBounds(date, period);
+  const bounds = initialEntryId ? undefined : workLogPeriodBounds(date, period);
   const range = period === 'custom' ? custom : bounds;
   const invalidRange = (range?.from && range.to && range.from > range.to) ||
     (time.timeFrom && time.timeTo && time.timeFrom > time.timeTo);
@@ -101,6 +103,10 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
     photography: photographyOnly ? '1' : '', review: ownReview ? '1' : '', ...groupsFilter,
     employeeId: showReviewFilter ? groupsFilter.employeeId : employeeId })) {
     if (value) params.set(key, value);
+  }
+  if (initialEntryId) {
+    for (const key of [...params.keys()]) if (key !== 'view') params.delete(key);
+    params.set('entryId', initialEntryId);
   }
   const request = params.toString();
   const listKey = new URLSearchParams(request);
@@ -148,6 +154,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
           بانتظار اعتمادك · {count.format(pending)}
         </button>}
       </div>
+      {!initialEntryId && <>
       <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)]">
         <label className="grid min-w-0 gap-1 text-xs font-semibold">البحث في سجل العمل
           <span className="relative block min-w-0">
@@ -241,6 +248,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         Object.values(groupsFilter).some(Boolean)) &&
         <button type="button" className={button + ' justify-self-start'} onClick={resetFilters}>مسح التصفية</button>}
       {invalidRange && <p role="alert" className="text-xs font-semibold text-rose-700">يجب أن تسبق البداية نهاية النطاق.</p>}
+      </>}
     </header>
     {pageRows.length > 0 ? <table className="w-full table-fixed text-start">
       <caption className="sr-only">سجل الإنجازات والأعمال المنجزة</caption>
@@ -314,7 +322,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
       <p role="alert" className="text-sm text-rose-700">{current.error}</p>
       <button type="button" className={button} onClick={() => { setResult(undefined); setRetry(value => value + 1); }}>إعادة المحاولة</button>
     </div> : !invalidRange && <p role="status" className="border-t border-slate-200 px-4 py-6 text-sm text-slate-700">
-      {!canQuery ? 'اختر موظفًا لعرض سجل إنجازاته.' : current ? 'لا توجد أعمال تطابق الفترة أو عوامل التصفية المحددة.' : 'جارٍ تحميل سجل العمل…'}
+      {!canQuery ? 'اختر موظفًا لعرض سجل إنجازاته.' : current ? initialEntryId ? 'الإنجاز المطلوب غير متاح ضمن نطاق صلاحياتك.' : 'لا توجد أعمال تطابق الفترة أو عوامل التصفية المحددة.' : 'جارٍ تحميل سجل العمل…'}
     </p>}
     {pageData && <WorkLogPagination pagination={pageData.pagination} busy={!current} onChange={changePage} />}
   </section>;

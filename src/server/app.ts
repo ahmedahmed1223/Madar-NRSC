@@ -50,6 +50,7 @@ import { mediaTranscriptionRouter } from './mediaTranscription';
 import { messageActionsRouter } from './messageActions';
 import { workDeliverablesRouter } from './workDeliverables';
 import { cgBridgeRouter } from './cgBridgeRouter';
+import { workFocusRouter } from './workFocus';
 import { workLogRouter } from './workLog';
 import { myRosterRouter } from './myRoster';
 import { bulletinImportRouter } from './bulletinImportRouter';
@@ -450,6 +451,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.use('/api/v1/monitor-player', monitorPlayerRouter(config.isProduction));
   app.use('/api/v1/monitor-room', requireAuth, monitorRoomRouter(db, audit));
   app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
+  app.use('/api/v1/work-focus', requireAuth, workFocusRouter(db, (status, message) => new HttpError(status, message)));
   app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));
   app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit, undefined, () => changeBus.emit('rev', db.currentRev())));
   app.use('/api/v1/bulletin-import', requireAuth, bulletinImportRouter(db, () => changeBus.emit('rev', db.currentRev())));

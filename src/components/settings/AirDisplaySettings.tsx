@@ -6,7 +6,7 @@ import { dataStore } from '../../services/dataStore';
 import { SINGLETON_ID } from '../../shared/collections';
 import { airDisplayDefault, type AirDisplayMode } from '../../shared/airDisplay';
 import { useFormDraft } from '../../hooks/useFormDraft';
-import { DraftStatus } from '../common/DraftStatus';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 
 export function AirDisplaySettings() {
   const [values, setValues] = useState(() => ({ onAirDisplayMode: airDisplayDefault(apiService.getSettings(), 'onAir'), studioDisplayMode: airDisplayDefault(apiService.getSettings(), 'studio'), allowOfflineScriptEdits: !!apiService.getSettings().allowOfflineScriptEdits }));
@@ -16,9 +16,15 @@ export function AirDisplaySettings() {
   const [saved, setSaved] = useState(false);
   const draft = useFormDraft(`air-display:${apiService.getCurrentUser().id}`, true, values, setValues);
   const dirty = JSON.stringify(values) !== JSON.stringify(baseline);
+  function discard() {
+    draft.clearDraft(baseline);
+    setValues(baseline);
+    setError('');
+    setSaved(false);
+  }
+  useSettingsFormGuard(dirty, saving, discard);
   return <section className="py-4 space-y-4" aria-label="إعدادات عرض الهواء">
     <h2 className="text-lg font-bold">عرض الهواء</h2>
-    <DraftStatus draft={draft} />
     <form onSubmit={async e => {
       e.preventDefault(); if (saving) return;
       const latest = apiService.getSettings();
@@ -38,7 +44,15 @@ export function AirDisplaySettings() {
       </fieldset>
       <label className="flex items-center gap-2 min-h-11 text-sm"><input type="checkbox" disabled={saving} checked={!!values.allowOfflineScriptEdits} onChange={e => { setValues(old => ({ ...old, allowOfflineScriptEdits: e.target.checked })); setSaved(false); }}/>السماح بتعديل نسخة النص محلياً دون اتصال</label>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-      <FormSaveBar draft={draft} saving={saving} status={saved ? 'حُفظت إعدادات العرض' : undefined}><button type="submit" disabled={!dirty || saving} className="min-h-11 px-4 rounded-lg bg-blue-600 text-white inline-flex items-center gap-2 disabled:opacity-50"><Save className="w-4 h-4" />{saving ? 'جارٍ الحفظ...' : 'حفظ إعدادات العرض'}</button><button type="button" disabled={saving} onClick={() => { setValues({ onAirDisplayMode: 'OPERATIONAL', studioDisplayMode: 'TEXT', allowOfflineScriptEdits: false }); setError(''); setSaved(false); }} className="min-h-11 px-3 text-blue-700">استعادة العرض الافتراضي</button></FormSaveBar>
+      <FormSaveBar draft={draft} saving={saving} status={saved ? 'حُفظت إعدادات العرض' : undefined}>
+        <button type="submit" disabled={!dirty || saving} className="min-h-11 px-4 rounded-lg bg-blue-600 text-white inline-flex items-center gap-2 disabled:opacity-50">
+          <Save className="w-4 h-4" aria-hidden="true" />{saving ? 'جارٍ الحفظ…' : 'حفظ إعدادات العرض'}
+        </button>
+        <button type="button" disabled={!dirty || saving} onClick={discard}
+          className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">إلغاء التغييرات</button>
+        <button type="button" disabled={saving} onClick={() => { setValues({ onAirDisplayMode: 'OPERATIONAL', studioDisplayMode: 'TEXT', allowOfflineScriptEdits: false }); setError(''); setSaved(false); }}
+          className="min-h-11 px-3 text-blue-700">استعادة العرض الافتراضي</button>
+      </FormSaveBar>
     </form>
   </section>;
 }

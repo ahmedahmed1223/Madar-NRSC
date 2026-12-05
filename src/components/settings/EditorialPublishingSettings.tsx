@@ -1,10 +1,13 @@
 import { FormSaveBar } from '../common/FormSaveBar';
+import { SettingsDiscardButton } from './SettingsDiscardButton';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { SINGLETON_ID } from '../../shared/collections';
 import { editorialPublishingError, emptyEditorialPublishing, MAX_STYLEBOOK_TERMS, type StylebookRules } from '../../shared/editorialStylebook';
 import { apiService } from '../../services/api';
 import { confirmSaved } from '../../services/confirmSave';
+import { dataStore } from '../../services/dataStore';
 
 const field = 'block w-full min-h-11 mt-1 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white';
 const read = () => apiService.getSettings().editorialPublishing ?? emptyEditorialPublishing();
@@ -17,7 +20,16 @@ export function EditorialPublishingSettings() {
   const [error, setError] = useState('');
   const preferredTags = [...new Set(tags.split(/[\s,،]+/).filter(Boolean).map(tag => tag.startsWith('#') ? tag : `#${tag}`))];
   const next = { preferredTags, stylebook };
-  const dirty = JSON.stringify(next) !== JSON.stringify(baseline);
+  const dirty = JSON.stringify(next) !== JSON.stringify(baseline) || tags !== baseline.preferredTags.join(' ');
+  useSettingsFormGuard(dirty, saving);
+  const discard = () => {
+    const confirmed = dataStore.confirmedRow('settings', SINGLETON_ID);
+    const current = confirmed ? (confirmed.d.editorialPublishing ?? emptyEditorialPublishing()) as typeof baseline : baseline;
+    setBaseline(current);
+    setStylebook(current.stylebook);
+    setTags(current.preferredTags.join(' '));
+    setError('');
+  };
   const update = <K extends keyof StylebookRules>(key: K, value: StylebookRules[K]) => {
     setStylebook(previous => ({ ...previous, [key]: value }));
     setError('');
@@ -38,7 +50,10 @@ export function EditorialPublishingSettings() {
     setError('');
     try {
       apiService.saveSettings({ editorialPublishing: next });
-      if (await confirmSaved('settings', SINGLETON_ID, 'حُفظ دليل الأسلوب والوسوم')) setBaseline(next);
+      if (await confirmSaved('settings', SINGLETON_ID, 'حُفظ دليل الأسلوب والوسوم')) {
+        setBaseline(next);
+        setTags(next.preferredTags.join(' '));
+      }
       else setError('بانتظار تأكيد الخادم. أعد المحاولة إذا لم تُحفظ التغييرات.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذّر حفظ دليل الأسلوب');
@@ -52,7 +67,7 @@ export function EditorialPublishingSettings() {
     <fieldset disabled={saving} className="space-y-4">
       <label className="block text-sm font-medium">
         الوسوم المفضلة لـ X وTelegram
-        <input className={field} value={tags} maxLength={1500} onChange={event => setTags(event.target.value)} placeholder="#الأخبار #غرفة_الأخبار" />
+        <input className={field} value={tags} maxLength={1500} onChange={event => { setTags(event.target.value); setError(''); }} placeholder="#الأخبار #غرفة_الأخبار" />
       </label>
       <div className="grid gap-3 md:grid-cols-3">
         <label className="block text-sm font-medium">
@@ -93,11 +108,11 @@ export function EditorialPublishingSettings() {
         </button>
       </div>
     </fieldset>
-    {error && <p role="alert" className="text-xs text-rose-700">{error}</p>}
-    <FormSaveBar saving={saving} status={dirty ? 'قواعد معدّلة بانتظار الحفظ' : undefined}>
+    <FormSaveBar saving={saving} error={error} status={dirty ? 'تغييرات غير محفوظة' : undefined}>
       <button type="button" disabled={saving || !dirty} onClick={() => void save()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50">
       <Save className="size-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ…' : 'حفظ دليل الأسلوب والوسوم'}
       </button>
+      <SettingsDiscardButton disabled={saving || !dirty} onDiscard={discard} />
     </FormSaveBar>
   </section>;
 }

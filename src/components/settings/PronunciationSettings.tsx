@@ -5,6 +5,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { matchesQuery } from '../../shared/search';
 import { pronunciationError, type PronunciationTerm } from '../../shared/pronunciation';
 import { useLiveData } from '../../hooks/useLiveData';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 
 export function PronunciationSettings() {
   useLiveData(['pronunciationTerms']);
@@ -17,6 +18,7 @@ export function PronunciationSettings() {
   const trigger = useRef<HTMLElement | null>(null);
   const original = useRef<PronunciationTerm | null>(null);
   const editing = !!draft;
+  useSettingsFormGuard(editing, busy);
   useEffect(() => {
     if (editing) { original.current = draft?.id ? { ...draft } as PronunciationTerm : null; trigger.current = document.activeElement as HTMLElement; section.current?.querySelector<HTMLInputElement>('form input')?.focus(); }
     else if (trigger.current?.isConnected) trigger.current.focus();

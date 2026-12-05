@@ -20,6 +20,7 @@ import { RbacService } from '../../services/rbacService';
 import { ContributorDropLinkSettings } from './ContributorDropLinkSettings';
 import { getStorageTabForHash, StorageWorkflowPanel, StorageWorkflowTabs, type StorageTabId } from './StorageWorkflowTabs';
 import { FormSaveBar } from '../common/FormSaveBar';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 
 const INPUT = 'w-full min-h-11 px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm text-slate-900';
 const BTN = 'min-h-11 px-4 rounded-lg text-sm font-bold inline-flex items-center gap-2 disabled:opacity-50';
@@ -115,6 +116,14 @@ export function StorageSettings() {
 
   const current: ResolvedStorageSettings = { ...settings, share: { ...settings.share, localNetworks: networksText.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean) } };
   const dirty = JSON.stringify(current) !== baseline;
+  useSettingsFormGuard(dirty, saving || !!busy);
+  const discard = () => {
+    if (saving || busy) return;
+    const initial = JSON.parse(baseline) as ResolvedStorageSettings;
+    setSettings(initial);
+    setNetworksText(initial.share.localNetworks.join('\n'));
+    setMessageState(null);
+  };
 
   const refresh = async () => {
     try {
@@ -551,6 +560,7 @@ export function StorageSettings() {
         <button type="submit" form={tab === 'connections' ? 'storage-connections-form' : 'storage-retention-form'} className={PRIMARY} disabled={!dirty || saving}>
           <Save className="size-4" aria-hidden="true" /> {saving ? 'جارٍ الحفظ…' : 'حفظ إعدادات التخزين'}
         </button>
+        <button type="button" className={SECONDARY} disabled={!dirty || saving || !!busy} onClick={discard}>إلغاء التعديلات</button>
       </FormSaveBar>}
         {destinationsOpen && <MediaDestinations userId={currentUser.id} isAdmin={canConfigureDestinations}
           canManage={RbacService.hasPermission(currentUser, 'media.delete')} onClose={() => setDestinationsOpen(false)}

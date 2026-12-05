@@ -405,6 +405,20 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  workLogEntriesForFocusSources(sourceIds: string[]): EntityRow[] {
+    const ids = [...new Set(sourceIds)];
+    const expression = this.db instanceof PostgresDatabase ? "(data::json -> 'source' ->> 'id')" : "json_extract(data, '$.source.id')";
+    const found: EntityRow[] = [];
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      const chunk = ids.slice(offset, offset + 500);
+      const sql = "SELECT * FROM entities WHERE collection = 'workLogEntries' AND deleted = 0 AND " + expression +
+        ' IN (' + chunk.map(() => '?').join(',') + ') ORDER BY position, id';
+      const rows = this.db.prepare(sql).all(...chunk) as RawEntityRow[];
+      found.push(...rows.map(this.decodeEntityRow));
+    }
+    return found;
+  }
+
   listBulletinStories(bulletinId: string): EntityRow[] {
     const rows = this.db.prepare(`SELECT * FROM entities
       WHERE collection = 'bulletinStories' AND deleted = 0 AND json_extract(data, '$.bulletinId') = ?

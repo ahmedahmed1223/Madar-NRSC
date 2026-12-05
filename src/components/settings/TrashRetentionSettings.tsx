@@ -1,3 +1,5 @@
+import { FormSaveBar } from '../common/FormSaveBar';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { useState } from 'react';
 import { ArchiveRestore } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -25,9 +27,12 @@ export function TrashRetentionSettings() {
     else if (value !== undefined) next[collection] = Number(value);
   }
 
+  const changed = !same(next, saved);
+  useSettingsFormGuard(changed, busy);
+
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (busy || same(next, saved)) return;
+    if (busy || !changed) return;
     const error = trashRetentionError(next);
     if (error) {
       setStatus({ ok: false, text: error });
@@ -83,11 +88,15 @@ export function TrashRetentionSettings() {
           </label>
         ))}
       </fieldset>
-      <div className="mt-5 flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={busy || same(next, saved)} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60">
-          {busy ? 'جارٍ الحفظ…' : 'حفظ مدد الاحتفاظ'}
-        </button>
-        {status && <p role={status.ok ? 'status' : 'alert'} className={status.ok ? 'text-sm text-emerald-800' : 'text-sm text-rose-800'}>{status.text}</p>}
+      {status && !status.ok && <p role="alert" className="mt-3 text-sm text-rose-800">{status.text}</p>}
+      <div className="mt-5">
+        <FormSaveBar saving={busy} status={status?.ok ? status.text : changed ? 'تعديلات بانتظار الحفظ' : undefined}>
+          <button type="submit" disabled={busy || !changed} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60">
+            {busy ? 'جارٍ الحفظ…' : 'حفظ مدد الاحتفاظ'}
+          </button>
+          <button type="button" disabled={busy || !changed} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            onClick={() => { setDraft({}); setStatus(null); }}>إلغاء التغييرات</button>
+        </FormSaveBar>
       </div>
     </form>
   );

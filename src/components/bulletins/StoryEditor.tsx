@@ -22,6 +22,7 @@ import { RbacService } from '../../services/rbacService';
 import { useEditLock } from '../../hooks/useNewsEditLock';
 import { FormPage } from '../common/FormPage';
 import { MediaPicker } from '../media/MediaPicker';
+import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import {
   Bulletin,
   BulletinStory,
@@ -305,6 +306,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
 
   return (
     <FormPage isOpen={isOpen} onClose={() => { if (saving) return false; onClose(); }} draft={recovery} title={isNew ? 'قصة جديدة في النشرة' : `قصة: ${story?.slug || ''}`} subtitle={bulletin.title} maxWidth="4xl">
+      {savedStory?.id && <div className="mb-4 max-w-lg"><WorkFocusRecordLinks kind="bulletinStories" recordId={savedStory.id} /></div>}
       {story && (
         <form
           onSubmit={(e) => {

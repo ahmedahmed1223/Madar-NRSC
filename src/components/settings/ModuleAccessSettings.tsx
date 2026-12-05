@@ -1,4 +1,5 @@
 import { FormSaveBar } from '../common/FormSaveBar';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { useEffect, useState, type FormEvent } from 'react';
 import { LayoutGrid, Save } from 'lucide-react';
 import { useLiveData } from '../../hooks/useLiveData';
@@ -113,6 +114,7 @@ export function ModuleAccessSettings() {
     .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
   const userOptions = users.map(user => ({ id: user.id, name: user.fullName, description: user.email }));
   const dirty = Object.keys(draft).length > 0;
+  useSettingsFormGuard(dirty, saving);
   const original: ModulePolicy | undefined = baseline ? JSON.parse(baseline) : current;
   const modifiedIds = MODULE_IDS.filter(id => draft[id] && moduleRuleKey(draft[id]) !== moduleRuleKey(moduleRule(original, id)));
   const visibleModules = (modifiedOnly ? modifiedIds : MODULE_IDS).filter(id => matchesQuery(search, MODULE_LABELS[id]));

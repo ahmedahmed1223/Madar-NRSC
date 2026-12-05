@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import request from 'supertest';
+import { createTestServer, loginAgent } from '../helpers';
+
+let server: Awaited<ReturnType<typeof createTestServer>>;
+beforeEach(async () => { server = await createTestServer(); });
+afterEach(() => server.close());
+const api = '/api/v1/work-focus';
+const web = { 'X-NRCS-Client': 'web' };
+const draft = { title: 'تغطية خاصة', startsOn: '2020-01-01', endsOn: '2099-01-01', state: 'OPEN',
+  stationIds: [] as string[], departmentIds: [] as string[], priority: 'URGENT' };
+
+it('protects scope changes and revisions and closes links after the deadline or terminal state', async () => {
+  const { db, app } = server;
+  const lead = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+  const worker = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+  const settings = db.getRow('settings', 'singleton')!;
+  const departments = [{ id: 'transport', name: 'الخدمات', headUserId: lead.id, stationIds: ['gaza'] },
+    { id: 'digital', name: 'الرقمي', stationIds: ['gaza'] }];
+  db.writeRow('settings', settings.id, { ...settings.d, departments }, settings.p, null);
+  db.writeRow('users', lead.id, { ...lead.d, departmentId: 'transport', stationId: 'gaza' }, lead.p, null);
+  db.writeRow('users', worker.id, { ...worker.d, role: 'SUPPORT_SERVICES', departmentId: 'digital', stationId: 'gaza' }, worker.p, null);
+  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const head = await loginAgent(app, lead.d.email);
+  const staff = await loginAgent(app, worker.d.email);
+  await request(app).get(api).expect(401);
+  await staff.post(api).set(web).send(draft).expect(403);
+  await head.post(api).set(web).send(draft).expect(403);
+  await head.post(api).set(web).send({ ...draft, stationIds: ['gaza'], departmentIds: ['digital'] }).expect(403);
+  await admin.post(api).set(web).send({ ...draft, startsOn: '2099-12-01' }).expect(400);
+  await admin.post(api).set(web).send({ ...draft, stationIds: ['unknown-station'] }).expect(400);
+  const item = (await head.post(api).set(web).send({ ...draft, stationIds: ['gaza'], departmentIds: ['transport'] }).expect(201)).body;
+  expect(item.canManage).toBe(true);
+  expect((await staff.get(api)).body.items).toEqual([]);
+  await staff.get(api + '/' + item.id).expect(404);
+  await head.patch(api + '/' + item.id).set(web).send({ revision: 1, departmentIds: [] }).expect(403);
+  await head.patch(api + '/' + item.id).set(web).send({ revision: 1, title: 'تحديث' }).expect(200);
+  await head.patch(api + '/' + item.id).set(web).send({ revision: 1, title: 'قديم' }).expect(409);
+  db.writeRow('tasks', 'head-task', { id: 'head-task', title: 'تغطية', status: 'PENDING', assigneeId: lead.id }, 0, null);
+  const ref = { kind: 'tasks', recordId: 'head-task' };
+  await head.post(api + '/' + item.id + '/links').set(web).send(ref).expect(200);
+  await head.patch(api + '/' + item.id).set(web).send({ revision: 2, endsOn: '2020-12-31' }).expect(200);
+  await head.post(api + '/' + item.id + '/links').set(web).send(ref).expect(409);
+  const result = await head.patch(api + '/' + item.id).set(web).send({ revision: 3, state: 'CLOSED' }).expect(200);
+  await head.patch(api + '/' + item.id).set(web).send({ revision: result.body.revision, state: 'OPEN' }).expect(409);
+  await head.patch(api + '/' + item.id).set(web).send({ revision: result.body.revision, state: 'ARCHIVED' }).expect(200);
+  await head.patch(api + '/' + item.id).set(web).send({ revision: result.body.revision + 1, state: 'OPEN' }).expect(409);
+});
+
+it('filters linked work and inherited accomplishments for each reader and deduplicates explicit links', async () => {
+  const { db, app } = server;
+  const driver = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+  db.writeRow('users', driver.id, { ...driver.d, role: 'SUPPORT_SERVICES', departmentId: 'newsroom', stationId: 'gaza' }, driver.p, null);
+  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const staff = await loginAgent(app, driver.d.email);
+  const focus = (await admin.post(api).set(web).send(draft).expect(201)).body;
+  const base = api + '/' + focus.id;
+  const task = { id: 'mine', title: 'العمل الميداني', status: 'IN_PROGRESS', dueDate: '2021-01-01', assigneeId: driver.id };
+  db.writeRow('tasks', task.id, task, 0, null);
+  db.writeRow('tasks', 'other', { ...task, id: 'other', title: 'عمل خاص', assigneeId: 'somebody-else' }, 1, null);
+  const entry = { id: 'my-entry', title: 'إنجاز خاص', workDate: '2026-01-01', employeeId: driver.id, departmentId: 'newsroom', stationId: 'gaza',
+    source: { kind: 'task', id: task.id }, status: 'approved', templateSnapshot: { title: 'إنجاز ميداني', fields: [] } };
+  db.writeRow('workLogEntries', entry.id, entry, 0, null);
+  db.writeRow('workLogEntries', 'other-entry', { ...entry, id: 'other-entry', employeeId: 'somebody-else' }, 1, null);
+  const send = (actor: typeof staff, kind: string, recordId: string) => actor.post(base + '/links').set(web).send({ kind, recordId });
+  await send(admin, 'tasks', 'other').expect(200);
+  await send(staff, 'tasks', 'other').expect(404);
+  await send(staff, 'tasks', 'mine').expect(200);
+  await send(staff, 'tasks', 'mine').expect(200);
+  await staff.get(api + '/records/workLogEntries/other-entry').expect(404);
+  const inherited = (await staff.get(api + '/records/workLogEntries/my-entry').expect(200)).body;
+  expect(inherited.linked[0]).toMatchObject({ id: focus.id, canUnlink: false });
+  const before = (await staff.get(base).expect(200)).body;
+  expect(before.totals).toEqual({ linked: 2, completed: 1, approved: 1, overdue: 1 });
+  expect(before.links.find((link: { recordId: string }) => link.recordId === 'my-entry')).toMatchObject({ inherited: true, path: '/work-log/my-entry' });
+  expect((await admin.get(base)).body.links.find((link: { recordId: string }) => link.recordId === 'my-entry').path).toBe('/work-log-reports/my-entry');
+  await send(staff, 'workLogEntries', 'my-entry').expect(200);
+  const explicit = (await staff.get(base).expect(200)).body;
+  expect(explicit.totals).toEqual(before.totals);
+  expect(explicit.links.find((link: { recordId: string }) => link.recordId === 'my-entry').inherited).toBeUndefined();
+  await staff.delete(base + '/links/workLogEntries/my-entry').set(web).expect(200);
+  await staff.delete(base + '/links/tasks/mine').set(web).expect(200);
+  expect((await staff.get(base)).body.links).toEqual([]);
+  expect((await admin.get(base)).body.totals.linked).toBe(1);
+  expect((await staff.get(api + '/records/tasks/mine')).body.available[0].id).toBe(focus.id);
+  await send(admin, 'users', driver.id).expect(400);
+});
+
+it('resolves each editorial destination, protects read-only links, and permits historical work within its own date window', async () => {
+  const { db, app } = server;
+  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const viewer = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+  db.writeRow('users', viewer.id, { ...viewer.d, role: 'VIEWER', customRoleId: undefined, customPermissions: ['news.view', '!news.create', '!news.edit_any', '!news.edit_own', '!tasks.view'] }, viewer.p, null);
+  const reader = await loginAgent(app, viewer.d.email);
+  const item = (await admin.post(api).set(web).send(draft).expect(201)).body;
+  const base = api + '/' + item.id;
+  const records = [
+    ['news', 'focus-news', { title: 'خبر', status: 'DRAFT', authorId: 'other' }, '/news/focus-news'],
+    ['productionCards', 'focus-card', { title: 'تكليف', kind: 'OTHER', status: 'OPEN', steps: [] }, '/cards/focus-card'],
+    ['programs', 'focus-program', { name: 'برنامج', status: 'ACTIVE' }, '/programs/focus-program'],
+    ['episodes', 'focus-episode', { title: 'حلقة', status: 'READY', programId: 'focus-program' }, '/episodes/focus-episode'],
+    ['bulletins', 'focus-bulletin', { title: 'نشرة', status: 'DONE' }, '/bulletins/focus-bulletin'],
+    ['bulletinStories', 'focus-story', { slug: 'قصة', status: 'APPROVED', bulletinId: 'focus-bulletin' }, '/bulletins/focus-bulletin?story=focus-story'],
+  ] as const;
+  for (const [kind, id, data] of records) {
+    db.writeRow(kind, id, { ...data, id }, 0, null);
+    await admin.post(base + '/links').set(web).send({ kind, recordId: id }).expect(200);
+  }
+  const detail = (await admin.get(base).expect(200)).body;
+  expect(detail.links.map((link: { path: string }) => link.path)).toEqual(records.map(row => row[3]));
+  expect(detail.totals).toEqual({ linked: 6, approved: 1, completed: 1, overdue: 0 });
+  expect((await reader.get(api + '/records/news/focus-news').expect(200)).body).toMatchObject({
+    canChange: false, available: [], linked: [{ id: item.id, canUnlink: false }],
+  });
+  await reader.delete(base + '/links/news/focus-news').set(web).expect(403);
+  await reader.post(base + '/links').set(web).send({ kind: 'news', recordId: 'focus-news' }).expect(403);
+  const old = (await admin.post(api).set(web).send({ ...draft, startsOn: '2020-01-01', endsOn: '2020-01-31' }).expect(201)).body;
+  const entry = { id: 'historical-entry', workDate: '2020-01-15', employeeId: viewer.id, departmentId: 'newsroom', stationId: 'gaza',
+    source: { kind: 'news', id: 'focus-news' }, status: 'recorded', templateSnapshot: { title: 'إنجاز', fields: [] } };
+  db.writeRow('workLogEntries', entry.id, entry, 0, null);
+  const target = api + '/records/workLogEntries/' + entry.id;
+  expect((await admin.get(target)).body.available).toContainEqual(expect.objectContaining({ id: old.id }));
+  await admin.post(api + '/' + old.id + '/links').set(web).send({ kind: 'workLogEntries', recordId: entry.id }).expect(200);
+  await reader.get(target).expect(404);
+  db.writeRow('workLogEntries', 'out-of-window', { ...entry, id: 'out-of-window', workDate: '2019-12-31' }, 0, null);
+  expect((await admin.get(base)).body.links.map((link: { recordId: string }) => link.recordId)).not.toContain('out-of-window');
+  await admin.post(api + '/' + old.id + '/links').set(web).send({ kind: 'workLogEntries', recordId: 'out-of-window' }).expect(409);
+});

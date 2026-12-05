@@ -1,3 +1,4 @@
+import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { Plus } from 'lucide-react';
 import { stationTimeZone } from '../../shared/dates';
@@ -19,6 +20,10 @@ import { WorkLogTabs, type WorkLogTab } from './WorkLogTabs';
 import { WorkLogReportResults } from './WorkLogReportResults';
 import { PersonalWorkLogReport } from './PersonalWorkLogReport';
 import { apiFetch } from '../../services/http';
+import { linkConfirmedWorkFocus } from '../../services/workFocus';
+import { notify } from '../../services/notify';
+import type { WorkFocus, WorkFocusList } from '../../shared/workFocus';
+import { stationsOf } from '../../shared/stations';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
@@ -34,7 +39,7 @@ const input = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 
 const initialReportFilter = { from: '', to: '', departmentId: '', templateId: '', fieldId: '', employeeId: '', stationId: '', q: '', timeFrom: '', timeTo: '' };
 const button = 'min-h-10 rounded-lg border border-slate-300 px-3 font-bold disabled:opacity-50';
 export type Config = WorkLogConfig;
-type EditableEntry = WorkLogDraftEntry & { key: number };
+type EditableEntry = WorkLogDraftEntry & { key: number; focusId?: string };
 export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
   status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; referenceListLabels?: Record<string, Record<string, string>>; supervisorName?: string; note?: string; own: boolean; canReview?: boolean; canChange?: boolean; version?: number };
 export type Data = { canReport: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
@@ -61,7 +66,7 @@ function keepReportChoices(previous: Data | null, next: Data, query: string): Da
   return { ...next, reportTemplates: [...templates.values()] };
 }
 
-export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = false }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; reportOnly?: boolean }) {
+export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = false, initialEntryId }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; reportOnly?: boolean; initialEntryId?: string | null }) {
   const account = apiService.getCurrentUser();
   const settings = apiService.getSettings();
   const zone = stationTimeZone(settings.defaultTimezone) ?? 'UTC';
@@ -78,9 +83,21 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const [switching, setSwitching] = useState(false);
   const [date, setDate] = useState(() => stationWall(Date.now(), zone).date);
   const [entries, setEntries] = useState<EditableEntry[]>([]);
+  const [focusItems, setFocusItems] = useState<WorkFocus[]>([]);
+  const [focusLoadError, setFocusLoadError] = useState(false);
   const entryKey = useRef(0);
   const [busy, setBusy] = useState(false);
   const { isOnline } = useOnlineStatus();
+  const canLoadFocus = !reportOnly && !initialEntryId && tab === 'primary' && entries.length > 0 && isOnline;
+  useEffect(() => {
+    if (!canLoadFocus) return;
+    const controller = new AbortController();
+    setFocusLoadError(false);
+    void apiFetch<WorkFocusList>('/api/v1/work-focus', { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setFocusItems(result.items); })
+      .catch(() => { if (!controller.signal.aborted) setFocusLoadError(true); });
+    return () => controller.abort();
+  }, [canLoadFocus, account.id]);
   const [editing, setEditing] = useState<RecordEntry>();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -123,6 +140,11 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const templates = configuration?.templates ?? [];
   const canDelegate = data?.canRecordForOthers ?? data?.canReport;
   const beneficiary = delegated ? recipient?.employee.id : account?.id;
+  const beneficiaryStation = delegated
+    ? stationsOf(settings).find(station => station.name === recipient?.employee.stationName)?.id : account.stationId;
+  const availableFocus = focusItems.filter(focus => focus.state === 'OPEN' && date >= focus.startsOn && date <= focus.endsOn &&
+    (!focus.departmentIds.length || !!configuration && focus.departmentIds.includes(configuration.departmentId)) &&
+    (!focus.stationIds.length || !beneficiaryStation || focus.stationIds.includes(beneficiaryStation)));
   const draftStatus = useFormDraft(
     'work-log:' + account?.id + ':' + beneficiary, Boolean(!reportOnly && account?.id && beneficiary && configuration),
     { date, entries }, value => {
@@ -174,10 +196,14 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       setError(validationError);
       return;
     }
-    void run(async () => { const result = await request<{ pendingCount?: number }>('/entries', { workDate: date,
+    void run(async () => { const result = await request<{ pendingCount?: number; entryIds?: string[] }>('/entries', { workDate: date,
       ...(delegated && recipient && { employeeId: recipient.employee.id }),
       entries: draft,
     });
+      const selectedFocus = entries.flatMap((entry, index) => entry.focusId ? [{ focusId: entry.focusId, entryId: result.entryIds?.[index] }] : []);
+      const attached = await Promise.allSettled(selectedFocus.map(({ focusId, entryId }) => entryId
+        ? linkConfirmedWorkFocus(focusId, 'workLogEntries', entryId) : Promise.reject(new Error('لم يرجع معرّف الإنجاز.'))));
+      if (attached.some(item => item.status === 'rejected')) notify({ type: 'error', message: 'حُفظت الإنجازات وتعذّر ربط أحدها بمحدد. يمكنك إعادة الربط من التفاصيل.' });
       const nextDate = stationWall(Date.now(), zone).date;
       draftStatus.clearDraft({ date: nextDate, entries: [] });
       setEntries([]);
@@ -228,6 +254,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     const reviewDraftKey = entry.id + ':' + (entry.version ?? 0);
     return <div className="grid min-w-0 gap-3">
     <p className="font-semibold">{entry.templateSnapshot?.title}</p>
+    <WorkFocusRecordLinks kind="workLogEntries" recordId={entry.id} />
     <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {(entry.templateSnapshot?.fields ?? []).filter(field => workLogFieldVisible(field, entry.values) && (!field.managerOnly || entry.values[field.id] !== undefined)).map(field => {
         const value = entry.values[field.id];
@@ -268,7 +295,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
 
   const reportFields = data?.reportTemplates?.find(template =>
     template.departmentId === reportFilter.departmentId && template.id === reportFilter.templateId)?.fields ?? [];
-  const records = data && (!reportOnly || data.canReport) && <WorkLogEntriesTable key={reportOnly ? 'reports' : tab} employeeId={beneficiary} refreshVersion={refreshVersion}
+  const records = data && (!reportOnly || data.canReport) && <WorkLogEntriesTable key={reportOnly ? 'reports' : tab} employeeId={beneficiary} refreshVersion={refreshVersion} initialEntryId={initialEntryId}
       groups={reportOnly ? {
         departments: data.reportDepartments.map(department => ({ id: department.departmentId, name: department.name })),
         employees: data.reportEmployees.map(employee => ({ id: employee.employeeId, name: employee.name })),
@@ -290,6 +317,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h1 id="work-log-title" className="text-xl font-bold">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
       {!reportOnly && onOpenOffline && <button type="button" className={button + ' min-h-11'} onClick={onOpenOffline}>سجل العمل دون اتصال</button>}
+      {initialEntryId && <button type="button" className={button} onClick={() => navigateTo.emit(reportOnly ? '/work-log-reports' : '/work-log')}>عرض كل الإنجازات</button>}
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
     </header>
     {(error || (isOnline && loadError)) && (
@@ -305,7 +333,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     {!isOnline && <p role="status" className="text-xs text-amber-900">يمكنك متابعة إدخال المسودة المفتوحة. احفظ الدفعة عند عودة الاتصال.</p>}
     {message && <p role="status">{message}</p>}
     {isOnline && !data && !loadError && <p role="status">جارٍ تحميل سجل العمل…</p>}
-    {reportOnly ? records : <WorkLogTabs label="أقسام سجل العمل"
+    {reportOnly || initialEntryId ? records : <WorkLogTabs label="أقسام سجل العمل"
       active={tab} change={setTab}>
       {tab === 'primary' ? <>
     {!reportOnly && canDelegate && <section aria-label="صاحب الإنجاز" className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
@@ -354,6 +382,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         </label>
       </div>
       <p className="text-xs text-slate-600">مهلة التسجيل {configuration.graceDays} يوم</p>
+      {focusLoadError && <p role="status" className="text-xs text-amber-800">تعذّر تحميل المحددات. يمكنك ربط الإنجاز من التفاصيل بعد حفظه.</p>}
       {entries.map((entry, index) => {
         const template = templates.find(item => item.id === entry.templateId);
         return <fieldset key={entry.key} disabled={busy || switching} className="grid min-w-0 gap-3 rounded-lg border border-slate-200 p-3 sm:p-4">
@@ -368,6 +397,15 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           onChange={(fieldId, value) => patchEntry(index, { ...entry, values: patchWorkLogValues(template, entry.values, fieldId, value) })} />}
         {!template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} value={entry.source} employeeId={recipient?.employee.id}
           onChange={source => patchEntry(index, { ...entry, source })} />}
+        {(availableFocus.length > 0 || entry.focusId) && <label className="grid min-w-0 gap-1 font-semibold">المحدد (اختياري)
+          <select aria-label="المحدد (اختياري)" className={input} value={entry.focusId ?? ''} disabled={!isOnline}
+            onChange={event => patchEntry(index, { ...entry, focusId: event.target.value || undefined })}>
+            <option value="">ربط تلقائي من المصدر إن وجد</option>
+            {entry.focusId && !availableFocus.some(focus => focus.id === entry.focusId) &&
+              <option value={entry.focusId} disabled>المحدد المحفوظ خارج نطاق الاختيار الحالي</option>}
+            {availableFocus.map(focus => <option key={focus.id} value={focus.id}>{focus.title}</option>)}
+          </select>
+        </label>}
         <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => void removeDraftEntry(entry)}>إزالة الإنجاز</button>
       </fieldset>})}
       <FormSaveBar draft={draftStatus} saving={busy} status={message}>
@@ -396,7 +434,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     </div>}
     {reportOnly && data?.canReport && <CgWorkReview key={(data.pendingCg ?? []).map(item => item.id).sort().join('/')} onApproved={refresh} />}
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
-    {reportOnly && data?.canReport ? <section className="grid gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+    {reportOnly && !initialEntryId && data?.canReport ? <section className="grid gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="text-base font-bold">تقرير مخصص لسجل العمل</h2>
       <div className="flex flex-wrap gap-2" role="group" aria-label="فترة التقارير">
         <button type="button" className={button} onClick={() => applyReportPeriod('day')}>تقرير اليوم</button>

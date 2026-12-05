@@ -56,6 +56,7 @@ import {
   CalendarDays,
   CalendarRange,
   NotebookPen,
+  Target,
   Trash2,
   Megaphone,
 } from 'lucide-react';
@@ -123,7 +124,7 @@ export interface SidebarProps {
   };
 }
 
-const SIMPLE_NAV_ITEMS = new Set(['work-log', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'media-archive', 'media-projects', 'help']);
+const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'media-archive', 'media-projects', 'help']);
 
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
@@ -286,6 +287,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     bookings: { id: 'bookings', label: 'حجز الموارد', icon: CalendarRange, badge: null },
     'my-roster': { id: 'my-roster', label: 'جدول دوامي', icon: CalendarClock, badge: null },
     roster: { id: 'roster', label: 'جدول الدوام', icon: CalendarClock, badge: null },
+    'work-focus': { id: 'work-focus', label: 'المحددات', icon: Target, badge: null },
     'work-log': { id: 'work-log', label: 'سجل العمل', icon: NotebookPen, badge: null },
     'work-log-settings': { id: 'work-log-settings', label: 'الإعدادات', icon: NotebookPen, badge: null },
     'work-log-reports': { id: 'work-log-reports', label: 'متابعة سجل العمل', icon: NotebookPen, badge: null },

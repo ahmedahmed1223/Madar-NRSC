@@ -17,6 +17,7 @@ export interface RouteState {
   episodeSegmentId?: string;
   programId?: string | null;
   bulletinId?: string | null;
+  bulletinStoryId?: string;
   episodeProgramId?: string | null;
   requestSegmentId?: string;
   airShowId?: string | null;
@@ -25,7 +26,7 @@ export interface RouteState {
 }
 
 /** Screens whose list highlights an item given in the address. */
-const FOCUS_SCREENS = new Set(['diary', 'bookings', 'wires', 'monitor-room', 'cards', 'tasks', 'personal-tasks', 'personal-notes', 'media', 'media-projects', 'guide', 'trash']);
+const FOCUS_SCREENS = new Set(['diary', 'bookings', 'wires', 'monitor-room', 'work-focus', 'work-log', 'work-log-reports', 'cards', 'tasks', 'personal-tasks', 'personal-notes', 'media', 'media-projects', 'guide', 'trash']);
 
 const clean = (id: string) => encodeURIComponent(id);
 const validId = (value?: string | null): value is string => !!value && ENTITY_ID_PATTERN.test(value);
@@ -73,8 +74,11 @@ export function routeToPath(s: RouteState): string {
     case 'program-detail':
     case 'program_detail':
       return s.programId ? `/programs/${clean(s.programId)}` : '/programs';
-    case 'bulletins':
-      return s.bulletinId ? `/bulletins/${clean(s.bulletinId)}` : '/bulletins';
+    case 'bulletins': {
+      if (!s.bulletinId) return '/bulletins';
+      const path = `/bulletins/${clean(s.bulletinId)}`;
+      return validId(s.bulletinStoryId) ? `${path}?story=${clean(s.bulletinStoryId)}` : path;
+    }
     case 'roster': {
       const target = s.focusId?.startsWith('handover/') ? s.focusId.slice('handover/'.length) : '';
       if (ENTITY_ID_PATTERN.test(target)) return shiftHandoverPath(target);
@@ -109,7 +113,7 @@ function decodePathPart(value: string): string {
 /** Splits an address into the screen and optional item id ("/news/abc" → news, abc). */
 export function parsePath(address: string): {
   view: string; id: string | null; episodeSegmentId?: string; newsBreaking?: boolean;
-  episodeProgramId?: string; requestSegmentId?: string;
+  episodeProgramId?: string; requestSegmentId?: string; bulletinStoryId?: string;
 } {
   const withoutHash = address.split('#', 1)[0];
   const question = withoutHash.indexOf('?');
@@ -122,6 +126,8 @@ export function parsePath(address: string): {
   if (view === 'news' && id === 'new' && params.get('breaking') === '1') return { view, id, newsBreaking: true };
   const episodeProgramId = params.get('program');
   if (view === 'episodes' && !id && validId(episodeProgramId)) return { view, id: null, episodeProgramId };
+  const bulletinStoryId = params.get('story');
+  if (view === 'bulletins' && validId(id) && validId(bulletinStoryId)) return { view, id, bulletinStoryId };
   const requestSegmentId = params.get('segment');
   if (view === 'requests' && validId(requestSegmentId)) return { view, id: id || null, requestSegmentId };
   if (view === 'roster' && id === 'handover') {
@@ -144,6 +150,7 @@ export function parsePath(address: string): {
 }
 
 const TITLES: Record<string, string> = {
+  'work-focus': 'المحددات',
   'work-log': 'سجل العمل',
   'work-log-settings': 'إعدادات سجل العمل',
   'work-log-reports': 'متابعة سجل العمل',
@@ -213,5 +220,5 @@ export function sameScreenAddress(current: string, target: string): boolean {
   const right = parsePath(target);
   return left.newsBreaking === right.newsBreaking &&
     left.episodeProgramId === right.episodeProgramId &&
-    left.requestSegmentId === right.requestSegmentId;
+    left.requestSegmentId === right.requestSegmentId && left.bulletinStoryId === right.bulletinStoryId;
 }

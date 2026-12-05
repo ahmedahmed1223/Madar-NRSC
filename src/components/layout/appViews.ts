@@ -41,6 +41,9 @@ export const AnnouncementsView = lazyWithRetry(() =>
 		default: m.AnnouncementsView,
 	})),
 );
+export const WorkFocusView = lazyWithRetry(() =>
+  import('../../views/WorkFocusView').then(module => ({ default: module.WorkFocusView })),
+);
 export const WorkCalendarView = lazyWithRetry(() =>
 	import("../../views/WorkCalendarView").then((m) => ({
 		default: m.WorkCalendarView,

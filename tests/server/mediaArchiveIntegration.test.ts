@@ -164,3 +164,100 @@ it('saves a signing key from settings without exposing it and connects without a
     await remote.close();
   }
 });
+
+it('keeps authorized archive media usable across metadata, thumbnails and byte ranges', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const upstream = express();
+  const requests: { method: string; path: string; range?: string; encoding?: string }[] = [];
+  upstream.use((req, _res, next) => {
+    requests.push({ method: req.method, path: req.path, range: req.get('Range'), encoding: req.get('Accept-Encoding') });
+    next();
+  });
+  const api = '/internal/v1/archive';
+  const material = { materialId: 'id:still', title: 'غزة.jpg', contentType: 'image', canPlay: false };
+  upstream.get(api + '/materials', (req, res) => res.json({
+    items: [
+      material,
+      { materialId: 'id:legacy', title: 'تقرير اليوم', canPlay: true },
+      { materialId: 'id:typed', title: 'صوت المراسل', mediaKind: 'audio', canPlay: true },
+      { materialId: 'id:unknown', title: 'مادة قديمة', canPlay: false },
+    ],
+    total: 4, nextCursor: null, query: req.query.q,
+  }));
+  upstream.get(api + '/materials/:id', (_req, res) => res.json(material));
+  upstream.get(api + '/facets', (_req, res) => res.json({
+    categories: ['legacy', { id: 'current', label: 'الأخبار' }], tags: ['غزة'], types: ['image'],
+  }));
+  upstream.get(api + '/storage/news/entries', (_req, res) => res.json({
+    items: [
+      { id: 'id:track', kind: 'file', name: 'صوت.MP3', relativePath: 'صوت.MP3', material: null },
+      { id: 'id:still', kind: 'file', name: 'غزة.jpg', relativePath: 'غزة.jpg', material },
+      { id: 'id:folder', kind: 'folder', name: 'رحلة.mp4', relativePath: 'رحلة.mp4', material: null },
+    ],
+    nextCursor: 'opaque', coverage: 'provider_index',
+  }));
+  upstream.get(api + '/materials/:id/thumbnail', (req, res) => {
+    if (req.params.id === 'id:bad') return res.type('html').send('<html>gateway fallback</html>');
+    return res.type('image/jpeg').set('Cache-Control', 'public, max-age=3600').send(Buffer.from([255, 216, 255, 217]));
+  });
+  upstream.get(api + '/storage/files/:id/thumbnail', (_req, res) =>
+    res.type('image/jpeg').send(Buffer.from([255, 216, 255, 217])));
+  upstream.get(api + '/storage/files/:id/stream', (req, res) => {
+    res.set('Accept-Ranges', 'bytes');
+    if (req.get('Range') === 'bytes=99-') return res.status(416).set('Content-Range', 'bytes */6').end();
+    return res.status(req.get('Range') ? 206 : 200).set(req.get('Range') ? { 'Content-Range': 'bytes 0-2/6' } : {})
+      .type('audio/mpeg').send(Buffer.from(req.get('Range') ? 'mp3' : 'mp3mp3'));
+  });
+  const remote = await listen(upstream);
+  vi.stubEnv('MEDIADB_INTERNAL_BASE_URL', remote.baseUrl);
+  vi.stubEnv('MEDIADB_ARCHIVE_PRIVATE_KEY', keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
+  const server = await createTestServer();
+  try {
+    const viewer = await loginAgent(server.app, 'editor@akhbar.tv');
+    const items = await viewer.get(base + '/materials').query({ q: 'غزة الا\u0654قصى' }).expect(200);
+    expect(items.body).toMatchObject({
+      items: [
+        { materialId: 'id:still', mediaKind: 'image', contentType: 'image/jpeg', canPlay: false, canThumbnail: true },
+        { materialId: 'id:legacy', mediaKind: 'other', canPlay: true, canThumbnail: true },
+        { materialId: 'id:typed', mediaKind: 'audio', canPlay: true, canThumbnail: false },
+        { materialId: 'id:unknown', mediaKind: 'other', canPlay: false },
+      ],
+      query: 'غزة الأقصى',
+    });
+    expect(items.body.items[3]).not.toHaveProperty('canThumbnail');
+    const detail = await viewer.get(base + '/materials/id%3Astill').expect(200);
+    expect(detail.body).toMatchObject({ mediaKind: 'image', contentType: 'image/jpeg', canPlay: false });
+    await viewer.get(base + '/facets').expect(200, {
+      categories: [{ id: 'legacy', label: 'legacy' }, { id: 'current', label: 'الأخبار' }], tags: ['غزة'], types: ['image'],
+    });
+    const storage = await viewer.get(base + '/storage/news/entries').expect(200);
+    expect(storage.body).toMatchObject({
+      items: [
+        { mediaKind: 'audio', contentType: 'audio/mpeg', canPlay: true, canThumbnail: false },
+        { mediaKind: 'image', contentType: 'image/jpeg', canPlay: false, canThumbnail: true, material: { mediaKind: 'image', canPlay: false } },
+        { id: 'id:folder', kind: 'folder' },
+      ],
+      nextCursor: 'opaque', coverage: 'provider_index',
+    });
+    expect(storage.body.items[2]).not.toHaveProperty('canPlay');
+    for (const path of ['/materials/id%3Astill/thumbnail', '/storage/files/id%3Astill/thumbnail']) {
+      await viewer.get(base + path).set('Range', 'bytes=0-1').expect(200)
+        .expect('Content-Type', 'image/jpeg').expect('Cache-Control', 'private, no-store')
+        .expect('X-Content-Type-Options', 'nosniff');
+      expect(requests.at(-1)).toMatchObject({ method: 'GET', encoding: 'identity' });
+      expect(requests.at(-1)?.range).toBeUndefined();
+    }
+    await viewer.get(base + '/materials/id%3Abad/thumbnail').expect(502, { code: 'ARCHIVE_MEDIA_INVALID' });
+    const audio = base + '/storage/files/id%3Atrack/stream';
+    await viewer.head(audio).expect(200).expect('Content-Type', 'audio/mpeg').expect('Content-Length', '6');
+    expect(requests.at(-1)?.method).toBe('HEAD');
+    await viewer.get(audio).set('Range', 'bytes=0-2').expect(206)
+      .expect('Content-Type', 'audio/mpeg').expect('Content-Range', 'bytes 0-2/6').expect('Accept-Ranges', 'bytes');
+    expect(requests.at(-1)).toMatchObject({ method: 'GET', range: 'bytes=0-2', encoding: 'identity' });
+    await viewer.get(audio).set('Range', 'bytes=99-').expect(416).expect('Content-Range', 'bytes */6');
+  } finally {
+    server.close();
+    vi.unstubAllEnvs();
+    await remote.close();
+  }
+});

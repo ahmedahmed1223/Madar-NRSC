@@ -42,6 +42,7 @@ export interface TaskFormPageProps {
   editingTask: EditorialTask | null;
   messageOrigin: MessageTaskOrigin | null;
   guidedAssignment?: boolean;
+  workFocusId?: string | null;
   assignmentOrigin?: AssignmentReference | null;
   onClose: () => void;
   onDelegated?: (id: string) => void;
@@ -70,6 +71,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   editingTask,
   messageOrigin,
   guidedAssignment,
+  workFocusId,
   assignmentOrigin,
   onClose,
   onDelegated,
@@ -354,6 +356,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       maxWidth="md"
     >
       <form onSubmit={handleSubmit} noValidate={guided} aria-busy={saving} className="space-y-4">
+        {workFocusId && <p className="rounded-lg bg-blue-50 p-2 text-sm text-blue-900">سترتبط المهمة بالمحدد بعد تأكيد حفظها.</p>}
         <EditLeaseNotice lease={lease} />
         {guided && <AssignmentStepHeading step={step} headingRef={stepHeading} />}
         {saveError && <p role="alert" className="text-sm font-semibold text-rose-700">{saveError}</p>}

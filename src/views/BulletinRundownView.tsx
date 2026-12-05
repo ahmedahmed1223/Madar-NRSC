@@ -9,6 +9,7 @@ import { stationTimeZone } from '../shared/dates';
 import { ReadinessPanel } from '../components/bulletins/ReadinessPanel';
 import { ProductionFollowUp } from '../components/common/ProductionFollowUp';
 import { AssignmentForm } from '../components/bulletins/AssignmentForm';
+import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 import { totalVideoSeconds, videoLines, videosOf } from '../shared/newsVideos';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog, promptDialog } from '../services/dialogs';
@@ -90,6 +91,8 @@ import {
 
 interface Props {
   bulletinId: string;
+  focusStoryId?: string | null;
+  onClearFocusStory?: () => void;
   currentUser: User;
   onBack: () => void;
   editOnOpen?: boolean;
@@ -107,7 +110,7 @@ const STATUS_TONE: Record<string, string> = {
 const PULLABLE = ['APPROVED', 'SCHEDULED', 'PUBLISHED', 'UNDER_REVIEW'];
 const NEWS_STATUS: Record<string, string> = { APPROVED: 'معتمد', SCHEDULED: 'مجدول', PUBLISHED: 'منشور', UNDER_REVIEW: 'قيد المراجعة' };
 
-export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, onBack, onOpenOnAir, onOpenNews, editOnOpen, onEditOpened }) => {
+export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFocusStory, currentUser, onBack, onOpenOnAir, onOpenNews, editOnOpen, onEditOpened }) => {
   useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media', 'settings'], 1000);
   const settings = apiService.getSettings();
   const bulletin = apiService.getBulletins().find((b) => b.id === bulletinId);
@@ -123,7 +126,16 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
   useEffect(() => setApprovalStepFilter(null), [bulletinId]);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'READY' | 'APPROVED'>('ALL');
   const [editing, setEditing] = useState<Partial<BulletinStory> | null>(null);
+  const openedFocusStory = useRef<string | null>(null);
+  const focusedStory = focusStoryId ? all.find(story => story.id === focusStoryId) : undefined;
   useEffect(() => {
+    if (!focusStoryId) openedFocusStory.current = null;
+    if (!focusedStory || openedFocusStory.current === focusedStory.id) return;
+    openedFocusStory.current = focusedStory.id;
+    setEditing(focusedStory);
+  }, [focusStoryId, focusedStory]);
+  useEffect(() => {
+    if (focusStoryId) return;
     try {
       if (sessionStorage.getItem('madar-focus-bulletin-readiness') === bulletinId) {
         sessionStorage.removeItem('madar-focus-bulletin-readiness');
@@ -137,7 +149,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
     } catch {
       // The bulletin itself remains usable when browser storage is unavailable.
     }
-  }, [bulletinId]);
+  }, [bulletinId, focusStoryId]);
   const [addMenu, setAddMenu] = useState(false);
   const addMenuTrigger = useRef<HTMLButtonElement>(null);
   const storyTypeMenu = useRef<HTMLDivElement>(null);
@@ -515,6 +527,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
           {(rowQuery || statusFilter !== 'ALL' || filteredStep) && <span className="text-xs text-slate-600">· تصفية نشطة</span>}
         </button>
         <div id="rundown-tools" className={toolsOpen ? 'space-y-3' : 'hidden space-y-3 lg:block'}>
+          <div className="max-w-lg"><WorkFocusRecordLinks kind="bulletins" recordId={bulletin.id} /></div>
           <div className="flex flex-wrap items-center gap-1.5">
             {canManage && onAir?.status !== 'LIVE' && (
               <button
@@ -938,7 +951,10 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, currentUser, 
               }}><Trash2 className="size-4" aria-hidden />حذف القصة</button>}
         </div>
       </Modal>}
-      <StoryEditor bulletin={bulletin} story={editing} currentUser={currentUser} onClose={() => setEditing(null)} onSaved={(t) => flash(true, t)} />
+      <StoryEditor bulletin={bulletin} story={editing} currentUser={currentUser} onClose={() => {
+        setEditing(null);
+        if (focusStoryId && editing?.id === focusStoryId) onClearFocusStory?.();
+      }} onSaved={(t) => flash(true, t)} />
 
       {/* Source picker */}
       <FormPage isOpen={!!sendTo} onClose={() => { if (addingSources) return false; setSendTo(null); }} title="نسخ قصص إلى نشرة أخرى" subtitle="تصل كمسودات في آخر النشرة الهدف، ويُعاد اعتمادها هناك" maxWidth="2xl">

@@ -4,6 +4,7 @@ import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
+import { attachFocusToCreatedRecord, focusIdForCreation } from '../services/workFocus';
 import React, { useEffect, useRef, useState } from 'react';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks } from 'lucide-react';
@@ -162,6 +163,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [messageOrigin, setMessageOrigin] = useState<MessageTaskOrigin | null>(null);
   const [assignmentOrigin, setAssignmentOrigin] = useState<AssignmentReference | null>(null);
+  const [creationFocus, setCreationFocus] = useState<string | null>(null);
+  const requestedFocus = focusIdForCreation(focusId);
   const contextualFocus = !!focusId?.startsWith('assign:');
   const selectedTask = selectedTaskId
     ? tasks.find((task) => task.id === selectedTaskId && !(task as EditorialTask & { deletedAt?: string }).deletedAt) ?? null
@@ -171,12 +174,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [movingTasks, setMovingTasks] = useState<ReadonlySet<string>>(new Set());
 
   const handleOpenAdd = (guided = false) => {
+    setCreationFocus(null);
     setGuidedAssignment(guided);
     setEditingTask(null);
     setMessageOrigin(null);
     setAssignmentOrigin(null);
     setIsModalOpen(true);
   };
+
+  useEffect(() => {
+    if (!requestedFocus) return;
+    if (canAssign) {
+      handleOpenAdd(true);
+      setCreationFocus(requestedFocus);
+    } else notify({ type: 'error', message: 'صلاحية إسناد المهام مطلوبة لإنشاء مهمة من المحدد.' });
+    onClearFocus?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedFocus, canAssign]);
 
   useEffect(() => {
     if (focusId !== 'new' || !canCreateTask) return;
@@ -221,6 +235,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   }, [openNewRequest]);
 
   const handleOpenEdit = (t: EditorialTask) => {
+    setCreationFocus(null);
     setGuidedAssignment(false);
     setEditingTask(t);
     setMessageOrigin(null);
@@ -527,7 +542,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   return (
     <div className="space-y-6">
       {contextualFocus && <p role="status" className="text-sm text-slate-600">جارٍ فتح التكليف المرتبط…</p>}
-      {focusId && !contextualFocus && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
+      {focusId && !contextualFocus && !requestedFocus && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
         <span>{focusedTask ? 'المهمة المحددة' : 'العنصر المطلوب غير متاح؛ يمكنك متابعة العمل من القائمة.'}</span>
         {focusedTask && (
           <button
@@ -751,7 +766,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
         messageOrigin={messageOrigin}
         assignmentOrigin={assignmentOrigin}
         guidedAssignment={guidedAssignment}
-        onClose={() => setIsModalOpen(false)}
+        workFocusId={creationFocus}
+        onClose={() => { setIsModalOpen(false); setCreationFocus(null); }}
         onDelegated={setSelectedTaskId}
         currentUser={currentUser}
         canAssign={canAssign}
@@ -770,7 +786,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
         customFields={customFields}
         workflow={workflow}
         now={now}
-        onSaveTask={onSaveTask}
+        onSaveTask={async draft => {
+          const saved = await onSaveTask(draft);
+          if (saved !== false && creationFocus && draft.id && !editingTask) {
+            await attachFocusToCreatedRecord(creationFocus, 'tasks', draft.id);
+          }
+          return saved;
+        }}
       />
 
 

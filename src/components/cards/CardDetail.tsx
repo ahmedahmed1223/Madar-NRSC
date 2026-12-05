@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ExternalLink, FileText, Gavel, LayoutTemplate, Link2, Lock, Paperclip, Pencil, Play, Send, Sparkles, Undo2, UserPlus, Users, X } from 'lucide-react';
 import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
+import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import { apiFetch } from '../../services/http';
 import type { TaskDeliverable } from '../../shared/workContext';
@@ -421,6 +422,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           </button>
         </div>
       </header>
+      <WorkFocusRecordLinks kind="productionCards" recordId={card.id} />
       <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className={`px-2 py-0.5 rounded-md border font-bold ${CARD_STATE_STYLE[state]}`}>{CARD_STATE_NAMES[state]}</span>
