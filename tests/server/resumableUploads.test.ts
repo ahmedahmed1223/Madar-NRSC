@@ -35,6 +35,11 @@ it('continues from the acknowledged offset, checks contents and hides unfinished
   expect(complete.status).toBe(200);
   expect(complete.body.data).toMatchObject({ id, sizeBytes: first.length + last.length, originalName: 'fixture.mp4' });
   expect((await reconnected.post(`${target}/complete`).set(H)).body.data).toEqual(complete.body.data);
+  const stale = await send(owner, 0, first);
+  expect(stale.status).toBe(409);
+  expect(stale.body.code).toBe('UPLOAD_PROGRESS_CHANGED');
+  expect((await reconnected.get(target)).body.data.completed).toEqual(complete.body.data);
+  expect((await send(another, 0, first)).status).toBe(404);
   expect(server.db.getUpload(id)?.scope).toBe('media');
 });
 

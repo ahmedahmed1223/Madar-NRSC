@@ -188,6 +188,7 @@ export function createResumableUploadRouter(
   });
 
   router.put('/:id', (req, res, next) => {
+    if (ownedCompletedUpload(req)) throw new UploadProgressChanged('اكتمل الرفع. أعد قراءة آخر حالة مؤكدة.');
     const { id } = ownedStage(req);
     if (inFlight.has(id)) throw new UploadProgressChanged('توجد دفعة أخرى قيد الرفع');
     inFlight.set(id, req);

@@ -8,11 +8,15 @@ test('queues multiple encrypted files offline, retains pause on reload, and resu
   const connection = page.context();
   const fullSize = 2 * 1024 * 1024 + 51;
   const bytes = Buffer.alloc(fullSize, 197);
-  const stamp = Date.now().toString(36);
+  const stamp = crypto.randomUUID();
   const longFile = 'field-' + stamp + '.mp4';
   const shortFile = 'paused-' + stamp + '.mp3';
   const chunks: number[] = [];
   let interrupted = false;
+  let acknowledgeFirstChunk!: () => void;
+  let releaseInterruptedRequest!: () => void;
+  const firstChunkAcknowledged = new Promise<void>(resolve => { acknowledgeFirstChunk = resolve; });
+  const holdInterruptedRequest = new Promise<void>(resolve => { releaseInterruptedRequest = resolve; });
   try {
     await page.route('**/api/v1/media/resumable/upl-*', async route => {
       if (route.request().method() !== 'PUT') { await route.continue(); return; }
@@ -22,7 +26,10 @@ test('queues multiple encrypted files offline, retains pause on reload, and resu
         const ack = await route.fetch();
         expect(ack.ok()).toBeTruthy();
         interrupted = true;
-        await route.abort('connectionreset');
+        acknowledgeFirstChunk();
+        await holdInterruptedRequest;
+        await route.abort('connectionreset').catch(() => {});
+        return;
       } else await route.continue();
     });
     await page.goto('/media/field-uploads');
@@ -40,12 +47,16 @@ test('queues multiple encrypted files offline, retains pause on reload, and resu
     await second.getByRole('button', { name: 'إيقاف مؤقت' }).click();
     await expect(second.getByText('متوقف مؤقتًا', { exact: false })).toBeVisible();
     await connection.setOffline(false);
+    // Reload while the browser still holds the old claim after the server confirmed its first chunk.
+    // The new page must recover without waiting for the lease timeout.
+    await firstChunkAcknowledged;
     await page.reload();
+    releaseInterruptedRequest();
     await expect(second.getByText('متوقف مؤقتًا', { exact: false })).toBeVisible();
+    await expect.poll(() => chunks, { timeout: 17_000 }).toEqual([0, 2 * 1024 * 1024]);
     await expect(first.getByText('تم الرفع', { exact: false })).toBeVisible({ timeout: 32_000 });
     await expect(first.getByText('مكان الحفظ الفعلي', { exact: false })).toContainText('خادم مدار');
     expect(interrupted).toBeTruthy();
-    expect(chunks).toEqual([0, 2 * 1024 * 1024]);
     await second.getByRole('button', { name: 'استئناف' }).click();
     await expect(second.getByText('تم الرفع', { exact: false })).toBeVisible();
     const result = await page.request.get('/api/v1/data');
@@ -56,6 +67,7 @@ test('queues multiple encrypted files offline, retains pause on reload, and resu
     expect(binary.ok()).toBeTruthy();
     expect((await binary.body()).equals(bytes)).toBeTruthy();
   } finally {
+    releaseInterruptedRequest();
     await connection.setOffline(false);
     await close();
   }
