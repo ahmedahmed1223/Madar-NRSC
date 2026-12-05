@@ -194,9 +194,9 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     const hasValues = Object.values(entry.values).some(value =>
       typeof value === 'string' ? Boolean(value.trim()) : Array.isArray(value) ? value.length > 0 : true);
     if ((entry.source || hasValues) && !await confirmDialog({
-      title: 'إزالة بند من المسودة',
-      message: 'ستُزال بيانات هذا البند من الدفعة الحالية. تبقى بقية البنود والإنجازات المحفوظة.',
-      confirmLabel: 'إزالة البند',
+      title: 'إزالة إنجاز من المسودة',
+      message: 'ستُزال بيانات هذا الإنجاز من الدفعة الحالية فقط.',
+      confirmLabel: 'إزالة الإنجاز',
       cancelLabel: 'متابعة الإدخال',
       danger: true,
     })) return;
@@ -368,7 +368,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           onChange={(fieldId, value) => patchEntry(index, { ...entry, values: patchWorkLogValues(template, entry.values, fieldId, value) })} />}
         {!template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} value={entry.source} employeeId={recipient?.employee.id}
           onChange={source => patchEntry(index, { ...entry, source })} />}
-        <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => void removeDraftEntry(entry)}>إزالة البند</button>
+        <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => void removeDraftEntry(entry)}>إزالة الإنجاز</button>
       </fieldset>})}
       <FormSaveBar draft={draftStatus} saving={busy} status={message}>
         <button type="button" className={(entries.length ? button : 'min-h-11 rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50') + ' inline-flex min-h-11 items-center gap-2'}
