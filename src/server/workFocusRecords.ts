@@ -92,8 +92,8 @@ export function recordReader(db: NewsroomDatabase, auth: AuthContext, scope: Foc
     const path = kind === 'bulletinStories' ? '/bulletins/' + enc(data.bulletinId) + '?story=' + enc(recordId) : '/' + root + '/' + enc(recordId);
     const status = typeof data.status === 'string' ? data.status : undefined;
     const title = (work && data.templateSnapshot ? workLogEntryTitle(data) : data.title || data.name || data.slug) || WORK_FOCUS_RECORD_LABELS[kind];
-    const view = (focus: WorkFocus, inherited?: boolean): WorkFocusLink | null => {
-      const match = bindings.find(item => (!focus.stationIds.length || !!item.stationId && focus.stationIds.includes(item.stationId)) &&
+    const view = (focus: WorkFocus, inherited?: boolean, fieldLink = false): WorkFocusLink | null => {
+      const match = bindings.find(item => fieldLink && work || (!focus.stationIds.length || !!item.stationId && focus.stationIds.includes(item.stationId)) &&
         (!focus.departmentIds.length || !!item.departmentId && focus.departmentIds.includes(item.departmentId)));
       return match ? { kind, recordId, title, status, path, ...match, dueAt: data.dueAt || data.dueDate,
         date: data.workDate || data.date || data.broadcastDate || data.createdAt, ...(inherited ? { inherited } : {}) } : null;

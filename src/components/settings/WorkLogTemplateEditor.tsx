@@ -118,7 +118,8 @@ export function WorkLogTemplateEditor({ template, configurationId, onChange, onA
             {(field.kind === 'reference' || field.kind === 'referenceList') && <label className={formLabel + ' sm:col-span-2'}>نوع السجل المرتبط
               <select className={input} required value={field.referenceKind ?? ''}
                 onChange={event => patchField(field.id, { referenceKind: event.target.value as WorkLogField['referenceKind'],
-                  referenceScope: undefined, referenceDepartmentField: undefined,
+                  referenceScope: event.target.value === 'workFocus' ? 'sameStation' : undefined,
+                  managerOnly: event.target.value === 'workFocus' ? undefined : field.managerOnly, referenceDepartmentField: undefined,
                   referenceDepartmentIds: undefined, referenceEmployeeIds: undefined })}>
                 <option value="">اختر نوع السجل</option>
                 {Object.entries(WORK_LOG_REFERENCE_LABELS).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
@@ -130,7 +131,7 @@ export function WorkLogTemplateEditor({ template, configurationId, onChange, onA
               إتاحة خيار «بدون»
             </label>}
             {(field.kind === 'reference' || field.kind === 'referenceList') &&
-              (field.referenceKind === 'employee' || field.referenceKind === 'department') &&
+              (field.referenceKind === 'employee' || field.referenceKind === 'department' || field.referenceKind === 'workFocus') &&
               <WorkLogReferenceScopeEditor field={field} fields={template.fields} configurationId={configurationId}
                 onChange={value => patchField(field.id, value)} />}
             {hasOptions(field) && <div className="grid min-w-0 gap-2 sm:col-span-2">
@@ -174,7 +175,7 @@ function WorkLogFieldAdvanced({ field, fields, patch }: {
         <input className={input} value={field.section ?? ''} maxLength={80} onChange={event => patch({ section: event.target.value })} />
       </label>
       <label className="flex min-h-11 items-center gap-2">
-        <input type="checkbox" checked={Boolean(field.managerOnly)} onChange={event => patch({ managerOnly: event.target.checked })} />يعبّئه المشرف عند المراجعة
+        <input type="checkbox" checked={Boolean(field.managerOnly)} disabled={field.referenceKind === 'workFocus'} onChange={event => patch({ managerOnly: event.target.checked })} />يعبّئه المشرف عند المراجعة
       </label>
       {field.kind === 'number' && <>
         <label className={formLabel}>الحد الأدنى<input className={input} type="number" step="any" value={field.min ?? ''}

@@ -251,7 +251,7 @@ it('validates reusable fields and stores only authorized reference snapshots wit
       { id: guest.id, title: guest.fullName },
     ]);
     expect((await staff.get(api + '/sources').query({ kind: 'program', q: 'برنامج الاختبار' }).expect(200)).body.rows).toEqual([
-      { id: program.id, title: program.title },
+      { id: program.id, title: program.title, path: '/programs/' + program.id },
     ]);
     const workDate = stationWall(Date.now(), stationTimeZone(db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC').date;
     const longText = 'تفاصيلٌ موثقة. '.repeat(380);
@@ -340,7 +340,7 @@ it('credits photography work once, validates delivery and scopes crew, equipment
     const departmentsResponse = (await staff.get(api + '/sources').query({ kind: 'department' }).expect(200)).body;
     expect(departmentsResponse.rows).toEqual([{ id: 'camera-gaza', title: 'الإنتاج الميداني' }]);
     const taskSources = (await staff.get(api + '/sources').query({ kind: 'task', q: 'تصوير تقرير', context: 'photography' }).expect(200)).body;
-    expect(taskSources.rows).toContainEqual({ id: 'photo-job', title: 'تصوير تقرير', prefill: {
+    expect(taskSources.rows).toContainEqual({ id: 'photo-job', title: 'تصوير تقرير', path: '/tasks/photo-job', prefill: {
       title: 'تصوير تقرير', description: 'تصوير لقاء قصير', priority: 'عالية',
     } });
 
@@ -646,4 +646,87 @@ it('deduplicates an offline achievement and scopes its receipt and approval noti
     expect(server.db.listCollection('notifications').filter(row => row.d.userId === admin.id &&
       row.d.title === 'إنجازات بانتظار اعتماد القسم')).toHaveLength(1);
   } finally { server.close(); }
+});
+
+it('searches scoped template topics by creation date and keeps one linked achievement on replay', async () => {
+  const server = await createTestServer();
+  try {
+    const { db, app } = server;
+    const user = db.getRow('users', 'usr-3')!;
+    db.writeRow('users', user.id, { ...user.d, departmentId: 'montage', stationId: 'gaza' }, user.p, null);
+    const employee = await loginAgent(app, user.d.email);
+    const manager = await loginAgent(app, 'admin@akhbar.tv');
+    const headers = { 'X-NRCS-Client': 'web' };
+    const api = '/api/v1/work-log';
+    const focusApi = '/api/v1/work-focus';
+    const today = stationWall(Date.now(), stationTimeZone(db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC').date;
+    const common = { startsOn: '2020-01-01', endsOn: '2099-01-01', priority: 'NORMAL', state: 'OPEN' };
+    const fresh = { ...common, id: 'wf-fresh', title: 'تغطية الأمطار', stationIds: ['gaza'], departmentIds: ['montage'], createdAt: new Date().toISOString() };
+    const prior = { ...fresh, id: 'wf-older', title: 'متابعة المونتاج', createdAt: new Date(Date.now() - 12 * 86_400_000).toISOString() };
+    const outside = { ...fresh, id: 'wf-outside', stationIds: ['denied-station'], title: 'عمل خارج النطاق' };
+    db.setMeta('work-focus:v1:catalog', JSON.stringify([fresh, prior, outside]));
+    await manager.put(api + '/configuration').set(headers).send({
+      departmentId: 'montage', graceDays: 2, templates: [{
+        id: 'montage-focus', title: 'إنجاز المونتاج', reviewRequired: false,
+        fields: [{ id: 'focus', label: 'التغطيات', kind: 'referenceList', referenceKind: 'workFocus', referenceScope: 'sameStation' }],
+      }],
+    }).expect(200);
+    const context = { kind: 'workFocus', templateId: 'montage-focus', fieldId: 'focus', workDate: today };
+    const sources = api + '/sources';
+    await employee.get(sources).query({ kind: 'workFocus' }).expect(404);
+    expect((await employee.get(sources).query({ ...context, focusPeriod: '7', q: 'الامطار' }).expect(200)).body.rows)
+      .toEqual([expect.objectContaining({ id: fresh.id, title: fresh.title })]);
+    expect((await employee.get(sources).query({ ...context, focusPeriod: '30' }).expect(200)).body.rows.map((row: { id: string }) => row.id))
+      .toEqual([fresh.id, prior.id]);
+    const prepared = (await employee.get(api + '?metadataOnly=1&offlineReferences=1').expect(200)).body.offlineReferences;
+    expect(prepared.lists[prepared.fields['montage-focus'].focus]).toEqual([
+      expect.objectContaining({ id: fresh.id, focusDates: expect.objectContaining({ startsOn: common.startsOn }) }),
+      expect.objectContaining({ id: prior.id }),
+    ]);
+    const submit = (focus: string[]) => employee.post(api + '/entries').set(headers).send({
+      workDate: today, entries: [{ templateId: 'montage-focus', values: { focus } }],
+      offline: { id: '45791088-a858-4a11-891e-81e951118220', userId: user.id, departmentId: 'montage', dbId: db.dbId },
+    });
+    await submit([outside.id]).expect(403);
+    const accepted = (await submit([fresh.id, prior.id]).expect(201)).body;
+    expect((await submit([fresh.id, prior.id]).expect(200)).body.entryIds).toEqual(accepted.entryIds);
+    const entryId = accepted.entryIds[0];
+    await employee.post(focusApi + '/' + fresh.id + '/links').set(headers).send({ kind: 'workLogEntries', recordId: entryId }).expect(200);
+    expect((await manager.get(focusApi + '/' + fresh.id).expect(200)).body.links.map((link: { recordId: string }) => link.recordId))
+      .toEqual([entryId]);
+    expect((await employee.get(focusApi + '/records/workLogEntries/' + entryId).expect(200)).body.linked)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: fresh.id, canUnlink: false }), expect.objectContaining({ id: prior.id })]));
+    const report = (await manager.get(api).query({ departmentId: 'montage', q: 'الامطار' }).expect(200)).body.report;
+    expect(report.totals.total).toBe(1);
+    const entry = db.getRow('workLogEntries', entryId)!;
+    await employee.patch(api + '/entries/' + entryId).set(headers).send({ version: entry.v, values: { focus: [] } }).expect(200);
+    expect((await manager.get(focusApi + '/' + fresh.id).expect(200)).body.links).toHaveLength(1);
+    expect((await manager.get(focusApi + '/' + prior.id).expect(200)).body.links).toHaveLength(0);
+  } finally {
+    server.close();
+  }
+});
+
+it('finds dated bulletin stories by title and resolves their permitted bulletin link', async () => {
+  const server = await createTestServer();
+  try {
+    const { db, app } = server;
+    const manager = await loginAgent(app, 'admin@akhbar.tv');
+    db.writeRow('bulletins', 'evening-bulletin', { id: 'evening-bulletin', title: 'نشرة المساء' }, 0, null);
+    for (const [id, days] of [['recent-report', 0], ['older-report', 12]] as const) {
+      db.writeRow('bulletinStories', id, {
+        id, slug: 'تقرير عن الإغاثة', bulletinId: 'evening-bulletin', createdAt: new Date(Date.now() - days * 86_400_000).toISOString(),
+      }, 0, null);
+    }
+    db.writeRow('bulletinStories', 'unavailable-report', {
+      id: 'unavailable-report', slug: 'تقرير عن الإغاثة', bulletinId: 'missing-parent', createdAt: new Date().toISOString(),
+    }, 0, null);
+    const rows = (await manager.get('/api/v1/work-log/sources')
+      .query({ kind: 'bulletinStory', q: 'الاغاثة', focusPeriod: '7' }).expect(200)).body.rows;
+    expect(rows).toEqual([{
+      id: 'recent-report', title: 'تقرير عن الإغاثة', trail: 'نشرة المساء', path: '/bulletins/evening-bulletin?story=recent-report',
+    }]);
+  } finally {
+    server.close();
+  }
 });

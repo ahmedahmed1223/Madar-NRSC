@@ -63,7 +63,9 @@ test('staff expands a long draft, records tags and searches for a programme by i
     const search = page.getByRole('searchbox', { name: 'البحث عن البرنامج', exact: true });
     await search.fill(programme.title);
     const reference = page.getByRole('combobox', { name: 'البرنامج *', exact: true });
-    await reference.selectOption({ label: programme.title });
+    await expect(reference.getByRole('option', { name: programme.title })).toHaveCount(1);
+    await reference.selectOption(programme.id);
+    await expect(page.getByRole('link', { name: /فتح السجل/ })).toHaveAttribute('href', '/programs/' + programme.id);
     await search.fill('مرجع غير موجود في بيانات الاختبار');
     await expect(page.getByText('لا توجد سجلات مطابقة ضمن صلاحياتك.')).toBeVisible();
     await expect(reference).toHaveValue(programme.id);

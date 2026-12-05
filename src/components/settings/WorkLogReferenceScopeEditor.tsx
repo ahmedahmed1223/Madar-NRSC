@@ -23,6 +23,7 @@ export function WorkLogReferenceScopeEditor({ field, fields, configurationId, on
   const departmentIds = field.referenceDepartmentIds ?? [];
   const employeeIds = field.referenceEmployeeIds ?? [];
   const employee = field.referenceKind === 'employee';
+  const focus = field.referenceKind === 'workFocus';
 
   useEffect(() => {
     if (!open || directory) return;
@@ -49,14 +50,14 @@ export function WorkLogReferenceScopeEditor({ field, fields, configurationId, on
   return <div className="grid min-w-0 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:col-span-2">
     <label className="grid min-w-0 gap-1 text-sm font-semibold">
       نطاق الاختيار
-      <select className={GENERAL_INPUT} value={field.referenceScope ?? ''} onChange={event => {
+      <select className={GENERAL_INPUT} value={field.referenceScope ?? (focus ? 'sameStation' : '')} onChange={event => {
         const scope = event.target.value as WorkLogField['referenceScope'] | '';
         onChange({ referenceScope: scope || undefined, ...(!scope && {
           referenceDepartmentField: undefined, referenceDepartmentIds: undefined, referenceEmployeeIds: undefined,
         }) });
       }}>
-        <option value="">قسم الموظف فقط</option>
-        <option value="sameStation">أقسام وموظفو المحطة نفسها</option>
+        {!focus && <option value="">قسم الموظف فقط</option>}
+        <option value="sameStation">{focus ? 'المحددات المتاحة في محطة الموظف' : 'أقسام وموظفو المحطة نفسها'}</option>
         <option value="visibleStations">الأقسام والمحطات المسموح بها للحساب</option>
       </select>
     </label>

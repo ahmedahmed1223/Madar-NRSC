@@ -1,31 +1,40 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
+import { defaultFocusPeriod, WorkLogFocusPeriodFields } from './WorkLogFocusPeriodFields';
+import { workLogFocusMatches } from '../../shared/workLogFocus';
 import { matchesQuery } from '../../shared/search';
 import { WORK_LOG_REFERENCE_LIST_MAX, type WorkLogFieldValue } from '../../shared/workLogBatch';
 import { WORK_LOG_NO_REFERENCE, WORK_LOG_NO_REFERENCE_LABEL, type OfflineWorkLogReferenceRow, type WorkLogField } from '../../shared/workLogTemplates';
 
 const input = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 
-export function OfflineWorkLogReferenceField({ field, rows, value, onChange }: {
+export function OfflineWorkLogReferenceField({ field, rows, value, workDate, today, onChange }: {
   field: WorkLogField;
   rows: OfflineWorkLogReferenceRow[];
   value: WorkLogFieldValue | undefined;
+  workDate?: string;
+  today?: string;
   onChange: (value: WorkLogFieldValue) => void;
 }) {
   const [term, setTerm] = useState('');
+  const [focusFilter, setFocusFilter] = useState(defaultFocusPeriod);
+  const isFocus = field.referenceKind === 'workFocus';
   const multi = field.kind === 'referenceList';
   const selectedIds = Array.isArray(value) ? value : [];
   const selected = !multi && typeof value === 'string' ? value : '';
-  const options = rows.filter(row => !selectedIds.includes(row.id) && matchesQuery(term, row.label, row.trail));
+  const options = rows.filter(row => !selectedIds.includes(row.id) && matchesQuery(term, row.label, row.trail) &&
+    (!isFocus || !!row.focusDates && !!workDate && !!today &&
+      workLogFocusMatches(row.focusDates, workDate, today, focusFilter.period, focusFilter.from, focusFilter.to)));
   const showSelected = selected && selected !== WORK_LOG_NO_REFERENCE && !options.some(row => row.id === selected);
 
   return <div className="grid gap-2">
-    {rows.length > 8 && <label className="grid gap-1 text-sm font-semibold">البحث عن {field.label}
+    {isFocus && <WorkLogFocusPeriodFields filter={focusFilter} onChange={setFocusFilter} input={input} />}
+    {(isFocus || rows.length > 8) && <label className="grid gap-1 text-sm font-semibold">البحث عن {field.label}
       <input className={input} type="search" maxLength={120} value={term} onChange={event => setTerm(event.target.value)} />
     </label>}
     <label className="grid gap-1 text-sm font-semibold">
       {field.label}{field.required ? ' *' : ''}
-      <select className={input} value={selected} disabled={multi && selectedIds.length >= WORK_LOG_REFERENCE_LIST_MAX}
+      <select aria-label={field.label + (field.required ? ' *' : '')} className={input} value={selected} disabled={multi && selectedIds.length >= WORK_LOG_REFERENCE_LIST_MAX}
         onChange={event => {
           const id = event.target.value;
           if (multi) { if (id && !selectedIds.includes(id)) onChange([...selectedIds, id]); }

@@ -348,4 +348,8 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       (json_extract(data, '$.targetEntity'), json_extract(data, '$.targetId'), position, id)
       WHERE collection = 'auditLogs' AND deleted = 0;
   ` },
+  { version: 19, sql: `
+    CREATE INDEX idx_work_log_focus_field ON entities (position, id)
+      WHERE collection = 'workLogEntries' AND deleted = 0 AND json_type(data, '$.workFocusIds') = 'array';
+  ` },
 ];
