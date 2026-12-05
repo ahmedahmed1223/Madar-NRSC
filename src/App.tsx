@@ -411,12 +411,13 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const openLink = (nav: string) => {
     const route = parsePath(nav);
     const { view, id } = route;
+    const userSessionsTarget = view === 'users' && id === 'sessions' && RbacService.canViewUserSessions(currentUser);
     // Confirm before changing selected-record context, which can remount a page.
-    if (permissionDirty.current && view !== activeNavRef.current) {
+    if (permissionDirty.current && (view !== activeNavRef.current || userSessionsTarget)) {
       confirmPermissionNavigation(() => openLinkRef.current(nav));
       return;
     }
-    setFocusId(id);
+    setFocusId(view === 'users' ? (userSessionsTarget ? 'sessions' : null) : id);
     if (view === 'requests') setRequestSegmentId(route.requestSegmentId);
     if (view === 'episodes' && !id) setFilterProgramId(route.episodeProgramId || null);
     if (view === 'on-air') setOnAirShowId(id);
@@ -1287,7 +1288,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'audit' && <AuditLogsView logs={auditLogs} />}
 
             {activeNav === 'users' && (
-              <UsersView currentUser={currentUser} onPermissionDirtyChange={dirty => { permissionDirty.current = dirty; }} />
+              <UsersView currentUser={currentUser} sessionsSelected={focusId === 'sessions'}
+                onSessionsChange={selected => setFocusId(selected ? 'sessions' : null)}
+                onPermissionDirtyChange={dirty => { permissionDirty.current = dirty; }} />
             )}
 
             {['settings', 'work-log-settings', 'database'].includes(activeNav) && (

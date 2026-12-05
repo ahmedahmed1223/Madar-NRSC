@@ -54,6 +54,8 @@ export function routeToPath(s: RouteState): string {
   switch (s.nav) {
     case 'dashboard':
       return '/';
+    case 'users':
+      return s.focusId === 'sessions' ? '/users/sessions' : '/users';
     case 'news-editor':
       if (s.newsId) return `/news/${clean(s.newsId)}`;
       return s.newsBreaking ? '/news/new?breaking=1' : '/news/new';

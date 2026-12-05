@@ -4,6 +4,7 @@ import { AR, countLabel } from '../../shared/arabicPlural';
 import { AlertTriangle, CheckCircle2, LogOut, RefreshCw } from 'lucide-react';
 import { apiFetch } from '../../services/http';
 import { apiService } from '../../services/api';
+import { navigateTo } from '../../services/uiEvents';
 import { RbacService } from '../../services/rbacService';
 import { confirmDialog } from '../../services/dialogs';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
@@ -169,7 +170,13 @@ export function SystemMonitor() {
           </div>
 
           <div className="space-y-2">
-            <h3 className="text-sm font-bold text-slate-900">الجلسات النشطة</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">الجلسات النشطة</h3>
+              {RbacService.canViewUserSessions(me) && <button type="button" onClick={() => navigateTo.emit('/users/sessions')}
+                className="min-h-11 px-3 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-blue-700 hover:bg-blue-50">
+                فتح الجلسات والسجل
+              </button>}
+            </div>
             <p className="text-sm text-slate-600">{data.sessions.users} مسجّلون على {data.sessions.devices} جهازاً؛ {data.sessions.activeNow} نشطون في آخر خمس دقائق.</p>
             <div role="region" tabIndex={0} aria-label="جدول الجلسات النشطة (يمكن تمريره أفقياً)" className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
               <table className="w-full min-w-[40rem] text-sm">
