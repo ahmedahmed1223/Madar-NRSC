@@ -147,9 +147,20 @@ test('authorized management edits the account policy and unlocks a colleague on 
     await policy.getByLabel('عدد محاولات الدخول قبل القفل').fill('3');
     await policy.getByLabel('مدة قفل الحساب بالدقائق').fill('2');
     await policy.getByLabel('صلاحية كلمة المرور المؤقتة بالساعات').fill('4');
-    await policy.getByLabel('تعقيد كلمة المرور').selectOption('letters-digits-symbol');
+    await policy.getByLabel('الحد الأدنى لطول كلمة المرور').fill('14');
+    await policy.getByLabel('الحد الأدنى لعدد الكلمات (اختياري)').fill('3');
+    await policy.getByLabel('تعقيد كلمة المرور').selectOption('custom');
+    await policy.getByRole('checkbox', { name: 'حرف كبير', exact: true }).check();
+    await policy.getByRole('checkbox', { name: 'حرف صغير', exact: true }).check();
+    await policy.getByRole('checkbox', { name: 'رمز خاص', exact: true }).check();
+    await policy.getByRole('checkbox', { name: 'رقم', exact: true }).uncheck();
     await policy.getByRole('button', { name: 'حفظ السياسة', exact: true }).click();
     await expect(policy.getByRole('status')).toContainText('أكد الخادم حفظ سياسة الدخول');
+    await policy.getByRole('button', { name: 'تم', exact: true }).click();
+    await page.getByRole('button', { name: 'سياسة الدخول وكلمات المرور', exact: true }).click();
+    await expect(policy.getByLabel('الحد الأدنى لعدد الكلمات (اختياري)')).toHaveValue('3');
+    await expect(policy.getByRole('checkbox', { name: 'حرف كبير', exact: true })).toBeChecked();
+    await expect(policy.getByRole('checkbox', { name: 'رقم', exact: true })).not.toBeChecked();
     await policy.getByRole('button', { name: 'تم', exact: true }).click();
 
     const stranger = await browser.newContext();

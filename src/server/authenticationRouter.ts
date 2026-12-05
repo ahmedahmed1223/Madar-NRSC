@@ -5,7 +5,7 @@ import type { NewsroomDatabase } from './db';
 import type { SyncService } from './sync';
 import { randomInt } from 'node:crypto';
 import { ACCOUNT_SECURITY_KEY, readAccountSecurityPolicy } from './accountSecurity';
-import { parseAccountSecurityPolicy } from '../shared/accountSecurity';
+import { parseAccountSecurityPolicy, passwordRulesFromPolicy } from '../shared/accountSecurity';
 import { temporaryPassword } from '../shared/passwords';
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { newId } from '../shared/ids';
@@ -49,7 +49,7 @@ export function authenticationRouter(options: {
     user,
     mustChangePassword,
     permissions,
-    passwordRules: (() => { const { minLength, complexity } = policy(); return { minLength, complexity }; })(),
+    passwordRules: passwordRulesFromPolicy(policy()),
     setupReviewId: permissions.includes('system.settings') ? db.getMeta('setup_review') || undefined : undefined,
   });
 

@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { KeyRound, AlertCircle, Loader2, LogOut } from 'lucide-react';
-import { authClient } from '../../services/authClient';
 import { validatePasswordStrength } from '../../shared/passwords';
-import { PasswordFeedback, PasswordVisibilityButton } from './PasswordFields';
+import { PasswordFeedback, PasswordVisibilityButton, usePasswordRules } from './PasswordFields';
 
 interface ChangePasswordViewProps {
   forced?: boolean;
@@ -21,7 +20,7 @@ export const ChangePasswordView: React.FC<ChangePasswordViewProps> = ({ forced, 
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const rules = authClient.getPasswordRules();
+  const rules = usePasswordRules();
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
