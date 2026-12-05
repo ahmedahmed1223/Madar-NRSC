@@ -19,7 +19,7 @@ export interface FieldUpload extends FieldScope {
   key?: CryptoKey;
   fingerprint?: string;
   copying?: string;
-  sendLease?: { token: string; expiresAt: number; stopped?: true };
+  sendLease?: { token: string; expiresAt: number; underWebLock?: boolean; stopped?: true };
   uploaded?: UploadedFile;
   assetId?: string;
   error?: string;
@@ -28,7 +28,7 @@ export interface FieldUpload extends FieldScope {
 interface StoredChunk { iv: Uint8Array<ArrayBuffer>; cipher: ArrayBuffer }
 
 const CHUNK_BYTES = 2 * 1024 * 1024;
-const SEND_LEASE_MS = 120_000;
+const SEND_LEASE_MS = 30_000;
 const DB_NAME = 'madar-field-media-v1';
 let opened: Promise<IDBDatabase> | undefined;
 
@@ -109,13 +109,16 @@ export function changeFieldUpload(entry: FieldUpload, change: (current: FieldUpl
 
 export type FieldUploadClaim = { entry: FieldUpload; token: string };
 
-export async function claimFieldUpload(entry: FieldUpload): Promise<FieldUploadClaim | null> {
+export async function claimFieldUpload(entry: FieldUpload, underWebLock: boolean): Promise<FieldUploadClaim | null> {
   const token = crypto.randomUUID();
   const claimed = await changeFieldUpload(entry, current => ({
-    ...current, sendLease: { token, expiresAt: Date.now() + SEND_LEASE_MS },
+    ...current, sendLease: { token, expiresAt: Date.now() + SEND_LEASE_MS, underWebLock },
   }), false, current => current.state === entry.state &&
     (current.state === 'waiting' || current.state === 'cancelled') &&
-    (!current.sendLease || current.sendLease.expiresAt <= Date.now()));
+    // Reacquiring the same scoped browser lock means its former holder has already stopped.
+    // A lease from the IndexedDB-only path must still expire or be released.
+    (!current.sendLease || current.sendLease.expiresAt <= Date.now() ||
+      (underWebLock && current.sendLease.underWebLock === true)));
   return claimed ? { entry: claimed, token } : null;
 }
 
@@ -128,7 +131,8 @@ export function changeClaimedFieldUpload(claim: FieldUploadClaim, change: (curre
 
 export function renewFieldUploadClaim(claim: FieldUploadClaim) {
   return changeClaimedFieldUpload(claim, current => ({
-    ...current, sendLease: { token: claim.token, expiresAt: Date.now() + SEND_LEASE_MS },
+    ...current, sendLease: { token: claim.token, expiresAt: Date.now() + SEND_LEASE_MS,
+      underWebLock: current.sendLease?.underWebLock },
   }));
 }
 

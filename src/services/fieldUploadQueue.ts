@@ -202,13 +202,13 @@ export function startFieldUploads(userId: string) {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void run(), ms);
   };
-  async function drain() {
+  async function drain(underWebLock: boolean) {
     let candidates = (await listFieldUploads(scope!)).filter(row => row.state === 'waiting' || row.state === 'cancelled');
     candidates = candidates.sort((a, b) => Number(b.state === 'cancelled') - Number(a.state === 'cancelled') || a.createdAt.localeCompare(b.createdAt));
     let blocked = false;
     for (const candidate of candidates) {
       if (navigator.onLine === false || controller.signal.aborted || authClient.getSession()?.user.id !== userId) return blocked;
-      const claim = await claimFieldUpload(candidate);
+      const claim = await claimFieldUpload(candidate, underWebLock);
       if (!claim) { blocked = true; continue; }
       try {
         if (claim.entry.state === 'cancelled') {
@@ -239,10 +239,10 @@ export function startFieldUploads(userId: string) {
         await navigator.locks.request('madar-field-send-' + scopeName(scope),
           { ifAvailable: true }, async (lock) => {
             if (lock && !controller.signal.aborted) {
-              if (await drain()) retryIn = 5_000;
+              if (await drain(true)) retryIn = 5_000;
             } else retryIn = 5_000;
           });
-      } else if (await drain()) retryIn = 5_000;
+      } else if (await drain(false)) retryIn = 5_000;
       delay = 5_000;
     } catch {
       retryIn = delay;
