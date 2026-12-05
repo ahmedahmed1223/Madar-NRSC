@@ -70,3 +70,38 @@ test('المحددات expose scoped progress, records, archive and revision-awa
     await close();
   }
 });
+
+test('reuses a unique classification and navigates between an editorial topic and its branch', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    await page.goto('/work-focus');
+    await page.getByRole('link', { name: 'إدارة التصنيفات', exact: true }).click();
+    await page.getByRole('button', { name: 'إضافة تصنيف', exact: true }).click();
+    await page.getByLabel('اسم التصنيف', { exact: true }).fill('إغاثة ميدانية');
+    await page.getByRole('button', { name: 'حفظ التصنيف', exact: true }).click();
+    await expect(page.getByText('إغاثة ميدانية', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'إضافة تصنيف', exact: true }).click();
+    await page.getByLabel('اسم التصنيف', { exact: true }).fill('اغاثه-ميدانيه');
+    await page.getByRole('button', { name: 'حفظ التصنيف', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('يوجد تصنيف بهذا الاسم');
+    await page.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await page.getByRole('link', { name: 'كل المحددات', exact: true }).click();
+    await page.getByRole('button', { name: 'محدد جديد', exact: true }).click();
+    await page.getByLabel('عنوان المحدد', { exact: true }).fill('المساعدات في مواقع الإيواء');
+    await page.getByLabel('التصنيف الرئيسي', { exact: true }).selectOption({ label: 'إغاثة ميدانية' });
+    await page.getByRole('button', { name: 'حفظ المحدد', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'المساعدات في مواقع الإيواء' })).toBeVisible();
+    await expect(page.getByText('إغاثة ميدانية', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'إضافة محدد فرعي' }).click();
+    await page.getByLabel('عنوان المحدد', { exact: true }).fill('فرع متابعة مراكز الإيواء');
+    await page.getByRole('button', { name: 'حفظ المحدد', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'فرع متابعة مراكز الإيواء' })).toBeVisible();
+    await page.getByRole('link', { name: 'المساعدات في مواقع الإيواء', exact: true }).click();
+    await expect(page.getByRole('list', { name: 'فروع الموضوع' }).getByText('فرع متابعة مراكز الإيواء')).toBeVisible();
+    await page.getByRole('link', { name: 'كل المحددات', exact: true }).click();
+    const category = page.getByRole('combobox', { name: 'التصنيف', exact: true });
+    await category.selectOption({ label: 'إغاثة ميدانية' });
+    await expect(page.getByRole('link', { name: 'المساعدات في مواقع الإيواء', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  } finally { await close(); }
+});

@@ -7,10 +7,22 @@ export type WorkFocusRecordKind = keyof typeof WORK_FOCUS_RECORD_LABELS;
 export const WORK_FOCUS_RECORD_KINDS = Object.keys(WORK_FOCUS_RECORD_LABELS) as WorkFocusRecordKind[];
 export const WORK_FOCUS_STATES = ['OPEN', 'CLOSED', 'ARCHIVED'] as const;
 
+type WorkFocusScope = { stationIds: string[]; departmentIds: string[] };
+export type WorkFocusCategory = Partial<WorkFocusScope> & {
+  id: string; name: string; revision: number; archived?: boolean; canManage?: boolean;
+};
+
+export function focusWithinScope(item: WorkFocusScope, boundary: Partial<WorkFocusScope>) {
+  return (['stationIds', 'departmentIds'] as const).every(key =>
+    !boundary[key]?.length || (item[key].length > 0 && item[key].every(id => boundary[key]?.includes(id))));
+}
+
 export type WorkFocusDraft = {
   title: string;
   description?: string;
   expectedOutcome?: string;
+  categoryId?: string | null;
+  parentId?: string | null;
   stationIds: string[];
   departmentIds: string[];
   startsOn: string;
@@ -27,6 +39,7 @@ export type WorkFocus = WorkFocusDraft & {
   updatedAt: string;
   canManage?: boolean;
   canUnlink?: boolean;
+  category?: WorkFocusCategory;
 };
 
 export type WorkFocusLink = {
@@ -45,12 +58,17 @@ export type WorkFocusLink = {
 export type WorkFocusDetail = {
   focus: WorkFocus;
   links: WorkFocusLink[];
-  totals: { linked: number; completed: number; overdue: number; approved: number };
+  totals: WorkFocusTotals;
+  topic?: { parent?: WorkFocus; children: WorkFocus[]; totals: WorkFocusTotals };
 };
+
+type WorkFocusTotals = { linked: number; completed: number; overdue: number; approved: number };
 
 export type WorkFocusList = {
   items: WorkFocus[];
   canManage: boolean;
+  canManageCategories?: boolean;
+  categories?: WorkFocusCategory[];
   stations: { id: string; name: string }[];
   departments: { id: string; name: string }[];
 };

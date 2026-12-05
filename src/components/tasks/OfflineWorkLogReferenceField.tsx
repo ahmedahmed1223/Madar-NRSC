@@ -19,15 +19,23 @@ export function OfflineWorkLogReferenceField({ field, rows, value, workDate, tod
   const [term, setTerm] = useState('');
   const [focusFilter, setFocusFilter] = useState(defaultFocusPeriod);
   const isFocus = field.referenceKind === 'workFocus';
+  const [categoryId, setCategoryId] = useState('');
+  const categories = new Map(rows.flatMap(row => row.focusCategory ? [[row.focusCategory.id, row.focusCategory.name] as const] : []));
   const multi = field.kind === 'referenceList';
   const selectedIds = Array.isArray(value) ? value : [];
   const selected = !multi && typeof value === 'string' ? value : '';
   const options = rows.filter(row => !selectedIds.includes(row.id) && matchesQuery(term, row.label, row.trail) &&
-    (!isFocus || !!row.focusDates && !!workDate && !!today &&
+    (!categoryId || row.focusCategory?.id === categoryId) && (!isFocus || !!row.focusDates && !!workDate && !!today &&
       workLogFocusMatches(row.focusDates, workDate, today, focusFilter.period, focusFilter.from, focusFilter.to)));
   const showSelected = selected && selected !== WORK_LOG_NO_REFERENCE && !options.some(row => row.id === selected);
 
   return <div className="grid gap-2">
+    {isFocus && categories.size > 0 && <label className="grid gap-1 text-sm font-semibold">تصنيف المحدد
+      <select aria-label="تصنيف المحدد" className={input} value={categoryId} onChange={event => setCategoryId(event.target.value)}>
+        <option value="">كل التصنيفات</option>
+        {[...categories].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select>
+    </label>}
     {isFocus && <WorkLogFocusPeriodFields filter={focusFilter} onChange={setFocusFilter} input={input} />}
     {(isFocus || rows.length > 8) && <label className="grid gap-1 text-sm font-semibold">البحث عن {field.label}
       <input className={input} type="search" maxLength={120} value={term} onChange={event => setTerm(event.target.value)} />

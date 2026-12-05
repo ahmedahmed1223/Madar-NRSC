@@ -45,6 +45,7 @@ export interface OfflineWorkLogReferenceRow {
   trail?: string;
   departmentId?: string;
   focusDates?: WorkLogFocusDates;
+  focusCategory?: { id: string; name: string };
 }
 
 export interface OfflineWorkLogReferences {

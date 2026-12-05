@@ -5,6 +5,8 @@ import { arabicDate, localDateString } from '../shared/dates';
 import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
 import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_RECORD_LABELS, type WorkFocus, type WorkFocusDetail, type WorkFocusDraft, type WorkFocusLink, type WorkFocusList } from '../shared/workFocus';
+import { ArchiveAttachments } from '../components/archive/MediaArchive';
+import { WorkFocusCategories } from '../components/workFocus/WorkFocusCategories';
 import { WorkFocusForm } from '../components/workFocus/WorkFocusForm';
 
 const endpoint = '/api/v1/work-focus';
@@ -77,6 +79,9 @@ function FocusMetadata({ item, catalog }: { item: WorkFocus; catalog: WorkFocusL
     <span className="inline-flex items-center gap-1.5"><CalendarDays size={16} aria-hidden="true" />
       {arabicDate(item.startsOn)}{item.startsOn !== item.endsOn && ' – ' + arabicDate(item.endsOn)}
     </span>
+    {item.category && <span className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-800">
+      {item.category.name}{item.category.archived ? ' · مؤرشف' : ''}
+    </span>}
     <span>المحطة {names(item.stationIds, catalog.stations)}</span>
     <span>القسم {names(item.departmentIds, catalog.departments)}</span>
     <span className={item.priority === 'URGENT' ? 'font-bold text-rose-800' : ''}>{item.priority === 'URGENT' ? 'عاجل' : 'أولوية عادية'}</span>
@@ -95,8 +100,10 @@ export function WorkFocusView({ focusId, onNavigate, canCreateTask, canCreateCar
     {catalog.error && <div className="flex flex-wrap items-center gap-3"><p role="alert">{catalog.error}</p>
       <button className={button} type="button" onClick={catalog.reload}>إعادة تحميل المحددات</button></div>}
     {!catalog.data && !catalog.error && <p role="status">جارٍ تحميل المحددات…</p>}
-    {catalog.data && (focusId
-      ? <FocusDetail key={focusId} focusId={focusId} catalog={catalog.data} reloadCatalog={catalog.reload} navigate={onNavigate} canCreateTask={canCreateTask} canCreateCard={canCreateCard} />
+    {catalog.data && (focusId === 'categories' ? catalog.data.canManageCategories
+      ? <WorkFocusCategories catalog={catalog.data} reload={catalog.reload} />
+      : <p role="status">إدارة التصنيفات متاحة لمن يدير المحددات ضمن المحطة أو القسم.</p>
+      : focusId ? <FocusDetail key={focusId} focusId={focusId} catalog={catalog.data} reloadCatalog={catalog.reload} navigate={onNavigate} canCreateTask={canCreateTask} canCreateCard={canCreateCard} />
       : <FocusList catalog={catalog.data} reload={catalog.reload} navigate={onNavigate} />)}
   </section>;
 }
@@ -106,12 +113,16 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
   const [query, setQuery] = useState('');
   const [station, setStation] = useState('');
   const [department, setDepartment] = useState('');
+  const [category, setCategory] = useState('');
+  const byId = new Map(catalog.items.map(item => [item.id, item]));
+  const parentIds = new Set(catalog.items.map(item => item.parentId).filter(Boolean));
   const [isCreating, setIsCreating] = useState(false);
   const today = localDateString();
   const visible = catalog.items.filter(item => bucketOf(item, today) === bucket
     && (!station || item.stationIds.includes(station))
     && (!department || item.departmentIds.includes(department))
-    && matchesQuery(query, item.title, item.description, item.expectedOutcome))
+    && (!category || (category === 'uncategorized' ? !item.categoryId : item.categoryId === category))
+    && matchesQuery(query, item.title, item.description, item.expectedOutcome, item.category?.name, byId.get(item.parentId ?? '')?.title))
     .sort((a, b) => Number(b.priority === 'URGENT') - Number(a.priority === 'URGENT') || a.endsOn.localeCompare(b.endsOn) || a.title.localeCompare(b.title, 'ar'));
   if (isCreating && catalog.canManage) return <section aria-label="محدد جديد" className={panel}>
     <h2 className="mb-4 text-lg font-bold">محدد جديد</h2>
@@ -128,12 +139,19 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
           {(Object.keys(buckets) as Bucket[]).map(key => <button key={key} type="button" aria-pressed={bucket === key}
             className={button + (bucket === key ? ' border-blue-600 bg-blue-50 text-blue-900' : '')} onClick={() => setBucket(key)}>{buckets[key]}</button>)}
         </div>
-        {catalog.canManage && <button type="button" className={primary} onClick={() => setIsCreating(true)}><Plus size={18} aria-hidden="true" />محدد جديد</button>}
+        <div className="flex flex-wrap gap-2">
+          {catalog.canManageCategories && <InternalLink path={location('categories')} navigate={navigate} className={button}>إدارة التصنيفات</InternalLink>}
+          {catalog.canManage && <button type="button" className={primary} onClick={() => setIsCreating(true)}><Plus size={18} aria-hidden="true" />محدد جديد</button>}
+        </div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="space-y-1 text-sm"><span>البحث في المحددات</span><input type="search" className={field} value={query} onChange={event => setQuery(event.target.value)} /></label>
         <SelectScope label="المحطة" choices={catalog.stations} value={station} onChange={setStation} />
         <SelectScope label="القسم" choices={catalog.departments} value={department} onChange={setDepartment} />
+        <SelectScope label="التصنيف" choices={[
+          { id: 'uncategorized', name: 'بدون تصنيف' },
+          ...(catalog.categories ?? []).map(item => ({ id: item.id, name: item.name + (item.archived ? ' · مؤرشف' : '') })),
+        ]} value={category} onChange={setCategory} />
       </div>
     </div>
     {visible.length ? <ul className="space-y-2" aria-label={buckets[bucket]}>
@@ -146,6 +164,10 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
         </div>
         {item.expectedOutcome && <p className="mb-2 break-words text-sm text-slate-800">{item.expectedOutcome}</p>}
         <FocusMetadata item={item} catalog={catalog} />
+        {item.parentId && byId.has(item.parentId) && <InternalLink path={location(item.parentId)} navigate={navigate} className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm text-blue-800 hover:underline">
+          الموضوع الرئيسي · {byId.get(item.parentId)?.title}
+        </InternalLink>}
+        {parentIds.has(item.id) && <p className="mt-2 text-sm font-semibold text-slate-700">موضوع رئيسي</p>}
       </li>)}
     </ul> : <p className={panel + ' text-slate-600'}>لا توجد محددات مطابقة.</p>}
   </>;
@@ -165,6 +187,7 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
   const detail = useFocusRead<WorkFocusDetail>(url);
   const [localFocus, setLocalFocus] = useState<WorkFocus>();
   const [editing, setEditing] = useState(false);
+  const [addingBranch, setAddingBranch] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<'CLOSED' | 'ARCHIVED'>();
@@ -173,6 +196,7 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
   const item = localFocus && localFocus.revision > responseFocus.revision ? localFocus : responseFocus;
   const canManage = item.canManage && item.state !== 'ARCHIVED' && !detail.error;
   const hasOpenManagement = canManage && item.state === 'OPEN';
+  const topic = detail.data.topic;
   const today = localDateString();
   const canCreateLinked = hasOpenManagement && today >= item.startsOn && today <= item.endsOn;
   async function update(draft: Partial<WorkFocusDraft>) {
@@ -219,15 +243,42 @@ function FocusDetail({ focusId, catalog, reloadCatalog, navigate, canCreateTask,
         </div>
       </div>}
       {editing && hasOpenManagement && <div className="border-t border-slate-200 pt-4">
-        <WorkFocusForm catalog={catalog} initial={draftOf(item)} onSave={update} onReload={detail.reload} onCancel={() => setEditing(false)} />
+        <WorkFocusForm catalog={catalog} focusId={item.id} initial={draftOf(item)} onSave={update} onReload={detail.reload} onCancel={() => setEditing(false)} />
       </div>}
     </section>
+    {(topic?.parent || !!topic?.children.length || (hasOpenManagement && !item.parentId)) &&
+      <section aria-labelledby="focus-topic-title" className={panel + ' space-y-3'}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="focus-topic-title" className="font-bold">{topic?.parent ? 'الموضوع الرئيسي' : 'المحددات الفرعية'}</h2>
+          {hasOpenManagement && !item.parentId && !addingBranch && <button type="button" className={button}
+            onClick={() => setAddingBranch(true)}><Plus size={16} aria-hidden="true" />إضافة محدد فرعي</button>}
+        </div>
+        {topic?.parent && <InternalLink path={location(topic.parent.id)} navigate={navigate}
+          className={button}>{topic.parent.title}</InternalLink>}
+        {addingBranch && <WorkFocusForm catalog={catalog}
+          initial={{ ...draftOf(item), title: '', description: '', expectedOutcome: '', parentId: item.id }}
+          onCancel={() => setAddingBranch(false)} onSave={async draft => {
+            const saved = await apiFetch<WorkFocus>(endpoint, { method: 'POST', json: draft });
+            reloadCatalog();
+            navigate(location(saved.id));
+          }} />}
+        {!!topic?.children.length && <div className="space-y-2">
+          <p className="text-sm text-slate-700">تقدم الموضوع · {topic.totals.completed} من {topic.totals.linked} سجل مرتبط منجز</p>
+          <ul aria-label="فروع الموضوع" className="divide-y divide-slate-200">{topic.children.map(child => <li key={child.id}
+            className="flex flex-wrap items-center justify-between gap-2">
+            <InternalLink path={location(child.id)} navigate={navigate} className="inline-flex min-h-11 min-w-0 items-center wrap-anywhere font-semibold text-blue-800 hover:underline">{child.title}</InternalLink>
+            <span className="text-sm text-slate-700">{stateNames[child.state]}</span>
+          </li>)}</ul>
+        </div>}
+        {!topic?.parent && !topic?.children.length && !addingBranch && <p className="text-sm text-slate-600">أضف فرعًا جديدًا، أو اختر هذا الموضوع عند تعديل محدد قائم.</p>}
+      </section>}
+    <ArchiveAttachments key={'focus-archive:' + item.id} type="workFocus" recordId={item.id} />
     <FocusReport key={item.id} detail={detail.data} catalog={catalog} item={item} navigate={navigate} />
   </>;
 }
 
 function draftOf(item: WorkFocus): WorkFocusDraft {
-  return { title: item.title, description: item.description, expectedOutcome: item.expectedOutcome,
+  return { title: item.title, description: item.description, expectedOutcome: item.expectedOutcome, categoryId: item.categoryId, parentId: item.parentId,
     stationIds: item.stationIds, departmentIds: item.departmentIds, startsOn: item.startsOn, endsOn: item.endsOn, priority: item.priority, state: item.state };
 }
 

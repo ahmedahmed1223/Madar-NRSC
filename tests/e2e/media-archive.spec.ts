@@ -208,6 +208,7 @@ test('filters and sorts only the loaded storage page and uses its authorized str
         pageCursors.push(cursor);
         return route.fulfill({ json: cursor ? { items: [entries[3]], nextCursor: null } : { items: entries, nextCursor: 'next-page' } });
       }
+      if (url.pathname.endsWith('/stream')) return route.fulfill({ status: 403 });
       return route.fulfill({ json: { items: [] } });
     });
     await page.goto('/media-archive');
@@ -223,6 +224,8 @@ test('filters and sorts only the loaded storage page and uses its authorized str
     await expect(page.getByRole('status').filter({ hasText: '2 من 4' })).toBeVisible();
     await rows.first().getByRole('button', { name: 'معاينة' }).click();
     await expect(page.locator('video')).toHaveAttribute('src', '/api/v1/media-archive/storage/files/id%3Atwo/stream');
+    await expect(page.getByRole('status').filter({ hasText: 'لا تسمح صلاحيات الأرشيف بتشغيل هذه المادة.' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'إعادة محاولة التشغيل' })).toBeVisible();
     await page.getByRole('button', { name: 'إغلاق المعاينة' }).click();
     await page.getByRole('button', { name: /التالي/ }).click();
     await expect(page.getByText('لا توجد عناصر من النوع المحدد في هذه الصفحة.')).toBeVisible();

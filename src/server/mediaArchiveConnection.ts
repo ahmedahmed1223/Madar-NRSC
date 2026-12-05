@@ -30,7 +30,7 @@ const environmentOrigin = () => archiveOrigin(process.env.MEDIADB_INTERNAL_BASE_
 export const archiveProjectBinding = (base: URL) => createHash('sha256').update(base.origin).digest('hex');
 
 export function archiveRequest(connection: ArchiveConnection, userId: string, path: string,
-  options: { signal?: AbortSignal; range?: string; body?: unknown; media?: boolean; head?: boolean } = {}) {
+  options: { signal?: AbortSignal; range?: string; body?: unknown; media?: boolean; head?: boolean; method?: 'PUT' } = {}) {
   if (connection.state !== 'configured') throw new Error('Archive is not configured');
   const now = Math.floor(Date.now() / 1000);
   const unsigned = encode({ alg: 'RS256', typ: 'JWT' }) + '.' + encode({
@@ -44,7 +44,7 @@ export function archiveRequest(connection: ArchiveConnection, userId: string, pa
   if (options.body !== undefined) headers.set('Content-Type', 'application/json');
   return fetch(new URL('/internal/v1/archive' + path, connection.base), {
     redirect: 'error', signal: options.signal ?? AbortSignal.timeout(20_000), headers,
-    method: options.body !== undefined ? 'POST' : options.head ? 'HEAD' : 'GET',
+    method: options.method ?? (options.body !== undefined ? 'POST' : options.head ? 'HEAD' : 'GET'),
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
 }
