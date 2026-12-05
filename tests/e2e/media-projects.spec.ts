@@ -12,9 +12,9 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
     }));
     const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: media } });
     expect((await response.json()).results.every((result: { ok: boolean }) => result.ok)).toBe(true);
-    await page.route('**/api/v1/media-archive/project-workspace', route => route.fulfill({ json: { href: 'https://archive.example.test/projects' } }));
+    await page.route('**/api/v1/media-archive/project-workspace', route => route.fulfill({ json: { href: 'https://archive.example.test/projects', binding: 'a'.repeat(64) } }));
     await page.route('**/api/v1/media-archive/capabilities', route => route.fulfill({ json: { projects: true, projectCreate: true } }));
-    await page.route('**/api/v1/media-archive/projects', route => route.request().method() === 'POST'
+    await page.route('**/api/v1/media-archive/projects?binding=*', route => route.request().method() === 'POST'
       ? route.fulfill({ status: 201, json: route.request().postDataJSON() }) : route.fulfill({ json: { items: [] } }));
 
     await openNav(page, 'مشاريع المونتاج');
@@ -27,6 +27,9 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
     }
     await page.getByRole('spinbutton', { name: 'نهاية المقطع 1 بالثواني' }).fill('8');
     await page.getByRole('button', { name: 'تقديم المقطع 2' }).click();
+    await openNav(page, 'الأرشيف');
+    await openNav(page, 'مشاريع المونتاج');
+    await expect(page.getByRole('textbox', { name: 'اسم المشروع الخاص' })).toHaveValue('مونتاج نشرة المساء');
     await page.getByRole('button', { name: 'حفظ المشروع' }).click();
     await expect(page.getByText('حُفظ المشروع.', { exact: true })).toBeVisible();
     await page.reload();

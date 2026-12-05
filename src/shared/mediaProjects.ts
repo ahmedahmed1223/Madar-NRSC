@@ -19,7 +19,7 @@ export const mediaProjectInputSchema = z.object({
   version: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1),
 }).strict();
 export const sharedMediaProjectSchema = z.object({
-  id: z.uuid(),
+  id: z.uuid().transform(id => id.toLowerCase()),
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(2000).default(''),
 }).strict();

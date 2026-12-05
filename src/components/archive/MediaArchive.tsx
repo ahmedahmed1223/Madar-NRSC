@@ -18,7 +18,7 @@ interface Material {
 interface Entry { id: string; kind: string; name: string; relativePath: string; material: Material | null }
 interface Chosen { id: string; title: string; storage?: boolean; canPlay: boolean; startMs: number | null; endMs: number | null; streamPath?: string }
 interface Attachment { id: string; startMs: number | null; endMs: number | null; removable?: boolean }
-interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean }
+interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean; binding?: string }
 interface Page { items: (Material | Entry)[]; nextCursor: string | null; total?: number; coverage?: string; checkedAt?: string }
 interface Source { id: string; label: string }
 interface Facets { categories: { id: string; label: string }[]; types: string[]; tags: string[] }
@@ -291,8 +291,8 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
       {chosen.canPlay && <ClipPlayer key={chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
         item={{ ...chosen, ...previewRange }} onDuration={setDuration} />}
       {!chosen.canPlay && <p>التشغيل غير متاح لهذه المادة.</p>}
-      {!attach && chosen.canPlay && !chosen.storage && detail && <button type="button" className={button}
-        onClick={() => navigateTo.emit('/media-projects/' + encoded('archive:' + chosen.id))}>
+      {!attach && chosen.canPlay && !chosen.storage && detail && caps.binding && <button type="button" className={button}
+        onClick={() => navigateTo.emit('/media-projects/' + encoded('archive:' + caps.binding + ':' + chosen.id))}>
         <Film size={15} aria-hidden="true" />إضافة إلى مشروع مونتاج
       </button>}
       {attach && chosen.canPlay && !chosen.storage && <div className="flex flex-wrap items-end gap-2">

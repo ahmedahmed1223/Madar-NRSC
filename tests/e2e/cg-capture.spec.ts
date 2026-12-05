@@ -1,6 +1,61 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
+test('ticker preserves the draft after a handover deadline and edits its original row', async ({ browser }) => {
+  const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  try {
+    let state = 'locked';
+    let waiting = false;
+    const items = [...Array.from({ length: 20 }, (_, index) => `عنوان ${index + 1}`), 'أخبار المحطة'];
+    const requests: unknown[] = [];
+    await page.route(/\/api\/v1\/cg(?:\/|$)/, route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === '/api/v1/cg') return route.fulfill({ json: { canEdit: true, stations: [
+        { id: 'gaza', name: 'غزة', configured: true, identityMode: 'service', modules: ['ticker'] },
+      ] } });
+      if (path.endsWith('/published')) return route.fulfill({ json: { items: [], page: 0, pageCount: 1, total: 0 } });
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        requests.push(body);
+        if (body.action === 'request_lock') waiting = true;
+        if (body.action === 'start') state = 'editing';
+        if (body.action === 'update') items[body.index] = body.text;
+      }
+      return route.fulfill({ json: { state, owner: 'المحرّر الحالي',
+        lock: state === 'locked' ? { revision: 'lock-rev', canRequest: !waiting, waiting, expiresAt: new Date(Date.now() + 60_000).toISOString() } : undefined,
+        draft: state === 'editing' ? { items, revision: 'draft-rev', canManage: true } : state === 'shared' ? {
+          items, revision: 'shared-rev', canManage: false, sharedDraftKey: 'shared-key',
+          rowKeys: items.map((_, index) => `row-${index}`),
+        } : undefined,
+      } });
+    });
+    await page.goto('/breaking');
+    await page.getByRole('button', { name: 'طلب تسليم المسودة' }).click();
+    await expect(page.getByText(/طلب تسليم المسودة بانتظار رد المحرّر/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'تسلّم المسودة', exact: true })).toHaveCount(0);
+    state = 'open';
+    await page.getByRole('button', { name: 'تحديث المسودة' }).click();
+    await page.getByRole('button', { name: 'تسلّم المسودة', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'التالي' })).toBeVisible();
+    await page.getByRole('searchbox', { name: 'بحث في مسودة الشريط' }).fill('اخبار المحطه');
+    await page.getByRole('button', { name: 'تعديل الخبر 21', exact: true }).click();
+    await page.getByRole('textbox', { name: 'نص الخبر' }).fill('أخبار المحطة المحدّثة');
+    await page.getByRole('button', { name: 'حفظ الخبر' }).click();
+    await expect(page.getByText('أخبار المحطة المحدّثة', { exact: true })).toBeVisible();
+    expect(requests).toEqual([
+      { action: 'request_lock', revision: 'lock-rev' }, { action: 'start' },
+      { action: 'update', revision: 'draft-rev', index: 20, text: 'أخبار المحطة المحدّثة' },
+    ]);
+    state = 'shared';
+    await page.getByRole('button', { name: 'تحديث المسودة' }).click();
+    await expect(page.getByText(/المشرف على المسودة المشتركة/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'تعديل الخبر 21', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'مراجعة النشر' })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await page.context().close(); }
+});
+
 test('service-mode graphics capture opens a JPEG in Madar without opening the bridge website', async ({ browser }) => {
   const { page, errors } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   try {

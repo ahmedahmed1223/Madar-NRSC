@@ -63,6 +63,7 @@ import { applyColorPalette } from './services/theme';
 import { CloudDownload } from 'lucide-react';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
+import type { MediaProjectDraftSession } from './views/MediaProjectsView';
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
 const MediaProjectsView = lazy(() => import('./views/MediaProjectsView').then(module => ({ default: module.MediaProjectsView })));
@@ -84,6 +85,7 @@ const offlineReadinessLabel: Record<OfflineWorkspaceReadiness, string> = {
 
 export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, offlineReadiness }: AppProps) {
   const [activeNav, setActiveNavState] = useState('dashboard');
+  const mediaProjectSession = useRef<MediaProjectDraftSession | undefined>(undefined);
   const activeNavRef = useRef(activeNav);
   activeNavRef.current = activeNav;
   const permissionDirty = useRef(false);
@@ -1263,8 +1265,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               /></MediaLibrarySections>
             )}
             {activeNav === 'media-archive' && <ArchivePage key={currentUser.id} />}
-            {activeNav === 'media-projects' && <MediaProjectsView key={currentUser.id} assets={mediaAssets}
-              archiveClipId={focusId?.startsWith('archive:') ? focusId.slice('archive:'.length) : undefined} />}
+            {activeNav === 'media-projects' && <MediaProjectsView key={currentUser.id} assets={mediaAssets} ownerId={currentUser.id} session={mediaProjectSession}
+              archiveClipAddress={focusId?.startsWith('archive:') ? focusId.slice('archive:'.length) : undefined} />}
 
             {activeNav === 'reports' && (
               <ReportsView

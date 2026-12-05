@@ -17,7 +17,7 @@ test('browses archive materials and attaches a timed reference without leaving t
       if (pathname.endsWith('/capabilities')) {
         return outage
           ? route.fulfill({ status: 503, json: { code: 'ARCHIVE_UNAVAILABLE' } })
-          : route.fulfill({ json: { enabled: true, play: true, storage: true, transcript: true } });
+          : route.fulfill({ json: { enabled: true, play: true, storage: true, transcript: true, binding: 'a'.repeat(64) } });
       }
       if (pathname.endsWith('/project-workspace')) return route.fulfill({ json: { href: 'https://archive.example.test/projects', binding: 'a'.repeat(64) } });
       if (pathname.endsWith('/facets')) return route.fulfill({ json: { categories: [], tags: [], types: [] } });
@@ -93,12 +93,6 @@ test('browses archive materials and attaches a timed reference without leaving t
     await archive.getByRole('button', { name: 'بحث', exact: true }).click();
     await expect(archive.getByText('التوقيت غير متاح', { exact: true })).toBeVisible();
     await expect(archive.getByRole('button', { name: /^تشغيل من/ })).toHaveCount(0);
-    await archive.getByRole('button', { name: 'التفاصيل والمعاينة' }).click();
-    await archive.getByRole('button', { name: 'إضافة إلى مشروع مونتاج' }).click();
-    await expect(page).toHaveURL(/\/media-projects\/archive%3Aid%3Afixture$/);
-    await page.getByRole('button', { name: 'بدء مشروع بهذا المقطع' }).click();
-    await expect(page.getByRole('list', { name: 'مقاطع الخط الزمني' })).toContainText(title);
-
     const { collections } = await (await page.request.get('/api/v1/data')).json();
     await page.goto('/news/' + collections.news[0].id);
     const attachments = page.getByRole('region', { name: 'مرفقات الأرشيف' });
@@ -121,6 +115,12 @@ test('browses archive materials and attaches a timed reference without leaving t
       paused: (element as HTMLVideoElement).paused,
       atEnd: (element as HTMLVideoElement).currentTime >= 4,
     }))).toEqual({ paused: true, atEnd: true });
+    await openNav(page, 'الأرشيف');
+    await archive.getByRole('button', { name: 'التفاصيل والمعاينة' }).click();
+    await archive.getByRole('button', { name: 'إضافة إلى مشروع مونتاج' }).click();
+    await expect(page).toHaveURL(/\/media-projects\/archive%3Aa{64}%3Aid%3Afixture$/);
+    await page.getByRole('button', { name: 'بدء مشروع بهذا المقطع' }).click();
+    await expect(page.getByRole('list', { name: 'مقاطع الخط الزمني' })).toContainText(title);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     expect(errors).toEqual([]);
   } finally { await close(); }

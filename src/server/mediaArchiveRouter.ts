@@ -1,4 +1,4 @@
-import { randomUUID, sign } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
@@ -6,7 +6,7 @@ import type { NewsroomDatabase } from './db';
 import { requireAuth, requirePermission } from './auth';
 import { moduleAllowed, moduleAllowsRecord, requireModule } from './moduleAccess';
 import { canRead, POLICIES, stationBindingVisible } from './policy';
-import { archiveProjectBinding, initializeLegacyArchiveOrigin, legacyArchiveOrigin, publicArchiveSettings, readArchiveConnection, saveArchiveSettings } from './mediaArchiveConnection';
+import { archiveProjectBinding, archiveRequest, initializeLegacyArchiveOrigin, legacyArchiveOrigin, publicArchiveSettings, readArchiveConnection, saveArchiveSettings } from './mediaArchiveConnection';
 import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
 import { sharedMediaProjectSchema } from '../shared/mediaProjects';
 
@@ -15,7 +15,6 @@ interface Attachment { id: string; materialId: string; startMs: number | null; e
 const idLike = (value: unknown): value is string => typeof value === 'string' && /^[\w:.-]{1,200}$/.test(value);
 const targetLike = (type: unknown): type is Target => type === 'news' || type === 'tasks' || type === 'episodes';
 const error = (res: Response, status: number, code: string) => res.status(status).json({ code });
-const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const ms = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 604_800_000;
 export function clipRange(start: unknown, end: unknown) {
   if (start != null && !ms(start)) return null;
@@ -87,19 +86,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     next();
   });
   async function call(req: Request, path: string, connection: Connection, signal?: AbortSignal, project?: unknown) {
-    if (connection.state !== 'configured') throw new Error('Archive is not configured');
-    const { base, key } = connection;
-    const now = Math.floor(Date.now() / 1000);
-    const unsigned = encode({ alg: 'RS256', typ: 'JWT' }) + '.' + encode({
-      sub: req.auth!.user.id, aud: 'mediadb-archive-v1', iss: 'madar', iat: now, exp: now + 45,
-    });
-    const headers = { Authorization: 'Bearer ' + unsigned + '.' + sign('RSA-SHA256', Buffer.from(unsigned), key).toString('base64url') };
-    const range = req.get('Range');
-    return fetch(new URL('/internal/v1/archive' + path, base), {
-      redirect: 'error', signal: signal || AbortSignal.timeout(20_000),
-      headers: project ? { ...headers, 'Content-Type': 'application/json' } : range ? { ...headers, Range: range } : headers,
-      ...(project && { method: 'POST', body: JSON.stringify(project) }),
-    });
+    return archiveRequest(connection, req.auth!.user.id, path, { signal, range: req.get('Range'), body: project });
   }
 
   function proxy(pathFor: (req: Request, connection: Connection) => string | null, media = false, missingStatus = 400) {
@@ -143,7 +130,8 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     if (connection.state === 'missing') return res.json({ enabled: false });
     try {
       const result = await call(req, '/capabilities', connection);
-      if (result.ok) return res.json({ ...(await readCapabilities(result)), enabled: true });
+      if (result.ok) return res.json({ ...(await readCapabilities(result)), enabled: true,
+        binding: connection.state === 'configured' ? archiveProjectBinding(connection.base) : undefined });
       await result.body?.cancel();
       return result.status < 500 ? res.json({ enabled: false }) : error(res, 503, 'ARCHIVE_UNAVAILABLE');
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
@@ -155,12 +143,17 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       ? new URL('/projects', connection.base).href : null;
     res.json({ href, binding: connection.state === 'configured' ? archiveProjectBinding(connection.base) : null });
   });
-  router.get('/projects', proxy(() => '/projects'));
+  function matchesProjectBinding(req: Request, connection: Connection) {
+    return connection.state === 'configured' && req.query.binding === archiveProjectBinding(connection.base);
+  }
+  router.get('/projects', proxy((req, connection) => matchesProjectBinding(req, connection) ? '/projects' : null, false, 409));
   router.post('/projects', async (req, res) => {
     const project = sharedMediaProjectSchema.safeParse(req.body);
     if (!project.success) return error(res, 400, 'PROJECT_INPUT_INVALID');
     try {
-      const response = await call(req, '/projects', readArchiveConnection(db), undefined, project.data);
+      const connection = readArchiveConnection(db);
+      if (!matchesProjectBinding(req, connection)) return error(res, 409, 'ARCHIVE_SOURCE_CHANGED');
+      const response = await call(req, '/projects', connection, undefined, project.data);
       if (!response.ok) {
         await response.body?.cancel();
         return error(res, response.status === 403 || response.status === 409 ? response.status : 503,
@@ -176,10 +169,19 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   router.get('/storage/sources', proxy(() => '/storage/sources'));
   router.get('/storage/:source/entries', proxy(req => idLike(req.params.source)
     ? '/storage/' + encodeURIComponent(req.params.source) + '/entries' + query(req, ['q', 'folder', 'cursor', 'deep']) : null));
-  router.get('/materials/:id', proxy(req => idLike(req.params.id) ? '/materials/' + encodeURIComponent(req.params.id) : null));
+  const materialPath = (req: Request, connection: Connection) => {
+    if (!idLike(req.params.id)) return null;
+    const binding = req.query.binding;
+    if (binding !== undefined && (connection.state !== 'configured' || binding !== archiveProjectBinding(connection.base))) return null;
+    return '/materials/' + encodeURIComponent(req.params.id);
+  };
+  router.get('/materials/:id', proxy(materialPath, false, 404));
   for (const kind of ['materials', 'storage/files']) {
     for (const action of ['thumbnail', 'stream']) {
-      router.get('/' + kind + '/:id/' + action, proxy(req => idLike(req.params.id) ? '/' + kind + '/' + encodeURIComponent(req.params.id) + '/' + action : null, true));
+      router.get('/' + kind + '/:id/' + action, proxy((req, connection) => {
+        const path = kind === 'materials' ? materialPath(req, connection) : idLike(req.params.id) ? '/storage/files/' + encodeURIComponent(req.params.id) : null;
+        return path ? path + '/' + action : null;
+      }, true, 404));
     }
   }
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ListChecks, ListOrdered, Pause, Pencil, RefreshCw, Timer, Trash2, Undo2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
+import { normalizeArabic } from '../../shared/search';
 import { bridgePath, cgCommand, cgPagePath, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
 import { CgEditorForm, CgError, CgIconButton, CgPager, CgReorderButtons, CgTextField, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
 import { CgTickerTools } from './CgTickerTools';
@@ -13,19 +14,23 @@ export interface Draft {
 }
 export interface TickerState {
   state: string; draft?: Draft; owner?: string; maxItemLength?: number;
-  lock?: { revision?: string; canRequest: boolean; canForce: boolean; response?: string; requester?: string };
+  lock?: { revision?: string; canRequest: boolean; canForce: boolean; response?: string; requester?: string; waiting?: boolean; expiresAt?: string };
   conflict?: { review: string; items: string[] }; canRestore: boolean; canPullSheet: boolean;
 }
 type Edit = { index?: number; text: string; revision: string; review?: string };
 type Move = { revision: string; index: number; position: string; text: string };
 type Publication = { revision: string; items: string[]; conflict?: TickerState['conflict']; scheduledAt?: string };
 const draftState: Record<string, string> = { open: 'مسودة متاحة للتسليم', locked: 'المسودة قيد التحرير', shared: 'مسودة مشتركة', available: 'لا توجد مسودة نشطة' };
+const draftPageSize = 20;
 
 export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProps) {
   const [publishedPage, setPublishedPage] = useState(0);
   const [search, setSearch] = useState('');
   const [term, setTerm] = useState('');
-  const [pausedPage, setPausedPage] = useState(0);
+  const [pausedPage, setPausedPage] = useState(1);
+  const [draftSearch, setDraftSearch] = useState('');
+  const [draftPage, setDraftPage] = useState(0);
+  const [reverseDraft, setReverseDraft] = useState(false);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [move, setMove] = useState<Move | null>(null);
   const [schedule, setSchedule] = useState(false);
@@ -35,8 +40,17 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
   const command = useCgCommand();
   const data = ticker.data;
   const draft = data?.draft;
+  const lockDeadline = Date.parse(data?.lock?.expiresAt ?? '');
+  const deadlineText = Number.isFinite(lockDeadline)
+    ? new Date(lockDeadline).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : undefined;
   const manageable = Boolean(canEdit && draft && draft.canManage !== false);
   const editable = Boolean(canEdit && draft && (draft.canManage !== false || !draft.scheduledAt));
+  const draftNeedle = normalizeArabic(draftSearch).trim();
+  const draftRows = (draft?.items ?? []).map((item, index) => ({ item, index }))
+    .filter(({ item }) => normalizeArabic(item).includes(draftNeedle));
+  if (reverseDraft) draftRows.reverse();
+  const draftPageCount = Math.max(1, Math.ceil(draftRows.length / draftPageSize));
+  const visibleDraftPage = Math.min(draftPage, draftPageCount - 1);
   const actionsDisabled = command.busy || Boolean(ticker.error || edit || move);
   const destination = move && move.position !== '' ? Number(move.position) - 1 : -1;
   const canMove = !!move && !!draft && manageable && !ticker.error && draft.revision === move.revision &&
@@ -90,7 +104,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
   </CgEditorForm>;
   return <div className="grid min-w-0 items-start gap-3 @4xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
     <section className={cgPanel}>
-      <CgTitle title="مسودة الشريط" note={draft ? [draft.items.length + ' عنوان', draftState[data?.state ?? ''], draft.scheduledAt && 'مجدولة ' + new Date(draft.scheduledAt).toLocaleString('ar')].filter(Boolean).join(' · ') : data && [draftState[data.state], data.owner].filter(Boolean).join(' · ')}>
+      <CgTitle title="مسودة الشريط" note={draft ? [draft.items.length + ' عنوان', draft.sharedDraftKey ? 'مسودة مشتركة' : 'مسودة خاصة', draft.scheduledAt && 'مجدولة ' + new Date(draft.scheduledAt).toLocaleString('ar')].filter(Boolean).join(' · ') : data && [draftState[data.state], data.owner].filter(Boolean).join(' · ')}>
         <CgIconButton icon={RefreshCw} label="تحديث المسودة" onClick={() => void ticker.refresh()} />
         {canEdit && !draft && data && (data.state === 'available' || data.state === 'open') && <>
           <button type="button" className={cgPrimary} disabled={command.busy} onClick={() => void perform({ action: 'start' })}>{data.state === 'open' ? 'تسلّم المسودة' : 'بدء مسودة خاصة'}</button>
@@ -100,13 +114,24 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
       </CgTitle>
       <CgError error={ticker.error || (!edit && !review ? command.error : '')} />
       {ticker.pending && <p role="status">جارٍ تحميل مسودة الشريط…</p>}
+      {draft?.sharedDraftKey && <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+        {data.owner && <>المشرف على المسودة المشتركة <bdi>{data.owner}</bdi>. </>}
+        {editable ? 'يمكن للمحرّرين إضافة الأخبار وتعديلها. يتولّى المشرف إدارة المسودة والنشر وفق صلاحياته.'
+          : canEdit ? 'يمكنك مراجعة المسودة المجدولة. يتولّى مشرفها التحرير وإدارة النشر.' : 'صلاحيات حسابك تتيح قراءة المسودة المشتركة.'}
+      </p>}
+      {data?.state === 'locked' && !draft && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+        {data.lock?.waiting ? <>طلب تسليم المسودة بانتظار رد المحرّر{deadlineText && <> حتى <bdi>{deadlineText}</bdi></>}. إذا انقضت المهلة دون رد، يؤكد الجسر إتاحتها لك ويظهر زر «تسلّم المسودة».</>
+          : !canEdit ? 'صلاحيات حسابك في مدار أو الجسر تتيح عرض الشريط فقط.'
+          : data.lock?.canRequest && data.lock.revision ? 'اطلب تسلّم المسودة من المحرّر الحالي لبدء التعديل.'
+          : 'يستطيع المحرّر الحالي مشاركة المسودة أو تسليمها. سيظهر التحرير عندما تصبح متاحة لحسابك.'}
+      </p>}
       {canEdit && data?.lock && <div className={cgRow + ' rounded-lg bg-amber-50 p-2 text-sm'}>
-        {data.lock.canRequest && <button type="button" className={cgButton} disabled={command.busy} onClick={() => void perform({ action: 'request_lock', revision: data.lock?.revision })}>طلب تسليم المسودة</button>}
-        {data.lock.canForce && <button type="button" className={cgButton} disabled={command.busy} onClick={async () => {
+        {data.lock.canRequest && !data.lock.waiting && data.lock.revision && <button type="button" className={cgPrimary} disabled={actionsDisabled} onClick={() => void perform({ action: 'request_lock', revision: data.lock?.revision })}>طلب تسليم المسودة</button>}
+        {data.lock.canForce && data.lock.revision && <button type="button" className={cgButton} disabled={actionsDisabled} onClick={async () => {
           if (await confirmDialog('تحرير قفل المسودة؟')) void perform({ action: 'force_release', revision: data.lock?.revision });
         }}>تحرير القفل</button>}
         {data.lock.response && <>
-          <p>طلب تسليم من {data.lock.requester}</p>
+          <p>طلب تسليم من {data.lock.requester || 'محرّر آخر'}{deadlineText && <> · مهلة الرد <bdi>{deadlineText}</bdi></>}</p>
           <button type="button" className={cgButton} disabled={command.busy} onClick={() => void perform({ action: 'approve_lock', review: data.lock?.response })}>تسليم المسودة</button>
           <button type="button" className={cgButton} disabled={command.busy} onClick={() => void perform({ action: 'deny_lock', review: data.lock?.response })}>متابعة التحرير</button>
         </>}
@@ -114,7 +139,16 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
       {draft && <>
         {edit && edit.index === undefined && editor}
         {draft.items.length === 0 && <p className="text-sm text-slate-600">المسودة خالية من الأخبار.</p>}
-        <ol className="divide-y divide-slate-200">{draft.items.map((item, index) => <li key={draft.rowKeys?.[index] ?? index} className="grid min-w-0 items-center gap-1.5 py-2 lg:grid-cols-[minmax(0,1fr)_auto]">
+        {(draft.items.length > 0 || draftSearch) && <div className={cgRow}>
+          <input className={cgInput + ' min-w-0 flex-1'} type="search" aria-label="بحث في مسودة الشريط" placeholder="بحث في المسودة" value={draftSearch} disabled={actionsDisabled}
+            onChange={event => { setDraftSearch(event.target.value); setDraftPage(0); }} />
+          <select className={cgInput} aria-label="ترتيب عرض المسودة" value={reverseDraft ? 'reverse' : 'sequence'} disabled={actionsDisabled}
+            onChange={event => { setReverseDraft(event.target.value === 'reverse'); setDraftPage(0); }}>
+            <option value="sequence">ترتيب الشريط</option><option value="reverse">عرض بترتيب عكسي</option>
+          </select>
+        </div>}
+        {draftNeedle && !draftRows.length && <p role="status" className="text-sm text-slate-600">لا توجد أخبار تطابق البحث.</p>}
+        <ol className="divide-y divide-slate-200">{draftRows.slice(visibleDraftPage * draftPageSize, (visibleDraftPage + 1) * draftPageSize).map(({ item, index }) => <li key={draft.rowKeys?.[index] ?? index} className="grid min-w-0 items-center gap-1.5 py-2 lg:grid-cols-[minmax(0,1fr)_auto]">
           <p className="min-w-0 flex-1 break-words"><span className="me-2 font-mono text-xs">{index + 1}</span><bdi>{item}</bdi></p>
           {(editable || manageable) && <div className={cgRow} role="group" aria-label={'إجراءات الخبر ' + (index + 1)}>
             {editable && <CgIconButton icon={Pencil} label={'تعديل الخبر ' + (index + 1)} tooltip="تعديل الخبر"
@@ -134,6 +168,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
           </div>}
           {edit?.index === index && <div className="lg:col-span-2">{editor}</div>}
         </li>)}</ol>
+        <CgPager page={visibleDraftPage} count={draftPageCount} disabled={actionsDisabled} onPage={setDraftPage} />
         {draft.paused?.total ? <details className="space-y-2 border-t border-slate-200 pt-2">
           <summary className="cursor-pointer font-semibold">الأخبار الموقوفة مؤقتًا ({draft.paused.total})</summary>
           {draft.paused.items.map((item, index) => <div key={index} className={cgRow + ' justify-between'}>
@@ -141,7 +176,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
             {manageable && <CgIconButton icon={Undo2} label="استعادة" tooltip="استعادة الخبر الموقوف" disabled={actionsDisabled}
               onClick={() => void perform({ action: 'resume', revision: draft.revision, index: draft.paused!.offset + index, text: item, pausedPage })} />}
           </div>)}
-          <CgPager page={draft.paused.page} count={draft.paused.pageCount} disabled={actionsDisabled} onPage={setPausedPage} />
+          <CgPager page={draft.paused.page - 1} count={draft.paused.pageCount} disabled={actionsDisabled} onPage={page => setPausedPage(page + 1)} />
         </details> : null}
         {manageable && <div className={cgRow + ' border-t border-slate-200 pt-3'}>
           <CgIconButton icon={Timer} label="جدولة النشر" disabled={actionsDisabled} onClick={() => setSchedule(true)} />

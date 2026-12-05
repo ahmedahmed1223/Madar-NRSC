@@ -1,10 +1,11 @@
-import { createHash, createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, sign, type KeyObject } from 'node:crypto';
 import type { NewsroomDatabase } from './db';
 
 const metadata = 'integrations.mediaArchive.credentials';
 const legacyMetadata = 'integrations.mediaArchive.legacyOrigin';
 // The documented private service alias. A different origin must be approved by the deployment.
 const defaultOrigin = 'http://mediadb-internal:3000';
+const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 type ArchiveCredentials = { origin: string; privateKey: string };
 type ArchiveConnection = { state: 'missing' | 'invalid' } | { state: 'configured'; base: URL; key: KeyObject };
@@ -27,6 +28,21 @@ function privateKey(value: string): KeyObject | undefined {
 const environmentOrigin = () => archiveOrigin(process.env.MEDIADB_INTERNAL_BASE_URL);
 
 export const archiveProjectBinding = (base: URL) => createHash('sha256').update(base.origin).digest('hex');
+
+export function archiveRequest(connection: ArchiveConnection, userId: string, path: string,
+  options: { signal?: AbortSignal; range?: string; body?: unknown } = {}) {
+  if (connection.state !== 'configured') throw new Error('Archive is not configured');
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = encode({ alg: 'RS256', typ: 'JWT' }) + '.' + encode({
+    sub: userId, aud: 'mediadb-archive-v1', iss: 'madar', iat: now, exp: now + 45,
+  });
+  const headers = { Authorization: 'Bearer ' + unsigned + '.' + sign('RSA-SHA256', Buffer.from(unsigned), connection.key).toString('base64url') };
+  return fetch(new URL('/internal/v1/archive' + path, connection.base), {
+    redirect: 'error', signal: options.signal ?? AbortSignal.timeout(20_000),
+    headers: options.body ? { ...headers, 'Content-Type': 'application/json' } : options.range ? { ...headers, Range: options.range } : headers,
+    ...(options.body && { method: 'POST', body: JSON.stringify(options.body) }),
+  });
+}
 
 export function initializeLegacyArchiveOrigin(db: NewsroomDatabase) {
   if (db.getMeta(legacyMetadata) === null) {

@@ -1,11 +1,12 @@
 import { ArrowDown, ArrowUp, ExternalLink, Film, Play, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useEffect, useState, type FormEvent } from 'react';
 import { apiFetch } from '../services/http';
 import { confirmDialog } from '../services/dialogs';
 import { newId } from '../shared/ids';
 import { MAX_MEDIA_PROJECT_CLIPS, mediaProjectInputSchema, type MediaProject, type MediaProjectClip } from '../shared/mediaProjects';
 import { matchesQuery } from '../shared/search';
 import type { MediaAsset } from '../types';
+import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 
 const localApi = '/api/v1/media-projects';
 const archiveApi = '/api/v1/media-archive';
@@ -25,11 +26,14 @@ const timestamp = (value: number) => {
 interface SharedProject { id: string; title: string; description: string }
 interface SharedWorkspace { href: string | null; binding?: string | null; projects?: boolean; projectCreate?: boolean; items: SharedProject[] }
 type Draft = Omit<MediaProject, 'updatedAt'>;
+export interface MediaProjectDraftSession { ownerId: string; draft?: Draft; baseline: string }
 
-export function MediaProjectsView({ assets, archiveClipId }: { assets: readonly MediaAsset[]; archiveClipId?: string }) {
+export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session }: {
+  assets: readonly MediaAsset[]; archiveClipAddress?: string; ownerId: string; session: { current: MediaProjectDraftSession | undefined };
+}) {
   const [items, setItems] = useState<MediaProject[]>([]);
-  const [draft, setDraft] = useState<Draft>();
-  const [baseline, setBaseline] = useState('');
+  const [draft, setDraft] = useState<Draft | undefined>(() => session.current?.ownerId === ownerId ? session.current.draft : undefined);
+  const [baseline, setBaseline] = useState(() => session.current?.ownerId === ownerId ? session.current.baseline : '');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
@@ -50,11 +54,13 @@ export function MediaProjectsView({ assets, archiveClipId }: { assets: readonly 
     if (!shared?.binding || clip.binding !== shared.binding) return;
     return { id: clip.mediaId, fileName: clip.label, tags: [],
       mediaType: /\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(clip.label) ? 'AUDIO' : 'VIDEO',
-      url: archiveApi + '/materials/' + encodeURIComponent(clip.mediaId) + '/stream' };
+      url: archiveApi + '/materials/' + encodeURIComponent(clip.mediaId) + '/stream?binding=' + clip.binding };
   };
   const selected = playing === undefined ? undefined : draft?.clips[playing];
   const selectedAsset = selected && clipAsset(selected);
   const draftDirty = !!draft && baseline !== JSON.stringify(draft);
+  useUnsavedChangesGuard(draftDirty);
+  useLayoutEffect(() => { session.current = { ownerId, draft, baseline }; }, [ownerId, draft, baseline, session]);
   const timelineDuration = draft?.clips.reduce((total, clip) => total + Math.max(0, ms(clip)), 0) ?? 0;
 
   async function loadLocal(signal?: AbortSignal) {
@@ -68,9 +74,9 @@ export function MediaProjectsView({ assets, archiveClipId }: { assets: readonly 
     setSharedFailure('');
     try {
       const workspace = await apiFetch<{ href: string | null; binding?: string | null }>(archiveApi + '/project-workspace', { signal });
-      if (!workspace.href) { if (!signal?.aborted) setShared({ ...workspace, items: [] }); return; }
+      if (!workspace.href && !workspace.binding) { if (!signal?.aborted) setShared({ ...workspace, items: [] }); return; }
       const caps = await apiFetch<{ projects?: boolean; projectCreate?: boolean }>(archiveApi + '/capabilities', { signal });
-      const list = caps.projects ? await apiFetch<{ items: SharedProject[] }>(archiveApi + '/projects', { signal }) : { items: [] };
+      const list = caps.projects ? await apiFetch<{ items: SharedProject[] }>(archiveApi + '/projects?binding=' + workspace.binding, { signal }) : { items: [] };
       if (!signal?.aborted) setShared({ ...workspace, ...caps, items: list.items });
     } catch (error) { if (!signal?.aborted) setSharedFailure(message(error)); }
   }
@@ -83,9 +89,14 @@ export function MediaProjectsView({ assets, archiveClipId }: { assets: readonly 
   useEffect(() => {
     const controller = new AbortController();
     setIncoming(undefined); setIncomingError('');
-    if (!archiveClipId || !shared?.binding) return () => controller.abort();
-    const binding = shared.binding;
-    void apiFetch<{ title: string; canPlay: boolean }>(archiveApi + '/materials/' + encodeURIComponent(archiveClipId), { signal: controller.signal })
+    const selectedClip = /^([a-f0-9]{64}):(id:[\w:.-]{1,197})$/.exec(archiveClipAddress ?? '');
+    if (!selectedClip || !shared?.binding) return () => controller.abort();
+    const [, binding, archiveClipId] = selectedClip;
+    if (binding !== shared.binding) {
+      setIncomingError('تغيّر مصدر الأرشيف. افتح المادة من المصدر الحالي لإضافتها.');
+      return () => controller.abort();
+    }
+    void apiFetch<{ title: string; canPlay: boolean }>(archiveApi + '/materials/' + encodeURIComponent(archiveClipId) + '?binding=' + binding, { signal: controller.signal })
       .then(material => {
         if (controller.signal.aborted) return;
         if (!material.canPlay) { setIncomingError('هذه المادة متاحة للبحث، وتحتاج إلى صلاحية التشغيل لإضافتها.'); return; }
@@ -93,7 +104,7 @@ export function MediaProjectsView({ assets, archiveClipId }: { assets: readonly 
       })
       .catch(error => { if (!controller.signal.aborted) setIncomingError(message(error)); });
     return () => controller.abort();
-  }, [archiveClipId, shared?.binding]);
+  }, [archiveClipAddress, shared?.binding]);
 
   async function edit(next?: Draft) {
     if (busy || (draftDirty && !await confirmDialog({
@@ -163,7 +174,7 @@ export function MediaProjectsView({ assets, archiveClipId }: { assets: readonly 
     if (!newShared || !shared?.projectCreate || sharedBusy) return;
     setSharedBusy(true); setSharedFailure('');
     try {
-      const saved = await apiFetch<SharedProject>(archiveApi + '/projects', { method: 'POST', json: newShared });
+      const saved = await apiFetch<SharedProject>(archiveApi + '/projects?binding=' + shared.binding, { method: 'POST', json: newShared });
       setShared(current => current && { ...current, items: [saved, ...current.items.filter(item => item.id !== saved.id)] });
       setNewShared(undefined);
     } catch (error) { setSharedFailure(message(error)); }
@@ -215,10 +226,12 @@ export function MediaProjectsView({ assets, archiveClipId }: { assets: readonly 
           </form>}
           {sharedFailure && <p role="alert" className="text-sm text-rose-700">{sharedFailure}</p>}
           {sharedFailure && <button type="button" className={button} onClick={() => void loadShared()}>إعادة المحاولة</button>}
-          {!!shared?.href && !!shared.items.length && <ul className="space-y-2">{shared.items.map(item => <li key={item.id}>
-            <a className={button + ' w-full justify-start text-start wrap-anywhere'} href={shared.href + '/' + encodeURIComponent(item.id)}
-              target="_blank" rel="noopener noreferrer"><ExternalLink size={15} aria-hidden="true" />{item.title}</a>
+          {!!shared?.items.length && <ul className="space-y-2">{shared.items.map(item => <li key={item.id}>
+            {shared.href ? <a className={button + ' w-full justify-start text-start wrap-anywhere'} href={shared.href + '/' + encodeURIComponent(item.id)}
+              target="_blank" rel="noopener noreferrer"><ExternalLink size={15} aria-hidden="true" />{item.title}</a> :
+              <span className="break-words">{item.title}</span>}
           </li>)}</ul>}
+          {shared?.projects && !shared.href && <p className="text-sm text-slate-600">يتطلب فتح محرّر MediaDB عنوان HTTPS متاحًا من هذا المتصفح.</p>}
           {shared && !shared.projectCreate && <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>}
         </section>
       </div>
