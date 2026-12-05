@@ -24,6 +24,14 @@ export const BULLETIN_IMPORT_STATUSES = [
 ] as const;
 export type BulletinImportStatus = (typeof BULLETIN_IMPORT_STATUSES)[number]['id'];
 
+export const BULLETIN_IMPORT_TASK_MODES = ['AUTO', 'none', 'TODO', 'COMPLETED'] as const;
+export type BulletinImportTaskMode = typeof BULLETIN_IMPORT_TASK_MODES[number];
+
+export function resolveBulletinImportTaskMode(mode: BulletinImportTaskMode, status: BulletinImportStatus, tasksEnabled: boolean) {
+  if (mode !== 'AUTO') return mode;
+  return status === 'DONE' && tasksEnabled ? 'COMPLETED' : 'none';
+}
+
 export const MAX_BULLETIN_DURATION_SECONDS = 6 * 3600;
 
 export function parseBulletinDuration(value: string): number | undefined {

@@ -4,12 +4,18 @@ import { signIn } from './helpers';
 
 test('selects an Excel sheet, previews the column mapping and opens the imported rundown', async ({ browser }) => {
   const account = await signIn(browser, 'admin@akhbar.tv');
+  const worker = process.env.E2E_BULLETIN_SAMPLE_FILE ? undefined : await signIn(browser, 'journalist@akhbar.tv');
   try {
+    const user = worker ? (await (await worker.page.request.get('/api/v1/auth/me')).json()).user : undefined;
+    const escapeXml = (name: string) => name.replace(/[&<>]/g, char => char === '&' ? '&amp;' : char === '<' ? '&lt;' : '&gt;');
+    const contributorCells = user
+      ? `<c r="C5" t="inlineStr"><is><t>${escapeXml(user.fullName)}</t></is></c><c r="D5" t="inlineStr"><is><t>اسم بلا حساب في مدار</t></is></c>`
+      : '';
     const container = new JSZip();
     container.file('xl/workbook.xml', '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="الظهيرة" r:id="rId1"/></sheets></workbook>');
     container.file('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>');
     container.file('xl/styles.xml', '<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="21"/></cellXfs></styleSheet>');
-    container.file('xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="5"><c r="A5" t="inlineStr"><is><t>مادة الاختبار</t></is></c><c r="B5" t="inlineStr"><is><t>OOV</t></is></c><c r="J5" t="inlineStr"><is><t>النص التجريبي المستورد من ملف إعداد النشرة.</t></is></c><c r="L5" s="1"><v>0.000868055555555556</v></c></row></sheetData></worksheet>');
+    container.file('xl/worksheets/sheet1.xml', `<worksheet><sheetData><row r="5"><c r="A5" t="inlineStr"><is><t>مادة الاختبار</t></is></c><c r="B5" t="inlineStr"><is><t>OOV</t></is></c>${contributorCells}<c r="J5" t="inlineStr"><is><t>النص التجريبي المستورد من ملف إعداد النشرة.</t></is></c><c r="L5" s="1"><v>0.000868055555555556</v></c></row></sheetData></worksheet>`);
     const file = process.env.E2E_BULLETIN_SAMPLE_FILE || {
       name: 'midday.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer: await container.generateAsync({ type: 'nodebuffer' }),
@@ -49,10 +55,25 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await broadcastStatus.selectOption('PLANNING');
     await expect(broadcastStatus).toHaveValue('PLANNING');
     await broadcastStatus.selectOption('DONE');
+    await expect(page.getByLabel('طريقة توثيق التكليفات')).toHaveValue('AUTO');
+    if (worker) {
+      await expect(page.getByText(/1 إسناد مطابق.*1 اسمًا بلا حساب مختار/)).toBeVisible();
+      await expect(page.getByText(`سيُسجَّل 1 إنجاز في «سجل العمل» بتاريخ ${importDay}.`)).toBeVisible();
+    }
     await page.getByRole('button', { name: 'حفظ النشرة والتكليفات', exact: true }).click();
     await expect(page).toHaveURL(/\/bulletins\/bul-/);
     await expect(page.getByRole('heading', { name: 'نشرة Excel للاختبار' })).toBeVisible();
     await expect(page.getByText('أُذيعت', { exact: true })).toBeVisible();
+    if (worker) {
+      await expect(page.getByText(/وسُجّل 1 إنجاز في سجل العمل/)).toBeVisible();
+      const log = await worker.page.request.get('/api/v1/work-log/rows', { params: { view: 'personal', from: importDay, to: importDay } });
+      expect(log.ok()).toBe(true);
+      const { items } = await log.json();
+      expect(items.filter((item: { title: string }) => item.title.includes('مادة الاختبار'))).toMatchObject([
+        { title: 'تحرير · مادة الاختبار', workDate: importDay, employeeId: user.id,
+          completion: { source: { kind: 'task', id: expect.stringMatching(/^tsk-/) } } },
+      ]);
+    }
     await page.goto('/bulletins');
     await page.getByLabel('التاريخ', { exact: true }).fill(importDay);
     const bulletinCard = (name: string) => page.getByRole('article').filter({ has: page.getByRole('heading', { name }) });
@@ -71,6 +92,6 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await page.getByRole('alertdialog').getByRole('button', { name: 'تأكيد', exact: true }).click();
     await expect(card).toHaveCount(0);
   } finally {
-    await account.close();
+    await Promise.all([account.close(), worker?.close()]);
   }
 });

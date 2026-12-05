@@ -461,7 +461,10 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
         }
         setImporting(false);
         if (result.tasks > 0) void dataStore.pull();
-        flash(true, `استوردت ${result.stories} فقرة و${result.tasks} تكليفاً.`);
+        const tasks = result.completedTasks
+          ? ` وسُجّل ${result.completedTasks} إنجاز في سجل العمل`
+          : result.tasks ? ` وأُضيف ${result.tasks} تكليف` : '';
+        notify({ type: 'success', title: 'حُفظت النشرة', message: `استُوردت ${result.stories} فقرة${tasks}.` });
         onOpenBulletin(result.id);
       }} />}
       <FormPage isOpen={!!form} onClose={() => setForm(null)} title="نشرة جديدة" subtitle="حدد الموعد والمحرر المسؤول والمذيعين" maxWidth="2xl">

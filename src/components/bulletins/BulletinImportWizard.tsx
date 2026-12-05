@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileSpreadsheet, Upload } from 'lucide-react';
 import { bulletinKindsOf, bulletinStoryChoice, bulletinStoryChoices, bulletinStoryImportChoice, bulletinStoryOptionLabel, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
-import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
-  type BulletinColumnMap, type BulletinImportField, type BulletinImportStatus, type BulletinSheetRow } from '../../shared/bulletinImport';
+import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP,
+  resolveBulletinImportTaskMode, resolveImportedColleague, type BulletinColumnMap, type BulletinImportField,
+  type BulletinImportStatus, type BulletinImportTaskMode, type BulletinSheetRow } from '../../shared/bulletinImport';
 import { FormPage } from '../common/FormPage';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../../services/dialogs';
@@ -19,9 +20,9 @@ const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-4 font-b
 const primaryButton = 'min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50';
 type Options = { staff: { id: string; fullName: string; stationId?: string }[]; tasksEnabled: boolean;
   programmes: { id: string; title: string }[] };
-type Result = { id: string; stories: number; tasks: number };
+type Result = { id: string; stories: number; tasks: number; completedTasks?: number };
 type PreviewChoice = { skip?: boolean; type?: StoryType; storyKindId?: string; editorId?: string; montageId?: string };
-type TaskMode = 'none' | 'TODO' | 'COMPLETED';
+const assignmentRoles = ['editor', 'montage'] as const;
 
 async function importRequest<T>(suffix: string, body?: unknown): Promise<T> {
   const response = await fetch('/api/v1/bulletin-import' + suffix, body === undefined ? undefined : {
@@ -50,7 +51,7 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
   const [initialTarget] = useState({ title: '', date: defaultDate, time: '12:00', minutes: 30, kind: 'MAIN' as BulletinKind, programmeId: '' });
   const [target, setTarget] = useState(initialTarget);
   const [bulletinStatus, setBulletinStatus] = useState<BulletinImportStatus>('DONE');
-  const [mode, setMode] = useState<TaskMode>('none');
+  const [mode, setMode] = useState<BulletinImportTaskMode>('AUTO');
   const [includeVideoDurations, setIncludeVideoDurations] = useState(false);
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -91,7 +92,12 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
     const selected = choices[row.row];
     return selected?.type ? { type: selected.type, storyKindId: selected.storyKindId } : bulletinStoryImportChoice(row.values.format, storyChoices);
   };
-  const matchedTaskCount = selected.reduce((sum, row) => sum + (matched(row, 'editor') ? 1 : 0) + (matched(row, 'montage') ? 1 : 0), 0);
+  const assignmentNames = selected.flatMap(row => assignmentRoles.map(role => ({
+    name: row.values[role], staffId: matched(row, role),
+  })));
+  const matchedTaskCount = assignmentNames.filter(assignment => assignment.staffId).length;
+  const unmatchedTaskCount = assignmentNames.filter(assignment => assignment.name && !assignment.staffId).length;
+  const taskMode = resolveBulletinImportTaskMode(mode, bulletinStatus, options?.tasksEnabled === true);
   const step1DisabledReason = !rows.length ? 'اختر ملف Excel أولاً.'
     : !target.title.trim() ? 'أدخل عنوان النشرة للمتابعة.'
     : !target.date || !target.time ? 'حدد تاريخ النشرة ووقتها.'
@@ -205,27 +211,25 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
       </select></label>)}
     </div>}
     {step === 3 && <>
-      <label className="grid gap-1">طريقة توثيق التكليفات<select className={input} value={mode} onChange={event => setMode(event.target.value as TaskMode)}>
-        <option value="none">استيراد الفقرات فقط</option>
-        <option value="TODO" disabled={!options?.tasksEnabled}>إنشاء تكليفات مفتوحة</option>
-        <option value="COMPLETED" disabled={!options?.tasksEnabled}>توثيقها كتكليفات منجزة</option>
-      </select>
-        <span className="text-xs text-slate-600">
-          {mode === 'COMPLETED'
-            ? `سيُوثَّق ${matchedTaskCount} تكليفاً منجزاً وتظهر مباشرةً في «سجل العمل» بتاريخ ${target.date}.`
-            : mode === 'TODO'
-              ? `سيُنشأ ${matchedTaskCount} تكليفاً مفتوحاً في «المهام» وتظهر في «سجل العمل» بعد إتمامها.`
-              : 'لن تُنشأ تكليفات أو سجلات في «سجل العمل» ما لم تختر إنشاء التكليفات أو توثيقها.'}
-        </span>
+      <label className="grid gap-1">طريقة توثيق التكليفات
+        <select className={input} value={mode} disabled={busy} aria-describedby="bulletin-import-task-summary"
+          onChange={event => setMode(event.target.value as BulletinImportTaskMode)}>
+          <option value="AUTO">تلقائيًا حسب حالة النشرة</option>
+          <option value="none">استيراد الفقرات فقط</option>
+          <option value="TODO" disabled={!options?.tasksEnabled}>إنشاء تكليفات مفتوحة</option>
+          <option value="COMPLETED" disabled={!options?.tasksEnabled}>توثيقها كتكليفات منجزة</option>
+        </select>
       </label>
-      {mode === 'none' && options?.tasksEnabled && matchedTaskCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-          <span>تمت مطابقة {matchedTaskCount} تكليف (تحرير/مونتاج) في الملف. لتظهر في «سجل العمل» اختر «توثيقها كتكليفات منجزة».</span>
-          <button type="button" className={button} onClick={() => setMode('COMPLETED')}>
-            تفعيل التوثيق في سجل العمل
-          </button>
-        </div>
-      )}
+      <div id="bulletin-import-task-summary" className="grid gap-1 text-xs text-slate-700" role="status">
+        <p>{taskMode === 'COMPLETED' ? `سيُسجَّل ${matchedTaskCount} إنجاز في «سجل العمل» بتاريخ ${target.date}.`
+          : taskMode === 'TODO' ? `سيُنشأ ${matchedTaskCount} تكليف مفتوح. يظهر كل تكليف في «سجل العمل» بعد إتمامه.`
+            : mode === 'none' ? 'سيقتصر الاستيراد على الفقرات.'
+              : options && !options.tasksEnabled ? 'صلاحياتك الحالية تتيح استيراد الفقرات فقط.'
+                : 'يوثّق الخيار التلقائي العمل المطابق في النشرات التي أُذيعت.'}</p>
+        {!!options?.tasksEnabled && mode !== 'none' && (
+          <p>{matchedTaskCount} إسناد مطابق{unmatchedTaskCount > 0 && ` · ${unmatchedTaskCount} اسمًا بلا حساب مختار. حدّد الحساب في صف الفقرة لتوثيق العمل.`}</p>
+        )}
+      </div>
       <label className="grid max-w-xs gap-1">حالة النشرة عند الحفظ
         <select className={input} value={bulletinStatus} disabled={busy}
           onChange={event => setBulletinStatus(event.target.value as BulletinImportStatus)}>
@@ -281,7 +285,7 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
               : video && <p className="text-slate-700">
                 {includeVideoDurations ? 'مدة الفيديو غير محددة في الملف' : 'مدة الفيديو غير محتسبة'}
               </p>}
-            {mode !== 'none' && (['editor', 'montage'] as const).map(role => <label key={role}>
+            {mode !== 'none' && options?.tasksEnabled && assignmentRoles.map(role => <label key={role}>
               {fieldLabels[role]} {row.values[role] && `· الاسم في الملف: ${row.values[role]}`}
               <select className={input} value={matched(row, role)}
                 onChange={event => update(row.row, { [role === 'editor' ? 'editorId' : 'montageId']: event.target.value })}>

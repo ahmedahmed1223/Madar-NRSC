@@ -134,3 +134,53 @@ it('accepts configured bulletin types and keeps references when their labels cha
     server.close();
   }
 });
+
+it('documents only the matched work for aired imports in automatic mode and preserves explicit choices', async () => {
+  const server = await createTestServer();
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const editor = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const editorId = (await editor.get('/api/v1/auth/me').expect(200)).body.user.id;
+    const date = '2025-10-02';
+    const send = (agent: typeof admin, body: object) =>
+      agent.post('/api/v1/bulletin-import').set('X-NRCS-Client', 'web').send(body);
+    const payload = { key: randomUUID(), title: 'النشرة المذاعة من إعداد Excel', kind: 'MAIN', date,
+      time: '19:00', minutes: 30, bulletinStatus: 'DONE',
+      rows: [
+        { row: 5, slug: 'الفقرة المطابقة', type: 'READER', script: 'نص الفقرة الأولى', editorId },
+        { row: 6, slug: 'فقرة بلا إسناد', type: 'READER', script: 'نص الفقرة الثانية' },
+      ],
+    };
+    await send(admin, payload).expect(400);
+    const result = await send(admin, { ...payload, taskMode: 'AUTO' }).expect(201);
+    expect(result.body).toMatchObject({ stories: 2, tasks: 1, completedTasks: 1 });
+    expect((await send(admin, { ...payload, taskMode: 'AUTO' }).expect(201)).body).toEqual(result.body);
+
+    const omitted = await send(admin, { ...payload, key: randomUUID(), taskMode: 'none' }).expect(201);
+    expect(omitted.body).toMatchObject({ tasks: 0, completedTasks: 0 });
+    const planned = await send(admin, { ...payload, key: randomUUID(), taskMode: 'AUTO', bulletinStatus: 'PLANNING' }).expect(201);
+    expect(planned.body).toMatchObject({ tasks: 0, completedTasks: 0 });
+    const open = await send(admin, { ...payload, key: randomUUID(), taskMode: 'TODO' }).expect(201);
+    expect(open.body).toMatchObject({ tasks: 1, completedTasks: 0 });
+
+    const actor = server.db.getRow('users', 'usr-8')!;
+    server.db.writeRow('users', actor.id, { ...actor.d, customPermissions: ['!tasks.create_assign'] }, actor.p, null);
+    const limited = await loginAgent(server.app, actor.d.email);
+    expect((await limited.get('/api/v1/bulletin-import/options').expect(200)).body.tasksEnabled).toBe(false);
+    const noPermission = await send(limited, { ...payload, key: randomUUID(), taskMode: 'AUTO' }).expect(201);
+    expect(noPermission.body).toMatchObject({ tasks: 0, completedTasks: 0 });
+    await send(limited, { ...payload, key: randomUUID(), taskMode: 'COMPLETED' }).expect(403);
+    await send(admin, { ...payload, key: randomUUID(), taskMode: 'AUTO', date: '2099-10-01' }).expect(400);
+
+    const editorLog = (await editor.get('/api/v1/work-log/rows').query({ view: 'personal', from: date, to: date }).expect(200)).body.items;
+    const archiveLog = (await admin.get('/api/v1/work-log/rows').query({ view: 'reports', from: date, to: date }).expect(200)).body.items;
+    const story = server.db.listCollection('bulletinStories').find(row =>
+      row.d.bulletinId === result.body.id && row.d.slug === payload.rows[0].slug)!;
+    const task = server.db.listCollection('tasks').find(row => row.d.relatedEntityId === story.id)!;
+    expect(task.d).toMatchObject({ assigneeId: editorId, status: 'COMPLETED', workDate: date });
+    const expected = { title: 'تحرير · الفقرة المطابقة', workDate: date, employeeId: editorId,
+      completion: { source: { kind: 'task', id: task.id } } };
+    expect(editorLog.filter((item: { title: string }) => item.title === expected.title)).toMatchObject([expected]);
+    expect(archiveLog.filter((item: { title: string }) => item.title === expected.title)).toMatchObject([expected]);
+  } finally { server.close(); }
+});
