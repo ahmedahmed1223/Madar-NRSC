@@ -83,6 +83,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const [switching, setSwitching] = useState(false);
   const [date, setDate] = useState(() => stationWall(Date.now(), zone).date);
   const [entries, setEntries] = useState<EditableEntry[]>([]);
+  const addEntryButton = useRef<HTMLButtonElement>(null);
   const [focusItems, setFocusItems] = useState<WorkFocus[]>([]);
   const [focusLoadError, setFocusLoadError] = useState(false);
   const entryKey = useRef(0);
@@ -215,6 +216,22 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   };
   const cardScreen = RbacService.canOpenScreen(account, 'cards');
   const canConfigureWorkLog = RbacService.canOpenScreen(account, 'work-log-settings');
+
+  async function discardBatch() {
+    if (busy || switching) return;
+    if (!await confirmDialog({
+      title: 'إلغاء دفعة الإنجازات',
+      message: 'ستُحذف الإدخالات غير المحفوظة ونسخة الاستعادة لهذه الدفعة.',
+      confirmLabel: 'إلغاء الدفعة', cancelLabel: 'متابعة الإدخال', danger: true,
+    })) return;
+    const nextDate = stationWall(Date.now(), zone).date;
+    draftStatus.clearDraft({ date: nextDate, entries: [] });
+    setEntries([]);
+    setDate(nextDate);
+    setError('');
+    setMessage('أُلغيت الدفعة غير المحفوظة.');
+    requestAnimationFrame(() => addEntryButton.current?.focus());
+  }
 
   const removeDraftEntry = async (entry: EditableEntry) => {
     const hasValues = Object.values(entry.values).some(value =>
@@ -409,7 +426,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => void removeDraftEntry(entry)}>إزالة الإنجاز</button>
       </fieldset>})}
       <FormSaveBar draft={draftStatus} saving={busy} status={message}>
-        <button type="button" className={(entries.length ? button : 'min-h-11 rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50') + ' inline-flex min-h-11 items-center gap-2'}
+        <button ref={addEntryButton} type="button" className={(entries.length ? button : 'min-h-11 rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50') + ' inline-flex min-h-11 items-center gap-2'}
           disabled={busy || switching || entries.length >= 50 || !templates.length}
           onClick={() => {
             const key = ++entryKey.current;
@@ -417,6 +434,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
             requestAnimationFrame(() => document.getElementById('work-log-entry-' + key)?.focus());
           }}><Plus size={17} aria-hidden="true" />إضافة إنجاز</button>
         {entries.length > 0 && <button type="submit" className="min-h-11 rounded-lg bg-blue-700 px-3 font-bold text-white hover:bg-blue-800 disabled:opacity-50" disabled={busy || switching || !isOnline}>حفظ الدفعة</button>}
+        {(entries.length > 0 || draftStatus.dirty) && <button type="button" className={button} disabled={busy || switching}
+          onClick={() => void discardBatch()}>إلغاء الدفعة</button>}
       </FormSaveBar>
     </form>}
       </> : tab === 'history' ? records : <PersonalWorkLogReport />}

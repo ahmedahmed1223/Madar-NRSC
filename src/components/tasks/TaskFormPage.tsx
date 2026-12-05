@@ -10,6 +10,7 @@ import { TaskScheduleFields } from './TaskScheduleFields';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import { BLOCKED_REASON_LIMIT, INITIAL_STATUS_OPTIONS } from './taskUiHelpers';
 import { useFormDraft } from '../../hooks/useFormDraft';
+import { confirmUnsavedDiscard } from '../../hooks/useUnsavedChangesGuard';
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
 import { TaskTemplatePicker } from './TaskTemplatePicker';
 import { AssignmentReferencePicker, AssignmentReview, AssignmentStepHeading, type AssignmentStep } from './TaskAssignmentWizard';
@@ -18,7 +19,8 @@ import { confirmDialog } from '../../services/dialogs';
 import { dataStore } from '../../services/dataStore';
 import { apiService } from '../../services/api';
 import type { MessageTaskOrigin } from '../../services/messageWorkspace';
-import { formatAssigneeOptionLabel, type AssigneeLoadInfo } from '../../services/taskBoard';
+import { formatAssigneeOptionLabel, relatedTaskPath, type AssigneeLoadInfo } from '../../services/taskBoard';
+import { navigateTo } from '../../services/uiEvents';
 import { fromLocalInputValue, toLocalInputValue } from '../../shared/dates';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { priorityLabel } from '../../shared/labels';
@@ -343,6 +345,17 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     }
   };
 
+  const cancelAssignment = async () => {
+    if (saving || queued || !await confirmUnsavedDiscard(draft.dirty || draft.recovered, {
+      message: 'هل تريد إلغاء الإسناد وتجاهل بيانات مسودة التكليف؟',
+      cancelLabel: 'البقاء في المعالج',
+    })) return;
+    draft.clearDraft();
+    const origin = assignmentOrigin && relatedTaskPath({ relatedEntityType: assignmentOrigin.kind, relatedEntityId: assignmentOrigin.id });
+    onClose();
+    if (origin) navigateTo.emit(origin);
+  };
+
   const location = assignmentLocationLabels(apiService.getSettings());
   const selectedDeadline = dueDate ? Date.parse(fromLocalInputValue(dueDate)) : NaN;
   const pastDueOpenTask = Number.isFinite(selectedDeadline) && selectedDeadline < now && !isTaskClosed(status);
@@ -358,7 +371,13 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       <form onSubmit={handleSubmit} noValidate={guided} aria-busy={saving} className="space-y-4">
         {workFocusId && <p className="rounded-lg bg-blue-50 p-2 text-sm text-blue-900">سترتبط المهمة بالمحدد بعد تأكيد حفظها.</p>}
         <EditLeaseNotice lease={lease} />
-        {guided && <AssignmentStepHeading step={step} headingRef={stepHeading} />}
+        {guided && <div className="flex flex-col gap-2">
+          <button type="button" disabled={saving || !!queued} onClick={() => void cancelAssignment()}
+            className="inline-flex min-h-11 items-center gap-2 self-end rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50">
+            <X size={16} aria-hidden="true" />إلغاء الإسناد
+          </button>
+          <AssignmentStepHeading step={step} headingRef={stepHeading} />
+        </div>}
         {saveError && <p role="alert" className="text-sm font-semibold text-rose-700">{saveError}</p>}
         <fieldset disabled={saving} className="space-y-4">
           {guided && step === 0 && <>
@@ -680,7 +699,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
         <FormSaveBar draft={draft} saving={saving}
           status={confirmedSnapshot === snapshot ? 'حُفظت المهمة على الخادم' : undefined}>
           <button type="button" disabled={saving} onClick={() => void draft.close(onClose)}
-            className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">إلغاء</button>
+            className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">{guided ? (draft.dirty && !draft.error ? 'إغلاق مع الاحتفاظ بالمسودة' : 'إغلاق المعالج') : 'إلغاء'}</button>
           {guided && step !== 0 && <button type="button" disabled={saving}
             onClick={() => moveToStep(step === 2 ? 1 : 0)}
             className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">السابق</button>}

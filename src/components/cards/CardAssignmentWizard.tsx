@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowLeft, ArrowRight, ClipboardPlus, LayoutTemplate } from 'lucide-react';
 import { Modal } from '../common/Modal';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { confirmDialog } from '../../services/dialogs';
 import { AssignmentStepHeading, type AssignmentStep } from '../tasks/TaskAssignmentWizard';
 
 export type CardCreationMode = 'template' | 'free';
+export const CANCEL_CARD_CREATION = 'إلغاء الإنشاء';
 
 export function CardAssignmentModePicker({ open, hasTemplates, onClose, onChoose }: {
   open: boolean;
@@ -23,7 +26,49 @@ export function CardAssignmentModePicker({ open, hasTemplates, onClose, onChoose
         <span>الوضع الحر<span className="block text-sm font-normal text-slate-600">حدّد تفاصيل التكليف وأضف خطواته بنفسك.</span></span>
       </button>
     </div>
+    <div className="mt-4 flex justify-end border-t border-slate-200 pt-3">
+      <button type="button" onClick={onClose}
+        className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+        {CANCEL_CARD_CREATION}
+      </button>
+    </div>
   </Modal>;
+}
+
+export function useCardFormClose({ dirty, saving, pending, queuedStatus, onClose }: {
+  dirty: boolean;
+  saving: boolean;
+  pending: RefObject<boolean>;
+  queuedStatus?: string;
+  onClose: () => void;
+}) {
+  const { confirmDiscard } = useUnsavedChangesGuard(dirty || saving, {
+    message: 'ستُفقد التغييرات التي أدخلتها في هذا التكليف.',
+    cancelLabel: 'البقاء',
+  });
+  const asking = useRef(false);
+  return async () => {
+    if (pending.current || asking.current) return false;
+    if (dirty || queuedStatus) {
+      asking.current = true;
+      let confirmed: boolean;
+      try {
+        confirmed = queuedStatus
+          ? await confirmDialog({
+              title: 'حفظ التكليف قيد المزامنة',
+              message: 'قد يكتمل آخر طلب حفظ في الخلفية. ستُفقد أي تعديلات أجريتها بعد إرساله.',
+              confirmLabel: 'إغلاق النموذج',
+              cancelLabel: 'البقاء',
+            })
+          : await confirmDiscard();
+      } finally {
+        asking.current = false;
+      }
+      if (!confirmed || pending.current) return false;
+    }
+    onClose();
+    return true;
+  };
 }
 
 export function useCardAssignmentWizard(open: boolean) {
@@ -36,8 +81,9 @@ export function useCardAssignmentWizard(open: boolean) {
   useEffect(() => {
     if (open && focusStep.current) {
       focusStep.current = false;
-      headingRef.current?.focus();
-      headingRef.current?.scrollIntoView({ block: 'start' });
+      const heading = headingRef.current;
+      heading?.focus({ preventScroll: true });
+      heading?.closest('.form-page')?.scrollIntoView({ block: 'start' });
     }
   }, [open, step]);
   const go = (next: AssignmentStep) => {

@@ -69,15 +69,18 @@ export function StorageDestinationSettings({ panelRef }: { panelRef?: Ref<HTMLDe
   </details>;
 }
 
+const emptyDestination = {
+  label: '', remote: '', root: '', stationId: '', writable: false, excludedStationIds: [] as string[], excludedRoleIds: [] as string[],
+};
+
 function DestinationForm() {
   const [data, setData] = useState<Configuration>();
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
   const [editingDefault, setEditingDefault] = useState<(UploadDefaultFieldsValue & { id: string })>();
   const [newDefault, setNewDefault] = useState<UploadDefaultFieldsValue>({});
-  const [draft, setDraft] = useState({
-    label: '', remote: '', root: '', stationId: '', writable: false, excludedStationIds: [] as string[], excludedRoleIds: [] as string[],
-  });
+  const [draft, setDraft] = useState(emptyDestination);
+  const draftDirty = JSON.stringify(draft) !== JSON.stringify(emptyDestination);
   const shared = draft.stationId === ALL_STORAGE_STATIONS;
   function toggleException(field: 'excludedStationIds' | 'excludedRoleIds', id: string, checked: boolean) {
     setDraft(previous => ({ ...previous, [field]: checked ? [...previous[field], id] : previous[field].filter(value => value !== id) }));
@@ -222,6 +225,12 @@ function DestinationForm() {
         <button type="submit" disabled={!valid || !validDefault(newDefault, draft.stationId) || !!busy} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
           <Plus size={16} aria-hidden /> {busy === 'save' ? 'جارٍ الحفظ…' : 'إضافة وجهة'}
         </button>
+        <button type="button" className={secondary} disabled={!!busy || !draftDirty} onClick={async () => {
+          if (!await confirmDialog({ title: 'إلغاء إضافة الوجهة', message: 'هل تريد مسح بيانات الوجهة المدخلة؟', confirmLabel: 'مسح البيانات', cancelLabel: 'البقاء' })) return;
+          setDraft(emptyDestination);
+          setNewDefault({});
+          setMessage(undefined);
+        }}>إلغاء إضافة الوجهة</button>
       </div>
     </form>}
     {message && <p role={message.error ? 'alert' : 'status'} className={message.error ? 'text-sm text-rose-700' : 'text-sm text-emerald-800'}>{message.text}</p>}

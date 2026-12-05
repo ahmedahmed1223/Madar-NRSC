@@ -423,7 +423,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
             setChanged(true); setDraft({ ...draft, values: patchWorkLogValues(template, draft.values, fieldId, value) });
           }} />}
         <FormSaveBar>
-          <button className={secondary} type="button" disabled={busy} onClick={() => void leave(() => setDraft(undefined))}>رجوع</button>
+          <button className={secondary} type="button" disabled={busy} onClick={() => void leave(() => setDraft(undefined))}>إلغاء الإدخال</button>
           <button className={primary} type="submit" disabled={busy || syncing}>حفظ الإنجاز على الجهاز</button>
         </FormSaveBar>
       </form>}

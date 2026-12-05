@@ -10,6 +10,7 @@ export interface UnsavedChangesGuardOptions {
   title?: string;
   /** Confirmation button label. */
   confirmLabel?: string;
+  cancelLabel?: string;
 }
 
 export interface BeforeUnloadTarget {
@@ -44,13 +45,14 @@ export function registerBeforeUnloadGuard(
  */
 export async function confirmUnsavedDiscard(
   dirty: boolean,
-  options: Pick<UnsavedChangesGuardOptions, 'title' | 'message' | 'confirmLabel'> = {}
+  options: Pick<UnsavedChangesGuardOptions, 'title' | 'message' | 'confirmLabel' | 'cancelLabel'> = {}
 ): Promise<boolean> {
   if (!dirty) return true;
   return confirmDialog({
     title: options.title ?? DEFAULT_TITLE,
     message: options.message ?? DEFAULT_MESSAGE,
     confirmLabel: options.confirmLabel ?? DEFAULT_CONFIRM_LABEL,
+    cancelLabel: options.cancelLabel,
     danger: true,
   });
 }
@@ -60,7 +62,7 @@ export async function confirmUnsavedDiscard(
  * `confirmDiscard()` for guarding in-app navigation or modal/form dismissal.
  */
 export function useUnsavedChangesGuard(dirty: boolean, options: UnsavedChangesGuardOptions = {}) {
-  const { onBeforeUnload, message = DEFAULT_MESSAGE, title = DEFAULT_TITLE, confirmLabel = DEFAULT_CONFIRM_LABEL } = options;
+  const { onBeforeUnload, message = DEFAULT_MESSAGE, title = DEFAULT_TITLE, confirmLabel = DEFAULT_CONFIRM_LABEL, cancelLabel } = options;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const onBeforeUnloadRef = useRef(onBeforeUnload);
@@ -77,8 +79,9 @@ export function useUnsavedChangesGuard(dirty: boolean, options: UnsavedChangesGu
         title,
         message: overrideMessage ?? message,
         confirmLabel,
+        cancelLabel,
       }),
-    [title, message, confirmLabel]
+    [title, message, confirmLabel, cancelLabel]
   );
 
   return { dirty, confirmDiscard };

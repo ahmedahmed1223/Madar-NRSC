@@ -3,7 +3,9 @@ import { FileSpreadsheet, Upload } from 'lucide-react';
 import { bulletinKindsOf, bulletinStoryChoice, bulletinStoryChoices, bulletinStoryImportChoice, bulletinStoryOptionLabel, storyTypeOf, type BulletinKind, type StoryType } from '../../shared/bulletins';
 import { BULLETIN_IMPORT_STATUSES, bulletinImportFields, importedStoryDuration, mapBulletinSheet, MIDDAY_BULLETIN_MAP, resolveImportedColleague,
   type BulletinColumnMap, type BulletinImportField, type BulletinImportStatus, type BulletinSheetRow } from '../../shared/bulletinImport';
+import { FormPage } from '../common/FormPage';
 import { Modal } from '../common/Modal';
+import { confirmDialog } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import { readBulletinWorkbook } from '../../services/bulletinWorkbook';
 
@@ -30,7 +32,9 @@ async function importRequest<T>(suffix: string, body?: unknown): Promise<T> {
   return result;
 }
 
-export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate: string; onImported: (result: Result) => Promise<void> }) {
+export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
+  defaultDate: string; onImported: (result: Result) => Promise<void>; onCancel: () => void;
+}) {
   const [options, setOptions] = useState<Options | null>(null);
   const [optionsAttempt, setOptionsAttempt] = useState(0);
   const [book, setBook] = useState<Awaited<ReturnType<typeof readBulletinWorkbook>> | null>(null);
@@ -43,7 +47,8 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
   const [mapping, setMapping] = useState<BulletinColumnMap>(MIDDAY_BULLETIN_MAP);
   const [firstRow, setFirstRow] = useState(5);
   const [choices, setChoices] = useState<Record<number, PreviewChoice>>({});
-  const [target, setTarget] = useState({ title: '', date: defaultDate, time: '12:00', minutes: 30, kind: 'MAIN' as BulletinKind, programmeId: '' });
+  const [initialTarget] = useState({ title: '', date: defaultDate, time: '12:00', minutes: 30, kind: 'MAIN' as BulletinKind, programmeId: '' });
+  const [target, setTarget] = useState(initialTarget);
   const [bulletinStatus, setBulletinStatus] = useState<BulletinImportStatus>('DONE');
   const [mode, setMode] = useState<TaskMode>('none');
   const [includeVideoDurations, setIncludeVideoDurations] = useState(false);
@@ -118,7 +123,16 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
       key, taskMode: mode, bulletinStatus, includeVideoDurations, rows: rowsToImport });
     await onImported(result);
   });
-  return <div className="grid gap-4 text-sm" dir="rtl">
+  async function cancelImport() {
+    if (busy) return false;
+    const dirty = !!book || JSON.stringify(target) !== JSON.stringify(initialTarget);
+    if (dirty && !await confirmDialog({
+      title: 'إلغاء استيراد النشرة', message: 'ستُلغى اختيارات الاستيراد الحالية. يبقى ملف Excel الأصلي على جهازك.',
+      confirmLabel: 'إلغاء الاستيراد', cancelLabel: 'متابعة تجهيز الملف', danger: true,
+    })) return false;
+    onCancel();
+  }
+  const content = <div className="grid gap-4 text-sm" dir="rtl">
     <p aria-live="polite">الخطوة {step} من ٣ · {['الملف والنشرة', 'مطابقة الأعمدة', 'المعاينة والحفظ'][step - 1]}</p>
     {error && (
       <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 p-3 text-rose-800">
@@ -290,6 +304,7 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
         onClick={() => setStep(step + 1)}>التالي</button> :
         <button type="button" className={primaryButton} disabled={busy || Boolean(step3DisabledReason)}
           onClick={() => void submit()}>{busy ? 'جارٍ الحفظ…' : 'حفظ النشرة والتكليفات'}</button>}
+      <button type="button" className={button} disabled={busy} onClick={() => void cancelImport()}>إلغاء الاستيراد</button>
     </div>
     <Modal isOpen={showSheet} onClose={() => setShowSheet(false)} title="معاينة ورقة العمل" subtitle={book?.names[sheet]} maxWidth="6xl">
       <p className="mb-3 break-words text-sm text-slate-600">{fileName} · {rows.length} صفًا</p>
@@ -312,4 +327,5 @@ export function BulletinImportWizard({ defaultDate, onImported }: { defaultDate:
       </div>
     </Modal>
   </div>;
+  return <FormPage isOpen onClose={cancelImport} closeDisabled={busy} title="استيراد إعداد نشرة من Excel" maxWidth="5xl">{content}</FormPage>;
 }

@@ -7,6 +7,9 @@ import { RbacService } from '../../services/rbacService';
 import { notify } from '../../services/notify';
 import { useLiveData } from '../../hooks/useLiveData';
 import { useFormDraft } from '../../hooks/useFormDraft';
+import { confirmUnsavedDiscard } from '../../hooks/useUnsavedChangesGuard';
+import { FormSaveBar } from '../common/FormSaveBar';
+import { SettingsDiscardButton } from './SettingsDiscardButton';
 import { newId } from '../../shared/ids';
 import { normalizeProductionName, productionPersonError, type ProductionRole } from '../../shared/productionPeople';
 import { FilterTabs } from '../common/FilterTabs';
@@ -64,6 +67,14 @@ export function ProductionListsSettings({ currentUser }: { currentUser: User }) 
     } catch (err) { setError(err instanceof Error ? err.message : 'تعذر الحفظ'); }
     finally { setSaving(false); }
   };
+  const discard = async () => {
+    if (saving || pending || !await confirmUnsavedDiscard(draft.dirty || draft.recovered, {
+      message: 'هل تريد تجاهل المدخلات والعودة إلى قوائم الإنتاج؟',
+      cancelLabel: 'البقاء',
+    })) return;
+    draft.clearDraft();
+    setForm(null);
+  };
   const inputClass = 'mt-1 block w-full min-h-11 px-3 border border-slate-300 rounded-lg bg-white text-slate-900';
   return <section className="space-y-4 py-4" aria-label="إدارة قوائم الإنتاج">
     <div><h2 className="text-lg font-bold text-slate-900">قوائم الإنتاج</h2><p className="text-sm text-slate-600">أسماء تُختار من القوائم في الحلقات والنشرات والحجوزات، ولا تحتاج حساباً في النظام.</p></div>
@@ -92,8 +103,10 @@ export function ProductionListsSettings({ currentUser }: { currentUser: User }) 
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.active} onChange={e => change({ active: e.target.checked })} />نشط</label>
           <label className="block text-sm">ملاحظات<textarea rows={3} maxLength={2000} value={form.notes} onChange={e => change({ notes: e.target.value })} className={`${inputClass} py-2`} /></label>
         </fieldset>
-        {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-        <button type="submit" disabled={saving} className="min-h-11 px-4 rounded-lg bg-blue-600 text-white inline-flex items-center gap-2 disabled:opacity-50"><Save className="w-4 h-4" />{saving ? 'جارٍ الحفظ...' : pending ? 'إعادة تأكيد الحفظ' : 'حفظ'}</button>
+        <FormSaveBar draft={draft} saving={saving} error={error}>
+          <button type="submit" disabled={saving} className="min-h-11 px-4 rounded-lg bg-blue-600 text-white inline-flex items-center gap-2 disabled:opacity-50"><Save className="size-4" aria-hidden="true" />{saving ? 'جارٍ الحفظ...' : pending ? 'إعادة تأكيد الحفظ' : 'حفظ'}</button>
+          <SettingsDiscardButton disabled={saving || pending} onDiscard={() => void discard()} label={draftKey === 'new' ? 'إلغاء الإضافة' : 'إلغاء التعديلات'} />
+        </FormSaveBar>
       </form>}
     </FormPage>
   </section>;

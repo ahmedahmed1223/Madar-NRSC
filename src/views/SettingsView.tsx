@@ -448,6 +448,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const resetNewCategory = () => {
+    setNewCatNameAr('');
+    setNewCatParentId('');
+    setNewCatNameEn('');
+    setNewCatSlug('');
+    setNewCatDesc('');
+    setNewCatColor('#2563eb');
+  };
+  const newCategoryDirty = Boolean(newCatNameAr || newCatParentId || newCatNameEn || newCatSlug || newCatDesc || newCatColor !== '#2563eb');
+
   // Add new category
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -474,13 +484,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     // A refused save keeps what was typed for another attempt.
     if (!saved) return;
 
-    // Reset Form
-    setNewCatNameAr('');
-    setNewCatParentId('');
-    setNewCatNameEn('');
-    setNewCatSlug('');
-    setNewCatDesc('');
-    setNewCatColor('#2563eb');
+    resetNewCategory();
   };
 
   // Open edit modal
@@ -554,6 +558,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onDeleteCategory(categoryToDelete.id);
       setCategoryToDelete(null);
     }
+  };
+
+  const cancelInlineCreation = async (reset: () => void) => {
+    if (await confirmDialog({
+      title: 'إلغاء الإضافة',
+      message: 'هل تريد مسح البيانات المدخلة؟',
+      confirmLabel: 'مسح البيانات',
+      cancelLabel: 'البقاء',
+    })) reset();
+  };
+  const newSourceDirty = Boolean(newSourceName || newSourceType !== 'وكالة أنباء عالمية' || newSourceReliability !== 5);
+  const resetNewSource = () => {
+    setNewSourceName('');
+    setNewSourceType('وكالة أنباء عالمية');
+    setNewSourceReliability(5);
   };
 
   const handleAddSource = async (e: React.FormEvent) => {
@@ -1005,14 +1024,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={savingCategory}
-                className="w-full min-h-11 flex items-center justify-center gap-2 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-colors disabled:opacity-50"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{savingCategory && !editingCategory ? 'جارٍ الحفظ...' : 'إضافة التصنيف'}</span>
-              </button>
+              <FormSaveBar docked={false} saving={savingCategory && !editingCategory}>
+                <button type="submit" disabled={savingCategory}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
+                  <Plus className="size-4" aria-hidden="true" />
+                  {savingCategory && !editingCategory ? 'جارٍ الحفظ...' : 'إضافة التصنيف'}
+                </button>
+                <SettingsDiscardButton disabled={savingCategory || !newCategoryDirty} onDiscard={() => void cancelInlineCreation(resetNewCategory)} label="إلغاء إضافة التصنيف" />
+              </FormSaveBar>
             </form>
 
             {/* Presets Quick Insert */}
@@ -1289,6 +1308,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               >
                 {addingSource ? 'جارٍ الإضافة...' : 'إضافة مصدر'}
               </button>
+              <SettingsDiscardButton disabled={addingSource || !newSourceDirty} onDiscard={() => void cancelInlineCreation(resetNewSource)} label="إلغاء إضافة المصدر" />
             </div>
             <datalist id="source-type-suggestions">
               {SOURCE_TYPE_SUGGESTIONS.map((t) => <option key={t} value={t} />)}
