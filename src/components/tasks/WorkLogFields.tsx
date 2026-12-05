@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Maximize2, Plus, X } from 'lucide-react';
+import { ExternalLink, Maximize2, Plus, X } from 'lucide-react';
 import { apiFetch } from '../../services/http';
 import { normalizeWorkLogTags, WORK_LOG_LONG_TEXT_MAX, WORK_LOG_REFERENCE_LIST_MAX, WORK_LOG_TAG_MAX, WORK_LOG_TAGS_MAX, type WorkLogFieldValue, type WorkLogSource } from '../../shared/workLogBatch';
 import { WORK_LOG_NO_REFERENCE, WORK_LOG_NO_REFERENCE_LABEL, type WorkLogField, type WorkLogReferenceKind } from '../../shared/workLogTemplates';
+import { workLogReferenceHasPeriod } from '../../shared/workLogFocus';
+import { defaultFocusPeriod, WorkLogFocusPeriodFields } from './WorkLogFocusPeriodFields';
 import { Modal } from '../common/Modal';
 
 const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600';
@@ -12,8 +14,8 @@ const sourceTitles = {
   productionCard: 'بطاقة إنتاج', departmentRequest: 'طلب قسم',
 } as const;
 export type WorkLogSourcePrefill = { title: string; description?: string; priority?: string; requester?: string };
-type SourceRow = { id: string; title: string; trail?: string; prefill?: WorkLogSourcePrefill };
-type ReferenceContext = { templateId: string; fieldId: string; entryId?: string; departmentId?: string };
+type SourceRow = { id: string; title: string; trail?: string; path?: string; prefill?: WorkLogSourcePrefill };
+type ReferenceContext = { templateId: string; fieldId: string; entryId?: string; departmentId?: string; workDate?: string };
 type ReferenceOptions = { stations: { id: string; name: string }[]; departments: { id: string; name: string }[] };
 type FieldProps = { field: WorkLogField; value?: WorkLogFieldValue; employeeId?: string; context?: 'photography';
   referenceContext?: ReferenceContext;
@@ -127,6 +129,13 @@ function TagsField({ label, required, value, onChange }: {
   </div>;
 }
 
+function WorkLogOpenReference({ row }: { row: SourceRow }) {
+  return row.path ? <a className={secondary} href={row.path} target="_blank" rel="noopener"
+    aria-label={'فتح السجل: ' + row.title + ' (تبويب جديد)'}>
+    <ExternalLink size={15} aria-hidden="true" />فتح السجل
+  </a> : null;
+}
+
 function RecordPicker({ kind, label, value, employeeId, required, allowNoReference, referenceContext, context, exclude, onChange, onPick, onResults }: {
   kind: WorkLogReferenceKind; label: string; value: string; employeeId?: string;
   required?: boolean; allowNoReference?: boolean; referenceContext?: ReferenceContext; context?: 'photography'; exclude?: readonly string[]; onChange: (id: string) => void;
@@ -137,9 +146,16 @@ function RecordPicker({ kind, label, value, employeeId, required, allowNoReferen
   const [selected, setSelected] = useState<SourceRow>();
   const [stationId, setStationId] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
+  const [focusFilter, setFocusFilter] = useState(defaultFocusPeriod);
   const [options, setOptions] = useState<ReferenceOptions>();
   const departmentId = referenceContext?.departmentId ?? departmentFilter;
-  const query = new URLSearchParams({ kind, q: term.trim(), ...(employeeId ? { employeeId } : {}), ...(context ? { context } : {}),
+  const dated = workLogReferenceHasPeriod(kind);
+  const invalidPeriod = dated && !!focusFilter.from && !!focusFilter.to && focusFilter.from > focusFilter.to;
+  const query = invalidPeriod ? '' : new URLSearchParams({ kind, q: term.trim(),
+    ...(dated && {
+      focusPeriod: focusFilter.period, ...(referenceContext?.workDate && { workDate: referenceContext.workDate }),
+      ...(focusFilter.from && { createdFrom: focusFilter.from }), ...(focusFilter.to && { createdTo: focusFilter.to }),
+    }), ...(employeeId ? { employeeId } : {}), ...(context ? { context } : {}),
     ...(referenceContext && {
       templateId: referenceContext.templateId, fieldId: referenceContext.fieldId,
       ...(referenceContext.entryId && { entryId: referenceContext.entryId }),
@@ -152,6 +168,7 @@ function RecordPicker({ kind, label, value, employeeId, required, allowNoReferen
   const resultCallback = useRef(onResults);
   resultCallback.current = onResults;
   useEffect(() => {
+    if (!query) return;
     const request = new AbortController();
     const timer = window.setTimeout(() => {
       void apiFetch<{ rows: SourceRow[]; options?: ReferenceOptions }>('/api/v1/work-log/sources?' + query, { cache: 'no-store', signal: request.signal })
@@ -165,6 +182,7 @@ function RecordPicker({ kind, label, value, employeeId, required, allowNoReferen
     }, 250);
     return () => { window.clearTimeout(timer); request.abort(); };
   }, [query, attempt]);
+  const activeRow = rows.find(row => row.id === value) ?? (selected?.id === value ? selected : undefined);
   const pinned = value && value !== WORK_LOG_NO_REFERENCE && !rows.some(row => row.id === value);
   return <div className="grid min-w-0 gap-2">
     {referenceContext && options && <div className="grid min-w-0 gap-2 sm:grid-cols-2">
@@ -174,19 +192,22 @@ function RecordPicker({ kind, label, value, employeeId, required, allowNoReferen
           {options.stations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
         </select>
       </label>}
-      {kind === 'employee' && !referenceContext.departmentId && options.departments.length > 1 &&
-        <label className="grid min-w-0 gap-1 text-xs font-semibold">قسم الموظف
-          <select aria-label={'قسم الموظف — ' + label.replace(/ \*$/, '')} className={input} value={departmentFilter} onChange={event => setDepartmentFilter(event.target.value)}>
+      {(kind === 'employee' || kind === 'workFocus') && !referenceContext.departmentId && options.departments.length > 1 &&
+        <label className="grid min-w-0 gap-1 text-xs font-semibold">{kind === 'employee' ? 'قسم الموظف' : 'قسم المحدد'}
+          <select aria-label={(kind === 'employee' ? 'قسم الموظف — ' : 'قسم المحدد — ') + label.replace(/ \*$/, '')} className={input} value={departmentFilter} onChange={event => setDepartmentFilter(event.target.value)}>
             <option value="">كل الأقسام المتاحة</option>
             {options.departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}
           </select>
         </label>}
     </div>}
-    <label className="grid gap-1 text-sm font-semibold">البحث عن {label.replace(/ \*$/, '')}
-      <input type="search" dir="auto" className={input} value={term} maxLength={120} onChange={event => setTerm(event.target.value)} />
-    </label>
+    <div className={dated ? 'grid min-w-0 items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,15rem)]' : 'min-w-0'}>
+      <label className="grid min-w-0 gap-1 text-sm font-semibold">البحث عن {label.replace(/ \*$/, '')}
+        <input type="search" dir="auto" className={input} value={term} maxLength={120} onChange={event => setTerm(event.target.value)} />
+      </label>
+      {dated && <WorkLogFocusPeriodFields filter={focusFilter} onChange={setFocusFilter} input={input} focus={kind === 'workFocus'} />}
+    </div>
     <label className="grid gap-1 text-sm font-semibold">{label}
-      <select className={input} required={required} value={value} onChange={event => {
+      <select aria-label={label} className={input} required={required} value={value} onChange={event => {
         const picked = rows.find(row => row.id === event.target.value);
         setSelected(picked);
         onChange(event.target.value);
@@ -195,10 +216,16 @@ function RecordPicker({ kind, label, value, employeeId, required, allowNoReferen
         <option value="">اختر سجلًا</option>
         {allowNoReference && <option value={WORK_LOG_NO_REFERENCE}>{WORK_LOG_NO_REFERENCE_LABEL}</option>}
         {pinned && <option value={value}>{selected?.id === value ? selected.title : 'السجل المحدد'}</option>}
-        {rows.map(row => <option key={row.id} value={row.id} dir="auto">{[row.title, row.trail].filter(Boolean).join(' · ')}</option>)}
+        {rows.map(row => <option key={row.id} value={row.id} dir="auto">
+          {row.id === value ? row.title : [row.title, row.trail].filter(Boolean).join(' · ')}
+        </option>)}
       </select>
     </label>
-    {!current && <p role="status" className="text-xs text-slate-600">جارٍ البحث عن السجلات…</p>}
+    {activeRow && (activeRow.trail || activeRow.path) && <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {activeRow.trail && <p dir="auto" className="min-w-0 break-words text-sm text-slate-700">{activeRow.trail}</p>}
+      {activeRow.path && <WorkLogOpenReference row={activeRow} />}
+    </div>}
+    {!current && !invalidPeriod && <p role="status" className="text-xs text-slate-600">جارٍ البحث عن السجلات…</p>}
     {current?.rows && rows.length === 0 && <p role="status" className="text-xs text-slate-600">لا توجد سجلات مطابقة ضمن صلاحياتك.</p>}
     {current && !current.rows && <div className="flex flex-wrap items-center gap-2">
       <p role="alert" className="text-sm text-rose-800">تعذّر تحميل السجلات.</p>
@@ -211,15 +238,17 @@ function ReferenceList({ kind, label, value, employeeId, required, context, refe
   kind: WorkLogReferenceKind; label: string; value: string[]; employeeId?: string; required?: boolean; context?: 'photography';
   referenceContext?: ReferenceContext; onChange: (ids: string[]) => void;
 }) {
-  const [labels, setLabels] = useState<Record<string, string>>({});
+  const [chosen, setChosen] = useState<Record<string, SourceRow>>({});
   const atLimit = value.length >= WORK_LOG_REFERENCE_LIST_MAX;
   return <fieldset className="grid min-w-0 gap-2">
     <legend className="font-semibold">{label}</legend>
     {value.length > 0 && <ul className="flex min-w-0 flex-wrap gap-2">
       {value.map((id, index) => {
-        const name = labels[id] || 'سجل مختار ' + (index + 1);
-        return <li key={id} className="flex min-w-0 max-w-full items-center rounded-lg bg-blue-50 ps-2 text-sm text-blue-800">
+        const row = chosen[id];
+        const name = row?.title || 'سجل مختار ' + (index + 1);
+        return <li key={id} className="flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-lg bg-blue-50 px-2 text-sm text-blue-800">
           <bdi className="min-w-0 [overflow-wrap:anywhere]">{name}</bdi>
+          {row?.path && <WorkLogOpenReference row={row} />}
           <button type="button" aria-label={'إزالة ' + name} onClick={() => onChange(value.filter(item => item !== id))}
             className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-blue-600"><X size={16} aria-hidden="true" /></button>
         </li>;
@@ -228,8 +257,8 @@ function ReferenceList({ kind, label, value, employeeId, required, context, refe
     <fieldset disabled={atLimit} className="min-w-0">
       <RecordPicker kind={kind} employeeId={employeeId} context={context} referenceContext={referenceContext} label={label + ' — إضافة سجل'} value="" exclude={value} required={required && !value.length}
         onChange={id => { if (id && !atLimit) onChange([...value, id]); }}
-        onResults={rows => setLabels(current => ({ ...current, ...Object.fromEntries(rows.filter(row => value.includes(row.id)).map(row => [row.id, row.title])) }))}
-        onPick={row => setLabels(current => ({ ...current, [row.id]: row.title }))} />
+        onResults={rows => setChosen(current => ({ ...current, ...Object.fromEntries(rows.filter(row => value.includes(row.id)).map(row => [row.id, row])) }))}
+        onPick={row => setChosen(current => ({ ...current, [row.id]: row }))} />
     </fieldset>
     {atLimit && <p role="status" className="text-xs text-slate-600">بلغت الحد الأقصى، {WORK_LOG_REFERENCE_LIST_MAX} سجلًا.</p>}
   </fieldset>;

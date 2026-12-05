@@ -406,6 +406,15 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  workLogEntriesForFocusField(focusId: string): EntityRow[] {
+    const postgres = this.db instanceof PostgresDatabase;
+    const match = postgres ? "(data::jsonb -> 'workFocusIds') @> ?::jsonb" :
+      "json_type(data, '$.workFocusIds') = 'array' AND EXISTS (SELECT 1 FROM json_each(data, '$.workFocusIds') focus WHERE focus.value = ?)";
+    const rows = this.db.prepare("SELECT * FROM entities WHERE collection = 'workLogEntries' AND deleted = 0 AND " + match +
+      ' ORDER BY position, id').all(postgres ? JSON.stringify([focusId]) : focusId) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   workLogEntriesForFocusSources(sourceIds: string[]): EntityRow[] {
     const ids = [...new Set(sourceIds)];
     const expression = this.db instanceof PostgresDatabase ? "(data::json -> 'source' ->> 'id')" : "json_extract(data, '$.source.id')";

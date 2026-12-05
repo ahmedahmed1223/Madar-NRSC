@@ -418,7 +418,8 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
             {configuration.templates.map(template => <option key={template.id} value={template.id}>{template.title}</option>)}
           </select>
         </label>
-        {template && <WorkLogFormFields template={template} values={draft.values} offline={!isOnline || !currentUserId} offlineReferences={vault.profile.offlineReferences}
+        {template && <WorkLogFormFields template={template} values={draft.values} workDate={draft.workDate}
+          today={stationWall(Date.now(), vault.profile.timeZone).date} offline={!isOnline || !currentUserId} offlineReferences={vault.profile.offlineReferences}
           onChange={(fieldId, value) => {
             setChanged(true); setDraft({ ...draft, values: patchWorkLogValues(template, draft.values, fieldId, value) });
           }} />}

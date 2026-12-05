@@ -17,11 +17,13 @@ export function prefillWorkLogFields(
   return next;
 }
 
-export function WorkLogFormFields({ template, values, employeeId, entryId, manager = false, offline = false, offlineReferences, onChange }: {
+export function WorkLogFormFields({ template, values, employeeId, entryId, workDate, today, manager = false, offline = false, offlineReferences, onChange }: {
   template: WorkLogTemplate;
   values: Record<string, WorkLogFieldValue>;
   employeeId?: string;
   entryId?: string;
+  workDate?: string;
+  today?: string;
   manager?: boolean;
   offline?: boolean;
   offlineReferences?: OfflineWorkLogReferences;
@@ -44,13 +46,14 @@ export function WorkLogFormFields({ template, values, employeeId, entryId, manag
         const cacheIndex = offlineReferences?.fields[template.id]?.[field.id];
         const cached = cacheIndex === undefined ? undefined : offlineReferences?.lists[cacheIndex];
         return <div className={'min-w-0' + (section && ['longText', 'referenceList', 'attachment'].includes(field.kind) ? ' lg:col-span-2' : '')} key={field.id}>
-          {offline && cached ? <OfflineWorkLogReferenceField field={field} value={values[field.id]}
+          {offline && cached ? <OfflineWorkLogReferenceField field={field} value={values[field.id]} workDate={workDate} today={today}
             rows={departmentId ? cached.filter(row => row.departmentId === departmentId) : cached}
             onChange={value => onChange(field.id, value)} /> :
             offline && ['attachment', 'reference', 'referenceList'].includes(field.kind) ?
             <p className="text-sm text-slate-600">{field.label} · يُستكمل عند الاتصال</p> :
             <WorkLogEntryField field={field} employeeId={employeeId} context={template.profile}
-              referenceContext={field.referenceScope ? { templateId: template.id, fieldId: field.id, entryId, departmentId } : undefined}
+              referenceContext={field.referenceScope || field.referenceKind === 'workFocus'
+                ? { templateId: template.id, fieldId: field.id, entryId, departmentId, workDate } : undefined}
               value={field.kind === 'duration' ? workLogDurationValue(field, visibleValues) ?? undefined : values[field.id] ?? (field.kind === 'checkbox' ? false : undefined)}
               onChange={value => onChange(field.id, value)} />}
         </div>;

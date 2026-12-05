@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { DEMO_PASSWORD, enterWorkspace, signIn } from './helpers';
+import { DEMO_PASSWORD, enterWorkspace, signIn, stationDay } from './helpers';
 
 async function expectInViewport(button: Locator) {
   await expect(button).toBeVisible();
@@ -79,6 +79,7 @@ test('a remembered employee records an achievement after reopening offline and r
   const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
   const page = await context.newPage();
   const secret = 'offline-test-vault-2026';
+  const manager = await signIn(browser, 'admin@akhbar.tv');
   try {
     await page.goto('/');
     await page.locator('#login-email').fill('journalist@akhbar.tv');
@@ -88,6 +89,21 @@ test('a remembered employee records an achievement after reopening offline and r
     await page.locator('button[type=submit]').click();
     await enterWorkspace(page);
     expect((await context.cookies()).some(cookie => cookie.httpOnly && cookie.expires > Date.now() / 1000)).toBe(true);
+    const today = await stationDay(page);
+    const api = '/api/v1/work-log';
+    const headers = { 'X-NRCS-Client': 'web' };
+    const { configuration } = await (await page.request.get(api + '?metadataOnly=1')).json();
+    const setup = await manager.page.request.put(api + '/configuration', { headers, data: { ...configuration,
+      templates: configuration.templates.map((template: { fields: unknown[] }, index: number) => index ? template : {
+        ...template, fields: [...template.fields, { id: 'focus', label: 'التغطية الميدانية', kind: 'reference', referenceKind: 'workFocus' }],
+      }),
+    } });
+    expect(setup.status(), await setup.text()).toBe(200);
+    const focus = await manager.page.request.post('/api/v1/work-focus', { headers, data: {
+      title: 'متابعة التصوير الميداني', startsOn: today, endsOn: today, priority: 'NORMAL', state: 'OPEN', stationIds: [], departmentIds: [],
+    } });
+    expect(focus.status(), await focus.text()).toBe(201);
+    const topic = (await focus.json()).id;
     await page.goto('/work-log');
     await page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
     await page.getByRole('radio', { name: /عبارة مرور منفصلة/ }).check();
@@ -113,6 +129,9 @@ test('a remembered employee records an achievement after reopening offline and r
     const form = page.locator('form').last();
     await form.locator('input[required]').first().fill('المادة الميدانية');
     await page.getByLabel('ملخص الإنجاز *', { exact: true }).fill('إنجاز محفوظ أثناء انقطاع الشبكة');
+    await page.getByLabel('البحث عن التغطية الميدانية', { exact: true }).fill('التصوير');
+    await page.getByLabel('فترة إنشاء المحدد', { exact: true }).selectOption('7');
+    await page.getByLabel('التغطية الميدانية', { exact: true }).selectOption(topic);
     await page.getByRole('button', { name: 'حفظ الإنجاز على الجهاز' }).click();
     await expect(page.getByText('بانتظار المزامنة', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'تسجيل إنجاز', exact: true }).click();
@@ -156,11 +175,15 @@ test('a remembered employee records an achievement after reopening offline and r
     await page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
     await expect(page.getByRole('button', { name: 'تسجيل إنجاز', exact: true })).toBeVisible();
     const result = await (await page.request.get('/api/v1/work-log')).json();
-    expect(result.entries.filter((row: { values: Record<string, string> }) =>
-      Object.values(row.values).includes('إنجاز محفوظ أثناء انقطاع الشبكة'))).toHaveLength(1);
+    const saved = result.entries.filter((row: { values: Record<string, string> }) =>
+      Object.values(row.values).includes('إنجاز محفوظ أثناء انقطاع الشبكة'));
+    expect(saved).toHaveLength(1);
+    expect(saved[0].values.focus).toBe(topic);
+    const links = await (await manager.page.request.get('/api/v1/work-focus/' + topic)).json();
+    expect(links.links.map((item: { recordId: string }) => item.recordId)).toEqual([saved[0].id]);
     await page.getByRole('button', { name: 'العودة إلى مدار' }).click();
     await expect(page.locator('#app-main')).toBeVisible();
-  } finally { await context.close(); }
+  } finally { await Promise.all([context.close(), manager.page.context().close()]); }
 });
 
 test('mobile menu switches between simple and professional and remembers the choice', async ({ browser }) => {

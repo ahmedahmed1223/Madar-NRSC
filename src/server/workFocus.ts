@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { newId } from '../shared/ids';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_STATES, type WorkFocus, type WorkFocusRecordLinks } from '../shared/workFocus';
+import { readWorkFocusCatalog, WORK_FOCUS_CATALOG_KEY as catalogKey } from './workLogFocus';
 import { focusScope } from './workFocusScope';
 import { linkTotals, recordReader, sourceTarget, targetKey, type FocusTarget } from './workFocusRecords';
 import type { AuthContext } from './auth';
@@ -15,14 +16,13 @@ const fields = z.object({ title: z.string().trim().min(1).max(140), description:
   endsOn: z.iso.date(), priority: z.enum(['NORMAL', 'URGENT']), state: z.enum(WORK_FOCUS_STATES) }).strict();
 const patch = fields.partial().extend({ revision: z.number().int().positive() }).strict();
 const ref = z.object({ kind: z.enum(WORK_FOCUS_RECORD_KINDS), recordId: id.regex(ENTITY_ID_PATTERN).refine(value => value !== '.' && value !== '..') }).strict();
-const catalogKey = 'work-focus:v1:catalog';
 const linksKey = (id: string) => 'work-focus:v1:links:' + id;
 const inverseKey = (target: FocusTarget) => 'work-focus:v1:record:' + targetKey(target);
 
 export function workFocusRouter(db: NewsroomDatabase, error: (status: number, message: string) => Error) {
   const router = Router();
   const read = <T>(key: string): T[] => JSON.parse(db.getMeta(key) || '[]');
-  const catalog = (locked = false): WorkFocus[] => locked ? JSON.parse(db.lockMeta(catalogKey, '[]')!) : read(catalogKey);
+  const catalog = (locked = false) => readWorkFocusCatalog(db, locked);
   const fail = (status: number, message: string): never => { throw error(status, message); };
   const request = (auth: AuthContext) => {
     const scope = focusScope(auth, db.getRow('settings', 'singleton')?.d);
@@ -35,15 +35,17 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
     function forRecord(target: FocusTarget, entry = targetRecord(target), all = catalog()): WorkFocusRecordLinks {
       const date = target.kind === 'workLogEntries' ? entry.data.workDate : scope.today;
       const direct = new Set(read<string>(inverseKey(target)));
+      const fieldLinks = new Set<string>(target.kind === 'workLogEntries' ? entry.data.workFocusIds ?? [] : []);
       const source = target.kind === 'workLogEntries' ? sourceTarget(entry.data.source) : undefined;
       const original = source && record(source);
       const inherited = new Set(original && source ? read<string>(inverseKey(source)) : []);
       const result: WorkFocusRecordLinks = { linked: [], available: [], canChange: entry.canChange };
       for (const focus of all) {
-        if (!scope.visible(focus) || !entry.view(focus)) continue;
+        const fieldLink = fieldLinks.has(focus.id);
+        if (!scope.visible(focus) || !entry.view(focus, false, fieldLink)) continue;
         const item = identified(focus);
-        if (direct.has(focus.id) || (inherited.has(focus.id) && covers(focus, date) && original?.view(focus))) {
-          result.linked.push({ ...item, canUnlink: direct.has(focus.id) && entry.canChange && acceptsLinks(focus, date) });
+        if (direct.has(focus.id) || fieldLink || (inherited.has(focus.id) && covers(focus, date) && original?.view(focus))) {
+          result.linked.push({ ...item, canUnlink: !fieldLink && direct.has(focus.id) && entry.canChange && acceptsLinks(focus, date) });
         } else if (entry.canChange && acceptsLinks(focus, date)) result.available.push(item);
       }
       return result;
@@ -108,6 +110,14 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
       visible.add(targetKey(target));
       return [item];
     });
+    for (const row of db.workLogEntriesForFocusField(focus.id)) {
+      const target = { kind: 'workLogEntries', recordId: row.id } as const;
+      if (visible.has(targetKey(target))) continue;
+      const item = record(target, row.d)?.view(focus, false, true);
+      if (!item) continue;
+      visible.add(targetKey(target));
+      links.push(item);
+    }
     if (visible.size && direct.some(target => target.kind !== 'workLogEntries' && visible.has(targetKey(target)))) {
       for (const row of db.workLogEntriesForFocusSources(direct.filter(target => visible.has(targetKey(target))).map(target => target.recordId))) {
         const original = sourceTarget(row.d.source);

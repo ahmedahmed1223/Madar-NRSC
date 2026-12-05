@@ -67,6 +67,7 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
       DROP INDEX idx_entities_program_type_id;
       DROP INDEX idx_bulletin_story_context;
       DROP INDEX idx_audit_target_activity;
+      DROP INDEX idx_work_log_focus_field;
       DROP INDEX idx_entities_deleted_at;
       DROP INDEX idx_entities_status_station;
       DROP INDEX idx_entities_station;

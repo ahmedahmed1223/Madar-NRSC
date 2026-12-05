@@ -20,10 +20,6 @@ import { WorkLogTabs, type WorkLogTab } from './WorkLogTabs';
 import { WorkLogReportResults } from './WorkLogReportResults';
 import { PersonalWorkLogReport } from './PersonalWorkLogReport';
 import { apiFetch } from '../../services/http';
-import { linkConfirmedWorkFocus } from '../../services/workFocus';
-import { notify } from '../../services/notify';
-import type { WorkFocus, WorkFocusList } from '../../shared/workFocus';
-import { stationsOf } from '../../shared/stations';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
@@ -39,7 +35,7 @@ const input = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 
 const initialReportFilter = { from: '', to: '', departmentId: '', templateId: '', fieldId: '', employeeId: '', stationId: '', q: '', timeFrom: '', timeTo: '' };
 const button = 'min-h-10 rounded-lg border border-slate-300 px-3 font-bold disabled:opacity-50';
 export type Config = WorkLogConfig;
-type EditableEntry = WorkLogDraftEntry & { key: number; focusId?: string };
+type EditableEntry = WorkLogDraftEntry & { key: number };
 export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
   status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; referenceListLabels?: Record<string, Record<string, string>>; supervisorName?: string; note?: string; own: boolean; canReview?: boolean; canChange?: boolean; version?: number };
 export type Data = { canReport: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
@@ -84,21 +80,9 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const [date, setDate] = useState(() => stationWall(Date.now(), zone).date);
   const [entries, setEntries] = useState<EditableEntry[]>([]);
   const addEntryButton = useRef<HTMLButtonElement>(null);
-  const [focusItems, setFocusItems] = useState<WorkFocus[]>([]);
-  const [focusLoadError, setFocusLoadError] = useState(false);
   const entryKey = useRef(0);
   const [busy, setBusy] = useState(false);
   const { isOnline } = useOnlineStatus();
-  const canLoadFocus = !reportOnly && !initialEntryId && tab === 'primary' && entries.length > 0 && isOnline;
-  useEffect(() => {
-    if (!canLoadFocus) return;
-    const controller = new AbortController();
-    setFocusLoadError(false);
-    void apiFetch<WorkFocusList>('/api/v1/work-focus', { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) setFocusItems(result.items); })
-      .catch(() => { if (!controller.signal.aborted) setFocusLoadError(true); });
-    return () => controller.abort();
-  }, [canLoadFocus, account.id]);
   const [editing, setEditing] = useState<RecordEntry>();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -141,11 +125,6 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const templates = configuration?.templates ?? [];
   const canDelegate = data?.canRecordForOthers ?? data?.canReport;
   const beneficiary = delegated ? recipient?.employee.id : account?.id;
-  const beneficiaryStation = delegated
-    ? stationsOf(settings).find(station => station.name === recipient?.employee.stationName)?.id : account.stationId;
-  const availableFocus = focusItems.filter(focus => focus.state === 'OPEN' && date >= focus.startsOn && date <= focus.endsOn &&
-    (!focus.departmentIds.length || !!configuration && focus.departmentIds.includes(configuration.departmentId)) &&
-    (!focus.stationIds.length || !beneficiaryStation || focus.stationIds.includes(beneficiaryStation)));
   const draftStatus = useFormDraft(
     'work-log:' + account?.id + ':' + beneficiary, Boolean(!reportOnly && account?.id && beneficiary && configuration),
     { date, entries }, value => {
@@ -197,14 +176,10 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       setError(validationError);
       return;
     }
-    void run(async () => { const result = await request<{ pendingCount?: number; entryIds?: string[] }>('/entries', { workDate: date,
+    void run(async () => { const result = await request<{ pendingCount?: number }>('/entries', { workDate: date,
       ...(delegated && recipient && { employeeId: recipient.employee.id }),
       entries: draft,
     });
-      const selectedFocus = entries.flatMap((entry, index) => entry.focusId ? [{ focusId: entry.focusId, entryId: result.entryIds?.[index] }] : []);
-      const attached = await Promise.allSettled(selectedFocus.map(({ focusId, entryId }) => entryId
-        ? linkConfirmedWorkFocus(focusId, 'workLogEntries', entryId) : Promise.reject(new Error('لم يرجع معرّف الإنجاز.'))));
-      if (attached.some(item => item.status === 'rejected')) notify({ type: 'error', message: 'حُفظت الإنجازات وتعذّر ربط أحدها بمحدد. يمكنك إعادة الربط من التفاصيل.' });
       const nextDate = stationWall(Date.now(), zone).date;
       draftStatus.clearDraft({ date: nextDate, entries: [] });
       setEntries([]);
@@ -399,7 +374,6 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         </label>
       </div>
       <p className="text-xs text-slate-600">مهلة التسجيل {configuration.graceDays} يوم</p>
-      {focusLoadError && <p role="status" className="text-xs text-amber-800">تعذّر تحميل المحددات. يمكنك ربط الإنجاز من التفاصيل بعد حفظه.</p>}
       {entries.map((entry, index) => {
         const template = templates.find(item => item.id === entry.templateId);
         return <fieldset key={entry.key} disabled={busy || switching} className="grid min-w-0 gap-3 rounded-lg border border-slate-200 p-3 sm:p-4">
@@ -410,19 +384,10 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         </select></label>
         {template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} context={template.profile} value={entry.source}
           employeeId={recipient?.employee.id} onChange={(source, prefill) => patchEntry(index, { ...entry, source, values: prefillWorkLogFields(template, entry.values, prefill) })} />}
-        {template && <WorkLogFormFields key={'fields-' + entry.templateId} template={template} employeeId={recipient?.employee.id} values={entry.values}
+        {template && <WorkLogFormFields key={'fields-' + entry.templateId} template={template} employeeId={recipient?.employee.id} workDate={date} values={entry.values}
           onChange={(fieldId, value) => patchEntry(index, { ...entry, values: patchWorkLogValues(template, entry.values, fieldId, value) })} />}
         {!template?.profile && <WorkLogSourcePicker key={'source-' + entry.templateId} value={entry.source} employeeId={recipient?.employee.id}
           onChange={source => patchEntry(index, { ...entry, source })} />}
-        {(availableFocus.length > 0 || entry.focusId) && <label className="grid min-w-0 gap-1 font-semibold">المحدد (اختياري)
-          <select aria-label="المحدد (اختياري)" className={input} value={entry.focusId ?? ''} disabled={!isOnline}
-            onChange={event => patchEntry(index, { ...entry, focusId: event.target.value || undefined })}>
-            <option value="">ربط تلقائي من المصدر إن وجد</option>
-            {entry.focusId && !availableFocus.some(focus => focus.id === entry.focusId) &&
-              <option value={entry.focusId} disabled>المحدد المحفوظ خارج نطاق الاختيار الحالي</option>}
-            {availableFocus.map(focus => <option key={focus.id} value={focus.id}>{focus.title}</option>)}
-          </select>
-        </label>}
         <button type="button" className="min-h-11 justify-self-start rounded-lg px-3 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => void removeDraftEntry(entry)}>إزالة الإنجاز</button>
       </fieldset>})}
       <FormSaveBar draft={draftStatus} saving={busy} status={message}>

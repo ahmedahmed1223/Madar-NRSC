@@ -15,7 +15,7 @@ import { makeWorkLogExport } from './workLogExport';
 import type { CollectionName } from '../shared/collections';
 import { completedTaskWorkLog, completedCardStepWorkLog, pendingCgWorkLog, reviewedStepDelivery, type CompletedWorkLogItem } from '../shared/workLogCompletedWork';
 import { buildAuthContext, type AuthContext } from './auth';
-import type { User } from '../types';
+import type { SystemSettings, User } from '../types';
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { matchesQuery } from '../shared/search';
 import { compareWorkLogRows, workLogListMatches, workLogPage, WORK_LOG_ROW_KINDS, WORK_LOG_ROW_LABELS, WORK_LOG_ROW_STATUSES,
@@ -26,13 +26,29 @@ import { assignedWorkOnly } from '../shared/assignedWork';
 import { canRead } from './policy';
 import { moduleAllowed, moduleAllowedForUser } from './moduleAccess';
 import { canManageWorkLogScope, managesWorkLogFamilies, workLogDepartments } from '../shared/workLogScope';
+import { focusScope } from './workFocusScope';
+import { makeWorkFocusLookup, readWorkFocusCatalog, workLogFocusIds } from './workLogFocus';
+import { WORK_LOG_FOCUS_PERIODS, workLogCreationMatches, workLogFocusDates, workLogFocusMatches, workLogReferenceHasPeriod } from '../shared/workLogFocus';
+import type { WorkFocus } from '../shared/workFocus';
 import { workLogCompletionKey } from './workLogCompletions';
 import { notifyWorkLogDecision, notifyWorkLogPending, notifyWorkLogReviewers } from './workLogNotices';
 
 const sourceCollections = {
-  task: 'tasks', news: 'news', episode: 'episodes', bulletin: 'bulletins',
+  task: 'tasks', news: 'news', episode: 'episodes', bulletin: 'bulletins', bulletinStory: 'bulletinStories',
   media: 'media', productionCard: 'productionCards', departmentRequest: 'requests', program: 'programs', guest: 'guests', employee: 'users', resource: 'resources',
-} as const satisfies Record<Exclude<WorkLogReferenceKind, 'department' | 'station'>, CollectionName>;
+} as const satisfies Record<Exclude<WorkLogReferenceKind, 'department' | 'station' | 'workFocus'>, CollectionName>;
+const workLogReferenceRoutes: Partial<Record<WorkLogReferenceKind, string>> = {
+  task: 'tasks', news: 'news', episode: 'episodes', bulletin: 'bulletins',
+  media: 'media', productionCard: 'cards', departmentRequest: 'requests', program: 'programs', workFocus: 'work-focus',
+};
+
+function workLogReferencePath(kind: WorkLogReferenceKind, id: string, bulletinId?: string) {
+  if (kind === 'bulletinStory' && bulletinId)
+    return '/bulletins/' + encodeURIComponent(bulletinId) + '?story=' + encodeURIComponent(id);
+  const route = workLogReferenceRoutes[kind];
+  return route ? '/' + route + '/' + encodeURIComponent(id) : undefined;
+}
+
 const sourceKind = z.enum(['task', 'news', 'episode', 'bulletin', 'media', 'productionCard', 'departmentRequest']);
 const referenceKind = z.enum(WORK_LOG_REFERENCE_KINDS);
 const id = z.string().min(1).max(160);
@@ -49,8 +65,9 @@ const field = z.object({
   managerOnly: z.boolean().optional(), min: z.number().optional(), whole: z.boolean().optional(),
   durationFrom: id.optional(), durationTo: id.optional(),
 }).refine(value => (!value.allowNoReference || value.kind === 'reference') &&
-  (!value.referenceScope || (value.kind === 'reference' || value.kind === 'referenceList') && (value.referenceKind === 'department' || value.referenceKind === 'employee')) &&
+  (!value.referenceScope || (value.kind === 'reference' || value.kind === 'referenceList') && (value.referenceKind === 'department' || value.referenceKind === 'employee' || value.referenceKind === 'workFocus')) &&
   (!(value.referenceDepartmentIds || value.referenceEmployeeIds) || !!value.referenceScope) &&
+  (value.referenceKind !== 'workFocus' || (!value.managerOnly && ['reference', 'referenceList'].includes(value.kind))) &&
   (!(value.referenceDepartmentField || value.referenceEmployeeIds) || !!value.referenceScope && value.referenceKind === 'employee') && (!['reference', 'referenceList'].includes(value.kind) || !!value.referenceKind) &&
   (value.kind !== 'duration' || (!!value.durationFrom && !!value.durationTo && value.durationFrom !== value.durationTo)) &&
   (!['choice', 'multiChoice'].includes(value.kind) ||
@@ -135,6 +152,7 @@ type StoredReferenceFields = {
   stationId?: string;
   templateSnapshot: WorkLogTemplate;
   values?: Record<string, WorkLogFieldValue>;
+  workFocusIds?: string[];
   referenceLabels?: Record<string, string>;
   referenceListLabels?: Record<string, Record<string, string>>;
 };
@@ -148,8 +166,8 @@ function workLogFormTemplate(template: WorkLogTemplate): WorkLogTemplate {
   return { ...template, fields: template.fields.map(workLogFormField) };
 }
 
-function referenceTitle(record: { title?: string; fullName?: string; name?: string; subject?: string; fileName?: string }, recordId: string) {
-  const label = [record.title, record.fullName, record.name, record.subject, record.fileName]
+function referenceTitle(record: { title?: string; fullName?: string; name?: string; subject?: string; fileName?: string; slug?: string }, recordId: string) {
+  const label = [record.title, record.fullName, record.name, record.subject, record.fileName, record.slug]
     .find(value => typeof value === 'string' && value.trim());
   return label?.trim().slice(0, 240) || recordId;
 }
@@ -219,14 +237,35 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     id?: string; stationId?: string; departmentId?: string; kind?: string;
     deletedAt?: string; isActive?: boolean; archived?: boolean; title?: string; fullName?: string; name?: string;
     subject?: string; fileName?: string; priority?: string; description?: string; brief?: string;
-    createdByName?: string; ownerName?: string;
+    createdByName?: string; ownerName?: string; slug?: string;
   };
 
-  const lookupReference = (kind: WorkLogReferenceKind, recordId: string, list: readonly Department[]) =>
+  const lookupReference = (kind: Exclude<WorkLogReferenceKind, 'workFocus'>, recordId: string, list: readonly Department[]) =>
     kind === 'department' ? list.find(department => department.id === recordId) :
       kind === 'station' ? stationsOf(settingsForWork()).find(station => station.id === recordId) : lookup(sourceCollections[kind], recordId);
 
-  function mayReference(auth: AuthContext, employeeAuth: AuthContext, kind: WorkLogReferenceKind,
+  function focusChoices(auth: AuthContext, employeeAuth: AuthContext, field: WorkLogField | undefined,
+    settings: SystemSettings, entryStation = employeeAuth.user.stationId) {
+    const actor = focusScope(auth, settings);
+    const employee = auth === employeeAuth ? actor : focusScope(employeeAuth, settings);
+    const allowedStations = referenceStations(auth, employeeAuth)
+      .filter(station => field?.referenceScope === 'visibleStations' || station.id === entryStation);
+    const stationIds = new Set(allowedStations.map(station => station.id));
+    const maySelect = (focus: WorkFocus) => actor.visible(focus) && employee.visible(focus) &&
+      (!focus.stationIds.length || focus.stationIds.some(id => stationIds.has(id))) &&
+      (!field?.referenceDepartmentIds?.length || !focus.departmentIds.length ||
+        focus.departmentIds.some(id => field.referenceDepartmentIds!.includes(id)));
+    const stationNames = new Map(employee.stations.map(station => [station.id, station.name]));
+    const departmentNames = new Map(employee.choices.map(department => [department.id, department.name]));
+    const trail = (focus: WorkFocus) => [
+      focus.stationIds.length ? focus.stationIds.map(id => stationNames.get(id)).filter(Boolean).join('، ') : 'كل المحطات',
+      focus.departmentIds.length ? focus.departmentIds.map(id => departmentNames.get(id)).filter(Boolean).join('، ') : 'كل الأقسام',
+      focus.startsOn + ' إلى ' + focus.endsOn,
+    ].filter(Boolean).join(' · ');
+    return { maySelect, trail, today: actor.today, allowedStations, employeeDepartments: employee.choices };
+  }
+
+  function mayReference(auth: AuthContext, employeeAuth: AuthContext, kind: Exclude<WorkLogReferenceKind, 'workFocus'>,
     record: ReferenceRecord | undefined, list: readonly Department[], profile?: WorkLogTemplate['profile']) {
     if (!record || record.deletedAt) return false;
     if (kind === 'department') {
@@ -307,15 +346,21 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const fields: Record<string, number> = Object.create(null);
       for (const field of template.fields) {
         const kind = field.referenceKind;
-        if (field.managerOnly || !['reference', 'referenceList'].includes(field.kind) || (kind !== 'employee' && kind !== 'department' && kind !== 'station')) continue;
+        if (field.managerOnly || !['reference', 'referenceList'].includes(field.kind) || (kind !== 'employee' && kind !== 'department' && kind !== 'station' && kind !== 'workFocus')) continue;
         const key = JSON.stringify([kind, field.referenceScope, field.referenceDepartmentIds, field.referenceEmployeeIds]);
         let listIndex = choices.get(key);
         if (listIndex === undefined) {
           const scope = field.referenceScope === 'sameStation' ? sameStation : allowedStations;
           const records: readonly (Department | User)[] = kind === 'employee' ? staff : departments;
-          const rows = (kind === 'station' ? stations.map(({ id, name }) => ({ id, label: name })) : records.flatMap((record): OfflineWorkLogReferenceRow[] => {
+          const focusScope = kind === 'workFocus' ? focusChoices(auth, auth, field, settingsForWork()) : undefined;
+          const rows = focusScope ? readWorkFocusCatalog(db)
+            .filter(focus => focus.state === 'OPEN' && focusScope.maySelect(focus))
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+            .slice(0, WORK_LOG_OFFLINE_REFERENCE_LIMIT)
+            .map(focus => ({ id: focus.id, label: focus.title, trail: focusScope.trail(focus), focusDates: workLogFocusDates(focus, zone()) }))
+            : (kind === 'station' ? stations.map(({ id, name }) => ({ id, label: name })) : records.flatMap((record): OfflineWorkLogReferenceRow[] => {
             const allowed = field.referenceScope ? scopedReferenceVisible(auth, auth.user.id, kind, record, departments, scope, field)
-              : mayReference(auth, auth, kind, record, departments);
+              : kind !== 'workFocus' && mayReference(auth, auth, kind, record, departments);
             if (!allowed) return [];
             if ('fullName' in record) {
               const departmentId = findDepartmentId(record, departments);
@@ -336,7 +381,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   }
 
   function prepareFields(auth: AuthContext, employeeAuth: AuthContext, templateSnapshot: WorkLogTemplate,
-    raw: Record<string, WorkLogFieldValue>, list: readonly Department[], mode: 'submit' | 'review', previous?: StoredReferenceFields) {
+    raw: Record<string, WorkLogFieldValue>, list: readonly Department[], mode: 'submit' | 'review', workDate: string, previous?: StoredReferenceFields,
+    catalog?: readonly WorkFocus[]) {
+    const findFocus = makeWorkFocusLookup(db, catalog);
     const values: Record<string, WorkLogFieldValue> = Object.create(null);
     const referenceLabels: Record<string, string> = Object.create(null);
     const referenceListLabels: Record<string, Record<string, string>> = Object.create(null);
@@ -373,7 +420,17 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         const recordIds = Array.isArray(value) ? value : typeof value === 'string' && value.trim() ? [value] : [];
         if (!recordIds.length) continue;
         const labels: Record<string, string> = Object.create(null);
+        const focusScope = kind === 'workFocus' ? focusChoices(auth, employeeAuth, field, settingsForWork()) : undefined;
         for (const recordId of recordIds) {
+          if (kind === 'workFocus') {
+            const focus = findFocus(recordId);
+            if (!focus || focus.state !== 'OPEN' || workDate < focus.startsOn || workDate > focus.endsOn ||
+              !focusScope?.maySelect(focus)) {
+              return { error: 'المحدد المختار غير متاح أو غير سارٍ في تاريخ الإنجاز.' };
+            }
+            labels[recordId] = focus.title;
+            continue;
+          }
           const record = lookupReference(kind, recordId, list);
           let stations = stationIdsByScope.get(field.referenceScope);
           if (field.referenceScope && !stations) {
@@ -396,7 +453,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     return { values, referenceLabels, referenceListLabels };
   }
 
-  function redactReferenceFields<T extends StoredReferenceFields>(auth: AuthContext, entry: T, list: readonly Department[]): T {
+  function redactReferenceFields<T extends StoredReferenceFields>(auth: AuthContext, entry: T, list: readonly Department[],
+    findFocus: ReturnType<typeof makeWorkFocusLookup>): T {
     if (!entry.values || !entry.templateSnapshot?.fields?.some(field =>
       field.managerOnly || field.kind === 'attachment' || field.kind === 'reference' || field.kind === 'referenceList')) return entry;
     const values = { ...entry.values };
@@ -409,6 +467,10 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
 
     const stationIdsByScope = new Map<WorkLogField["referenceScope"], Set<string>>();
     function mayReadReference(kind: WorkLogReferenceKind, recordId: string, snapshotLabel?: string, field?: WorkLogField) {
+      if (kind === 'workFocus') {
+        const focus = findFocus(recordId);
+        return !!focus && focusChoices(auth, auth, field, settingsForWork(), entry.stationId).maySelect(focus);
+      }
       const record = lookupReference(kind, recordId, list);
       if (!record || record.deletedAt || record.archived) return !!snapshotLabel && historicalAccess;
       if (field?.referenceScope) {
@@ -445,7 +507,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           delete values[field.id];
           delete referenceLabels[field.id];
         } else if (field.kind === 'attachment' && !label) {
-          const record = lookupReference(kind, value, list);
+          const record = lookupReference('media', value, list);
           if (record) referenceLabels[field.id] = referenceTitle(record, value);
         }
       }
@@ -463,7 +525,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         }
       }
     }
-    return { ...entry, templateSnapshot: workLogFormTemplate(entry.templateSnapshot), values, referenceLabels, referenceListLabels };
+    return { ...entry, workFocusIds: undefined, templateSnapshot: workLogFormTemplate(entry.templateSnapshot), values, referenceLabels, referenceListLabels };
   }
 
   const zone = () => stationTimeZone(settingsForWork()?.defaultTimezone) || 'UTC';
@@ -554,14 +616,18 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const filters = z.object({ kind: referenceKind, employeeId: id.optional(), q: z.string().max(160).optional(),
       context: z.literal('photography').optional(), templateId: id.optional(), fieldId: id.optional(), entryId: id.optional(),
       departmentId: id.optional(), stationId: id.optional(),
-    }).refine(value => !(value.templateId || value.fieldId || value.entryId || value.departmentId || value.stationId) ||
+      workDate: z.iso.date().optional(), focusPeriod: z.enum(WORK_LOG_FOCUS_PERIODS).optional(),
+      createdFrom: z.iso.date().optional(), createdTo: z.iso.date().optional(),
+    }).refine(value => !value.createdFrom || !value.createdTo || value.createdFrom <= value.createdTo).refine(value => !(value.templateId || value.fieldId || value.entryId || value.departmentId || value.stationId) ||
       Boolean(value.templateId && value.fieldId)).safeParse(req.query);
     if (!filters.success) { res.status(400).json({ error: 'مرشحات المرجع غير صالحة.' }); return; }
-    const { kind, employeeId, q, context, templateId, fieldId, entryId, departmentId, stationId } = filters.data;
+    const { kind, employeeId, q, context, templateId, fieldId, entryId, departmentId, stationId,
+      workDate, focusPeriod = 'active', createdFrom, createdTo } = filters.data;
     const settings = settingsForWork();
     const list = departmentsOf(settings);
     let employeeAuth = auth;
     let templateSnapshot: WorkLogTemplate | undefined;
+    let entryDate: string | undefined;
     if (entryId) {
       const row = db.getRow('workLogEntries', entryId);
       if (!row || !moduleAllowed(auth, 'tasks', row.d.stationId) ||
@@ -574,6 +640,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       }
       if (employee.id !== auth.user.id) employeeAuth = buildAuthContext(db, employee, auth.sessionId);
       templateSnapshot = row.d.templateSnapshot;
+      entryDate = row.d.workDate;
     } else if (employeeId && employeeId !== auth.user.id) {
       const match = recipient(auth, lookup('users', employeeId), list, settings);
       if (!match) { res.status(404).json({ error: 'الموظف غير متاح للتسجيل بالنيابة.' }); return; }
@@ -585,30 +652,54 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const own = activeDepartment(employeeAuth.user, list);
       const template = templateSnapshot ?? (!entryId && own ? configFor(own).templates.find(item => item.id === templateId) : undefined);
       const field = template?.id === templateId && template.fields?.find(item => item.id === fieldId);
-      if (!field || !field.referenceScope || field.referenceKind !== kind ||
+      if (!field || (!field.referenceScope && kind !== 'workFocus') || field.referenceKind !== kind ||
         (field.managerOnly && (!entryId || employeeAuth === auth))) {
         res.status(404).json({ error: 'حقل المرجع غير متاح.' }); return;
       }
       scopedField = field;
       scopedStations = workLogFieldStations(auth, employeeAuth, field);
     }
+    if (kind === 'workFocus') {
+      if (!scopedField) { res.status(404).json({ error: 'حقل المحدد غير متاح.' }); return; }
+      const scope = focusChoices(auth, employeeAuth, scopedField, settings);
+      const date = entryDate ?? workDate ?? scope.today;
+      const rows = readWorkFocusCatalog(db).filter(focus => focus.state === 'OPEN' && scope.maySelect(focus) &&
+        (!stationId || !focus.stationIds.length || focus.stationIds.includes(stationId)) &&
+        (!departmentId || !focus.departmentIds.length || focus.departmentIds.includes(departmentId)))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .flatMap(focus => {
+          const trail = scope.trail(focus);
+          return workLogFocusMatches(workLogFocusDates(focus, zone()), date, scope.today, focusPeriod, createdFrom, createdTo) &&
+            matchesQuery(q || '', focus.title, trail) ? [{ id: focus.id, title: focus.title, trail, path: workLogReferencePath(kind, focus.id) }] : [];
+        }).slice(0, 30);
+      res.json({ rows, options: { stations: scope.allowedStations.map(({ id, name }) => ({ id, name })),
+        departments: scope.employeeDepartments.filter(department => !scopedField.referenceDepartmentIds?.length ||
+          scopedField.referenceDepartmentIds.includes(department.id)) } });
+      return;
+    }
     const selectedStations = new Set(scopedStations?.filter(station => !stationId || station.id === stationId).map(station => station.id));
     const scopeNames = new Map(scopedStations?.map(station => [station.id, station.name]));
     const records = kind === 'department' ? list.map(d => ({ id: d.id, d })) :
       kind === 'station' ? referenceStations(auth, employeeAuth).map(d => ({ id: d.id, d })) : db.listCollection(sourceCollections[kind]);
     const rows = [];
+    const dated = workLogReferenceHasPeriod(kind);
+    const timeZone = zone();
+    const today = dated ? stationWall(Date.now(), timeZone).date : '';
+    const creationDate = (createdAt: unknown) => typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt))
+      ? stationWall(Date.parse(createdAt), timeZone).date : undefined;
     for (const row of records) {
       const allowed = scopedField ? scopedReferenceVisible(auth, employeeAuth.user.id, kind, row.d, list, selectedStations, scopedField, departmentId)
         : mayReference(auth, employeeAuth, kind, row.d, list, context);
-      if (!allowed) continue;
+      if (!allowed || dated && !workLogCreationMatches(creationDate(row.d.createdAt), today, focusPeriod, createdFrom, createdTo)) continue;
       const title = referenceTitle(row.d, row.id);
       const department = scopedStations && kind === 'employee' ? activeDepartment(row.d, list) : undefined;
       const trail = department ? [department.name, scopeNames.get(row.d.stationId)].filter(Boolean).join(' · ')
-        : scopedStations && kind === 'department' ? departmentStationIds(row.d, list)?.map(id => scopeNames.get(id)).filter(Boolean).join('، ') : undefined;
+        : scopedStations && kind === 'department' ? departmentStationIds(row.d, list)?.map(id => scopeNames.get(id)).filter(Boolean).join('، ')
+          : kind === 'bulletinStory' ? lookup('bulletins', row.d.bulletinId)?.title : dated ? creationDate(row.d.createdAt) : undefined;
       if (!matchesQuery(q || '', title, trail)) continue;
       const prefill = context === 'photography' && (kind === 'task' || kind === 'productionCard')
         ? photographyPrefill(row.d, title) : undefined;
-      rows.push({ id: row.id, title, prefill, trail });
+      rows.push({ id: row.id, title, prefill, trail, path: workLogReferencePath(kind, row.id, row.d.bulletinId) });
       if (rows.length === 30) break;
     }
     res.json({ rows, ...(scopedStations && scopedField && { options: {
@@ -628,10 +719,11 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const timeZone = zone();
     const items: PersonalWorkLogItem[] = [];
     const list = departments();
+    const findFocus = makeWorkFocusLookup(db);
     if (!source || source === 'manual') {
       for (const { d: stored } of db.listCollection('workLogEntries')) {
         if (stored.employeeId !== auth.user.id) continue;
-        const entry = redactReferenceFields(auth, stored, list);
+        const entry = redactReferenceFields(auth, stored, list, findFocus);
         const item: PersonalWorkLogItem = {
           id: entry.id, title: workLogEntryTitle(entry),
           workDate: entry.workDate, activityAt: entry.createdAt, status: entry.status, kind: 'manual',
@@ -720,9 +812,10 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const collection = sourceCollections[source.kind];
       return mayLink(auth, auth, collection, lookup(collection, source.id));
     };
+    const findFocus = makeWorkFocusLookup(db);
     const rows = [
       ...manual.map(({ d: stored, v: version }) => {
-        const entry = redactReferenceFields(auth, stored, list);
+        const entry = redactReferenceFields(auth, stored, list, findFocus);
         return { key: 'entry:' + entry.id, title: workLogEntryTitle(entry), subtitle: entry.employeeName,
           workDate: entry.workDate, activityAt: entry.createdAt, kind: 'manual' as const, status: entry.status,
           employeeId: entry.employeeId, departmentId: entry.departmentId, stationId: entry.stationId, templateId: entry.templateId,
@@ -789,8 +882,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const { fieldId, departmentId, templateId, includeRows } = filters.data;
     const indexed = fieldId && departmentId && templateId;
     const candidates = indexed ? db.listWorkLogEntriesWithField(departmentId, templateId, fieldId) : db.listCollection('workLogEntries');
+    const findFocus = makeWorkFocusLookup(db);
     const entries = candidates.map(row => row.d).filter(allowed)
-      .map(entry => redactReferenceFields(auth, entry, list));
+      .map(entry => redactReferenceFields(auth, entry, list, findFocus));
     const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role);
     const completed = indexed && includeRows === '0' ? [] : completions(auth, entry =>
       moduleAllowed(auth, 'tasks', entry.stationId) &&
@@ -1013,7 +1107,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       if (templateSnapshot.fields.some(field => field.managerOnly && Object.hasOwn(entry.values, field.id))) {
         res.status(403).json({ error: 'حقول المراجعة متاحة فقط للمشرف عند اعتماد الإنجاز.' }); return;
       }
-      const prepared = prepareFields(auth, employeeAuth, templateSnapshot, entry.values, list, 'submit');
+      const prepared = prepareFields(auth, employeeAuth, templateSnapshot, entry.values, list, 'submit', workDate);
       if ('error' in prepared) { res.status(403).json({ code: 'work_log_reference_unavailable', error: prepared.error }); return; }
       checkedEntries.push({ entry, templateSnapshot, ...prepared });
     }
@@ -1032,6 +1126,14 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           d.employeeId === employee.id && d.workDate === workDate && d.status !== 'returned' && d.templateSnapshot?.profile === 'photography' &&
           d.source?.kind === 'task' && uniqueLinks.has(d.source.id))) return null;
       }
+      const hasFocus = checkedEntries.some(item => workLogFocusIds(item.templateSnapshot, item.values).length);
+      if (hasFocus) {
+        const catalog = readWorkFocusCatalog(db, true);
+        for (const item of checkedEntries) {
+          const verified = prepareFields(auth, employeeAuth, item.templateSnapshot, item.values, list, 'submit', workDate, undefined, catalog);
+          if ('error' in verified) return { focusError: verified.error } as const;
+        }
+      }
       let pending = 0;
       const entryIds: string[] = [];
       for (const { entry, templateSnapshot, values, referenceLabels, referenceListLabels } of checkedEntries) {
@@ -1040,7 +1142,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         if (status === 'pending') pending++;
         const entryId = newId('work');
         entryIds.push(entryId);
-        db.writeRow('workLogEntries', entryId, { ...entry, values,
+        const focusIds = workLogFocusIds(templateSnapshot, values);
+        db.writeRow('workLogEntries', entryId, { ...entry, values, ...(focusIds.length && { workFocusIds: focusIds }),
           ...(Object.keys(referenceLabels).length && { referenceLabels }),
           ...(Object.keys(referenceListLabels).length && { referenceListLabels }), id: entryId, batchId, status, workDate,
           stationId: employee.stationId, departmentId: department.id, employeeId: employee.id,
@@ -1066,6 +1169,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       return { receipt, replay: false };
     });
     if (result === null) { res.status(409).json({ error: 'هذه المهمة مرتبطة بإنجاز تصوير لهذا الموظف في التاريخ نفسه.' }); return; }
+    if ('focusError' in result) { res.status(409).json({ error: result.focusError }); return; }
     if (result.replay) { sendReceipt(result.receipt); return; }
     changed();
     res.status(201).json({ batchId, pendingCount: result.receipt.pendingCount, entryIds: result.receipt.entryIds });
@@ -1095,7 +1199,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const employee = lookup('users', stored.employeeId);
       if (!employee || employee.deletedAt || employee.isActive === false) return { code: 409, error: 'حساب الموظف غير متاح.' };
       const employeeAuth = employee.id === auth.user.id ? auth : buildAuthContext(db, employee, auth.sessionId);
-      const prepared = prepareFields(auth, employeeAuth, snapshot, merged, list, 'submit', stored);
+      const catalog = workLogFocusIds(snapshot, merged).length ? readWorkFocusCatalog(db, true) : undefined;
+      const prepared = prepareFields(auth, employeeAuth, snapshot, merged, list, 'submit', stored.workDate, stored, catalog);
       if ('error' in prepared) return { code: 403, error: prepared.error };
       for (const field of snapshot.fields) {
         if (!field.managerOnly || workLogReferenceDepartment(snapshot, field, stored.values ?? {}) !== workLogReferenceDepartment(snapshot, field, merged)) continue;
@@ -1110,8 +1215,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         return { code: 409, error: 'هذه المهمة مرتبطة بإنجاز تصوير آخر لهذا الموظف في التاريخ نفسه.' };
       }
       const resubmitted = stored.status === 'returned';
+      const focusIds = workLogFocusIds(snapshot, prepared.values);
       db.writeRow('workLogEntries', row.id, {
-        ...stored, ...prepared, updatedAt: new Date().toISOString(),
+        ...stored, ...prepared, workFocusIds: focusIds.length ? focusIds : undefined, updatedAt: new Date().toISOString(),
         ...(resubmitted && { status: 'pending', note: undefined, reviewedBy: undefined, reviewedByName: undefined, reviewedAt: undefined }),
       }, 0, auth.user.id);
       if (resubmitted) notifyWorkLogReviewers(db, stored, 'إنجاز معاد بانتظار الاعتماد', snapshot.title + ' · ' + stored.workDate);
@@ -1174,7 +1280,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       if (reviewFields.length) {
         const employee = lookup('users', row.d.employeeId);
         if (!employee || employee.deletedAt) return { code: 409, error: 'تعذّر التحقق من حساب الموظف.' };
-        prepared = prepareFields(auth, buildAuthContext(db, employee, auth.sessionId), snapshot, merged, list, 'review');
+        prepared = prepareFields(auth, buildAuthContext(db, employee, auth.sessionId), snapshot, merged, list, 'review', row.d.workDate);
         if ('error' in prepared) return { code: 403, error: prepared.error };
       }
       db.writeRow('workLogEntries', row.id, { ...row.d, status, note, reviewedBy: auth.user.id,

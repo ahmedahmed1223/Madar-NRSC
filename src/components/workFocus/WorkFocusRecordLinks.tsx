@@ -75,7 +75,7 @@ function RecordLinks({ kind, recordId }: { kind: WorkFocusRecordKind; recordId: 
               }}><Unlink size={16} aria-hidden="true" /></button>}
           </li>)}
         </ul> : <p className="text-sm text-slate-600">لا توجد محددات مرتبطة.</p>)}
-        {data?.available.length ? <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        {kind !== 'workLogEntries' && (data?.available.length ? <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
           <label className="grid min-w-0 gap-1 text-sm font-semibold">اختر محددًا
             <select aria-label="اختر محددًا" className="min-h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-2" disabled={busy}
               value={selection} onChange={event => setSelection(event.target.value)}>
@@ -85,7 +85,7 @@ function RecordLinks({ kind, recordId }: { kind: WorkFocusRecordKind; recordId: 
           </label>
           <button type="button" className={button + ' border border-slate-300'} disabled={!selection || busy}
             onClick={() => void change(() => linkConfirmedWorkFocus(selection, kind, recordId), 'رُبط السجل بالمحدد.')}>ربط المحدد</button>
-        </div> : data?.canChange && <p className="text-sm text-slate-600">لا توجد محددات جارية مطابقة لنطاق هذا السجل.</p>}
+        </div> : data?.canChange && <p className="text-sm text-slate-600">لا توجد محددات جارية مطابقة لنطاق هذا السجل.</p>)}
         {error && <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-rose-800">{error}</p>
           {!data && <button type="button" className={button} onClick={() => setReload(value => value + 1)}>إعادة المحاولة</button>}</div>}
         {success && <p role="status" className="text-sm text-emerald-800">{success}</p>}
