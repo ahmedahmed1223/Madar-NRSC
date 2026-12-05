@@ -417,12 +417,12 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           onChange={event => setReportFilter({ ...reportFilter, from: event.target.value })} /></label>
         <label className="min-w-0">إلى تاريخ<input className={input} type="date" min={reportFilter.from || undefined} value={reportFilter.to}
           onChange={event => setReportFilter({ ...reportFilter, to: event.target.value })} /></label>
-        <label>القسم<select className={input} value={reportFilter.departmentId}
+        <label>القسم<select aria-label="القسم" className={input} value={reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, departmentId: event.target.value, templateId: '', fieldId: '', employeeId: '' })}>
           <option value="">كل الأقسام المتاحة</option>
           {data.reportDepartments.map(department => <option key={department.departmentId} value={department.departmentId}>{department.name}</option>)}
         </select></label>
-        <label>نموذج الإنجاز<select className={input} value={reportFilter.templateId} disabled={!reportFilter.departmentId}
+        <label>نموذج الإنجاز<select aria-label="نموذج الإنجاز" className={input} value={reportFilter.templateId} disabled={!reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, templateId: event.target.value, fieldId: '' })}>
           <option value="">{reportFilter.departmentId ? 'كل نماذج القسم' : 'اختر القسم أولًا'}</option>
           {(data.reportTemplates ?? []).filter(template => template.departmentId === reportFilter.departmentId).map(template =>

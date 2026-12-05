@@ -58,3 +58,15 @@ export async function downloadDatabaseFile(url: string, json: { fileName?: strin
   const fileName = headerName?.[1] ?? headerName?.[2] ?? json.fileName ?? 'newsroom.sqlite';
   return { blob: await res.blob(), fileName };
 }
+
+export async function downloadReportFile(url: string, json: unknown, fileName: string) {
+  const { res } = await requestApi(url, { method: 'POST', json });
+  const objectUrl = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+}

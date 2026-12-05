@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import JSZip from 'jszip';
 import { departmentsOf } from '../../src/shared/departments';
 import type { User } from '../../src/types';
 import { signIn } from './helpers';
@@ -104,6 +106,36 @@ test('department heads can return and approve achievements only in their own sta
       return lines.length > 1 && lines.every(line => line.left >= 0 && line.right <= window.innerWidth);
     })).toBe(true);
     await expect(gazaHead.page.getByRole('button', { name: 'إرجاع', exact: true })).toBeDisabled();
+
+    const readExcel = async (click: () => Promise<void>) => {
+      const [file] = await Promise.all([gazaHead.page.waitForEvent('download', { timeout: 10_000 }), click()]);
+      expect(file.suggestedFilename()).toBe('مدار-تقرير-سجل-العمل.xlsx');
+      const path = await file.path();
+      if (!path) throw new Error('No workbook was downloaded.');
+      return JSZip.loadAsync(await readFile(path));
+    };
+    const baseWorkbook = await readExcel(() => gazaHead.page.getByRole('button', { name: 'تصدير Excel', exact: true }).click());
+    const baseDetail = await baseWorkbook.file('xl/worksheets/sheet2.xml')!.async('string');
+    expect(baseDetail).toContain(gazaTitle);
+    expect(baseDetail).not.toContain(beirutTitle);
+    expect(baseDetail).toContain('rightToLeft="1"');
+    expect(await baseWorkbook.file('xl/styles.xml')!.async('string')).toContain('FF1E3A8A');
+    const filters = gazaHead.page.getByRole('form', { name: 'تصفية تحليل سجل العمل' });
+    await filters.getByLabel('القسم', { exact: true }).selectOption(departments[0].id, { timeout: 8_000 });
+    await filters.getByLabel('نموذج الإنجاز', { exact: true }).selectOption('station-review', { timeout: 8_000 });
+    await filters.getByRole('button', { name: 'عرض التقرير' }).click();
+    await gazaHead.page.getByRole('button', { name: 'تخصيص ملف Excel' }).click();
+    const exporter = gazaHead.page.getByRole('dialog', { name: 'تخصيص ملف Excel' });
+    await exporter.getByLabel('المحطة', { exact: true }).uncheck();
+    await exporter.getByLabel('ملخص الإنجاز', { exact: true }).check();
+    const customWorkbook = await readExcel(() => exporter.getByRole('button', { name: 'تنزيل التقرير المخصص' }).click());
+    const customDetail = await customWorkbook.file('xl/worksheets/sheet2.xml')!.async('string');
+    expect(customDetail).toContain('مراجعة النص وتثبيت التفاصيل');
+    expect(customDetail).not.toContain('>المحطة<');
+    expect(customDetail).not.toContain(beirutTitle);
+    const deniedExport = await gazaStaff.page.request.post(base + '/report/excel', { headers, data: { filters: {} } });
+    expect(deniedExport.status()).toBe(403);
+
     await gazaHead.page.getByLabel('سبب الإرجاع', { exact: true }).fill(note);
     await gazaHead.page.getByRole('button', { name: 'إرجاع', exact: true }).click();
     await expect(gazaHead.page.getByText('أعيد الإنجاز.', { exact: true })).toBeVisible();

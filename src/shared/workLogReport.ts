@@ -45,9 +45,8 @@ function summarize(entries: readonly WorkLogReportEntry[]) {
   };
 }
 
-/** Pass only rows authorized for the requesting manager before grouping them. */
-export function workLogReport(entries: readonly WorkLogReportEntry[], filter: WorkLogReportFilter) {
-  const rows = entries.filter(entry =>
+export function filterWorkLogReportEntries<T extends WorkLogReportEntry>(entries: readonly T[], filter: WorkLogReportFilter) {
+  return entries.filter(entry =>
     (!filter.from || entry.workDate >= filter.from) &&
     (!filter.to || entry.workDate <= filter.to) &&
     (!filter.employeeId || entry.employeeId === filter.employeeId) &&
@@ -56,6 +55,11 @@ export function workLogReport(entries: readonly WorkLogReportEntry[], filter: Wo
     (!filter.templateId || entry.templateId === filter.templateId) &&
     (!filter.sourceKind || entry.source?.kind === filter.sourceKind),
   );
+}
+
+/** Pass only rows authorized for the requesting manager before grouping them. */
+export function workLogReport(entries: readonly WorkLogReportEntry[], filter: WorkLogReportFilter) {
+  const rows = filterWorkLogReportEntries(entries, filter);
   const group = (key: (row: WorkLogReportEntry) => string | undefined) => {
     const groups = new Map<string, WorkLogReportEntry[]>();
     for (const row of rows) {

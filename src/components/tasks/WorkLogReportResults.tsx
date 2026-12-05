@@ -4,6 +4,7 @@ import { downloadCsv } from '../../services/csvExport';
 import { previewWorkspacePage } from '../../services/documents/printPreview';
 import { ReportBarChart, type ReportChartRow } from '../reports/ReportBarChart';
 import type { WorkLogReportTemplate, workLogReport } from '../../shared/workLogReport';
+import { WorkLogExcelExport } from './WorkLogExcelExport';
 
 type Report = ReturnType<typeof workLogReport>;
 type Props = {
@@ -107,6 +108,7 @@ export function WorkLogReportResults({ report, departments, templates, employees
         </select>
       </label>}
       <div className="flex flex-wrap gap-2">
+        <WorkLogExcelExport key={applied} applied={applied} template={selectedTemplate} />
         <button type="button" className={action} onClick={exportResults}><Download size={16} aria-hidden="true" />تصدير CSV</button>
         <button type="button" className={action} onClick={() => previewWorkspacePage('تقرير سجل العمل', printable.current)}>
           <Printer size={16} aria-hidden="true" />معاينة الطباعة
