@@ -81,7 +81,9 @@ test('mobile settings search supports Arabic aliases and keeps unsaved input whe
     await search.press('Enter');
     const confirmation = page.getByRole('alertdialog');
     await expect(confirmation).toBeVisible();
-    await confirmation.getByRole('button', { name: 'إلغاء' }).click();
+    const stay = confirmation.getByRole('button', { name: 'البقاء في القسم', exact: true });
+    await expect(stay).toBeVisible();
+    await stay.click();
     await expect(search).toHaveValue('دروب بوكس');
     await expect(station).toHaveValue('اسم قيد التحرير');
     await search.press('Enter');
