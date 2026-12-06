@@ -1,5 +1,5 @@
 import React from 'react';
-import { Briefcase, CheckSquare, ClipboardList, Film, Home, Inbox, Menu, MessageSquare, Newspaper, Radio, Tv } from 'lucide-react';
+import { Briefcase, CheckSquare, Film, Home, Inbox, Menu, MessageSquare, Newspaper, NotebookPen, Radio, Tv } from 'lucide-react';
 import { RbacService } from '../../services/rbacService';
 import { sectionOrderFor } from '../../shared/navigation';
 import type { User } from '../../types';
@@ -11,7 +11,6 @@ interface MobileBottomNavProps {
   onOpenMenu: () => void;
   badgeCounts?: Partial<Record<string, number>>;
   inert?: boolean;
-  notesSlotRef?: React.Ref<HTMLDivElement>;
 }
 
 interface NavItem {
@@ -28,7 +27,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   onOpenMenu,
   badgeCounts = {},
   inert = false,
-  notesSlotRef,
 }) => {
   const canOpen = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
 
@@ -66,13 +64,14 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
   if (canOpen('tasks')) {
     pushUnique({ id: 'tasks', label: 'المهام', Icon: CheckSquare, match: ['tasks', 'personal-tasks'] });
-  } else if (canOpen('work-log')) {
-    pushUnique({ id: 'work-log', label: 'سجل العمل', Icon: ClipboardList, match: ['work-log', 'work-log-reports'] });
   } else if (canOpen('bulletins')) {
     pushUnique({ id: 'bulletins', label: 'النشرات', Icon: Radio, match: ['bulletins'] });
   } else if (canOpen('cards')) {
     pushUnique({ id: 'cards', label: 'التكليفات', Icon: Briefcase, match: ['cards'] });
   }
+
+  const logTarget = canOpen('work-log') ? 'work-log' : canOpen('work-log-reports') ? 'work-log-reports' : null;
+  if (logTarget) items.push({ id: logTarget, label: 'سجل العمل', Icon: NotebookPen, match: ['work-log', 'work-log-reports'] });
 
   return (
     <nav
@@ -110,7 +109,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           );
         })}
 
-        <div ref={notesSlotRef} className="min-w-0 empty:hidden" />
         <button
           type="button"
           onClick={onOpenMenu}

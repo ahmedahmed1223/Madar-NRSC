@@ -1,7 +1,9 @@
+import { TableColumnFilter } from '../components/common/TableColumnFilter';
+import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
 import { NewsVideosList } from '../components/news/NewsVideosEditor';
 import { ContextualAssignmentButton } from '../components/tasks/ContextualAssignmentButton';
 import { SavedNewsFilters } from '../components/news/SavedNewsFilters';
-import { NewsListFilterControls } from '../components/news/NewsListFilterControls';
+import { NewsListFilterControls, newsPriorityFilterOptions } from '../components/news/NewsListFilterControls';
 import { selectReviewDeadlines, submittedForReview, reviewDeadlineLabel, reviewBroadcastVisibility } from '../shared/reviewDeadlines';
 import { useLiveData } from '../hooks/useLiveData';
 import { videosOf } from '../shared/newsVideos';
@@ -682,7 +684,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </section>
         ) : (
         <div className="overflow-x-auto">
-          <table className="w-full table-fixed text-right text-xs sm:table-auto">
+          <SizedTable preference="news" className="w-full table-fixed text-right text-xs sm:table-auto">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="w-13 px-1 text-center sm:w-10 sm:px-3 sm:py-3.5">
@@ -701,13 +703,16 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                     )}
                   </button>
                 </th>
-                <SortTh className="px-2 sm:min-w-[14rem] sm:px-4 sm:py-3.5 xl:min-w-[16rem]" label="عنوان الخبر والموضوع" sortKey="title" sort={sort} onSort={toggleSort} />
-                {showColumn('category') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="القسم" sortKey="category" sort={sort} onSort={toggleSort} />}
-                {showColumn('priority') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="الأولوية" sortKey="priority" sort={sort} onSort={toggleSort} defaultDir="desc" />}
-                {showColumn('author') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="المصدر / المحرر" sortKey="author" sort={sort} onSort={toggleSort} />}
-                <SortTh className="py-3.5 px-3 whitespace-nowrap hidden sm:table-cell" label="الحالة" sortKey="status" sort={sort} onSort={toggleSort} />
-                {showColumn('updatedAt') && <SortTh className="py-3.5 px-3 whitespace-nowrap text-center hidden md:table-cell" label="آخر تحديث" sortKey="updatedAt" sort={sort} onSort={toggleSort} defaultDir="desc" />}
-                <th className="sticky end-0 z-[1] w-13 bg-slate-50 px-1 text-center sm:w-24 sm:px-3 sm:py-3.5 xl:static xl:w-auto xl:bg-transparent">إجراءات</th>
+                <SortTh className="px-2 sm:min-w-[14rem] sm:px-4 sm:py-3.5 xl:min-w-[16rem]" label="عنوان الخبر والموضوع" sortKey="title" sizeControl={<TableSizeGrip axis="column" id="title" label="عنوان الخبر والموضوع" min={160} />} sort={sort} onSort={toggleSort} />
+                {showColumn('category') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="القسم" sortKey="category" sizeControl={<TableSizeGrip axis="column" id="category" label="القسم" />} sort={sort} onSort={toggleSort} />}
+                {showColumn('priority') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="الأولوية" sortKey="priority" sizeControl={<>
+                    <TableColumnFilter label="أولوية الخبر" value={selectedPriority} allLabel="جميع الأولويات" options={newsPriorityFilterOptions} onChange={setSelectedPriority} />
+                    <TableSizeGrip axis="column" id="priority" label="الأولوية" min={108} />
+                  </>} sort={sort} onSort={toggleSort} defaultDir="desc" />}
+                {showColumn('author') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="المصدر / المحرر" sortKey="author" sizeControl={<TableSizeGrip axis="column" id="author" label="المصدر / المحرر" />} sort={sort} onSort={toggleSort} />}
+                <SortTh className="py-3.5 px-3 whitespace-nowrap hidden sm:table-cell" label="الحالة" sortKey="status" sizeControl={<TableSizeGrip axis="column" id="status" label="الحالة" />} sort={sort} onSort={toggleSort} />
+                {showColumn('updatedAt') && <SortTh className="py-3.5 px-3 whitespace-nowrap text-center hidden md:table-cell" label="آخر تحديث" sortKey="updatedAt" sizeControl={<TableSizeGrip axis="column" id="updatedAt" label="آخر تحديث" />} sort={sort} onSort={toggleSort} defaultDir="desc" />}
+                <th className="sticky end-0 z-[1] w-13 bg-slate-50 px-1 text-center sm:w-24 sm:px-3 sm:py-3.5 xl:static xl:w-auto xl:bg-transparent" aria-label="إجراءات">إجراءات<TableSizeGrip axis="column" id="actions" label="إجراءات" min={120} /></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -759,6 +764,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
                       {/* Title */}
                       <td className="px-2 py-2.5 sm:px-4 sm:py-3.5">
+                        <TableSizeGrip axis="row" id={item.id} label={item.title} />
                         <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-2">
                           {(isUnderEmbargo(item) || item.isBreaking) && (
                             <div className="order-last flex flex-wrap items-start gap-1 sm:order-none sm:flex-nowrap sm:gap-2">
@@ -973,7 +979,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 })
               )}
             </tbody>
-          </table>
+          </SizedTable>
         </div>
         )}
         {pageCount > 1 && (

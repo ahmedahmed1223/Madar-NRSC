@@ -1,3 +1,5 @@
+import { TableColumnFilter } from '../components/common/TableColumnFilter';
+import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
 import { useEditLock } from '../hooks/useNewsEditLock';
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { arabicDate } from '../shared/dates';
@@ -122,6 +124,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   const [showKilled, setShowKilled] = useState(false);
   const batchApproval = useRundownApproval(bulletinId);
   const [rowQuery, setRowQuery] = useState('');
+  const [storyKind, setStoryKind] = useState('ALL');
   const [approvalStepFilter, setApprovalStepFilter] = useState<string | null>(null);
   useEffect(() => setApprovalStepFilter(null), [bulletinId]);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'READY' | 'APPROVED'>('ALL');
@@ -260,9 +263,18 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
     if (step) approvalCounts.set(step.id, (approvalCounts.get(step.id) || 0) + 1);
   }
   const filteredStep = approvalStepFilter && approvalCounts.has(approvalStepFilter) ? approvalStepFilter : null;
+  const kindOptions = bulletinStoryChoices(settings).map(({ id, code, name }) => ({ value: id, label: code ? code + ' · ' + name : name }));
+  const filtersActive = Boolean(rowQuery.trim() || statusFilter !== 'ALL' || storyKind !== 'ALL' || filteredStep);
+  const clearFilters = () => {
+    setRowQuery('');
+    setStatusFilter('ALL');
+    setStoryKind('ALL');
+    setApprovalStepFilter(null);
+  };
   const visible = all.filter(
     (s) => (!filteredStep || (!s.killed && s.status === 'READY' && nextApprovalStep(bulletin, s)?.id === filteredStep)) &&
-      (showKilled || !s.killed) && (statusFilter === 'ALL' || s.status === statusFilter) && matchesQuery(rowQuery, s.slug, s.script, s.anchorName, s.writerName, bulletinStoryName(s, settings))
+      (showKilled || !s.killed) && (statusFilter === 'ALL' || s.status === statusFilter) &&
+      (storyKind === 'ALL' || s.type === storyKind || s.storyKindId === storyKind) && matchesQuery(rowQuery, s.slug, s.script, s.anchorName, s.writerName, bulletinStoryName(s, settings))
   );
   const air = all.filter((s) => !s.floated && !s.killed);
   const readinessIssues = evaluateBulletinReadiness(bulletin, all, apiService.getNews(), apiService.getMedia(), new Date());
@@ -524,7 +536,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
           onClick={() => setToolsOpen(!toolsOpen)}
           className="flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 lg:hidden">
           <SlidersHorizontal className="size-4" aria-hidden /> أدوات النشرة والبحث
-          {(rowQuery || statusFilter !== 'ALL' || filteredStep) && <span className="text-xs text-slate-600">· تصفية نشطة</span>}
+          {filtersActive && <span className="text-xs text-slate-600">· تصفية نشطة</span>}
         </button>
         <div id="rundown-tools" className={toolsOpen ? 'space-y-3' : 'hidden space-y-3 lg:block'}>
           <div className="max-w-lg"><WorkFocusRecordLinks kind="bulletins" recordId={bulletin.id} /></div>
@@ -626,6 +638,14 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               </button>
             ))}
           </div>
+          <label className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-700 lg:hidden">
+            نوع القصة
+            <select value={storyKind} onChange={event => setStoryKind(event.target.value)}
+              className="min-h-11 max-w-44 min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-sm sm:min-h-9">
+              <option value="ALL">كل الأنواع</option>
+              {kindOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
           {mine.length > 0 && (
             <button type="button" disabled={batchApproval.busy}
               onClick={async () => {
@@ -728,7 +748,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
       {/* Rundown */}
       <SortableScope onDrop={dropStory} disabled={!canEdit}>
       <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-        <table data-detailed-timing={detailedTiming || undefined} className="w-full text-xs xl:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
+        <SizedTable preference="bulletin-rundown" data-detailed-timing={detailedTiming || undefined} className="w-full text-xs xl:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
           <thead className="bg-slate-50 text-slate-500 text-2xs">
             <tr>
               {showSelection && <th className="w-9 p-0 text-center">
@@ -736,27 +756,29 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   disabled={batchApproval.busy} onChange={checked => batchApproval.select(visibleApprovalIds, checked)} />
               </th>}
               <th className="p-2 text-start w-8">#</th>
-              <th className="p-2 text-start">القصة</th>
-              <th className="p-2 text-center hidden sm:table-cell">النوع</th>
-              <th className="p-2 text-start hidden lg:table-cell">المذيع</th>
-              <th className="p-2 text-center">الحالة</th>
-              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell">قراءة</th>
-              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell">لقطة</th>
-              <th className="p-2 text-center">المدة</th>
-              <th className="p-2 text-center hidden sm:table-cell">البداية</th>
-              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell" title="الوقت العكسي: متى يجب أن تبدأ القصة لتنتهي النشرة في موعدها">التوقيت العكسي</th>
-              <th className="p-2 text-center"><span className="sr-only sm:not-sr-only">إجراءات</span></th>
+              <th className="p-2 text-start" aria-label="القصة">القصة<TableSizeGrip axis="column" id="title" label="القصة" min={144} /></th>
+              <th className="p-2 text-center hidden sm:table-cell" aria-label="النوع">النوع<TableColumnFilter label="نوع القصة" value={storyKind} allLabel="كل الأنواع"
+                options={kindOptions} onChange={setStoryKind} />
+                <TableSizeGrip axis="column" id="kind" label="النوع" /></th>
+              <th className="p-2 text-start hidden lg:table-cell" aria-label="المذيع">المذيع<TableSizeGrip axis="column" id="anchor" label="المذيع" /></th>
+              <th className="p-2 text-center" aria-label="الحالة">الحالة<TableSizeGrip axis="column" id="status" label="الحالة" /></th>
+              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell" aria-label="قراءة">قراءة<TableSizeGrip axis="column" id="read" label="قراءة" /></th>
+              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell" aria-label="لقطة">لقطة<TableSizeGrip axis="column" id="clip" label="لقطة" /></th>
+              <th className="p-2 text-center" aria-label="المدة">المدة<TableSizeGrip axis="column" id="duration" label="المدة" /></th>
+              <th className="p-2 text-center hidden sm:table-cell" aria-label="البداية">البداية<TableSizeGrip axis="column" id="start" label="البداية" /></th>
+              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell" title="الوقت العكسي: متى يجب أن تبدأ القصة لتنتهي النشرة في موعدها" aria-label="التوقيت العكسي">التوقيت العكسي<TableSizeGrip axis="column" id="backtime" label="التوقيت العكسي" /></th>
+              <th className="p-2 text-center"><span className="sr-only sm:not-sr-only">إجراءات</span><TableSizeGrip axis="column" id="actions" label="إجراءات" min={132} /></th>
             </tr>
           </thead>
           <SortableList id="bulletin" as="tbody">
             {visible.length === 0 && (
               <tr>
                 <td colSpan={showSelection ? 12 : 11} className="p-8 text-center text-slate-500 space-y-2">
-                  <p>{rowQuery.trim() || statusFilter !== 'ALL' || filteredStep ? 'لا توجد قصص تطابق البحث أو التصفية الحالية.' : 'النشرة فارغة. أضف قصة أو اسحب أخباراً معتمدة من غرفة الأخبار.'}</p>
-                  {(rowQuery.trim() || statusFilter !== 'ALL' || filteredStep) && (
+                  <p>{filtersActive ? 'لا توجد قصص تطابق البحث أو التصفية الحالية.' : 'النشرة فارغة. أضف قصة أو اسحب أخباراً معتمدة من غرفة الأخبار.'}</p>
+                  {filtersActive && (
                     <button
                       type="button"
-                      onClick={() => { setRowQuery(''); setStatusFilter('ALL'); setApprovalStepFilter(null); }}
+                      onClick={clearFilters}
                       className="min-h-10 px-3 text-xs font-bold text-blue-700 hover:underline"
                     >
                       مسح الفلاتر
@@ -805,6 +827,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                     </span>
                   </td>
                   <td className="p-2">
+                    <TableSizeGrip axis="row" id={s.id} label={s.slug} />
                     <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`}
                       className="text-start font-bold text-slate-800 hover:text-blue-700">
                       {isLive && <span className="text-red-600 me-1" aria-label="على الهواء">●</span>}
@@ -923,7 +946,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               );
             })}
           </SortableList>
-        </table>
+        </SizedTable>
       </div>
       </SortableScope>
 

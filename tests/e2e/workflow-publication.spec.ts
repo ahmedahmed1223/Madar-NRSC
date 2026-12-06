@@ -20,6 +20,11 @@ test('publishes a workflow draft and restores an earlier version as a new releas
     await expect(row.getByRole('button', { name: 'إنشاء تكليف' })).toHaveCount(0);
     const publishAndCheck = async (version: number) => {
       await page.getByRole('button', { name: 'نشر إصدار القالب' }).click();
+      if (version === 3) {
+        const review = page.getByRole('alertdialog', { name: 'تأكيد التغييرات' });
+        await expect(review).toContainText('حذف خطوة');
+        await review.getByRole('button', { name: 'تأكيد التغييرات', exact: true }).click();
+      }
       await expect(row.getByText(new RegExp('الإصدار المنشور ' + version))).toBeVisible();
       await expect(row.getByRole('button', { name: 'إنشاء تكليف' })).toBeVisible();
     };

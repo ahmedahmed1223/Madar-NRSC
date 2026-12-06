@@ -1,3 +1,5 @@
+import { TableColumnFilter } from '../common/TableColumnFilter';
+import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Eye, Link2, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { addDaysIso, arabicDate } from '../../shared/dates';
@@ -141,6 +143,13 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   };
 
   const changePage = (next: number, size: WorkLogPageSize) => { setExpanded(null); setPage(next); setPageSize(size); };
+  const statusOptions = Object.entries(statuses).map(([value, info]) => ({ value, label: info.label }));
+  const changeStatus = (value: string) => {
+    setStatus(value as Status | '');
+    setOwnReview(false);
+    setPage(1);
+  };
+
   return <section className="min-w-0 rounded-xl border border-slate-200 bg-white" aria-labelledby="work-log-entries-title" aria-busy={canQuery && !invalidRange && !current}>
     <header className="grid gap-3 px-3 py-4 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -205,9 +214,9 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
           </select>
         </label>
         <label className="grid min-w-0 content-start gap-1 text-xs font-semibold">حالة الإنجاز
-          <select className={control} value={status} onChange={event => { setStatus(event.target.value as Status | ''); setOwnReview(false); setPage(1); }}>
+          <select className={control} value={status} onChange={event => changeStatus(event.target.value)}>
             <option value="">كل الحالات</option>
-            {Object.entries(statuses).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+            {statusOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
       </div>
@@ -250,15 +259,17 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
       {invalidRange && <p role="alert" className="text-xs font-semibold text-rose-700">يجب أن تسبق البداية نهاية النطاق.</p>}
       </>}
     </header>
-    {pageRows.length > 0 ? <table className="w-full table-fixed text-start">
+    {pageRows.length > 0 ? <div className="max-w-full overflow-x-auto"><SizedTable preference="work-log" className="w-full table-fixed text-start">
       <caption className="sr-only">سجل الإنجازات والأعمال المنجزة</caption>
       <thead className="border-y border-slate-200 bg-slate-50 text-xs text-slate-700">
         <tr>
-          <th scope="col" className="px-3 py-3 text-start sm:px-5">العمل</th>
-          <th scope="col" className={wide + ' w-32 text-start'}>النوع</th>
-          <th scope="col" className={wide + ' w-32 text-start'}>الحالة</th>
-          <th scope="col" className={wide + ' w-32 text-start'}>تاريخ العمل</th>
-          <th scope="col" className="w-24 px-2 py-3 text-start sm:w-28">الإجراءات</th>
+          <th scope="col" className="px-3 py-3 text-start sm:px-5" aria-label="العمل">العمل<TableSizeGrip axis="column" id="title" label="العمل" min={150} /></th>
+          <th scope="col" className={wide + ' w-32 text-start'} aria-label="النوع">النوع<TableSizeGrip axis="column" id="kind" label="النوع" /></th>
+          <th scope="col" className={wide + ' w-32 text-start'} aria-label="الحالة">الحالة<TableColumnFilter label="حالة الإنجاز" value={status} all="" allLabel="كل الحالات"
+            options={statusOptions} onChange={changeStatus} />
+            <TableSizeGrip axis="column" id="status" label="الحالة" /></th>
+          <th scope="col" className={wide + ' w-32 text-start'} aria-label="تاريخ العمل">تاريخ العمل<TableSizeGrip axis="column" id="date" label="تاريخ العمل" /></th>
+          <th scope="col" className="w-24 px-2 py-3 text-start sm:w-28" aria-label="الإجراءات">الإجراءات<TableSizeGrip axis="column" id="actions" label="الإجراءات" min={112} /></th>
         </tr>
       </thead>
       {pageRows.map(row => {
@@ -276,6 +287,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         return <tbody key={row.key} className="border-b border-slate-200 last:border-b-0">
           <tr className="align-top">
             <th scope="row" className="px-3 py-3 text-start font-normal sm:px-5">
+              <TableSizeGrip axis="row" id={row.key} label={row.title} />
               <p dir="auto" className="font-semibold leading-relaxed [overflow-wrap:anywhere]">{row.title}</p>
               {row.subtitle && <p dir="auto" className="mt-0.5 text-xs text-slate-600 [overflow-wrap:anywhere]">{row.subtitle}</p>}
               {photo && <p className="mt-1 flex flex-wrap gap-x-2 text-xs text-slate-700">
@@ -318,7 +330,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
           </tr>}
         </tbody>;
       })}
-    </table> : current?.error ? <div className="grid justify-items-start gap-2 border-t border-slate-200 px-4 py-5">
+    </SizedTable></div> : current?.error ? <div className="grid justify-items-start gap-2 border-t border-slate-200 px-4 py-5">
       <p role="alert" className="text-sm text-rose-700">{current.error}</p>
       <button type="button" className={button} onClick={() => { setResult(undefined); setRetry(value => value + 1); }}>إعادة المحاولة</button>
     </div> : !invalidRange && <p role="status" className="border-t border-slate-200 px-4 py-6 text-sm text-slate-700">

@@ -1,3 +1,4 @@
+import { FormSaveBar } from '../common/FormSaveBar';
 import { EditLeaseNotice } from '../common/EditLeaseNotice';
 import { TaskCustomFieldInput } from '../tasks/TaskCustomFieldInput';
 import type { StoryFieldValues } from '../../shared/bulletinStoryFields';
@@ -554,15 +555,9 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
             <p className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5">ملاحظة المحرر: {story.returnNote}</p>
           )}
 
-          {error && (
-            <p role="alert" className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2">
-              {error}
-            </p>
-          )}
-
           {story.id && <ReviewThreads collection="bulletinStories" entityId={story.id} title={story.slug} text={script} version={story.updatedAt || 'legacy'} canPost={canEdit && !saving} />}
-          <div className="sticky bottom-0 bg-white flex flex-wrap items-center justify-between gap-2 py-3 border-t border-slate-100">
-            <div className="flex flex-wrap items-center gap-2">
+          <FormSaveBar draft={recovery} error={error ?? undefined} saving={saving}>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               {canEdit && status === 'DRAFT' && (
                 <button type="button" onClick={() => save('READY')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold">
                   <Send className="w-4 h-4" /> حفظ وإرسال للاعتماد
@@ -582,8 +577,8 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
                 </span>
               )}
               {approver && !lockedByOther && !isNew && status !== 'DRAFT' && (
-                <span className="flex items-center gap-1.5">
-                  <input aria-label="ملاحظة الإعادة" value={returnNote} onChange={(e) => setReturnNote(e.target.value)} placeholder="ملاحظة للكاتب" className="px-2.5 py-2 border border-slate-300 rounded-xl text-xs w-40" />
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <input aria-label="ملاحظة الإعادة" value={returnNote} onChange={(e) => setReturnNote(e.target.value)} placeholder="ملاحظة للكاتب" className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 px-2.5 text-base sm:w-44 sm:text-sm" />
                   <button type="button" onClick={() => save('DRAFT', { returnNote: returnNote.trim() || undefined })} className="flex items-center gap-1 px-3 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-50">
                     <Undo2 className="w-4 h-4" /> إعادة للتعديل
                   </button>
@@ -591,7 +586,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
               )}
             </div>
             <div className="flex gap-2">
-              <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">
+              <button type="button" onClick={() => void recovery.close(onClose)} className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
                 إغلاق
               </button>
               {canEdit && (
@@ -600,7 +595,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
                 </button>
               )}
             </div>
-          </div>
+          </FormSaveBar>
 
           </fieldset>
           <MediaPicker

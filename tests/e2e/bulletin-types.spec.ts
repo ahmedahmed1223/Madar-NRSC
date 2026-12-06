@@ -41,6 +41,15 @@ test('adds a bulletin type in settings and keeps an existing bulletin connected 
     await expect(fields.getByLabel('اسم الحقل').first()).toHaveValue('المراسل الميداني');
     await fields.getByRole('button', { name: 'حفظ الحقول' }).click();
     await expect(fields).toBeHidden();
+    await stories.getByRole('button', { name: 'حقول تقرير متابعة ميدانية', exact: true }).click();
+    await fields.getByLabel('اسم الحقل').first().fill('اسم في المسودة فقط');
+    await fields.getByRole('button', { name: 'حفظ الحقول' }).click();
+    const review = page.getByRole('alertdialog', { name: 'تأكيد التغييرات' });
+    await expect(review).toContainText('اسم في المسودة فقط');
+    await review.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await fields.getByRole('button', { name: 'إلغاء التعديلات' }).click();
+    await page.getByRole('alertdialog', { name: 'تغييرات غير محفوظة' }).getByRole('button', { name: 'تجاهل التغييرات' }).click();
+    await expect(fields).toBeHidden();
 
     await page.goto('/bulletins');
     const day = page.getByRole('tab', { name: 'نشرات اليوم' });

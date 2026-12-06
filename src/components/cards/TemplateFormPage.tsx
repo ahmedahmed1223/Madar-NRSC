@@ -9,7 +9,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { FormPage } from '../common/FormPage';
 import { apiService } from '../../services/api';
-import { confirmDialog } from '../../services/dialogs';
+import { confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { HierarchyOrderButtons } from '../common/HierarchyOrderButtons';
 import { notify } from '../../services/notify';
 import { RbacService } from '../../services/rbacService';
 import { newId } from '../../shared/ids';
@@ -68,6 +70,14 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
   const [error, setError] = useState<string | null>(null);
   const [track, setTrack] = useState<TemplateScope>('news');
   const [saving, setSaving] = useState(false);
+  const [baseline, setBaseline] = useState('');
+  const dirty = isOpen && Boolean(baseline) && JSON.stringify({ name, kind, description, urgent, steps, track }) !== baseline;
+  const { confirmDiscard } = useUnsavedChangesGuard(dirty);
+  const close = async () => {
+    if (saving || !await confirmDiscard()) return false;
+    onClose();
+    return true;
+  };
   const [history, setHistory] = useState<PublishedWorkflow[]>();
   const scopeLabels: Record<TemplateScope, string> = {
     news: WORKFLOW_TRACK_LABEL.news,
@@ -82,14 +92,23 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
 
   useEffect(() => {
     if (!isOpen) return;
-    setName(template?.name || '');
     setHistory(undefined);
-    const defaultTrack = template ? templateScope(template) : allowedTracks[0] ?? 'news';
-    setTrack(defaultTrack);
-    setKind(template?.kind || (defaultTrack === 'operations' ? 'OPERATIONS' : defaultTrack === 'programmes' ? 'PROGRAM' : 'REPORT'));
-    setDescription(template?.description || '');
-    setUrgent(template?.priority === 'URGENT');
-    setSteps(template?.steps?.length ? template.steps : [newStep(stepTypes[0]?.id || 'edit')]);
+    const track = template ? templateScope(template) : allowedTracks[0] ?? 'news';
+    const initial = {
+      name: template?.name || '',
+      kind: template?.kind || (track === 'operations' ? 'OPERATIONS' : track === 'programmes' ? 'PROGRAM' : 'REPORT') as CardKind,
+      description: template?.description || '',
+      urgent: template?.priority === 'URGENT',
+      steps: template?.steps?.length ? template.steps : [newStep(stepTypes[0]?.id || 'edit')],
+      track,
+    };
+    setName(initial.name);
+    setTrack(initial.track);
+    setKind(initial.kind);
+    setDescription(initial.description);
+    setUrgent(initial.urgent);
+    setSteps(initial.steps);
+    setBaseline(JSON.stringify(initial));
     setError(null);
     setGraphError('');
     // Filled once when the page opens; later edits belong to the user.
@@ -105,6 +124,13 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
       return next;
     });
 
+  const removeStep = (id: string) => {
+    if (saving || steps.length <= 1) return;
+    setSteps(list => list.filter(step => step.id !== id).map(step => ({
+      ...step, dependencies: step.dependencies?.filter(dependency => dependency.stepId !== id),
+    })));
+    setGraphError('');
+  };
   const graphChoices = steps.map(step => ({ id: step.id, label: step.title || stepTypeName(stepTypes, step.type) }));
   const executionTracks = WORKFLOW_TRACKS.filter(scope => apiService.cardActor({ kind: representativeTrackKind(scope) }, false).canManage);
   const withDependencies = steps.map((step, index) => ({
@@ -167,9 +193,12 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
     setSaving(true);
     setError(null);
     try {
-      if (editing && template && template.name.trim() !== name.trim() && !await confirmDialog({
-        title: 'إعادة تسمية القالب', message: `تغيير اسم «${template.name}» إلى «${name.trim()}»؟`, confirmLabel: 'تأكيد التسمية',
-      })) return;
+      if (editing && template) {
+        const nameStep = (step: TemplateStep) => ({ id: step.id, name: step.title?.trim() || stepTypeName(stepTypes, step.type) });
+        const { changes, destructive } = describeNamedRows(template.steps.map(nameStep), steps.map(nameStep), 'خطوة', true);
+        if (template.name.trim() !== name.trim()) changes.unshift('إعادة تسمية القالب «' + template.name + '» إلى «' + name.trim() + '».');
+        if (!await confirmNamedChanges(changes, destructive)) return;
+      }
       const saved = apiService.saveWorkflowTemplate({
         ...(editing ? template! : { id: template?.id || newId('wft') }),
         name: name.trim(),
@@ -194,7 +223,7 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
   };
 
   return (
-    <FormPage isOpen={isOpen} onClose={onClose} title={editing ? 'تعديل قالب سير العمل' : 'قالب سير عمل جديد'} subtitle="سلسلة مهام تُنشأ منها التكليفات" maxWidth="4xl">
+    <FormPage isOpen={isOpen} onClose={close} closeDisabled={saving} title={editing ? 'تعديل قالب سير العمل' : 'قالب سير عمل جديد'} subtitle="سلسلة مهام تُنشأ منها التكليفات" maxWidth="4xl">
       <form onSubmit={submit} className="space-y-5 text-xs">
         <div className="grid gap-2 sm:max-w-sm">
           <label htmlFor="tpl-track" className={LABEL}>مسار القالب</label>
@@ -241,7 +270,8 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
           onManage={manageStep}
           onConnectSteps={saving ? undefined : connectSteps}
           renderStepEditor={node => {
-            const step = withDependencies.find(item => `step:${item.id}` === node.id);
+            const index = withDependencies.findIndex(item => 'step:' + item.id === node.id);
+            const step = withDependencies[index];
             if (!step) return null;
             return <fieldset aria-label="تحرير الخطوة في المخطط" disabled={saving} className="space-y-3">
               <label className="block">
@@ -249,6 +279,14 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
                 <input className={INPUT} maxLength={200} value={step.title || ''} placeholder={node.label}
                   onChange={event => changeGraphStep(step.id, { title: event.target.value })} />
               </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <HierarchyOrderButtons label="الخطوة" up={!saving && index > 0} down={!saving && index + 1 < steps.length}
+                  onMove={direction => move(index, direction)} />
+                <button type="button" disabled={saving || steps.length <= 1} onClick={() => removeStep(step.id)}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-rose-200 px-3 font-bold text-rose-700 disabled:opacity-50">
+                  <Trash2 size={16} aria-hidden="true" />حذف الخطوة من المسودة
+                </button>
+              </div>
               <StepExecutionFields step={step} tracks={executionTracks} choices={graphChoices} expanded
                 onChange={changes => changeGraphStep(step.id, changes)} />
             </fieldset>;
@@ -271,12 +309,7 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
                   </select>
                   <button type="button" disabled={index === 0} onClick={() => move(index, -1)} aria-label="تقديم المهمة" className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 disabled:opacity-40"><ArrowUp className="w-4 h-4" /></button>
                   <button type="button" disabled={index === steps.length - 1} onClick={() => move(index, 1)} aria-label="تأخير المهمة" className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 disabled:opacity-40"><ArrowDown className="w-4 h-4" /></button>
-                  <button type="button" disabled={steps.length === 1} onClick={async () => {
-                    if (editing && template?.steps.some(previous => previous.id === step.id) && !await confirmDialog({
-                      title: 'حذف خطوة القالب', message: 'إزالة الخطوة وعلاقاتها بالخطوات الأخرى عند الحفظ؟', confirmLabel: 'إزالة الخطوة', danger: true,
-                    })) return;
-                    setSteps(list => list.filter(s => s.id !== step.id).map(s => ({ ...s, dependencies: s.dependencies?.filter(dep => dep.stepId !== step.id) })));
-                  }} aria-label="حذف المهمة" className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-rose-200 text-rose-700 disabled:opacity-40"><Trash2 className="w-4 h-4" /></button>
+                  <button type="button" disabled={saving || steps.length === 1} onClick={() => removeStep(step.id)} aria-label="حذف المهمة" className="w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-lg border border-rose-200 text-rose-700 disabled:opacity-40"><Trash2 className="w-4 h-4" /></button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                   <div>
@@ -358,7 +391,7 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
 
         {error && <p role="alert" className="p-2 rounded-lg bg-rose-50 text-rose-700 font-bold">{error}</p>}
         <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-          <button type="button" onClick={onClose} className="min-h-11 px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl">إلغاء</button>
+          <button type="button" disabled={saving} onClick={() => void close()} className="min-h-11 px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl">إلغاء</button>
           <button type="submit" value="draft" disabled={saving} className="min-h-11 px-4 font-bold border border-slate-300 rounded-xl disabled:opacity-60">حفظ المسودة</button>
           <button type="submit" value="publish" disabled={saving} className="min-h-11 px-5 py-2 font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl disabled:opacity-60">نشر إصدار القالب</button>
         </div>

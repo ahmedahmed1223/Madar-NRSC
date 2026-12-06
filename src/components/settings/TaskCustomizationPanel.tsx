@@ -3,6 +3,10 @@ import { useState, type FormEvent } from 'react';
 import { Archive, ArchiveRestore, FileText, FolderKanban, Plus, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { confirmSaved } from '../../services/confirmSave';
+import { confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { SettingsDiscardButton } from './SettingsDiscardButton';
 import { SINGLETON_ID } from '../../shared/collections';
 import { departmentsOf } from '../../shared/departments';
 import { newId } from '../../shared/ids';
@@ -82,6 +86,16 @@ export function TaskCustomizationPanel() {
   const categories = categoriesDraft ?? savedCategories;
   const templates = templatesDraft ?? savedTemplates;
   const fields = fieldsDraft ?? savedFields;
+  const discardDrafts = () => {
+    setCategoriesDraft(null);
+    setTemplatesDraft(null);
+    setFieldsDraft(null);
+    setErrorMessage('');
+    setStatusMessage('');
+  };
+  const dirty = !!(categoriesDraft || templatesDraft || fieldsDraft);
+  useSettingsFormGuard(dirty, saving, discardDrafts);
+  useUnsavedChangesGuard(dirty);
 
   // New category inputs
   const [catName, setCatName] = useState('');
@@ -137,6 +151,22 @@ export function TaskCustomizationPanel() {
     }
     setSaving(true);
     try {
+      const reviews = [
+        patch.taskCategories && describeNamedRows(savedCategories, patch.taskCategories, 'تصنيف مهمة'),
+        patch.taskTemplates && describeNamedRows(savedTemplates, patch.taskTemplates, 'قالب مهمة'),
+        patch.taskCustomFields && describeNamedRows(
+          savedFields.map(field => ({ ...field, name: field.label })),
+          patch.taskCustomFields.map(field => ({ ...field, name: field.label })),
+          'حقل مهمة',
+        ),
+      ];
+      const latest = apiService.getSettings();
+      const unchanged = (current: typeof latest) =>
+        (!patch.taskCategories || JSON.stringify(taskCategoriesOf(current)) === JSON.stringify(taskCategoriesOf(latest))) &&
+        (!patch.taskTemplates || JSON.stringify(taskTemplatesOf(current)) === JSON.stringify(taskTemplatesOf(latest))) &&
+        (!patch.taskCustomFields || JSON.stringify(taskCustomFieldsOf(current)) === JSON.stringify(taskCustomFieldsOf(latest)));
+      if (!await confirmNamedChanges(reviews.flatMap(review => review?.changes ?? []), reviews.some(review => review?.destructive))) return;
+      if (!unchanged(apiService.getSettings())) throw new Error('تغيّرت التخصيصات أثناء المراجعة. أعد فتح القسم ثم حاول مجددًا.');
       apiService.saveSettings(patch);
       if (await confirmSaved('settings', SINGLETON_ID)) {
         onSuccess();
@@ -428,6 +458,8 @@ export function TaskCustomizationPanel() {
           >
             <Save className="size-4" aria-hidden="true" /> حفظ التصنيفات
           </button>
+          <SettingsDiscardButton disabled={saving || categoriesDraft === null} label="إلغاء تغييرات الفئات"
+            onDiscard={() => { setCategoriesDraft(null); setErrorMessage(''); setStatusMessage(''); }} />
         </div>
       )}
 
@@ -585,6 +617,8 @@ export function TaskCustomizationPanel() {
           >
             <Save className="size-4" aria-hidden="true" /> حفظ القوالب
           </button>
+          <SettingsDiscardButton disabled={saving || templatesDraft === null} label="إلغاء تغييرات القوالب"
+            onDiscard={() => { setTemplatesDraft(null); setErrorMessage(''); setStatusMessage(''); }} />
         </div>
       )}
 
@@ -677,6 +711,8 @@ export function TaskCustomizationPanel() {
           >
             <Save className="size-4" aria-hidden="true" /> حفظ الحقول المخصصة
           </button>
+          <SettingsDiscardButton disabled={saving || fieldsDraft === null} label="إلغاء تغييرات الحقول"
+            onDiscard={() => { setFieldsDraft(null); setErrorMessage(''); setStatusMessage(''); }} />
         </div>
       )}
     </div>

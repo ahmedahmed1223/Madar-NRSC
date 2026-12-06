@@ -199,3 +199,43 @@ it('scopes category management and limits topic progress to authorized branches 
   await staff.get(api + '/' + child.id).expect(404);
   expect((await head.get(api + '/' + child.id).expect(200)).body.topic.parent.id).toBe(parent.id);
 });
+
+it('reports unique visible records across overlapping work focuses, with date, station and category filters', async () => {
+  const { db, app } = server;
+  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const staff = await loginAgent(app, 'reporter@akhbar.tv');
+  const managerRow = db.listCollection('users').find(row => row.d.email === 'editor@akhbar.tv')!;
+  db.writeRow('users', managerRow.id, { ...managerRow.d, role: 'STATION_MANAGER', stationId: 'gaza' }, managerRow.p, null);
+  const manager = await loginAgent(app, managerRow.d.email);
+  const category = (await admin.post(api + '/categories').set(web).send({ name: 'تغطية التقرير' }).expect(201)).body;
+  const root = (await admin.post(api).set(web).send({ ...draft, title: 'التغطية الميدانية', categoryId: category.id }).expect(201)).body;
+  const child = (await admin.post(api).set(web).send({ ...draft, title: 'فريق التصوير', parentId: root.id }).expect(201)).body;
+  const hidden = (await admin.post(api).set(web).send({ ...draft, title: 'فرع آخر', stationIds: ['beirut'] }).expect(201)).body;
+  const today = new Date().toISOString();
+  const addTask = async (recordId: string, stationId: string, ids: string[], date = today) => {
+    db.writeRow('tasks', recordId, { id: recordId, title: recordId, stationId, assigneeId: managerRow.id, status: 'COMPLETED', createdAt: date }, 0, null);
+    for (const id of ids) await admin.post(api + '/' + id + '/links').set(web).send({ kind: 'tasks', recordId }).expect(200);
+  };
+  await addTask('focus-report-overlap', 'gaza', [root.id, child.id]);
+  await addTask('focus-report-old', 'gaza', [root.id], '2021-01-01');
+  await addTask('focus-report-separate', 'beirut', [hidden.id]);
+  db.writeRow('workLogEntries', 'focus-report-entry', {
+    id: 'focus-report-entry', workDate: today.slice(0, 10), employeeId: managerRow.id, stationId: 'gaza', departmentId: 'newsroom',
+    status: 'approved', workFocusIds: [root.id], source: { kind: 'task', id: 'focus-report-overlap' }, templateSnapshot: { title: 'إنجاز', fields: [] },
+  }, 0, null);
+
+  await request(app).get(api + '/report').expect(401);
+  await staff.get(api + '/report').expect(403);
+  await admin.get(api + '/report?days=900').expect(400);
+  const all = (await admin.get(api + '/report?days=30').expect(200)).body;
+  expect(all.totals).toMatchObject({ focuses: 3, used: 3, linked: 3, completed: 3, approved: 1 });
+  expect(all.rows.find((item: { id: string }) => item.id === root.id)).toMatchObject({ linked: 2, completed: 2 });
+  expect(all.rows.find((item: { id: string }) => item.id === child.id)).toMatchObject({ parentTitle: root.title, linked: 2 });
+  const filtered = (await admin.get(api + '/report').query({ station: 'gaza', category: category.id, kind: 'tasks', query: 'التغطيه' }).expect(200)).body;
+  expect(filtered.totals).toMatchObject({ focuses: 1, used: 1, linked: 1, completed: 1 });
+  expect(filtered.byKind).toEqual([{ id: 'tasks', count: 1 }]);
+  const stationReport = (await manager.get(api + '/report').expect(200)).body;
+  expect(stationReport.rows.map((item: { id: string }) => item.id)).not.toContain(hidden.id);
+  expect(stationReport.byStation.map((item: { id: string }) => item.id)).not.toContain('beirut');
+  await manager.get(api + '/report?station=beirut').expect(403);
+});

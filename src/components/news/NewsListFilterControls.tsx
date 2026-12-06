@@ -30,6 +30,12 @@ interface NewsListFilterControlsProps {
   onResetPreferences: () => void;
 }
 
+export const newsPriorityFilterOptions = [
+  { value: 'CRITICAL', label: 'عاجل وفوري' }, { value: 'URGENT', label: 'عاجل جداً' },
+  { value: 'HIGH', label: 'أولوية عالية' }, { value: 'MEDIUM', label: 'متوسط' },
+  { value: 'NORMAL', label: 'عادي' }, { value: 'LOW', label: 'منخفض' },
+] as const;
+
 const columnLabels: Record<NewsColumn, string> = {
   category: 'القسم',
   priority: 'الأولوية',
@@ -77,7 +83,8 @@ export const NewsListFilterControls: React.FC<NewsListFilterControlsProps> = ({
       <div className="flex items-center gap-1.5 text-xs text-slate-600">
         <label htmlFor="news-list-priority-select">الأولوية:</label>
         <select id="news-list-priority-select" value={selectedPriority} onChange={e => onPriorityChange(e.target.value)} className="min-h-11 px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-medium transition-all">
-          <option value="ALL">جميع الأولويات</option><option value="CRITICAL">عاجل وفوري</option><option value="URGENT">عاجل جداً</option><option value="HIGH">أولوية عالية</option><option value="MEDIUM">متوسط</option><option value="NORMAL">عادي</option><option value="LOW">منخفض</option>
+          <option value="ALL">جميع الأولويات</option>
+          {newsPriorityFilterOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
       <details className="basis-full border-t border-slate-200 pt-2">

@@ -8,6 +8,7 @@ export interface ConfirmOptions {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  focusCancel?: boolean;
   /** Red confirm button for destructive actions (delete, end broadcast…). */
   danger?: boolean;
 }
@@ -72,8 +73,41 @@ export function confirmNamedChanges(changes: readonly string[], danger = false):
     message: changes.join('\n'),
     confirmLabel: 'تأكيد التغييرات',
     cancelLabel: 'إلغاء',
+    focusCancel: true,
     danger,
   });
+}
+
+/** Summarize the changes that can affect how a saved list is used across the app. */
+export function describeNamedRows(
+  before: readonly { id: string; name: string; archived?: boolean }[],
+  after: readonly { id: string; name: string; archived?: boolean }[],
+  entity: string,
+  ordered = false,
+) {
+  const afterById = new Map(after.map(item => [item.id, item]));
+  const beforeById = new Map(before.map(item => [item.id, item]));
+  const changes: string[] = [];
+  let destructive = false;
+  for (const old of before) {
+    const next = afterById.get(old.id);
+    if (!next) {
+      changes.push('حذف ' + entity + ' «' + old.name + '».');
+      destructive = true;
+      continue;
+    }
+    if (old.name !== next.name) changes.push('إعادة تسمية ' + entity + ' «' + old.name + '» إلى «' + next.name + '».');
+    if (Boolean(old.archived) !== Boolean(next.archived)) {
+      changes.push((next.archived ? 'أرشفة ' : 'إعادة تفعيل ') + entity + ' «' + next.name + '».');
+    }
+  }
+  if (ordered) {
+    const retained = before.filter(item => afterById.has(item.id));
+    if (after.filter(item => beforeById.has(item.id)).some((item, index) => item.id !== retained[index].id)) {
+      changes.push('اعتماد ترتيب العرض الجديد.');
+    }
+  }
+  return { changes, destructive };
 }
 
 /** A message that needs acknowledging (use notify() for ordinary errors). */

@@ -24,8 +24,8 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
   const [value, setValue] = useState(prompt?.defaultValue ?? '');
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
-  const opts = req.options as any;
-  const danger = req.kind === 'confirm' && !!opts.danger;
+  const opts = req.options;
+  const danger = req.kind === 'confirm' && !!req.options.danger;
   const invalid = !!prompt?.required && !prompt.copyOnly && !value.trim();
 
   const cancel = () => settleDialog(req.id, req.kind === 'confirm' ? false : req.kind === 'prompt' ? (prompt?.copyOnly ? value : null) : undefined);
@@ -40,7 +40,10 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
   useModalFocus(true, boxRef, {
     close: cancel,
     global: true,
-    initialFocus: () => prompt ? inputRef.current : danger ? cancelRef.current : confirmRef.current,
+    initialFocus: () => {
+      if (prompt) return inputRef.current;
+      return req.kind === 'confirm' && (danger || req.options.focusCancel) ? cancelRef.current : confirmRef.current;
+    },
   });
 
   const Icon = req.kind === 'alert' ? Info : danger ? AlertTriangle : HelpCircle;
@@ -76,7 +79,7 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
               {title}
             </h2>
             {opts.message && (
-              <p id={descId} className="text-xs text-slate-600 leading-relaxed whitespace-pre-line">
+              <p id={descId} className="text-sm text-slate-700 leading-relaxed whitespace-pre-line wrap-anywhere">
                 {opts.message}
               </p>
             )}
@@ -138,7 +141,7 @@ const DialogView: React.FC<{ req: DialogRequest }> = ({ req }) => {
         <div className="flex flex-wrap justify-end gap-2">
           {(req.kind === 'confirm' || (req.kind === 'prompt' && !prompt?.copyOnly)) && (
             <button type="button" ref={cancelRef} onClick={cancel} className="min-h-11 px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50">
-              {opts.cancelLabel || 'إلغاء'}
+              {(req.kind === 'prompt' ? undefined : req.options.cancelLabel) || 'إلغاء'}
             </button>
           )}
           <button

@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { FormDraftStatus } from '../../hooks/useFormDraft';
 
-export function FormSaveBar({ children, draft, status, error, saving, docked = true }: {
+export function FormSaveBar({ children, draft, status, statusLabel, error, saving, docked = true }: {
   children: ReactNode;
   draft?: FormDraftStatus;
   status?: string;
+  statusLabel?: string;
   error?: string;
   saving?: boolean;
   docked?: boolean;
@@ -32,7 +33,7 @@ export function FormSaveBar({ children, draft, status, error, saving, docked = t
     : draft?.dirty || draft?.recovered ? 'مسودة محفوظة على هذا الجهاز' : status);
   return (
     <div data-form-save-bar className={`flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-200 bg-white py-2 ${docked && !keyboardOpen ? 'sticky bottom-0 z-20' : ''}`}>
-      {feedback && <p role={!saving && (error || draft?.error) ? 'alert' : 'status'}
+      {feedback && <p role={!saving && (error || draft?.error) ? 'alert' : 'status'} aria-label={statusLabel}
         className={'min-w-0 text-xs [overflow-wrap:anywhere] ' + (!saving && (error || draft?.error) ? 'font-semibold text-rose-700' : 'text-slate-700')}>{feedback}</p>}
       <div className="ms-auto flex min-w-0 flex-wrap items-center gap-2">{children}</div>
     </div>

@@ -1,4 +1,6 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
+import { confirmNamedChanges } from '../../services/dialogs';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { notify } from '../../services/notify';
@@ -39,9 +41,10 @@ export function stationHierarchyRows(stations: readonly Station[]) {
   return rows;
 }
 
-export function StationHierarchyFields({ station, stations, onChange }: {
+export function StationHierarchyFields({ station, stations, onChange, moveOnly }: {
   station: Station;
   stations: readonly Station[];
+  moveOnly?: boolean;
   onChange: (changes: Pick<Station, 'kind' | 'parentStationId'>) => void;
 }) {
   const fieldId = useId();
@@ -51,14 +54,14 @@ export function StationHierarchyFields({ station, stations, onChange }: {
   const eligibleParents = stations.filter(peer => peer.id !== station.id && peer.kind !== 'field' && !descendants.has(peer.id));
   const isField = station.kind === 'field';
   return <div className="grid gap-3 sm:grid-cols-2">
-    <label htmlFor={typeId} className="space-y-1 text-xs font-bold text-slate-800">
+    {!moveOnly && <label htmlFor={typeId} className="space-y-1 text-xs font-bold text-slate-800">
       <span>نوع الموقع</span>
       <select id={typeId} value={isField ? 'field' : 'station'} disabled={!!station.isMain} className={input}
         onChange={event => onChange({ kind: event.target.value === 'field' ? 'field' : undefined })}>
         <option value="station">محطة</option>
         <option value="field" disabled={descendants.size > 0 || eligibleParents.length === 0}>نقطة ميدانية</option>
       </select>
-    </label>
+    </label>}
     <label htmlFor={parentId} className="space-y-1 text-xs font-bold text-slate-800">
       <span>المحطة الأم</span>
       <select id={parentId} value={station.parentStationId || ''} disabled={!!station.isMain} required={isField} className={input}
@@ -70,17 +73,22 @@ export function StationHierarchyFields({ station, stations, onChange }: {
   </div>;
 }
 
-export function StationNetworkEditor({ station, stations, onClose }: {
+export function StationNetworkEditor({ station, stations, onClose, moveOnly, onDraftChange }: {
   station: Station;
   stations: readonly Station[];
   onClose: () => void;
+  moveOnly?: boolean;
+  onDraftChange: (state: { dirty: boolean; busy: boolean }) => void;
 }) {
   const formId = useId();
   const [baseline] = useState(() => JSON.stringify(stationsOf(apiService.getSettings())));
   const [draft, setDraft] = useState(station);
+  const [original] = useState(station);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const dirty = JSON.stringify(draft) !== JSON.stringify(station);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(original);
+  useSettingsFormGuard(dirty, saving, onClose);
+  useEffect(() => onDraftChange({ dirty, busy: saving }), [dirty, saving, onDraftChange]);
   const peers = stations.filter(peer => peer.id !== station.id && !peer.isMain);
   const canOpenLinks = !draft.parentStationId && draft.kind !== 'field';
   const openLinks = canOpenLinks && draft.linkedIds === undefined;
@@ -104,6 +112,17 @@ export function StationNetworkEditor({ station, stations, onClose }: {
     setSaving(true);
     setError('');
     try {
+      const changes: string[] = [];
+      if (draft.name.trim() !== original.name) changes.push('إعادة تسمية «' + original.name + '» إلى «' + draft.name.trim() + '».');
+      if (draft.parentStationId !== original.parentStationId) {
+        const parent = latest.find(peer => peer.id === draft.parentStationId);
+        changes.push('نقل «' + draft.name.trim() + '» إلى «' + (parent?.name ?? 'المستوى الرئيسي') + '».');
+      }
+      if (!await confirmNamedChanges(changes)) return;
+      if (JSON.stringify(stationsOf(apiService.getSettings())) !== baseline) {
+        setError('تغيّرت المحطات أثناء المراجعة. أغلق المحرر وافتحه مجددًا.');
+        return;
+      }
       apiService.saveSettings({ stations: next });
       const result = await dataStore.awaitWrite('settings', SINGLETON_ID);
       if (!result.ok) throw new Error(result.message || 'لم يؤكد الخادم حفظ المحطة');
@@ -118,7 +137,8 @@ export function StationNetworkEditor({ station, stations, onClose }: {
 
   return <form onSubmit={save} aria-label="تحرير المحطة في الخريطة" className="border-t border-slate-200 p-4">
     <fieldset disabled={saving} className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <h5 className="text-sm font-bold text-slate-900">{moveOnly ? 'نقل ' : 'تعديل '}{original.name}</h5>
+      {!moveOnly && <div className="grid gap-3 sm:grid-cols-2">
         <label htmlFor={formId} className="space-y-1 text-xs font-bold text-slate-800">
           <span>اسم المحطة</span>
           <input id={formId} required maxLength={60} className={input} value={draft.name}
@@ -129,9 +149,9 @@ export function StationNetworkEditor({ station, stations, onClose }: {
             onChange={event => setDraft({ ...draft, isMain: event.target.checked })} />
           تعيينها محطة رئيسية
         </label>
-      </div>
-      <StationHierarchyFields station={draft} stations={stations} onChange={changes => setDraft(current => ({ ...current, ...changes }))} />
-      {!draft.isMain && <fieldset className="space-y-2">
+      </div>}
+      <StationHierarchyFields station={draft} stations={stations} moveOnly={moveOnly} onChange={changes => setDraft(current => ({ ...current, ...changes }))} />
+      {!moveOnly && !draft.isMain && <fieldset className="space-y-2">
         <legend className="text-xs font-bold text-slate-800">روابط التعاون الصادرة من هذه المحطة</legend>
         {canOpenLinks && <label className="flex min-h-11 items-center gap-2 text-sm">
           <input type="checkbox" checked={openLinks} onChange={event => setDraft({ ...draft, linkedIds: event.target.checked ? undefined : [] })} />

@@ -62,6 +62,7 @@ test('station settings create and move branches and field points with a distinct
     });
 
     await openSettingsSection(page, 'الهيكل التنظيمي');
+    await page.getByRole('button', { name: 'خريطة المحطات', exact: true }).click();
     const chart = page.getByRole('region', { name: 'خريطة تعاون المحطات' });
     await expect(chart.getByText(/الخطوط المتصلة.*تبعية/)).toBeVisible();
     await chart.getByRole('button', { name: 'عرض الخريطة' }).click();
@@ -75,6 +76,9 @@ test('station settings create and move branches and field points with a distinct
     await expect(chartParent).toHaveValue(branch.id);
     await chartParent.selectOption('gaza');
     await edit.getByRole('button', { name: 'حفظ المحطة' }).click();
+    const stationReview = page.getByRole('alertdialog', { name: 'تأكيد التغييرات' });
+    await expect(stationReview).toContainText('غزة');
+    await stationReview.getByRole('button', { name: 'تأكيد التغييرات' }).click();
     await expect(edit).toHaveCount(0);
     const edited = await persisted();
     expect(edited.find((station: { id: string }) => station.id === field.id)).toMatchObject({

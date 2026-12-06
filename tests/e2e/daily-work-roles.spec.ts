@@ -5,7 +5,8 @@ import { REQUEST_TYPES } from '../../src/shared/production';
 test('the editorial dashboard opens a story by keyboard', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'editor@akhbar.tv');
   try {
-    await page.getByRole('button', { name: 'مسودات قيد العمل', exact: false }).first().click();
+    const queue = page.getByRole('region', { name: 'طوابير سير العمل التحريري' });
+    await queue.getByRole('tab', { name: /مسودات قيد العمل/ }).click();
     const story = page.getByRole('button', { name: /بطولات التنس العالمية/ });
     await expect(story).toBeVisible();
     await story.focus();

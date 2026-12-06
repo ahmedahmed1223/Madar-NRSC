@@ -96,7 +96,7 @@ export function recordReader(db: NewsroomDatabase, auth: AuthContext, scope: Foc
       const match = bindings.find(item => fieldLink && work || (!focus.stationIds.length || !!item.stationId && focus.stationIds.includes(item.stationId)) &&
         (!focus.departmentIds.length || !!item.departmentId && focus.departmentIds.includes(item.departmentId)));
       return match ? { kind, recordId, title, status, path, ...match, dueAt: data.dueAt || data.dueDate,
-        date: data.workDate || data.date || data.broadcastDate || data.createdAt, ...(inherited ? { inherited } : {}) } : null;
+        date: data.workDate || data.date || data.broadcastDate || data.createdAt || parent?.broadcastDate || parent?.date, ...(inherited ? { inherited } : {}) } : null;
     };
     return { data, canChange, view };
   };
@@ -114,3 +114,37 @@ export const linkTotals = (links: WorkFocusLink[], today: string) => {
   }
   return { linked: links.length, completed, approved, overdue };
 };
+
+/** Match the visible direct, custom field, and inherited links once per record. */
+export function linksForFocus(db: NewsroomDatabase, reader: ReturnType<typeof recordReader>, focus: WorkFocus, direct: FocusTarget[]) {
+  const visible = new Set<string>();
+  const links = direct.flatMap(target => {
+    const item = reader(target)?.view(focus);
+    if (!item) return [];
+    visible.add(targetKey(target));
+    return [item];
+  });
+  for (const row of db.workLogEntriesForFocusField(focus.id)) {
+    const target = { kind: 'workLogEntries', recordId: row.id } as const;
+    if (visible.has(targetKey(target))) continue;
+    const item = reader(target, row.d)?.view(focus, false, true);
+    if (!item) continue;
+    visible.add(targetKey(target));
+    links.push(item);
+  }
+  if (visible.size && direct.some(target => target.kind !== 'workLogEntries' && visible.has(targetKey(target)))) {
+    for (const row of db.workLogEntriesForFocusSources(direct.filter(target => visible.has(targetKey(target))).map(target => target.recordId))) {
+      const original = sourceTarget(row.d.source);
+      const target = { kind: 'workLogEntries', recordId: row.id } as const;
+      const day = row.d.workDate;
+      if (!original || !visible.has(targetKey(original)) || visible.has(targetKey(target)) ||
+        typeof day !== 'string' || day < focus.startsOn || day > focus.endsOn) continue;
+      const item = reader(target, row.d)?.view(focus, true);
+      if (item) {
+        visible.add(targetKey(target));
+        links.push(item);
+      }
+    }
+  }
+  return links;
+}

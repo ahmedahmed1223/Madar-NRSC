@@ -46,6 +46,9 @@ test('administrator explores station cooperation and switches organizational vie
     const editor = map.getByRole('form', { name: 'تحرير المحطة في الخريطة' });
     await editor.getByLabel('اسم المحطة').fill('بيروت التحرير');
     await editor.getByRole('button', { name: 'حفظ المحطة', exact: true }).click();
+    const rename = page.getByRole('alertdialog', { name: 'تأكيد التغييرات' });
+    await expect(rename).toContainText('بيروت التحرير');
+    await rename.getByRole('button', { name: 'تأكيد التغييرات' }).click();
     await expect(map.getByRole('button', { name: /بيروت التحرير/ })).toBeVisible();
     const edited = await (await page.request.get('/api/v1/data')).json();
     expect(edited.collections.settings[0].d.stations.find((station: { id: string }) => station.id === 'beirut').name).toBe('بيروت التحرير');

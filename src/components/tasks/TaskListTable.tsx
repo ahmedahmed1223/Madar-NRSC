@@ -1,3 +1,5 @@
+import { TableColumnFilter } from '../common/TableColumnFilter';
+import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { taskAssigneeId } from '../../shared/assignedWork';
 import React, { useState } from 'react';
 import { Edit2, PanelLeftOpen, Paperclip, Trash2 } from 'lucide-react';
@@ -31,6 +33,7 @@ interface TaskListTableProps {
   sort: TaskSort;
   searchQuery: string;
   selectedStatus: string;
+  onStatusChange: (status: string) => void;
   period: TaskPeriod;
   mineOnly: boolean;
   assignedOnly: boolean;
@@ -65,6 +68,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   sort,
   searchQuery,
   selectedStatus,
+  onStatusChange,
   period,
   mineOnly,
   assignedOnly,
@@ -280,7 +284,8 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
           </button>
         </div>
       )}
-      <table role="table" className="@max-[54rem]/task-list:block w-full text-start text-xs">
+      <div className="max-w-full overflow-x-auto">
+      <SizedTable preference="tasks" role="table" className="@max-[54rem]/task-list:block w-full text-start text-xs">
         <thead role="rowgroup" className="@max-[54rem]/task-list:sr-only">
           <tr role="row" className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
             {canAssign && (
@@ -295,12 +300,14 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                 />
               </th>
             )}
-            <th role="columnheader" scope="col" className="py-3 px-4">عنوان المهمة</th>
-            <th role="columnheader" scope="col" className="py-3 px-3">الأولوية</th>
-            <th role="columnheader" scope="col" className="py-3 px-3">المسؤول المكلف</th>
-            <th role="columnheader" scope="col" className="py-3 px-3">تاريخ الاستحقاق</th>
-            <th role="columnheader" scope="col" className="py-3 px-3">الحالة</th>
-            <th role="columnheader" scope="col" className="py-3 px-4 text-center">إجراءات</th>
+            <th role="columnheader" scope="col" className="py-3 px-4" aria-label="عنوان المهمة">عنوان المهمة<TableSizeGrip axis="column" id="title" label="عنوان المهمة" className="lg:@min-[54rem]/task-list:flex" min={160} /></th>
+            <th role="columnheader" scope="col" className="py-3 px-3" aria-label="الأولوية">الأولوية<TableSizeGrip axis="column" id="priority" label="الأولوية" className="lg:@min-[54rem]/task-list:flex" /></th>
+            <th role="columnheader" scope="col" className="py-3 px-3" aria-label="المسؤول المكلف">المسؤول المكلف<TableSizeGrip axis="column" id="assignee" label="المسؤول المكلف" className="lg:@min-[54rem]/task-list:flex" /></th>
+            <th role="columnheader" scope="col" className="py-3 px-3" aria-label="تاريخ الاستحقاق">تاريخ الاستحقاق<TableSizeGrip axis="column" id="due" label="تاريخ الاستحقاق" className="lg:@min-[54rem]/task-list:flex" min={112} /></th>
+            <th role="columnheader" scope="col" className="py-3 px-3" aria-label="الحالة">الحالة<TableColumnFilter label="حالة المهمة" value={selectedStatus} allLabel="كل الحالات"
+              options={TASK_STATUS_OPTIONS} onChange={onStatusChange} className="lg:@min-[54rem]/task-list:inline-flex" />
+              <TableSizeGrip axis="column" id="status" label="الحالة" className="lg:@min-[54rem]/task-list:flex" min={112} /></th>
+            <th role="columnheader" scope="col" className="py-3 px-4 text-center" aria-label="إجراءات">إجراءات<TableSizeGrip axis="column" id="actions" label="إجراءات" className="lg:@min-[54rem]/task-list:flex" min={132} /></th>
           </tr>
         </thead>
         <tbody role="rowgroup" className="@max-[54rem]/task-list:block divide-y divide-slate-200">
@@ -331,6 +338,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                 </td>
               )}
               <td role="cell" className="min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 @min-[54rem]/task-list:py-3 font-bold text-slate-800 wrap-anywhere">
+                <TableSizeGrip axis="row" id={t.id} label={t.title} className="lg:@min-[54rem]/task-list:flex" />
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
@@ -421,7 +429,8 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             </tr>
           ))}
         </tbody>
-      </table>
+      </SizedTable>
+      </div>
       {!focusId && <TaskResultsPager {...taskListPage} pageSize={pageSize} onPageSize={onPageSize} canLoadMore={canLoadMore}
         onLoadMore={() => searchQuery.trim() ? dataStore.loadMoreSearchCollection('tasks', searchQuery) : dataStore.loadMoreCollection('tasks')} />}
     </div>

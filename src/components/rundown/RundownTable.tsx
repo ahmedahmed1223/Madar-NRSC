@@ -1,3 +1,4 @@
+import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { newId } from '../../shared/ids';
 import { previewWorkspacePage } from '../../services/documents/printPreview';
 import { matchesQuery } from '../../shared/search';
@@ -411,20 +412,20 @@ export const RundownTable: React.FC<RundownTableProps> = ({
       <SortableScope onDrop={dropSegment} disabled={!canEdit}>
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
-          <table className="w-full text-right text-xs">
+          <SizedTable preference="episode-rundown" className="w-full text-right text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="py-3 px-2.5 w-12 text-center">#</th>
                 <th className="py-3 px-2.5 w-10 text-center">تمت</th>
-                <th className="py-3 px-3 min-w-[12rem]">الفقرة</th>
-                <th className="py-3 px-2.5">النوع</th>
-                <th className="py-3 px-2.5 font-mono text-center">البداية</th>
-                <th className="py-3 px-2.5 font-mono text-center">المدة</th>
-                <th className="py-3 px-2.5 font-mono text-center hidden 2xl:table-cell">النهاية</th>
-                <th className="py-3 px-2.5 min-w-[7.5rem]">المذيع / الضيف</th>
-                <th className="py-3 px-2.5 min-w-[7rem]">ملاحظات ومواد</th>
-                <th className="py-3 px-2.5">الجاهزية</th>
-                {canEdit && <th className="py-3 px-2.5 text-center w-28">إجراءات</th>}
+                <th className="py-3 px-3 min-w-[12rem]" aria-label="الفقرة">الفقرة<TableSizeGrip axis="column" id="title" label="الفقرة" min={144} /></th>
+                <th className="py-3 px-2.5" aria-label="النوع">النوع<TableSizeGrip axis="column" id="kind" label="النوع" /></th>
+                <th className="py-3 px-2.5 font-mono text-center" aria-label="البداية">البداية<TableSizeGrip axis="column" id="start" label="البداية" /></th>
+                <th className="py-3 px-2.5 font-mono text-center" aria-label="المدة">المدة<TableSizeGrip axis="column" id="duration" label="المدة" /></th>
+                <th className="py-3 px-2.5 font-mono text-center hidden 2xl:table-cell" aria-label="النهاية">النهاية<TableSizeGrip axis="column" id="end" label="النهاية" /></th>
+                <th className="py-3 px-2.5 min-w-[7.5rem]" aria-label="المذيع / الضيف">المذيع / الضيف<TableSizeGrip axis="column" id="presenter" label="المذيع / الضيف" min={104} /></th>
+                <th className="py-3 px-2.5 min-w-[7rem]" aria-label="ملاحظات ومواد">ملاحظات ومواد<TableSizeGrip axis="column" id="media" label="ملاحظات ومواد" min={104} /></th>
+                <th className="py-3 px-2.5" aria-label="الجاهزية">الجاهزية<TableSizeGrip axis="column" id="ready" label="الجاهزية" /></th>
+                {canEdit && <th className="py-3 px-2.5 text-center w-28" aria-label="إجراءات">إجراءات<TableSizeGrip axis="column" id="actions" label="إجراءات" min={120} /></th>}
               </tr>
             </thead>
             <SortableList id="rundown" as="tbody" className="divide-y divide-slate-100 text-slate-800">
@@ -500,7 +501,8 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                             محور {topics.findIndex((t) => t.id === seg.topicId) + 1}: {topics.find((t) => t.id === seg.topicId)?.title}
                           </div>
                         )}
-                        <div className="font-bold text-slate-800 text-sm">{seg.title}</div>
+                        <div className="font-bold text-slate-800 text-sm [overflow-wrap:anywhere]">{seg.title}</div>
+                        <TableSizeGrip axis="row" id={seg.id} label={seg.title} />
                         {seg.newsId && RbacService.hasPermission(apiService.getCurrentUser(), 'news.view') && apiService.getNewsCorrections().some(r => r.newsId === seg.newsId) && <a href={`/news/${encodeURIComponent(seg.newsId)}`} className="inline-flex min-h-11 items-center text-xs text-rose-700 underline">تصحيح مسجل</a>}
                         {seg.scriptText && (
                           <p className="text-2xs text-slate-500 line-clamp-1 mt-0.5" title={seg.scriptText}>
@@ -664,7 +666,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
                 })
               )}
             </SortableList>
-          </table>
+          </SizedTable>
         </div>
       </div>
       </SortableScope>

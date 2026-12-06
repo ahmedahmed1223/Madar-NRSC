@@ -1031,8 +1031,14 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 </span>
               )}
               {reviewMode && <span className="text-xs text-slate-600">زمن الإلقاء: <strong className="text-slate-800">{textStats.label}</strong></span>}
+            </div>
+          </div>
+        </div>
+
+        {/* Action Buttons (only what the server will accept) */}
+        <div ref={actionBarRef} role="toolbar" aria-label="إجراءات تحرير الخبر" className="fixed sm:static bottom-0 inset-x-0 sm:inset-auto z-30 bg-white border-t sm:border-t-0 border-slate-200 p-3 sm:p-0 flex flex-wrap items-center gap-2 shadow-md sm:shadow-none" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
               {!ro && (
-                <div role="status" aria-live="polite" className="flex items-center gap-1.5 text-xs text-slate-600 font-medium">
+                <div role="status" aria-live="polite" aria-label="حالة حفظ الخبر" className="flex w-full min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-700 sm:justify-end">
                   {saving ? 'جارٍ الحفظ على الخادم...' : saveState === 'queued' && !isDirty ? 'غير متصل: محفوظ على جهازك وسيُرسل عند عودة الاتصال' : saveState === 'failed' ? 'تعذر الحفظ؛ تعديلاتك باقية في المحرر' : saveState === 'saved' && !isDirty ? 'تم الحفظ على الخادم' : draftSavedMinute !== null && isDirty && !draftStorageFailed ? (
                     <>
                       <CheckCircle className="w-3 h-3 text-amber-500" />
@@ -1041,12 +1047,6 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                   ) : isDirty ? 'تغييرات غير محفوظة' : newsItem?.id ? 'لا توجد تغييرات غير محفوظة' : null}
                 </div>
               )}
-            </div>
-          </div>
-        </div>
-
-        {/* Action Buttons (only what the server will accept) */}
-        <div ref={actionBarRef} role="toolbar" aria-label="إجراءات تحرير الخبر" className="fixed sm:static bottom-0 inset-x-0 sm:inset-auto z-30 bg-white border-t sm:border-t-0 border-slate-200 p-3 sm:p-0 flex flex-wrap items-center gap-2 shadow-md sm:shadow-none" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
           {reviewMode ? (
             <>
               {transitions.includes('APPROVED') && (

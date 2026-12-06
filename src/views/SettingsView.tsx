@@ -5,7 +5,7 @@ import { SettingsFormGuardContext, type SettingsFormState } from '../hooks/useSe
 import { sourceTypeLabel, SOURCE_TYPE_SUGGESTIONS, RELIABILITY_OPTIONS, sameName } from '../shared/sourceLabels';
 import { StationDateTimeSettings } from '../components/common/DateTimePrefs';
 import { RbacService } from '../services/rbacService';
-import { confirmDialog } from '../services/dialogs';
+import { confirmDialog, confirmNamedChanges } from '../services/dialogs';
 import { notify } from '../services/notify';
 import { FormPage } from '../components/common/FormPage';
 import { CgSettingsView } from './CgSettingsView';
@@ -504,19 +504,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!editingCategory || !editNameAr.trim() || savingCategory) return;
 
     setSavingCategory(true);
-    const saved = await saveCategory({
-      id: editingCategory.id,
-      nameAr: editNameAr.trim(),
-      parentId: editParentId || null,
-      nameEn: editNameEn.trim() || editNameAr.trim(),
-      slug: editSlug.trim() || editNameAr.trim().toLowerCase().replace(/\s+/g, '-'),
-      color: editColor,
-      colorCode: editColor,
-      description: editDesc.trim(),
-      orderIndex: editingCategory.orderIndex,
-    });
-    setSavingCategory(false);
-    if (saved) setEditingCategory(null);
+    try {
+      const changes: string[] = [];
+      if (editingCategory.nameAr !== editNameAr.trim()) {
+        changes.push('إعادة تسمية التصنيف «' + editingCategory.nameAr + '» إلى «' + editNameAr.trim() + '».');
+      }
+      if ((editingCategory.parentId || '') !== editParentId) {
+        const parent = categories.find(category => category.id === editParentId);
+        changes.push('نقل التصنيف «' + editNameAr.trim() + '» إلى «' + (parent?.nameAr ?? 'المستوى الرئيسي') + '».');
+      }
+      if (!await confirmNamedChanges(changes)) return;
+      const current = apiService.getCategories().find(category => category.id === editingCategory.id);
+      if (!current || JSON.stringify(current) !== JSON.stringify(editingCategory)) {
+        notify({ type: 'warning', message: 'تغيّر التصنيف منذ فتحه. أعد فتحه لمراجعة أحدث نسخة.' });
+        return;
+      }
+      const saved = await saveCategory({
+        id: editingCategory.id,
+        nameAr: editNameAr.trim(),
+        parentId: editParentId || null,
+        nameEn: editNameEn.trim() || editNameAr.trim(),
+        slug: editSlug.trim() || editNameAr.trim().toLowerCase().replace(/\s+/g, '-'),
+        color: editColor,
+        colorCode: editColor,
+        description: editDesc.trim(),
+        orderIndex: editingCategory.orderIndex,
+      });
+      if (saved) setEditingCategory(null);
+    } finally {
+      setSavingCategory(false);
+    }
   };
 
   // Move a category one step up or down the editorial order: swap orderIndex with its neighbour.
@@ -539,6 +556,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     setReordering(true);
     try {
+      const baseline = JSON.stringify(apiService.getCategories());
+      const first = direction < 0 ? cat.nameAr : neighbour.nameAr;
+      const second = direction < 0 ? neighbour.nameAr : cat.nameAr;
+      if (!await confirmNamedChanges(['عرض «' + first + '» قبل «' + second + '» في ترتيب التصنيفات.'])) return;
+      if (JSON.stringify(apiService.getCategories()) !== baseline) throw new Error('تغيّرت التصنيفات أثناء المراجعة. اختر الترتيب مجددًا.');
       const saved = changes.map((change) => apiService.saveCategory(change));
       const outcomes = await Promise.all(saved.map((c) => dataStore.awaitWrite('categories', c.id)));
       const failed = outcomes.find((o) => !o.ok);
@@ -647,11 +669,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="grid min-w-0 items-start gap-4 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]">
       <SettingsNav
         section={section}
-        onChange={async (next) => {
-          if (!await chooseSection(next) || !settingsSearch.trim()) return;
-          setSettingsSearch('');
-          requestAnimationFrame(() => {
-            settingsContent.current?.scrollIntoView({ block: 'nearest' });
+        onChange={async (next, focusContent) => {
+          if (!await chooseSection(next)) return;
+          if (settingsSearch.trim()) setSettingsSearch('');
+          if (focusContent) requestAnimationFrame(() => {
+            settingsContent.current?.scrollIntoView({ block: 'start' });
             settingsContent.current?.focus({ preventScroll: true });
           });
         }}
@@ -662,7 +684,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onQuery={setSettingsSearch}
       />
       <SettingsFormGuardContext.Provider value={stagedForms}>
-      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 space-y-5 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
+      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 scroll-mt-[calc(var(--workspace-toolbar-height)+0.75rem)] space-y-5 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
       {isSaved && !dirty && (section === 'station' || section === 'editorial') && (
         <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />

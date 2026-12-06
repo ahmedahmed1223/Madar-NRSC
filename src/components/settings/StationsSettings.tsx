@@ -4,22 +4,21 @@ import { useEffect, useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
-import { confirmDialog, confirmNamedChanges } from '../../services/dialogs';
+import { confirmDialog, confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
 import { SINGLETON_ID } from '../../shared/collections';
 import { newId } from '../../shared/ids';
 import { MAX_STEP_TYPES, stepTypesError, stepTypesOf, type StepType } from '../../shared/productionCards';
 import { countLabel } from '../../shared/arabicPlural';
 import { MAX_STATION_GROUPS, MAX_STATIONS, stationGroupsError, stationGroupsOf, stationScope, stationsError, stationsOf, type Station, type StationGroup } from '../../shared/stations';
+import { HierarchyOrderButtons, hierarchyNeighbour, swapHierarchyItems } from '../common/HierarchyOrderButtons';
 import { StationHierarchyFields, stationHierarchyRows, stationSiteLabel } from './StationNetworkEditor';
 
-const CHILDREN_REMOVAL = 'انقل الفروع والنقاط الميدانية التابعة إلى محطة أخرى ثم أعد محاولة الحذف.';
+import { STATION_REMOVAL_CHILDREN, StationRemovalDialog } from './StationRemovalDialog';
 const CHILD_ACTION = 'min-h-11 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50';
 const INPUT = 'w-full min-h-11 px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm text-slate-900';
 const COLLEAGUES = { one: 'زميل واحد', two: 'زميلان', few: 'زملاء', many: 'زميلاً', zero: 'لا زملاء' };
 const TYPE_ROW = 'grid grid-cols-[minmax(0,1fr)_6rem_2.75rem] sm:grid-cols-[minmax(0,1fr)_6rem_7.5rem_2.75rem] gap-2';
 const STEPS = { one: 'خطوة واحدة', two: 'خطوتان', few: 'خطوات', many: 'خطوة' };
-
-type Usage = Awaited<ReturnType<typeof apiService.getStationUsage>>;
 
 /** How many card steps (finished ones included) use each step type: deleting a used type changes history and workload points. */
 function stepTypeUsage(): Map<string, number> {
@@ -42,12 +41,12 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  const [removal, setRemoval] = useState<{ station: Station; usage: Usage | null; replacementId: string; error: string; busy: boolean } | null>(null);
+  const [removal, setRemoval] = useState<Station>();
   const dirty = JSON.stringify({ stations, groups, types }) !== baseline;
-  useSettingsFormGuard(dirty, saving || !!removal?.busy);
-  const savedStations = (JSON.parse(baseline).stations as Station[]) || [];
+  const previous = JSON.parse(baseline) as { stations: Station[]; groups: StationGroup[]; types: StepType[] };
+  const savedStations = previous.stations;
   const discard = () => {
-    if (saving || removal?.busy) return;
+    if (saving) return;
     const initial = JSON.parse(baseline) as { stations: Station[]; groups: StationGroup[]; types: StepType[] };
     setStations(initial.stations);
     setGroups(initial.groups);
@@ -55,6 +54,7 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
     setSaved(false);
     setError('');
   };
+  useSettingsFormGuard(dirty, saving, discard);
   const members = (id: string) => apiService.getUsers().filter((u) => u.stationId === id && !u.deletedAt).length;
 
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
@@ -89,9 +89,9 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
     setGroups((list) => list.map((g) => ({ ...g, stationIds: g.stationIds.filter((x) => x !== stationId) })));
   };
 
-  const removeStation = async (station: Station) => {
+  const removeStation = (station: Station) => {
     if (hasDirectChildren(station.id)) {
-      setError(CHILDREN_REMOVAL);
+      setError(STATION_REMOVAL_CHILDREN);
       return;
     }
     // A station added in this form and never saved has nothing attached to it.
@@ -100,38 +100,7 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
       setError('احفظ تعديلاتك الحالية أو تراجع عنها قبل حذف محطة محفوظة.');
       return;
     }
-    setRemoval({ station, usage: null, replacementId: '', error: '', busy: true });
-    try {
-      const usage = await apiService.getStationUsage(station.id);
-      setRemoval({ station, usage, replacementId: '', error: '', busy: false });
-    } catch (err) {
-      setRemoval({ station, usage: null, replacementId: '', error: err instanceof Error ? err.message : 'تعذر قراءة ما يتبع المحطة', busy: false });
-    }
-  };
-
-  const confirmRemoval = async () => {
-    if (!removal?.usage) return;
-    if (hasDirectChildren(removal.station.id)) {
-      setRemoval({ ...removal, error: CHILDREN_REMOVAL });
-      return;
-    }
-    const needsReplacement = removal.usage.members.length > 0 || removal.usage.openSteps.length > 0 || removal.usage.openCardsOwned > 0 || !!removal.usage.localDepartments?.length;
-    if (needsReplacement && !removal.replacementId) {
-      setRemoval({ ...removal, error: 'اختر المحطة التي ينتقل إليها الزملاء والمهام المفتوحة.' });
-      return;
-    }
-    setRemoval({ ...removal, busy: true, error: '' });
-    try {
-      const result = await apiService.removeStation(removal.station.id, removal.replacementId || undefined);
-      reload();
-      setRemoval(null);
-      setSaved(false);
-      setError('');
-      const target = stations.find((s) => s.id === removal.replacementId)?.name;
-      await confirmDialog({ title: `حُذفت محطة ${removal.station.name}`, message: target ? `انتقل ${result.movedUsers} من الزملاء و${result.movedSteps} مهمة مفتوحة إلى ${target}. الأعمال المنجزة تبقى منسوبة إلى «${removal.station.name}» في التقارير.` : 'لم يكن في المحطة زملاء ولا مهام مفتوحة. يبقى اسمها في سجل الأعمال المنجزة.', confirmLabel: 'حسناً', cancelLabel: 'إغلاق' });
-    } catch (err) {
-      setRemoval((r) => (r ? { ...r, busy: false, error: err instanceof Error ? err.message : 'تعذر حذف المحطة' } : r));
-    }
+    setRemoval(station);
   };
 
   const removeType = async (type: StepType) => {
@@ -155,14 +124,22 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
     setSaving(true);
     setError('');
     try {
-      const changes: string[] = [];
+      const stationsReview = describeNamedRows(savedStations, cleanStations, 'محطة', true);
+      const groupsReview = describeNamedRows(previous.groups, cleanGroups, 'مجموعة محطات');
+      const typesReview = describeNamedRows(previous.types, cleanTypes, 'نوع مهمة');
+      const changes = [...stationsReview.changes, ...groupsReview.changes, ...typesReview.changes];
       for (const old of savedStations) {
         const next = cleanStations.find(station => station.id === old.id);
         if (!next) continue;
-        if (old.name !== next.name) changes.push('إعادة تسمية محطة «' + old.name + '» إلى «' + next.name + '».');
         if (old.parentStationId !== next.parentStationId) changes.push('نقل محطة «' + next.name + '» إلى «' + (cleanStations.find(station => station.id === next.parentStationId)?.name ?? 'المستوى الرئيسي') + '».');
       }
-      if (!await confirmNamedChanges(changes)) return;
+      const current = () => {
+        const settings = apiService.getSettings();
+        return JSON.stringify({ stations: stationsOf(settings), groups: stationGroupsOf(settings), types: stepTypesOf(settings) });
+      };
+      if (current() !== baseline) throw new Error('تغيّرت الإعدادات منذ فتحها. أعد فتح القسم لمراجعة أحدث نسخة.');
+      if (!await confirmNamedChanges(changes, groupsReview.destructive || typesReview.destructive)) return;
+      if (current() !== baseline) throw new Error('تغيّرت الإعدادات أثناء المراجعة. أعد فتح القسم ثم حاول مجددًا.');
       apiService.saveSettings({ stations: cleanStations, stationGroups: cleanGroups, cardStepTypes: cleanTypes });
       const result = await dataStore.awaitWrite('settings', SINGLETON_ID);
       if (!result.ok) throw new Error(result.message || 'لم يؤكد الخادم الحفظ');
@@ -178,7 +155,6 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
     }
   };
 
-  const usageCount = removal?.usage ? removal.usage.members.length + removal.usage.openSteps.length + removal.usage.openCardsOwned + (removal.usage.localDepartments?.length || 0) : 0;
   const typeUses = stepTypeUsage();
 
   return (
@@ -202,6 +178,9 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
             const restrictedOthers = others.filter(peer => !scope.has(peer.id));
             const parent = stations.find(peer => peer.id === station.parentStationId);
             const name = station.name || 'محطة بلا اسم';
+            const siblings = stations.filter(item => !item.isMain && item.parentStationId === station.parentStationId);
+            const previous = hierarchyNeighbour(siblings, station.id, -1);
+            const next = hierarchyNeighbour(siblings, station.id, 1);
             return (
               <li key={station.id} data-station-id={station.id} style={{ marginInlineStart: Math.min(depth, 3) * 12 }} className="border border-slate-200 rounded-xl bg-white p-4 space-y-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
@@ -218,7 +197,11 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
                     المحطة الرئيسية
                   </label>
                   <span className="min-h-11 flex items-center text-sm text-slate-600 tabular-nums">{countLabel(members(station.id), COLLEAGUES)}</span>
-                  <button type="button" onClick={() => void removeStation(station)} aria-label={`حذف محطة ${station.name}`} className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-rose-700 hover:border-rose-200 hover:bg-rose-50">
+                  <HierarchyOrderButtons label={name} up={!!previous} down={!!next} onMove={direction => {
+                    const target = direction < 0 ? previous : next;
+                    if (target) setStations(items => swapHierarchyItems(items, station.id, target.id));
+                  }} />
+                  <button type="button" onClick={() => removeStation(station)} aria-label={`حذف محطة ${station.name}`} className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-rose-700 hover:border-rose-200 hover:bg-rose-50">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
@@ -268,57 +251,8 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
         )}
       </fieldset>
 
-      {removal && (
-        <section role="dialog" aria-modal="false" aria-labelledby="station-removal-title" className="border-2 border-rose-200 rounded-2xl bg-rose-50/40 p-4 space-y-3">
-          <h3 id="station-removal-title" className="text-base font-bold text-rose-900">حذف محطة {removal.station.name}</h3>
-          {!removal.usage && removal.busy && <p role="status" className="text-sm text-slate-700">جارٍ جمع ما يتبع المحطة…</p>}
-          {removal.usage && (
-            <>
-              {usageCount === 0 ? (
-                <p className="text-sm text-slate-700">لا زملاء ولا مهام مفتوحة في هذه المحطة. يبقى اسمها في سجل الأعمال المنجزة.</p>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2 text-sm">
-                  <div>
-                    <h4 className="font-bold text-slate-800">الزملاء ({removal.usage.members.length})</h4>
-                    <ul className="list-disc pr-5 text-slate-700 max-h-40 overflow-auto">
-                      {removal.usage.members.map((m) => <li key={m.id}>{m.fullName}</li>)}
-                      {!removal.usage.members.length && <li className="list-none">لا أحد</li>}
-                    </ul>
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-slate-800">المهام المفتوحة ({removal.usage.openSteps.length})</h4>
-                    <ul className="list-disc pr-5 text-slate-700 max-h-40 overflow-auto">
-                      {removal.usage.openSteps.map((s) => <li key={`${s.cardId}-${s.stepId}`}>{s.cardTitle}{s.assigneeName ? ` — ${s.assigneeName}` : ''}</li>)}
-                      {!removal.usage.openSteps.length && <li className="list-none">لا شيء</li>}
-                    </ul>
-                    {removal.usage.openCardsOwned > 0 && <p className="text-xs text-slate-600 mt-1">و{removal.usage.openCardsOwned} تكليفاً جارياً تملكه المحطة.</p>}
-                  </div>
-                </div>
-              )}
-              {!!removal.usage.localDepartments?.length && <p className="text-sm text-slate-700">تنتقل الأقسام المحلية إلى المحطة البديلة ({removal.usage.localDepartments.map(d => d.name).join('، ')}).</p>}
-              {removal.usage.managers.length > 0 && <p className="text-xs text-slate-600">يتابعها {removal.usage.managers.map((m) => m.fullName).join('، ')}؛ تُزال من قائمتهم.</p>}
-              {usageCount > 0 && (
-                <div className="max-w-sm">
-                  <label htmlFor="station-replacement" className="block text-sm font-bold text-slate-700 mb-1">ينتقلون إلى محطة *</label>
-                  <select id="station-replacement" value={removal.replacementId} onChange={(e) => setRemoval({ ...removal, replacementId: e.target.value, error: '' })} className={INPUT}>
-                    <option value="">اختر المحطة البديلة</option>
-                    {stations.filter((s) => s.id !== removal.station.id).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
-                </div>
-              )}
-            </>
-          )}
-          {removal.error && <p role="alert" className="text-sm font-bold text-rose-700">{removal.error}</p>}
-          <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={removal.busy || !removal.usage} onClick={() => void confirmRemoval()} className="min-h-11 px-4 rounded-xl bg-rose-700 text-white text-sm font-bold disabled:opacity-50">
-              {removal.busy && removal.usage ? 'جارٍ الحذف…' : usageCount ? 'نقلهم وحذف المحطة' : 'حذف المحطة'}
-            </button>
-            <button type="button" disabled={removal.busy && !!removal.usage} onClick={() => setRemoval(null)} className="min-h-11 px-4 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-700">
-              تراجع
-            </button>
-          </div>
-        </section>
-      )}
+      {removal && <StationRemovalDialog key={removal.id} station={removal} stations={stations}
+        onClose={() => setRemoval(undefined)} onRemoved={() => { reload(); setRemoval(undefined); }} />}
 
       <fieldset disabled={saving} className="space-y-3">
         <legend className="text-lg font-bold text-slate-900">مجموعات المحطات (المناطق)</legend>
@@ -407,7 +341,7 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
           <Save className="w-4 h-4" aria-hidden="true" />
           {saving ? 'جارٍ الحفظ…' : 'حفظ'}
         </button>
-        <button type="button" disabled={!dirty || saving || !!removal?.busy} onClick={discard}
+        <button type="button" disabled={!dirty || saving} onClick={discard}
           className={CHILD_ACTION + ' disabled:opacity-50'}>إلغاء التعديلات</button>
       </FormSaveBar>
     </form>

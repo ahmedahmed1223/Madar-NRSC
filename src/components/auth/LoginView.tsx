@@ -130,7 +130,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
   };
 
   return (
-    <div className="relative isolate min-h-dvh flex items-center justify-center px-4 py-16 sm:py-12 font-sans" dir="rtl">
+    <div className="relative isolate min-h-dvh flex items-start justify-center px-4 py-16 sm:pb-12 sm:pt-[max(3rem,calc((100dvh-44rem)/2))] font-sans" dir="rtl">
       <div aria-hidden className="theme-fixed absolute inset-0 -z-10 bg-[var(--madar-login-backdrop)]" />
       {/* Appearance before sign-in, in the top corner (the end side), clear of the card. */}
       <div className="absolute top-3 end-3">
@@ -150,30 +150,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
 
         {notice && (
           <div role="status" className="mb-4 p-3 rounded-xl bg-blue-50 border border-blue-200 text-sm text-blue-800 font-semibold">{notice}</div>
-        )}
-
-        {setupError && <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-slate-200 px-3 py-1 text-sm text-slate-700">
-          <span role="status">تعذّر التحقق من حالة التهيئة.</span>
-          <button type="button" onClick={() => { setSetupError(false); setSetupAttempt(attempt => attempt + 1); }}
-            className="min-h-11 font-semibold text-blue-700 hover:underline">إعادة فحص التهيئة</button>
-        </div>}
-
-        {setupMode && (
-          <LoginSetupPanel mode={setupMode} open={setupOpen} disabled={isSubmitting || savingAdministrator}
-            onToggle={() => { setSetupOpen(!setupOpen); if (setupMode === 'demo') setDemoOpen(true); }}>
-            {creatingAdministrator && <FirstAdministratorForm saving={savingAdministrator} onSavingChange={setSavingAdministrator} onCreated={(mail, pass) => {
-              setSetupMode(null);
-              setSetupOpen(false);
-              setSavingAdministrator(false);
-              setAdministratorCreated(true);
-              setEmail(mail);
-              setPassword(pass);
-              setNeedsCode(false);
-              setCode('');
-              setRememberMe(false);
-              void submit(mail, pass);
-            }} />}
-          </LoginSetupPanel>
         )}
 
         {administratorCreated && (
@@ -296,6 +272,32 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
             <p className="leading-relaxed">اطلب من مدير النظام إصدار كلمة مرور مؤقتة من «المستخدمون والصلاحيات». ستختار كلمة جديدة عند أول دخول.</p>
           </details>
         </form>}
+
+        {(setupError || setupMode) && <div className={creatingAdministrator ? undefined : 'mt-4'}>
+          {setupError && <div className="flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-slate-200 px-3 py-1 text-sm text-slate-700">
+            <span role="status">تعذّر التحقق من حالة التهيئة.</span>
+            <button type="button" onClick={() => { setSetupError(false); setSetupAttempt(attempt => attempt + 1); }}
+              className="min-h-11 font-semibold text-blue-700 hover:underline">إعادة فحص التهيئة</button>
+          </div>}
+
+          {setupMode && (
+            <LoginSetupPanel mode={setupMode} open={setupOpen} disabled={isSubmitting || savingAdministrator}
+              onToggle={() => { setSetupOpen(!setupOpen); if (setupMode === 'demo') setDemoOpen(true); }}>
+              {creatingAdministrator && <FirstAdministratorForm saving={savingAdministrator} onSavingChange={setSavingAdministrator} onCreated={(mail, pass) => {
+                setSetupMode(null);
+                setSetupOpen(false);
+                setSavingAdministrator(false);
+                setAdministratorCreated(true);
+                setEmail(mail);
+                setPassword(pass);
+                setNeedsCode(false);
+                setCode('');
+                setRememberMe(false);
+                void submit(mail, pass);
+              }} />}
+            </LoginSetupPanel>
+          )}
+        </div>}
 
         {demo && demo.accounts.length > 0 && demo.password && (
           <div className="mt-5 pt-4 border-t border-slate-100">

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { CopyPlus, Plus, Trash2 } from 'lucide-react';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
-import { confirmDialog } from '../../services/dialogs';
+import { confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { moveInArray } from '../dnd/Sortable';
 import { request, type Data } from '../tasks/WorkLogPanel';
@@ -121,7 +121,11 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
   });
   const scopeDirty = Boolean(draft && preset && JSON.stringify(draft.config) !== JSON.stringify(configValue(preset)));
   useUnsavedChangesGuard(dirty);
-  useSettingsFormGuard(dirty, busy);
+  useSettingsFormGuard(dirty, busy, () => {
+    setDrafts({});
+    setReuse(null);
+    setError('');
+  });
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
 
   useEffect(() => {
@@ -200,6 +204,25 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
     setBusy(true);
     setError('');
     try {
+      const previous = presets?.find(item => item.departmentId === saved.departmentId);
+      const before = previous?.templates ?? [];
+      const nameTemplate = (item: WorkLogTemplate) => ({ id: item.id, name: item.title });
+      const nameField = (item: WorkLogField) => ({ id: item.id, name: item.label });
+      const templateReview = describeNamedRows(before.map(nameTemplate), saved.templates.map(nameTemplate), 'نموذج سجل عمل', true);
+      const fieldReview = saved.templates.flatMap(item => {
+        const old = before.find(entry => entry.id === item.id);
+        if (!old) return [];
+        const review = describeNamedRows(old.fields.map(nameField), item.fields.map(nameField), 'حقل', true);
+        if (!review.changes.length) return [];
+        return [{ ...review, changes: review.changes.map(change => '«' + item.title + '» · ' + change) }];
+      });
+      const libraryReview = describeNamedRows(
+        (previous?.fieldPresets ?? []).map(nameField), (saved.fieldPresets ?? []).map(nameField), 'حقل من المكتبة',
+      );
+      const changes = [...templateReview.changes, ...fieldReview.flatMap(review => review.changes), ...libraryReview.changes];
+      const destructive = templateReview.destructive || fieldReview.some(review => review.destructive) || libraryReview.destructive;
+      if (destructive) changes.push('تبقى الإنجازات المسجّلة سابقًا محفوظة.');
+      if (!await confirmNamedChanges(changes, destructive)) return;
       await request('/configuration', saved, 'PUT');
       setPresets(items => items?.map(item => item.departmentId === saved.departmentId ? { ...saved, name: item.name } : item) ?? null);
       patch(saved);
@@ -279,8 +302,7 @@ export function WorkLogSettings({ embedded = false, onDirtyChange }: { embedded?
                 </li>;
               })}
             </ol>
-            <button type="button" className={formButton + ' mt-3 text-rose-700'} disabled={editing.templates.length <= 1} onClick={async () => {
-              if (!await confirmDialog({ title: 'حذف نموذج', message: 'سيُحذف نموذج «' + editCaption(template.title, 'نموذج جديد') + '» عند حفظ الإعدادات. تبقى الإنجازات المسجّلة محفوظة.', confirmLabel: 'حذف النموذج', danger: true })) return;
+            <button type="button" className={formButton + ' mt-3 text-rose-700'} disabled={editing.templates.length <= 1} onClick={() => {
               patch({ ...editing, templates: editing.templates.filter(item => item.id !== template.id) });
             }}><Trash2 size={16} aria-hidden="true" />حذف النموذج المحدد</button>
           </aside>

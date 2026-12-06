@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
+import { confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { apiService } from '../../services/api';
 import { newId } from '../../shared/ids';
 import { bulletinTypeSettingsError, type BulletinTypeSettings } from '../../shared/bulletins';
@@ -22,6 +24,12 @@ export function BulletinFieldSettings({ typeId, typeName, initial, busy, save, o
   const [original] = useState(initial);
   const [fields, setFields] = useState(initial);
   const [error, setError] = useState('');
+  const [reviewing, setReviewing] = useState(false);
+  const pending = busy || reviewing;
+  const { dirty, confirmDiscard } = useUnsavedChangesGuard(JSON.stringify(fields) !== JSON.stringify(original));
+  const close = async () => {
+    if (!pending && await confirmDiscard()) onClose();
+  };
   const moveFocus = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     moveFocus.current?.focus();
@@ -41,30 +49,43 @@ export function BulletinFieldSettings({ typeId, typeName, initial, busy, save, o
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (pending || !dirty) return;
     setError('');
-    const saved = await save(() => {
-      const current = apiService.getSettings();
-      let invalid: string | null = null;
-      const clean = fields.map(field => ({
-        ...field, label: field.label.trim(),
-        options: ['select', 'multiSelect'].includes(field.kind) ? field.options?.map(value => value.trim()).filter(Boolean) : undefined,
-      }));
-      const patch = { bulletinStoryFields: { ...current.bulletinStoryFields, [typeId]: clean } };
-      if (JSON.stringify(current.bulletinStoryFields?.[typeId] ?? []) !== JSON.stringify(original)) {
-        invalid = 'غيّر مسؤول آخر حقول هذا النوع. أغلق النافذة وأعد فتحها لعرض أحدث نسخة.';
-      } else invalid = bulletinTypeSettingsError({ ...current, ...patch }, current);
-      if (invalid) { setError(invalid); throw new Error(invalid); }
-      return patch;
-    }, 'حُفظت حقول نوع القصة');
-    if (saved) onClose();
-    else setError(value => value || 'تعذّر حفظ الحقول. راجع الاتصال ثم أعد المحاولة.');
+    const { changes, destructive } = describeNamedRows(
+      original.map(field => ({ ...field, name: field.label })),
+      fields.map(field => ({ ...field, name: field.label.trim() })),
+      'حقل قصة',
+      true,
+    );
+    setReviewing(true);
+    try {
+      if (!await confirmNamedChanges(changes, destructive)) return;
+      const saved = await save(() => {
+        const current = apiService.getSettings();
+        let invalid: string | null = null;
+        const clean = fields.map(field => ({
+          ...field, label: field.label.trim(),
+          options: ['select', 'multiSelect'].includes(field.kind) ? field.options?.map(value => value.trim()).filter(Boolean) : undefined,
+        }));
+        const patch = { bulletinStoryFields: { ...current.bulletinStoryFields, [typeId]: clean } };
+        if (JSON.stringify(current.bulletinStoryFields?.[typeId] ?? []) !== JSON.stringify(original)) {
+          invalid = 'غيّر مسؤول آخر حقول هذا النوع. أغلق النافذة وأعد فتحها لعرض أحدث نسخة.';
+        } else invalid = bulletinTypeSettingsError({ ...current, ...patch }, current);
+        if (invalid) { setError(invalid); throw new Error(invalid); }
+        return patch;
+      }, 'حُفظت حقول نوع القصة');
+      if (saved) onClose();
+      else setError(value => value || 'تعذّر حفظ الحقول. راجع الاتصال ثم أعد المحاولة.');
+    } finally {
+      setReviewing(false);
+    }
   }
 
-  return <Modal isOpen title={'حقول ' + typeName} maxWidth="lg" onClose={() => { if (!busy) onClose(); }}>
+  return <Modal isOpen title={'حقول ' + typeName} maxWidth="lg" onClose={() => void close()}>
     <form className="grid gap-4" onSubmit={submit}>
       {fields.map((field, index) => {
         const persisted = original.some(old => old.id === field.id);
-        return <fieldset key={field.id} disabled={busy} className="grid gap-2 rounded-lg border border-slate-200 p-3">
+        return <fieldset key={field.id} disabled={pending} className="grid gap-2 rounded-lg border border-slate-200 p-3">
           <legend className="px-1 text-sm font-semibold">{field.label || 'حقل جديد'}{field.archived && ' (مؤرشف)'}</legend>
           <label className="grid gap-1 text-sm">اسم الحقل
             <input className={input} required maxLength={80} value={field.label} onChange={event => update(field.id, { label: event.target.value })} />
@@ -94,8 +115,9 @@ export function BulletinFieldSettings({ typeId, typeName, initial, busy, save, o
         </fieldset>;
       })}
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={busy || fields.length >= MAX_TASK_CUSTOM_FIELDS} className={button} onClick={() => setFields(previous => [...previous, { id: newId('bsf'), label: '', kind: 'text' }])}>إضافة حقل</button>
-        <button type="submit" disabled={busy} className={button + ' bg-blue-700 text-white'}>حفظ الحقول</button>
+        <button type="button" disabled={pending || fields.length >= MAX_TASK_CUSTOM_FIELDS} className={button} onClick={() => setFields(previous => [...previous, { id: newId('bsf'), label: '', kind: 'text' }])}>إضافة حقل</button>
+        <button type="button" disabled={pending} onClick={() => void close()} className={button}>إلغاء التعديلات</button>
+        <button type="submit" disabled={pending || !dirty} className={button + ' bg-blue-700 text-white'}>حفظ الحقول</button>
       </div>
       {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
     </form>
