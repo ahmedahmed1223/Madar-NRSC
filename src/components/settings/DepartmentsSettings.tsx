@@ -146,7 +146,13 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
         const next = clean.find(department => department.id === old.id);
         if (!next) { changes.push('حذف قسم «' + old.name + '».'); destructive = true; continue; }
         if (old.name !== next.name) changes.push('إعادة تسمية قسم «' + old.name + '» إلى «' + next.name + '».');
-        if (old.parentId !== next.parentId) changes.push('نقل قسم «' + next.name + '» إلى «' + (clean.find(department => department.id === next.parentId)?.name ?? 'المستوى الرئيسي') + '».');
+        const oldLocation = !old.parentId && old.stationIds?.length === 1 ? old.stationIds[0] : undefined;
+        const nextLocation = !next.parentId && next.stationIds?.length === 1 ? next.stationIds[0] : undefined;
+        if (old.parentId !== next.parentId || oldLocation !== nextLocation) {
+          const placement = clean.find(department => department.id === next.parentId)?.name
+            ?? stations.find(station => station.id === nextLocation)?.name ?? 'المستوى الرئيسي';
+          changes.push('نقل قسم «' + next.name + '» إلى «' + placement + '».');
+        }
       }
       if (!await confirmNamedChanges(changes, destructive)) return;
       apiService.saveSettings({ departments: clean });
@@ -168,7 +174,7 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
       <div className="min-w-0 space-y-1">
         <h2 className="text-lg font-bold text-slate-900">الأقسام الإدارية</h2>
         <p className="text-sm text-slate-600 max-w-3xl">
-          اختر قسماً من المخطط لتعديل اسمه أو رئيسه أو محطاته. يُستخدم الهيكل في توجيه التكليفات والطلبات والمناوبات.
+          اختر قسمًا من المخطط ثم اربطه مباشرة بمحطة أو نقطة، أو ضعه تحت قسم أعلى. يُستخدم الهيكل في توجيه التكليفات والطلبات والمناوبات.
         </p>
       </div>
       <fieldset disabled={saving} className="min-w-0 space-y-3">
@@ -213,7 +219,7 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
               return (
                 <li key={d.id} className={`border rounded-xl p-4 space-y-2 ${d.archived ? 'border-slate-200 bg-slate-50' : 'border-slate-200 bg-white'}`}>
                   {chart && <h3 className="border-b border-slate-200 pb-2 text-base font-bold text-slate-900">تفاصيل القسم</h3>}
-                  <DepartmentFields department={d} parents={parentOptions(d)} stations={availableStations(d)} people={people} compact={chart}
+                  <DepartmentFields department={d} parents={parentOptions(d)} stations={stations} availableStations={availableStations(d)} people={people} compact={chart}
                     removable={isNew || uses === 0} uses={uses} patch={patch} toggleStation={toggleStation}
                     label={(option) => departmentOptionLabel(option, list, stations, people)}
                     onRemove={() => editList((all) => all.filter((x) => x.id !== d.id).map((x) => x.parentId === d.id ? { ...x, parentId: undefined } : x))} />

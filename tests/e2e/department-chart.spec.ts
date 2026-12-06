@@ -34,7 +34,7 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
       const id = (await name.getAttribute('id'))!.replace('dept-name-', '');
       deskIds.push(id);
       added.add(id);
-      await expect(form.getByLabel('تابع لقسم')).toHaveValue(rootId);
+      await expect(form.getByLabel('يتبع إداريًا')).toHaveValue('department:' + rootId);
       await form.getByLabel('رئيس القسم').selectOption(head);
       const scope = form.getByRole('group', { name: 'محطات قسم ' + desk });
       for (const other of ['غزة', 'بيروت', 'إسطنبول'].filter(value => value !== station)) {
@@ -60,7 +60,7 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await expect(branches.getByRole('button', { name: gaza })).toHaveCount(0);
     await expect(connection(rootId, deskIds[0])).toHaveCount(0);
     await expect(connection(destinationId, deskIds[0])).toBeVisible();
-    await expect(form.getByLabel('تابع لقسم')).toHaveValue(destinationId);
+    await expect(form.getByLabel('يتبع إداريًا')).toHaveValue('department:' + destinationId);
     const inspector = form.getByRole('list', { name: 'محرر القسم المحدد' });
     const [desktopChart, desktopInspector] = await Promise.all([chart.boundingBox(), inspector.boundingBox()]);
     expect(desktopChart!.x).toBeGreaterThan(desktopInspector!.x);
@@ -69,7 +69,7 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await branches.getByRole('button', { name: beirut }).click();
     await expect(name).toBeFocused();
     await expect(form.getByLabel('رئيس القسم')).toHaveValue('usr-2');
-    await expect(form.getByLabel('تابع لقسم')).toHaveValue(rootId);
+    await expect(form.getByLabel('يتبع إداريًا')).toHaveValue('department:' + rootId);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const viewport = chart.getByRole('group', { name: 'التسلسل الإداري للأقسام' });
     expect(await viewport.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -84,6 +84,20 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await expect(branches.getByRole('button', { name: beirut })).toBeVisible();
     await expect(branches.getByRole('button', { name: gaza })).toHaveCount(0);
     await expect(connection(destinationId, deskIds[0])).toBeVisible();
+    await chart.getByRole('button', { name: gaza }).click();
+    const placement = form.getByLabel('يتبع إداريًا');
+    const stationOption = placement.getByRole('option', { name: 'محطة · إسطنبول', exact: true });
+    const stationValue = (await stationOption.getAttribute('value'))!;
+    await placement.selectOption(stationValue);
+    await expect(connection(destinationId, deskIds[0])).toHaveCount(0);
+    await form.getByRole('button', { name: 'حفظ الأقسام' }).click();
+    await expect(confirmation).toContainText('إسطنبول');
+    await confirmation.getByRole('button', { name: 'تأكيد التغييرات', exact: true }).click();
+    await expect(form.getByText('حُفظت الأقسام الإدارية')).toBeVisible();
+    await page.reload();
+    await expect(connection(destinationId, deskIds[0])).toHaveCount(0);
+    await chart.getByRole('button', { name: new RegExp(desk + '.*إسطنبول') }).click();
+    await expect(placement).toHaveValue(stationValue);
     expect(admin.errors).toEqual([]);
   } finally {
     try {
