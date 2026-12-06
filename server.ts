@@ -247,7 +247,7 @@ async function main() {
     }, config.shutdownGraceMs);
     force.unref();
     server.close(async () => {
-      await Promise.allSettled(backgroundJobs.values());
+      await Promise.allSettled([...backgroundJobs.values(), db.maintenance.waitForIdle()]);
       await journal.close();
       db.close();
       logger.info('shutdown complete');

@@ -1,3 +1,4 @@
+import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
 import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
@@ -670,6 +671,36 @@ export class SyncService {
     });
     if (publish && results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
     return results;
+  }
+
+  /** An acknowledged retry reads the committed version without applying its effects again. */
+  applyBusinessOperation(auth: AuthContext, op: SyncOp, ip?: string): SyncOpResult {
+    const key = syncReceiptKey(auth.user.id, op);
+    if (!key) return this.apply(auth, [op], ip, false)[0];
+
+    const digest = syncReceiptDigest(op);
+    const stored = this.db.getMeta(key);
+    const receipt = stored ? JSON.parse(stored) as SyncReceipt : undefined;
+    if (receipt && receipt.expiresAt > new Date().toISOString()) {
+      if (receipt.digest !== digest) return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى محاولة الحفظ. راجع السجل ثم احفظ التعديل.' };
+      const { c, id, v, p, deleted } = receipt;
+      const current = this.db.getRow(c, id, true);
+      if ((!current || current.v === v) && deleted) return { ok: true, row: { c, id, v, p, deleted: true } };
+      if (!current) return { ok: false, code: 'NOT_FOUND', message: 'لم يعد السجل موجودًا' };
+      if (!this.visible(auth, current, true)) return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
+      const row = this.readableRow(auth, current);
+      return row.v === v ? { ok: true, row } : {
+        ok: false, code: 'CONFLICT', message: 'حُفظت المحاولة السابقة ثم تغيّر السجل. راجع أحدث نسخة.', current: row,
+      };
+    }
+
+    const result = this.apply(auth, [op], ip, false)[0];
+    if (result.ok) {
+      const { c, id, v, p, deleted } = result.row;
+      const ack: SyncReceipt = { c, id, v, p, deleted, digest, expiresAt: syncReceiptExpiration() };
+      this.db.setMeta(key, JSON.stringify(ack));
+    }
+    return result;
   }
 
   applyFromRequest(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] | Promise<SyncOpResult[]> {

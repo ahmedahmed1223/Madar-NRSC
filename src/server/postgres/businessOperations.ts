@@ -5,9 +5,10 @@ import { moduleForScreen, MODULE_UNAVAILABLE } from '../../shared/moduleAccess';
 import { parseEditLockId, type CollectionName, type SyncOp } from '../../shared/collections';
 import type { CreateCorrectionInput } from '../../shared/newsCorrections';
 import { currentBusinessActor, markTemporaryPassword, type AuthContext } from '../auth';
-import { executeAccountManagement, type AccountManagementInputs } from '../accountManagement';
+import { changeOwnTotp, executeAccountManagement, prepareOwnTotp, type AccountManagementInputs } from '../accountManagement';
 import { commitBulletinImport } from '../bulletinImportRouter';
 import { recordAuditEntry } from '../businessAudit';
+import { BulletinMediaReviewError, decideBulletinMediaReview } from '../bulletinMediaReview';
 import { bulletinStoryVersionAccess, restoreBulletinStoryDraft } from '../bulletinStoryVersions';
 import { CardMergeError } from '../cardConsolidation';
 import { OfflineAirError } from '../offlineAir';
@@ -26,7 +27,7 @@ import { BusinessWriteError, sessionChanged, type AccountCredentials, type Busin
 
 type Context = { db: NewsroomDatabase; sync: SyncService; auth: AuthContext; ip?: string };
 const operations = {
-  sync: ({ sync, auth, ip }: Context, { op }: { op: SyncOp }) => sync.apply(auth, [op], ip, false)[0],
+  sync: ({ sync, auth, ip }: Context, { op }: { op: SyncOp }) => sync.applyBusinessOperation(auth, op, ip),
   restore: ({ sync, auth, ip }: Context, { collection, id, baseV }: { collection: TrashCollection; id: string; baseV: number }) =>
     sync.restoreTrashLocal(auth, collection, id, baseV, ip),
   createAccount: ({ sync, auth, ip }: Context, { id, profile, credentials }: { id: string; profile: Record<string, unknown>; credentials: AccountCredentials }) =>
@@ -65,6 +66,8 @@ const operations = {
     db.deleteUserSessions(auth.user.id, auth.sessionId);
     recordAuditEntry(db, auth.user, 'PASSWORD_CHANGE', 'USER', auth.user.id, 'SECURITY', `قام ${auth.user.fullName} بتغيير كلمة المرور`, ip);
   },
+  prepareTotp: ({ db, auth }: Context, input: Parameters<typeof prepareOwnTotp>[2]) => prepareOwnTotp(db, auth, input),
+  changeTotp: ({ db, auth, ip }: Context, input: Parameters<typeof changeOwnTotp>[2]) => changeOwnTotp(db, auth, input, ip),
   accountUnlock: ({ db, auth, ip }: Context, input: AccountManagementInputs['accountUnlock']) =>
     executeAccountManagement(db, auth, { kind: 'accountUnlock', input }, ip),
   accountRevokeSessions: ({ db, auth, ip }: Context, input: AccountManagementInputs['accountRevokeSessions']) =>
@@ -113,6 +116,14 @@ const operations = {
       d: restoreBulletinStoryDraft(access.current.d, historical) }], ip, false)[0];
     if (result.ok === false) throw new BusinessWriteError(result.code === 'CONFLICT' ? 409 : result.code === 'FORBIDDEN' ? 403 : 400, result.message);
     return result.row;
+  },
+  bulletinMediaReview: ({ db, auth }: Context, input: { bulletinId: string; storyId: string; body: unknown }) => {
+    const { bulletinId, storyId, body } = input;
+    try { return decideBulletinMediaReview(db, auth, bulletinId, storyId, body); }
+    catch (error) {
+      if (error instanceof BulletinMediaReviewError) throw new BusinessWriteError(error.status, error.message);
+      throw error;
+    }
   },
   offlineDraft: ({ db, sync, auth, ip }: Context, { body }: { body: unknown }) => {
     try { return applyOfflineDraft(db, sync, auth, body, ip); }

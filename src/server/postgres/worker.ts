@@ -57,7 +57,9 @@ function runPostgresWorker() {
       keepAlive: true,
       keepAliveInitialDelayMillis: 10_000,
     });
-    client.on('error', () => { connected = false; });
+    const disconnected = () => { connected = false; Atomics.store(signal, 1, 1); };
+    client.on('error', disconnected);
+    client.on('end', disconnected);
     await client.connect();
     await client.query(`SELECT
       pg_catalog.set_config('statement_timeout', $1, false),

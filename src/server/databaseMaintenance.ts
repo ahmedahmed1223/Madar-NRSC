@@ -35,6 +35,10 @@ export class DatabaseMaintenance {
     });
   }
 
+  async waitForIdle() {
+    while (this.active.size) await Promise.all(this.active.values());
+  }
+
   checkConnection() {
     const activity = this.scope.getStore();
     if ((activity && activity.epoch !== this.epoch) || (this.owner && activity !== this.owner)) {

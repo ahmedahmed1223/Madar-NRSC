@@ -34,7 +34,7 @@ export class PostgresDatabase {
   private startupMigration = false;
   private readonly port: MessagePort;
   private readonly worker: Worker;
-  private readonly signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  private readonly signal = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
   private closed = false;
   private transactionDepth = 0;
 
@@ -79,7 +79,7 @@ export class PostgresDatabase {
     }
   }
 
-  get open() { return !this.closed; }
+  get open() { return !this.closed && Atomics.load(this.signal, 1) === 0; }
 
   close() {
     if (this.closed) return;
@@ -96,7 +96,7 @@ export class PostgresDatabase {
   }
 
   private request(request: PostgresRequest): PostgresResult | undefined {
-    if (this.closed) throw new PostgresError('CONNECTION_LOST');
+    if (!this.open) throw new PostgresError('CONNECTION_LOST');
     Atomics.store(this.signal, 0, 0);
     this.port.postMessage(request);
     const deadline = performance.now() + (this.startupMigration ? 120_000 : this.timeoutMs);

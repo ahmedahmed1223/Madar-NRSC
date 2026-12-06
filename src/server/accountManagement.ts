@@ -9,6 +9,7 @@ import { recordAuditEntry } from './businessAudit';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import { accountSecurityAdminError, accountStationError } from './permissionChanges';
+import { verifyTotp } from './totp';
 import { BusinessWriteError } from './postgres/businessCommands';
 
 type PolicyDefaults = Pick<AppConfig, 'tempPasswordHours'>;
@@ -162,4 +163,43 @@ export function executeAccountManagement(db: NewsroomDatabase, auth: AuthContext
       `إلغاء التحقق بخطوتين للمستخدم ${user.fullName} من قبل الإدارة`, ip);
   }
   return { success: true };
+}
+
+
+/** These account changes run under the same session and revision locks as administrator resets. */
+export function prepareOwnTotp(db: NewsroomDatabase, auth: AuthContext, input: { previousHash: string; secret: string }) {
+  const credential = db.getCredentials(auth.user.id);
+  if (!credential || credential.passwordHash !== input.previousHash) {
+    throw new BusinessWriteError(409, 'تغيّرت بيانات الدخول. سجّل الدخول من جديد.', 'ACCOUNT_SECURITY_CHANGED');
+  }
+  if (credential.totpEnabled) throw new BusinessWriteError(409, 'التحقق بخطوتين مفعّل مسبقاً');
+  db.setTotp(auth.user.id, input.secret, false);
+  const issuer = db.getRow('settings', SINGLETON_ID)?.d?.organizationNameEn || 'Madar NRCS';
+  return { email: credential.email, issuer };
+}
+
+export function changeOwnTotp(db: NewsroomDatabase, auth: AuthContext,
+  input: { enable: true; code: string } | { enable: false; code: string; previousHash: string }, ip?: string) {
+  const user = db.getRow('users', auth.user.id);
+  const credential = db.getCredentials(auth.user.id);
+  if (!user || !credential?.totpSecret) throw new BusinessWriteError(400,
+    input.enable ? 'ابدأ إعداد التحقق بخطوتين أولاً' : 'التحقق بخطوتين غير مفعّل');
+  if (input.enable && credential.totpEnabled) throw new BusinessWriteError(409, 'التحقق بخطوتين مفعّل مسبقاً');
+  if (input.enable === false) {
+    if (credential.passwordHash !== input.previousHash) {
+      throw new BusinessWriteError(409, 'تغيّرت بيانات الدخول. سجّل الدخول من جديد.', 'ACCOUNT_SECURITY_CHANGED');
+    }
+    if (!credential.totpEnabled) throw new BusinessWriteError(400, 'التحقق بخطوتين غير مفعّل');
+  }
+  const counter = verifyTotp(credential.totpSecret, input.code, input.enable ? undefined : credential.totpLastCounter);
+  if (counter === null) throw new BusinessWriteError(400, input.enable
+    ? 'رمز التحقق غير صحيح، تأكد من ضبط وقت الجهاز' : 'رمز التحقق غير صحيح أو مستخدم مسبقاً');
+  if (input.enable) db.setTotp(auth.user.id, credential.totpSecret, true, counter);
+  else if (!db.consumeTotp(credential, counter, true)) {
+    throw new BusinessWriteError(400, 'رمز التحقق غير صحيح أو مستخدم مسبقاً');
+  }
+  db.deleteUserSessions(auth.user.id, auth.sessionId);
+  db.writeRow('users', user.id, { ...user.d, twoFactorEnabled: input.enable }, user.p, auth.user.id);
+  recordAuditEntry(db, auth.user, input.enable ? '2FA_ENABLED' : '2FA_DISABLED', 'USER', user.id, 'SECURITY',
+    `${input.enable ? 'تفعيل' : 'إلغاء'} التحقق بخطوتين للحساب ${auth.user.fullName}`, ip);
 }

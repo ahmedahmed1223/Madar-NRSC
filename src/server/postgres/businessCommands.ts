@@ -12,11 +12,14 @@ export type BusinessCommand<K extends keyof Operations = keyof Operations> = {
 export type BusinessResult<K extends keyof Operations> = ReturnType<Operations[K]>;
 export type BusinessOutput<T = unknown> = { result: T; revision: number; collections: CollectionName[] };
 
+export type PostgresWriterLease = { epoch: string; pid: number };
+
 export type BusinessWorkerOptions = {
   schema: string;
   connectionString: string;
   dataDir: string;
   databaseId: string;
+  writerLease: PostgresWriterLease;
   storedSecrets?: StoredSecretsOptions;
 };
 

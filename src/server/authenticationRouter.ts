@@ -317,15 +317,6 @@ export function authenticationRouter(options: {
 
   // --- Two-factor authentication (TOTP) --------------------------------------
 
-  /** Keeps the user record's twoFactorEnabled flag in step with the credentials table. */
-  const setTwoFactorFlag = (userId: string, enabled: boolean, actorId: string) => {
-    const row = db.getRow('users', userId);
-    if (row) {
-      db.writeRow('users', userId, { ...row.d, twoFactorEnabled: enabled }, row.p, actorId);
-      changed();
-    }
-  };
-
   const requireCurrentPassword = async (userId: string, password: unknown) => {
     const cred = db.getCredentials(userId);
     if (!cred || typeof password !== 'string' || !(await verifyPassword(password, cred.passwordHash))) {
@@ -334,53 +325,27 @@ export function authenticationRouter(options: {
     return cred;
   };
 
-  app.post(
-    '/api/v1/auth/2fa/setup',
-    requireAuth,
-    accountSecurityLimiter,
-    wrap(async (req, res) => {
-      const user = req.auth!.user;
-      const cred = await requireCurrentPassword(user.id, req.body?.password);
-      if (cred.totpEnabled) throw new HttpError(409, 'التحقق بخطوتين مفعّل مسبقاً');
-      const secret = generateTotpSecret();
-      db.setTotp(user.id, secret, false);
-      const issuer = (db.getRow('settings', 'singleton')?.d as any)?.organizationNameEn || 'Madar NRCS';
-      res.json({ success: true, secret, otpauthUrl: otpauthUrl(secret, cred.email, issuer) });
-    })
-  );
+  app.post('/api/v1/auth/2fa/setup', requireAuth, accountSecurityLimiter, wrap(async (req, res) => {
+    const cred = await requireCurrentPassword(req.auth!.user.id, req.body?.password);
+    const secret = generateTotpSecret();
+    const { issuer, email } = await sync.runBusiness(req.auth!, { kind: 'prepareTotp', input: {
+      previousHash: cred.passwordHash, secret,
+    } }, req.ip);
+    res.json({ success: true, secret, otpauthUrl: otpauthUrl(secret, email, issuer) });
+  }));
 
-  app.post('/api/v1/auth/2fa/enable', requireAuth, accountSecurityLimiter, (req, res) => {
-    const user = req.auth!.user;
-    const cred = db.getCredentials(user.id);
-    if (!cred?.totpSecret) throw new HttpError(400, 'ابدأ إعداد التحقق بخطوتين أولاً');
-    if (cred.totpEnabled) throw new HttpError(409, 'التحقق بخطوتين مفعّل مسبقاً');
-    const counter = verifyTotp(cred.totpSecret, String(req.body?.code || ''));
-    if (counter === null) throw new HttpError(400, 'رمز التحقق غير صحيح، تأكد من ضبط وقت الجهاز');
-    db.setTotp(user.id, cred.totpSecret, true, counter);
-    db.deleteUserSessions(user.id, req.auth!.sessionId);
-    setTwoFactorFlag(user.id, true, user.id);
-    audit(user, '2FA_ENABLED', 'USER', user.id, 'SECURITY', `تفعيل التحقق بخطوتين للحساب ${user.fullName}`, req.ip);
+  app.post('/api/v1/auth/2fa/enable', requireAuth, accountSecurityLimiter, async (req, res) => {
+    await sync.runBusiness(req.auth!, { kind: 'changeTotp', input: { enable: true, code: String(req.body?.code || '') } }, req.ip);
     res.json({ success: true });
   });
 
-  app.post(
-    '/api/v1/auth/2fa/disable',
-    requireAuth,
-    accountSecurityLimiter,
-    wrap(async (req, res) => {
-      const user = req.auth!.user;
-      const cred = await requireCurrentPassword(user.id, req.body?.password);
-      if (!cred.totpEnabled || !cred.totpSecret) throw new HttpError(400, 'التحقق بخطوتين غير مفعّل');
-      const counter = verifyTotp(cred.totpSecret, String(req.body?.code || ''), cred.totpLastCounter);
-      if (counter === null || !db.consumeTotp(cred, counter, true)) {
-        throw new HttpError(400, 'رمز التحقق غير صحيح أو مستخدم مسبقاً');
-      }
-      db.deleteUserSessions(user.id, req.auth!.sessionId);
-      setTwoFactorFlag(user.id, false, user.id);
-      audit(user, '2FA_DISABLED', 'USER', user.id, 'SECURITY', `إلغاء التحقق بخطوتين للحساب ${user.fullName}`, req.ip);
-      res.json({ success: true });
-    })
-  );
+  app.post('/api/v1/auth/2fa/disable', requireAuth, accountSecurityLimiter, wrap(async (req, res) => {
+    const cred = await requireCurrentPassword(req.auth!.user.id, req.body?.password);
+    await sync.runBusiness(req.auth!, { kind: 'changeTotp', input: {
+      enable: false, code: String(req.body?.code || ''), previousHash: cred.passwordHash,
+    } }, req.ip);
+    res.json({ success: true });
+  }));
 
   /** Admin recovery when a user loses their authenticator device. */
   app.post('/api/v1/users/:id/2fa/reset', requirePermission('users.suspend_delete'), accountSecurityLimiter, async (req: ApiRequest, res) => {

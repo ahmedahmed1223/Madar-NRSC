@@ -31,7 +31,6 @@ import { generateBulletinMosXml, generateEpisodeMosXml } from './mos';
 import { evaluateBulletinReadiness } from '../shared/bulletinReadiness';
 import { firstMediaRightsBlocker, plannedMediaAirAt, segmentMediaIds } from '../shared/mediaEditorial';
 import type { Bulletin, BulletinStory } from '../shared/bulletins';
-import { BulletinMediaReviewError, decideBulletinMediaReview } from './bulletinMediaReview';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
@@ -799,16 +798,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true, data });
   });
 
-  app.post('/api/v1/bulletins/:id/stories/:storyId/media-review', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {
-    try {
-      const before = db.currentRev();
-      const data = decideBulletinMediaReview(db, req.auth!, req.params.id, req.params.storyId, req.body);
-      if (db.currentRev() !== before) changeBus.emit('rev', db.currentRev());
-      res.json({ success: true, data });
-    } catch (error) {
-      if (error instanceof BulletinMediaReviewError) throw new HttpError(error.status, error.message);
-      throw error;
-    }
+  app.post('/api/v1/bulletins/:id/stories/:storyId/media-review', requireAuth, requireModule('bulletins'), async (req: ApiRequest, res) => {
+    const data = await sync.runBusiness(req.auth!, { kind: 'bulletinMediaReview', input: {
+      bulletinId: req.params.id, storyId: req.params.storyId, body: req.body,
+    } }, req.ip);
+    res.json({ success: true, data });
   });
 
   app.post('/api/v1/onair/:id/prompter-correction', requireAuth, (req: ApiRequest, res) => {

@@ -212,6 +212,8 @@ export interface SyncOp {
   id: string;
   d?: any;
   p?: number;
+  /** Stable across transport retries of the same pending write. */
+  requestId?: string;
   /** Version the client based its edit on; omitted for new rows. */
   baseV?: number;
 }
