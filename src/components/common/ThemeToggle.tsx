@@ -32,7 +32,8 @@ export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = (
   const label = `المظهر: ${OPTIONS.find((o) => o.id === preference)?.label}`;
   return (
     <div ref={ref} className={`relative ${className}`} onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      // WebKit can blur a focused option before clicking another menu button.
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
     }}>
       <button
         ref={button}
