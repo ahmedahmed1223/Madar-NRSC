@@ -36,7 +36,7 @@ export function readIntakeTicket(db: NewsroomDatabase, token: unknown, lock = fa
 
 export function issueIntakeTicket(db: NewsroomDatabase, ticket: IntakeTicket) {
   const token = crypto.randomBytes(32).toString('base64url');
-  db.pruneExternalIntake(PREFIX, new Date().toISOString());
+  db.pruneExpiringMetadata(PREFIX, new Date().toISOString());
   db.setMeta(keyFor(token), JSON.stringify(ticket));
   return `/intake#${token}`;
 }

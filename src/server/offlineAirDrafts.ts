@@ -30,7 +30,7 @@ export function applyOfflineDraft(db: NewsroomDatabase, sync: SyncService, auth:
     if (!Array.isArray(after.rundown) || after.rundown.filter((segment: any) => segment.id === value.segmentId).length !== 1) throw new OfflineAirError(400, 'الفقرة غير موجودة أو معرّفها مكرر');
     after.rundown = after.rundown.map((segment: any) => segment.id === value.segmentId ? { ...segment, scriptText: value.script } : segment);
   }
-  const result = sync.apply(auth, [{ c: value.collection, id: value.id, op: 'upsert', baseV: value.baseV, d: after }], ip)[0];
+  const result = sync.apply(auth, [{ c: value.collection, id: value.id, op: 'upsert', baseV: value.baseV, d: after }], ip, false)[0];
   if (result.ok === false) throw new OfflineAirError(result.code === 'CONFLICT' ? 409 : 403, result.message || 'رفض الخادم تطبيق المسودة');
   return result;
 }

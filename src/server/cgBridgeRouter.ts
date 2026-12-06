@@ -8,7 +8,8 @@ import type { AuthContext } from './auth';
 import { cgCommandAccess, cgModuleFor, cgUploads, isCgCaptureFile, CG_MODULES } from './cgBridgeContract';
 import { cgOrigin, cgRequest } from './cgBridgeHttp';
 import { cgWorkReviewRouter } from './cgWorkReview';
-import { defaultCgWorkCounting, recordCgWork } from './cgWorkLog';
+import { SyncService } from './sync';
+import { defaultCgWorkCounting, cgWorkEvidenceInput } from './cgWorkLog';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
 
@@ -92,7 +93,7 @@ const errorMessages: Record<string, string> = {
   integration_expiry_invalid: 'تعذّر اعتماد مهلة الأمر. تحقق من تزامن وقت الخادمين.',
 };
 
-export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = cgRequest, changed: () => void = () => {}): Router {
+export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = cgRequest, sync = new SyncService(db, db.dataDir)): Router {
   const router = Router();
   const uncertain = new Map<string, symbol>();
   const pending = new Set<string>();
@@ -114,7 +115,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
-  router.use('/work-review', cgWorkReviewRouter(db, audit, changed));
+  router.use('/work-review', cgWorkReviewRouter(db, sync));
   router.get('/', (req, res) => {
     const auth = req.auth!;
     const access = capabilities(auth);
@@ -320,9 +321,8 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       }
       if (command !== 'read') {
         try {
-          const revision = db.currentRev();
-          recordCgWork(db, auth.user, stationId, route, action, body, json, new Date(), config.workCounting);
-          if (db.currentRev() !== revision) changed();
+          const evidence = cgWorkEvidenceInput(stationId, route, action, body, json, new Date());
+          if (evidence) await sync.runBusiness(auth, { kind: 'cgWork', input: evidence }, req.ip);
         }
         catch {
           // The command may already be on air. Never report a failed remote command on a local write failure.

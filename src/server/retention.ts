@@ -54,49 +54,60 @@ export function readTrashRetention(db: NewsroomDatabase, defaultDays: number): T
 export function runRetention(db: NewsroomDatabase, dataDir: string, cfg: RetentionConfig, now = Date.now()) {
   const cutoff = (days: number) => new Date(now - days * DAY_MS).toISOString();
   const removed: Record<string, number> = {};
-  const purge = (collection: CollectionName, ids: string[]) => {
-    for (const id of ids) {
-      const rowData = collection === 'media' || collection === 'tasks' || collection === 'productionCards'
-        ? db.getRow(collection, id)?.d
-        : null;
-      const uploadId = collection === 'media' ? uploadIdFromMedia(rowData) : null;
-      const workUploadIds = collection === 'tasks' || collection === 'productionCards'
-        ? workUploadIdsFromEntity(rowData)
-        : [];
-      if (!db.deleteRow(collection, id, null)) continue;
-      removed[collection] = (removed[collection] || 0) + 1;
-      if (uploadId) removeUnreferencedMediaUpload(db, dataDir, uploadId);
-      for (const workUploadId of workUploadIds) removeUnreferencedWorkUpload(db, dataDir, workUploadId);
+  const purge = (collection: CollectionName, candidates: (size: number) => string[], limit = 1000) => {
+    const batchSize = 250;
+    for (let remaining = limit; remaining > 0; remaining -= batchSize) {
+      const count = db.transaction(() => {
+        const ids = candidates(Math.min(batchSize, remaining));
+        for (const id of ids) {
+          const rowData = collection === 'media' || collection === 'tasks' || collection === 'productionCards'
+            ? db.getRow(collection, id)?.d : null;
+          const uploadId = collection === 'media' ? uploadIdFromMedia(rowData) : null;
+          const workUploadIds = collection === 'tasks' || collection === 'productionCards'
+            ? workUploadIdsFromEntity(rowData) : [];
+          if (!db.deleteRow(collection, id, null)) continue;
+          removed[collection] = (removed[collection] || 0) + 1;
+          if (uploadId) removeUnreferencedMediaUpload(db, dataDir, uploadId);
+          for (const workUploadId of workUploadIds) removeUnreferencedWorkUpload(db, dataDir, workUploadId);
+        }
+        return ids.length;
+      });
+      if (count < batchSize) break;
     }
   };
 
-  initializeTrashRetention(db);
-  const trash = readTrashRetention(db, cfg.trashDays);
+  const purgeBefore = (collection: CollectionName, rule: Parameters<NewsroomDatabase['retentionCandidates']>[1],
+    cutoffIso: string, limit = 1000) =>
+    purge(collection, size => db.retentionCandidates(collection, rule, cutoffIso, size), limit);
+
+  db.transaction(() => initializeTrashRetention(db));
   for (const collection of TRASH_COLLECTIONS) {
-    const { days, activeSince } = trash.byCollection[collection];
-    if (days > 0) purge(collection, db.retentionCandidates(collection, 'trashed', cutoff(days), 1000, activeSince));
+    purge(collection, size => {
+      const { days, activeSince } = readTrashRetention(db, cfg.trashDays).byCollection[collection];
+      return days > 0 ? db.retentionCandidates(collection, 'trashed', cutoff(days), size, activeSince) : [];
+    });
   }
   if (cfg.notificationDays > 0) {
     // Read notifications go after a month (or sooner if the window is shorter); unread ones after the full window.
-    purge('notifications', db.retentionCandidates('notifications', 'readNotification', cutoff(Math.min(30, cfg.notificationDays))));
-    purge('notifications', db.retentionCandidates('notifications', 'updated', cutoff(cfg.notificationDays)));
+    purgeBefore('notifications', 'readNotification', cutoff(Math.min(30, cfg.notificationDays)));
+    purgeBefore('notifications', 'updated', cutoff(cfg.notificationDays));
   }
   // On-air alerts only matter during the broadcast.
-  purge('cues', db.retentionCandidates('cues', 'updated', cutoff(1), 5000));
+  purgeBefore('cues', 'updated', cutoff(1), 5000);
   // Locks left behind by crashed tabs.
-  purge('editLocks', db.retentionCandidates('editLocks', 'expiredLock', new Date(now - 60 * 60 * 1000).toISOString()));
+  purgeBefore('editLocks', 'expiredLock', new Date(now - 60 * 60 * 1000).toISOString());
   if (cfg.logDays > 0) {
-    purge('activityLogs', db.retentionCandidates('activityLogs', 'updated', cutoff(cfg.logDays), 5000));
-    purge('messages', db.retentionCandidates('messages', 'updated', cutoff(cfg.logDays), 5000));
+    purgeBefore('activityLogs', 'updated', cutoff(cfg.logDays), 5000);
+    purgeBefore('messages', 'updated', cutoff(cfg.logDays), 5000);
   }
   if (cfg.auditLogDays > 0) {
-    purge('auditLogs', db.retentionCandidates('auditLogs', 'updated', cutoff(cfg.auditLogDays), 5000));
+    purgeBefore('auditLogs', 'updated', cutoff(cfg.auditLogDays), 5000);
   }
   if (cfg.wireDays && cfg.wireDays > 0) {
-    purge('wires', db.retentionCandidates('wires', 'updated', cutoff(cfg.wireDays), 5000));
+    purgeBefore('wires', 'updated', cutoff(cfg.wireDays), 5000);
   }
   const history = db.purgeOrphanHistory();
-  const workUploads = purgeOrphanWorkUploads(db, dataDir, cutoff(1));
+  const workUploads = db.transaction(() => purgeOrphanWorkUploads(db, dataDir, cutoff(1)));
   if (Object.keys(removed).length) changeBus.emit('rev', db.currentRev());
   if (Object.keys(removed).length || history || workUploads) logger.info('retention cleanup', { removed, history, workUploads });
   return { removed, history, workUploads };

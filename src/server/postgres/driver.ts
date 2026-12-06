@@ -4,7 +4,7 @@ import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from '
 import { compilePostgresStatement } from './statements';
 import { postgresWorkerSource, type PostgresRequest, type PostgresResponse, type PostgresResult, type WorkerOptions } from './worker';
 
-type PostgresOptions = { schema?: string; acquireAppLock?: boolean; timeoutMs?: number };
+type PostgresOptions = { schema?: string; acquireAppLock?: boolean; timeoutMs?: number; applicationName?: string };
 export type { PostgresResult } from './worker';
 
 const messages: Record<string, string> = {
@@ -34,7 +34,7 @@ export class PostgresDatabase {
   private startupMigration = false;
   private readonly port: MessagePort;
   private readonly worker: Worker;
-  private readonly signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  private readonly signal = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
   private closed = false;
   private transactionDepth = 0;
 
@@ -49,7 +49,7 @@ export class PostgresDatabase {
     }
     let pgPath: string;
     try {
-      const requireFromServer = createRequire(typeof __filename === 'string' ? __filename : path.resolve('package.json'));
+      const requireFromServer = createRequire(typeof __filename === 'string' && path.isAbsolute(__filename) ? __filename : path.resolve('package.json'));
       pgPath = requireFromServer.resolve('pg');
     } catch {
       throw new PostgresError('DRIVER_MISSING');
@@ -59,6 +59,7 @@ export class PostgresDatabase {
     const workerData: WorkerOptions = {
       port: port2, signal: this.signal.buffer as SharedArrayBuffer, pgPath, connectionString,
       schema: this.schema, acquireAppLock: options.acquireAppLock ?? true, timeoutMs: this.timeoutMs,
+      applicationName: options.applicationName ?? 'madar-nrcs',
     };
     try {
       this.worker = new Worker(postgresWorkerSource, { eval: true, execArgv: [], transferList: [port2], workerData });
@@ -78,7 +79,7 @@ export class PostgresDatabase {
     }
   }
 
-  get open() { return !this.closed; }
+  get open() { return !this.closed && Atomics.load(this.signal, 1) === 0; }
 
   close() {
     if (this.closed) return;
@@ -95,7 +96,7 @@ export class PostgresDatabase {
   }
 
   private request(request: PostgresRequest): PostgresResult | undefined {
-    if (this.closed) throw new PostgresError('CONNECTION_LOST');
+    if (!this.open) throw new PostgresError('CONNECTION_LOST');
     Atomics.store(this.signal, 0, 0);
     this.port.postMessage(request);
     const deadline = performance.now() + (this.startupMigration ? 120_000 : this.timeoutMs);

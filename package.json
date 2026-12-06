@@ -1,11 +1,11 @@
 {
   "name": "madar-nrcs",
   "private": true,
-  "version": "6.8.1",
+  "version": "6.8.2",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist-server/server.cjs",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist-server/server.cjs && esbuild src/server/postgres/businessWorker.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist-server/business-worker.cjs",
     "start": "node dist-server/server.cjs",
     "preview": "vite preview",
     "clean": "node -e \"for (const dir of ['dist', 'dist-server']) require('node:fs').rmSync(dir, { recursive: true, force: true })\"",
@@ -27,6 +27,7 @@
     "@google/genai": "^2.32.0",
     "@xyflow/react": "^13.0.3",
     "better-sqlite3": "^13.2.0",
+    "bullmq": "6.7.12",
     "compression": "^1.8.2",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",

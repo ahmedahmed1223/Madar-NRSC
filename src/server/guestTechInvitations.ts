@@ -80,6 +80,6 @@ export async function sendDueGuestTechnicalInvitations(db: NewsroomDatabase, con
       // Retry after the attempt window without exposing guest contact details in logs.
     }
   }
-  db.pruneExternalIntake('guest_intake_invite:', new Date(now).toISOString());
+  db.pruneExpiringMetadata('guest_intake_invite:', new Date(now).toISOString());
   return sent;
 }

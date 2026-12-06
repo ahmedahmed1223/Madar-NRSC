@@ -9,6 +9,7 @@ export type WorkerOptions = {
   schema: string;
   acquireAppLock: boolean;
   timeoutMs: number;
+  applicationName: string;
 };
 
 export type PostgresRequest =
@@ -51,12 +52,14 @@ function runPostgresWorker() {
     const serverTimeout = Math.max(50, Math.floor(options.timeoutMs * 0.75));
     client = new pg.Client({
       connectionString: options.connectionString,
-      application_name: 'madar-nrcs',
+      application_name: options.applicationName,
       connectionTimeoutMillis: Math.max(50, Math.floor(options.timeoutMs / 2)),
       keepAlive: true,
       keepAliveInitialDelayMillis: 10_000,
     });
-    client.on('error', () => { connected = false; });
+    const disconnected = () => { connected = false; Atomics.store(signal, 1, 1); };
+    client.on('error', disconnected);
+    client.on('end', disconnected);
     await client.connect();
     await client.query(`SELECT
       pg_catalog.set_config('statement_timeout', $1, false),

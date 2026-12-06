@@ -1,3 +1,4 @@
+import { Client } from 'pg';
 import { afterEach, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createTestServer, DEMO_PASSWORD, loginAgent } from '../helpers';
@@ -51,13 +52,25 @@ it('creates a team profile and usable temporary credentials in one transaction',
   await staff.post(endpoint).set(H).send({ user, password }).expect(403);
   await admin.post(endpoint).set(H).send({ user, password: 'weak' }).expect(400);
   expect(db.findUserIdByEmail(user.email)).toBeFalsy();
-  const interrupted = vi.spyOn(db, 'setPassword').mockImplementationOnce(() => { throw new Error('simulated credential storage failure'); });
+  const postgres = db.engine === 'postgresql'
+    ? new Client({ connectionString: process.env.POSTGRES_TEST_URL }) : undefined;
+  const credentials = `"${server.config.database.postgresSchema}".user_credentials`;
+  const interrupted = postgres ? undefined
+    : vi.spyOn(db, 'setPassword').mockImplementationOnce(() => { throw new Error('simulated credential storage failure'); });
   try {
+    if (postgres) {
+      await postgres.connect();
+      await postgres.query(`ALTER TABLE ${credentials} ADD CONSTRAINT rejected_test_credential CHECK (email <> 'shift-editor@example.com')`);
+    }
     await admin.post(endpoint).set(H).send({ user, password }).expect(500);
     expect(db.findUserIdByEmail(user.email)).toBeFalsy();
     expect(db.getCredentialsByEmail(user.email)).toBeFalsy();
   } finally {
-    interrupted.mockRestore();
+    interrupted?.mockRestore();
+    if (postgres) {
+      try { await postgres.query(`ALTER TABLE ${credentials} DROP CONSTRAINT IF EXISTS rejected_test_credential`); }
+      finally { await postgres.end(); }
+    }
   }
   const { body } = await admin.post(endpoint).set(H).send({ user, password }).expect(201);
   expect(body.row.d.email).toBe(user.email);
