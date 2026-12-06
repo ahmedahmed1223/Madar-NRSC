@@ -70,7 +70,7 @@ export function NoteTextEditor({ body, expanded, onChange, inputClass }: {
         {preview ? 'العودة للكتابة' : 'معاينة التنسيق'}
       </button>
     </div>
-    {!preview && <div role="group" aria-label="تنسيق نص الملاحظة" className="flex flex-wrap gap-1">
+    {!preview && <div role="group" aria-label="أدوات التنسيق" className="flex flex-wrap gap-1">
       {tools.map(({ name, icon: Icon, marker }) => <button key={marker} type="button" aria-label={name} title={name}
         className="grid size-11 place-items-center rounded-md text-slate-700 hover:bg-slate-100 focus-visible:outline-2"
         onMouseDown={event => event.preventDefault()} onClick={() => format(marker)}><Icon size={17} /></button>)}
