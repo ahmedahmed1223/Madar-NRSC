@@ -19,8 +19,10 @@ import { withBackupSource, withStableBackup } from './databaseRecovery';
 import { buildVocabulary, type Vocabulary } from '../shared/arabicSearch';
 import type { NewsArchiveFilters } from '../shared/newsArchive';
 import type { DatabaseTarget } from './databaseEngineState';
-import { transferDatabase, type TransferStore } from './databaseTransfer';
+import { streamPostgresSnapshot, transferDatabase, type TransferStore } from './databaseTransfer';
 import { PostgresDatabase } from './postgres/driver';
+import { PostgresWritePool } from './postgres/writePool';
+import type { PersonalMutation } from './personalSyncMutation';
 import { initializePostgresSchema } from './postgres/schema';
 import { applySqliteMigrations, openSqliteDatabase } from './sqliteDatabase';
 import { rankPostgresArchive, rankPostgresArchiveAsync, rebuildPostgresArchive, updatePostgresArchiveEntry } from './postgresArchive';
@@ -211,6 +213,7 @@ export class NewsroomDatabase {
 
   generation = 0;
   private readPool?: PostgresReadPool;
+  private writePool?: PostgresWritePool;
   private archiveVocabularyCache?: { revision: number; before: string; vocabulary: Vocabulary };
   private newsReportCache = { revision: -1, periods: new Map<string | null, NewsReportGroup[]>() };
 
@@ -262,6 +265,7 @@ export class NewsroomDatabase {
       this.storedSecrets.migrate(postgres);
       this.connection = postgres;
       this.readPool = new PostgresReadPool(this.postgresUrl, postgres.schema);
+      this.writePool = new PostgresWritePool(this.postgresUrl);
     } catch (error) {
       postgres.close();
       throw error;
@@ -308,6 +312,8 @@ export class NewsroomDatabase {
   close() {
     void this.readPool?.close().catch(() => {});
     this.readPool = undefined;
+    void this.writePool?.close().catch(() => {});
+    this.writePool = undefined;
     if (this.connection?.open) this.connection.close();
   }
 
@@ -836,10 +842,10 @@ export class NewsroomDatabase {
     return { min: r.min ?? 0, max: r.max ?? 0 };
   }
 
-  changesSince(sinceRev: number, limit: number): { rows: EntityRow[]; truncated: boolean } {
+  changesSince(sinceRev: number, limit: number, throughRev = Number.MAX_SAFE_INTEGER): { rows: EntityRow[]; truncated: boolean } {
     const raws = this.db
-      .prepare('SELECT * FROM entities WHERE rev > ? ORDER BY rev ASC LIMIT ?')
-      .all(sinceRev, limit + 1) as RawEntityRow[];
+      .prepare('SELECT * FROM entities WHERE rev > ? AND rev <= ? ORDER BY rev ASC LIMIT ?')
+      .all(sinceRev, throughRev, limit + 1) as RawEntityRow[];
     const truncated = raws.length > limit;
     return {
       rows: raws.slice(0, limit).filter((r) => isCollectionName(r.collection)).map(this.decodeEntityRow),
@@ -861,13 +867,43 @@ export class NewsroomDatabase {
     ).map((raw) => ({ rev: raw.rev, row: this.decodeEntityRow(raw) }));
   }
 
+  /** Compare the authorization snapshot and publish the revision and row in one PostgreSQL command. */
+  async commitPersonalMutation(expectedRev: number, mutation: PersonalMutation, actorId: string, sessionId: string) {
+    const connection = this.db;
+    const writer = this.writePool;
+    if (!(connection instanceof PostgresDatabase) || !writer) throw new Error('PostgreSQL writer is unavailable');
+    const schema = `"${connection.schema}"`;
+    const row = await writer.command<RawEntityRow>(`
+      WITH revision AS (
+        UPDATE ${schema}.meta SET value = ((value::bigint) + 1)::text
+        WHERE key = 'rev' AND value = @revision AND EXISTS (
+          SELECT 1 FROM ${schema}.sessions
+          WHERE id = @sessionId AND user_id = @actorId AND expires_at > @now
+        ) AND NOT EXISTS (
+          SELECT 1 FROM ${schema}.user_credentials WHERE user_id = @actorId AND must_change_password <> 0
+        )
+        RETURNING value::bigint AS rev
+      )
+      INSERT INTO ${schema}.entities AS stored (collection, id, data, position, version, rev, deleted, created_at, updated_at, updated_by)
+        SELECT @collection, @id, CAST(@data AS jsonb), CAST(@position AS double precision), 1, revision.rev, CAST(@deleted AS smallint), @now, @now, @actorId FROM revision WHERE true
+        ON CONFLICT (collection, id) DO UPDATE SET
+          data = CASE WHEN excluded.deleted = 1 THEN stored.data ELSE excluded.data END,
+          position = excluded.position, version = stored.version + 1, rev = excluded.rev,
+          deleted = excluded.deleted, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+        RETURNING collection, id, data::text, position, version, rev, deleted, updated_at
+    `, { ...mutation, revision: String(expectedRev), actorId, sessionId, now: new Date().toISOString(),
+      data: JSON.stringify(mutation.data), deleted: mutation.deleted ? 1 : 0 });
+    if (!row) return null;
+    return toEntityRow({ ...row, version: Number(row.version) });
+  }
+
   /** Insert or replace a row, bumping its version. Caller handles concurrency checks. */
   writeRow(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
     this.referenceRows.delete(collection);
     if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
       data = canonicalTaskPayload(data as Partial<EditorialTask>);
     }
-    if (this.db instanceof PostgresDatabase && collection === 'news') {
+    if (this.db instanceof PostgresDatabase && ['news', 'personalTasks', 'personalNotes'].includes(collection)) {
       return this.transaction(() => this.writeEntity(collection, id, data, position, userId));
     }
     return this.writeEntity(collection, id, data, position, userId);
@@ -1070,7 +1106,7 @@ export class NewsroomDatabase {
 
   deleteRow(collection: CollectionName, id: string, userId: string | null): EntityRow | null {
     this.referenceRows.delete(collection);
-    if (this.db instanceof PostgresDatabase && collection === 'news') {
+    if (this.db instanceof PostgresDatabase && ['news', 'personalTasks', 'personalNotes'].includes(collection)) {
       return this.transaction(() => this.tombstoneEntity(collection, id, userId));
     }
     return this.tombstoneEntity(collection, id, userId);
@@ -1837,14 +1873,31 @@ export class NewsroomDatabase {
     };
   }
 
-  /** Consistent snapshot of the whole database as a Buffer. */
-  serialize(): Buffer {
-    if (!(this.db instanceof PostgresDatabase)) return this.db.serialize();
-    const snapshot = openSqliteDatabase(':memory:', false);
+  /** Write a portable, consistent SQLite snapshot. The caller publishes or removes the staged file. */
+  async writeSnapshotFile(file: string) {
+    const connection = this.db;
+    const handle = await fs.promises.open(file, 'wx', 0o600);
     try {
-      transferDatabase(this.db, 'postgresql', snapshot, 'sqlite');
-      return snapshot.serialize();
-    } finally { snapshot.close(); }
+      if (this.db !== connection) throw new Error('Database changed before the snapshot could start');
+      if (!(connection instanceof PostgresDatabase)) {
+        await connection.backup(file);
+      } else {
+        const destination = openSqliteDatabase(file, false);
+        try {
+          // The snapshot file is private until validation succeeds, so durability is needed at publication.
+          destination.pragma('journal_mode = DELETE');
+          destination.pragma('synchronous = OFF');
+          await this.readSnapshot(session => streamPostgresSnapshot(session, destination));
+        } finally { destination.close(); }
+      }
+      if (this.db !== connection) throw new Error('Database changed while taking the snapshot');
+      await handle.sync();
+    } catch (error) {
+      await handle.close();
+      await fs.promises.unlink(file);
+      throw error;
+    }
+    await handle.close();
   }
 
   /**
@@ -1861,13 +1914,13 @@ export class NewsroomDatabase {
     const fileName = `newsroom_backup_${stamp}${kind ? `_${kind}` : ''}.sqlite`;
     const target = path.join(outputDirectory, fileName);
     try {
-      if (this.db instanceof PostgresDatabase) {
-        const pending = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-        try {
-          await fs.promises.writeFile(pending, this.serialize(), { mode: 0o600, flag: 'wx' });
-          await fs.promises.rename(pending, target);
-        } finally { if (fs.existsSync(pending)) fs.unlinkSync(pending); }
-      } else await this.db.backup(target);
+      const pending = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+      await this.writeSnapshotFile(pending);
+      try { await fs.promises.rename(pending, target); }
+      catch (error) {
+        await fs.promises.unlink(pending);
+        throw error;
+      }
       this.setMeta('backup_last_attempt', JSON.stringify({ at: now.toISOString(), status: 'ok' }));
     } catch (error) {
       this.setMeta('backup_last_attempt', JSON.stringify({ at: now.toISOString(), status: 'failed' }));

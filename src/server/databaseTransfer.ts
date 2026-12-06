@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
+import type { AsyncReadSession } from './postgres/readPool';
 
 // Derived search indexes and per-engine migration ledgers are built on the destination.
 const TABLE_KEYS = {
@@ -34,18 +36,21 @@ export interface TransferEvidence {
 const PAGE_SIZE = 128;
 const identifier = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
+function keyOrder(table: TransferTable, engine: Engine) {
+  return TABLE_KEYS[table].map(key => key === 'version' ? identifier(key)
+    : `${identifier(key)} COLLATE ${engine === 'postgresql' ? '"C"' : 'BINARY'}`).join(', ');
+}
+
 function* tablePages(store: TransferStore, engine: Engine, table: TransferTable) {
   const keys = TABLE_KEYS[table];
-  const order = keys.map(key => key === 'version' ? identifier(key)
-    : `${identifier(key)} COLLATE ${engine === 'postgresql' ? '"C"' : 'BINARY'}`).join(', ');
+  const order = keyOrder(table, engine);
   let previous: Row | undefined;
   for (;;) {
     const after = previous ? `WHERE (${order}) > (${keys.map(() => '?').join(', ')})` : '';
     const rows = store.prepare(`SELECT * FROM ${identifier(table)} ${after} ORDER BY ${order} LIMIT ${PAGE_SIZE}`)
       .all(...(previous ? keys.map(key => previous![key]) : [])) as Row[];
     if (!rows.length) return;
-    // Generated markers are rebuilt by the destination, never copied as writable data.
-    if (table === 'entities') for (const row of rows) delete row.deleted_at;
+    removeGeneratedColumns(table, rows);
     yield rows;
     if (rows.length < PAGE_SIZE) return;
     previous = rows[rows.length - 1];
@@ -59,22 +64,42 @@ function canonicalJson(value: unknown): unknown {
   return value;
 }
 
-function measureTable(store: TransferStore, engine: Engine, table: TransferTable, copy?: (rows: Row[]) => void) {
+function removeGeneratedColumns(table: TransferTable, rows: Row[]) {
+  if (table === 'entities') for (const row of rows) delete row.deleted_at;
+}
+
+function tableMeasurement(table: TransferTable) {
   const checksum = createHash('sha256');
   let rows = 0;
+  return {
+    include(page: Row[]) {
+      for (const row of page) {
+        const values = Object.keys(row).sort().map(key => {
+          const raw = row[key];
+          const value = key === 'data' && (table === 'entities' || table === 'entity_history') && typeof raw === 'string' ? canonicalJson(JSON.parse(raw)) : raw;
+          return [key, value instanceof Uint8Array ? { bytes: Buffer.from(value).toString('base64') } : value];
+        });
+        checksum.update(JSON.stringify(values) + '\n');
+      }
+      rows += page.length;
+    },
+    evidence: () => ({ name: table, rows, sha256: checksum.digest('hex') }),
+  };
+}
+
+function measureTable(store: TransferStore, engine: Engine, table: TransferTable, copy?: (rows: Row[]) => void) {
+  const measurement = tableMeasurement(table);
   for (const page of tablePages(store, engine, table)) {
-    for (const row of page) {
-      const values = Object.keys(row).sort().map(key => {
-        const raw = row[key];
-        const value = key === 'data' && (table === 'entities' || table === 'entity_history') && typeof raw === 'string' ? canonicalJson(JSON.parse(raw)) : raw;
-        return [key, value instanceof Uint8Array ? { bytes: Buffer.from(value).toString('base64') } : value];
-      });
-      checksum.update(JSON.stringify(values) + '\n');
-    }
+    measurement.include(page);
     copy?.(page);
-    rows += page.length;
   }
-  return { name: table, rows, sha256: checksum.digest('hex') };
+  return measurement.evidence();
+}
+
+function verifyTable(original: TransferEvidence['tables'][number], imported: TransferEvidence['tables'][number]) {
+  if (original.rows !== imported.rows || original.sha256 !== imported.sha256) {
+    throw new Error(`Database transfer verification failed for ${original.name}`);
+  }
 }
 
 function insertPage(store: TransferStore, table: TransferTable, rows: Row[]) {
@@ -93,11 +118,41 @@ export function transferDatabase(source: TransferStore, sourceEngine: Engine, de
     const tables = selectedTables.map(table => {
       const original = measureTable(source, sourceEngine, table, rows => insertPage(destination, table, rows));
       const imported = measureTable(destination, destinationEngine, table);
-      if (original.rows !== imported.rows || original.sha256 !== imported.sha256) {
-        throw new Error(`Database transfer verification failed for ${table}`);
-      }
+      verifyTable(original, imported);
       return imported;
     });
     return { tables };
   })())();
+}
+
+/** The source holds one repeatable-read snapshot. The destination is a private, disposable file. */
+export async function streamPostgresSnapshot(source: AsyncReadSession, destination: TransferStore): Promise<void> {
+  destination.transaction(() => {
+    for (const table of [...TRANSFER_TABLES].reverse()) destination.prepare(`DELETE FROM ${identifier(table)}`).run();
+  })();
+
+  const originals: TransferEvidence['tables'] = [];
+  for (const table of TRANSFER_TABLES) {
+    const measurement = tableMeasurement(table);
+    await source.all(`DECLARE madar_backup NO SCROLL CURSOR FOR
+      SELECT * FROM ${identifier(table)} ORDER BY ${keyOrder(table, 'postgresql')}`);
+    for (;;) {
+      const page = await source.all<Row>('FETCH FORWARD 32 FROM madar_backup');
+      if (!page.length) break;
+      removeGeneratedColumns(table, page);
+      measurement.include(page);
+      insertPage(destination, table, page);
+    }
+    await source.all('CLOSE madar_backup');
+    originals.push(measurement.evidence());
+  }
+
+  for (const original of originals) {
+    const measurement = tableMeasurement(original.name);
+    for (const page of tablePages(destination, 'sqlite', original.name)) {
+      measurement.include(page);
+      await setImmediate();
+    }
+    verifyTable(original, measurement.evidence());
+  }
 }

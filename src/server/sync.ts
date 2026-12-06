@@ -1,4 +1,6 @@
-import { applySyncMutation } from './syncMutation';
+import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
+import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
+import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 export { MAX_ENTITY_BYTES } from './syncMutation';
 import { operationalReport } from './operationalReports';
 import { collectWork } from '../shared/workload';
@@ -124,6 +126,8 @@ export class SyncService {
 
   private bootstrapRows = { rev: -1, generation: -1, rows: new Map<CollectionName, EntityRow[]>(), initialBatches: new Map<string, EntityRow[]>() };
   private warmingBootstrap?: Promise<void>;
+  private privateWrites = Promise.resolve();
+  private pendingPrivateWrites = 0;
   private activeNews?: { since: string; nextCutoff?: string; rows: EntityRow[] };
   private readCache?: { records: Map<string, any>; lists: Map<CollectionName, any[]> };
   private listData = (c: CollectionName) => {
@@ -625,9 +629,9 @@ export class SyncService {
     const rev = this.db.currentRev();
     if (knownAccess !== undefined && knownAccess !== this.accessRevision(auth)) return { rev, reset: true as const };
     if (since < this.db.tombstoneFloor() || since > rev) return { rev, reset: true as const };
-    const { rows, truncated } = this.db.changesSince(since, MAX_CHANGES_PER_POLL);
+    const { rows, truncated } = this.db.changesSince(since, MAX_CHANGES_PER_POLL, rev);
     if (truncated) return { rev, reset: true as const };
-    // Writes are synchronous in this process, so `rev` is consistent with `rows`.
+    // Rows published after the captured revision remain eligible for the next poll.
     return {
       rev,
       reset: false as const,
@@ -660,6 +664,53 @@ export class SyncService {
     });
     if (results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
     return results;
+  }
+
+  applyFromRequest(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] | Promise<SyncOpResult[]> {
+    if (this.db.engine !== 'postgresql' || !ops.every(isPersonalSyncOp)) return this.apply(auth, ops, ip);
+    if (this.pendingPrivateWrites >= 96) throw new DatabaseMaintenanceBusy('Private workspace writer is busy');
+    this.pendingPrivateWrites++;
+    const result = this.db.maintenance.background(async () => {
+      const run = this.privateWrites.then(async () => {
+        const results: SyncOpResult[] = [];
+        for (const op of ops) results.push(await this.applyPersonalOperation(auth, op));
+        return results;
+      });
+      this.privateWrites = run.then(() => {}, () => {});
+      return run;
+    });
+    return result.then(results => {
+      if (!results) throw new DatabaseMaintenanceBusy('Database maintenance');
+      return results;
+    }).finally(() => { this.pendingPrivateWrites--; });
+  }
+
+  private async applyPersonalOperation(auth: AuthContext, op: PersonalSyncOp): Promise<SyncOpResult> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const rev = this.db.currentRev();
+      const session = this.db.getSession(auth.sessionId);
+      const user = this.db.getRow('users', auth.user.id)?.d;
+      if (!session || session.userId !== auth.user.id || Date.parse(session.expiresAt) <= Date.now() ||
+          !user || user.isActive === false || user.deletedAt || this.db.getCredentials(user.id)?.mustChangePassword) {
+        return { ok: false, code: 'FORBIDDEN', message: 'انتهت الجلسة أو تغيّرت صلاحيات الحساب' };
+      }
+      const actor = buildAuthContext(this.db, user, session.id);
+      const prepared = preparePersonalMutation(this.db, actor, op, MAX_ENTITY_BYTES);
+      if ('result' in prepared) {
+        const { result } = prepared;
+        if (result.ok === false && result.current && !this.visible(actor, result.current)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
+        }
+        return result;
+      }
+      const row = await this.db.commitPersonalMutation(rev, prepared.mutation, user.id, session.id);
+      if (row) {
+        changeBus.emit('rev', this.db.currentRev(), [op.c]);
+        return { ok: true, row };
+      }
+      // A zero-row result is proof the statement wrote nothing. Re-read the latest state.
+    }
+    throw new DatabaseMaintenanceBusy('The workspace changed while saving');
   }
 
   consolidateCards(auth: AuthContext, id: string, choice: Parameters<typeof mergeCardOutputs>[3], ip?: string) {

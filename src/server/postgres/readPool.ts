@@ -31,11 +31,11 @@ export class PostgresReadPool {
 			types: {
 				getTypeParser: (oid, format) => {
 					if ([20, 1700].includes(oid))
-						return (value) => {
+						return (value: string) => {
 							const n = Number(value);
 							return Number.isSafeInteger(n) ? n : value;
 						};
-					if ([114, 3802].includes(oid)) return (value) => value;
+					if ([114, 3802].includes(oid)) return (value: string) => value;
 					return types.getTypeParser(oid, format);
 				},
 			},

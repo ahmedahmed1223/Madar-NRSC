@@ -56,3 +56,11 @@ jobs:
           tests/server/station-bound-planning.test.ts tests/server/stationHierarchy.test.ts
           tests/server/referenceRenames.test.ts tests/server/newsArchive.test.ts
           tests/server/editLockRecovery.test.ts tests/server/wires.test.ts
+
+      - name: Rehearse PostgreSQL upgrade and recovery from a streamed backup
+        env:
+          MADAR_POSTGRES_REHEARSAL: '1'
+          POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
+        run: |
+          node --input-type=module -e 'import pg from "pg"; const client = new pg.Client({ connectionString: process.env.POSTGRES_TEST_URL }); await client.connect(); try { await client.query("CREATE EXTENSION IF NOT EXISTS pg_trgm"); } finally { await client.end(); }'
+          npm test -- tests/server/postgresProductionRehearsal.test.ts

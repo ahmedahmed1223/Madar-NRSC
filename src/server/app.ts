@@ -1,3 +1,4 @@
+import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { EDIT_LOCK_LABELS, isLockActive, parseEditLockId } from '../shared/collections';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
@@ -603,7 +604,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true, dbId: db.dbId, ...sync.changes(req.auth!, since, access) });
   });
 
-  app.post('/api/v1/data/sync', requireAuth, (req, res) => {
+  app.post('/api/v1/data/sync', requireAuth, async (req, res) => {
     const ops = req.body?.ops;
     if (req.get('X-Madar-Upload-Owner') !== undefined || req.get('X-Madar-Upload-Database') !== undefined) {
       try { checkFieldUploadOwner(req, db.dbId); }
@@ -623,7 +624,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
         throw new HttpError(400, 'المجموعة غير متاحة للمزامنة من مساحة العمل الشخصية.');
       }
     }
-    const results = sync.apply(req.auth!, ops as SyncOp[], req.ip);
+    const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
     res.json({ success: true, rev: db.currentRev(), dbId: db.dbId, results });
   });
 
@@ -1140,6 +1141,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // Central error handler: never leak internals to clients.
   app.use('/api', (err: any, req: Request, res: Response, _next: NextFunction) => {
+    if (res.destroyed) return;
+    if (res.headersSent) return _next(err);
+    if (err instanceof DatabaseMaintenanceBusy) {
+      res.setHeader('Retry-After', '5');
+      sendErrorAfterDrain(req, res, 503, { success: false, error: 'قاعدة البيانات مشغولة؛ أعد المحاولة بعد لحظات', code: 'DATABASE_BUSY' });
+      return;
+    }
     if (err instanceof HttpError) {
       sendErrorAfterDrain(req, res, err.status, { success: false, error: err.message, code: err.code });
       return;
