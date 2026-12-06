@@ -246,7 +246,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           role="status"
           title={connectionFeedback(typeof navigator === 'undefined' || navigator.onLine, syncStatus.online, syncStatus.pending)}
           aria-label={!syncStatus.online ? 'غير متصل بالخادم' : syncStatus.pending > 0 ? 'جارٍ المزامنة' : 'متصل بالخادم'}
-          className={`inline-flex 2xl:hidden items-center gap-1 px-2 py-1 rounded-lg text-2xs font-bold border whitespace-nowrap shrink-0 ${
+          className={`max-sm:sr-only sm:inline-flex 2xl:hidden items-center gap-1 px-2 py-1 rounded-lg text-2xs font-bold border whitespace-nowrap shrink-0 ${
             !syncStatus.online
               ? 'bg-red-50 text-red-700 border-red-200'
               : syncStatus.pending > 0
