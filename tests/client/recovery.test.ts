@@ -4,10 +4,7 @@ import { ApiError } from '../../src/services/http';
 import { COLLECTIONS } from '../../src/shared/collections';
 import { createTestServer, listen, DEMO_PASSWORD } from '../helpers';
 
-/**
- * A deployment that answers from two separate databases (e.g. two Cloud Run instances with
- * their own disks): writes confirmed by one must not vanish when the next answer comes from the other.
- */
+/** A lower revision of the same database can recover missing confirmations. */
 let a: Awaited<ReturnType<typeof createTestServer>>;
 let b: Awaited<ReturnType<typeof createTestServer>>;
 let httpA: Awaited<ReturnType<typeof listen>>;
@@ -63,38 +60,63 @@ const GUESTS = COLLECTIONS.guests.storageKey;
 const NEWS = COLLECTIONS.news.storageKey;
 
 describe('answers from another or older database', () => {
-  it('resends recently confirmed writes the other copy lacks, and says so', async () => {
+  it('recovers recent confirmations from a lower revision of the same database', async () => {
+    const originalIdentity = b.db.dbId;
+    b.db.setMeta('db_id', a.db.dbId);
+    try {
+      const client = balancedClient('editor@akhbar.tv');
+      const { user } = await client.login();
+      const store = new DataStore(client.transport, false);
+      const events: DataStoreEvent[] = [];
+      store.subscribe((e) => events.push(e));
+      await store.start(user.id);
+
+      // Confirmed by instance A: a new guest and an edited story.
+      store.set(GUESTS, [{ id: 'gst-rewind-1', fullName: 'ضيف لا يجب أن يضيع' }, ...store.get<any[]>(GUESTS, [])]);
+      const news = store.get<any[]>(NEWS, []);
+      const idx = news.findIndex((n) => n.id === 'nws-3');
+      news[idx] = { ...news[idx], title: 'عنوان محفوظ على النسخة الأولى' };
+      store.set(NEWS, news);
+      await store.settle();
+      expect(store.pendingCount()).toBe(0);
+
+      // The next request lands on instance B, which never saw those writes.
+      await client.switchTo(httpB.baseUrl);
+      await store.pull();
+      await store.settle();
+
+      expect(events.some((e) => e.type === 'storage-warning' && /أُعيد إرسالها/.test(e.message))).toBe(true);
+      expect(store.get<any[]>(GUESTS, []).some((g) => g.id === 'gst-rewind-1')).toBe(true);
+
+      // Instance B now holds them too.
+      const other = balancedClient('director@akhbar.tv');
+      await other.switchTo(httpB.baseUrl);
+      const viewer = new DataStore(other.transport, false);
+      await viewer.start((await other.login()).user.id);
+      expect(viewer.get<any[]>(GUESTS, []).some((g) => g.id === 'gst-rewind-1')).toBe(true);
+      expect(viewer.get<any[]>(NEWS, []).find((n) => n.id === 'nws-3')?.title).toBe('عنوان محفوظ على النسخة الأولى');
+    } finally {
+      b.db.setMeta('db_id', originalIdentity);
+    }
+  });
+
+  it('keeps recent confirmations in their original database when the identity changes', async () => {
     const client = balancedClient('editor@akhbar.tv');
-    const { user } = await client.login();
     const store = new DataStore(client.transport, false);
     const events: DataStoreEvent[] = [];
-    store.subscribe((e) => events.push(e));
-    await store.start(user.id);
-
-    // Confirmed by instance A: a new guest and an edited story.
-    store.set(GUESTS, [{ id: 'gst-rewind-1', fullName: 'ضيف لا يجب أن يضيع' }, ...store.get<any[]>(GUESTS, [])]);
-    const news = store.get<any[]>(NEWS, []);
-    const idx = news.findIndex((n) => n.id === 'nws-3');
-    news[idx] = { ...news[idx], title: 'عنوان محفوظ على النسخة الأولى' };
-    store.set(NEWS, news);
-    await store.settle();
-    expect(store.pendingCount()).toBe(0);
-
-    // The next request lands on instance B, which never saw those writes.
-    await client.switchTo(httpB.baseUrl);
-    await store.pull();
-    await store.settle();
-
-    expect(events.some((e) => e.type === 'storage-warning' && /أُعيد إرسالها/.test(e.message))).toBe(true);
-    expect(store.get<any[]>(GUESTS, []).some((g) => g.id === 'gst-rewind-1')).toBe(true);
-
-    // Instance B now holds them too.
-    const other = balancedClient('director@akhbar.tv');
-    await other.switchTo(httpB.baseUrl);
-    const viewer = new DataStore(other.transport, false);
-    await viewer.start((await other.login()).user.id);
-    expect(viewer.get<any[]>(GUESTS, []).some((g) => g.id === 'gst-rewind-1')).toBe(true);
-    expect(viewer.get<any[]>(NEWS, []).find((n) => n.id === 'nws-3')?.title).toBe('عنوان محفوظ على النسخة الأولى');
+    store.subscribe(event => events.push(event));
+    await store.start((await client.login()).user.id);
+    try {
+      store.set(GUESTS, [{ id: 'gst-original-db', fullName: 'ضيف في الأصل' }, ...store.get<any[]>(GUESTS, [])]);
+      await store.settle();
+      await client.switchTo(httpB.baseUrl);
+      await store.pull();
+      await store.settle();
+      expect(events.some(event => event.type === 'storage-warning')).toBe(true);
+      expect(store.get<any[]>(GUESTS, []).some(guest => guest.id === 'gst-original-db')).toBe(false);
+      expect(b.db.getRow('guests', 'gst-original-db')).toBeFalsy();
+      expect(a.db.getRow('guests', 'gst-original-db')).toBeTruthy();
+    } finally { store.stop(); }
   });
 
   it('does nothing when the same database answers', async () => {

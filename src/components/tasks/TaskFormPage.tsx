@@ -607,7 +607,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 type="button"
                 onClick={handleAddChecklistItem}
                 disabled={!newChecklistText.trim()}
-                className="min-h-9 px-3 rounded-lg bg-slate-800 text-white text-xs font-bold disabled:opacity-40"
+                className="min-h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold disabled:opacity-40"
               >
                 إضافة
               </button>

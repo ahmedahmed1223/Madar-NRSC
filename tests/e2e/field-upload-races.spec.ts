@@ -1,3 +1,4 @@
+import { sizedMp4Fixture } from '../uploadFixtures';
 import { expect, test, type Page } from '@playwright/test';
 import { signIn } from './helpers';
 
@@ -44,7 +45,7 @@ for (const action of ['cancel', 'replace'] as const) {
     const second = await context.newPage();
     const name = 'held-' + action + '-' + crypto.randomUUID() + '.mp4';
     const size = 2 * 1024 * 1024 + 74;
-    const latest = Buffer.alloc(size, 41);
+    const latest = sizedMp4Fixture(size, 41);
     try {
       await Promise.all([page.goto('/media/field-uploads'), second.goto('/media/field-uploads')]);
       await expect(queue(page).getByRole('button', { name: 'إضافة ملفات' })).toBeEnabled();
@@ -56,7 +57,7 @@ for (const action of ['cancel', 'replace'] as const) {
       await context.setOffline(true);
       await holdSecondLocalChunk(page);
       await queue(page).getByLabel('ملفات الرفع الميداني', { exact: true }).setInputFiles({
-        name, mimeType: 'video/mp4', buffer: Buffer.alloc(size, 19),
+        name, mimeType: 'video/mp4', buffer: sizedMp4Fixture(size, 19),
       });
       await expect.poll(() => page.evaluate(() => (window as typeof window & { copyingFieldChunk?: boolean }).copyingFieldChunk)).toBe(true);
       expect(await localCopies(page)).toBe(1);
@@ -109,7 +110,7 @@ test('a sender whose local claim has expired cannot overwrite a confirmed upload
   const context = page.context();
   const second = await context.newPage();
   const name = 'stale-completed-field-' + crypto.randomUUID() + '.mp4';
-  const bytes = Buffer.alloc(2 * 1024 * 1024 + 92, 73);
+  const bytes = sizedMp4Fixture(2 * 1024 * 1024 + 92, 73);
   const firstPart = deferred<void>();
   const releasePart = deferred<void>();
   const serverCompleted = deferred<number>();

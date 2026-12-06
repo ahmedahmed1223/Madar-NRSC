@@ -801,6 +801,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   });
   const routePathRef = useRef(routePath);
   routePathRef.current = routePath;
+  const [notesMobileSlot, setNotesMobileSlot] = useState<HTMLDivElement | null>(null);
+  const [notesToolbarSlot, setNotesToolbarSlot] = useState<HTMLDivElement | null>(null);
   const workspaceScroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (workspaceScroll.current) workspaceScroll.current.scrollTop = 0;
@@ -962,6 +964,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             onCreateEpisode={() => openCreate('episodes')}
             onCreateTask={() => openCreate('tasks')}
             onCreateCard={() => openCreate('cards')}
+            notesSlotRef={setNotesToolbarSlot}
           />
 
           {/* Dynamic Page Views */}
@@ -1434,13 +1437,14 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               onOpenMenu={() => setIsMobileSidebarOpen(true)}
               badgeCounts={personalBadgeCounts(currentUser, newsList, tasks, episodes)}
               inert={isMobileSidebarOpen}
+              notesSlotRef={setNotesMobileSlot}
             />
           )}
         </div>
       </div>
 
       <TourHost currentUser={currentUser} />
-      {activeNav !== 'personal-notes' && RbacService.canOpenScreen(currentUser, 'personal-notes') && <PinnedNotesDock key={currentUser.id} />}
+      {activeNav !== 'personal-notes' && RbacService.canOpenScreen(currentUser, 'personal-notes') && <PinnedNotesDock key={currentUser.id} mobileSlot={notesMobileSlot} toolbarSlot={notesToolbarSlot} />}
       {setupOpen && RbacService.hasPermission(currentUser, 'system.settings') && (
         <SetupWizard isOpen startAtOrganization={setupOpen !== 'open'} reviewId={typeof setupOpen === 'object' ? setupOpen.reviewId : undefined} onClose={() => setSetupOpen(null)} currentUser={currentUser} />
       )}

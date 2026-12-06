@@ -97,12 +97,12 @@ export function databaseAdministrationRouter(options: {
     const currentCred = db.getCredentials(auth.user.id);
     let counter: number | null = null;
     if (valid && currentCred?.totpEnabled && currentCred.totpSecret) counter = verifyTotp(currentCred.totpSecret, String(req.body?.totp || ''), currentCred.totpLastCounter);
-    if (!valid || !currentCred || currentCred.passwordHash !== cred?.passwordHash || (currentCred.totpEnabled && counter === null) || confirmationFailures.blocked(keys)) {
+    if (!valid || !currentCred || currentCred.passwordHash !== cred?.passwordHash ||
+        confirmationFailures.blocked(keys) || (currentCred.totpEnabled && (counter === null || !db.consumeTotp(currentCred, counter)))) {
       confirmationFailures.record(keys);
       audit(auth.user, 'DB_CONFIRM_FAILED', 'DATABASE', 'newsroom', 'SECURITY', 'فشل تأكيد هوية مدير قاعدة البيانات', req.ip);
       throw new HttpError(401, 'تعذر تأكيد الهوية؛ تحقق من كلمة المرور ورمز المصادقة إن كان مفعلاً', 'CONFIRMATION_AUTH_FAILED');
     }
-    if (counter !== null) db.setTotpLastCounter(auth.user.id, counter);
     let sha256: string | undefined;
     let target: string | undefined;
     if (action === 'restore') {
@@ -236,23 +236,32 @@ export function databaseAdministrationRouter(options: {
     }));
   }));
 
-  app.post('/api/v1/db/query', dbAdmin, (req, res) => {
+  let consoleRunning = false;
+  app.post('/api/v1/db/query', dbAdmin, wrap(async (req, res) => {
     if (!config.enableSqlConsole) throw new HttpError(403, 'وحدة استعلامات SQL معطلة في بيئة الإنتاج (ENABLE_SQL_CONSOLE)', 'DISABLED');
     const query = req.body?.query;
     if (typeof query !== 'string' || !query.trim()) throw new HttpError(400, 'نص الاستعلام مطلوب');
     if (query.length > 16_000) throw new HttpError(400, 'نص الاستعلام أطول من الحد المسموح.');
+    if (consoleRunning) throw new HttpError(429, 'يوجد استعلام إداري قيد التنفيذ', 'DATABASE_BUSY');
+    consoleRunning = true;
     try {
-      const result = db.runReadOnlyQuery(query);
-      audit(req.auth!.user, 'DB_QUERY', 'DATABASE', 'newsroom', 'SECURITY', `استعلام قراءة إداري · ${result.rowCount} صف`, req.ip);
+      const result = await db.maintenance.background(() => db.runReadOnlyQuery(query));
+      if (!result) throw new HttpError(503, 'قاعدة البيانات تحت الصيانة', 'DATABASE_MAINTENANCE');
+      if (res.destroyed) return;
+      const actor = currentDatabaseActor(req);
+      audit(actor.user, 'DB_QUERY', 'DATABASE', 'newsroom', 'SECURITY', `استعلام قراءة إداري · ${result.rowCount} صف`, req.ip);
       res.json({ success: true, data: result });
     } catch (err: any) {
-      audit(req.auth!.user, 'DB_QUERY_FAILED', 'DATABASE', 'newsroom', 'WARNING', 'تعذّر استعلام القراءة الإداري', req.ip);
+      if (err instanceof HttpError) throw err;
+      if (res.destroyed) return;
+      const actor = currentDatabaseActor(req);
+      audit(actor.user, 'DB_QUERY_FAILED', 'DATABASE', 'newsroom', 'WARNING', 'تعذّر استعلام القراءة الإداري', req.ip);
       res.json({
         success: false,
         data: { columns: ['Error'], values: [[err.message]], rowCount: 0, executionTimeMs: 0, error: err.message },
       });
-    }
-  });
+    } finally { consoleRunning = false; }
+  }));
 
   app.post(
     '/api/v1/db/reset',

@@ -1,3 +1,4 @@
+import { mp4Fixture } from '../uploadFixtures';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -96,7 +97,7 @@ it.skipIf(!enabled)('rehearses a PostgreSQL schema upgrade and disaster recovery
 
     source.setPassword('usr-1', adminEmail, await hashPassword(archivedPassword), false);
     const admin = await loginAgent(createApp(source, sourceConfig).app, adminEmail, archivedPassword);
-    const attachment = randomBytes(16 * 1024 * 1024);
+    const attachment = mp4Fixture(randomBytes(16 * 1024 * 1024));
     const uploaded = await admin.post('/api/v1/media/upload').set(clientHeaders).type('video/mp4')
       .set('X-File-Name', 'rehearsal.mp4').send(attachment).expect(201);
     const { id, url } = uploaded.body.data;

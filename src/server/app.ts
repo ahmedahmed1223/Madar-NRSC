@@ -1,3 +1,4 @@
+import { PostgresCommandTimeout } from './postgres/deadline';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { EDIT_LOCK_LABELS, isLockActive, parseEditLockId } from '../shared/collections';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
@@ -161,7 +162,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   };
 
   app.disable('x-powered-by');
-  app.set('trust proxy', config.trustProxy);
+  app.set('trust proxy', config.isProduction && config.trustProxy === true ? 'loopback' : config.trustProxy);
   app.use(securityHeaders(config));
   app.use(compression({ filter: (req, res) => !req.path.endsWith('/stream') && compression.filter(req, res) }));
 
@@ -615,6 +616,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     }
     if (!Array.isArray(ops) || ops.length === 0) throw new HttpError(400, 'الطلب لا يحمل أي عملية مزامنة (ops)', 'NO_OPS');
     if (ops.length > MAX_OPS_PER_REQUEST) throw new HttpError(413, 'عدد العمليات في الطلب الواحد كبير جداً');
+    const syncScope = req.body?.syncScope;
+    if (syncScope !== undefined && (syncScope?.userId !== req.auth!.user.id || syncScope?.dbId !== db.dbId)) {
+      throw new HttpError(409, 'تغيّر الحساب أو قاعدة البيانات. تبقى تعديلاتك محفوظة على الجهاز.', 'SYNC_SCOPE_MISMATCH');
+    }
     const offlineWorkspace = req.body?.offlineWorkspace;
     if (offlineWorkspace !== undefined) {
       if (offlineWorkspace?.userId !== req.auth!.user.id || offlineWorkspace?.dbId !== db.dbId) {
@@ -1143,6 +1148,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.use('/api', (err: any, req: Request, res: Response, _next: NextFunction) => {
     if (res.destroyed) return;
     if (res.headersSent) return _next(err);
+    if (err instanceof PostgresCommandTimeout) {
+      logger.warn('PostgreSQL command response deadline exceeded');
+      sendErrorAfterDrain(req, res, 503, { success: false, error: 'تعذر تأكيد نتيجة العملية. حدّث الحالة قبل إعادة المحاولة.', code: 'DATABASE_TIMEOUT' });
+      return;
+    }
     if (err instanceof DatabaseMaintenanceBusy) {
       res.setHeader('Retry-After', '5');
       sendErrorAfterDrain(req, res, 503, { success: false, error: 'قاعدة البيانات مشغولة؛ أعد المحاولة بعد لحظات', code: 'DATABASE_BUSY' });

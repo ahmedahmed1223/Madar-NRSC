@@ -134,3 +134,27 @@ it('projects only the signed-in editor’s operational audit rows without networ
     expect(full.find((row: { id: string }) => row.id === 'audit-security').d.ipAddress).toBe('192.0.2.42');
   } finally { server.close(); }
 });
+
+it('shares redacted operational station activity only with the supervisory scope', async () => {
+  const { app, db, close } = await createTestServer();
+  try {
+    const profile = db.getRow('users', 'usr-3')!;
+    db.writeRow('users', profile.id, { ...profile.d, role: 'GENERAL_MANAGER', stationId: 'gaza', managedStationIds: ['gaza'] }, profile.p, null);
+    for (const [id, stationId, severity] of [
+      ['audit-in-scope', 'gaza', 'INFO'], ['audit-outside-scope', 'beirut', 'INFO'], ['audit-protected', 'gaza', 'SECURITY'],
+    ]) {
+      db.writeRow('auditLogs', id, { id, stationId, severity, actionType: 'CREATE', targetEntity: 'TASK',
+        targetId: 'private-record-id', userId: 'usr-2', userName: 'Private actor', userRole: 'EDITOR',
+        details: 'private-record-title', ipAddress: '192.0.2.30' }, -1000, null);
+    }
+    const manager = await loginAgent(app, 'journalist@akhbar.tv');
+    const projected = (await manager.get('/api/v1/data').expect(200)).body.collections.auditLogs;
+    const scoped = projected.find((row: { id: string }) => row.id === 'audit-in-scope');
+    expect(scoped.d).toMatchObject({ actionType: 'CREATE', stationId: 'gaza', targetEntity: 'TASK' });
+    for (const detail of ['private-record-id', 'Private actor', 'private-record-title', '192.0.2.30']) {
+      expect(JSON.stringify(scoped)).not.toContain(detail);
+    }
+    expect(projected).not.toContainEqual(expect.objectContaining({ id: 'audit-outside-scope' }));
+    expect(projected).not.toContainEqual(expect.objectContaining({ id: 'audit-protected' }));
+  } finally { close(); }
+});

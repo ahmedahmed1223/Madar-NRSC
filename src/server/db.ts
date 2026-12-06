@@ -6,7 +6,7 @@ import { DatabaseMaintenance } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
 import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
-import type { EditorialTask } from '../types';
+import type { AuditLog, User, EditorialTask } from '../types';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import fs from 'fs';
@@ -22,12 +22,14 @@ import type { DatabaseTarget } from './databaseEngineState';
 import { streamPostgresSnapshot, transferDatabase, type TransferStore } from './databaseTransfer';
 import { PostgresDatabase } from './postgres/driver';
 import { PostgresWritePool } from './postgres/writePool';
+import { commitPostgresLogin } from './postgres/login';
 import type { PersonalMutation } from './personalSyncMutation';
 import { initializePostgresSchema } from './postgres/schema';
 import { applySqliteMigrations, openSqliteDatabase } from './sqliteDatabase';
 import { rankPostgresArchive, rankPostgresArchiveAsync, rebuildPostgresArchive, updatePostgresArchiveEntry } from './postgresArchive';
 import { postgresStorageStats } from './postgresStats';
 import { StoredSecrets, type StoredSecretsOptions } from './storedSecrets';
+import { withPrimaryBackupStaging } from './primaryBackupStorage';
 import { readConsoleQuery } from './sqlConsole';
 
 function archiveScopeParameters(filters: NewsArchiveFilters) {
@@ -325,6 +327,10 @@ export class NewsroomDatabase {
   /** Serialize lease and entity writes across processes on the same PostgreSQL database. */
   serializeEditLock(id: string): void {
     if (this.engine === 'postgresql') this.db.prepare('SELECT pg_advisory_xact_lock(hashtext(?))').get('madar:edit:' + id);
+  }
+
+  get postgresWriterLost(): boolean {
+    return this.connection instanceof PostgresDatabase && !this.connection.open;
   }
 
   isHealthy(): boolean {
@@ -667,11 +673,11 @@ export class NewsroomDatabase {
     return { total, items };
   }
 
-  private async readSnapshot<T>(read: (session: AsyncReadSession) => Promise<T>): Promise<T> {
+  private async readSnapshot<T>(read: (session: AsyncReadSession) => Promise<T>, timeoutMs?: number): Promise<T> {
     const reader = this.readPool;
     const generation = this.generation;
     if (!reader) throw new Error('مجمع قراءة البيانات غير متاح');
-    const result = await reader.read(read);
+    const result = await reader.read(read, timeoutMs);
     if (this.readPool !== reader || this.generation !== generation) throw new Error('تغيرت قاعدة البيانات أثناء القراءة؛ أعد تحميل النتائج');
     return result;
   }
@@ -867,12 +873,19 @@ export class NewsroomDatabase {
     ).map((raw) => ({ rev: raw.rev, row: this.decodeEntityRow(raw) }));
   }
 
+  private postgresWriteContext() {
+    const connection = this.db;
+    return connection instanceof PostgresDatabase && connection.open && this.writePool
+      ? { schema: connection.schema, writer: this.writePool }
+      : undefined;
+  }
+
   /** Compare the authorization snapshot and publish the revision and row in one PostgreSQL command. */
   async commitPersonalMutation(expectedRev: number, mutation: PersonalMutation, actorId: string, sessionId: string) {
-    const connection = this.db;
-    const writer = this.writePool;
-    if (!(connection instanceof PostgresDatabase) || !writer) throw new Error('PostgreSQL writer is unavailable');
-    const schema = `"${connection.schema}"`;
+    const context = this.postgresWriteContext();
+    if (!context) throw new Error('PostgreSQL writer is unavailable');
+    const { writer } = context;
+    const schema = `"${context.schema}"`;
     const row = await writer.command<RawEntityRow>(`
       WITH revision AS (
         UPDATE ${schema}.meta SET value = ((value::bigint) + 1)::text
@@ -1215,15 +1228,22 @@ export class NewsroomDatabase {
   }
 
   /** Stores a pending (not yet enabled) or active TOTP secret; null clears 2FA. */
-  setTotp(userId: string, secret: string | null, enabled: boolean) {
+  setTotp(userId: string, secret: string | null, enabled: boolean, counter = 0) {
     this.db
-      .prepare('UPDATE user_credentials SET totp_secret = ?, totp_enabled = ?, totp_last_counter = 0 WHERE user_id = ?')
-      .run(this.storedSecrets.encodeTotp(userId, secret), enabled ? 1 : 0, userId);
+      .prepare('UPDATE user_credentials SET totp_secret = ?, totp_enabled = ?, totp_last_counter = ? WHERE user_id = ?')
+      .run(this.storedSecrets.encodeTotp(userId, secret), enabled ? 1 : 0, counter, userId);
   }
 
-  /** Records the last accepted time-step so a code cannot be replayed. */
-  setTotpLastCounter(userId: string, counter: number) {
-    this.db.prepare('UPDATE user_credentials SET totp_last_counter = ? WHERE user_id = ?').run(counter, userId);
+  /** Compare and consume the verified step against the same password and secret, even during native login. */
+  consumeTotp(credential: CredentialRecord, counter: number, disable = false) {
+    const raw = this.db.prepare('SELECT totp_secret FROM user_credentials WHERE user_id = ?').get(credential.userId) as { totp_secret: string | null } | undefined;
+    if (!raw?.totp_secret || this.storedSecrets.decodeTotp(credential.userId, raw.totp_secret) !== credential.totpSecret) return false;
+    const update = disable ? 'totp_secret = NULL, totp_enabled = 0, totp_last_counter = 0' : 'totp_last_counter = @counter';
+    return this.db.prepare(`UPDATE user_credentials SET ${update}
+      WHERE user_id = @id AND totp_enabled = 1 AND totp_secret = @secret
+        AND password_hash = @passwordHash AND totp_last_counter < @counter`).run({
+      id: credential.userId, secret: raw.totp_secret, passwordHash: credential.passwordHash, counter,
+    }).changes === 1;
   }
 
   // --- Uploads -------------------------------------------------------------
@@ -1363,13 +1383,13 @@ export class NewsroomDatabase {
   }
 
   /** Public library references, including recoverable rows and sync tombstones. */
-  mediaUploadReferences(fileUrl: string): { deleted: boolean; trashed: boolean }[] {
+  mediaUploadReferences(fileUrl: string): { deleted: boolean; trashed: boolean; media: import('../types').MediaAsset }[] {
     const rows = this.db.prepare(`SELECT data, deleted FROM entities WHERE collection = 'media' AND instr(data, ?) > 0`)
       .all(fileUrl) as { data: string; deleted: number }[];
     return rows.flatMap(({ data, deleted }) => {
       const media = JSON.parse(data);
       const matches = [media.url, media.fileUrl].some(url => typeof url === 'string' && url.split(/[?#]/, 1)[0] === fileUrl);
-      return matches && !media.privateMessageMedia ? [{ deleted: !!deleted, trashed: !!media.deletedAt }] : [];
+      return matches && !media.privateMessageMedia ? [{ deleted: !!deleted, trashed: !!media.deletedAt, media }] : [];
     });
   }
 
@@ -1727,15 +1747,20 @@ export class NewsroomDatabase {
     this.db.prepare('DELETE FROM user_credentials WHERE user_id = ?').run(userId);
   }
 
-  recordFailedLogin(userId: string, maxAttempts: number, lockMs: number) {
+  async recordFailedLogin(credential: CredentialRecord, maxAttempts: number, lockMs: number) {
     const now = Date.now();
-    const cutoff = new Date(now).toISOString();
-    this.db.prepare(
-      'UPDATE user_credentials SET ' +
-      'locked_until = CASE WHEN failed_attempts + 1 >= ? THEN ? ELSE NULL END, ' +
-      'failed_attempts = CASE WHEN failed_attempts + 1 >= ? THEN 0 ELSE failed_attempts + 1 END ' +
-      'WHERE user_id = ? AND (locked_until IS NULL OR locked_until <= ?)'
-    ).run(maxAttempts, new Date(now + lockMs).toISOString(), maxAttempts, userId, cutoff);
+    const context = this.postgresWriteContext();
+    const schema = context ? `"${context.schema}".` : '';
+    const sql = `UPDATE ${schema}user_credentials SET
+      locked_until = CASE WHEN failed_attempts + 1 >= @max THEN @lockedUntil ELSE NULL END,
+      failed_attempts = CASE WHEN failed_attempts + 1 >= @max THEN 0 ELSE failed_attempts + 1 END
+      WHERE user_id = @userId AND password_hash = @passwordHash AND (locked_until IS NULL OR locked_until <= @cutoff)`;
+    const args = {
+      max: maxAttempts, lockedUntil: new Date(now + lockMs).toISOString(), userId: credential.userId,
+      passwordHash: credential.passwordHash, cutoff: new Date(now).toISOString(),
+    };
+    if (context) await context.writer.command(sql, args);
+    else this.db.prepare(sql).run(args);
   }
 
   resetFailedLogins(userId: string) {
@@ -1744,15 +1769,26 @@ export class NewsroomDatabase {
 
   // --- Sessions ------------------------------------------------------------
 
-  createSession(id: string, userId: string, ttlMs: number, ip: string | undefined, userAgent: string | undefined): SessionRecord {
+  private newSessionRecord(id: string, userId: string, ttlMs: number): SessionRecord {
     const now = new Date();
-    const record = {
-      id,
-      userId,
-      createdAt: now.toISOString(),
-      expiresAt: new Date(now.getTime() + ttlMs).toISOString(),
-      lastSeenAt: now.toISOString(),
-    };
+    return { id, userId, createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + ttlMs).toISOString(), lastSeenAt: now.toISOString() };
+  }
+
+  async finishPostgresLogin(credential: CredentialRecord, actor: Pick<EntityRow, 'v' | 'id'>, counter: number | null,
+    id: string, ttl: number, maxSessions: number, audit: AuditLog, ip?: string, userAgent?: string): Promise<{ session: SessionRecord; user: User } | null> {
+    const context = this.postgresWriteContext();
+    if (!context) throw new Error('PostgreSQL writer is unavailable');
+    const raw = this.db.prepare('SELECT totp_secret FROM user_credentials WHERE user_id = ?').get(actor.id) as { totp_secret: string | null } | undefined;
+    if (!raw || this.storedSecrets.decodeTotp(actor.id, raw.totp_secret) !== credential.totpSecret) return null;
+    const session = this.newSessionRecord(id, actor.id, ttl);
+    const user = await commitPostgresLogin(context.writer, context.schema, {
+      credential, profileVersion: actor.v, storedTotp: raw.totp_secret, counter, session, audit, maxSessions, ip, userAgent,
+    });
+    return user ? { session, user } : null;
+  }
+
+  createSession(id: string, userId: string, ttlMs: number, ip: string | undefined, userAgent: string | undefined): SessionRecord {
+    const record = this.newSessionRecord(id, userId, ttlMs);
     this.db
       .prepare('INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, userId, record.createdAt, record.expiresAt, record.lastSeenAt, ip ?? null, (userAgent ?? '').slice(0, 300));
@@ -1904,8 +1940,10 @@ export class NewsroomDatabase {
    * Run an ad-hoc query on a separate read-only connection. Only single, read-only,
    * row-returning statements are allowed; credential/session tables are off limits.
    */
-  runReadOnlyQuery(sql: string, maxRows = 1000) {
-    return readConsoleQuery(this.db, sql, maxRows);
+  async runReadOnlyQuery(sql: string, maxRows = 1000) {
+    const connection = this.db;
+    return withPrimaryBackupStaging(this.dataDir, directory => readConsoleQuery(path.join(directory, 'console.sqlite'), sql, maxRows,
+      connection instanceof PostgresDatabase ? copy => this.readSnapshot(copy, 20_000) : connection.name));
   }
 
   async createBackup(kind?: 'auto' | 'prerestore', retention = 20, outputDirectory = this.backupsDir): Promise<DbBackupFileInfo> {

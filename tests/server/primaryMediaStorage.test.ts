@@ -1,3 +1,4 @@
+import { mp4Fixture } from '../uploadFixtures';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,7 +11,7 @@ import { uploadsDir } from '../../src/server/uploads';
 let server: Awaited<ReturnType<typeof createTestServer>>;
 let share: string;
 const H = { 'X-NRCS-Client': 'web' };
-const bytes = Buffer.from('media payload for primary storage');
+const bytes = mp4Fixture('media payload for primary storage');
 const payload = { name: 'interview.mp4', mimeType: 'video/mp4', size: bytes.length };
 
 beforeAll(async () => {

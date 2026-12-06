@@ -1,3 +1,4 @@
+import { mp4Fixture } from '../uploadFixtures';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
@@ -43,7 +44,7 @@ test('filters uploaded and downloaded files by storage category, action and empl
   try {
     const uploaded = await page.request.post('/api/v1/media/upload', {
       headers: { 'X-NRCS-Client': 'web', 'Content-Type': 'video/mp4', 'X-File-Name': 'audit-test-clip.mp4' },
-      data: Buffer.from('media audit fixture'),
+      data: mp4Fixture('media audit fixture'),
     });
     expect(uploaded.status()).toBe(201);
     const { data } = await uploaded.json();

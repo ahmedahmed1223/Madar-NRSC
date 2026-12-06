@@ -86,3 +86,25 @@ it('retains only linked media when the library module is disabled', async () => 
     expect(page.body.rows.map((row: any) => row.id)).not.toContain('unlinked-media-for-page');
   } finally { server.close(); }
 });
+
+it('retains linked media when the library is hidden only within the attachment station policy', async () => {
+  const fixture = await createTestServer();
+  try {
+    const { db } = fixture;
+    const settings = db.getRow('settings', 'singleton')!;
+    db.writeRow('settings', 'singleton', { ...settings.d, moduleAccess: { media: {
+      mode: 'disabled', scopes: [{ stationId: 'restricted-station', mode: 'disabled' }],
+    } } }, settings.p, null);
+    for (const [id, stationId] of [['accessible-media', 'permitted-station'], ['blocked-media', 'restricted-station']]) {
+      db.writeRow('media', id, { id, stationId, title: id, mediaType: 'DOCUMENT' }, -100, null);
+    }
+    db.writeRow('news', 'station-linked-news', {
+      id: 'station-linked-news', title: 'مرفقات خبر', status: 'PUBLISHED', mediaIds: ['accessible-media', 'blocked-media'],
+    }, -100, null);
+    const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+    const response = await admin.get('/api/v1/data').expect(200);
+    const media = response.body.collections.media.map((row: { id: string }) => row.id);
+    expect(media).toContain('accessible-media');
+    expect(media).not.toContain('blocked-media');
+  } finally { fixture.close(); }
+});

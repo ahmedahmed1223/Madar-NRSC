@@ -3,10 +3,15 @@ import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { moduleAllowed } from './moduleAccess';
 import { canRead } from './policy';
-import { mediaUploadIsTrashed, uploadIdFromMedia } from './uploads';
+import { MEDIA_FILE_URL_PREFIX } from './uploads';
 
 const SOURCES = ['news', 'productionCards', 'requests', 'bulletinStories', 'episodes'] as const;
 const visibleIds = new WeakMap<AuthContext, Set<string>>();
+
+function mediaStation(db: NewsroomDatabase, asset: { stationId?: string; ownerStationId?: string; ownerId?: string; uploadedById?: string }, fallbackUser?: string) {
+  const ownerId = asset.ownerId || asset.uploadedById || fallbackUser;
+  return asset.stationId ?? asset.ownerStationId ?? (ownerId ? db.getRow('users', ownerId)?.d?.stationId : undefined);
+}
 
 /** The library switch leaves explicitly attached records available through readable work. */
 export function linkedMediaIds(db: NewsroomDatabase, auth: AuthContext): ReadonlySet<string> {
@@ -14,7 +19,14 @@ export function linkedMediaIds(db: NewsroomDatabase, auth: AuthContext): Readonl
   if (cached) return cached;
   const ids = new Set<string>();
   const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
-  const add = (value: unknown) => { if (typeof value === 'string' && value) ids.add(value); };
+  const add = (value: unknown) => {
+    if (typeof value !== 'string' || !value || ids.has(value)) return;
+    if (auth.moduleScopeAllowed && auth.moduleHasStationLimits?.('media')) {
+      const asset = lookup('media', value);
+      if (asset && !auth.moduleScopeAllowed('media', mediaStation(db, asset))) return;
+    }
+    ids.add(value);
+  };
   for (const collection of SOURCES) {
     if (auth.moduleAllowed?.(collection === 'news' ? 'news' : collection === 'productionCards' ? 'assignments'
       : collection === 'requests' ? 'requests' : collection === 'episodes' ? 'programmes' : 'bulletins') === false) continue;
@@ -42,14 +54,8 @@ export function linkedMediaAsset(db: NewsroomDatabase, auth: AuthContext, id: st
   if (!auth.can('media.view') || !linkedMediaIds(db, auth).has(id)) return undefined;
   const asset = db.getRow('media', id)?.d;
   // Private chat-origin files retain their independent access checks.
-  return asset && !asset.deletedAt && !asset.privateMessageMedia ? asset : undefined;
-}
-
-export function canDownloadLinkedMedia(db: NewsroomDatabase, auth: AuthContext, uploadId: string): boolean {
-  return [...linkedMediaIds(db, auth)].some(id => {
-    const asset = linkedMediaAsset(db, auth, id);
-    return asset && uploadIdFromMedia(asset) === uploadId;
-  });
+  return asset && !asset.deletedAt && !asset.privateMessageMedia &&
+    auth.moduleScopeAllowed?.('media', mediaStation(db, asset)) !== false ? asset : undefined;
 }
 
 /** Shared by file download and storage metadata. Callers require media.view. */
@@ -57,6 +63,17 @@ export function downloadableMediaUpload(db: NewsroomDatabase, auth: AuthContext,
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)) return null;
   const upload = db.getUpload(id);
   if (!upload || upload.scope === 'chat' || (upload.scope === 'legacy' && upload.uploadedBy !== auth.user.id)) return null;
-  if (mediaUploadIsTrashed(db, id) || (!moduleAllowed(auth, 'media') && !canDownloadLinkedMedia(db, auth, id))) return null;
+  const references = db.mediaUploadReferences(`${MEDIA_FILE_URL_PREFIX}${id}`);
+  const active = references.filter(ref => !ref.deleted && !ref.trashed);
+  if (!active.length && references.length) return null;
+  if (!moduleAllowed(auth, 'media')) {
+    return active.some(ref => !!linkedMediaAsset(db, auth, ref.media.id)) ? upload : null;
+  }
+  if (auth.moduleHasStationLimits?.('media')) {
+    const allowed = active.length
+      ? active.some(ref => moduleAllowed(auth, 'media', mediaStation(db, ref.media, upload.uploadedBy)))
+      : moduleAllowed(auth, 'media', mediaStation(db, {}, upload.uploadedBy));
+    if (!allowed) return null;
+  }
   return upload;
 }

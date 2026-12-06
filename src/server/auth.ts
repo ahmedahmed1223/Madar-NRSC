@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type { User } from '../types/index';
 import { computeEffectivePermissions, evaluatePermission, findUserRole, RoleDefinition, DEFAULT_ROLE_DEFINITIONS } from '../shared/rbac';
-import { allowsModule, moduleAllowsNewWork, moduleSubject, type ModuleId } from '../shared/moduleAccess';
+import { allowsModule, allowsModuleScopes, moduleAllowsNewWork, moduleSubject, type ModuleId } from '../shared/moduleAccess';
 import type { NewsroomDatabase, SessionRecord } from './db';
 import type { AppConfig } from './config';
 import { MIN_PASSWORD_LENGTH, temporaryPassword, validatePasswordStrength } from '../shared/passwords';
@@ -92,6 +92,7 @@ export interface AuthContext {
   can: (permission: string) => boolean;
   permissions: string[];
   moduleAllowed?: (id: ModuleId, stationId?: string) => boolean;
+  moduleScopeAllowed?: (id: ModuleId, stationId?: string) => boolean;
   moduleHasStationLimits?: (id: ModuleId) => boolean;
   moduleAllowsNewWork?: (id: ModuleId, stationId?: string) => boolean;
   productionAssignments?: () => ReadonlySet<string>;
@@ -136,6 +137,7 @@ export function buildAuthContext(db: NewsroomDatabase, user: User, sessionId: st
     can,
     permissions: computeEffectivePermissions(user, roles, departmentsOf(settings)),
     moduleAllowed,
+    moduleScopeAllowed: (id, stationId) => allowsModuleScopes(settings?.moduleAccess, id, subject, stationId),
     moduleHasStationLimits: id => settings?.moduleAccess?.[id]?.scopes?.some((scope: { stationId?: string }) => !!scope.stationId) === true,
     moduleAllowsNewWork: (id, stationId) => moduleAllowsNewWork(settings?.moduleAccess, id, subject, stationId),
     departmentTaskMembers: () => {

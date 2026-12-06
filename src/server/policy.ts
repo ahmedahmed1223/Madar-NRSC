@@ -1,3 +1,4 @@
+import { readsStationActivity } from './stationAudit';
 import { isProductionDuty } from '../shared/productionDuties';
 import { programClassificationError } from '../shared/programClassification';
 import { announcementCanRead } from '../shared/announcements';
@@ -1416,7 +1417,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     case 'auditLogs':
       return auth.can('audit.view') &&
         (auth.user.role === 'ADMIN' || auth.user.role === 'SUPER_ADMIN' ||
-          (data?.userId === auth.user.id && data?.severity !== 'SECURITY'));
+          (data?.userId === auth.user.id && data?.severity !== 'SECURITY') || readsStationActivity(auth, data, lookup?.('settings', 'singleton')));
     case 'wires':
       return auth.can('news.view') || auth.can('news.create');
     case 'notifications':

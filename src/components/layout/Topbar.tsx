@@ -59,6 +59,7 @@ interface TopbarProps {
   isMobileMenuOpen?: boolean;
   isLiveLockActive?: boolean;
   onToggleLiveLock?: () => void;
+  notesSlotRef?: React.Ref<HTMLDivElement>;
 }
 
 export const Topbar: React.FC<TopbarProps> = ({
@@ -79,6 +80,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   isMobileMenuOpen = false,
   isLiveLockActive = false,
   onToggleLiveLock = () => {},
+  notesSlotRef,
 }) => {
   const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
@@ -386,6 +388,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           />}
         </div>
 
+        <div ref={notesSlotRef} className="empty:hidden" />
         <ThemeToggle className="workspace-theme max-sm:static" />
 
         {/* Keyboard Shortcuts Trigger Button */}

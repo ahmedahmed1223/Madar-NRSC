@@ -9,7 +9,7 @@ test('personal tasks and pinned notes survive offline reopening and sync once wi
   const title = `إفادة ميدانية ${Date.now()}`;
   const note = `ملاحظة ميدانية ${Date.now()}`;
   const initialNote = 'محتوى قبل الانقطاع';
-  const workspace = page.getByRole('region', { name: 'مساحة العمل دون اتصال', exact: true });
+  const workspace = page.getByRole('dialog', { name: 'مساحة العمل دون اتصال', exact: true });
   const select = (value: string) => page.getByRole('combobox', { name: 'أقسام العمل دون اتصال', exact: true }).selectOption(value);
   try {
     const data = await (await page.request.get('/api/v1/data/personal-workspace')).json();

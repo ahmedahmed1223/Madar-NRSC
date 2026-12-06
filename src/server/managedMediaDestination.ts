@@ -1,5 +1,4 @@
 import { createReadStream } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { Request } from 'express';
 import type { MediaStoragePlace } from '../shared/storage';
@@ -11,6 +10,7 @@ import {
 import { safeFileName } from '../shared/storage';
 import { nativeStoragePrefix, publicStorageAccounts } from './mediaStorageAccounts';
 import { readNativeDestination } from './nativeMediaDestination';
+import { sha256Of } from './uploadIntegrity';
 import { MEDIA_FILE_URL_PREFIX, UploadError } from './uploads';
 import type { User } from '../types';
 
@@ -67,12 +67,6 @@ export function managedMediaPlace(db: NewsroomDatabase, req: Request, record: Up
   return reference && destination ? mediaDestinationPlace(db, destination, reference.folder, reference.name) : undefined;
 }
 
-async function fileDigest(stream: Readable) {
-  const digest = createHash('sha256');
-  for await (const chunk of stream) digest.update(chunk);
-  return digest.digest('hex');
-}
-
 export async function commitManagedMedia(db: NewsroomDatabase, destination: MediaDestination, folder: string, localFile: string, record: UploadRecord) {
   const name = safeFileName(record.id + '-' + record.originalName);
   try {
@@ -82,8 +76,8 @@ export async function commitManagedMedia(db: NewsroomDatabase, destination: Medi
     const entry = await destinationFile(destination, folder, name, db).catch(() => undefined);
     if (entry?.size === record.sizeBytes) {
       const sameBytes = await Promise.all([
-        fileDigest(createReadStream(localFile)),
-        fileDigest(streamDestination(destination, folder, entry, db)),
+        sha256Of(createReadStream(localFile)),
+        sha256Of(streamDestination(destination, folder, entry, db)),
       ]).then(([local, remote]) => local === remote).catch(() => false);
       if (sameBytes) return entry.name;
     }

@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
-import { readConsoleQuery } from '../../src/server/sqlConsole';
 
 const H = { 'X-NRCS-Client': 'web' };
 
@@ -96,10 +95,13 @@ describe('v5.9.0 QA Wave 1 security hardening & missing server route coverage', 
     expect(res.body.shifts.some((shift: { id: string }) => shift.id === 'personal-roster-colleague')).toBe(false);
   });
 
-  it('P1-4: enforces read-only sqlConsole on SQLite', () => {
-    const readOk = readConsoleQuery((server.db as any).db, 'SELECT count(*) AS total FROM entities', 10);
+  it('P1-4: runs the read-only SQL console on a bounded snapshot', async () => {
+    const readOk = await server.db.runReadOnlyQuery('SELECT count(*) AS total FROM entities', 10);
     expect(readOk.rowCount).toBe(1);
-    expect(() => readConsoleQuery((server.db as any).db, 'DELETE FROM entities', 10)).toThrow();
+    await expect(server.db.runReadOnlyQuery('DELETE FROM entities', 10)).rejects.toThrow();
+    await expect(server.db.runReadOnlyQuery('SELECT * FROM user_credentials', 10)).rejects.toThrow(/no such table/);
+    const limited = await server.db.runReadOnlyQuery('SELECT id FROM entities ORDER BY id', 2);
+    expect(limited).toMatchObject({ rowCount: 2, truncated: true });
   });
 
   it('P2-1: excludes soft-deleted tasks from CG work review', async () => {

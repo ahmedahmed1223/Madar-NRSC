@@ -5,6 +5,7 @@ import type { Readable } from 'node:stream';
 import { newId } from '../shared/ids';
 import type { NewsroomDatabase, UploadRecord } from './db';
 import { logger } from './logger';
+import { uploadSignatureMatches } from './uploadIntegrity';
 
 /** Accepted media types and the extension used on disk. SVG/HTML are refused (script-capable). */
 export const ALLOWED_UPLOAD_TYPES: Record<string, string> = {
@@ -35,6 +36,12 @@ export class UploadError extends Error {
   }
 }
 
+export async function validateUploadSignature(file: string, mimeType: string, size: number): Promise<void> {
+  if (!await uploadSignatureMatches(file, mimeType, size)) {
+    throw new UploadError(415, 'محتوى الملف لا يطابق نوعه المعلن');
+  }
+}
+
 export interface StagedUploadPersistence {
   stagingDirectory: string;
   commit(record: UploadRecord, sourcePath: string): Promise<UploadRecord>;
@@ -50,6 +57,13 @@ export function uploadsDir(dataDir: string) {
  * The caller handles draining when sending an error response.
  */
 export function receiveUpload(req: Readable & { headers: IncomingHttpHeaders }, db: NewsroomDatabase, dataDir: string, maxBytes: number, userId: string, options: { allowed?: Record<string, string>; scope?: 'chat'; persistence?: StagedUploadPersistence } = {}): Promise<UploadRecord> {
+  return receiveStagedUpload(req, dataDir, maxBytes, userId, { ...options, prefix: 'upl', insert: (record) => db.insertUpload(record) });
+}
+
+export function receiveStagedUpload(
+  req: Readable & { headers: IncomingHttpHeaders }, dataDir: string, maxBytes: number, userId: string,
+  options: { prefix: 'upl' | 'wupl'; allowed?: Record<string, string>; scope?: 'chat'; persistence?: StagedUploadPersistence; insert: (record: UploadRecord) => void },
+): Promise<UploadRecord> {
   const allowed = options.allowed ?? ALLOWED_UPLOAD_TYPES;
   const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = Object.prototype.hasOwnProperty.call(allowed, mimeType) ? allowed[mimeType] : undefined;
@@ -72,7 +86,7 @@ export function receiveUpload(req: Readable & { headers: IncomingHttpHeaders }, 
 
   const dir = options.persistence?.stagingDirectory ?? uploadsDir(dataDir);
   fs.mkdirSync(dir, { recursive: true });
-  const id = newId('upl');
+  const id = newId(options.prefix);
   const storedName = `${id}.${ext}`;
   const finalPath = path.join(dir, storedName);
   const tempPath = `${finalPath}.part`;
@@ -115,26 +129,29 @@ export function receiveUpload(req: Readable & { headers: IncomingHttpHeaders }, 
         mimeType,
         sizeBytes: size,
         uploadedBy: userId,
-        scope: options.scope ?? 'media',
+        ...(options.prefix === 'upl' && { scope: options.scope ?? 'media' }),
         createdAt: new Date().toISOString(),
       };
+      let moved = false;
+      const clean = (file: string) => fs.promises.rm(file, { force: true }).catch((err) => {
+        logger.warn('could not clean unregistered upload file', { id, error: String(err) });
+      });
       try {
+        if ((Number.isFinite(declared) && size !== declared) || (await fs.promises.stat(tempPath)).size !== size) {
+          throw new UploadError(400, 'حجم الملف المستلم غير مطابق');
+        }
+        await validateUploadSignature(tempPath, mimeType, size);
         if (options.persistence) {
-          let saved: UploadRecord;
-          try {
-            saved = await options.persistence.commit(record, tempPath);
-          } finally {
-            await fs.promises.rm(tempPath, { force: true }).catch((err) => {
-              logger.warn('could not clean media staging file', { id, error: String(err) });
-            });
-          }
-          return resolve(saved);
+          const stored = await options.persistence.commit(record, tempPath);
+          await clean(tempPath);
+          return resolve(stored);
         }
         fs.renameSync(tempPath, finalPath);
-        db.insertUpload(record);
+        moved = true;
+        options.insert(record);
         resolve(record);
       } catch (err) {
-        fs.rm(tempPath, { force: true }, () => undefined);
+        await clean(moved ? finalPath : tempPath);
         reject(err instanceof UploadError ? err : new UploadError(500, 'تعذر حفظ الملف'));
       }
     });

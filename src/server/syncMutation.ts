@@ -203,15 +203,15 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             context.auditLifecycle(collection, before, after, auth, ip);
             return { ok: true, row: context.readableRow(auth, row) } as SyncOpResult;
           }
+          const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
+          // `tasks` always takes the `taskTrash` soft-delete branch above and purges in retention.ts.
+          const workUploadIds = collection === 'productionCards' ? workUploadIdsFromEntity(before) : [];
+          const row = context.db.deleteRow(collection, id, auth.user.id)!;
           if (collection === 'users') {
             context.db.deleteCredentials(id);
             context.db.deleteUserSessions(id);
             context.db.deleteUserPushSubscriptions(id);
           }
-          const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
-          // `tasks` always takes the `taskTrash` soft-delete branch above and purges in retention.ts.
-          const workUploadIds = collection === 'productionCards' ? workUploadIdsFromEntity(before) : [];
-          const row = context.db.deleteRow(collection, id, auth.user.id)!;
           context.auditAdministration(collection, before, null, auth, ip);
           if (uploadId) removeUnreferencedMediaUpload(context.db, context.dataDir, uploadId);
           for (const workUploadId of workUploadIds) removeUnreferencedWorkUpload(context.db, context.dataDir, workUploadId);

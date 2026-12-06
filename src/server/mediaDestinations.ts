@@ -1,3 +1,5 @@
+import { createReadStream, promises as fs } from 'node:fs';
+import { sha256Of } from './uploadIntegrity';
 import { nativeStoragePrefix } from './mediaStorageAccounts';
 import { listNativeDestination, findNativeDestinationEntry, uploadNativeDestination, readNativeDestination, changeNativeDestination } from './nativeMediaDestination';
 import { watchWordHits } from '../shared/notifications';
@@ -243,7 +245,14 @@ export async function changeDestination(d: MediaDestination, folder: string, ope
 export async function uploadToDestination(d: MediaDestination, folder: string, local: string, name: string, db?: NewsroomDatabase) {
   const file = safeFileName(name);
   if (db && d.remote.startsWith(nativeStoragePrefix)) return uploadNativeDestination(db, d, folder, local, file);
-  await run(['copyto', local, destinationRemotePath(d, destinationChild(folder, file)), '--immutable'], true);
+  const { size } = await fs.stat(local);
+  await run(['copyto', local, destinationRemotePath(d, destinationChild(folder, file)), '--immutable', '--checksum'], true);
+  // Rclone can fall back to size when the remote has no common hash, for example SMB.
+  const entry = { name: file, size, folder: false, modifiedAt: '' };
+  const [localHash, remoteHash] = await Promise.all([
+    sha256Of(createReadStream(local)), sha256Of(streamDestination(d, folder, entry, db)),
+  ]).catch(() => { throw new UploadError(502, 'تعذّر التحقق من الملف في وجهة التخزين'); });
+  if (localHash !== remoteHash) throw new UploadError(502, 'محتوى الملف المحفوظ في وجهة التخزين غير مطابق');
   return file;
 }
 

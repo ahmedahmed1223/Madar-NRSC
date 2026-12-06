@@ -1,3 +1,4 @@
+import { mp4Fixture } from '../uploadFixtures';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { createTestServer, loginAgent } from '../helpers';
@@ -53,8 +54,10 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
     if (url.pathname === '/2/files/get_metadata') return Response.json({ sharing_info: { read_only: deniedWriteRoots.has(account.namespace) } });
     if (url.pathname === '/2/files/create_folder_v2') return Response.json({});
     if (url.pathname === '/2/files/upload') {
-      expect(String(init?.body)).toBe('test');
-      return Response.json({ name: 'clip.mp4', path_display: path, size: 4 });
+      const bytes = Buffer.from(init!.body as Buffer);
+      expect(bytes).toEqual(mp4Fixture('test'));
+      const content_hash = createHash('sha256').update(createHash('sha256').update(bytes).digest()).digest('hex');
+      return Response.json({ id: 'id:clip', name: 'clip.mp4', path_display: path, size: bytes.length, content_hash });
     }
     return Response.json({}, { status: 404 });
   });
@@ -94,7 +97,7 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
       expect(providerRequests.at(-1)).toEqual({
         path: '/2/files/create_folder_v2', target: account.folder + '/Daily', root: account.namespace, access: account.access, member: account.member,
       });
-      const bytes = Buffer.from('test');
+      const bytes = mp4Fixture('test');
       const resumable = '/api/v1/media/resumable';
       const upload = await admin.post(resumable).set(mutation).send({
         name: 'clip.mp4', mimeType: 'video/mp4', size: bytes.length, destination: { id, folder: 'Daily' },

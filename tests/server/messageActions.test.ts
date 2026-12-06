@@ -14,7 +14,7 @@ it('stamps the source and sender while keeping a promoted chat attachment privat
   const recipient = await loginAgent(fixture.app, 'editor@akhbar.tv');
   const outsider = await loginAgent(fixture.app, 'admin@akhbar.tv');
   const messageId = 'private-action-message';
-  const upload = await sender.post('/api/v1/chat/upload').set(headers).set('X-File-Name', 'private-sample.wav').set('Content-Type', 'audio/wav').send(Buffer.from('synthetic audio')).expect(201);
+  const upload = await sender.post('/api/v1/chat/upload').set(headers).set('X-File-Name', 'private-sample.wav').set('Content-Type', 'audio/wav').send(Buffer.from('RIFF0000WAVEfmt ')).expect(201);
   const sent = await sync(sender, [{ c: 'messages', op: 'upsert', id: messageId, d: {
     id: messageId, channel: dmChannel('usr-2', 'usr-3'), text: 'مقابلة تجريبية', attachments: [{ id: upload.body.data.id }],
   } }]);
@@ -57,7 +57,7 @@ it('shares a message attachment with the destination montage department once the
   const messageId = 'montage-action-message';
   const workId = 'message-montage-request';
   const upload = await sender.post('/api/v1/chat/upload').set(headers).set('X-File-Name', 'montage-sample.wav')
-    .set('Content-Type', 'audio/wav').send(Buffer.from('synthetic audio')).expect(201);
+    .set('Content-Type', 'audio/wav').send(Buffer.from('RIFF0000WAVEfmt ')).expect(201);
   const sent = await sync(sender, [{ c: 'messages', op: 'upsert', id: messageId, d: {
     id: messageId, channel: dmChannel('usr-1', 'usr-3'), text: 'مادة للمونتاج', attachments: [{ id: upload.body.data.id }],
   } }]);
@@ -95,7 +95,7 @@ it('keeps a named request attachment private from other request creators in its 
   const messageId = 'named-request-media-message';
   const workId = 'named-request-media-work';
   const upload = await requester.post('/api/v1/chat/upload').set(headers).set('X-File-Name', 'named-request.wav')
-    .set('Content-Type', 'audio/wav').send(Buffer.from('synthetic audio')).expect(201);
+    .set('Content-Type', 'audio/wav').send(Buffer.from('RIFF0000WAVEfmt ')).expect(201);
   await sync(requester, [{ c: 'messages', op: 'upsert', id: messageId, d: {
     id: messageId, channel: dmChannel('usr-2', 'usr-3'), text: 'مادة لطلب موجّه', attachments: [{ id: upload.body.data.id }],
   } }]).expect(200);

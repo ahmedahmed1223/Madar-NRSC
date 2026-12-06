@@ -143,7 +143,7 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('commits private PostgreSQL writes asy
     });
     const refused = await change(firstDevice, { ...note, id: 'note-revoked-session' });
     expect(revoke).toHaveBeenCalledOnce();
-    expect(refused).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    expect(refused).toMatchObject({ ok: false, code: 'SYNC_SESSION_CHANGED' });
     expect(fixture.db.getRow('personalNotes', 'note-revoked-session')).toBeNull();
 
   } finally {

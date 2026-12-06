@@ -837,7 +837,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       )}
       {/* Emergency Draft Recovery Alert */}
       {hasEmergencyDraft && (
-        <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-amber-900 shadow-xs animate-in fade-in">
+        <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-amber-900 shadow-xs">
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0" />
             <div>

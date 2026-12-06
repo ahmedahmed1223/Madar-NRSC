@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { createPrivateKey, sign } from 'node:crypto';
+import { createHash, createPrivateKey, sign } from 'node:crypto';
 
 /**
  * Minimal Google Drive API v3 client (no SDK): OAuth refresh tokens, resumable uploads into dated
@@ -238,35 +238,53 @@ export class DriveClient {
 
   /** Resumable upload (any size). Returns the new file. */
   async upload(localPath: string, parentId: string, name: string, size: number, mimeType: string): Promise<DriveEntry> {
-    const start = await this.request(`${this.hosts.upload}/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,size,modifiedTime,mimeType`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': mimeType, 'x-upload-content-length': String(size) },
-      body: JSON.stringify({ name, parents: [parentId] }),
-    });
-    const session = start.headers.get('location');
-    if (!session || new URL(session).origin !== new URL(this.hosts.upload).origin) {
-      throw new DriveError(502, 'لم يبدأ Google Drive جلسة رفع آمنة');
-    }
     const handle = await fs.promises.open(localPath, 'r');
     try {
+      if ((await handle.stat()).size !== size) throw new DriveError(500, 'تغيّر حجم الملف قبل اكتمال الرفع');
+      const start = await this.request(`${this.hosts.upload}/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,size,modifiedTime,mimeType,md5Checksum`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': mimeType, 'x-upload-content-length': String(size) },
+        body: JSON.stringify({ name, parents: [parentId] }),
+      });
+      const session = start.headers.get('location');
+      if (!session || new URL(session).origin !== new URL(this.hosts.upload).origin) {
+        throw new DriveError(502, 'لم يبدأ Google Drive جلسة رفع آمنة');
+      }
       const buffer = Buffer.alloc(CHUNK);
+      const digest = createHash('md5');
       let offset = 0;
       while (offset < size) {
-        const { bytesRead } = await handle.read(buffer, 0, Math.min(CHUNK, size - offset), offset);
-        if (!bytesRead) throw new DriveError(500, 'انتهى الملف قبل اكتمال الرفع');
-        const end = offset + bytesRead - 1;
+        const length = Math.min(CHUNK, size - offset);
+        let received = 0;
+        while (received < length) {
+          const { bytesRead } = await handle.read(buffer, received, length - received, offset + received);
+          if (!bytesRead) throw new DriveError(500, 'انتهى الملف قبل اكتمال الرفع');
+          received += bytesRead;
+        }
+        const end = offset + length - 1;
+        const chunk = buffer.subarray(0, length);
         const res = await this.request(session, {
           method: 'PUT',
           headers: { 'content-range': `bytes ${offset}-${end}/${size}`, 'content-type': mimeType },
-          body: Buffer.from(buffer.subarray(0, bytesRead)),
+          body: chunk,
           okStatuses: [308],
         });
         if (res.status === 308) {
-          const range = res.headers.get('range');
-          offset = range ? Number(range.split('-')[1]) + 1 : end + 1;
+          const range = /^bytes=0-(\d+)$/.exec(res.headers.get('range') || '');
+          const next = range ? Number(range[1]) + 1 : 0;
+          if (next <= offset || next > end + 1 || next >= size) {
+            throw new DriveError(502, 'لم يؤكد Google Drive استلام جزء الرفع');
+          }
+          digest.update(chunk.subarray(0, next - offset));
+          offset = next;
           continue;
         }
-        return toEntry(await res.json());
+        const metadata = await res.json();
+        const entry = toEntry(metadata);
+        if (end + 1 !== size || !entry.id || entry.size !== size || metadata.md5Checksum !== digest.update(chunk).digest('hex')) {
+          throw new DriveError(502, 'لم يؤكد Google Drive سلامة محتوى الملف المرفوع');
+        }
+        return entry;
       }
       throw new DriveError(502, 'لم يؤكد Google Drive اكتمال الرفع');
     } finally {
