@@ -195,6 +195,10 @@ and record typing responsiveness in the editor, media upload and live broadcast 
 CI now runs critical browser workflows in addition to unit tests, type checks, build and
 production smoke tests. Run one active application instance and persist `DATA_DIR` with either database engine.
 
+### Graceful shutdown
+
+In production, the server gives active requests and tracked background jobs 60 seconds to finish after receiving SIGTERM. Set `SHUTDOWN_GRACE_SECONDS` to match the deployment's needs. Keep the container or service-manager stop timeout longer than the application grace period (`MADAR_STOP_GRACE_PERIOD` defaults to 70 seconds in the supplied Compose file). Schedule deployment outside long cloud backups that can exceed this window.
+
 ### Stored integration and authenticator secrets
 
 Set `STORED_SECRETS_KEY` to a persistent, securely stored 32-byte hexadecimal key before enabling integrations or enrolling authenticators. Startup encrypts compatible legacy secrets already in the database. Production can still read existing legacy values while the key is absent, but saving new sensitive values requires the key. Keep the key with the recovery material and test a restore from before and after key rotation.

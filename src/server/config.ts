@@ -65,6 +65,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
 
     ENABLE_SQL_CONSOLE: bool(!isProduction),
     ALLOW_DB_RESET: bool(!isProduction),
+    SHUTDOWN_GRACE_SECONDS: int(isProduction ? 60 : 10, 5).refine(seconds => seconds <= 3600, 'must be no more than 3600 seconds'),
     BACKUP_INTERVAL_HOURS: int(24, 0),
     BACKUP_RETENTION: int(20, 1),
     BACKUP_DIRECTORY: z.string().optional(),
@@ -166,6 +167,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
 
   return {
     isProduction,
+    shutdownGraceMs: c.SHUTDOWN_GRACE_SECONDS * 1000,
     isTest,
     port: c.PORT,
     host: c.HOST,

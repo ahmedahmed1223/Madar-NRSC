@@ -299,10 +299,10 @@ async function main() {
     timers.forEach(clearInterval);
     stopMediaTranscription();
     const force = setTimeout(() => {
-      logger.warn('forcing shutdown after timeout');
+      logger.warn('forcing shutdown after timeout', { graceSeconds: config.shutdownGraceMs / 1000, activeJobs: [...backgroundJobs.keys()] });
       db.close();
       process.exit(1);
-    }, 10_000);
+    }, config.shutdownGraceMs);
     force.unref();
     server.close(async () => {
       await Promise.allSettled(backgroundJobs.values());
