@@ -423,6 +423,10 @@ export class NewsroomDatabase {
     if (this.engine === 'postgresql') this.db.prepare('SELECT pg_advisory_xact_lock(hashtext(?))').get('madar:edit:' + id);
   }
 
+  get postgresSchema(): string | undefined {
+    return this.target.engine === 'postgresql' ? this.target.schema : undefined;
+  }
+
   get postgresWriterLost(): boolean {
     return this.connection instanceof PostgresDatabase && !this.connection.open;
   }

@@ -351,3 +351,13 @@ existing installation.
   suspensions, stations, departments, settings, backups and downloads); browsers cannot add rows.
 - **Named media destinations.** Configure station-scoped Dropbox, Google Drive and SMB folders, incoming-file rules, and activity history using [the media destinations guide](MEDIA_DESTINATIONS.md).
 - **rclone.** Set `RCLONE_CONFIG` to the configuration available to the `node` user. The project image includes the binary.
+
+
+### Background jobs on BullMQ
+
+PostgreSQL deployments use BullMQ with a dedicated queue schema derived from the active Madar schema. The app role installs the queue schema at startup. See the official [BullMQ PostgreSQL guide](https://docs.bullmq.io/guide/postgresql).
+
+- The queue stores only job types and their state. Workers read current Madar records when each job runs. Backups continue to contain the source records and persisted workflow state.
+- The administration overview shows queue readiness and the latest result for each job. When BullMQ cannot start, the overview shows the failure and the local scheduler runs the periodic jobs.
+- Set `BACKGROUND_JOB_QUEUE=local` to choose the local runner on PostgreSQL. SQLite uses the local runner.
+- Retain the PostgreSQL volume during deployments. A confirmed on-air command stays in its direct bridge workflow.

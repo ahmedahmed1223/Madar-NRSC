@@ -1,3 +1,5 @@
+import { DurableJobs } from './src/server/durableJobs';
+import { DatabaseMaintenanceBusy } from './src/server/databaseMaintenance';
 import { runScheduledWrites } from './src/server/scheduledBusinessWrites';
 import type { ScheduledWork } from './src/server/postgres/businessCommands';
 import 'dotenv/config';
@@ -11,7 +13,7 @@ import { seedDatabase } from './src/server/seed';
 import { createApp } from './src/server/app';
 import { sendShiftGapNotices } from './src/server/shiftGapNotices';
 import { sendDueGuestTechnicalInvitations } from './src/server/guestTechInvitations';
-import { startAutoMediaTranscription } from './src/server/autoMediaTranscription';
+import { autoTranscriptionTick } from './src/server/autoMediaTranscription';
 import { pollWires } from './src/server/wires';
 import { deliverPending, initializeNotificationDelivery } from './src/server/delivery';
 import { cleanupBackupStaging, createFullBackup } from './src/server/backupDelivery';
@@ -95,6 +97,43 @@ async function main() {
     backgroundJobs.set(name, pending);
     return pending;
   };
+  let durableJobs: DurableJobs | undefined;
+  const queueStatus = 'طابور الأعمال (BullMQ)';
+  if (config.backgroundJobQueue === 'bullmq' && db.postgresSchema && config.database.postgresUrl) {
+    registerJob(queueStatus);
+    let warnedAt = 0;
+    const reportQueueError = () => {
+      if (Date.now() - warnedAt < 60_000) return;
+      warnedAt = Date.now();
+      recordJob(queueStatus, new Error('BullMQ unavailable'));
+      logger.warn('BullMQ PostgreSQL job queue unavailable');
+    };
+    const jobs = new DurableJobs(config.database.postgresUrl, db.postgresSchema, reportQueueError);
+    try {
+      await jobs.initialize();
+      durableJobs = jobs;
+    } catch {
+      await jobs.close();
+      reportQueueError();
+    }
+  }
+  const periodicJob = (key: string, name: string, work: () => Promise<unknown>) => {
+    const run = backgroundJob(name, () => trackJob(name, work));
+    durableJobs?.register(key, async () => {
+      if (shuttingDown || db.maintenance.paused || db.postgresWriterLost) {
+        throw new DatabaseMaintenanceBusy('Scheduled writes are paused');
+      }
+      await run();
+    });
+    return () => {
+      if (shuttingDown || db.maintenance.paused || db.postgresWriterLost) return Promise.resolve();
+      const pending = durableJobs ? durableJobs.enqueue(key) : run();
+      return pending.catch(() => {
+        recordJob(name, new Error('Background job failed'));
+        logger.warn('periodic job not completed', { job: key });
+      });
+    };
+  };
   registerJob(JOBS.publish, 0.5);
   registerJob(JOBS.bulletins, 10);
   registerJob(JOBS.housekeeping, 60);
@@ -109,10 +148,8 @@ async function main() {
   });
   timers.push(setInterval(checkBackupIncidents, 60000));
   await checkBackupIncidents();
-  const scheduleWrites = (name: string, request: ScheduledWork) => backgroundJob(name, async () => {
-    try { await trackJob(name, () => runScheduledWrites(db, request)); }
-    catch { logger.error('scheduled database write failed', { job: name }); }
-  });
+  const scheduleWrites = (name: string, request: ScheduledWork) =>
+    periodicJob(request.job, name, () => runScheduledWrites(db, request));
   const housekeeping = scheduleWrites(JOBS.housekeeping, {
     job: 'housekeeping', retention: { ...config.retention, wireDays: config.wires.retentionDays },
   });
@@ -120,25 +157,25 @@ async function main() {
   // Agency wire feeds.
   if (config.wires.pollMinutes > 0) {
     registerJob(JOBS.wires, config.wires.pollMinutes);
-    const poll = backgroundJob(JOBS.wires, () => trackJob(JOBS.wires, () => pollWires(db, config.wires))
-      .catch((err) => logger.error('wire polling failed', { error: String(err) })));
+    const poll = periodicJob('agency-feeds', JOBS.wires, () => pollWires(db, config.wires));
     timers.push(setInterval(poll, config.wires.pollMinutes * 60 * 1000));
     timers.push(setTimeout(poll, 5_000).unref());
   }
   // Library files to Dropbox / Google Drive / the shared folder.
   if (config.storageSyncSeconds > 0) {
     registerJob(JOBS.storage, config.storageSyncSeconds / 60);
-    const copy = backgroundJob(JOBS.storage, () => trackJob(JOBS.storage, () => runStorageSync(db, config))
-      .catch((err) => logger.error('storage copy failed', { error: String(err) })));
+    const copy = periodicJob('storage-sync', JOBS.storage, () => runStorageSync(db, config));
     timers.push(setInterval(copy, config.storageSyncSeconds * 1000));
   }
   if (process.env.MADAR_MEDIA_DESTINATIONS) {
-    const poll = backgroundJob('متابعة مجلدات الوسائط', async () => {
+    const mediaPolling = 'متابعة مجلدات الوسائط';
+    registerJob(mediaPolling, 1);
+    const poll = periodicJob('media-folders', mediaPolling, async () => {
       const previous = db.currentRev();
       await pollMediaDestinations(db);
       if (db.currentRev() !== previous) changeBus.emit('rev', db.currentRev());
     });
-    timers.push(setInterval(() => void poll().catch(() => logger.warn('media destination polling failed')), 60_000));
+    timers.push(setInterval(poll, 60_000));
   }
   const publish = scheduleWrites(JOBS.publish, { job: 'publishNews' });
   const reminderJob = 'تذكيرات المهام الشخصية';
@@ -175,7 +212,15 @@ async function main() {
     timers.push(setInterval(invite, 60_000));
     void invite();
   }
-  const stopMediaTranscription = startAutoMediaTranscription(db, config, () => changeBus.emit('rev', db.currentRev()));
+  const transcription = new AbortController();
+  if (config.mediaTranscriptionAuto && config.mediaTranscription) {
+    const name = 'التفريغ التلقائي للوسائط';
+    registerJob(name, 0.25);
+    const tick = autoTranscriptionTick(db, config, () => changeBus.emit('rev', db.currentRev()));
+    const transcribe = periodicJob('media-transcription', name, () => tick(transcription.signal));
+    timers.push(setInterval(transcribe, 15_000));
+    void transcribe();
+  }
   const scheduleBulletins = scheduleWrites(JOBS.bulletins, { job: 'bulletins' });
   timers.push(setInterval(scheduleBulletins, 10 * 60 * 1000));
   void scheduleBulletins();
@@ -189,12 +234,12 @@ async function main() {
   // E-mail and phone/desktop push for new notifications (per-colleague preferences).
   if (config.deliverySeconds > 0) {
     registerJob(JOBS.delivery, config.deliverySeconds / 60);
-    const deliver = backgroundJob(JOBS.delivery, () => trackJob(JOBS.delivery, async () => {
+    const deliver = periodicJob('notification-delivery', JOBS.delivery, async () => {
       const revision = db.currentRev();
       const result = await deliverPending(db, config);
       if (db.currentRev() !== revision) changeBus.emit('rev', db.currentRev());
       return result;
-    }).catch((err) => logger.error('notification delivery failed', { error: String(err) })));
+    });
     timers.push(setInterval(deliver, config.deliverySeconds * 1000));
     deliver();
   }
@@ -226,6 +271,19 @@ async function main() {
   void backgroundJob('scan-demo-passwords', () => scanDemoPasswords(db, config).then(warnDeployment)
     .catch((err) => logger.warn('demo password check failed', { error: String(err) })))();
 
+  if (durableJobs) {
+    try {
+      await durableJobs.start();
+      recordJob(queueStatus);
+      logger.info('BullMQ PostgreSQL job queue ready');
+    } catch {
+      await durableJobs.close();
+      durableJobs = undefined;
+      recordJob(queueStatus, new Error('BullMQ worker unavailable'));
+      logger.warn('BullMQ worker did not start; periodic work uses the local scheduler');
+    }
+  }
+
   const server = app.listen(config.port, config.host, () => {
     logger.info('server listening', { url: `http://localhost:${config.port}`, env: config.isProduction ? 'production' : 'development' });
   });
@@ -239,7 +297,8 @@ async function main() {
     logger.info('shutting down', { signal });
     stopBackupSchedule?.();
     timers.forEach(clearInterval);
-    stopMediaTranscription();
+    transcription.abort();
+    const queueStopped = durableJobs?.close();
     const force = setTimeout(() => {
       logger.warn('forcing shutdown after timeout', { graceSeconds: config.shutdownGraceMs / 1000, activeJobs: [...backgroundJobs.keys()] });
       db.close();
@@ -247,7 +306,7 @@ async function main() {
     }, config.shutdownGraceMs);
     force.unref();
     server.close(async () => {
-      await Promise.allSettled([...backgroundJobs.values(), db.maintenance.waitForIdle()]);
+      await Promise.allSettled([...backgroundJobs.values(), db.maintenance.waitForIdle(), queueStopped]);
       await journal.close();
       db.close();
       logger.info('shutdown complete');

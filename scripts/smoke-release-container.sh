@@ -79,6 +79,12 @@ curl -fsS "$endpoint/news" >/dev/null
 curl -fsS "$endpoint/offline-air.html" >/dev/null
 change_password
 assert_engine postgresql
+curl -fsS -b "$credentials" "$endpoint/api/v1/admin/overview" | node -e '
+  const overview = JSON.parse(require("node:fs").readFileSync(0, "utf8")).data;
+  if (!overview.jobs.some(job => job.name === "طابور الأعمال (BullMQ)" && job.ok)) {
+    throw new Error("BullMQ did not start on the PostgreSQL application role");
+  }
+'
 test "$(compose exec -T postgres psql -U postgres -d madar -Atc "SELECT rolsuper FROM pg_roles WHERE rolname = 'madar'")" = f
 start --force-recreate
 assert_engine postgresql
