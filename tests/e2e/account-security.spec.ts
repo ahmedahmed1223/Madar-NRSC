@@ -6,14 +6,33 @@ import { createTestServer, listen } from '../helpers';
 import { openNav, signIn } from './helpers';
 import { DEMO_PASSWORD } from './helpers';
 
-test('login password visibility switches without submitting credentials', async ({ page }) => {
-  await page.goto('/');
-  const password = page.getByLabel('كلمة المرور', { exact: true });
-  await expect(password).toHaveAttribute('type', 'password');
-  await page.getByRole('button', { name: 'إظهار كلمة المرور' }).click();
-  await expect(password).toHaveAttribute('type', 'text');
-  await page.getByRole('button', { name: 'إخفاء كلمة المرور' }).click();
-  await expect(password).toHaveAttribute('type', 'password');
+test('login password visibility switches while setup information loads', async ({ page }) => {
+  let releaseSetup!: () => void;
+  const pendingSetup = new Promise<void>(resolve => { releaseSetup = resolve; });
+  await page.route(/\/api\/v1\/auth\/(setup|demo-accounts)$/, async route => {
+    await pendingSetup;
+    await route.continue();
+  });
+  try {
+    await page.goto('/');
+    const password = page.getByLabel('كلمة المرور', { exact: true });
+    const showPassword = page.getByRole('button', { name: 'إظهار كلمة المرور' });
+    await expect(password).toHaveAttribute('type', 'password');
+    await showPassword.scrollIntoViewIfNeeded();
+    const bounds = await showPassword.boundingBox();
+    expect(bounds).not.toBeNull();
+    await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2);
+    await page.mouse.down();
+    releaseSetup();
+    await expect(page.getByRole('button', { name: 'بدء إعداد النظام' })).toBeAttached();
+    await expect(page.getByRole('button', { name: /حسابات التجربة/ })).toBeAttached();
+    await page.mouse.up();
+    await expect(password).toHaveAttribute('type', 'text');
+    await page.getByRole('button', { name: 'إخفاء كلمة المرور' }).click();
+    await expect(password).toHaveAttribute('type', 'password');
+  } finally {
+    releaseSetup();
+  }
 });
 
 test('login accepts keyboard paste while remaining masked without a paste button', async ({ page, context, baseURL }) => {
