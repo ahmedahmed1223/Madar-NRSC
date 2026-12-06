@@ -112,11 +112,13 @@ function deleteWorkUploadRecordAndFile(db: NewsroomDatabase, dataDir: string, re
   const baseName = record.storedName ? path.basename(record.storedName) : '';
   if (baseName && baseName === record.storedName && baseName !== '.' && baseName !== '..' && !baseName.includes('\\')) {
     const filePath = path.join(uploadsDir(dataDir), baseName);
-    try {
-      fs.rmSync(filePath, { force: true });
-    } catch (err) {
-      logger.warn('failed to delete work upload file', { id: record.id, error: String(err) });
-    }
+    db.afterCommit(() => {
+      try {
+        fs.rmSync(filePath, { force: true });
+      } catch (err) {
+        logger.warn('failed to delete work upload file', { id: record.id, error: String(err) });
+      }
+    });
   }
 }
 

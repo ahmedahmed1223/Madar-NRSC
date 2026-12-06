@@ -88,6 +88,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     MEDIA_MAX_UPLOAD_MB: int(500, 1),
     // Copying library files to Dropbox / Google Drive / the shared folder (seconds; 0 disables).
     STORAGE_SYNC_SECONDS: int(20, 0),
+    BACKGROUND_JOB_QUEUE: z.enum(['bullmq', 'local']).default('bullmq'),
 
     // Outgoing e-mail for notifications (leave SMTP_HOST empty to disable e-mail).
     SMTP_HOST: z.string().optional(),
@@ -228,6 +229,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     } : undefined,
     mediaTranscriptionAuto: c.MEDIA_TRANSCRIPTION_AUTO && !!(c.MEDIA_TRANSCRIPTION_AZURE_REGION && c.MEDIA_TRANSCRIPTION_AZURE_KEY),
     storageSyncSeconds: c.STORAGE_SYNC_SECONDS,
+    backgroundJobQueue: c.BACKGROUND_JOB_QUEUE,
     ...providers,
     defaultAiProvider,
     aiUsage: { dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits },

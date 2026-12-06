@@ -38,36 +38,26 @@ export function autoTranscriptionTick(db: NewsroomDatabase, config: AppConfig, c
         const wait = RETRY_MINUTES[job.attempts];
         const next = { ...job, attempts: job.attempts + 1, failed: !retryable || wait === undefined,
           nextAt: new Date(now.getTime() + (wait || 0) * 60_000).toISOString() };
-        const current = db.getRow('media', due.id);
-        if (current && !current.d.deletedAt && current.d.autoTranscriptionJob?.sourceUrl === job.sourceUrl && (current.d.fileUrl || current.d.url) === source) {
+        const stored = db.transaction(() => {
+          const current = db.getRow('media', due.id);
+          if (!current || current.d.deletedAt || current.d.autoTranscriptionJob?.sourceUrl !== job.sourceUrl ||
+              (current.d.fileUrl || current.d.url) !== source) return false;
           db.writeRow('media', due.id, { ...current.d, autoTranscriptionJob: next }, current.p, null);
-          changed();
-        }
+          return true;
+        });
+        if (stored) changed();
         if (next.failed) logger.warn('automatic media transcription stopped', { assetId: due.id, attempts: next.attempts });
         return true;
       }
     }
-    const { autoTranscriptionJob: _job, ...rest } = due.d;
-    db.writeRow('media', due.id, rest, due.p, null);
-    changed();
-    return true;
+    const cleared = db.transaction(() => {
+      const current = db.getRow('media', due.id);
+      if (!current || current.v !== due.v) return false;
+      const { autoTranscriptionJob: _job, ...rest } = current.d;
+      db.writeRow('media', due.id, rest, current.p, null);
+      return true;
+    });
+    if (cleared) changed();
+    return cleared;
   };
-}
-
-export function startAutoMediaTranscription(db: NewsroomDatabase, config: AppConfig, changed: () => void) {
-  if (!config.mediaTranscriptionAuto || !config.mediaTranscription) return () => undefined;
-  const controller = new AbortController();
-  const work = autoTranscriptionTick(db, config, changed);
-  let busy = false;
-  const tick = async () => {
-    if (busy) return;
-    busy = true;
-    try { await db.maintenance.background(() => work(controller.signal)); }
-    catch (error) { logger.error('automatic media transcription job failed', { error: String(error) }); }
-    finally { busy = false; }
-  };
-  const interval = setInterval(() => void tick(), 15_000);
-  interval.unref();
-  void tick();
-  return () => { clearInterval(interval); controller.abort(); };
 }

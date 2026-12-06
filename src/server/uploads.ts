@@ -186,10 +186,10 @@ export function removeUpload(db: NewsroomDatabase, dataDir: string, uploadId: st
   if (!record) return;
   // Brought in from Dropbox/Drive/the shared folder: nothing on the server's disk.
   if (!record.storedName) return db.deleteUpload(uploadId);
-  fs.rm(path.join(uploadsDir(dataDir), record.storedName), { force: true }, (err) => {
-    if (err) logger.warn('failed to delete upload file', { id: uploadId, error: String(err) });
-  });
   db.deleteUpload(uploadId);
+  db.afterCommit(() => fs.rm(path.join(uploadsDir(dataDir), record.storedName), { force: true }, (err) => {
+    if (err) logger.warn('failed to delete upload file', { id: uploadId, error: String(err) });
+  }));
 }
 
 /** Remove only Madar's own upload and records once library and message references are gone. */

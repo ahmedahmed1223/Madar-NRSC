@@ -21,16 +21,16 @@ export function runTaskScheduling(
 	dataDir: string,
 	now = new Date(),
 ) {
-	const settings = db.getRow("settings", "singleton")?.d;
-	const users = db
-		.listCollection("users")
-		.map((row) => row.d as User)
-		.filter((user) => user.isActive !== false && !user.deletedAt);
-	const usersById = new Map(users.map((user) => [user.id, user]));
 	const sync = new SyncService(db, dataDir);
 	let created = 0;
 	let escalated = 0;
 	db.transaction(() => {
+		const settings = db.getRow("settings", "singleton")?.d;
+		const users = db
+			.listCollection("users")
+			.map((row) => row.d as User)
+			.filter((user) => user.isActive !== false && !user.deletedAt);
+		const usersById = new Map(users.map((user) => [user.id, user]));
 		for (const row of db.listCollection("tasks")) {
 			const task = row.d as EditorialTask & { deletedAt?: string };
 			if (task.deletedAt) continue;
@@ -100,6 +100,8 @@ export function runTaskScheduling(
 						const result = sync.apply(
 							buildAuthContext(db, owner, "scheduler"),
 							[{ c: "tasks", op: "upsert", id, d: value }],
+							undefined,
+							false,
 						)[0];
 						if (!result?.ok) break;
 						created++;
@@ -175,6 +177,6 @@ export function runTaskScheduling(
 			}
 		}
 	});
-	if (created || escalated) changeBus.emit("rev", db.currentRev());
+	if (created || escalated) db.afterCommit(() => changeBus.emit("rev", db.currentRev()));
 	return { created, escalated };
 }

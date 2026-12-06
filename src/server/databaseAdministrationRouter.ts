@@ -1,4 +1,4 @@
-import { readAccountSecurityPolicy } from './accountSecurity';
+import { passwordPolicySnapshot } from './accountSecurity';
 import { Router, type Request, type Response, type NextFunction, type RequestHandler } from 'express';
 import path from 'node:path';
 import { createReadStream, promises as fs } from 'node:fs';
@@ -9,7 +9,7 @@ import type { NewsroomDatabase } from './db';
 import type { CollectionName } from '../shared/collections';
 import { APP_VERSION } from '../shared/releaseVersion';
 import { newId } from '../shared/ids';
-import { buildAuthContext, hashPassword, markTemporaryPassword, requirePermission, validatePasswordStrength, verifyPassword } from './auth';
+import { buildAuthContext, hashPassword, requirePermission, validatePasswordStrength, verifyPassword } from './auth';
 import { verifyTotp } from './totp';
 import { DEMO_COLLECTIONS, demoInventory, demoUsersPresent, removeDemoData, seedDatabase } from './seed';
 import { logger, getRecentErrors, errorJournalHealth } from './logger';
@@ -23,6 +23,7 @@ import { listAllBackupFiles, primaryBackupReadiness, primaryBackupTarget, readPr
 import { databaseEngineStatus, readDatabaseEngineState, scheduleDatabaseEngine } from './databaseEngineState';
 import { initializeTrashRetention } from './retention';
 import { createRateLimiter } from './rateLimit';
+import type { SyncService } from './sync';
 import { permissionsWorkspaceRouter } from './permissionsWorkspace';
 
 type ApiRequest = Request<Record<string, string>>;
@@ -34,6 +35,7 @@ type AuditWriter = (actor: Pick<User, 'id' | 'fullName' | 'role'> | null,
 /** Database operations keep their per-app confirmation tokens, locks and live access checks. */
 export function databaseAdministrationRouter(options: {
   db: NewsroomDatabase;
+  sync: SyncService;
   config: AppConfig;
   audit: AuditWriter;
   HttpError: new (status: number, message: string, code?: string) => Error;
@@ -312,33 +314,23 @@ export function databaseAdministrationRouter(options: {
     const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     if (!fullName || fullName.length > 120 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'أدخل اسم المسؤول وبريداً إلكترونياً صالحاً');
-    const security = readAccountSecurityPolicy(db, config);
+    const { policy: security, proof } = passwordPolicySnapshot(db, config);
     const weak = validatePasswordStrength(password, security);
     if (weak) throw new HttpError(400, weak);
     const hash = await hashPassword(password);
     const id = newId('usr');
-    db.transaction(() => {
-      if (db.findUserIdByEmail(email) || db.getCredentialsByEmail(email)) throw new HttpError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
-      const user: User = { id, fullName, email, role, avatarUrl: '/icon.svg', jobTitle: 'مسؤول النظام', department: 'غرفة التحرير', departmentId: 'newsroom', isActive: true, createdAt: new Date().toISOString() };
-      db.writeRow('users', id, user, db.positionBounds('users').max + 1, actor.id);
-      db.setPassword(id, email, hash, true);
-      markTemporaryPassword(db, id, security.temporaryHours);
-      audit(actor, 'USER_CREATED', 'USER', id, 'SECURITY', `إنشاء حساب مسؤول من معالج الإعداد (${role})`, req.ip);
-    });
-    changed();
-    res.status(201).json({ success: true, row: db.getRow('users', id) });
+    const row = await options.sync.runBusiness(req.auth!, { kind: 'setupAdministrator', input: { id, fullName, email, role, hash, proof } }, req.ip);
+    res.status(201).json({ success: true, row });
   }));
 
-  app.post('/api/v1/admin/setup/review-shown', requirePermission('system.settings'), (req, res) => {
+  app.post('/api/v1/admin/setup/review-shown', requirePermission('system.settings'), async (req, res) => {
     const id = req.body?.id;
     if (typeof id !== 'string' || !id) throw new HttpError(400, 'معرّف مراجعة الإعداد مطلوب');
-    db.transaction(() => {
-      if (db.getMeta('setup_review') === id) db.setMeta('setup_review', '');
-    });
+    await options.sync.runBusiness(req.auth!, { kind: 'dismissSetupReview', input: { id } }, req.ip);
     res.json({ success: true });
   });
 
-  app.use('/api/v1/admin/permissions', permissionsWorkspaceRouter(db));
+  app.use('/api/v1/admin/permissions', permissionsWorkspaceRouter(db, options.sync));
 
   app.get('/api/v1/admin/demo-data', requirePermission('system.settings'), (req, res) => {
     const inventory = demoInventory(db);

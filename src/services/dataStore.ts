@@ -1099,7 +1099,7 @@ export class DataStore {
     const entries = [...this.dirty.entries()].slice(0, this.singleOps > 0 ? 1 : BATCH_SIZE);
     if (entries.length === 0) return 'idle';
 
-    const ops = entries.map(([, e]) => this.buildOp(e.c, e.id, e.op, e.baseV));
+    const ops = entries.map(([, e]) => ({ ...this.buildOp(e.c, e.id, e.op, e.baseV), requestId: e.token }));
     entries.forEach(([k, e], i) => {
       this.dirty.delete(k);
       this.inFlight.set(k, { ...e, sent: ops[i] });

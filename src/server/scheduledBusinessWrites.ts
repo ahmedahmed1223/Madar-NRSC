@@ -1,0 +1,53 @@
+import { approveDueBulletinMedia } from './bulletinMediaReview';
+import type { NewsroomDatabase } from './db';
+import { sendDuePersonalTaskReminders } from './personalTaskReminders';
+import type { ScheduledWork } from './postgres/businessCommands';
+import { runRetention } from './retention';
+import { createScheduledBulletins, publishDueScheduledNews } from './scheduler';
+import { changeBus } from './sync';
+import { SYNC_RECEIPT_PREFIX } from './syncReceipts';
+import { runTaskScheduling } from './taskScheduling';
+import { removeUpload } from './uploads';
+import { sendDueWorkReminders } from './workReminders';
+
+export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledWork) {
+  const before = db.currentRev();
+  switch (request.job) {
+    case 'publishNews': publishDueScheduledNews(db); break;
+    case 'bulletins': createScheduledBulletins(db); break;
+    case 'bulletinMedia': approveDueBulletinMedia(db); break;
+    case 'workReminders':
+      runTaskScheduling(db, db.dataDir);
+      sendDueWorkReminders(db);
+      break;
+    case 'personalReminders': sendDuePersonalTaskReminders(db); break;
+    case 'housekeeping': {
+      const day = 24 * 60 * 60 * 1000;
+      db.purgeExpiredSessions();
+      runRetention(db, db.dataDir, request.retention);
+      db.purgeTombstones(30 * day);
+      if (db.engine === 'postgresql') db.transaction(() => db.pruneExpiringMetadata(SYNC_RECEIPT_PREFIX, new Date().toISOString()));
+      // Attachments may be sent while housekeeping runs. Select and remove each batch under the same lock.
+      const batchSize = 250;
+      for (let remaining = 1000; remaining > 0; remaining -= batchSize) {
+        const count = db.transaction(() => {
+          const orphans = db.findOrphanUploads(day, batchSize);
+          for (const upload of orphans) removeUpload(db, db.dataDir, upload.id);
+          return orphans.length;
+        });
+        if (count < batchSize) break;
+      }
+      break;
+    }
+  }
+  const revision = db.currentRev();
+  return { result: undefined, revision, collections: revision > before ? db.changedCollectionsSince(before) : [] };
+}
+
+export async function runScheduledWrites(db: NewsroomDatabase, request: ScheduledWork) {
+  const output = db.engine === 'postgresql' ? await db.dispatchBusiness(request) : executeScheduledWrites(db, request);
+  // The SQLite helpers publish locally after commit, except for bulletin media review.
+  if (output.collections.length && (db.engine === 'postgresql' || request.job === 'bulletinMedia')) {
+    changeBus.emit('rev', output.revision, output.collections);
+  }
+}

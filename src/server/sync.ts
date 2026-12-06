@@ -1,6 +1,10 @@
+import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
 import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
+import { passwordPolicySnapshot } from './accountSecurity';
+import { BusinessWriteError, sessionChanged, type AccountCredentials, type BusinessCommand, type BusinessResult } from './postgres/businessCommands';
+import { executeBusiness, type Operations } from './postgres/businessOperations';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 export { MAX_ENTITY_BYTES } from './syncMutation';
 import { operationalReport } from './operationalReports';
@@ -11,7 +15,7 @@ import { changeBus } from './changeBus';
 export { changeBus };
 import { createHash } from 'node:crypto';
 import { APPEND_ONLY_COLLECTIONS, COLLECTION_NAMES, CollectionName, ENTITY_ID_PATTERN, EntityRow, LOG_BOOTSTRAP_LIMIT, COLLECTION_PAGE_LIMIT, PAGED_BOOTSTRAP_COLLECTIONS, PAGED_BOOTSTRAP_LIMIT, MESSAGE_BOOTSTRAP_LIMIT, MESSAGE_BOOTSTRAP_SCAN, SINGLETON_ID, SyncOp, SyncOpResult, isPrivateRecord } from '../shared/collections';
-import { buildAuthContext, type AuthContext } from './auth';
+import { buildAuthContext, currentBusinessActor, markTemporaryPassword, type AuthContext } from './auth';
 import type { CollectionPagePosition, NewsroomDatabase } from './db';
 import { canRead, stationBindingVisible } from './policy';
 
@@ -651,8 +655,8 @@ export class SyncService {
    * Apply a batch of writes. Each op is validated and authorized independently and
    * runs in its own transaction; one rejected op never blocks the others.
    */
-  apply(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] {
-    const beforeRevision = this.db.currentRev();
+  apply(auth: AuthContext, ops: SyncOp[], ip?: string, publish = true): SyncOpResult[] {
+    const beforeRevision = publish ? this.db.currentRev() : 0;
     const results = ops.map((op): SyncOpResult => {
       const result = this.applyOne(auth, op, ip);
       if (result.ok && ['settings', 'roles', 'users'].includes(op.c)) auth = buildAuthContext(this.db, this.db.getRow('users', auth.user.id)?.d || auth.user, auth.sessionId);
@@ -662,12 +666,42 @@ export class SyncService {
       if (result.ok === false && result.current) return { ...result, current: this.readableRow(auth, result.current) };
       return result;
     });
-    if (results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
+    if (publish && results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
     return results;
   }
 
+  /** An acknowledged retry reads the committed version without applying its effects again. */
+  applyBusinessOperation(auth: AuthContext, op: SyncOp, ip?: string): SyncOpResult {
+    const key = syncReceiptKey(auth.user.id, op);
+    if (!key) return this.apply(auth, [op], ip, false)[0];
+
+    const digest = syncReceiptDigest(op);
+    const stored = this.db.getMeta(key);
+    const receipt = stored ? JSON.parse(stored) as SyncReceipt : undefined;
+    if (receipt && receipt.expiresAt > new Date().toISOString()) {
+      if (receipt.digest !== digest) return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى محاولة الحفظ. راجع السجل ثم احفظ التعديل.' };
+      const { c, id, v, p, deleted } = receipt;
+      const current = this.db.getRow(c, id, true);
+      if ((!current || current.v === v) && deleted) return { ok: true, row: { c, id, v, p, deleted: true } };
+      if (!current) return { ok: false, code: 'NOT_FOUND', message: 'لم يعد السجل موجودًا' };
+      if (!this.visible(auth, current, true)) return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
+      const row = this.readableRow(auth, current);
+      return row.v === v ? { ok: true, row } : {
+        ok: false, code: 'CONFLICT', message: 'حُفظت المحاولة السابقة ثم تغيّر السجل. راجع أحدث نسخة.', current: row,
+      };
+    }
+
+    const result = this.apply(auth, [op], ip, false)[0];
+    if (result.ok) {
+      const { c, id, v, p, deleted } = result.row;
+      const ack: SyncReceipt = { c, id, v, p, deleted, digest, expiresAt: syncReceiptExpiration() };
+      this.db.setMeta(key, JSON.stringify(ack));
+    }
+    return result;
+  }
+
   applyFromRequest(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] | Promise<SyncOpResult[]> {
-    if (this.db.engine !== 'postgresql' || !ops.some(isPersonalSyncOp)) return this.apply(auth, ops, ip);
+    if (this.db.engine !== 'postgresql') return this.apply(auth, ops, ip);
     if (this.pendingPrivateWrites >= 96) throw new DatabaseMaintenanceBusy('Private workspace writer is busy');
     this.pendingPrivateWrites++;
     const result = this.db.maintenance.background(async () => {
@@ -675,10 +709,7 @@ export class SyncService {
         const results: SyncOpResult[] = [];
         for (const op of ops) {
           if (isPersonalSyncOp(op)) results.push(await this.applyPersonalOperation(auth, op));
-          else {
-            const actor = this.currentSyncActor(auth);
-            results.push(actor ? this.apply(actor, [op], ip)[0] : this.syncSessionChanged());
-          }
+          else results.push(await this.runBusiness(auth, { kind: 'sync', input: { op } }, ip));
         }
         return results;
       });
@@ -691,23 +722,32 @@ export class SyncService {
     }).finally(() => { this.pendingPrivateWrites--; });
   }
 
-  private currentSyncActor(auth: AuthContext) {
-    const session = this.db.getSession(auth.sessionId);
-    const user = this.db.getRow('users', auth.user.id)?.d;
-    if (!session || session.userId !== auth.user.id || Date.parse(session.expiresAt) <= Date.now() ||
-        !user || user.isActive === false || user.deletedAt || this.db.getCredentials(user.id)?.mustChangePassword) return null;
-    return buildAuthContext(this.db, user, session.id);
-  }
-
-  private syncSessionChanged(): SyncOpResult {
-    return { ok: false, code: 'SYNC_SESSION_CHANGED', message: 'انتهت الجلسة أو تغيّرت صلاحيات الحساب' };
+  async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
+    const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia };
+    const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
+      : executeBusiness(this.db, this, request);
+    if (output.collections.length) changeBus.emit('rev', output.revision, output.collections);
+    if (command.kind === 'accountRevokeSessions') {
+      const targetId = (command.input as { targetId: string }).targetId;
+      changeBus.emit('session-revoked', { userId: targetId, exceptSessionId: targetId === auth.user.id ? auth.sessionId : undefined });
+    } else if (command.kind === 'accountPasswordReset' || command.kind === 'accountTotpReset') {
+      changeBus.emit('session-revoked', { userId: (command.input as { targetId: string }).targetId });
+    } else if (command.kind === 'changeOwnPassword' || command.kind === 'changeTotp') {
+      changeBus.emit('session-revoked', { userId: auth.user.id, exceptSessionId: auth.sessionId });
+    } else if (command.kind === 'sync' && (output.result as SyncOpResult)?.ok) {
+      const op = (command.input as { op: SyncOp }).op;
+      if (op.c === 'users' && (op.op === 'delete' || op.d?.isActive === false || op.d?.deletedAt)) {
+        changeBus.emit('session-revoked', { userId: op.id });
+      }
+    }
+    return output.result as BusinessResult<K>;
   }
 
   private async applyPersonalOperation(auth: AuthContext, op: PersonalSyncOp): Promise<SyncOpResult> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const rev = this.db.currentRev();
-      const actor = this.currentSyncActor(auth);
-      if (!actor) return this.syncSessionChanged();
+      const actor = currentBusinessActor(this.db, { userId: auth.user.id, sessionId: auth.sessionId });
+      if (!actor) return sessionChanged;
       const prepared = preparePersonalMutation(this.db, actor, op, MAX_ENTITY_BYTES);
       if ('result' in prepared) {
         const { result } = prepared;
@@ -726,25 +766,47 @@ export class SyncService {
     throw new DatabaseMaintenanceBusy('The workspace changed while saving');
   }
 
-  consolidateCards(auth: AuthContext, id: string, choice: Parameters<typeof mergeCardOutputs>[3], ip?: string) {
+  consolidateCards(auth: AuthContext, id: string, choice: Parameters<typeof mergeCardOutputs>[3], ip?: string, publish = true) {
     mergeCardOutputs(this.db, auth, id, choice, op => this.applyOne(auth, op, ip));
-    changeBus.emit('rev', this.db.currentRev());
+    if (publish) changeBus.emit('rev', this.db.currentRev());
   }
 
-  createAccount(auth: AuthContext, id: string, profile: Record<string, unknown>, attachCredentials: () => void, ip?: string): SyncOpResult {
-    const result = this.db.transaction(() => {
+  async createAccount(auth: AuthContext, id: string, profile: Record<string, unknown>, credentials: AccountCredentials, ip?: string) {
+    if (this.db.engine === 'postgresql') return this.runBusiness(auth, { kind: 'createAccount', input: { id, profile, credentials } }, ip);
+    const actor = currentBusinessActor(this.db, { userId: auth.user.id, sessionId: auth.sessionId });
+    if (!actor) return sessionChanged;
+    const result = this.createAccountLocal(actor, id, profile, credentials, ip);
+    if (result.ok) changeBus.emit('rev', this.db.currentRev());
+    return result;
+  }
+
+  createAccountLocal(auth: AuthContext, id: string, profile: Record<string, unknown>, credentials: AccountCredentials, ip?: string) {
+    return this.db.transaction(() => {
+      const { email, hash, proof } = credentials;
+      const { policy, proof: current } = passwordPolicySnapshot(this.db, proof);
+      if (current.version !== proof.version) throw new BusinessWriteError(409,
+        'تغيّرت سياسة كلمات المرور. أعد إعداد كلمة المرور المؤقتة.', 'ACCOUNT_POLICY_CHANGED');
+      if (this.db.findUserIdByEmail(email) || this.db.getCredentialsByEmail(email)) {
+        throw new BusinessWriteError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
+      }
       const created = this.applyOne(auth, { c: 'users', op: 'upsert', id, d: profile }, ip);
-      if (created.ok) attachCredentials();
+      if (created.ok) {
+        this.db.setPassword(id, email, hash, true);
+        markTemporaryPassword(this.db, id, policy.temporaryHours);
+      }
       return created;
     });
+  }
+
+  async restoreTrash(auth: AuthContext, collection: TrashCollection, id: string, baseV: number, ip?: string) {
+    if (this.db.engine === 'postgresql') return this.runBusiness(auth, { kind: 'restore', input: { collection, id, baseV } }, ip);
+    const result = this.restoreTrashLocal(auth, collection, id, baseV, ip);
     if (result.ok) changeBus.emit('rev', this.db.currentRev());
     return result;
   }
 
-  restoreTrash(auth: AuthContext, collection: TrashCollection, id: string, baseV: number, ip?: string): SyncOpResult {
-    const result = this.applyOne(auth, { c: collection, id, op: 'upsert', baseV, d: {} }, ip, true);
-    if (result.ok) changeBus.emit('rev', this.db.currentRev());
-    return result;
+  restoreTrashLocal(auth: AuthContext, collection: TrashCollection, id: string, baseV: number, ip?: string) {
+    return this.applyOne(auth, { c: collection, id, op: 'upsert', baseV, d: {} }, ip, true);
   }
 
   private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false): SyncOpResult {

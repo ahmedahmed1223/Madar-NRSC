@@ -116,7 +116,7 @@ export function createScheduledBulletins(db: NewsroomDatabase, now = new Date())
       for (const date of days) {
         if (!isScheduledOn(f, date)) continue;
         const id = scheduledBulletinId(f.id, date);
-        if (db.getRow('bulletins', id) || scheduledBulletinExists(f, date, existing)) continue;
+        if (db.getRow('bulletins', id, true) || scheduledBulletinExists(f, date, existing)) continue;
         const { bulletin, stories } = bulletinFromFormat(f, date, id, newId, now.toISOString());
         db.writeRow('bulletins', id, bulletin, db.positionBounds('bulletins').max + 1, null);
         stories.forEach((s) => db.writeRow('bulletinStories', s.id, s, db.positionBounds('bulletinStories').max + 1, null));
