@@ -129,16 +129,12 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
       : live ? 'عرض يدوي مؤكّد · الطبقة ' + live.layer : 'لا يوجد عرض فردي أو دورة قابلة للتحكم من هذا الحساب';
   const checkedAt = timerTimestamp(onAir.data?.lastReadAt);
   const status = runStateKnown && run ? runStatus
-    : !monitoring ? legacyStatus : onAir.pending ? 'جارٍ التحقق من حالة العرض…'
-      : manualFallback && statusKnown ? 'عرض يدوي · الطبقة ' + manualFallback.layer : !airFresh ? 'العرض غير مؤكّد' : tracked ? 'على الهواء' : live && !linked ? legacyStatus : 'لا يوجد تشغيل مرصود للعواجل';
-  const sceneUnavailable = !canAir ? 'التحكم يتطلب صلاحية البث لهذه المحطة.'
-    : run ? 'أوقف الدورة قبل التحكم في مشهد فردي.'
-      : !canEdit && tracked ? 'مراجعة تعديل المشهد تتطلب صلاحية تحرير الجرافيك.'
-        : monitoring && !airFresh ? tracked
-          ? 'القراءة قديمة. يتحقق الجسر من المشهد عند مراجعة الإجراء.'
-          : 'حدّث حالة العرض للتحقق من المشهد.'
-          : !monitoring ? 'لم يُتح الجسر قراءة المشهد. تتوفر أوامر العرض اليدوي عند ظهوره.'
-            : !scene ? 'لا يوجد مشهد فردي مرصود يمكن التحكم فيه حاليًا.' : '';
+    : !monitoring ? legacyStatus : onAir.pending ? 'جارٍ التحقق…'
+      : manualFallback && statusKnown ? 'عرض يدوي' : !airFresh ? 'القراءة قديمة' : tracked ? 'على الهواء' : live && !linked ? legacyStatus : 'لا يوجد عاجل مرصود';
+  const sceneUnavailable = !canAir ? 'يتطلب التحكم صلاحية البث.' : run ? 'أوقف الدورة للتحكم في عرض فردي.' : '';
+  const fallbackTitle = statusKnown && !run && live && (!tracked || tracked.layer === live.layer)
+    ? confirmedTitle || liveTitle : undefined;
+  const fallbackLabel = confirmedTitle ? 'النص عند تأكيد العرض' : 'عنوان العاجل المحفوظ';
   return <section className={cgPanel} aria-label="تشغيل العواجل">
     <section aria-label="حالة العواجل على الهواء" className="space-y-1.5 rounded-lg bg-slate-50 p-2 sm:p-3">
       <div className={cgRow + ' justify-between'}>
@@ -161,10 +157,11 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           </div>
         </dl>}
         {monitoring && checkedAt && <p className="text-xs text-slate-600">آخر قراءة من الجسر <time dateTime={new Date(checkedAt).toISOString()}><bdi>{timerClock(checkedAt)}</bdi></time></p>}
-        {statusKnown && !run && live && (!tracked || tracked.layer === live.layer) && <div className="min-w-0"><p className="text-xs text-slate-600">{confirmedTitle ? 'النص عند تأكيد العرض' : 'عنوان العنصر في الجدول'}</p><p className="text-base font-bold [overflow-wrap:anywhere]"><bdi>{confirmedTitle || liveTitle || live.itemId}</bdi></p></div>}
+        {!scene && fallbackTitle && <div><p className="text-xs text-slate-600">{fallbackLabel}</p>
+          <p dir="auto" className="break-words font-semibold">{fallbackTitle}</p></div>}
       </div>
       {scene && <CgUrgentOnAir key={station.id + trackedSceneKey(scene) + (manualScene ? JSON.stringify([liveItemId, liveReview]) : '')} stationId={station.id} scene={scene}
-        verifyManual={manualScene ? verifyLegacyTimer : undefined}
+        verifyManual={manualScene ? verifyLegacyTimer : undefined} fallbackTitle={fallbackTitle} fallbackLabel={fallbackLabel}
         fresh={manualScene ? statusKnown : airFresh} now={now} canEdit={canEdit} canAir={canAir} activeRun={Boolean(run)} blocked={hiding || command.busy || !runStateKnown}
         refresh={refresh} />}
       {showLegacyControls && live && canEdit && <CgUrgentExitTimer key={JSON.stringify([station.id, live.layer, live.itemId, live.review])}

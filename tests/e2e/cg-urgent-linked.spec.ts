@@ -7,6 +7,8 @@ for (const identityMode of ['linked', 'service'] as const) {
     try {
       const requests: Record<string, unknown>[] = [];
       let stale = false;
+      let metadataRead = 0;
+      let rejectTimer = false;
       let onlyManual = false;
       let rejectInspection = false;
       let run: { id: string; state: string; step: number; stepCount: number } | undefined;
@@ -35,9 +37,12 @@ for (const identityMode of ['linked', 'service'] as const) {
         }
         if (path.endsWith('/urgent/manual') && onlyManual) return route.fulfill({ json: { live: { itemId: 'stored', layer: 7, review: 'manual-scene' } } });
         if (path.endsWith('/on-air')) return route.fulfill({ json: {
-          layer: 7, templateKey: 'Urgent', tracked: onlyManual ? null : scene, lastReadAt: Date.now(), freshUntil: Date.now() + (stale ? -1 : 30_000),
+          layer: 7, templateKey: 'Urgent', tracked: onlyManual ? null : { ...scene, source: ++metadataRead % 2 ? 'Web' : 'Cinegy' }, lastReadAt: Date.now(), freshUntil: Date.now() + (stale ? -1 : 30_000),
         } });
         if (path.endsWith('/exit-timer')) {
+          if (body?.action === 'inspectExit' && rejectTimer) return route.fulfill({
+            status: 409, json: { code: 'live_timer_stale', error: 'live_timer_stale' },
+          });
           if (body?.action === 'inspectExit') return route.fulfill({ json: { plan: { layer: 7, templateKey: 'Urgent', choices: [15], currentHideAt: scene.hideAt } } });
           if (body) requests.push(body);
           if (body?.action === 'previewExit') return route.fulfill({ json: { plan: { layer: 7, templateKey: 'Urgent', review: 'timer-review', proposedHideAt: Date.now() + 15_000 } } });
@@ -45,7 +50,7 @@ for (const identityMode of ['linked', 'service'] as const) {
           return route.fulfill({ json: { hideAt: scene.hideAt } });
         }
         if (path.endsWith('/text')) {
-          if (body) requests.push(body);
+          if (body && body.action !== 'inspect') requests.push(body);
           if (rejectInspection && body?.action === 'inspect') return route.fulfill({
             status: 409, json: { code: 'live_text_unverified', error: 'المشهد غير مؤكد' },
           });
@@ -65,6 +70,7 @@ for (const identityMode of ['linked', 'service'] as const) {
       await page.goto('/breaking');
       const air = page.getByRole('region', { name: 'حالة العواجل على الهواء' });
       await expect(air.getByText('قالب البث', { exact: true })).toBeVisible();
+      await expect(air.getByText('نص الجسر الأول', { exact: true })).toBeVisible();
       await page.getByRole('checkbox', { name: 'اختيار اسم محرر في الجدول' }).check();
       await expect(air.getByText('اسم محرر في الجدول')).toHaveCount(0);
       await air.getByRole('button', { name: 'تصحيح النص على الهواء' }).click();
@@ -74,9 +80,14 @@ for (const identityMode of ['linked', 'service'] as const) {
       await text.getByRole('button', { name: 'مراجعة التصحيح' }).click();
       await text.getByRole('button', { name: 'تأكيد تصحيح النص' }).click();
       await expect(text).toHaveCount(0);
+      await expect(air.getByText('نص مصحح', { exact: true })).toBeVisible();
 
+      rejectTimer = true;
       await air.getByRole('button', { name: 'مؤقت خروج العاجل' }).click();
       const timer = page.getByRole('dialog', { name: 'مؤقت خروج العاجل' });
+      await expect(timer.getByRole('alert')).toContainText('تغيّر العرض أو المؤقّت');
+      rejectTimer = false;
+      await timer.getByRole('button', { name: 'إعادة الفحص' }).click();
       await timer.getByRole('button', { name: 'مراجعة المؤقّت' }).click();
       await timer.getByRole('button', { name: 'تأكيد المؤقّت' }).click();
       await expect(air.getByRole('timer', { name: 'الوقت المتبقي للخروج' })).toBeVisible();
@@ -84,8 +95,8 @@ for (const identityMode of ['linked', 'service'] as const) {
       await expect(air.getByRole('timer', { name: 'الوقت المتبقي للخروج' })).toBeVisible();
 
       stale = true;
-      await expect(air.getByText('العرض غير مؤكّد', { exact: true })).toBeVisible();
-      await expect(air.getByRole('timer', { name: 'الوقت المتبقي للخروج' })).toHaveCount(0);
+      await expect(air.getByText('القراءة قديمة', { exact: true })).toBeVisible();
+      await expect(air.getByRole('timer', { name: 'الوقت المتبقي للخروج' })).toBeVisible();
       await air.getByRole('button', { name: 'إخفاء العاجل', exact: true }).click();
       const hide = page.getByRole('button', { name: 'تأكيد الإخفاء' });
       await expect(hide).toBeVisible();
@@ -109,7 +120,6 @@ for (const identityMode of ['linked', 'service'] as const) {
       await expect(air.getByText('قيد العرض', { exact: true })).toHaveCount(0);
       await expect(stop).toBeDisabled();
       expect(requests).toEqual([
-        { action: 'inspect' },
         { action: 'preview', values: { Title: 'نص مصحح' } },
         { action: 'apply', values: { Title: 'نص مصحح' }, review: 'text-review' },
         { action: 'previewExit', seconds: 15 },
@@ -117,7 +127,6 @@ for (const identityMode of ['linked', 'service'] as const) {
         { action: 'preview', operation: 'hide' },
         { action: 'preview', operation: 'exit' },
         { action: 'apply', operation: 'exit', review: 'removal-review' },
-        { action: 'inspect' },
         { action: 'stop', runId: 'cycle-11' },
       ]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

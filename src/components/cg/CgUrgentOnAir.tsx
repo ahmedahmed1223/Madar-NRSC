@@ -13,7 +13,7 @@ export type CgUrgentAir = { layer: number; templateKey: string; tracked: Scene |
 export const airReadingIsFresh = (data?: CgUrgentAir, now = Date.now()) =>
   Boolean(data && data.lastReadAt > 0 && data.freshUntil > now);
 
-const matchesTemplate = (plan: { layer: number; templateKey: string } | undefined | null, scene: Scene) =>
+const matchesTemplate = (plan: { layer: number; templateKey: string } | undefined | null, scene: Pick<Scene, 'layer' | 'key'>) =>
   plan?.layer === scene.layer && plan.templateKey?.toLowerCase() === scene.key.toLowerCase();
 
 const actions = [
@@ -30,8 +30,8 @@ type TextResult = { plan?: TextPlan | null; accepted?: boolean | null };
 type RemovalResult = { preview?: { layer: number; templateKey: string; operation: string; review: string; expiresAt: number } | null; sent?: boolean | null };
 type Review = { values: Values; changes: TextChange[]; token: string } | { token: string; expiresAt: number };
 
-const sceneChanged = 'تغيّر المشهد أو انتهت المراجعة. حدّث حالة العرض وافتح مراجعة جديدة.';
-const uncertain = 'نتيجة أمر البث قيد التحقق. راجع حالة العرض بعد تحديثها.';
+const sceneChanged = 'تغيّر العرض. أعد المراجعة.';
+const uncertain = 'جارٍ التحقق من النتيجة.';
 function controlError(error: unknown) {
   if (error instanceof ApiError) {
     if (error.code === 'cg_uncertain') return uncertain;
@@ -46,7 +46,7 @@ function controlError(error: unknown) {
   return error instanceof Error ? error.message : 'تعذّر إتمام العملية.';
 }
 
-export const trackedSceneKey = (scene: Scene) => JSON.stringify([scene.layer, scene.key, scene.at, scene.source, scene.by]);
+export const trackedSceneKey = (scene: Scene) => JSON.stringify([scene.layer, scene.key.toLowerCase(), scene.at]);
 export const getTrackedUrgent = (data?: CgUrgentAir) => data?.tracked && data.tracked.layer === data.layer
   && data.tracked.key?.toLowerCase() === data.templateKey?.toLowerCase() ? data.tracked : undefined;
 
@@ -55,11 +55,13 @@ const elapsedClock = (milliseconds: number) => {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 };
 
-export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, activeRun, blocked, refresh, verifyManual }: {
+export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, activeRun, blocked, refresh, verifyManual, fallbackTitle, fallbackLabel }: {
   stationId: string; scene: Scene; fresh: boolean; now: number; canEdit: boolean; canAir: boolean;
+  fallbackTitle?: string; fallbackLabel?: string;
   verifyManual?: (signal?: AbortSignal) => Promise<void>;
   activeRun: boolean; blocked: boolean; refresh: () => Promise<unknown>;
 }) {
+  const [airFields, setAirFields] = useState<TextField[]>([]);
   const [action, setAction] = useState<Action>();
   const [fields, setFields] = useState<TextField[]>([]);
   const [values, setValues] = useState<Values>({});
@@ -111,6 +113,21 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   });
   const path = '/urgent/layers/' + scene.layer;
 
+  useEffect(() => {
+    if (!canEdit || activeRun) return;
+    const controller = new AbortController();
+    const generation = tokenGeneration.current;
+    const expected = { key: scene.key, layer: scene.layer };
+    void apiFetch<TextResult>(bridgePath(stationId, path + '/text'), {
+      method: 'POST', json: { action: 'inspect' }, signal: controller.signal,
+    }).then(result => {
+      const plan = result?.plan;
+      if (!controller.signal.aborted && generation === tokenGeneration.current
+        && matchesTemplate(plan, expected) && plan?.fields) setAirFields(plan.fields);
+    }).catch(() => { /* Use the available manual title when the bridge cannot verify the scene text. */ });
+    return () => controller.abort();
+  }, [activeRun, canEdit, path, scene.key, scene.layer, stationId]);
+
   function open(next: Action) {
     setAction(next);
     setFields([]);
@@ -122,6 +139,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         if (!matchesTemplate(plan, scene) || !plan?.fields.length) throw staleScene();
         await verify();
         if (!current()) return;
+        setAirFields(plan.fields);
         setFields(plan.fields);
         setValues(Object.fromEntries(plan.fields.map(field => [field.name, field.lastKnownValue])));
       });
@@ -157,6 +175,9 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
       if (action === 'text' && 'values' in review) {
         const result = await cgCommand<TextResult>(stationId, path + '/text', { action: 'apply', values: review.values, review: review.token });
         if (result?.accepted !== true) throw new ApiError(502, uncertain, 'cg_uncertain');
+        setAirFields(previous => previous.map(field => ({
+          ...field, lastKnownValue: review.changes.find(change => change.name === field.name)?.value ?? field.lastKnownValue,
+        })));
       } else {
         const result = await cgCommand<RemovalResult>(stationId, path + '/removal', { action: 'apply', operation: action, review: review.token });
         if (result?.sent !== true) throw new ApiError(502, uncertain, 'cg_uncertain');
@@ -172,7 +193,17 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
     if (elapsed) void refresh();
   }, [elapsed, refresh]);
 
+  const visibleFields = !activeRun ? airFields.filter(field => field.lastKnownValue?.trim()) : [];
   return <div className="space-y-2">
+    {visibleFields.length > 0 ? <dl aria-label="نص العاجل المعروض" className="space-y-1">
+      {visibleFields.map(field => <div key={field.name}>
+        <dt className="text-xs text-slate-600">{field.label || field.name}</dt>
+        <dd dir="auto" className="whitespace-pre-wrap break-words font-semibold">{field.lastKnownValue}</dd>
+      </div>)}
+    </dl> : fallbackTitle && <div>
+      <p className="text-xs text-slate-600">{fallbackLabel}</p>
+      <p dir="auto" className="break-words font-semibold">{fallbackTitle}</p>
+    </div>}
     <dl className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2 border-t border-slate-200 pt-2">
       <div>
         <dt className="text-xs text-slate-600">الطبقة</dt>
@@ -193,7 +224,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
     </p>}
     {!activeRun && <div className={cgRow} role="group" aria-label="التحكم في العاجل المعروض">
       {canEdit && <CgUrgentExitTimer stationId={stationId} layer={scene.layer} templateKey={scene.key}
-        verifyTarget={verify} statusKnown readingFresh={fresh} canAir={canAir} blocked={blocked || operation.busy || !!action} refresh={refresh}
+        verifyTarget={verify} statusKnown canAir={canAir} blocked={blocked || operation.busy || !!action} refresh={refresh}
         onDeadline={setTimerAvailable} />}
       {actions.map(item => <CgIconButton key={item.id} icon={item.icon} label={item.label}
         tone={item.id === 'text' ? 'signal' : 'danger'} disabled={!ready || operation.busy} onClick={() => open(item.id)} />)}
