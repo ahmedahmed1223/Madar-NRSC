@@ -21,6 +21,7 @@ test('station actions in the map preview and cancel changes before committing th
     await page.reload();
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'الهيكل التنظيمي');
+    await page.getByRole('button', { name: 'خريطة المحطات', exact: true }).click();
     const map = page.getByRole('region', { name: 'خريطة تعاون المحطات' });
     await map.getByRole('button', { name: 'عرض قائمة المحطات' }).click();
     const list = map.getByRole('list', { name: 'قائمة المحطات وروابطها' });

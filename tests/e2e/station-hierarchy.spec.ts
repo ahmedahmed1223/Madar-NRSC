@@ -62,6 +62,7 @@ test('station settings create and move branches and field points with a distinct
     });
 
     await openSettingsSection(page, 'الهيكل التنظيمي');
+    await page.getByRole('button', { name: 'خريطة المحطات', exact: true }).click();
     const chart = page.getByRole('region', { name: 'خريطة تعاون المحطات' });
     await expect(chart.getByText(/الخطوط المتصلة.*تبعية/)).toBeVisible();
     await chart.getByRole('button', { name: 'عرض الخريطة' }).click();

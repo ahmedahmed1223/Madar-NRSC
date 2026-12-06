@@ -36,14 +36,27 @@ function departmentUsage(): Map<string, number> {
  * (who hears about requests sent to it) and exist at some stations only. A department in use is
  * archived rather than deleted, and ids never change, so history keeps its names.
  */
-export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boolean, busy: boolean) => void } = {}) {
+export function DepartmentsSettings({ onDirtyChange, initialDepartmentId, newDepartmentAt }: {
+  onDirtyChange?: (dirty: boolean, busy: boolean) => void;
+  initialDepartmentId?: string;
+  newDepartmentAt?: string;
+} = {}) {
   const [chart, setChart] = useState(true);
   const [query, setQuery] = useState('');
   const [stationFilter, setStationFilter] = useState('');
   const [archiveFilter, setArchiveFilter] = useState('all');
-  const [selectedId, setSelectedId] = useState<string>();
-  const [list, setList] = useState<Department[]>(() => departmentsOf(apiService.getSettings()));
-  const [baseline, setBaseline] = useState(() => JSON.stringify(list));
+  const [newDepartment] = useState<Department | undefined>(() => {
+    const settings = apiService.getSettings();
+    if (!newDepartmentAt || departmentsOf(settings).length >= MAX_DEPARTMENTS ||
+      !stationsOf(settings).some(station => station.id === newDepartmentAt)) return undefined;
+    return { id: newId('dep'), name: '', stationIds: [newDepartmentAt] };
+  });
+  const [selectedId, setSelectedId] = useState(newDepartment?.id ?? initialDepartmentId);
+  const [list, setList] = useState<Department[]>(() => {
+    const departments = departmentsOf(apiService.getSettings());
+    return newDepartment ? [...departments, newDepartment] : departments;
+  });
+  const [baseline, setBaseline] = useState(() => JSON.stringify(departmentsOf(apiService.getSettings())));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -51,6 +64,7 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
   const selected = list.find(d => d.id === selectedId) ?? list[0];
   const savedIds = useMemo(() => new Set((JSON.parse(baseline) as Department[]).map(d => d.id)), [baseline]);
   const focusName = (id: string) => requestAnimationFrame(() => document.getElementById('dept-name-' + id)?.focus());
+  useEffect(() => { if (newDepartment) focusName(newDepartment.id); }, [newDepartment]);
   const select = (id: string) => { setSelectedId(id); focusName(id); };
   const editList = (update: (previous: Department[]) => Department[]) => {
     setError('');

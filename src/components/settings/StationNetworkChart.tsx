@@ -21,12 +21,13 @@ const ORDER_CONFLICT = 'تغيّرت المحطات منذ بدء الترتيب
 interface Props {
   network: StationNetwork;
   stations: readonly Station[];
+  initialStationId?: string;
   onEditStations: () => void;
   canEdit?: boolean;
   onDraftChange: (dirty: boolean, busy: boolean) => void;
 }
 
-export function StationNetworkChart({ network, stations, onEditStations, canEdit, onDraftChange }: Props) {
+export function StationNetworkChart({ network, stations, initialStationId, onEditStations, canEdit, onDraftChange }: Props) {
   const [mode, setMode] = useState<'map' | 'list'>(() => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 639px)').matches ? 'list' : 'map');
   const [editor, setEditor] = useState<{ id: string; move: boolean }>();
   const [editorState, setEditorState] = useState({ dirty: false, busy: false });
@@ -46,7 +47,7 @@ export function StationNetworkChart({ network, stations, onEditStations, canEdit
     setEditor(undefined);
     setEditorState({ dirty: false, busy: false });
   };
-  const [selectedId, setSelectedId] = useState(network.nodes[0]?.id);
+  const [selectedId, setSelectedId] = useState(initialStationId ?? network.nodes[0]?.id);
   const selected = network.nodes.find(node => node.id === selectedId) ?? network.nodes[0];
   const editing = canEdit && editor ? stations.find(station => station.id === editor.id) : undefined;
   const selectNode = (id: string) => { if (!editing && !orderBusy) setSelectedId(id); };

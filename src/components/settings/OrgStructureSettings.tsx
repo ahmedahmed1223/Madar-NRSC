@@ -12,6 +12,7 @@ import { stationGroupsOf, stationPlacementLabel, stationsOf } from '../../shared
 import { DepartmentsSettings } from './DepartmentsSettings';
 import { DepartmentChart } from './DepartmentChart';
 import { StationNetworkChart } from './StationNetworkChart';
+import { OrganizationChart } from './OrganizationChart';
 
 const LINK = 'min-h-11 px-3 inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white text-start text-xs font-bold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600';
 const STATIONS = { one: 'محطة واحدة', two: 'محطتان', few: 'محطات', many: 'محطة' };
@@ -19,7 +20,7 @@ const GROUPS = { one: 'مجموعة واحدة', two: 'مجموعتان', few: '
 const DEPARTMENTS = { one: 'قسم إداري واحد', two: 'قسمان إداريان', few: 'أقسام إدارية', many: 'قسماً إدارياً' };
 const COLLEAGUES = { one: 'زميل واحد', two: 'زميلان', few: 'زملاء', many: 'زميلاً', zero: 'لا زملاء' };
 
-type View = 'network' | 'departments' | 'matrix';
+type View = 'complete' | 'network' | 'departments' | 'matrix';
 
 function departmentRows(list: Department[]): { dept: Department; depth: number }[] {
   const ids = new Set(list.map(d => d.id));
@@ -38,7 +39,9 @@ function departmentRows(list: Department[]): { dept: Department; depth: number }
 
 export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (section: 'stations' | 'departments') => void }) {
   useLiveData(['settings', 'users']);
-  const canEdit = RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings');
+  const actor = apiService.getCurrentUser();
+  const canEdit = RbacService.hasPermission(actor, 'system.settings');
+  const canViewEmployees = RbacService.canOpenScreen(actor, 'users');
   const viewId = useId();
   const [stationDirty, setStationDirty] = useState(false);
   const [stationBusy, setStationBusy] = useState(false);
@@ -46,7 +49,8 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
   const [departmentBusy, setDepartmentBusy] = useState(false);
   const setStationDraft = useCallback((dirty: boolean, busy: boolean) => { setStationDirty(dirty); setStationBusy(busy); }, []);
   const setDepartmentDraft = useCallback((dirty: boolean, busy: boolean) => { setDepartmentDirty(dirty); setDepartmentBusy(busy); }, []);
-  const [view, setView] = useState<View>('network');
+  const [view, setView] = useState<View>('complete');
+  const [editContext, setEditContext] = useState<{ departmentId?: string; stationId?: string; newDepartmentAt?: string }>();
   const [matrixStation, setMatrixStation] = useState('');
   const settings = apiService.getSettings();
   const stations = [...stationsOf(settings)].sort((a, b) => Number(!!b.isMain) - Number(!!a.isMain));
@@ -67,14 +71,16 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
   const count = (departmentId: string, stationId: string | null) => headcounts.get(JSON.stringify([departmentId, stationId])) ?? 0;
   const shownStations = matrixStation ? stations.filter(station => station.id === matrixStation) : stations;
   const network = buildStationNetwork({ stations, stationGroups: groups, users });
-  const changeView = async (next: View) => {
+  const changeView = async (next: View, context?: typeof editContext) => {
     if (next === view || stationBusy || departmentBusy) return;
     if ((stationDirty || departmentDirty) && !(await confirmDialog({ title: 'تعديلات غير محفوظة', message: 'ما زالت تغييرات الهيكل في المسودة.', confirmLabel: 'مغادرة المخطط', cancelLabel: 'متابعة التحرير' }))) return;
     setDepartmentDirty(false);
     setStationDirty(false);
+    setEditContext(context);
     setView(next);
   };
   const views: { id: View; label: string; icon: typeof MapIcon }[] = [
+    { id: 'complete', label: 'الهيكل الكامل', icon: Network },
     { id: 'network', label: 'خريطة المحطات', icon: MapIcon },
     { id: 'departments', label: 'مخطط الأقسام', icon: GitBranch },
     { id: 'matrix', label: 'مصفوفة الأقسام والمحطات', icon: Table2 },
@@ -90,13 +96,13 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
           </p>
         </div>
         <div className="flex min-w-0 flex-wrap gap-2">
-          {canEdit && view === 'network' && <button type="button" className={LINK} onClick={() => onOpenSection('stations')}><Network className="size-4 shrink-0" aria-hidden="true" />تعديل المحطات والمجموعات</button>}
-          {canEdit && view !== 'network' && <button type="button" className={LINK} onClick={() => onOpenSection('departments')}><Building2 className="size-4 shrink-0" aria-hidden="true" />تحرير مخطط الأقسام</button>}
-          <button type="button" className={LINK} onClick={() => navigateTo.emit('/users')}><Users className="size-4 shrink-0" aria-hidden="true" />المستخدمون والصلاحيات</button>
+          {canEdit && (view === 'network' || view === 'complete') && <button type="button" className={LINK} onClick={() => onOpenSection('stations')}><Network className="size-4 shrink-0" aria-hidden="true" />تعديل المحطات والمجموعات</button>}
+          {canEdit && (view === 'departments' || view === 'matrix') && <button type="button" className={LINK} onClick={() => onOpenSection('departments')}><Building2 className="size-4 shrink-0" aria-hidden="true" />تحرير مخطط الأقسام</button>}
+          {canViewEmployees && <button type="button" className={LINK} onClick={() => navigateTo.emit('/users')}><Users className="size-4 shrink-0" aria-hidden="true" />المستخدمون والصلاحيات</button>}
         </div>
       </div>
 
-      <div role="group" aria-label="طرق عرض الهيكل التنظيمي" className="grid min-w-0 grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-fit">
+      <div role="group" aria-label="طرق عرض الهيكل التنظيمي" className="grid min-w-0 grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-fit sm:grid-cols-4">
         {views.map(item => {
           const Icon = item.icon;
           return <button key={item.id} type="button" aria-pressed={view === item.id} aria-controls={viewId} disabled={stationBusy || departmentBusy}
@@ -110,8 +116,14 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
       </div>
 
       <div id={viewId} className="min-w-0 space-y-4">
+        {view === 'complete' && <OrganizationChart organization={settings.organizationName} stations={stations} groups={groups}
+          departments={allDepartments} users={users} canViewEmployees={canViewEmployees}
+          onEditStation={canEdit ? id => void changeView('network', { stationId: id }) : undefined}
+          onEditDepartment={canEdit ? id => void changeView('departments', { departmentId: id }) : undefined}
+          onAddDepartment={canEdit ? id => void changeView('departments', { newDepartmentAt: id }) : undefined}
+          onManageStations={canEdit ? () => onOpenSection('stations') : undefined} />}
         {view === 'network' && <>
-          <StationNetworkChart network={network} stations={stations} canEdit={canEdit} onDraftChange={setStationDraft} onEditStations={() => onOpenSection('stations')} />
+          <StationNetworkChart network={network} stations={stations} initialStationId={editContext?.stationId} canEdit={canEdit} onDraftChange={setStationDraft} onEditStations={() => onOpenSection('stations')} />
           {groups.length > 0 && <ul aria-label="مجموعات المحطات" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {groups.map(group => <li key={group.id} className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
               <div className="font-bold text-slate-900">{group.name}</div>
@@ -124,7 +136,8 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
           </div>
         </>}
 
-        {view === 'departments' && (canEdit ? <DepartmentsSettings onDirtyChange={setDepartmentDraft} /> : <DepartmentChart departments={allDepartments} stations={stations} users={users} />)}
+        {view === 'departments' && (canEdit ? <DepartmentsSettings initialDepartmentId={editContext?.departmentId}
+          newDepartmentAt={editContext?.newDepartmentAt} onDirtyChange={setDepartmentDraft} /> : <DepartmentChart departments={allDepartments} stations={stations} users={users} />)}
 
         {view === 'matrix' && <>
           <div className="space-y-2">
@@ -170,8 +183,8 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <h3 className="text-sm font-bold text-slate-800">الإدارة المركزية (بلا محطة)</h3>
             <p className="mt-1 text-xs text-slate-600">{countLabel(central.length, COLLEAGUES)}. يتابع الزميل بلا محطة كل المحطات، إلا من حُددت له محطات بعينها.</p>
-            {central.length > 0 && <p className="mt-1 text-xs text-slate-500">{central.slice(0, 12).map(user => user.fullName).join('، ')}{central.length > 12 ? '…' : ''}</p>}
-            <a href="/users" onClick={event => { event.preventDefault(); navigateTo.emit('/users'); }} className="mt-2 inline-flex min-h-11 items-center gap-1 text-xs font-bold text-blue-700 underline"><ExternalLink className="size-3" aria-hidden="true" />تعديل محطات الزملاء</a>
+            {canViewEmployees && central.length > 0 && <p className="mt-1 text-xs text-slate-500">{central.slice(0, 12).map(user => user.fullName).join('، ')}{central.length > 12 ? '…' : ''}</p>}
+            {canViewEmployees && <a href="/users" onClick={event => { event.preventDefault(); navigateTo.emit('/users'); }} className="mt-2 inline-flex min-h-11 items-center gap-1 text-xs font-bold text-blue-700 underline"><ExternalLink className="size-3" aria-hidden="true" />تعديل محطات الزملاء</a>}
           </div>
         </>}
       </div>
