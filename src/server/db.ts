@@ -673,11 +673,11 @@ export class NewsroomDatabase {
     return { total, items };
   }
 
-  private async readSnapshot<T>(read: (session: AsyncReadSession) => Promise<T>): Promise<T> {
+  private async readSnapshot<T>(read: (session: AsyncReadSession) => Promise<T>, timeoutMs?: number): Promise<T> {
     const reader = this.readPool;
     const generation = this.generation;
     if (!reader) throw new Error('مجمع قراءة البيانات غير متاح');
-    const result = await reader.read(read);
+    const result = await reader.read(read, timeoutMs);
     if (this.readPool !== reader || this.generation !== generation) throw new Error('تغيرت قاعدة البيانات أثناء القراءة؛ أعد تحميل النتائج');
     return result;
   }
@@ -1228,15 +1228,22 @@ export class NewsroomDatabase {
   }
 
   /** Stores a pending (not yet enabled) or active TOTP secret; null clears 2FA. */
-  setTotp(userId: string, secret: string | null, enabled: boolean) {
+  setTotp(userId: string, secret: string | null, enabled: boolean, counter = 0) {
     this.db
-      .prepare('UPDATE user_credentials SET totp_secret = ?, totp_enabled = ?, totp_last_counter = 0 WHERE user_id = ?')
-      .run(this.storedSecrets.encodeTotp(userId, secret), enabled ? 1 : 0, userId);
+      .prepare('UPDATE user_credentials SET totp_secret = ?, totp_enabled = ?, totp_last_counter = ? WHERE user_id = ?')
+      .run(this.storedSecrets.encodeTotp(userId, secret), enabled ? 1 : 0, counter, userId);
   }
 
-  /** Records the last accepted time-step so a code cannot be replayed. */
-  setTotpLastCounter(userId: string, counter: number) {
-    this.db.prepare('UPDATE user_credentials SET totp_last_counter = ? WHERE user_id = ?').run(counter, userId);
+  /** Compare and consume the verified step against the same password and secret, even during native login. */
+  consumeTotp(credential: CredentialRecord, counter: number, disable = false) {
+    const raw = this.db.prepare('SELECT totp_secret FROM user_credentials WHERE user_id = ?').get(credential.userId) as { totp_secret: string | null } | undefined;
+    if (!raw?.totp_secret || this.storedSecrets.decodeTotp(credential.userId, raw.totp_secret) !== credential.totpSecret) return false;
+    const update = disable ? 'totp_secret = NULL, totp_enabled = 0, totp_last_counter = 0' : 'totp_last_counter = @counter';
+    return this.db.prepare(`UPDATE user_credentials SET ${update}
+      WHERE user_id = @id AND totp_enabled = 1 AND totp_secret = @secret
+        AND password_hash = @passwordHash AND totp_last_counter < @counter`).run({
+      id: credential.userId, secret: raw.totp_secret, passwordHash: credential.passwordHash, counter,
+    }).changes === 1;
   }
 
   // --- Uploads -------------------------------------------------------------
@@ -1936,7 +1943,7 @@ export class NewsroomDatabase {
   async runReadOnlyQuery(sql: string, maxRows = 1000) {
     const connection = this.db;
     return withPrimaryBackupStaging(this.dataDir, directory => readConsoleQuery(path.join(directory, 'console.sqlite'), sql, maxRows,
-      connection instanceof PostgresDatabase ? copy => this.readSnapshot(copy) : connection.name));
+      connection instanceof PostgresDatabase ? copy => this.readSnapshot(copy, 20_000) : connection.name));
   }
 
   async createBackup(kind?: 'auto' | 'prerestore', retention = 20, outputDirectory = this.backupsDir): Promise<DbBackupFileInfo> {

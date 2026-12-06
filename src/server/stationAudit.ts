@@ -15,7 +15,7 @@ export function readsStationActivity(auth: AuthContext, log: AuditLog | undefine
 /** A supervisor sees activity in their scope without exposing another person's identifying fields. */
 export function stationAuditProjection(log: AuditLog): AuditLog {
   return {
-    id: log.id, userId: '', userName: 'عضو الفريق', userRole: 'VIEWER',
+    id: log.id, userId: '', userName: 'عضو الفريق',
     actionType: log.actionType, targetEntity: log.targetEntity, stationId: log.stationId,
     severity: log.severity, details: 'نشاط تشغيلي ضمن المحطة', timestamp: log.timestamp,
   };

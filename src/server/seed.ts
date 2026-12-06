@@ -513,11 +513,11 @@ export function removeDemoData(db: NewsroomDatabase, opts: { includeUsers: boole
     }
     if (opts.includeUsers) {
       for (const u of demoUsersPresent(db, opts.actingUserId)) {
+        if (db.deleteRow('users', u.id, opts.actingUserId)) removed.users = (removed.users || 0) + 1;
         db.deleteCredentials(u.id);
         db.deleteUserSessions(u.id);
         db.deleteUserPushSubscriptions(u.id);
         db.deleteRow('notificationPrefs', u.id, opts.actingUserId);
-        if (db.deleteRow('users', u.id, opts.actingUserId)) removed.users = (removed.users || 0) + 1;
       }
     }
     db.setMeta('demo_removed', '1');

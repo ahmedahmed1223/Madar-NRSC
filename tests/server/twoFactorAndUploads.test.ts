@@ -91,6 +91,24 @@ describe('two-factor login flow', () => {
     } finally { close(); }
   });
 
+  it('consumes an authenticator code only once across login and database confirmation', async () => {
+    const fixture = await createTestServer();
+    try {
+      const email = 'admin@akhbar.tv';
+      const admin = await loginAgent(fixture.app, email);
+      const userId = fixture.db.getCredentialsByEmail(email)!.userId;
+      const secret = base32Encode(Buffer.from('madar-confirmation-race'));
+      fixture.db.setTotp(userId, secret, true);
+      const code = totp(secret);
+      const replies = await Promise.all([
+        request(fixture.app).post('/api/v1/auth/login').set(H).send({ email, password: DEMO_PASSWORD, totp: code }),
+        admin.post('/api/v1/db/confirm-operation').set(H).send({ action: 'export', password: DEMO_PASSWORD, totp: code }),
+      ]);
+      expect(replies.map(reply => reply.status).sort()).toEqual([200, 401]);
+      expect(fixture.db.getCredentials(userId)?.totpLastCounter).toBeGreaterThan(0);
+    } finally { fixture.close(); }
+  });
+
   it('does not let a client toggle twoFactorEnabled through data sync', async () => {
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     const data = await admin.get('/api/v1/data');

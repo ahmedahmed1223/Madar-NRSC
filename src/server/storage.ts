@@ -8,7 +8,7 @@ import path from 'path';
 import { stationsOf } from '../shared/stations';
 import { stationWall } from '../shared/stationTime';
 import { stationTimeZone } from '../shared/dates';
-import { Readable, Transform } from 'node:stream';
+import { PassThrough, Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Express, NextFunction, Request, Response } from 'express';
 import type { AppConfig } from './config';
@@ -1122,8 +1122,13 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
         }
       },
     });
+    const body = new PassThrough();
+    const failedBody = (error: Error) => body.destroy(error);
+    const abortedBody = () => body.destroy(new Error('Bridge fetch was interrupted'));
+    req.once('error', failedBody);
+    req.once('aborted', abortedBody);
     try {
-      await pipeline(req, limit, fs.createWriteStream(tmp, { flags: 'wx' }));
+      await pipeline(req.pipe(body), limit, fs.createWriteStream(tmp, { flags: 'wx' }));
       if (!size || (Number.isFinite(declared) && size !== declared)) throw new HttpError(400, 'حجم الملف المستلم غير مطابق');
       await validateUploadSignature(tmp, record.mimeType, size);
       await fs.promises.rename(tmp, finalPath);
@@ -1131,6 +1136,10 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
       await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
       if (error instanceof UploadError) throw new HttpError(error.status, error.message);
       throw error;
+    } finally {
+      req.unpipe(body);
+      req.off('error', failedBody);
+      req.off('aborted', abortedBody);
     }
     db.updateUploadStorage(record.id, storedName, size);
     db.setUploadEvicted(record.id, false);

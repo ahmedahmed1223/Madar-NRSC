@@ -12,6 +12,7 @@ import { sanitizeDateSettings } from '../shared/dateFormat';
 import { resolveColorPalette } from '../shared/appearancePalette';
 import { createDemoAccountReader } from './seed';
 import { createFirstAdministrator, loginSetupMode } from './loginSetup';
+import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { createRateLimiter } from './rateLimit';
 import { generateTotpSecret, otpauthUrl, verifyTotp } from './totp';
 import { departmentsOf } from '../shared/departments';
@@ -129,7 +130,9 @@ export function authenticationRouter(options: {
         const accepted = db.engine === 'postgresql'
           ? await db.maintenance.background(() => db.finishPostgresLogin(cred, actor, counter, id, ttl, maxSessions, auditEntry, req.ip, req.get('user-agent')))
           : db.transaction(() => {
-            if (counter !== null) db.setTotpLastCounter(cred.userId, counter);
+            if (counter !== null && !db.consumeTotp(cred, counter)) {
+              throw new HttpError(401, 'رمز التحقق غير صحيح أو مستخدم مسبقاً', 'TOTP_INVALID');
+            }
             db.resetFailedLogins(cred.userId);
             const session = db.createSession(id, user.id, ttl, req.ip, req.get('user-agent'));
             db.listSessions(session.createdAt).filter(s => s.userId === user.id && s.id !== id)
@@ -139,6 +142,7 @@ export function authenticationRouter(options: {
             audit(user, 'LOGIN', 'USER', user.id, 'INFO', detail, req.ip);
             return { session, user: updatedUser };
           });
+        if (accepted === undefined) throw new DatabaseMaintenanceBusy('Database maintenance');
         if (!accepted) throw invalid;
         if (db.engine === 'postgresql') changed();
         if (res.destroyed) return;
@@ -394,8 +398,7 @@ export function authenticationRouter(options: {
     if (cred.totpEnabled) throw new HttpError(409, 'التحقق بخطوتين مفعّل مسبقاً');
     const counter = verifyTotp(cred.totpSecret, String(req.body?.code || ''));
     if (counter === null) throw new HttpError(400, 'رمز التحقق غير صحيح، تأكد من ضبط وقت الجهاز');
-    db.setTotp(user.id, cred.totpSecret, true);
-    db.setTotpLastCounter(user.id, counter);
+    db.setTotp(user.id, cred.totpSecret, true, counter);
     db.deleteUserSessions(user.id, req.auth!.sessionId);
     setTwoFactorFlag(user.id, true, user.id);
     audit(user, '2FA_ENABLED', 'USER', user.id, 'SECURITY', `تفعيل التحقق بخطوتين للحساب ${user.fullName}`, req.ip);
@@ -410,10 +413,10 @@ export function authenticationRouter(options: {
       const user = req.auth!.user;
       const cred = await requireCurrentPassword(user.id, req.body?.password);
       if (!cred.totpEnabled || !cred.totpSecret) throw new HttpError(400, 'التحقق بخطوتين غير مفعّل');
-      if (verifyTotp(cred.totpSecret, String(req.body?.code || ''), cred.totpLastCounter) === null) {
-        throw new HttpError(400, 'رمز التحقق غير صحيح');
+      const counter = verifyTotp(cred.totpSecret, String(req.body?.code || ''), cred.totpLastCounter);
+      if (counter === null || !db.consumeTotp(cred, counter, true)) {
+        throw new HttpError(400, 'رمز التحقق غير صحيح أو مستخدم مسبقاً');
       }
-      db.setTotp(user.id, null, false);
       db.deleteUserSessions(user.id, req.auth!.sessionId);
       setTwoFactorFlag(user.id, false, user.id);
       audit(user, '2FA_DISABLED', 'USER', user.id, 'SECURITY', `إلغاء التحقق بخطوتين للحساب ${user.fullName}`, req.ip);

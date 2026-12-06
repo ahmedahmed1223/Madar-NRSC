@@ -151,6 +151,7 @@ export async function streamPostgresSnapshot(source: AsyncReadSession, destinati
   for (const original of originals) {
     const measurement = tableMeasurement(original.name);
     for (const page of tablePages(destination, 'sqlite', original.name)) {
+      source.checkpoint?.();
       measurement.include(page);
       await setImmediate();
     }

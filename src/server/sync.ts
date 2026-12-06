@@ -703,7 +703,7 @@ export class SyncService {
   }
 
   private syncSessionChanged(): SyncOpResult {
-    return { ok: false, code: 'FORBIDDEN', message: 'انتهت الجلسة أو تغيّرت صلاحيات الحساب' };
+    return { ok: false, code: 'SYNC_SESSION_CHANGED', message: 'انتهت الجلسة أو تغيّرت صلاحيات الحساب' };
   }
 
   private async applyPersonalOperation(auth: AuthContext, op: PersonalSyncOp): Promise<SyncOpResult> {

@@ -1,5 +1,6 @@
 import { mp4Fixture, sizedMp4Fixture } from '../uploadFixtures';
 import fs from 'fs';
+import { request as httpRequest } from 'node:http';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import os from 'os';
 import path from 'path';
@@ -790,4 +791,40 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
   expect((await admin.post(route + '/' + firstDestination + '/entry').set(H)
     .send({ operation: 'remove-empty-folder', name: 'داخل المجلد', folder: '' })).status).toBe(400);
   expect(cloud.drive.has('native-folder-child')).toBe(true);
+});
+
+it('rejects an over-limit chunked bridge transfer and allows a clean retry', async () => {
+  const fixture = await createTestServer();
+  const live = await listen(fixture.app);
+  try {
+    const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+    const { body } = await admin.post('/api/v1/storage/bridge/token').set(H).send({}).expect(200);
+    const id = 'bridge-size-regression';
+    const file = mp4Fixture('bridged');
+    fixture.config.mediaMaxUploadBytes = 128;
+    fixture.db.insertUpload({
+      id, storedName: id + '.mp4', originalName: id + '.mp4', mimeType: 'video/mp4', sizeBytes: file.length,
+      uploadedBy: 'usr-1', createdAt: new Date().toISOString(), scope: 'media', localEvicted: true,
+    });
+    fixture.db.setUploadEvicted(id, true);
+    const transfer = (chunks: Buffer[]) => new Promise<number>((resolve, reject) => {
+      const connection = httpRequest(`${live.baseUrl}/api/v1/bridge/fetches/${id}`, {
+        method: 'PUT', headers: { ...H, authorization: `Bearer ${body.data.token}`, 'content-type': 'application/octet-stream', 'transfer-encoding': 'chunked' },
+      }, response => {
+        response.resume();
+        response.once('end', () => resolve(response.statusCode!));
+      });
+      connection.once('error', reject);
+      for (const chunk of chunks) connection.write(chunk);
+      connection.end();
+    });
+    expect(await transfer([file, Buffer.alloc(512), Buffer.alloc(128)])).toBe(413);
+    expect(fs.readdirSync(uploadsDir(fixture.dir))).toEqual([]);
+    expect(fixture.db.getUpload(id)?.localEvicted).toBe(true);
+    expect(await transfer([file])).toBe(200);
+    expect(fs.readFileSync(path.join(uploadsDir(fixture.dir), id + '.mp4'))).toEqual(file);
+  } finally {
+    await live.close();
+    fixture.close();
+  }
 });

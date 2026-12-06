@@ -1,3 +1,4 @@
+import { PostgresCommandTimeout } from './postgres/deadline';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { EDIT_LOCK_LABELS, isLockActive, parseEditLockId } from '../shared/collections';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
@@ -1147,6 +1148,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.use('/api', (err: any, req: Request, res: Response, _next: NextFunction) => {
     if (res.destroyed) return;
     if (res.headersSent) return _next(err);
+    if (err instanceof PostgresCommandTimeout) {
+      logger.warn('PostgreSQL command response deadline exceeded');
+      sendErrorAfterDrain(req, res, 503, { success: false, error: 'تعذر تأكيد نتيجة العملية. حدّث الحالة قبل إعادة المحاولة.', code: 'DATABASE_TIMEOUT' });
+      return;
+    }
     if (err instanceof DatabaseMaintenanceBusy) {
       res.setHeader('Retry-After', '5');
       sendErrorAfterDrain(req, res, 503, { success: false, error: 'قاعدة البيانات مشغولة؛ أعد المحاولة بعد لحظات', code: 'DATABASE_BUSY' });
