@@ -49,6 +49,9 @@ test("edits template and field category scopes and preserves an unsaved delivery
 		await page
 			.getByRole("button", { name: "حفظ القوالب", exact: true })
 			.click();
+		const review = page.getByRole("alertdialog", { name: "تأكيد التغييرات" });
+		await expect(review).toContainText("قالب قابل للتحرير");
+		await review.getByRole("button", { name: "تأكيد التغييرات", exact: true }).click();
 		await expect(
 			page.getByRole("status").filter({ hasText: "حُفظت قوالب المهام" }),
 		).toBeVisible();
@@ -62,6 +65,8 @@ test("edits template and field category scopes and preserves an unsaved delivery
 		await page
 			.getByRole("button", { name: "حفظ الحقول المخصصة", exact: true })
 			.click();
+		await expect(review).toContainText("تفصيل معدّل");
+		await review.getByRole("button", { name: "تأكيد التغييرات", exact: true }).click();
 		await expect(
 			page.getByRole("status").filter({ hasText: "حُفظت الحقول المخصصة" }),
 		).toBeVisible();

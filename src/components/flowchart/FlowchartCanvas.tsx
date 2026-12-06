@@ -90,7 +90,7 @@ function MadarNodeView({ data, selected }: NodeProps<MadarNode>) {
   // The graph scales its viewport, so convert the touch target back to graph units.
   const viewportZoom = useContext(ViewportZoom);
   const hitSize = isEndpoint ? Math.ceil(44 / viewportZoom) : undefined;
-  const appearance = `overflow-hidden border p-3 text-start transition-colors ${classes} ${TONES[tone]} ${selected ? 'border-blue-600 ring-2 ring-blue-300' : 'hover:border-blue-500'}`;
+  const appearance = `overflow-hidden border p-3 text-start motion-safe:transition-colors motion-safe:duration-150 ${classes} ${TONES[tone]} ${selected ? 'border-blue-600 ring-2 ring-blue-300' : 'hover:border-blue-500'}`;
   const content = <>
     <span className="flex items-center gap-2"><Icon size={17} className="shrink-0" aria-hidden="true" /><strong className="min-w-0 truncate text-sm">{data.label}</strong></span>
     {data.description && <span className="mt-1 block truncate text-xs opacity-80">{data.description}</span>}

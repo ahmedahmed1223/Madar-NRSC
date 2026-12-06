@@ -1,6 +1,6 @@
 import { FormSaveBar } from '../common/FormSaveBar';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
-import { confirmNamedChanges } from '../../services/dialogs';
+import { confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
 import { useEffect, useMemo, useState } from 'react';
 import { GitBranch, List, Plus, Save, Search } from 'lucide-react';
 import { apiService } from '../../services/api';
@@ -12,6 +12,7 @@ import { stationPlacementLabel, stationsOf } from '../../shared/stations';
 import { matchesQuery } from '../../shared/search';
 import { DepartmentChart } from './DepartmentChart';
 import { DepartmentFields } from './DepartmentFields';
+import { HierarchyOrderButtons, hierarchyNeighbour, swapHierarchyItems } from '../common/HierarchyOrderButtons';
 
 /** Count each linked assignment once even if several steps go to the same desk. */
 function departmentUsage(): Map<string, number> {
@@ -35,7 +36,7 @@ function departmentUsage(): Map<string, number> {
  * (who hears about requests sent to it) and exist at some stations only. A department in use is
  * archived rather than deleted, and ids never change, so history keeps its names.
  */
-export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
+export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boolean, busy: boolean) => void } = {}) {
   const [chart, setChart] = useState(true);
   const [query, setQuery] = useState('');
   const [stationFilter, setStationFilter] = useState('');
@@ -63,16 +64,18 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
     select(id);
   };
   const dirty = JSON.stringify(list) !== baseline;
-  useSettingsFormGuard(dirty, saving);
   const discard = () => {
     if (saving) return;
-    const initial = JSON.parse(baseline) as Department[];
+    const initial = conflict ? departmentsOf(apiService.getSettings()) : JSON.parse(baseline) as Department[];
+    if (conflict) setBaseline(JSON.stringify(initial));
+    setConflict(false);
     setList(initial);
     setSelectedId(previous => initial.some(department => department.id === previous) ? previous : initial[0]?.id);
     setError('');
     setSaved(false);
   };
-  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+  useSettingsFormGuard(dirty, saving, discard);
+  useEffect(() => onDirtyChange?.(dirty, saving), [dirty, saving, onDirtyChange]);
   const stations = stationsOf(apiService.getSettings());
   const people = apiService.getUsers().filter((u) => !u.deletedAt && u.isActive !== false).sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
   const usage = useMemo(departmentUsage, []);
@@ -97,6 +100,17 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
   const visible = chart ? (selected ? [selected] : []) : eligible;
 
   const patch = (id: string, changes: Partial<Department>) => editList((all) => all.map((d) => (d.id === id ? { ...d, ...changes } : d)));
+  const canRemove = (department: Department) => (!savedIds.has(department.id) || !usage.get(department.id))
+    && !list.some(child => child.parentId === department.id);
+  const removeDepartment = (department: Department) => {
+    if (canRemove(department)) editList(items => items.filter(item => item.id !== department.id));
+  };
+  const neighbour = (department: Department, direction: -1 | 1) => !filtered &&
+    hierarchyNeighbour(list.filter(item => item.parentId === department.parentId), department.id, direction);
+  const reorder = (department: Department, direction: -1 | 1) => {
+    const peer = neighbour(department, direction);
+    if (peer) editList(items => swapHierarchyItems(items, department.id, peer.id));
+  };
   const availableStations = (d: Department) => {
     const parent = list.find(other => other.id === d.parentId);
     const allowed = parent && departmentStationIds(parent, list);
@@ -140,12 +154,10 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
     setSaving(true);
     try {
       const previous = JSON.parse(baseline) as Department[];
-      const changes: string[] = [];
-      let destructive = false;
+      const { changes, destructive } = describeNamedRows(previous, clean, 'قسم', true);
       for (const old of previous) {
         const next = clean.find(department => department.id === old.id);
-        if (!next) { changes.push('حذف قسم «' + old.name + '».'); destructive = true; continue; }
-        if (old.name !== next.name) changes.push('إعادة تسمية قسم «' + old.name + '» إلى «' + next.name + '».');
+        if (!next) continue;
         const oldLocation = !old.parentId && old.stationIds?.length === 1 ? old.stationIds[0] : undefined;
         const nextLocation = !next.parentId && next.stationIds?.length === 1 ? next.stationIds[0] : undefined;
         if (old.parentId !== next.parentId || oldLocation !== nextLocation) {
@@ -155,6 +167,11 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
         }
       }
       if (!await confirmNamedChanges(changes, destructive)) return;
+      if (JSON.stringify(departmentsOf(apiService.getSettings())) !== baseline) {
+        setConflict(true);
+        setError('تغيّر الهيكل أثناء المراجعة. حمّل النسخة الحالية ثم أعد المحاولة.');
+        return;
+      }
       apiService.saveSettings({ departments: clean });
       const result = await dataStore.awaitWrite('settings', SINGLETON_ID);
       if (!result.ok) throw new Error(result.message || 'لم يؤكد الخادم الحفظ');
@@ -211,18 +228,24 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
             onSelect: select,
             onAdd: add,
             onMove: (id, parentId) => patch(id, { parentId }),
+            onOrder: direction => { if (selected) reorder(selected, direction); },
+            orderUp: !!selected && !!neighbour(selected, -1),
+            orderDown: !!selected && !!neighbour(selected, 1),
+            onRemove: selected && canRemove(selected) ? () => removeDepartment(selected) : undefined,
+            onArchive: selected ? () => patch(selected.id, { archived: selected.archived ? undefined : true }) : undefined,
           }} />}
           <ul className="min-w-0 space-y-3" aria-label={chart ? 'محرر القسم المحدد' : 'الأقسام القابلة للتحرير'}>
             {visible.map((d) => {
               const uses = usage.get(d.id) || 0;
-              const isNew = !savedIds.has(d.id);
               return (
                 <li key={d.id} className={`border rounded-xl p-4 space-y-2 ${d.archived ? 'border-slate-200 bg-slate-50' : 'border-slate-200 bg-white'}`}>
-                  {chart && <h3 className="border-b border-slate-200 pb-2 text-base font-bold text-slate-900">تفاصيل القسم</h3>}
+                  {chart ? <h3 className="border-b border-slate-200 pb-2 text-base font-bold text-slate-900">تفاصيل القسم</h3>
+                    : <HierarchyOrderButtons label={d.name || 'القسم الجديد'} up={!!neighbour(d, -1)} down={!!neighbour(d, 1)}
+                      onMove={direction => reorder(d, direction)} />}
                   <DepartmentFields department={d} parents={parentOptions(d)} stations={stations} availableStations={availableStations(d)} people={people} compact={chart}
-                    removable={isNew || uses === 0} uses={uses} patch={patch} toggleStation={toggleStation}
+                    removable={canRemove(d)} uses={uses} patch={patch} toggleStation={toggleStation}
                     label={(option) => departmentOptionLabel(option, list, stations, people)}
-                    onRemove={() => editList((all) => all.filter((x) => x.id !== d.id).map((x) => x.parentId === d.id ? { ...x, parentId: undefined } : x))} />
+                    onRemove={() => removeDepartment(d)} />
                 </li>
               );
             })}
@@ -243,13 +266,7 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
         </button>
         {!conflict && <button type="button" disabled={!dirty || saving} onClick={discard}
           className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold disabled:opacity-50">إلغاء التعديلات</button>}
-        {conflict && <button type="button" disabled={saving} className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" onClick={() => {
-          const latest = departmentsOf(apiService.getSettings());
-          setList(latest);
-          setBaseline(JSON.stringify(latest));
-          setConflict(false);
-          setError('');
-        }}>تجاهل مسودتي وتحميل النسخة الحالية</button>}
+        {conflict && <button type="button" disabled={saving} className="min-h-11 px-3 rounded-lg border border-slate-300 text-sm font-bold" onClick={discard}>تجاهل مسودتي وتحميل النسخة الحالية</button>}
       </FormSaveBar>
     </form>
   );

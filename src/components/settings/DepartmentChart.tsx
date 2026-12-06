@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
-import { Building2, Check, GitBranch, MapPin, Move, Plus, UserRound } from 'lucide-react';
+import { Archive, ArchiveRestore, Building2, Check, GitBranch, MapPin, Move, Plus, Trash2, UserRound } from 'lucide-react';
+import { HierarchyOrderButtons } from '../common/HierarchyOrderButtons';
 import { departmentHead, departmentLocationLabel, MAX_DEPARTMENTS, type Department } from '../../shared/departments';
 import type { Station } from '../../shared/stations';
 
@@ -14,6 +15,11 @@ interface Props {
     onAdd: (parent?: Department) => void;
     parents: Department[];
     onMove: (id: string, parentId?: string) => void;
+    onOrder: (direction: -1 | 1) => void;
+    orderUp: boolean;
+    orderDown: boolean;
+    onRemove?: () => void;
+    onArchive?: () => void;
   };
 }
 
@@ -127,7 +133,7 @@ export function DepartmentChart({ departments, stations, users, editor, visibleI
             <button type="button" disabled={!canAdd} onClick={() => editor.onAdd()} className={ACTION}>
               <Plus size={16} aria-hidden="true" />إضافة قسم رئيسي
             </button>
-            {selected && (
+            {selected && (!filteredIds || filteredIds.has(selected.id)) && (
               <>
                 <button type="button" disabled={!canAdd || selected.archived} onClick={() => editor.onAdd(selected)} className={ACTION}>
                   <Plus size={16} aria-hidden="true" />إضافة قسم تابع
@@ -136,6 +142,13 @@ export function DepartmentChart({ departments, stations, users, editor, visibleI
                   onClick={() => { setSourceId(selected.id); focusControl(chartId + '-destination'); }} className={ACTION}>
                   <Move size={16} aria-hidden="true" />نقل القسم المحدد
                 </button>
+                <HierarchyOrderButtons label="القسم" up={editor.orderUp} down={editor.orderDown} onMove={editor.onOrder} />
+                {editor.onRemove ? <button type="button" onClick={editor.onRemove} className={ACTION + ' text-rose-700'}>
+                  <Trash2 size={15} aria-hidden="true" />حذف القسم المحدد
+                </button> : <button type="button" onClick={editor.onArchive} className={ACTION}>
+                  {selected.archived ? <ArchiveRestore size={15} aria-hidden="true" /> : <Archive size={15} aria-hidden="true" />}
+                  {selected.archived ? 'إعادة تفعيل القسم' : 'أرشفة القسم المحدد'}
+                </button>}
               </>
             )}
           </div>

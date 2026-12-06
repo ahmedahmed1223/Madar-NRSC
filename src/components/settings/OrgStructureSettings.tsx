@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { Building2, ExternalLink, GitBranch, Map as MapIcon, Network, Table2, Users } from 'lucide-react';
 import { useLiveData } from '../../hooks/useLiveData';
 import { confirmDialog } from '../../services/dialogs';
@@ -40,7 +40,12 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
   useLiveData(['settings', 'users']);
   const canEdit = RbacService.hasPermission(apiService.getCurrentUser(), 'system.settings');
   const viewId = useId();
+  const [stationDirty, setStationDirty] = useState(false);
+  const [stationBusy, setStationBusy] = useState(false);
   const [departmentDirty, setDepartmentDirty] = useState(false);
+  const [departmentBusy, setDepartmentBusy] = useState(false);
+  const setStationDraft = useCallback((dirty: boolean, busy: boolean) => { setStationDirty(dirty); setStationBusy(busy); }, []);
+  const setDepartmentDraft = useCallback((dirty: boolean, busy: boolean) => { setDepartmentDirty(dirty); setDepartmentBusy(busy); }, []);
   const [view, setView] = useState<View>('network');
   const [matrixStation, setMatrixStation] = useState('');
   const settings = apiService.getSettings();
@@ -63,9 +68,10 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
   const shownStations = matrixStation ? stations.filter(station => station.id === matrixStation) : stations;
   const network = buildStationNetwork({ stations, stationGroups: groups, users });
   const changeView = async (next: View) => {
-    if (next === view) return;
-    if (departmentDirty && !(await confirmDialog({ title: 'تعديلات غير محفوظة', message: 'ما زالت تعديلات الأقسام في المسودة.', confirmLabel: 'مغادرة المخطط', cancelLabel: 'متابعة التحرير' }))) return;
+    if (next === view || stationBusy || departmentBusy) return;
+    if ((stationDirty || departmentDirty) && !(await confirmDialog({ title: 'تعديلات غير محفوظة', message: 'ما زالت تغييرات الهيكل في المسودة.', confirmLabel: 'مغادرة المخطط', cancelLabel: 'متابعة التحرير' }))) return;
     setDepartmentDirty(false);
+    setStationDirty(false);
     setView(next);
   };
   const views: { id: View; label: string; icon: typeof MapIcon }[] = [
@@ -93,7 +99,7 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
       <div role="group" aria-label="طرق عرض الهيكل التنظيمي" className="grid min-w-0 grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-fit">
         {views.map(item => {
           const Icon = item.icon;
-          return <button key={item.id} type="button" aria-pressed={view === item.id} aria-controls={viewId}
+          return <button key={item.id} type="button" aria-pressed={view === item.id} aria-controls={viewId} disabled={stationBusy || departmentBusy}
             onClick={() => void changeView(item.id)}
             className={'inline-flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-xs font-bold leading-tight focus-visible:outline-2 focus-visible:outline-blue-600 sm:flex-row sm:gap-2 sm:px-3 ' +
               (view === item.id ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-white')}>
@@ -105,7 +111,7 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
 
       <div id={viewId} className="min-w-0 space-y-4">
         {view === 'network' && <>
-          <StationNetworkChart network={network} stations={stations} canEdit={canEdit} onEditStations={() => onOpenSection('stations')} />
+          <StationNetworkChart network={network} stations={stations} canEdit={canEdit} onDraftChange={setStationDraft} onEditStations={() => onOpenSection('stations')} />
           {groups.length > 0 && <ul aria-label="مجموعات المحطات" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {groups.map(group => <li key={group.id} className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
               <div className="font-bold text-slate-900">{group.name}</div>
@@ -118,7 +124,7 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
           </div>
         </>}
 
-        {view === 'departments' && (canEdit ? <DepartmentsSettings onDirtyChange={setDepartmentDirty} /> : <DepartmentChart departments={allDepartments} stations={stations} users={users} />)}
+        {view === 'departments' && (canEdit ? <DepartmentsSettings onDirtyChange={setDepartmentDraft} /> : <DepartmentChart departments={allDepartments} stations={stations} users={users} />)}
 
         {view === 'matrix' && <>
           <div className="space-y-2">

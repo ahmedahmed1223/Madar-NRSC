@@ -56,7 +56,7 @@ export function WorkflowFlowchart({ graph, label, onManage, manageLabel = 'إد�
         focusSelectedEdges={fixedLayout}
         autoLayout={!fixedLayout}
       /> : <ul aria-label={`قائمة ${label}`} className="grid gap-2 bg-slate-50 p-3 sm:grid-cols-2 xl:grid-cols-3">
-        {graph.nodes.map(node => <li key={node.id}><button type="button" data-workflow-node={node.id} aria-pressed={selected?.id === node.id} onClick={() => setSelectedId(node.id)} className={`min-h-11 w-full rounded-xl border p-3 text-start ${TONES[node.tone]} ${selected?.id === node.id ? 'outline-2 outline-blue-600' : ''}`}>
+        {graph.nodes.map(node => <li key={node.id}><button type="button" data-workflow-node={node.id} aria-pressed={selected?.id === node.id} onClick={() => setSelectedId(node.id)} className={`min-h-11 w-full rounded-xl border p-3 text-start focus-visible:outline-2 focus-visible:outline-blue-600 motion-safe:transition-colors motion-safe:duration-150 ${TONES[node.tone]} ${selected?.id === node.id ? 'outline-2 outline-blue-600' : ''}`}>
           <strong className="block text-sm">{node.label}</strong>
           {node.description && <span className="mt-1 block text-xs">{node.description}</span>}
           {!!node.meta.length && <span className="mt-1 block text-2xs opacity-75">{node.meta.join(' · ')}</span>}

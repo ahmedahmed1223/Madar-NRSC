@@ -3,7 +3,7 @@ import { Plus, Save, Trash2 } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { confirmSaved } from '../../services/confirmSave';
-import { confirmDialog } from '../../services/dialogs';
+import { confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
 import { newId } from '../../shared/ids';
 import { settingsError } from '../../shared/settings';
 import { SINGLETON_ID } from '../../shared/collections';
@@ -39,9 +39,15 @@ export function NewsTemplatesSettings() {
     const current = apiService.getSettings();
     const problem = settingsError({ ...current, newsTemplates: templates }, current);
     if (problem) { setError(problem); return; }
-    if (baseline.some(item => !templates.some(next => next.id === item.id)) && !await confirmDialog({ title: 'حذف قوالب أخبار', message: 'سيختفي القالب من الخيارات لدى الزملاء، دون تغيير الأخبار المكتوبة سابقاً. اعتماد الحذف؟', confirmLabel: 'اعتماد الحذف', danger: true })) return;
     setSaving(true); setError('');
     try {
+      const { changes, destructive } = describeNamedRows(baseline, templates, 'قالب أخبار');
+      if (destructive) changes.push('تبقى الأخبار المكتوبة سابقًا محفوظة.');
+      if (!await confirmNamedChanges(changes, destructive)) return;
+      if (JSON.stringify(apiService.getSettings().newsTemplates || []) !== JSON.stringify(baseline)) {
+        setError('تغيّرت القوالب أثناء المراجعة. أعد فتح الإعدادات لقراءة أحدث نسخة.');
+        return;
+      }
       apiService.saveSettings({ newsTemplates: templates });
       if (await confirmSaved('settings', SINGLETON_ID, 'تم حفظ قوالب الأخبار')) { setBaseline(templates); draft.clearDraft(); }
       else setError('لم يؤكد الخادم الحفظ. بقيت القوالب المدخلة؛ أعد المحاولة.');

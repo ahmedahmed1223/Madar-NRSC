@@ -68,7 +68,14 @@ test('workflow graphs follow rules and connect template and assignment nodes to 
     await stepNodes.nth(1).click();
     await templateGraph.getByRole('button', { name: 'إدارة الخطوة', exact: true }).click();
     await expect(page.getByLabel('نوع المهمة 2', { exact: true })).toBeFocused();
+    await editor.getByRole('button', { name: 'تقديم الخطوة' }).click();
+    await expect(stepNodes.first()).toHaveAttribute('data-workflow-node', secondId!);
+    await editor.getByRole('button', { name: 'حذف الخطوة من المسودة' }).click();
+    await expect(templateGraph.getByTestId(`workflow-node-${secondId}`)).toHaveCount(0);
     await page.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    const discard = page.getByRole('alertdialog', { name: 'تغييرات غير محفوظة' });
+    await discard.getByRole('button', { name: 'تجاهل التغييرات' }).click();
+    await expect(templateGraph).toHaveCount(0);
 
     await page.goto(`/cards/${card.id}`);
     const cardGraph = page.getByRole('region', { name: 'مخطط تنفيذ التكليف' });
