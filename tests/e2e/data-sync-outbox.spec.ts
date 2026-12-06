@@ -11,7 +11,7 @@ test.beforeAll(async () => {
   bundle = result.outputFiles[0].text;
 });
 
-async function fixture(context: BrowserContext, beforeFirstSync?: () => Promise<void>) {
+async function fixture(context: BrowserContext, beforeFirstSync?: () => Promise<false | void>, sessionEndsAfter?: number) {
   const sent: { syncScope?: { userId: string; dbId: string }; ops: SyncOp[] }[] = [];
   const databases = new Map<string, { rev: number; guests: Map<string, EntityRow> }>();
   await context.route(origin + '/**', async route => {
@@ -30,11 +30,13 @@ async function fixture(context: BrowserContext, beforeFirstSync?: () => Promise<
     if (url.pathname === '/api/v1/data/sync') {
       const body = route.request().postDataJSON();
       sent.push(body);
-      if (sent.length === 1 && beforeFirstSync) {
-        await beforeFirstSync();
+      if (sent.length === 1 && beforeFirstSync && await beforeFirstSync() !== false) {
         return route.abort().catch(() => undefined);
       }
-      const results = body.ops.map((op: SyncOp) => {
+      const results = body.ops.map((op: SyncOp, index: number) => {
+        if (sent.length === 1 && sessionEndsAfter !== undefined && index >= sessionEndsAfter) {
+          return { ok: false, code: 'SYNC_SESSION_CHANGED', message: 'تغيّرت جلسة المزامنة' };
+        }
         const existing = database.guests.get(op.id);
         if (existing && op.baseV !== existing.v) {
           return { ok: false, code: 'CONFLICT', message: 'النسخة تغيّرت', current: existing };
@@ -72,6 +74,7 @@ async function start(page: Page, userId = 'editor-a', dbId = 'db-1') {
     const browser = window as any;
     browser.store = store;
     browser.reconnect = () => { online = true; changed?.(true); };
+    browser.disconnect = () => { online = false; changed?.(false); };
     await store.start(userId);
     return store.get('nrcs_guests_v1', []).map((row: { id: string; fullName: string }) => [row.id, row.fullName]);
   }, { userId, dbId });
@@ -169,7 +172,7 @@ test('leaves the legacy queue recoverable when IndexedDB cannot open and reports
   expect(await page.evaluate(key => localStorage.getItem(key), legacyKey)).toBeNull();
 });
 
-test('retains independent offline edits to one row and reports the stale one as a conflict', async ({ context, page }) => {
+test('sends independent edits to one row in durable order when the later tab reconnects', async ({ context, page }) => {
   const sent = await fixture(context);
   const second = await context.newPage();
   await Promise.all([start(page), start(second)]);
@@ -182,19 +185,18 @@ test('retains independent offline edits to one row and reports the stale one as 
     }, title);
     expect(result).toMatchObject({ queued: true });
   }
-  expect(await start(page)).toContainEqual(['guest-current', 'أول تعديل']);
-  await page.evaluate(() => {
+  await second.evaluate(() => {
     const runtime = window as any;
     runtime.conflicts = [];
     runtime.store.subscribe((event: { type: string; code?: string }) => {
       if (event.type === 'sync-error' && event.code === 'CONFLICT') runtime.conflicts.push(event);
     });
   });
-  await drain(page);
+  await drain(second);
   expect(sent.flatMap(batch => batch.ops).map(op => [op.d.fullName, op.baseV])).toEqual([
     ['أول تعديل', 2], ['ثاني تعديل', 2],
   ]);
-  expect(await page.evaluate(() => (window as any).conflicts)).toHaveLength(1);
+  expect(await second.evaluate(() => (window as any).conflicts)).toHaveLength(1);
   expect(await start(page)).toContainEqual(['guest-current', 'أول تعديل']);
 });
 
@@ -224,4 +226,121 @@ test('replays an in-flight delete after reload with the original row version', a
     expect(await start(page)).toEqual([]);
     expect(await page.evaluate(() => (window as any).store.pendingCount())).toBe(0);
   } finally { release(); }
+});
+
+test('rebases a linked edit when its interrupted predecessor succeeds after reload', async ({ context, page }) => {
+  let started!: () => void;
+  const received = new Promise<void>(resolve => { started = resolve; });
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const sent = await fixture(context, async () => { started(); await blocked; });
+
+  try {
+    await start(page);
+    await page.evaluate(() => {
+      const { store, reconnect } = window as any;
+      store.set('nrcs_guests_v1', [{ id: 'guest-current', fullName: 'التعديل الأول' }]);
+      reconnect();
+      void store.flush({ force: true });
+    });
+    await received;
+    const outcome = await page.evaluate(async () => {
+      const { store, disconnect } = window as any;
+      disconnect();
+      store.set('nrcs_guests_v1', [{ id: 'guest-current', fullName: 'التعديل الأحدث' }]);
+      return store.awaitWrite('guests', 'guest-current');
+    });
+    expect(outcome).toMatchObject({ queued: true });
+    await start(page);
+    release();
+    await drain(page);
+
+    expect(sent.flatMap(batch => batch.ops).map(op => [op.d.fullName, op.baseV])).toEqual([
+      ['التعديل الأول', 2], ['التعديل الأول', 2], ['التعديل الأحدث', 3],
+    ]);
+    expect(await start(page)).toContainEqual(['guest-current', 'التعديل الأحدث']);
+    expect(await page.evaluate(() => (window as any).store.pendingCount())).toBe(0);
+  } finally {
+    release();
+  }
+});
+
+test('keeps the unsent suffix durable when a session changes mid-batch', async ({ context, page }) => {
+  const sent = await fixture(context, undefined, 1);
+  await start(page);
+  for (const id of ['guest-committed', 'guest-remaining-a', 'guest-remaining-b']) {
+    expect(await addGuest(page, id)).toMatchObject({ queued: true });
+  }
+
+  await drain(page);
+  expect(sent).toHaveLength(1);
+  expect(await page.evaluate(() => {
+    const { store } = window as any;
+    return { pending: store.pendingCount(), online: store.isServerOnline(), settled: store.hasPendingWrite('guests', 'guest-committed') };
+  })).toEqual({ pending: 2, online: false, settled: false });
+
+  expect(await start(page)).toEqual(expect.arrayContaining([
+    ['guest-committed', 'guest-committed'],
+    ['guest-remaining-a', 'guest-remaining-a'],
+    ['guest-remaining-b', 'guest-remaining-b'],
+  ]));
+  await drain(page);
+  expect(sent.map(batch => batch.ops.map(op => op.id))).toEqual([
+    ['guest-committed', 'guest-remaining-a', 'guest-remaining-b'],
+    ['guest-remaining-a', 'guest-remaining-b'],
+  ]);
+});
+
+test('resolves a waiting form with the confirmation recorded by a peer tab', async ({ context, page }) => {
+  let started!: () => void;
+  const received = new Promise<void>(resolve => { started = resolve; });
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const sent = await fixture(context, async () => {
+    started();
+    await blocked;
+    return false;
+  });
+  const second = await context.newPage();
+  try {
+    await start(page);
+    expect(await addGuest(page, 'guest-peer')).toMatchObject({ queued: true });
+    expect(await start(second)).toContainEqual(['guest-peer', 'guest-peer']);
+    const firstDrain = drain(page);
+    await received;
+    const waiting = second.evaluate(async () => {
+      const browser = window as any;
+      browser.reconnect();
+      const result = browser.store.awaitWrite('guests', 'guest-peer');
+      browser.waiterRegistered = true;
+      return result;
+    });
+    await second.waitForFunction(() => (window as any).waiterRegistered === true);
+    release();
+    expect(await waiting).toEqual({ ok: true });
+    await firstDrain;
+    expect(sent.flatMap(batch => batch.ops)).toHaveLength(1);
+  } finally {
+    release();
+  }
+});
+
+test('keeps the legacy source when the browser cannot hash its migration marker', async ({ context, page }) => {
+  await fixture(context);
+  await page.goto(origin);
+  await page.evaluate(key => {
+    localStorage.setItem(key, JSON.stringify({ userId: 'editor-a', ops: [
+      { c: 'guests', id: 'guest-legacy-secure', op: 'upsert', d: { id: 'guest-legacy-secure', fullName: 'مسودة' } },
+    ] }));
+    sessionStorage.setItem('disable-digest', '1');
+  }, legacyKey);
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('disable-digest')) Object.defineProperty(crypto, 'subtle', { value: undefined });
+  });
+
+  expect(await start(page)).toEqual([['guest-current', 'الخادم']]);
+  expect(await page.evaluate(key => localStorage.getItem(key), legacyKey)).toContain('guest-legacy-secure');
+  await page.evaluate(() => sessionStorage.removeItem('disable-digest'));
+  expect(await start(page)).toContainEqual(['guest-legacy-secure', 'مسودة']);
+  expect(await page.evaluate(key => localStorage.getItem(key), legacyKey)).toBeNull();
 });

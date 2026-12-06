@@ -10,7 +10,7 @@ import {
   collectionForStorageKey,
 } from '../shared/collections';
 import { ApiError, apiFetch } from './http';
-import { migrateLegacyOutbox, newOutboxToken, syncScopeKey, updateOutbox, withOutboxLock, type OutboxEntry, type SyncScope } from './dataSyncOutbox';
+import { migrateLegacyOutbox, newOutboxToken, syncScopeKey, updateOutbox, withOutboxLock, type OutboxAcknowledgement, type OutboxEntry, type OutboxSnapshot, type SyncScope } from './dataSyncOutbox';
 import { moduleForCollection, moduleForRecord, MODULE_UNAVAILABLE, type ModuleAvailability } from '../shared/moduleAccess';
 
 interface RowMeta {
@@ -117,6 +117,7 @@ type Listener = (event: DataStoreEvent) => void;
 
 interface PendingWrite {
   token: string;
+  predecessorToken?: string;
   c: CollectionName;
   id: string;
   op: SyncOp['op'];
@@ -126,7 +127,9 @@ interface PendingWrite {
 
 interface PendingStorage {
   scope: SyncScope;
-  saved: Map<string, SyncOp>;
+  saved: Map<string, OutboxEntry>;
+  acknowledgements: Map<string, OutboxAcknowledgement>;
+  deferredWaiters: Map<string, string>;
   writes: Promise<void>;
   backlog: number;
 }
@@ -263,7 +266,7 @@ export class DataStore {
 
   hasPendingWrite(c: CollectionName, id: string): boolean {
     const key = keyOf(c, id);
-    return this.dirty.has(key) || this.inFlight.has(key);
+    return this.dirty.has(key) || this.inFlight.has(key) || !!this.pendingStorage?.deferredWaiters.has(key);
   }
 
   private settleWaiters(k: string, outcome: WriteOutcome) {
@@ -612,7 +615,9 @@ export class DataStore {
       for (const key of [...this.waiters.keys()]) this.settleWaiters(key, { ok: false, pending: true, message: SCOPE_WARNING });
       this.dirty.clear();
       this.inFlight.clear();
-      this.pendingStorage = scope && { scope, saved: new Map(), writes: Promise.resolve(), backlog: 0 };
+      this.pendingStorage = scope && {
+        scope, saved: new Map(), acknowledgements: new Map(), deferredWaiters: new Map(), writes: Promise.resolve(), backlog: 0,
+      };
       this.pendingStorageFailed = false;
     }
     this.checkDb(res.dbId);
@@ -733,7 +738,7 @@ export class DataStore {
   }
 
   private setOnline(online: boolean) {
-    if (this.online === online) return;
+    if (this.online === online || (online && this.lastFailure === 'auth')) return;
     this.online = online;
     this.emitStatus();
     if (!online || this.dirty.size === 0) return;
@@ -870,7 +875,9 @@ export class DataStore {
   }
 
   private markDirty(c: CollectionName, id: string, op: 'upsert' | 'delete', baseV?: number) {
-    this.dirty.set(keyOf(c, id), { token: newOutboxToken(), c, id, op, baseV });
+    const key = keyOf(c, id);
+    const predecessorToken = this.inFlight.get(key)?.token ?? this.dirty.get(key)?.predecessorToken;
+    this.dirty.set(key, { token: newOutboxToken(), c, id, op, baseV, predecessorToken });
   }
 
   // --- Push -----------------------------------------------------------------
@@ -982,7 +989,10 @@ export class DataStore {
         this.scheduleRetry();
         break;
       case 'auth':
-        // The shell asks the user to sign in again; changes stay queued until the next edit or flush.
+        // Changes stay queued until the session returns or the user requests a retry.
+        if (this.flushTimer) clearTimeout(this.flushTimer);
+        this.flushTimer = null;
+        this.clearRetry();
         this.lastFailure = 'auth';
         break;
     }
@@ -1100,14 +1110,35 @@ export class DataStore {
       }
       if (res.results.length !== ops.length) throw new Error('Incomplete sync results');
       if (this.singleOps > 0) this.singleOps--;
+      const sessionCutoff = res.results.findIndex(result => result.ok === false && result.code === 'SYNC_SESSION_CHANGED');
+      const appliedResults = sessionCutoff < 0 ? res.results : res.results.slice(0, sessionCutoff);
       this.failures = 0;
-      this.lastFailure = null;
-      this.setOnline(true);
+      this.lastFailure = sessionCutoff < 0 ? null : 'auth';
+      this.setOnline(sessionCutoff < 0);
       const touched = new Set<CollectionName>();
-      res.results.forEach((result, i) => this.handleResult(ops[i], result, touched));
-      this.recordJournal(ops, res.results, res.rev, res.dbId ?? null);
-      entries.forEach(([k]) => this.inFlight.delete(k));
+      appliedResults.forEach((result, i) => {
+        const op = ops[i];
+        const { token } = entries[i][1];
+        if (storage) {
+          const acknowledgement: OutboxAcknowledgement = result.ok
+            ? { c: op.c, id: op.id, ok: true, baseV: op.op === 'delete' || result.row.deleted ? undefined : result.row.v }
+            : { c: op.c, id: op.id, ok: false };
+          storage.acknowledgements.set(token, acknowledgement);
+        }
+        this.handleResult(token, op, result, touched);
+      });
+      this.recordJournal(ops, appliedResults, res.rev, res.dbId ?? null);
+      entries.forEach(([k, edit], i) => {
+        this.inFlight.delete(k);
+        if (sessionCutoff >= 0 && i >= sessionCutoff && !this.dirty.has(k)) this.dirty.set(k, edit);
+      });
       if (touched.size) this.emit({ type: 'data-changed', collections: [...touched], remote: true });
+      if (sessionCutoff >= 0) {
+        this.emit({ type: 'storage-warning', message: 'تغيّرت جلسة المزامنة. سجّل الدخول بالحساب الأصلي لإرسال التعديلات المعلّقة.' });
+        await this.persistPending();
+        await this.settleAllWaitersQueued();
+        return 'auth';
+      }
       return 'ok';
     } catch (err) {
       if (!this.isCurrent(lifecycle, userId) || storage !== this.pendingStorage) return 'idle';
@@ -1163,7 +1194,7 @@ export class DataStore {
     }
   }
 
-  private handleResult(op: SyncOp, result: SyncOpResult, touched: Set<CollectionName>) {
+  private handleResult(token: string, op: SyncOp, result: SyncOpResult, touched: Set<CollectionName>) {
     const metaMap = this.meta.get(op.c)!;
     const k = keyOf(op.c, op.id);
     if (!this.allowsLocalRecord(op.c, op.id, op.d)) {
@@ -1173,18 +1204,18 @@ export class DataStore {
     }
     if (result.ok) {
       const { row } = result as Extract<SyncOpResult, { ok: true }>;
-      if (!this.dirty.has(k)) this.settleWaiters(k, { ok: true });
-      if (op.op === 'delete' || row.deleted) return;
-      const m = metaMap.get(op.id);
-      const serverJson = JSON.stringify(row.d);
       const queued = this.dirty.get(k);
-      if (queued) {
-        // A newer operation on this row follows the confirmed version, including lease release.
-        if (queued.op === 'delete') queued.baseV = row.v;
-        // Edited again while in flight: keep the newer local data, adopt the new version.
-        if (m) metaMap.set(op.id, { ...m, v: row.v });
+      if (!queued && !this.pendingStorage?.deferredWaiters.has(k)) this.settleWaiters(k, { ok: true });
+      const m = metaMap.get(op.id);
+      if (queued?.predecessorToken === token) {
+        // Keep the newer local data and carry forward the confirmed row version.
+        queued.predecessorToken = undefined;
+        queued.baseV = op.op === 'delete' || row.deleted ? undefined : row.v;
+        if (m && queued.op === 'upsert') metaMap.set(op.id, { ...m, v: queued.baseV ?? 0 });
         return;
       }
+      if (op.op === 'delete' || row.deleted) return;
+      const serverJson = JSON.stringify(row.d);
       metaMap.set(op.id, { v: row.v, p: row.p, json: serverJson });
       if (m?.json !== serverJson) {
         // Server stamped/normalised fields (e.g. log author): adopt its copy.
@@ -1196,7 +1227,7 @@ export class DataStore {
 
     const failure = result as Extract<SyncOpResult, { ok: false }>;
     this.dirty.delete(k);
-    this.settleWaiters(k, { ok: false, message: failure.message });
+    if (!this.pendingStorage?.deferredWaiters.has(k)) this.settleWaiters(k, { ok: false, message: failure.message });
     this.emit({ type: 'sync-error', code: failure.code, message: failure.message, collection: op.c });
     if (failure.current) this.replaceLocal(op.c, failure.current);
     else this.removeLocal(op.c, op.id);
@@ -1411,19 +1442,24 @@ export class DataStore {
       ...this.dirty.values(),
       ...this.inFlight.values(),
     ].filter(entry => entry.c !== 'editLocks' || entry.op === 'delete');
-    const current = new Map(writes.map(entry =>
-      [entry.token, entry.sent ?? this.buildOp(entry.c, entry.id, entry.op, entry.baseV)]));
+    const current = new Map<string, OutboxEntry>(writes.map(entry => [entry.token, {
+      token: entry.token,
+      op: entry.sent ?? this.buildOp(entry.c, entry.id, entry.op, entry.baseV),
+      predecessorToken: entry.predecessorToken,
+    }]));
     storage.writes = storage.writes.then(async () => {
       const additions: OutboxEntry[] = [];
       const updates: OutboxEntry[] = [];
-      for (const [token, op] of current) {
+      for (const [token, entry] of current) {
         const previous = storage.saved.get(token);
-        if (!previous) additions.push({ token, op });
-        else if (JSON.stringify(previous) !== JSON.stringify(op)) updates.push({ token, op });
+        if (!previous) additions.push(entry);
+        else if (JSON.stringify(previous) !== JSON.stringify(entry)) updates.push(entry);
       }
       const removals = [...storage.saved.keys()].filter(token => !current.has(token));
-      if (additions.length || updates.length || removals.length) {
-        await updateOutbox(storage.scope, additions, updates, removals);
+      const acknowledgements = new Map(storage.acknowledgements);
+      if (additions.length || updates.length || removals.length || acknowledgements.size) {
+        await updateOutbox(storage.scope, additions, updates, removals, acknowledgements);
+        for (const token of acknowledgements.keys()) storage.acknowledgements.delete(token);
         if (this.pendingStorage === storage) this.pendingStorageFailed = false;
       }
       storage.saved = current;
@@ -1434,36 +1470,60 @@ export class DataStore {
   }
 
   /** Load operations for this account/database, keeping the original edit versions. */
-  private replayOutbox(storage: PendingStorage, entries: OutboxEntry[]) {
-    const available = new Map(entries.map(entry => [entry.token, entry.op]));
+  private replayOutbox(storage: PendingStorage, { entries, receipts }: OutboxSnapshot) {
+    const available = new Set(entries.map(entry => entry.token));
+    const heads = new Map<string, string>();
+    for (const { token, op } of entries) {
+      const key = keyOf(op.c, op.id);
+      if (!heads.has(key)) heads.set(key, token);
+    }
     let refresh = false;
+    const peerOutcome = (token: string): WriteOutcome => {
+      const confirmed = receipts.get(token);
+      if (confirmed === true) return { ok: true };
+      if (confirmed === false) return { ok: false, message: 'رفض الخادم التعديل في نافذة أخرى. يُحدّث السجل الآن.' };
+      return { ok: false, pending: true, message: 'تجري مراجعة نتيجة التعديل من أحدث نسخة للسجل.' };
+    };
+    for (const [key, token] of storage.deferredWaiters) {
+      if (available.has(token)) continue;
+      storage.deferredWaiters.delete(key);
+      this.settleWaiters(key, peerOutcome(token));
+      refresh = true;
+    }
     for (const [key, edit] of this.dirty) {
-      if (!storage.saved.has(edit.token) || available.has(edit.token)) continue;
-      // An open tab can still have a local copy after another tab settled that operation.
+      if (!storage.saved.has(edit.token) || heads.get(key) === edit.token) continue;
       this.dirty.delete(key);
       storage.saved.delete(edit.token);
-      this.settleWaiters(key, { ok: false, message: 'عولج التعديل في نافذة أخرى. يُحدّث السجل الآن.' });
-      refresh = true;
+      if (available.has(edit.token)) {
+        // Send the oldest durable edit first, even if this tab has a later local edit.
+        storage.deferredWaiters.set(key, edit.token);
+      } else {
+        if (!storage.deferredWaiters.has(key)) this.settleWaiters(key, peerOutcome(edit.token));
+        refresh = true;
+      }
     }
     const touched = new Set<CollectionName>();
     storage.backlog = 0;
-    for (const { token, op } of entries) {
+    for (const entry of entries) {
+      const { token, op, predecessorToken } = entry;
       const key = keyOf(op.c, op.id);
       const active = this.dirty.get(key);
       if (active?.token === token) {
-        if (op.baseV !== storage.saved.get(token)?.baseV) {
+        if (op.baseV !== storage.saved.get(token)?.op.baseV) {
           active.baseV = op.baseV;
           const meta = this.meta.get(op.c)?.get(op.id);
           if (op.op === 'upsert' && meta) meta.v = op.baseV ?? 0;
-          storage.saved.set(token, op);
         }
+        active.predecessorToken = predecessorToken;
+        storage.saved.set(token, entry);
         continue;
       }
       if (active || this.inFlight.has(key)) {
         storage.backlog++;
         continue;
       }
-      storage.saved.set(token, op);
+      storage.saved.set(token, entry);
+      if (storage.deferredWaiters.get(key) === token) storage.deferredWaiters.delete(key);
       if (!this.meta.has(op.c) || !this.allowsLocalRecord(op.c, op.id, op.d)) continue;
       const known = this.meta.get(op.c)!.get(op.id);
       if (op.op === 'delete') {
@@ -1472,7 +1532,7 @@ export class DataStore {
       } else {
         this.replaceLocal(op.c, { c: op.c, id: op.id, v: op.baseV ?? 0, p: op.p ?? known?.p ?? 0, d: op.d });
       }
-      this.dirty.set(key, { token, c: op.c, id: op.id, op: op.op, baseV: op.baseV ?? (op.op === 'delete' ? known?.v : undefined) });
+      this.dirty.set(key, { token, predecessorToken, c: op.c, id: op.id, op: op.op, baseV: op.baseV ?? (op.op === 'delete' ? known?.v : undefined) });
       touched.add(op.c);
     }
     if (touched.size) this.emit({ type: 'data-changed', collections: [...touched], remote: false });

@@ -8,6 +8,17 @@ export interface SyncScope {
 export interface OutboxEntry {
   token: string;
   op: SyncOp;
+  predecessorToken?: string;
+}
+
+export type OutboxAcknowledgement = Pick<SyncOp, 'c' | 'id'> & (
+  | { ok: true; baseV?: number }
+  | { ok: false }
+);
+
+export interface OutboxSnapshot {
+  entries: OutboxEntry[];
+  receipts: Map<string, boolean>;
 }
 
 export const syncScopeKey = (scope: SyncScope) => JSON.stringify([scope.userId, scope.dbId]);
@@ -15,9 +26,13 @@ export const syncScopeKey = (scope: SyncScope) => JSON.stringify([scope.userId, 
 const DATABASE = 'madar-data-sync';
 const STORE = 'outbox';
 const LEGACY_KEY = 'nrcs_pending_sync_v3';
+const RECEIPT_TTL_MS = 10 * 60_000;
+const RECEIPT_LIMIT = 400;
+const LEGACY_IMPORT_LIMIT = 32;
 
 type ScopeRecord = {
   entries: OutboxEntry[];
+  receipts?: { token: string; ok: boolean; expiresAt: number }[];
   lease?: { token: string; expiresAt: number };
 };
 type ImportRecord = { fingerprints: string[] };
@@ -54,17 +69,39 @@ function accessScope<T>(scope: SyncScope, run: (record: ScopeRecord, store: IDBO
   });
 }
 
-export function loadOutbox(scope: SyncScope) {
-  return accessScope(scope, record => record.entries);
+function unexpiredReceipts(record: ScopeRecord) {
+  const now = Date.now();
+  return (record.receipts ?? []).filter(receipt => receipt.expiresAt > now);
 }
 
-export function updateOutbox(scope: SyncScope, additions: OutboxEntry[], updates: OutboxEntry[], removals: string[]) {
+function snapshot(record: ScopeRecord): OutboxSnapshot {
+  return { entries: record.entries, receipts: new Map(unexpiredReceipts(record).map(receipt => [receipt.token, receipt.ok])) };
+}
+
+export function loadOutbox(scope: SyncScope) {
+  return accessScope(scope, snapshot);
+}
+
+export function updateOutbox(
+  scope: SyncScope, additions: OutboxEntry[], updates: OutboxEntry[], removals: string[],
+  acknowledgements: ReadonlyMap<string, OutboxAcknowledgement>,
+) {
   return accessScope(scope, (record, store) => {
     const entries = new Map(record.entries.map(entry => [entry.token, entry]));
     for (const token of removals) entries.delete(token);
     for (const entry of updates) if (entries.has(entry.token)) entries.set(entry.token, entry);
     for (const entry of additions) entries.set(entry.token, entry);
-    store.put({ ...record, entries: [...entries.values()] }, syncScopeKey(scope));
+    // The linked successor can be in another tab or still waiting to be replayed.
+    for (const [token, entry] of entries) {
+      const ack = entry.predecessorToken && acknowledgements.get(entry.predecessorToken);
+      if (ack && ack.ok && ack.c === entry.op.c && ack.id === entry.op.id) {
+        entries.set(token, { token, op: { ...entry.op, baseV: ack.baseV } });
+      }
+    }
+    const receipts = new Map(unexpiredReceipts(record).map(receipt => [receipt.token, receipt]));
+    const expiresAt = Date.now() + RECEIPT_TTL_MS;
+    for (const [token, ack] of acknowledgements) receipts.set(token, { token, ok: ack.ok, expiresAt });
+    store.put({ ...record, entries: [...entries.values()], receipts: [...receipts.values()].slice(-RECEIPT_LIMIT) }, syncScopeKey(scope));
   });
 }
 
@@ -89,21 +126,20 @@ function legacySnapshots(userId: string) {
 export async function migrateLegacyOutbox(scope: SyncScope) {
   const snapshots = legacySnapshots(scope.userId);
   if (!snapshots.length) return loadOutbox(scope);
+  if (!globalThis.crypto.subtle) throw new Error('Legacy outbox migration requires a secure context');
   const imports = await Promise.all(snapshots.map(async snapshot => {
-    const fingerprint = globalThis.crypto.subtle
-      ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(snapshot.raw)))).join(',')
-      : snapshot.raw;
-    return { ...snapshot, fingerprint };
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(snapshot.raw));
+    return { ...snapshot, fingerprint: Array.from(new Uint8Array(digest)).join(',') };
   }));
   const scopeKey = syncScopeKey(scope);
   const importKey = JSON.stringify([scope.userId]);
-  const entries = await transact<OutboxEntry[]>((store, result) => {
+  const migrated = await transact<OutboxSnapshot>((store, result) => {
     const found = store.get(scopeKey);
     const seen = store.get(importKey);
     seen.onsuccess = () => {
       const record = (found.result ?? { entries: [] }) as ScopeRecord;
       const markers = (seen.result ?? { fingerprints: [] }) as ImportRecord;
-      const fingerprints = new Set(markers.fingerprints);
+      const fingerprints = new Set(markers.fingerprints.filter(value => /^(?:\d{1,3},){31}\d{1,3}$/.test(value)));
       const operations = new Set(record.entries.map(entry => JSON.stringify(entry.op)));
       const imported = new Map<string, SyncOp>();
       for (const item of imports) {
@@ -117,8 +153,8 @@ export async function migrateLegacyOutbox(scope: SyncScope) {
         record.entries.push({ token: newOutboxToken(), op });
       }
       store.put(record, scopeKey);
-      store.put({ fingerprints: [...fingerprints] } satisfies ImportRecord, importKey);
-      result(record.entries);
+      store.put({ fingerprints: [...fingerprints].slice(-LEGACY_IMPORT_LIMIT) } satisfies ImportRecord, importKey);
+      result(snapshot(record));
     };
   });
   for (const { key, raw } of snapshots) {
@@ -129,7 +165,7 @@ export async function migrateLegacyOutbox(scope: SyncScope) {
       // The import marker makes an eventual retry safe after a successful commit.
     }
   }
-  return entries;
+  return migrated;
 }
 
 export async function withOutboxLock<T>(scope: SyncScope, signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T | undefined> {

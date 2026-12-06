@@ -311,7 +311,7 @@ test('prepares the workspace at sign-in and opens the matching section after an 
     await expect.poll(() => page.evaluate(async () => Boolean(await caches.match('/active-app', { cacheName: 'madar-control-app' })))).toBe(true);
     await context.setOffline(true);
     await page.reload();
-    await expect(page.getByRole('region', { name: 'مساحة العمل دون اتصال', exact: true })
+    await expect(page.getByRole('dialog', { name: 'مساحة العمل دون اتصال', exact: true })
       .getByRole('button', { name: 'مهمة شخصية جديدة', exact: true })).toBeVisible();
   } finally { await context.close(); }
 });
