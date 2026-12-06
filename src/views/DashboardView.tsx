@@ -1,17 +1,18 @@
 import { countLabel } from '../shared/labels';
 import { StationClock } from '../components/common/StationClock';
-import { appLocale, validZone, zoneOptions } from '../shared/dateFormat';
+import { validZone } from '../shared/dateFormat';
 import { arabicDate, localDateString } from '../shared/dates';
 import { Avatar } from '../components/common/Avatar';
-import React, { useState } from 'react';
+import React from 'react';
 import { useLiveData } from '../hooks/useLiveData';
 import { stationWorkDay, stationWorkTime } from '../shared/myWork';
-import { Newspaper, Flame, Video, CheckSquare, ClipboardList, Users, ArrowUpRight, Plus, Radio, FileCheck, Calendar as CalendarIcon, AlertTriangle, Filter, FolderOpen } from 'lucide-react';
+import { Flame, Video, CheckSquare, ClipboardList, Users, ArrowUpRight, Plus, Radio, FileCheck, Calendar as CalendarIcon, AlertTriangle, FolderOpen } from 'lucide-react';
 import { Badge } from '../components/common/Badge';
 import { RbacService } from '../services/rbacService';
 import { NewsItem, Program, Episode, EditorialTask, Guest, BreakingNews, User, Category } from '../types';
 import { AppView } from '../components/layout/Sidebar';
 
+import { EditorialQueuePreview } from '../components/dashboard/EditorialQueuePreview';
 import { MyWorkPanel } from '../components/dashboard/MyWorkPanel';
 import { PWAMobilePrompt } from '../components/common/PWAMobilePrompt';
 import { TodayStatusPanel } from '../components/dashboard/TodayStatusPanel';
@@ -78,9 +79,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   useLiveData(['settings', 'roles', 'productionCards', 'requests', 'bulletins'], 60_000);
   const referenceTime = Date.now();
   const stationZone = apiService.getSettings().defaultTimezone;
-  const [activeQueueTab, setActiveQueueTab] = useState<'DRAFT' | 'UNDER_REVIEW' | 'APPROVED' | 'PUBLISHED'>('UNDER_REVIEW');
-  const [selectedDashboardCategory, setSelectedDashboardCategory] = useState<string>('ALL');
-
   const can = (permission: string) => RbacService.hasPermission(currentUser, permission);
   const canOpen = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
   const restrictedToOwnWork = assignedWorkOnly(can);
@@ -116,16 +114,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // CRITICAL Priority News
   const criticalNews = (newsList || []).filter((n) => n.priority === 'CRITICAL' && n.status !== 'ARCHIVED' && n.status !== 'UNPUBLISHED');
-
-  const queuedNews = (newsList || []).filter((n) => {
-    if (n.status !== activeQueueTab) return false;
-    if (selectedDashboardCategory !== 'ALL') {
-      const matchId = n.categoryId === selectedDashboardCategory;
-      const matchName = categories.find((c) => c.id === selectedDashboardCategory)?.nameAr === n.categoryName;
-      if (!matchId && !matchName) return false;
-    }
-    return true;
-  });
 
   const getStatusLabel = (status: string) => {
     switch (status) {
@@ -381,9 +369,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      <OperationalOverview key={'overview-' + currentUser.id} sections={overview} today={todayKey}
-        canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />
-
       {/* Managers first see whether tonight is on track; everyone else starts with their own work. */}
       {isManager && (
         <TodayStatusPanel
@@ -406,6 +391,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onNavigate={(v) => onNavigate(v as AppView)}
         onOpenBulletin={onOpenBulletin}
       />
+
+      <OperationalOverview key={'overview-' + currentUser.id} sections={overview} today={todayKey}
+        canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />
 
       <DashboardMetrics label="مؤشرات غرفة الأخبار اليوم" metrics={metrics} />
       {canShowAdminExceptions(can, canOpen) && <AdminExceptionSummary key={'exceptions-' + currentUser.id} onOpenMonitor={() => onNavigate('/settings/monitor')} />}
@@ -474,186 +462,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           )}
 
-          {/* Workflow Queues (Editorial Flow) */}
-          {showQueues && (
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="p-4 sm:px-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-              <div className="flex items-center gap-2">
-                <Newspaper className="size-5 shrink-0 text-blue-700" aria-hidden="true" />
-                <h3 className="font-bold text-slate-800 text-sm sm:text-base">
-                  طوابير سير العمل التحريري
-                </h3>
-              </div>
-              <button
-                onClick={() => onNavigate('NEWS_LIST')}
-                className="flex min-h-11 items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
-              >
-                غرفة الأخبار كاملة <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Queue Tabs */}
-            <div role="group" aria-label="حالة الخبر" className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50 p-2.5">
-              {(['DRAFT', 'UNDER_REVIEW', 'APPROVED', 'PUBLISHED'] as const).map((tab) => {
-                const count = (newsList || []).filter(n => n.status === tab).length;
-                const isActive = activeQueueTab === tab;
-                return (
-                  <button
-                    key={tab}
-                    type="button"
-                    aria-pressed={isActive}
-                    onClick={() => setActiveQueueTab(tab)}
-                    className={`flex min-h-11 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors ${
-                      isActive ? 'border-blue-200 bg-blue-50 text-blue-800' : 'border-transparent text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    {getStatusLabel(tab)}
-                    <span className={`rounded-md px-1.5 py-0.5 font-mono text-2xs tabular-nums ${isActive ? 'bg-white' : 'bg-slate-200 text-slate-600'}`}>
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Category Filter Bar for Dashboard Queues */}
-            {categories.length > 0 && (
-              <div className="border-b border-slate-200 px-4 py-2.5">
-                <label className="grid gap-1 text-xs font-semibold text-slate-700 sm:hidden">
-                  تصنيف الخبر
-                  <select className="min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-3" value={selectedDashboardCategory} onChange={event => setSelectedDashboardCategory(event.target.value)}>
-                    <option value="ALL">كل التصنيفات</option>
-                    {categories.map(category => <option key={category.id} value={category.id}>{category.nameAr}</option>)}
-                  </select>
-                </label>
-                <div role="group" aria-label="تصنيف الخبر" className="hidden flex-wrap items-center gap-1.5 sm:flex">
-                  <Filter className="size-3.5 shrink-0 text-slate-600" aria-hidden="true" />
-                <button
-                  type="button"
-                  aria-pressed={selectedDashboardCategory === 'ALL'}
-                  onClick={() => setSelectedDashboardCategory('ALL')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 shrink-0 ${
-                    selectedDashboardCategory === 'ALL'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                  }`}
-                >
-                  <span>كل التصنيفات</span>
-                  <span
-                    className={`text-2xs px-1.5 py-px rounded-full font-mono ${
-                      selectedDashboardCategory === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    {(newsList || []).filter((n) => n.status === activeQueueTab).length}
-                  </span>
-                </button>
-
-                {categories.map((cat) => {
-                  const color = cat.colorCode || cat.color || '#2563eb';
-                  const isSelected = selectedDashboardCategory === cat.id;
-                  const countInQueue = (newsList || []).filter(
-                    (n) => n.status === activeQueueTab && (n.categoryId === cat.id || n.categoryName === cat.nameAr)
-                  ).length;
-
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => setSelectedDashboardCategory(isSelected ? 'ALL' : cat.id)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 border shrink-0 ${
-                        isSelected ? 'shadow-xs text-white' : 'bg-white hover:opacity-90'
-                      }`}
-                      style={{
-                          backgroundColor: isSelected ? 'var(--color-blue-600)' : 'var(--color-slate-50)',
-                          borderColor: isSelected ? 'var(--color-blue-600)' : `${color}35`,
-                          color: isSelected ? '#ffffff' : 'var(--color-slate-800)',
-                      }}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: isSelected ? '#ffffff' : color }}
-                      />
-                      <span>{cat.nameAr}</span>
-                      <span
-                        className="text-2xs px-1.5 py-px rounded-full font-mono font-bold"
-                        style={{
-                            backgroundColor: isSelected ? 'rgba(255,255,255,0.15)' : 'var(--color-slate-100)',
-                            color: isSelected ? '#ffffff' : 'var(--color-slate-800)',
-                        }}
-                      >
-                        {countInQueue}
-                      </span>
-                    </button>
-                  );
-                })}
-
-                </div>
-              </div>
-            )}
-
-            <div className="divide-y divide-slate-100 p-3">
-              {queuedNews.length > 0 ? (
-                queuedNews.map((news) => {
-                  const cat = categories.find((c) => c.id === news.categoryId || c.nameAr === news.categoryName);
-                  const catColor = cat?.colorCode || cat?.color || '#2563eb';
-
-                  return (
-                    <button
-                      key={news.id}
-                      type="button"
-                      onClick={() => onSelectNews(news.id)}
-                      className="w-full text-start p-3 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-500 rounded-xl transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 group"
-                    >
-                      <span className="block space-y-1.5 truncate">
-                        <span className="flex items-center gap-2">
-                          {news.priority === 'CRITICAL' && (
-                            <Badge variant="danger" size="sm" dot>خطير</Badge>
-                          )}
-                          {news.priority === 'URGENT' && (
-                            <Badge variant="danger" size="sm">عاجل</Badge>
-                          )}
-                          <span className="text-sm font-bold text-slate-800 truncate group-hover:text-blue-700 transition-colors">{news.title}</span>
-                        </span>
-                        <span className="text-2xs text-slate-500 flex items-center gap-2 flex-wrap">
-                          <span
-                            className="px-2 py-0.5 rounded-md text-2xs font-bold border flex items-center gap-1.5 shrink-0"
-                            style={{
-                                backgroundColor: 'var(--color-slate-50)',
-                                color: 'var(--color-slate-800)',
-                              borderColor: `${catColor}30`,
-                            }}
-                          >
-                            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: catColor }} />
-                            <span>{news.categoryName || cat?.nameAr || 'عام'}</span>
-                          </span>
-                          <span>•</span>
-                          <span>بواسطة: <strong className="text-slate-700">{news.authorName}</strong></span>
-                          <span>•</span>
-                          <span className="tabular-nums">آخر تحديث {new Date(news.updatedAt).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' })}</span>
-                        </span>
-                      </span>
-
-                      <span className="shrink-0 self-end sm:self-center">
-                         <ArrowUpRight className="w-4 h-4 text-slate-500 group-hover:text-blue-600 transition-colors" />
-                      </span>
-                    </button>
-                  );
-                })
-              ) : (
-                <div className="flex flex-col items-center justify-center py-8 text-slate-500 text-center">
-                  <FileCheck className="w-8 h-8 mb-2 text-slate-300" aria-hidden="true" />
-                  <p className="text-sm font-medium">الطابور فارغ حالياً</p>
-                  <p className="text-xs">
-                    {selectedDashboardCategory !== 'ALL'
-                      ? `لا مواد في تصنيف «${categories.find((c) => c.id === selectedDashboardCategory)?.nameAr || 'المحدد'}» بحالة «${getStatusLabel(activeQueueTab)}»`
-                      : `لا مواد بحالة «${getStatusLabel(activeQueueTab)}»`}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-          )}
+          {showQueues && <EditorialQueuePreview items={newsList} categories={categories}
+            onOpen={onSelectNews} onOpenList={() => onNavigate('NEWS_LIST')} />}
         </div>}
 
         {/* Right Column: Editorial Tasks & Guest Directory Preview (side by side when they are all there is) */}

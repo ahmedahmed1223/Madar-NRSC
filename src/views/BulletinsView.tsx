@@ -19,11 +19,14 @@ import { useLiveData } from '../hooks/useLiveData';
 import { FormPage } from '../components/common/FormPage';
 import { moveInArray, SortableItem, SortableList, SortableScope } from '../components/dnd/Sortable';
 import { addDaysIso, localDateString } from '../shared/dates';
+import { matchesQuery } from '../shared/search';
 import { timingDelta } from '../shared/bulletinReadiness';
 import { AR, countLabel } from '../shared/arabicPlural';
 import { departmentIdOf } from '../shared/departments';
 import {
   Bulletin,
+  BULLETIN_STATUSES,
+  type BulletinStatus,
   bulletinKindsOf,
   bulletinStoryChoice,
   bulletinStoryChoices,
@@ -84,7 +87,18 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
   const [form, setForm] = useState<NewForm | null>(null);
   const [formatDraft, setFormatDraft] = useState<FormatDraft | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => { void dataStore.searchCollection('bulletins', date).catch(() => undefined); }, [date]);
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState<BulletinStatus | ''>('');
+  const [attempt, setAttempt] = useState(0);
+  const [dayRead, setDayRead] = useState<{ date: string; ok: boolean }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    setDayRead(undefined);
+    void dataStore.searchCollection('bulletins', date, controller.signal)
+      .then(() => { if (!controller.signal.aborted) setDayRead({ date, ok: true }); })
+      .catch(() => { if (!controller.signal.aborted) setDayRead({ date, ok: false }); });
+    return () => controller.abort();
+  }, [date, attempt]);
   const openRundown = async (id: string, edit = false, destination?: WorkspaceDestination) => {
     try {
       await dataStore.loadCollectionContext('bulletins', id);
@@ -226,6 +240,15 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
     formatDraft && setFormatDraft({ ...formatDraft, stories: formatDraft.stories.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
 
   const onAirIds = new Set(apiService.getOnAirStates().filter((s) => s.status === 'LIVE').map((s) => s.episodeId));
+  const statusOf = (bulletin: Bulletin): BulletinStatus => onAirIds.has(bulletin.id) ? 'ON_AIR' : bulletin.status;
+  const dayLoading = dayRead?.date !== date;
+  const dayFailed = dayRead?.date === date && !dayRead.ok;
+  const dayFiltered = Boolean(query.trim() || status);
+  const hasMoreForDate = dataStore.collectionSearchHasMore('bulletins', date);
+  const visibleBulletins = bulletins.filter(b =>
+    (!status || statusOf(b) === status) &&
+    matchesQuery(query, b.title, b.editorName, b.anchors.join(' '), b.studioName, bulletinKindName(b.kind, settings)),
+  );
 
   return (
     <div className="space-y-5" data-testid="bulletins-view">
@@ -291,7 +314,34 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
             </div>
           </div>
 
-          {canManage && missing.length > 0 && (
+          <div role="group" aria-label="تصفية نشرات اليوم" className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,0.5fr)_auto] sm:items-end">
+            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
+              البحث في النشرات
+              <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="اسم النشرة أو المحرر أو المقدم"
+                className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 placeholder:text-slate-600" />
+            </label>
+            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-700">
+              حالة النشرة
+              <select value={status} onChange={event => setStatus(event.target.value as BulletinStatus | '')}
+                className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900">
+                <option value="">كل الحالات</option>
+                {BULLETIN_STATUSES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+            {dayFiltered && <button type="button" onClick={() => { setQuery(''); setStatus(''); }}
+              className="min-h-11 justify-self-start rounded-lg px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50">مسح التصفية</button>}
+          </div>
+          {dayLoading && <p role="status" className="text-sm text-slate-700">جارٍ تحميل نشرات {dayLabel(date)}…</p>}
+          {dayFailed && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3">
+            <p role="status" className="text-sm text-amber-900">تعذّر تحديث نشرات التاريخ المحدد. تظهر البيانات المتاحة على الجهاز.</p>
+            <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-white"
+              onClick={() => setAttempt(value => value + 1)}>إعادة المحاولة</button>
+          </div>}
+          {dayFiltered && !dayLoading && <p role="status" className="text-sm text-slate-700">
+            النتائج المطابقة: {visibleBulletins.length}{hasMoreForDate ? ' ضمن النشرات المحمّلة' : ''}
+          </p>}
+
+          {canManage && !dayFiltered && !dayLoading && !dayFailed && missing.length > 0 && (
             <section aria-label="نشرات مجدولة" className="p-3 rounded-2xl border border-amber-200 bg-amber-50/60 space-y-2">
               <p className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
                 <CalendarClock className="w-4 h-4" /> نشرات مجدولة لهذا اليوم لم تُنشأ بعد ({missing.length})
@@ -306,20 +356,22 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
             </section>
           )}
 
-          {bulletins.length === 0 ? (
-            <div className="bg-white p-12 text-center rounded-2xl border border-dashed border-slate-300 text-xs text-slate-500">
-              لا نشرات في {dayLabel(date)}.{canManage ? ' أنشئ نشرة جديدة أو من قالب.' : ''}
+          {visibleBulletins.length === 0 ? (!dayLoading && !dayFailed && (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-700">
+              {dayFiltered
+                ? (hasMoreForDate ? 'لا نتائج مطابقة ضمن النشرات المحمّلة. حمّل المزيد أو عدّل التصفية.' : 'لا نشرات تطابق البحث والحالة المحددة.')
+                : `لا نشرات في ${dayLabel(date)}.${canManage ? ' أنشئ نشرة جديدة أو من قالب.' : ''}`}
             </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {bulletins.map((b) => {
+          )) : (
+            <div aria-label="نتائج النشرات" className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {visibleBulletins.map((b) => {
                 const stories = apiService.getBulletinStories(b.id);
                 const timing = bulletinTiming(b, stories);
                 const live = stories.filter((s) => !s.floated && !s.killed);
                 const approved = live.filter((s) => s.status === 'APPROVED').length;
                 const ready = live.filter((s) => s.status === 'READY').length;
                 const isLive = onAirIds.has(b.id);
-                const status = isLive ? 'ON_AIR' : b.status;
+                const status = statusOf(b);
                 const delta = timingDelta(timing.overUnder);
                 return (
                   <article key={b.id} className="min-w-0 rounded-xl border border-slate-200 bg-white">
@@ -332,12 +384,12 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-lg font-bold font-mono text-slate-800" dir="ltr">
+                          <span className="text-lg font-bold tabular-nums text-slate-800" dir="ltr">
                             {b.startTime}
                           </span>
                           <span className="text-2xs font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">{bulletinKindName(b.kind, settings)}</span>
                         </div>
-                        <h3 className="text-sm font-bold text-slate-800 mt-1 line-clamp-2 leading-snug" title={b.title}>{b.title}</h3>
+                        <h3 className="mt-1 text-sm font-bold leading-snug text-slate-900 [overflow-wrap:anywhere]" title={b.title}>{b.title}</h3>
                       </div>
                       <span className={`text-2xs font-bold px-2 py-0.5 rounded-full shrink-0 ${STATUS_TONE[status]}`}>
                         {status === 'ON_AIR' ? 'على الهواء' : status === 'DONE' ? 'أُذيعت' : 'قيد الإعداد'}
@@ -385,7 +437,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
               })}
             </div>
           )}
-          <CollectionPager collection="bulletins" query={date} noun="النشرات" />
+          <CollectionPager key={date} collection="bulletins" query={date} noun="النشرات" searchExternally />
         </>
       )}
 

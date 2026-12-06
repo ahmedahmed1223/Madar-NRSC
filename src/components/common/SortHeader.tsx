@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ArrowDownNarrowWide, ArrowUpNarrowWide, ArrowUpDown } from 'lucide-react';
 
 export type SortDir = 'asc' | 'desc';
@@ -55,6 +55,7 @@ export function SortTh<K extends string>({
   sort,
   onSort,
   defaultDir = 'asc',
+  sizeControl,
   className = '',
 }: {
   label: string;
@@ -62,12 +63,13 @@ export function SortTh<K extends string>({
   sort: SortState<K>;
   onSort: (key: K, defaultDir?: SortDir) => void;
   defaultDir?: SortDir;
+  sizeControl?: ReactNode;
   className?: string;
 }) {
   const active = sort.key === sortKey;
   const Icon = !active ? ArrowUpDown : sort.dir === 'asc' ? ArrowUpNarrowWide : ArrowDownNarrowWide;
   return (
-    <th role="columnheader" scope="col" className={className} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+    <th role="columnheader" scope="col" className={className} aria-label={label} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button
         type="button"
         onClick={() => onSort(sortKey, defaultDir)}
@@ -77,6 +79,7 @@ export function SortTh<K extends string>({
         {label}
         <Icon aria-hidden className={`shrink-0 w-3.5 h-3.5 ${active ? '' : 'opacity-40'}`} />
       </button>
+      {sizeControl}
     </th>
   );
 }

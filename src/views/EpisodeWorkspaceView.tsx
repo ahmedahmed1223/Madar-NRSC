@@ -22,8 +22,9 @@ import { LongTextField } from '../components/common/TextSizeControls';
 import { bookingStatusOf, type Booking } from '../shared/planning';
 import { RbacService } from '../services/rbacService';
 import React, { useState , useRef, useEffect} from 'react';
-import { CalendarPlus, ArrowRight, ListOrdered, HelpCircle, Users, FileText, Clock, Tv, Save, X, Copy, Check, Lock, MessageSquareText, Layers, Edit2, Radio, Download } from 'lucide-react';
+import { CalendarPlus, ArrowRight, FileText, Clock, Tv, Save, X, Copy, Check, Lock, Edit2, Radio, Download } from 'lucide-react';
 import { navigateTo } from '../services/uiEvents';
+import { EpisodePreparationNav, type EpisodePreparationTab } from '../components/episodes/EpisodePreparationNav';
 import { EpisodePlanner } from '../components/episodes/EpisodePlanner';
 import { EpisodeGuestsPanel } from '../components/episodes/EpisodeGuestsPanel';
 import { EpisodeQuestionsPanel } from '../components/episodes/EpisodeQuestionsPanel';
@@ -34,6 +35,7 @@ import { Episode, RundownSegment, Guest, NewsItem, User, EpisodeStatus } from '.
 import { useEditLock } from '../hooks/useNewsEditLock';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
+import { FormSaveBar } from '../components/common/FormSaveBar';
 import { DraftStatus } from '../components/common/DraftStatus';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 import { RundownTable } from '../components/rundown/RundownTable';
@@ -67,7 +69,7 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   onOpenRequests,
   initialSegmentId,
 }) => {
-  const [activeTab, setActiveTab] = useState<'PLAN' | 'RUNDOWN' | 'QUESTIONS' | 'GUESTS' | 'SCRIPT' | 'NOTES'>('PLAN');
+  const [activeTab, setActiveTab] = useState<EpisodePreparationTab>('PLAN');
 
   // What this user may change (mirrors the server's episodesPolicy).
   const can = (perm: string) => RbacService.hasPermission(currentUser, perm);
@@ -170,9 +172,15 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   };
   const guestCount = episodeGuestList(episode).length;
   const guestWait = readiness.blockers.some(blocker => blocker.key === 'guest');
-  const openPreparationTab = (tab: 'PLAN' | 'RUNDOWN' | 'GUESTS' | 'NOTES') => {
+  const openPreparationTab = (tab: EpisodePreparationTab) => {
     setActiveTab(tab);
-    requestAnimationFrame(() => document.getElementById(`episode-tab-${tab}`)?.focus());
+    requestAnimationFrame(() => {
+      const control = document.getElementById(`episode-tab-${tab}`);
+      if (window.matchMedia('(max-width: 767px)').matches) {
+        control?.closest('nav')?.scrollIntoView({ block: 'start' });
+      }
+      control?.focus({ preventScroll: true });
+    });
   };
   const checkReadiness = () => {
     setShowBlockers(true);
@@ -427,6 +435,168 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
       </div>
 
       {initialSegmentId && !linkedSegment && <p role="status" className="text-sm text-slate-600">الفقرة المطلوبة غير متاحة؛ يمكنك متابعة العمل من الحلقة.</p>}
+      <EpisodePreparationNav active={activeTab} episode={episode} guests={guestCount}
+        notes={apiService.getComments({ kind: 'episode', id: episode.id }).length} onChange={openPreparationTab} />
+
+      {activeTab === 'NOTES' && (
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+          <CommentThread target={{ kind: 'episode', id: episode.id, title: `${episode.programName} — ${episode.title}` }} currentUser={currentUser} />
+        </div>
+      )}
+
+      {activeTab === 'RUNDOWN' && (
+        <RundownTable
+          userId={currentUser.id}
+          segments={episode.rundown || []}
+          plannedDurationMinutes={episode.durationMinutes}
+          onUpdateRundown={onUpdateRundown}
+          guests={allGuests}
+          newsList={allNews}
+          defaultPresenter={episode.presenterName}
+          canEdit={canEditRundown}
+          episodeId={episode.id}
+          topics={episode.topics || []}
+          focusSegment={focusSegment}
+        />
+      )}
+
+      {activeTab === 'QUESTIONS' && <EpisodeQuestionsPanel episode={episode} canEdit={canEditQuestions} onSaveEpisode={onSaveEpisode} focusSegment={focusSegment} />}
+
+      {activeTab === 'GUESTS' && (
+        <EpisodeGuestsPanel
+          episode={episode}
+          allGuests={allGuests}
+          currentUser={currentUser}
+          canEditEpisode={canEditEpisode}
+          canEditRundown={canEditRundown}
+          onSaveEpisode={onSaveEpisode}
+          onUpdateRundown={onUpdateRundown}
+        />
+      )}
+
+      {/* TAB 4: SCRIPT & AUTOCUE */}
+      {activeTab === 'SCRIPT' && (
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-3 gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-800">
+                سكريبت المقدمة الترحيبية
+              </h3>
+              <p className="text-xs text-slate-500">
+                النص الكامل لقراءة المذيع في افتتاحية الحلقة على شاشة الأوتوكيو
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {introScript.trim() && <ExportMenu label="طباعة المقدمة" items={[{
+                id: 'intro', label: 'مقدمة الحلقة',
+                build: () => episodeIntroDoc(episode.title, introScript, introScript !== loadedScriptRef.current, docContext()),
+              }]} />}
+              {introScript && (
+                <button
+                  type="button"
+                  onClick={handleCopyScript}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
+                  title="نسخ السكريبت"
+                >
+                  {copiedScript ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-700" />
+                      <span className="text-emerald-700">تم النسخ</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" />
+                      <span>نسخ النص</span>
+                    </>
+                  )}
+                </button>
+              )}
+              {introScript && (
+                <button
+                  type="button"
+                  disabled={!canEditEpisode || savingScript}
+                  onClick={() => changeScript('')}
+                  className="flex items-center gap-1 px-3 py-2 bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-xl text-xs font-bold transition-all"
+                  title="مسح النص"
+                >
+                  <X className="w-4 h-4" />
+                  <span>مسح</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <DraftStatus draft={scriptDraft} />
+          <PronunciationPanel notes={matchingPronunciations(introScript, apiService.getPronunciationTerms())} />
+          {canEditEpisode && undoScript !== null && (
+            <button type="button" disabled={savingScript} onClick={() => { setIntroScript(undoScript); setUndoScript(null); }}
+              className="min-h-11 px-3 text-sm text-blue-700 font-semibold">
+              تراجع عن تعديل النص
+            </button>
+          )}
+
+          {/* Quick Script Presets */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-2xs font-bold text-slate-500 ml-1">قوالب جاهزة:</span>
+            {[
+              {
+                label: 'نشرة الأخبار الرئيسية',
+                text: `أهلاً بكم مشاهدينا الكرام في هذه النشرة الإخبارية الرئيسية من برنامج ${episode.programName}، نسلط الضوء الليلة على أبرز الملفات والتطورات السياسية والاقتصادية على الساحتين الإقليمية والدولية. نبدأ معكم بأبرز العناوين...`,
+              },
+              {
+                label: 'تغطية خاصة وعاجلة',
+                text: `مشاهدونا الأعزاء، نرحب بكم في هذه التغطية المباشرة والمفتوحة لمواكبة التطورات المتسارعة، حيث نتابع مع شبكة مراسلينا وضيوفنا تفاصيل المشهد والقرارات الحاسمة الصادرة للتو...`,
+              },
+              {
+                label: 'برنامج حواري مسائي',
+                text: `مساء الخير وأهلاً بكم في حلقة جديدة من ${episode.programName}. ملفات ساخنة وقراءة في كواليس الأحداث نناقشها الليلة مع ضيوفنا في الاستوديو وعبر الأقمار الصناعية...`,
+              },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                disabled={!canEditEpisode || savingScript}
+                onClick={() => changeScript(introScript ? `${introScript}\n\n${preset.text}` : preset.text)}
+                title={`إضافة ${preset.label} إلى النص`}
+                className="text-2xs bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 px-2.5 py-1 rounded-lg transition-colors font-medium"
+              >
+                +{preset.label}
+              </button>
+            ))}
+          </div>
+
+          <LongTextField
+            id="intro-script-textarea"
+            name="مقدمة الحلقة"
+            sizeKey="anchor-script"
+            label="نص مقدمة الحلقة للمذيع"
+            rows={10}
+            value={introScript}
+            readOnly={!canEditEpisode || savingScript}
+            onChange={(e) => setIntroScript(e.target.value)}
+            placeholder="أهلاً بكم مشاهدينا الكرام في حلقة جديدة ومباشرة من برنامج..."
+            className="p-4 bg-white border border-slate-300 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+          />
+
+          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs text-slate-500">
+            <span>الكلمات: <strong>{introScript.split(/\s+/).filter(Boolean).length}</strong></span>
+            <span>الزمن التقديري للإلقاء: <strong>{Math.ceil(introScript.split(/\s+/).filter(Boolean).length / 2.5)} ثانية</strong></span>
+          </div>
+          {canEditEpisode && <FormSaveBar statusLabel="حالة حفظ السكريبت"
+            status={saveFeedback(savingScript, scriptSaveState, introScript !== loadedScriptRef.current)}>
+            <button
+                type="button"
+                onClick={handleSaveIntroScript}
+                disabled={savingScript || lock.status === 'acquiring'}
+                className="min-h-11 flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs disabled:opacity-50"
+              >
+                <Save className="w-4 h-4" />
+                {savingScript ? 'جارٍ حفظ السكريبت...' : scriptSaveState === 'failed' ? 'إعادة محاولة حفظ السكريبت' : 'حفظ السكريبت'}
+              </button>
+          </FormSaveBar>}
+        </div>
+      )}
+
       <details className="rounded-xl border border-slate-200 bg-white px-3">
         <summary className="min-h-11 py-2.5 cursor-pointer text-sm font-bold text-slate-900">مراحل الحلقة <span className="ms-2 text-xs font-semibold text-slate-700">{statusInfo.label}</span></summary>
         <p className="text-xs text-slate-700 mb-1">المنتج المسؤول {episode.producerName || 'غير مسند'}{episode.broadcastDate ? ` · موعد البث ${arabicDate(episode.broadcastDate)} ${episode.startTime || ''}` : ''}</p>
@@ -522,99 +692,6 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
         <ProductionFollowUp entityId={episode.id} kind="EPISODE" user={currentUser} />
       </div>
 
-      {/* Tabs */}
-      <nav aria-label="خطوات إعداد الحلقة" className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch gap-2 border-b border-slate-200 pb-3 text-xs font-bold">
-        <button
-          type="button"
-          onClick={() => setActiveTab('PLAN')}
-          id="episode-tab-PLAN"
-          aria-pressed={activeTab === 'PLAN'}
-          className={`min-h-11 flex items-center gap-2 px-3 rounded-xl transition-all ${
-            activeTab === 'PLAN' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Layers className="w-4 h-4" />
-          <span>تحضير الحلقة ({countLabel((episode.topics || []).length, EP_NOUNS.topic)})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('RUNDOWN')}
-          id="episode-tab-RUNDOWN"
-          aria-pressed={activeTab === 'RUNDOWN'}
-          className={`min-h-11 flex items-center gap-2 px-3 rounded-xl transition-all ${
-            activeTab === 'RUNDOWN'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <ListOrdered className="w-4 h-4" />
-          <span>الرانداون ({episode.rundown?.length || 0})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('QUESTIONS')}
-          aria-pressed={activeTab === 'QUESTIONS'}
-          className={`min-h-11 flex items-center gap-2 px-3 rounded-xl transition-all ${
-            activeTab === 'QUESTIONS'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <HelpCircle className="w-4 h-4" />
-          <span>أسئلة الحوارات ({episode.questions?.length || 0})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('GUESTS')}
-          id="episode-tab-GUESTS"
-          aria-pressed={activeTab === 'GUESTS'}
-          className={`min-h-11 flex items-center gap-2 px-3 rounded-xl transition-all ${
-            activeTab === 'GUESTS'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>الضيوف والحجز ({episodeGuestList(episode).length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('SCRIPT')}
-          aria-pressed={activeTab === 'SCRIPT'}
-          className={`min-h-11 flex items-center gap-2 px-3 rounded-xl transition-all ${
-            activeTab === 'SCRIPT'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <FileText className="w-4 h-4" />
-          <span>سكريبت المقدمة والأوتوكيو</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('NOTES')}
-          id="episode-tab-NOTES"
-          aria-pressed={activeTab === 'NOTES'}
-          className={`min-h-11 flex items-center gap-2 px-3 rounded-xl transition-all ${
-            activeTab === 'NOTES' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <MessageSquareText className="w-4 h-4" />
-          <span>ملاحظات الفريق ({apiService.getComments({ kind: 'episode', id: episode.id }).length})</span>
-        </button>
-      </nav>
-
-      {activeTab === 'NOTES' && (
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
-          <CommentThread target={{ kind: 'episode', id: episode.id, title: `${episode.programName} — ${episode.title}` }} currentUser={currentUser} />
-        </div>
-      )}
-
       {activeTab === 'PLAN' && (
         <EpisodePlanner
           episode={episode}
@@ -627,162 +704,6 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
           onUpdateRundown={onUpdateRundown}
           onOpenNews={onOpenNews}
         />
-      )}
-
-      {/* TAB 1: RUNDOWN */}
-      {activeTab === 'RUNDOWN' && (
-        <RundownTable
-          userId={currentUser.id}
-          segments={episode.rundown || []}
-          plannedDurationMinutes={episode.durationMinutes}
-          onUpdateRundown={onUpdateRundown}
-          guests={allGuests}
-          newsList={allNews}
-          defaultPresenter={episode.presenterName}
-          canEdit={canEditRundown}
-          episodeId={episode.id}
-          topics={episode.topics || []}
-          focusSegment={focusSegment}
-        />
-      )}
-
-      {activeTab === 'QUESTIONS' && <EpisodeQuestionsPanel episode={episode} canEdit={canEditQuestions} onSaveEpisode={onSaveEpisode} focusSegment={focusSegment} />}
-
-      {activeTab === 'GUESTS' && (
-        <EpisodeGuestsPanel
-          episode={episode}
-          allGuests={allGuests}
-          currentUser={currentUser}
-          canEditEpisode={canEditEpisode}
-          canEditRundown={canEditRundown}
-          onSaveEpisode={onSaveEpisode}
-          onUpdateRundown={onUpdateRundown}
-        />
-      )}
-
-      {/* TAB 4: SCRIPT & AUTOCUE */}
-      {activeTab === 'SCRIPT' && (
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-3 gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-800">
-                سكريبت المقدمة الترحيبية
-              </h3>
-              <p className="text-xs text-slate-500">
-                النص الكامل لقراءة المذيع في افتتاحية الحلقة على شاشة الأوتوكيو
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {introScript.trim() && <ExportMenu label="طباعة المقدمة" items={[{
-                id: 'intro', label: 'مقدمة الحلقة',
-                build: () => episodeIntroDoc(episode.title, introScript, introScript !== loadedScriptRef.current, docContext()),
-              }]} />}
-              {introScript && (
-                <button
-                  type="button"
-                  onClick={handleCopyScript}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
-                  title="نسخ السكريبت"
-                >
-                  {copiedScript ? (
-                    <>
-                      <Check className="w-4 h-4 text-emerald-700" />
-                      <span className="text-emerald-700">تم النسخ</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" />
-                      <span>نسخ النص</span>
-                    </>
-                  )}
-                </button>
-              )}
-              {introScript && (
-                <button
-                  type="button"
-                  disabled={!canEditEpisode || savingScript}
-                  onClick={() => changeScript('')}
-                  className="flex items-center gap-1 px-3 py-2 bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-xl text-xs font-bold transition-all"
-                  title="مسح النص"
-                >
-                  <X className="w-4 h-4" />
-                  <span>مسح</span>
-                </button>
-              )}
-              {canEditEpisode && (
-              <button
-                type="button"
-                onClick={handleSaveIntroScript}
-                disabled={savingScript || lock.status === 'acquiring'}
-                className="min-h-11 flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs disabled:opacity-50"
-              >
-                <Save className="w-4 h-4" />
-                {savingScript ? 'جارٍ حفظ السكريبت...' : scriptSaveState === 'failed' ? 'إعادة محاولة حفظ السكريبت' : 'حفظ السكريبت'}
-              </button>
-              )}
-            </div>
-          </div>
-
-          <DraftStatus draft={scriptDraft} />
-          <PronunciationPanel notes={matchingPronunciations(introScript, apiService.getPronunciationTerms())} />
-          <p role="status" aria-label="حالة حفظ السكريبت" aria-live="polite" className="text-xs text-slate-700">
-            {saveFeedback(savingScript, scriptSaveState, introScript !== loadedScriptRef.current)}
-          </p>
-          {canEditEpisode && undoScript !== null && (
-            <button type="button" disabled={savingScript} onClick={() => { setIntroScript(undoScript); setUndoScript(null); }}
-              className="min-h-11 px-3 text-sm text-blue-700 font-semibold">
-              تراجع عن تعديل النص
-            </button>
-          )}
-
-          {/* Quick Script Presets */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-2xs font-bold text-slate-500 ml-1">قوالب جاهزة:</span>
-            {[
-              {
-                label: 'نشرة الأخبار الرئيسية',
-                text: `أهلاً بكم مشاهدينا الكرام في هذه النشرة الإخبارية الرئيسية من برنامج ${episode.programName}، نسلط الضوء الليلة على أبرز الملفات والتطورات السياسية والاقتصادية على الساحتين الإقليمية والدولية. نبدأ معكم بأبرز العناوين...`,
-              },
-              {
-                label: 'تغطية خاصة وعاجلة',
-                text: `مشاهدونا الأعزاء، نرحب بكم في هذه التغطية المباشرة والمفتوحة لمواكبة التطورات المتسارعة، حيث نتابع مع شبكة مراسلينا وضيوفنا تفاصيل المشهد والقرارات الحاسمة الصادرة للتو...`,
-              },
-              {
-                label: 'برنامج حواري مسائي',
-                text: `مساء الخير وأهلاً بكم في حلقة جديدة من ${episode.programName}. ملفات ساخنة وقراءة في كواليس الأحداث نناقشها الليلة مع ضيوفنا في الاستوديو وعبر الأقمار الصناعية...`,
-              },
-            ].map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                disabled={!canEditEpisode || savingScript}
-                onClick={() => changeScript(introScript ? `${introScript}\n\n${preset.text}` : preset.text)}
-                title={`إضافة ${preset.label} إلى النص`}
-                className="text-2xs bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 px-2.5 py-1 rounded-lg transition-colors font-medium"
-              >
-                +{preset.label}
-              </button>
-            ))}
-          </div>
-
-          <LongTextField
-            id="intro-script-textarea"
-            name="مقدمة الحلقة"
-            sizeKey="anchor-script"
-            label="نص مقدمة الحلقة للمذيع"
-            rows={10}
-            value={introScript}
-            readOnly={!canEditEpisode || savingScript}
-            onChange={(e) => setIntroScript(e.target.value)}
-            placeholder="أهلاً بكم مشاهدينا الكرام في حلقة جديدة ومباشرة من برنامج..."
-            className="p-4 bg-white border border-slate-300 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-          />
-
-          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs text-slate-500">
-            <span>الكلمات: <strong>{introScript.split(/\s+/).filter(Boolean).length}</strong></span>
-            <span>الزمن التقديري للإلقاء: <strong>{Math.ceil(introScript.split(/\s+/).filter(Boolean).length / 2.5)} ثانية</strong></span>
-          </div>
-        </div>
       )}
 
     </div>

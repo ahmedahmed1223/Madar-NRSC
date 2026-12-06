@@ -736,6 +736,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           onPageSize={setPageSize}
           searchQuery={searchQuery}
           selectedStatus={selectedStatus}
+          onStatusChange={setSelectedStatus}
           period={period}
           mineOnly={mineOnly}
           assignedOnly={assignedOnly}

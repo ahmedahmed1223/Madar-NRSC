@@ -669,11 +669,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="grid min-w-0 items-start gap-4 @3xl/settings:grid-cols-[minmax(12rem,0.32fr)_minmax(0,1fr)]">
       <SettingsNav
         section={section}
-        onChange={async (next) => {
-          if (!await chooseSection(next) || !settingsSearch.trim()) return;
-          setSettingsSearch('');
-          requestAnimationFrame(() => {
-            settingsContent.current?.scrollIntoView({ block: 'nearest' });
+        onChange={async (next, focusContent) => {
+          if (!await chooseSection(next)) return;
+          if (settingsSearch.trim()) setSettingsSearch('');
+          if (focusContent) requestAnimationFrame(() => {
+            settingsContent.current?.scrollIntoView({ block: 'start' });
             settingsContent.current?.focus({ preventScroll: true });
           });
         }}
@@ -684,7 +684,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onQuery={setSettingsSearch}
       />
       <SettingsFormGuardContext.Provider value={stagedForms}>
-      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 space-y-5 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
+      <div ref={settingsContent} tabIndex={-1} role="group" aria-label={`محتوى قسم ${settingsSectionLabel(section)}`} className="min-w-0 scroll-mt-[calc(var(--workspace-toolbar-height)+0.75rem)] space-y-5 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
       {isSaved && !dirty && (section === 'station' || section === 'editorial') && (
         <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />

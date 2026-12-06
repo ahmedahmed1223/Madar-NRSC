@@ -4,6 +4,7 @@
 @import "./styles/theme-dark.css";
 @import "./styles/appearance-palettes.css";
 @import "./styles/workspace.css";
+@import "./styles/table-sizing.css";
 
 /* A calm «live» pulse: slow and never fading below 60%, used only on small live dots/icons. */
 @theme {

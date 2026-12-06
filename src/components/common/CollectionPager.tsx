@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import type { CollectionName } from '../../shared/collections';
 import { dataStore } from '../../services/dataStore';
 
-export function CollectionPager({ collection, query = '', noun }: { collection: CollectionName; query?: string; noun: string }) {
+export function CollectionPager({ collection, query = '', noun, searchExternally = false }: {
+  collection: CollectionName; query?: string; noun: string; searchExternally?: boolean;
+}) {
   const text = query.trim();
   const [searchBusy, setSearchBusy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -13,7 +15,7 @@ export function CollectionPager({ collection, query = '', noun }: { collection: 
 
   useEffect(() => {
     setSearchFailed(false);
-    if (!text) { setSearchBusy(false); setError(''); return; }
+    if (!text || searchExternally) { setSearchBusy(false); setError(''); return; }
     const controller = new AbortController();
     setSearchBusy(true);
     setError('');
@@ -28,7 +30,7 @@ export function CollectionPager({ collection, query = '', noun }: { collection: 
         .finally(() => { if (!controller.signal.aborted) setSearchBusy(false); });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [collection, text, searchAttempt]);
+  }, [collection, text, searchAttempt, searchExternally]);
 
   const hasMore = text ? dataStore.collectionSearchHasMore(collection, text) : dataStore.collectionHasMore(collection);
   if (!hasMore && !busy && !searchBusy && !error) return null;

@@ -45,6 +45,11 @@ test('rundown keeps stories and keyboard row actions reachable on phone, tablet 
     const timing = page.getByRole('checkbox', { name: /إظهار أعمدة القراءة/ });
     await timing.check();
     await expect(table.getByRole('columnheader', { name: 'قراءة', exact: true })).toBeVisible();
+    const storyKind = page.getByRole('combobox', { name: 'نوع القصة', exact: true });
+    await storyKind.selectOption('HEADLINES');
+    await expect(table.locator('tbody tr')).toHaveCount(1);
+    await storyKind.selectOption('ALL');
+    await expect(table.locator('tbody tr').nth(1)).toBeVisible();
     await timing.uncheck();
     await tools.click();
     await actions.focus();
