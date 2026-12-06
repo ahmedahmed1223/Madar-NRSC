@@ -225,9 +225,10 @@ const usersPolicy: Policy = (input) => {
   const targetId = (after ?? before)?.id;
   const actorIsSuper = auth.user.role === 'SUPER_ADMIN';
   if (!actorIsSuper && targetId !== self &&
-    [before?.role, after?.role].some(role => role === 'SUPER_ADMIN' || role === 'ADMIN')) {
+    (before?.role === 'ADMIN' || before?.role === 'SUPER_ADMIN' || after?.role === 'SUPER_ADMIN')) {
     return 'فقط مدير النظام العام يمكنه تعديل أو حذف حسابات الإدارة العليا';
   }
+  if (after?.role === 'ADMIN' && !actorIsSuper && auth.user.role !== 'ADMIN') return DENIED;
   const settings = list?.('settings')?.[0];
   for (const target of [before, after]) {
     if (!target) continue;

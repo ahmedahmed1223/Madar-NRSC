@@ -96,10 +96,10 @@ function NotesDock({ model }: { model: DockModel }) {
       <button type="button" ref={trigger} aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
         {...drag.handlers} style={drag.buttonStyle} title="ملاحظاتي · اسحب لتغيير الموضع"
         onClick={event => { if (event.detail === 0 || !drag.consumeClick()) setExpanded(!expanded); }}
-        className="pointer-events-auto touch-none select-none cursor-grab active:cursor-grabbing inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 shadow-md hover:border-blue-500 hover:text-blue-800">
+        className="pointer-events-auto touch-none select-none cursor-grab active:cursor-grabbing inline-flex min-h-11 min-w-11 max-w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-2 text-sm sm:px-3 font-bold text-slate-900 shadow-md hover:border-blue-500 hover:text-blue-800">
         <StickyNote className="size-4 shrink-0 text-blue-700" aria-hidden="true" />
-        ملاحظاتي
-        {pinned.length > 0 && <span className="min-w-5 rounded-full bg-blue-100 px-1 text-center text-xs text-blue-900 tabular-nums" aria-label={`${pinned.length} مثبتة`}>{pinned.length}</span>}
+        <span className="sr-only sm:not-sr-only">ملاحظاتي</span>
+        {pinned.length > 0 && <span className="rounded-full bg-blue-100 px-0.5 text-center text-2xs text-blue-900 tabular-nums sm:min-w-5 sm:px-1 sm:text-xs" aria-label={`${pinned.length} مثبتة`}>{pinned.length}</span>}
       </button>
       {expanded && <section style={drag.panelStyle} id={panelId} aria-label="الملاحظات المثبتة" className="pointer-events-auto w-full overflow-hidden rounded-xl bg-white text-slate-900 shadow-xl ring-1 ring-slate-300">
         <header className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-1.5">

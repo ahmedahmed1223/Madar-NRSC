@@ -41,7 +41,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   }
   if (canOpen('work-log')) {
     items.push({ id: 'work-log', label: 'سجل العمل', Icon: ClipboardList, match: ['work-log', 'work-log-manage'] });
-  } else if (canOpen('bulletins')) {
+  }
+  if (canOpen('bulletins')) {
     items.push({ id: 'bulletins', label: 'النشرات', Icon: Radio, match: ['bulletins'] });
   }
 

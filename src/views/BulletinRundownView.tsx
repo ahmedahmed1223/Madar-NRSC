@@ -744,7 +744,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               <th className="p-2 text-center rundown-timing-column hidden xl:table-cell">لقطة</th>
               <th className="p-2 text-center">المدة</th>
               <th className="p-2 text-center hidden sm:table-cell">البداية</th>
-              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell" title="الوقت العكسي: متى يجب أن تبدأ القصة لتنتهي النشرة في موعدها">Back</th>
+              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell" title="الوقت العكسي: متى يجب أن تبدأ القصة لتنتهي النشرة في موعدها">التوقيت العكسي</th>
               <th className="p-2 text-center"><span className="sr-only sm:not-sr-only">إجراءات</span></th>
             </tr>
           </thead>
