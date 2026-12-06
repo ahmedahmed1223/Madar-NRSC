@@ -1,11 +1,23 @@
 import { expect, test } from '@playwright/test';
+import { stationsOf } from '../../src/shared/stations';
 import { openNav, openSettingsSection, signIn } from './helpers';
 
 test('administrator builds a hierarchy, distinguishes local desks and moves a branch', async ({ browser }) => {
   const admin = await signIn(browser, 'admin@akhbar.tv');
   const { page } = admin;
   const added = new Set<string>();
+  const pointId = 'department-chart-field';
+  const pointName = 'ميدان التغطية';
   try {
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    const settings = collections.settings[0];
+    const seeded = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: {
+      ops: [{ c: 'settings', id: settings.id, op: 'upsert', baseV: settings.v, d: { ...settings.d,
+        stations: [...stationsOf(settings.d), { id: pointId, name: pointName, kind: 'field', parentStationId: 'istanbul' }],
+      } }],
+    } });
+    expect((await seeded.json()).results[0].ok).toBe(true);
+    await page.reload();
     await page.setViewportSize({ width: 1536, height: 900 });
     await openNav(page, 'الإعدادات');
     await openSettingsSection(page, 'الهيكل التنظيمي');
@@ -34,10 +46,10 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
       const id = (await name.getAttribute('id'))!.replace('dept-name-', '');
       deskIds.push(id);
       added.add(id);
-      await expect(form.getByLabel('تابع لقسم')).toHaveValue(rootId);
+      await expect(form.getByLabel('يتبع إداريًا')).toHaveValue('department:' + rootId);
       await form.getByLabel('رئيس القسم').selectOption(head);
       const scope = form.getByRole('group', { name: 'محطات قسم ' + desk });
-      for (const other of ['غزة', 'بيروت', 'إسطنبول'].filter(value => value !== station)) {
+      for (const other of ['غزة', 'بيروت', 'إسطنبول', pointName].filter(value => value !== station)) {
         await scope.getByRole('checkbox', { name: other, exact: true }).uncheck();
       }
     }
@@ -60,7 +72,7 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await expect(branches.getByRole('button', { name: gaza })).toHaveCount(0);
     await expect(connection(rootId, deskIds[0])).toHaveCount(0);
     await expect(connection(destinationId, deskIds[0])).toBeVisible();
-    await expect(form.getByLabel('تابع لقسم')).toHaveValue(destinationId);
+    await expect(form.getByLabel('يتبع إداريًا')).toHaveValue('department:' + destinationId);
     const inspector = form.getByRole('list', { name: 'محرر القسم المحدد' });
     const [desktopChart, desktopInspector] = await Promise.all([chart.boundingBox(), inspector.boundingBox()]);
     expect(desktopChart!.x).toBeGreaterThan(desktopInspector!.x);
@@ -69,7 +81,7 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await branches.getByRole('button', { name: beirut }).click();
     await expect(name).toBeFocused();
     await expect(form.getByLabel('رئيس القسم')).toHaveValue('usr-2');
-    await expect(form.getByLabel('تابع لقسم')).toHaveValue(rootId);
+    await expect(form.getByLabel('يتبع إداريًا')).toHaveValue('department:' + rootId);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const viewport = chart.getByRole('group', { name: 'التسلسل الإداري للأقسام' });
     expect(await viewport.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -84,15 +96,39 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await expect(branches.getByRole('button', { name: beirut })).toBeVisible();
     await expect(branches.getByRole('button', { name: gaza })).toHaveCount(0);
     await expect(connection(destinationId, deskIds[0])).toBeVisible();
+    await chart.getByRole('button', { name: gaza }).click();
+    const placement = form.getByLabel('يتبع إداريًا');
+    const stationOption = placement.getByRole('option', { name: 'محطة · إسطنبول', exact: true });
+    const stationValue = (await stationOption.getAttribute('value'))!;
+    await placement.selectOption(stationValue);
+    await expect(connection(destinationId, deskIds[0])).toHaveCount(0);
+    await form.getByRole('button', { name: 'حفظ الأقسام' }).click();
+    await expect(confirmation).toContainText('إسطنبول');
+    await confirmation.getByRole('button', { name: 'تأكيد التغييرات', exact: true }).click();
+    await expect(form.getByText('حُفظت الأقسام الإدارية')).toBeVisible();
+    await page.reload();
+    await expect(connection(destinationId, deskIds[0])).toHaveCount(0);
+    await chart.getByRole('button', { name: new RegExp(desk + '.*إسطنبول') }).click();
+    await expect(placement).toHaveValue(stationValue);
+    await placement.selectOption({ label: 'نقطة · ' + pointName });
+    await form.getByRole('button', { name: 'حفظ الأقسام' }).click();
+    await expect(confirmation).toContainText(pointName);
+    await confirmation.getByRole('button', { name: 'تأكيد التغييرات', exact: true }).click();
+    await expect(form.getByText('حُفظت الأقسام الإدارية')).toBeVisible();
+    await page.reload();
+    await chart.getByRole('button', { name: new RegExp(desk + '.*' + pointName) }).click();
+    await expect(placement).toHaveValue('station:' + pointId);
     expect(admin.errors).toEqual([]);
   } finally {
     try {
       const { collections } = await (await page.request.get('/api/v1/data')).json();
       const row = collections.settings[0];
       const departments = row.d.departments?.filter((d: { id: string }) => !added.has(d.id));
-      if (departments && departments.length !== row.d.departments.length) {
+      const stations = stationsOf(row.d);
+      const keptStations = stations.filter(station => station.id !== pointId);
+      if (departments?.length !== row.d.departments?.length || keptStations.length !== stations.length) {
         const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' },
-          data: { ops: [{ c: 'settings', id: row.id, op: 'upsert', baseV: row.v, d: { ...row.d, departments } }] } });
+          data: { ops: [{ c: 'settings', id: row.id, op: 'upsert', baseV: row.v, d: { ...row.d, departments, stations: keptStations } }] } });
         expect((await response.json()).results[0].ok).toBe(true);
       }
     } finally { await admin.close(); }

@@ -5,6 +5,9 @@ import { accessManagedMedia, managedMediaPlace, managedMediaReference } from './
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { stationsOf } from '../shared/stations';
+import { stationWall } from '../shared/stationTime';
+import { stationTimeZone } from '../shared/dates';
 import { Readable } from 'stream';
 import { pipeline } from 'node:stream/promises';
 import type { Express, NextFunction, Request, Response } from 'express';
@@ -42,6 +45,15 @@ import {
  * mounted on the server) or by «جسر مدار» (bridge/madar-bridge.mjs) on a computer inside the
  * network, which also reports the folder's files so the library can search them.
  */
+
+export function dropboxDayFolder(db: NewsroomDatabase, root: string, stationId?: string, at: Date | number = Date.now()) {
+  const zone = stationTimeZone(db.getRow('settings', 'singleton')?.d.defaultTimezone) || 'UTC';
+  const datePath = stationWall(at, zone).date.split('-').join('/');
+  const station = stationsOf(db.getRow('settings', 'singleton')?.d).find(item => stationId ? item.id === stationId : item.isMain);
+  const segment = safeFileName(station?.id || stationId || 'main');
+  const last = root.split('/').filter(Boolean).at(-1)?.toLowerCase();
+  return last === segment.toLowerCase() || (last && last === station?.name.toLowerCase()) ? datePath : segment + '/' + datePath;
+}
 
 export const BRIDGE_VERSION = '1.1.0';
 const BRIDGE_ONLINE_MS = 90_000;
@@ -291,7 +303,9 @@ async function copyBytes(db: NewsroomDatabase, target: CopyTarget, record: Uploa
   if (target === 'dropbox') {
     const client = dropboxClient(db);
     if (!client) throw new Error('Dropbox غير مربوط');
-    const entry = await client.upload(source, dropboxPath(settingsOf(db).dropbox.rootPath, folder, name), record.sizeBytes);
+    const stationId = db.getRow('users', record.uploadedBy)?.d.stationId;
+    const root = settingsOf(db).dropbox.rootPath;
+    const entry = await client.upload(source, dropboxPath(root, dropboxDayFolder(db, root, stationId, new Date(record.createdAt)), name), record.sizeBytes);
     return entry.path;
   }
   if (target === 'gdrive') {

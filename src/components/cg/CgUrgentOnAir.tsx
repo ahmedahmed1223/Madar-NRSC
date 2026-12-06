@@ -14,7 +14,7 @@ export const airReadingIsFresh = (data?: CgUrgentAir, now = Date.now()) =>
   Boolean(data && data.lastReadAt > 0 && data.freshUntil > now);
 
 const matchesTemplate = (plan: { layer: number; templateKey: string } | undefined | null, scene: Scene) =>
-  plan?.layer === scene.layer && plan.templateKey === scene.key;
+  plan?.layer === scene.layer && plan.templateKey?.toLowerCase() === scene.key.toLowerCase();
 
 const actions = [
   { id: 'text', label: 'تصحيح النص على الهواء', icon: Pencil, confirm: 'تأكيد تصحيح النص' },
@@ -48,15 +48,16 @@ function controlError(error: unknown) {
 
 export const trackedSceneKey = (scene: Scene) => JSON.stringify([scene.layer, scene.key, scene.at, scene.source, scene.by]);
 export const getTrackedUrgent = (data?: CgUrgentAir) => data?.tracked && data.tracked.layer === data.layer
-  && data.tracked.key === data.templateKey ? data.tracked : undefined;
+  && data.tracked.key?.toLowerCase() === data.templateKey?.toLowerCase() ? data.tracked : undefined;
 
 const elapsedClock = (milliseconds: number) => {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 };
 
-export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, activeRun, blocked, refresh }: {
+export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, activeRun, blocked, refresh, verifyManual }: {
   stationId: string; scene: Scene; fresh: boolean; now: number; canEdit: boolean; canAir: boolean;
+  verifyManual?: (signal?: AbortSignal) => Promise<void>;
   activeRun: boolean; blocked: boolean; refresh: () => Promise<unknown>;
 }) {
   const [action, setAction] = useState<Action>();
@@ -71,6 +72,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   const reviewExpired = expiresAt !== undefined && expiresAt <= now;
   const target = trackedSceneKey(scene);
   const verify = useCallback(async (signal?: AbortSignal) => {
+    if (verifyManual) return verifyManual(signal);
     const data = await apiFetch<CgUrgentAir>(bridgePath(stationId, '/urgent/on-air'), { cache: 'no-store', signal });
     const latest = getTrackedUrgent(data);
     // A stale reading may still identify the intended layer. The bridge's inspect/preview
@@ -78,7 +80,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
     if ((latest && trackedSceneKey(latest) !== target) || (!latest && (data?.tracked || airReadingIsFresh(data)))) {
       throw staleScene();
     }
-  }, [stationId, target]);
+  }, [stationId, target, verifyManual]);
   const valid = useRef(false);
   const tokenGeneration = useRef(0);
   valid.current = ready;

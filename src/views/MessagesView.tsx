@@ -167,7 +167,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
     const count = unread.get(t.channel) || 0;
     return (
       <li key={t.channel}>
-        <button type="button" onClick={() => onChannel(t.channel)} aria-current={t.channel === channel ? 'page' : undefined} className={`w-full min-h-11 text-start flex items-center gap-2 px-2 py-1.5 rounded-lg ${t.channel === channel ? 'bg-blue-50 border border-blue-200' : 'border border-transparent hover:bg-slate-50'}`}>
+        <button type="button" onClick={() => onChannel(t.channel)} aria-current={t.channel === channel ? 'page' : undefined} className={`w-full min-h-12 text-start flex items-center gap-2.5 px-2.5 py-2 rounded-lg border-s-[3px] focus-visible:outline-2 focus-visible:outline-blue-600 ${t.channel === channel ? 'bg-blue-50 border-s-blue-600' : 'border-s-transparent hover:bg-slate-50'}`}>
           {t.kind === 'dm' ? (
             <span className="relative inline-flex size-9 shrink-0">
               <Avatar src={t.avatar?.src} name={t.avatar?.name} className="size-9 rounded-full text-xs" />
@@ -219,8 +219,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({ currentUser, users, 
         </button>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[18rem_minmax(0,1fr)] bg-white border border-slate-200 rounded-2xl overflow-hidden @3xl:h-[calc(100dvh-13rem)] @3xl:min-h-[30rem]">
-        <nav aria-label="المحادثات" className={`${active ? 'hidden @3xl:flex' : 'flex'} flex-col min-w-0 min-h-0 @3xl:border-l border-slate-200`}>
+      <div className="grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[minmax(16rem,30%)_minmax(0,1fr)] bg-white border border-slate-200 rounded-2xl overflow-hidden @3xl:h-[calc(100dvh-13rem)] @3xl:min-h-[30rem]">
+        <nav aria-label="المحادثات" className={`${active ? 'hidden @3xl:flex' : 'flex'} flex-col min-w-0 min-h-0 @3xl:border-e border-slate-200`}>
           <div className="space-y-1 border-b border-slate-200 p-2">
             <div className="flex min-w-0 items-center gap-1">
               <input type="search" aria-label="بحث في المحادثات" value={query} onChange={e => setQuery(e.target.value)}

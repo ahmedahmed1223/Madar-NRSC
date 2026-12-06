@@ -18,7 +18,7 @@ interface Entry { name: string; folder: boolean; size: number; modifiedAt: strin
 interface Recipient { type: 'user' | 'department'; id: string }
 const kinds = { video: 'الفيديو', audio: 'الصوت', image: 'الصور', document: 'الوثائق' };
 type FileKind = keyof typeof kinds;
-interface Listing { entries: Entry[]; watches: { path: string; recipient?: Recipient; kind?: FileKind; keywords?: string[]; includeUpdates?: boolean }[] }
+interface Listing { entries: Entry[]; watches: { path: string; recipient?: Recipient; kind?: FileKind; keywords?: string[]; includeUpdates?: boolean; catalog?: boolean }[] }
 const endpoint = '/api/v1/storage/destinations';
 const providers = { dropbox: 'Dropbox', gdrive: 'Google Drive', smb: 'SMB' };
 const button = 'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-slate-300 px-2.5 text-sm hover:bg-slate-100 disabled:opacity-50';
@@ -56,6 +56,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
   const upload = useRef<AbortController | null>(null);
   const destination = destinations?.find(d => d.id === id);
   const [watchWords, setWatchWords] = useState('');
+  const [catalog, setCatalog] = useState(false);
   const [includeUpdates, setIncludeUpdates] = useState(false);
   const watch = result?.watches.find(w => w.path === folder);
   const path = endpoint + '/' + encodeURIComponent(id);
@@ -80,6 +81,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
       setResult(data);
       const rule = data.watches.find(w => w.path === folder);
       setWatchWords(rule?.keywords?.join('، ') || '');
+      setCatalog(!!rule?.catalog);
       setIncludeUpdates(!!rule?.includeUpdates);
       setRecipientType(rule?.recipient?.type ?? '');
       setRecipientId(rule?.recipient?.id ?? '');
@@ -112,9 +114,9 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
     setError('');
     setNotice('');
     try {
-      const uploaded = await uploadDestinationFile(file, { id, folder, binding: destination.binding }, userId, controller.signal, setPercent);
+      const uploaded = await uploadDestinationFile(file, { id, folder, binding: destination.binding }, userId, controller.signal, setPercent, 'catalog');
       setFile(undefined);
-      setNotice('اكتمل حفظ الملف · ' + (uploaded.storageLocation?.path || file.name));
+      setNotice('أُضيف الملف إلى مكتبة الوسائط وحُفظ في · ' + (uploaded.storageLocation?.path || file.name));
       refresh();
     } catch (error) {
       setError(controller.signal.aborted ? 'توقف الرفع. استأنفه من آخر جزء أكّده الخادم.' : explain(error));
@@ -211,6 +213,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
         </div>
         {file && <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-200 p-2.5 text-sm">
           <span dir="auto" className="break-all">{file.name}</span>
+          {destination.provider === 'dropbox' && !folder && <span>الحفظ في مجلد اليوم داخل وجهة المحطة · سنة / شهر / يوم</span>}
           <progress aria-label="تقدّم الرفع" value={percent} max={100} />
           <span>{percent}%</span>
           {busy && percent === 99 && <span role="status">جارٍ تأكيد الحفظ في وجهة التخزين…</span>}
@@ -280,8 +283,11 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
           <label className="flex min-h-11 items-center gap-2 text-sm">
             <input type="checkbox" checked={includeUpdates} onChange={event => setIncludeUpdates(event.target.checked)} /> تنبيه عند تحديث ملف موجود
           </label>
+          {isAdmin && <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={catalog} onChange={event => setCatalog(event.target.checked)} />إضافة الملفات الجديدة المطابقة من هذا المجلد إلى المكتبة تلقائيًا
+          </label>}
           <button type="button" className={button} disabled={busy || (!!recipientType && !recipientId)} onClick={() => void command('/watch', 'PUT', {
-            folder, enabled: true, kind: fileKind || undefined, keywords: watchWords.split(/[,،]/).map(word => word.trim()).filter(Boolean), includeUpdates, recipient: recipientType ? { type: recipientType, id: recipientId } : undefined,
+            folder, enabled: true, kind: fileKind || undefined, keywords: watchWords.split(/[,،]/).map(word => word.trim()).filter(Boolean), includeUpdates, catalog, recipient: recipientType ? { type: recipientType, id: recipientId } : undefined,
           }, 'فُعّلت تنبيهات الملفات الجديدة في هذا المجلد')}><Bell size={16} aria-hidden /> {watch ? 'حفظ قاعدة التنبيه' : 'متابعة الملفات الجديدة'}</button>
           {watch && <button type="button" className={button} disabled={busy} onClick={() => void command('/watch', 'PUT', { folder, enabled: false }, 'أوقفت متابعة المجلد')}>إيقاف المتابعة</button>}
         </div>}

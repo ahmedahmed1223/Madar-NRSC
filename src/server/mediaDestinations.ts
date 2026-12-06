@@ -9,7 +9,8 @@ import type { Response } from 'express';
 import { createHash } from 'node:crypto';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { UploadError } from './uploads';
+import { UploadError, ALLOWED_UPLOAD_TYPES } from './uploads';
+import { managedMediaReference, registerManagedDestination } from './managedMediaDestination';
 import { writeNotification } from './notifications';
 import { stationGroupsOf, stationsOf, stationScope } from '../shared/stations';
 import { ALL_STORAGE_STATIONS, safeFileName, storageDestinationServesStation, type MediaUploadDefaultScope, type StorageDestinationScope } from '../shared/storage';
@@ -41,7 +42,7 @@ const extensions: Record<DestinationKind, Set<string>> = {
   document: new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt']),
 };
 export interface DestinationRecipient { type: 'user' | 'department'; id: string }
-interface Watch { userId: string; recipient?: DestinationRecipient; kind?: DestinationKind; keywords?: string[]; includeUpdates?: boolean; versions?: Record<string, string>; destinationId: string; path: string; binding: string; seen: string[] }
+interface Watch { catalog?: boolean; userId: string; recipient?: DestinationRecipient; kind?: DestinationKind; keywords?: string[]; includeUpdates?: boolean; versions?: Record<string, string>; destinationId: string; path: string; binding: string; seen: string[] }
 
 export function destinationPath(value: unknown): string {
   if (typeof value !== 'string' || value.length > 1024 || /[\\:\u0000-\u001f]/.test(value) ||
@@ -299,10 +300,10 @@ export async function downloadDestination(d: MediaDestination, folder: string, n
 
 function watches(db: NewsroomDatabase): Watch[] { return JSON.parse(db.getMeta(watchKey) || '[]'); }
 export function watchedFolders(db: NewsroomDatabase, userId: string, destinationId: string) {
-  return watches(db).filter(w => w.userId === userId && w.destinationId === destinationId).map(w => ({ path: w.path, recipient: w.recipient, kind: w.kind, keywords: w.keywords, includeUpdates: w.includeUpdates }));
+  return watches(db).filter(w => w.userId === userId && w.destinationId === destinationId).map(w => ({ path: w.path, recipient: w.recipient, kind: w.kind, keywords: w.keywords, includeUpdates: w.includeUpdates, catalog: w.catalog }));
 }
 
-export async function updateDestinationWatch(db: NewsroomDatabase, d: MediaDestination, userId: string, path: string, enabled: boolean, recipient?: DestinationRecipient, kind?: DestinationKind, keywords?: string[], includeUpdates = false) {
+export async function updateDestinationWatch(db: NewsroomDatabase, d: MediaDestination, userId: string, path: string, enabled: boolean, recipient?: DestinationRecipient, kind?: DestinationKind, keywords?: string[], includeUpdates = false, catalog = false) {
   const files = enabled ? (await listDestination(d, path, db)).filter(e => !e.folder) : [];
   const seen = files.map(e => e.name);
   const versions = includeUpdates ? Object.fromEntries(files.map(file => [file.name, storageFileVersion(file)])) : undefined;
@@ -311,7 +312,7 @@ export async function updateDestinationWatch(db: NewsroomDatabase, d: MediaDesti
     const current = watches(db).filter(w => !(w.userId === userId && w.destinationId === d.id && w.path === path));
     if (enabled) {
       if (current.length >= 60 || current.filter(w => w.userId === userId).length >= 10) throw new UploadError(409, 'بلغت الحد المسموح لمتابعة المجلدات');
-      current.push({ userId, recipient, kind, keywords, includeUpdates, versions, destinationId: d.id, path, binding: destinationBinding(d), seen });
+      current.push({ catalog, userId, recipient, kind, keywords, includeUpdates, versions, destinationId: d.id, path, binding: destinationBinding(d), seen });
     }
     db.setMeta(watchKey, JSON.stringify(current));
   });
@@ -351,6 +352,25 @@ export async function pollMediaDestinations(db: NewsroomDatabase) {
       if (added.length) {
         for (const file of added) {
           const details = destinationChild(watch.path, file.name);
+          if (same.catalog && !previous.has(file.name) && !file.ambiguous && auth.can('system.settings') && auth.can('media.upload') && destinationAllowsNewWork(db, auth, d)) {
+            const ext = file.name.split('.').pop()?.toLowerCase();
+            const mimeType = ext === 'jpeg' ? 'image/jpeg' : Object.entries(ALLOWED_UPLOAD_TYPES).find(([, value]) => value === ext)?.[0];
+            const uploadId = 'upl-watch-' + createHash('sha256').update(JSON.stringify([d.id, same.binding, details])).digest('hex').slice(0, 32);
+            // Locally uploaded files carry their existing upload id in the provider filename.
+            const possibleIds = file.name.startsWith('upl-') ? file.name.split('-').slice(0, -1).map((_, index, pieces) => pieces.slice(0, index + 1).join('-')).reverse() : [];
+            const managed = possibleIds.some(id => {
+              const existing = db.getUpload(id);
+              const ref = existing && managedMediaReference(db, existing);
+              return ref?.binding === same.binding && ref.folder === watch.path && ref.name === file.name;
+            });
+            if (mimeType && !managed && !db.getUpload(uploadId)) {
+              const createdAt = new Date().toISOString();
+              registerManagedDestination(db, { id: uploadId, storedName: uploadId + '.' + ext, originalName: file.name,
+                sizeBytes: file.size, mimeType, uploadedBy: user.id, createdAt, scope: 'media' },
+                { id: d.id, folder: watch.path, binding: same.binding, name: file.name },
+                { ...user, stationId: d.stationId === ALL_STORAGE_STATIONS ? user.stationId : d.stationId }, true);
+            }
+          }
           const hash = createHash('sha256').update(JSON.stringify([d.id, same.binding, details, file.modifiedAt, file.size])).digest('hex');
           const id = 'aud-storage-' + hash;
           if (!db.getRow('auditLogs', id, true)) {

@@ -41,13 +41,13 @@ type Props = CgPanelProps & {
   onStarted: (ids: string[]) => void;
   manual: ReturnType<typeof useCgQuery<{ live?: CgUrgentLive }>>;
   playback: ReturnType<typeof useCgQuery<CgUrgentPlaybackState>>;
-  liveTitle?: string;
+  liveTitle?: string; confirmedTitle?: string;
   hiding: boolean;
   onHideLive: (target: CgUrgentLive) => void;
   onEditLive?: () => void;
 };
 
-export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canEdit, selected, boardReady, onStarted, manual, playback, liveTitle, onEditLive, hiding, onHideLive }: Props) {
+export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canEdit, selected, boardReady, onStarted, manual, playback, liveTitle, confirmedTitle, onEditLive, hiding, onHideLive }: Props) {
   const command = useCgCommand();
   const [mode, setMode] = useState<Mode>('');
   const [review, setReview] = useState<Review | null>(null);
@@ -66,7 +66,14 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
     return () => { window.clearInterval(interval); document.removeEventListener('visibilitychange', update); };
   }, [monitoring]);
   const airFresh = !onAir.error && airReadingIsFresh(onAir.data, now);
-  const showLegacyControls = !linked && !tracked && Boolean(live) && !run;
+  const manualFallback = !tracked && !onAir.data?.tracked && live && !run && !manual.error ? live : undefined;
+  const supportsLayerActions = linked || !!onAir.data?.templateKey;
+  const showLegacyControls = !supportsLayerActions && !!manualFallback;
+  const manualScene = supportsLayerActions && manualFallback ? {
+    layer: manualFallback.layer, key: onAir.data?.templateKey || 'Urgent', name: '', at: 0, hideAt: 0,
+    source: 'manual', by: '',
+  } : undefined;
+  const scene = tracked ?? manualScene;
   const liveLayer = live?.layer;
   const liveItemId = live?.itemId;
   const liveReview = live?.review;
@@ -123,7 +130,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
   const checkedAt = timerTimestamp(onAir.data?.lastReadAt);
   const status = runStateKnown && run ? runStatus
     : !monitoring ? legacyStatus : onAir.pending ? 'جارٍ التحقق من حالة العرض…'
-      : !airFresh ? 'العرض غير مؤكّد' : tracked ? 'على الهواء' : live && !linked ? legacyStatus : 'لا يوجد تشغيل مرصود للعواجل';
+      : manualFallback && statusKnown ? 'عرض يدوي · الطبقة ' + manualFallback.layer : !airFresh ? 'العرض غير مؤكّد' : tracked ? 'على الهواء' : live && !linked ? legacyStatus : 'لا يوجد تشغيل مرصود للعواجل';
   const sceneUnavailable = !canAir ? 'التحكم يتطلب صلاحية البث لهذه المحطة.'
     : run ? 'أوقف الدورة قبل التحكم في مشهد فردي.'
       : !canEdit && tracked ? 'مراجعة تعديل المشهد تتطلب صلاحية تحرير الجرافيك.'
@@ -131,7 +138,7 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           ? 'القراءة قديمة. يتحقق الجسر من المشهد عند مراجعة الإجراء.'
           : 'حدّث حالة العرض للتحقق من المشهد.'
           : !monitoring ? 'لم يُتح الجسر قراءة المشهد. تتوفر أوامر العرض اليدوي عند ظهوره.'
-            : !tracked ? 'لا يوجد مشهد فردي مرصود يمكن التحكم فيه حاليًا.' : '';
+            : !scene ? 'لا يوجد مشهد فردي مرصود يمكن التحكم فيه حاليًا.' : '';
   return <section className={cgPanel} aria-label="تشغيل العواجل">
     <section aria-label="حالة العواجل على الهواء" className="space-y-1.5 rounded-lg bg-slate-50 p-2 sm:p-3">
       <div className={cgRow + ' justify-between'}>
@@ -154,10 +161,11 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           </div>
         </dl>}
         {monitoring && checkedAt && <p className="text-xs text-slate-600">آخر قراءة من الجسر <time dateTime={new Date(checkedAt).toISOString()}><bdi>{timerClock(checkedAt)}</bdi></time></p>}
-        {showLegacyControls && statusKnown && live && <p className="text-sm">عنوان العنصر في الجدول · <bdi>{liveTitle || 'غير ظاهر في الصفحة الحالية'}</bdi></p>}
+        {statusKnown && !run && live && (!tracked || tracked.layer === live.layer) && <div className="min-w-0"><p className="text-xs text-slate-600">{confirmedTitle ? 'النص عند تأكيد العرض' : 'عنوان العنصر في الجدول'}</p><p className="text-base font-bold [overflow-wrap:anywhere]"><bdi>{confirmedTitle || liveTitle || live.itemId}</bdi></p></div>}
       </div>
-      {tracked && <CgUrgentOnAir key={station.id + trackedSceneKey(tracked)} stationId={station.id} scene={tracked}
-        fresh={airFresh} now={now} canEdit={canEdit} canAir={canAir} activeRun={Boolean(run)} blocked={hiding || command.busy || !runStateKnown}
+      {scene && <CgUrgentOnAir key={station.id + trackedSceneKey(scene) + (manualScene ? JSON.stringify([liveItemId, liveReview]) : '')} stationId={station.id} scene={scene}
+        verifyManual={manualScene ? verifyLegacyTimer : undefined}
+        fresh={manualScene ? statusKnown : airFresh} now={now} canEdit={canEdit} canAir={canAir} activeRun={Boolean(run)} blocked={hiding || command.busy || !runStateKnown}
         refresh={refresh} />}
       {showLegacyControls && live && canEdit && <CgUrgentExitTimer key={JSON.stringify([station.id, live.layer, live.itemId, live.review])}
         stationId={station.id} layer={live.layer} verifyTarget={verifyLegacyTimer} statusKnown={statusKnown} canAir={canAir} blocked={command.busy || hiding} refresh={refresh} />}
@@ -182,8 +190,8 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           onClick={() => onHideLive(live)} />
       </div>}
       <div className={cgRow}>
-        {(!tracked || run) && <CgIconButton icon={Pencil} label="تصحيح النص على الهواء" disabled />}
-        {(!tracked || run) && !showLegacyControls && <CgIconButton icon={EyeOff} label="إخفاء العاجل" disabled />}
+        {(!scene || run) && <CgIconButton icon={Pencil} label="تصحيح النص على الهواء" disabled />}
+        {(!scene || run) && !showLegacyControls && <CgIconButton icon={EyeOff} label="إخفاء العاجل" disabled />}
         {!run && <CgIconButton icon={Square} label="إيقاف الدورة" disabled />}
       </div>
       {sceneUnavailable && <p className="text-xs text-slate-600">{sceneUnavailable}</p>}

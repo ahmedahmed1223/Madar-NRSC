@@ -353,7 +353,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           setAtLatest(latest);
           rememberMessagePosition(me, thread.channel, list, latest);
         }}
-        className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-1.5 bg-slate-50">
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5 space-y-2 bg-slate-50">
         {shown.length > 0 && olderState !== 'done' && (
           <div className="text-center">
             <button type="button" disabled={olderState === 'loading'} onClick={loadOlder} className="min-h-9 px-3 rounded-lg text-xs font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50">
@@ -371,16 +371,16 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           return (
             <React.Fragment key={m.id}>
               {newDay && day && (
-                <p className="text-center text-2xs font-bold text-slate-500 py-1">{formatDay(day)}</p>
+                <p className="mx-auto w-fit rounded-full border border-slate-200 bg-white px-3 py-1 text-center text-xs font-semibold text-slate-600">{formatDay(day)}</p>
               )}
               {m.id === firstUnreadId && <p data-chat-unread-start className="flex items-center gap-3 py-1 text-center text-xs font-semibold text-blue-800 before:h-px before:flex-1 before:bg-blue-200 after:h-px after:flex-1 after:bg-blue-200">
                 بداية الرسائل الجديدة
               </p>}
               <div data-chat-message={m.id} className={`flex ${mine ? 'justify-start' : 'justify-end'} ${m.id === focusMessageId ? 'rounded-lg outline-2 outline-blue-600 outline-offset-2' : ''}`}>
-                <div className={`max-w-[85%] sm:max-w-[70%] rounded-xl px-2.5 py-1.5 border ${mine ? 'bg-blue-600 border-blue-600 text-white' : m.isUrgent ? 'bg-red-50 border-red-300 text-red-900' : 'bg-white border-slate-200 text-slate-900'}`}>
+                <div className={`min-w-0 max-w-[90%] sm:max-w-[min(78%,65ch)] rounded-xl px-3 py-2 border ${mine ? 'bg-blue-600 border-blue-600 text-white' : m.isUrgent ? 'bg-red-50 border-red-300 text-red-900' : 'bg-white border-slate-200 text-slate-900'}`}>
                   {!mine && thread.kind !== 'dm' && <p className={'text-2xs font-bold ' + (m.isUrgent ? 'text-red-900' : 'text-slate-600')}>{m.userName}</p>}
                   {m.isUrgent && <span className={`inline-block px-1.5 py-0.5 rounded text-3xs font-bold ${mine ? 'bg-white text-red-700' : 'bg-red-600 text-white'}`}>عاجل</span>}
-                  {m.text && <p dir="auto" className="text-sm whitespace-pre-wrap break-words leading-6">
+                  {m.text && <p dir="auto" className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere] leading-6">
                     {chatTextParts(m.text).map((part, index) => part.href
                       ? <a key={index} href={part.href} dir="ltr" target="_blank" rel="noopener noreferrer"
                         className={'break-all underline underline-offset-2 ' + (mine ? 'text-white' : m.isUrgent ? 'text-red-900' : 'text-blue-800')}>
@@ -527,7 +527,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
             ))}
           </ul>
         )}
-        <div className="flex items-end gap-0.5">
+        <div className="flex items-end gap-0.5 sm:gap-1 rounded-xl border border-slate-300 bg-white sm:p-1 focus-within:border-blue-500">
           <input ref={fileRef} type="file" multiple hidden accept={Object.keys(CHAT_UPLOAD_TYPES).join(',')} onChange={e => addFiles(e.target.files)} />
           <details className="relative shrink-0" onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
@@ -575,7 +575,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
               }
             }}
             placeholder="اكتب رسالة…"
-            className={`${INPUT} min-w-0 resize-none max-h-32 min-h-11`}
+            className={`${INPUT} min-w-0 flex-1 resize-none [field-sizing:content] max-h-32 min-h-11`}
           />
           <label title="رسالة عاجلة (تصل حتى في ساعات الهدوء)" className="relative grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-slate-600 hover:bg-slate-50 focus-within:outline-2 has-checked:bg-red-50 has-checked:text-red-800">
             <input type="checkbox" className="absolute size-11 cursor-pointer opacity-0" checked={urgent} onChange={e => setUrgent(e.target.checked)} />

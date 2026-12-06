@@ -313,7 +313,7 @@ export function addressInRanges(address: string | undefined, ranges: string[]): 
   return false;
 }
 
-/** «2026/11-19/name.ext»: one folder per month, then per day, so the folder stays browsable. */
+/** Legacy layout used by Drive and shared folders. */
 export function datedFolder(at = new Date()): string {
   const y = at.getFullYear();
   const m = String(at.getMonth() + 1).padStart(2, '0');

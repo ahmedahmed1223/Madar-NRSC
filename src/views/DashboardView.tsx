@@ -30,7 +30,7 @@ import { isTaskClosed } from '../shared/taskWorkflow';
 import { assignedWorkOnly, cardAssignedTo, taskAssigneeId } from '../shared/assignedWork';
 import { isCardLate, isStepOpen } from '../shared/productionCards';
 import { isRequestClosed } from '../shared/production';
-import { departmentIdOf } from '../shared/departments';
+import { departmentIdOf, departmentsOf } from '../shared/departments';
 interface DashboardViewProps {
   newsList: NewsItem[];
   breakingNews?: BreakingNews[];
@@ -273,6 +273,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     { id: 'work-log', rows: [] },
   ];
   const overview = visibleOverview.filter(item => canOpen(item.id) || (item.id === 'work-log' && canOpen('work-log-reports')));
+  const hour = Number(stationWorkTime(new Date(referenceTime), stationZone).slice(0, 2));
+  const greeting = hour < 12 ? 'صباح الخير' : 'مساء الخير';
+  const stationName = stations.find(item => item.id === currentUser.stationId)?.name;
+  const departmentName = departmentsOf(apiService.getSettings()).find(item => item.id === userDeptId)?.name;
   const todaySummary = (workFirst
     ? [
         canOpen('tasks') &&
@@ -310,9 +314,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     <div className="@container/dashboard min-w-0 space-y-4 sm:space-y-5">
       <header className="flex flex-col justify-between gap-2.5 border-b border-slate-200 pb-3 @2xl/dashboard:flex-row @2xl/dashboard:items-end">
         <div className="min-w-0 space-y-1">
-          <h1>
-            مرحباً، {currentUser.fullName}
-          </h1>
+          <h1 className="text-xl font-bold leading-relaxed sm:text-2xl">{greeting}، <bdi>{currentUser.fullName}</bdi></h1>
+          {(stationName || departmentName) && <p className="text-sm font-medium text-slate-700">{[stationName, departmentName].filter(Boolean).join(' · ')}</p>}
           {todaySummary && <p className="max-w-2xl text-sm leading-relaxed text-slate-600">{todaySummary}</p>}
           <div className="lg:hidden">
             <StationClock className="flex-wrap" />

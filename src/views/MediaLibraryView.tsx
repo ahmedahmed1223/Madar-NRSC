@@ -747,6 +747,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             disabled={uploadProgress !== null || !!retryFile}
             loading={!storageOptions} failed={storageOptions?.failed}
             primary={destination === 'local' ? { provider: 'local' } : defaultMediaPlace(storage)} />}
+          {!uploaded && selectedStorageDestination?.provider === 'dropbox' && !namedDestination.folder.trim() && <p className="text-sm text-slate-700">سيُنظَّم الملف داخل وجهة المحطة حسب السنة والشهر واليوم.</p>}
           {!uploaded && !destinationId && <MediaUploadDestination value={destination} onChange={setDestination} status={storage}
             disabled={uploadProgress !== null || !!retryFile} share={keepInShare} onShare={setKeepInShare} />}
           {/* File upload */}

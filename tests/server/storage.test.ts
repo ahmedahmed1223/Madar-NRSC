@@ -440,7 +440,7 @@ describe('Dropbox', () => {
     expect(await runStorageSync(server.db, server.config)).toBe(2);
     const paths = [...cloud.dropbox.keys()];
     expect(paths).toHaveLength(2);
-    expect(paths.every((p) => /^\/مدار\/\d{4}\/\d{2}-\d{2}\//.test(p))).toBe(true);
+    expect(paths.every((p) => /^\/مدار\/(?:[^/]+\/)?\d{4}\/\d{2}\/\d{2}\//.test(p))).toBe(true);
     expect(cloud.dropbox.get(paths.find((p) => p.includes('تقرير'))!)!.equals(big)).toBe(true);
 
     const copies = await editor.post('/api/v1/storage/copies').set(H).send({ ids: [smallId, bigId] });
@@ -732,7 +732,7 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
   const bytes = Buffer.from('test bytes');
   for (const id of [firstDestination, dropboxDestination]) {
     const started = await admin.post('/api/v1/media/resumable').set(H).send({
-      name: 'native.mp4', mimeType: 'video/mp4', size: bytes.length, destination: { id, folder: '' },
+      name: 'native.mp4', mimeType: 'video/mp4', size: bytes.length, destination: { id, folder: '' }, ...(id === dropboxDestination && { registerInLibrary: 'catalog' }),
     });
     expect(started.status, started.text).toBe(201);
     const upload = '/api/v1/media/resumable/' + started.body.data.id;
@@ -740,7 +740,12 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
       .set('X-Upload-Offset', '0').set('X-Upload-Sha256', createHash('sha256').update(bytes).digest('hex')).send(bytes)).status).toBe(200);
     const complete = await admin.post(upload + '/complete').set(H);
     expect(complete.status, complete.text).toBe(200);
-    const downloaded = await admin.get(route + '/' + id + '/download').query({ folder: '', name: 'native.mp4' }).buffer(true);
+    if (id === dropboxDestination) {
+      expect(complete.body.data.storageLocation.path).toMatch(/native-dropbox\/main\/\d{4}\/\d{2}\/\d{2}\//);
+      await admin.post(upload + '/complete').set(H).expect(200);
+      expect(server.db.listCollection('media').filter(row => row.d.url === complete.body.data.url)).toHaveLength(1);
+    }
+    const downloaded = await admin.get(complete.body.data.url).buffer(true);
     expect(downloaded.status).toBe(200);
     expect(downloaded.body).toEqual(bytes);
   }

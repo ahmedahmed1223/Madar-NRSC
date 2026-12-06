@@ -342,7 +342,10 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
       </button>
     </div>}
     {page?.coverage === 'provider_index' && <p className="text-sm">يعتمد البحث على فهرس التخزين. قد تتأخر الملفات الجديدة في الظهور.</p>}
-    {page?.checkedAt && <p className="text-sm">آخر قراءة {new Date(page.checkedAt).toLocaleString('ar')}</p>}
+    {page?.checkedAt && <div className="flex flex-wrap items-center gap-2 text-sm">
+      <time dateTime={page.checkedAt}>آخر قراءة {new Date(page.checkedAt).toLocaleString('ar')}</time>
+      <button type="button" className={button} disabled={pending} onClick={() => setRefresh(value => value + 1)}><RefreshCcw size={15} aria-hidden="true" />تحديث النتائج</button>
+    </div>}
     {page && !page.items.length && <p role="status">{page.nextCursor ? 'لا توجد نتائج في هذه الصفحة. تابع إلى الصفحة التالية.' : 'لا توجد نتائج مطابقة.'}</p>}
     {mode === 'storage' && !!page?.items.length && !visibleItems.length && <p role="status">
       لا توجد عناصر من النوع المحدد في هذه الصفحة.

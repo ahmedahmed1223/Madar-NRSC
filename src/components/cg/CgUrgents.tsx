@@ -43,6 +43,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const editable = canEdit && board.data?.revision != null;
   const boardReady = Boolean(board.data && !board.error && (board.data.collectionTotal ?? board.data.total) > 0);
   const editFields = board.data?.fields ?? [];
+  const [lastShow, setLastShow] = useState<{ review: string; headline: string }>();
   const currentLive = manual.data?.live;
   const liveItem = currentLive && board.data?.items.find(item => item.id === currentLive.itemId);
   const knownAir = !manual.error && !manual.pending && !playback.error && !playback.pending;
@@ -102,6 +103,42 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
       await board.refresh();
     }
   });
+  const [deleteNotice, setDeleteNotice] = useState('');
+  const removeSaved = (all: boolean) => command.run(async () => {
+    if (!editable || edit || !knownAir || playback.data?.run) return;
+    const ids = new Set<string>();
+    let revision = board.data!.revision!;
+    let pages = 1;
+    for (let index = 0; index < pages; index++) {
+      const snapshot = await apiFetch<CgPage>(bridgePath(station.id, cgPagePath('/urgent', index)), { cache: 'no-store' });
+      if (snapshot.revision !== revision || snapshot.page !== index) throw new Error('تغيّر الجدول. حدّثه وراجع الاختيار.');
+      pages = snapshot.pageCount;
+      for (const item of snapshot.items) {
+        if (item.id && !aired(item) && (all || selected.includes(item.id))) ids.add(item.id);
+      }
+    }
+    if (!ids.size) { setDeleteNotice('لا توجد عواجل محفوظة قابلة للحذف ضمن الاختيار.'); return; }
+    if (!await confirmDialog({ title: 'حذف العواجل المحفوظة؟', message: 'سيُحذف ' + ids.size + ' من الجدول. العاجل المعروض مستثنى.', confirmLabel: 'تأكيد الحذف', danger: true })) return;
+    let confirmed = 0;
+    try {
+      for (const id of ids) {
+        const [manualState, playState] = await Promise.all([
+          apiFetch<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), { cache: 'no-store' }),
+          apiFetch<CgUrgentPlaybackState>(bridgePath(station.id, '/urgent/playback'), { cache: 'no-store' }),
+        ]);
+        if (manualState.live?.itemId === id || playState.run) throw new Error('تغيّرت حالة الهواء. راجع الجدول مجددًا.');
+        const result = await cgCommand<{ id: string; revision: number }>(station.id, '/urgent', { action: 'remove', revision, id });
+        if (result.id !== id || !Number.isInteger(result.revision) || result.revision <= revision) throw new Error('لم يؤكد الجسر نسخة الجدول الجديدة.');
+        revision = result.revision;
+        confirmed++;
+        setSelected(previous => previous.filter(item => item !== id));
+      }
+      setDeleteNotice('تم حذف ' + confirmed + ' من العواجل المحفوظة.');
+      setPage(0);
+    } catch (error) {
+      throw new Error('تأكّد حذف ' + confirmed + ' من ' + ids.size + '. ' + (error instanceof Error ? error.message : 'حدّث الجدول.'));
+    } finally { await Promise.all([board.refresh(), refreshAir()]); }
+  });
   const closeEdit = () => {
     setEdit(null);
     command.clearError();
@@ -129,7 +166,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   </tr>;
   return <div className="min-w-0 space-y-3">
     <CgUrgentPlayback linked={linked} onAir={onAir} refresh={refreshAir} station={station} canEdit={canEdit} canAir={canAir} selected={selected} boardReady={boardReady}
-      manual={manual} playback={playback} hiding={airCommand.busy} onHideLive={target => void hide(target)} liveTitle={board.error ? undefined : liveItem?.title}
+      manual={manual} playback={playback} hiding={airCommand.busy} onHideLive={target => void hide(target)} liveTitle={board.error ? undefined : liveItem?.title} confirmedTitle={lastShow && lastShow.review === currentLive?.review ? lastShow.headline : undefined}
       onEditLive={!linked && liveItem && currentLive && liveItem.enabled !== false && editable && !edit && !command.busy && !board.error && editFields.length > 0
         ? () => openEdit(liveItem, currentLive.review) : undefined}
       onStarted={ids => setSelected(current => current.filter(id => !ids.includes(id)))} />
@@ -139,6 +176,11 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
         <CgIconButton icon={RefreshCw} label="تحديث الجدول" onClick={() => void board.refresh()} />
         {editable && <button type="button" className={cgPrimary} disabled={!!edit || !editFields.length || command.busy || Boolean(board.error)} onClick={event => openEdit(undefined, undefined, event.currentTarget)}>إضافة عاجل</button>}
       </CgTitle>
+      {editable && boardReady && <div className={cgRow}>
+        <button className={cgButton} disabled={!!edit || command.busy || !selected.length || !knownAir || !!playback.data?.run} onClick={() => void removeSaved(false)}>حذف العواجل المحددة ({selected.length})</button>
+        <button className={cgButton} disabled={!!edit || command.busy || !knownAir || !!playback.data?.run} onClick={() => void removeSaved(true)}>حذف كل العواجل المحفوظة</button>
+      </div>}
+      {deleteNotice && <p role="status">{deleteNotice}</p>}
       <div className="grid gap-2 border-y border-slate-200 bg-slate-50 p-2 @4xl:grid-cols-[minmax(0,1fr)_auto] @4xl:items-end">
         <form className="flex min-w-0 gap-2" onSubmit={event => { event.preventDefault(); setSearch(term.trim()); setPage(0); }}>
           <input aria-label="بحث العواجل" type="search" className={cgInput + ' max-w-sm'} placeholder="ابحث عن عنوان أو نص عاجل"
@@ -280,7 +322,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
       </form>}
     </Modal>
     {manualItem?.item.id && <CgUrgentManual stationId={station.id} itemId={manualItem.item.id} title={manualItem.liveReview ? undefined : manualItem.item.title}
-      mode={manualItem.mode} replacementAvailable={canReplace(manualItem.liveReview)} canAir={canAir && knownAir && !airCommand.busy} onClose={() => setManualItem(null)} refresh={async () => {
+      onConfirmed={(review, headline) => setLastShow({ review, headline })} mode={manualItem.mode} replacementAvailable={canReplace(manualItem.liveReview)} canAir={canAir && knownAir && !airCommand.busy} onClose={() => setManualItem(null)} refresh={async () => {
         await Promise.all([board.refresh(), refreshAir()]);
       }} />}
   </div>;

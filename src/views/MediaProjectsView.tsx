@@ -41,6 +41,7 @@ export interface MediaProjectDraftSession { ownerId: string; draft?: Draft; base
 export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session }: {
   assets: readonly MediaAsset[]; archiveClipAddress?: string; ownerId: string; session: { current: MediaProjectDraftSession | undefined };
 }) {
+  const [projectQuery, setProjectQuery] = useState('');
   const [items, setItems] = useState<MediaProject[]>([]);
   const [draft, setDraft] = useState<Draft | undefined>(() => session.current?.ownerId === ownerId ? session.current.draft : undefined);
   const [baseline, setBaseline] = useState(() => session.current?.ownerId === ownerId ? session.current.baseline : '');
@@ -295,10 +296,12 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     </div>}
     <div className="grid items-start gap-4 xl:grid-cols-[minmax(16rem,1fr)_minmax(0,3fr)]">
       <div className="min-w-0 space-y-4">
+        <label className={label}>البحث في المشاريع الخاصة والمشتركة<input className={field} type="search" value={projectQuery} onChange={event => setProjectQuery(event.target.value)} /></label>
+        {projectQuery && ![...items, ...(shared?.items ?? [])].some(item => matchesQuery(projectQuery, item.title)) && <p role="status">لا يوجد مشروع مطابق.</p>}
         <section aria-labelledby="private-projects" className={panel}>
           <h2 id="private-projects" className="font-bold">مشاريعي الخاصة</h2>
           <button type="button" className={button} onClick={() => void loadLocal()}>تحديث القائمة</button>
-          {items.length ? <ul className="space-y-2">{items.map(item => <li key={item.id}>
+          {items.length ? <ul className="space-y-2">{items.filter(item => matchesQuery(projectQuery, item.title)).map(item => <li key={item.id}>
             <button type="button" className={button + ' w-full justify-start text-start wrap-anywhere'} aria-pressed={draft?.id === item.id}
               onClick={() => void edit({ id: item.id, title: item.title, clips: item.clips, version: item.version })}>{item.title}</button>
           </li>)}</ul> : <p className="text-sm text-slate-600">لا توجد مشاريع خاصة محفوظة.</p>}
@@ -323,7 +326,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
           </form>}
           {sharedFailure && <p role="alert" className="text-sm text-rose-700">{sharedFailure}</p>}
           {sharedFailure && <button type="button" className={button} onClick={() => void loadShared()}>إعادة المحاولة</button>}
-          {!!shared?.items.length && <ul className="space-y-2">{shared.items.map(item => <li key={item.id}>
+          {!!shared?.items.length && <ul className="space-y-2">{shared.items.filter(item => matchesQuery(projectQuery, item.title)).map(item => <li key={item.id}>
             <button type="button" className={button + ' w-full justify-start text-start wrap-anywhere'}
               aria-pressed={draft?.id === item.id} disabled={busy || sharedBusy || !shared.projectTimeline}
               onClick={() => void openShared(item.id)}>{item.title}</button>

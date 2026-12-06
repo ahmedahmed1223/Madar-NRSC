@@ -20,7 +20,7 @@ export function ChatInboxFilters({ value, unread, archived, onChange }: {
   return <div role="group" aria-label="تصفية المحادثات" className="flex gap-1 overflow-x-auto overscroll-x-contain pb-1">
     {filters.map(({ icon: Icon, ...filter }) => <button key={filter.id} type="button" aria-pressed={value === filter.id}
       onClick={() => onChange(filter.id)}
-      className={'inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' + (value === filter.id ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
+      className={'inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border px-2 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ' + (value === filter.id ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
       <Icon size={15} aria-hidden="true" className="shrink-0" />
       <span>{filter.name}{filter.count ? <span className="ms-1 text-3xs tabular-nums">({filter.count > 99 ? '99+' : filter.count})</span> : null}</span>
     </button>)}

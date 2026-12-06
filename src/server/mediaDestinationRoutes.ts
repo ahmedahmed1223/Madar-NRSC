@@ -11,7 +11,7 @@ import type { NewsroomDatabase } from './db';
 import type { ResumableDestination } from './resumableUploads';
 import { MEDIA_FILE_URL_PREFIX, receiveUpload, UploadError } from './uploads';
 import type { AppConfig } from './config';
-import { mediaUploadPersistence, mimeForName } from './storage';
+import { dropboxDayFolder, mediaUploadPersistence, mimeForName } from './storage';
 import { commitManagedMedia, mediaDestinationPlace } from './managedMediaDestination';
 import {
   accessibleDestinations, configuredMediaDestinations, destinationAllowsNewWork, databaseMediaDestinations, linkedMediaAccounts, storeMediaDestinations, changeDestination, destinationAuditEntity, destinationKinds, destinationBinding, destinationFile, destinationPath, downloadDestination, listDestination, streamDestination,
@@ -41,7 +41,13 @@ export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
       const d = requireDestination(db, req.auth!, choice?.id, true);
       const binding = destinationBinding(d);
       if (choice.binding !== undefined && choice.binding !== binding) throw new UploadError(409, 'تغيّرت وجهة التخزين بعد اختيارها. راجع إعدادها قبل الرفع.');
-      return { id: d.id, folder: destinationPath(choice?.folder), binding };
+      const requestedFolder = destinationPath(choice?.folder);
+      let folder = requestedFolder;
+      if (!folder && d.provider === 'dropbox' && (req.body.clientUploadId || req.body.registerInLibrary === true || req.body.registerInLibrary === 'catalog')) {
+        const station = d.stationId === ALL_STORAGE_STATIONS ? req.auth!.user.stationId : d.stationId;
+        folder = dropboxDayFolder(db, d.root, station);
+      }
+      return { id: d.id, folder, binding, ...(folder !== requestedFolder && { requestedFolder }) };
     },
     async complete(choice: ResumableDestination, req: Request, record: import('./db').UploadRecord, localFile: string, registerInLibrary: boolean) {
       const d = requireDestination(db, req.auth!, choice.id, true);
@@ -49,7 +55,7 @@ export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
       const name = await (registerInLibrary ? commitManagedMedia(db, d, choice.folder, localFile, record)
         : uploadToDestination(d, choice.folder, localFile, record.originalName, db));
       audit(req.auth!.user, 'STORAGE_FILE_UPLOAD', destinationAuditEntity, d.id, 'INFO', activityName(choice.folder, name), req.ip);
-      return { url: destinationDownloadUrl(d.id, choice.folder, name), name, location: mediaDestinationPlace(db, d, choice.folder, name) };
+      return { stationId: d.stationId === ALL_STORAGE_STATIONS ? req.auth!.user.stationId : d.stationId, url: destinationDownloadUrl(d.id, choice.folder, name), name, location: mediaDestinationPlace(db, d, choice.folder, name) };
     },
   };
 }
@@ -333,13 +339,15 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       }
       target = { type: recipient.type, id: recipient.id };
     }
-    const { keywords, includeUpdates } = req.body ?? {};
+    const { keywords, includeUpdates, catalog } = req.body ?? {};
     if (keywords !== undefined && (!Array.isArray(keywords) || keywords.length > 20 ||
       keywords.some(word => typeof word !== 'string' || !word.trim() || word.length > 80))) {
       throw new UploadError(400, 'حدد حتى 20 كلمة مفتاحية، بحد أقصى 80 حرفًا لكل كلمة');
     }
     if (includeUpdates !== undefined && typeof includeUpdates !== 'boolean') throw new UploadError(400, 'خيار متابعة النسخ المحدّثة غير صالح');
-    await updateDestinationWatch(db, d, auth.user.id, destinationPath(folder), enabled, target, kind as DestinationKind | undefined, keywords, includeUpdates);
+    if (catalog !== undefined && typeof catalog !== 'boolean') throw new UploadError(400, 'خيار الإضافة للمكتبة غير صالح');
+    if (catalog && !(auth.can('system.settings') && auth.can('media.upload') && destinationAllowsNewWork(db, auth, d))) throw new UploadError(403, 'إضافة مواد المجلد تلقائيًا تتطلب صلاحيات الإعداد والرفع');
+    await updateDestinationWatch(db, d, auth.user.id, destinationPath(folder), enabled, target, kind as DestinationKind | undefined, keywords, includeUpdates, catalog);
     res.json({ data: true });
   });
   router.use((error: unknown, _req: Request, res: import('express').Response, next: import('express').NextFunction) => {

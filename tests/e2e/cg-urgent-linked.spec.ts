@@ -7,6 +7,7 @@ for (const identityMode of ['linked', 'service'] as const) {
     try {
       const requests: Record<string, unknown>[] = [];
       let stale = false;
+      let onlyManual = false;
       let rejectInspection = false;
       let run: { id: string; state: string; step: number; stepCount: number } | undefined;
       let scene = { layer: 7, key: 'Urgent', name: 'قالب البث', at: Date.now() - 1000, hideAt: 0, source: 'Web', by: 'Operator' };
@@ -32,8 +33,9 @@ for (const identityMode of ['linked', 'service'] as const) {
           }
           return route.fulfill({ json: { run } });
         }
+        if (path.endsWith('/urgent/manual') && onlyManual) return route.fulfill({ json: { live: { itemId: 'stored', layer: 7, review: 'manual-scene' } } });
         if (path.endsWith('/on-air')) return route.fulfill({ json: {
-          layer: 7, templateKey: 'Urgent', tracked: scene, lastReadAt: Date.now(), freshUntil: Date.now() + (stale ? -1 : 30_000),
+          layer: 7, templateKey: 'Urgent', tracked: onlyManual ? null : scene, lastReadAt: Date.now(), freshUntil: Date.now() + (stale ? -1 : 30_000),
         } });
         if (path.endsWith('/exit-timer')) {
           if (body?.action === 'inspectExit') return route.fulfill({ json: { plan: { layer: 7, templateKey: 'Urgent', choices: [15], currentHideAt: scene.hideAt } } });
@@ -119,6 +121,15 @@ for (const identityMode of ['linked', 'service'] as const) {
         { action: 'stop', runId: 'cycle-11' },
       ]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      onlyManual = true;
+      await air.getByRole('button', { name: 'تحديث حالة العرض' }).click();
+      await expect(air.getByText('اسم محرر في الجدول', { exact: true })).toBeVisible();
+      rejectInspection = false;
+      await air.getByRole('button', { name: 'تصحيح النص على الهواء' }).click();
+      await expect(page.getByRole('textbox', { name: 'عنوان القالب', exact: true })).toHaveValue('نص الجسر الأول');
+      await page.keyboard.press('Escape');
+      await air.getByRole('button', { name: 'مؤقت خروج العاجل' }).click();
+      await expect(page.getByRole('button', { name: 'مراجعة المؤقّت' })).toBeEnabled();
       expect(errors).toEqual([]);
     } finally {
       await close();
