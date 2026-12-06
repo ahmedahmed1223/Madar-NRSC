@@ -236,23 +236,28 @@ export function databaseAdministrationRouter(options: {
     }));
   }));
 
-  app.post('/api/v1/db/query', dbAdmin, (req, res) => {
+  app.post('/api/v1/db/query', dbAdmin, wrap(async (req, res) => {
     if (!config.enableSqlConsole) throw new HttpError(403, 'وحدة استعلامات SQL معطلة في بيئة الإنتاج (ENABLE_SQL_CONSOLE)', 'DISABLED');
     const query = req.body?.query;
     if (typeof query !== 'string' || !query.trim()) throw new HttpError(400, 'نص الاستعلام مطلوب');
     if (query.length > 16_000) throw new HttpError(400, 'نص الاستعلام أطول من الحد المسموح.');
     try {
-      const result = db.runReadOnlyQuery(query);
-      audit(req.auth!.user, 'DB_QUERY', 'DATABASE', 'newsroom', 'SECURITY', `استعلام قراءة إداري · ${result.rowCount} صف`, req.ip);
+      const result = await databaseWork(() => db.runReadOnlyQuery(query));
+      if (res.destroyed) return;
+      const actor = currentDatabaseActor(req);
+      audit(actor.user, 'DB_QUERY', 'DATABASE', 'newsroom', 'SECURITY', `استعلام قراءة إداري · ${result.rowCount} صف`, req.ip);
       res.json({ success: true, data: result });
     } catch (err: any) {
-      audit(req.auth!.user, 'DB_QUERY_FAILED', 'DATABASE', 'newsroom', 'WARNING', 'تعذّر استعلام القراءة الإداري', req.ip);
+      if (err instanceof HttpError) throw err;
+      if (res.destroyed) return;
+      const actor = currentDatabaseActor(req);
+      audit(actor.user, 'DB_QUERY_FAILED', 'DATABASE', 'newsroom', 'WARNING', 'تعذّر استعلام القراءة الإداري', req.ip);
       res.json({
         success: false,
         data: { columns: ['Error'], values: [[err.message]], rowCount: 0, executionTimeMs: 0, error: err.message },
       });
     }
-  });
+  }));
 
   app.post(
     '/api/v1/db/reset',

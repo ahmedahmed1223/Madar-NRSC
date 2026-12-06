@@ -1,3 +1,4 @@
+import { mp3Fixture, sizedMp4Fixture } from '../uploadFixtures';
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
 
@@ -7,7 +8,7 @@ test('queues multiple encrypted files offline, retains pause on reload, and resu
   });
   const connection = page.context();
   const fullSize = 2 * 1024 * 1024 + 51;
-  const bytes = Buffer.alloc(fullSize, 197);
+  const bytes = sizedMp4Fixture(fullSize, 197);
   const stamp = crypto.randomUUID();
   const longFile = 'field-' + stamp + '.mp4';
   const shortFile = 'paused-' + stamp + '.mp3';
@@ -38,7 +39,7 @@ test('queues multiple encrypted files offline, retains pause on reload, and resu
     await connection.setOffline(true);
     await queue.getByLabel('ملفات الرفع الميداني', { exact: true }).setInputFiles([
       { name: longFile, mimeType: 'video/mp4', buffer: bytes },
-      { name: shortFile, mimeType: 'audio/mpeg', buffer: Buffer.from([16, 19, 22, 25]) },
+      { name: shortFile, mimeType: 'audio/mpeg', buffer: mp3Fixture },
     ]);
     const first = queue.locator('li').filter({ hasText: longFile });
     const second = queue.locator('li').filter({ hasText: shortFile });

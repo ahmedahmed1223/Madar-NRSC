@@ -53,17 +53,24 @@ export function moduleRestrictions(settings: ModuleAccessSettings | undefined, i
     (!scope.departmentId || scope.departmentId === subject.departmentId || scope.descendants && subject.departmentAncestors?.includes(scope.departmentId)))];
 }
 
+function allowsRule(rule: ModuleRule | ModuleScope, subject: ModuleSubject) {
+  if (rule.mode === 'disabled') return false;
+  if (rule.mode !== 'selected') return true;
+  return ('userIds' in rule && rule.userIds?.includes(subject.id)) ||
+    ('roleIds' in rule && !!subject.roleId && rule.roleIds?.includes(subject.roleId)) ||
+    rule.audiences?.some(audience => matchesAudience(audience, subject)) === true;
+}
+
 export function allowsModule(settings: ModuleAccessSettings | undefined, id: ModuleId, user: string | ModuleSubject, roleId?: string, recordStationId?: string): boolean {
   const subject = typeof user === 'string' ? { id: user, roleId } : user;
   const parent = FEATURE_PARENTS[id];
   if (parent && !allowsModule(settings, parent, subject, undefined, recordStationId)) return false;
-  return moduleRestrictions(settings, id, subject, recordStationId).every(rule => {
-    if (rule.mode === 'disabled') return false;
-    if (rule.mode !== 'selected') return true;
-    return ('userIds' in rule && rule.userIds?.includes(subject.id)) ||
-      ('roleIds' in rule && !!subject.roleId && rule.roleIds?.includes(subject.roleId)) ||
-      rule.audiences?.some(audience => matchesAudience(audience, subject)) === true;
-  });
+  return moduleRestrictions(settings, id, subject, recordStationId).every(rule => allowsRule(rule, subject));
+}
+
+/** An attachment may outlive navigation access, but keeps the record's station and department restrictions. */
+export function allowsModuleScopes(settings: ModuleAccessSettings | undefined, id: ModuleId, subject: ModuleSubject, recordStationId?: string): boolean {
+  return moduleRestrictions(settings, id, subject, recordStationId).slice(1).every(rule => allowsRule(rule, subject));
 }
 
 export function moduleAllowsNewWork(settings: ModuleAccessSettings | undefined, id: ModuleId, subject: ModuleSubject, recordStationId?: string): boolean {

@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { sendErrorAfterDrain } from './requestBody';
 
@@ -5,11 +6,26 @@ import { sendErrorAfterDrain } from './requestBody';
  * Fixed-window in-memory rate limiter. Suitable for a single-instance deployment
  * (SQLite already implies one writer process); put a shared limiter at the proxy if scaling out.
  */
-export function createRateLimiter(opts: { windowMs: number; max: number; key: (req: Request) => string; message: string }) {
-  const maxKeys = 10_000;
+const OVERFLOW_BUCKETS = 512;
+
+export function createRateLimiter(opts: { windowMs: number; max: number; key: (req: Request) => string; message: string; maxKeys?: number }) {
+  const maxKeys = opts.maxKeys ?? 10_000;
   const hits = new Map<string, { count: number; resetAt: number }>();
 
+  const salt = randomBytes(16);
+  const overflow = new Map<number, { count: number; resetAt: number }>();
+  let overflowUntil = 0;
   let lastSweep = 0;
+  const overflowEntry = (key: string, now: number) => {
+    if (now >= overflowUntil) {
+      overflow.clear();
+      overflowUntil = now + opts.windowMs;
+    }
+    const bucket = createHmac('sha256', salt).update(key).digest().readUInt16BE(0) % OVERFLOW_BUCKETS;
+    const current = overflow.get(bucket) ?? { count: 0, resetAt: overflowUntil };
+    overflow.set(bucket, current);
+    return current;
+  };
   const purgeExpired = (now: number) => {
     lastSweep = now;
     for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k);
@@ -32,11 +48,14 @@ export function createRateLimiter(opts: { windowMs: number; max: number; key: (r
     let entry = hits.get(key);
     if (!entry || entry.resetAt <= now) {
       if (!entry && hits.size >= maxKeys && now - lastSweep >= 1000) purgeExpired(now);
-      if (!entry && hits.size >= maxKeys) {
-        return rateLimited(req, res, Math.ceil(opts.windowMs / 1000));
+      if (!entry && (hits.size >= maxKeys || now < overflowUntil)) {
+        // Keep existing counters intact and retain the overflow policy for the
+        // whole window. A shared counter can only reduce each client's allowance.
+        entry = overflowEntry(key, now);
+      } else {
+        entry = { count: 0, resetAt: now + opts.windowMs };
+        hits.set(key, entry);
       }
-      entry = { count: 0, resetAt: now + opts.windowMs };
-      hits.set(key, entry);
     }
     entry.count++;
     res.setHeader('RateLimit-Limit', String(opts.max));
@@ -47,5 +66,9 @@ export function createRateLimiter(opts: { windowMs: number; max: number; key: (r
     next();
   };
 
-  return Object.assign(middleware, { reset: () => hits.clear() });
+  return Object.assign(middleware, { reset: () => {
+    hits.clear();
+    overflow.clear();
+    overflowUntil = 0;
+  } });
 }

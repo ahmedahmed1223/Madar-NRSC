@@ -8,14 +8,15 @@ import path from 'path';
 import { stationsOf } from '../shared/stations';
 import { stationWall } from '../shared/stationTime';
 import { stationTimeZone } from '../shared/dates';
-import { Readable } from 'stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Express, NextFunction, Request, Response } from 'express';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase, UploadRecord } from './db';
 import { logger } from './logger';
 import { requirePermission } from './auth';
-import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, mediaUploadIsTrashed, type StagedUploadPersistence, UploadError, uploadsDir } from './uploads';
+import { sha256Of } from './uploadIntegrity';
+import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, mediaUploadIsTrashed, type StagedUploadPersistence, UploadError, uploadsDir, validateUploadSignature } from './uploads';
 import { DropboxClient, DropboxError, authorizeUrl as dropboxAuthorizeUrl, dropboxMissingScope, dropboxPath, exchangeAuthorizationCode, type DropboxCredentials } from './dropbox';
 import { validDropboxAppKey, validDropboxTeamMemberId } from '../shared/dropboxAuthorization';
 import { dropboxTeamDirectory } from './dropboxTeamDirectory';
@@ -336,18 +337,24 @@ async function copyBytes(db: NewsroomDatabase, target: CopyTarget, record: Uploa
     ensureOutsideData(dir);
   }
   const destination = primary ? path.join(dir, name) : uniqueTarget(dir, name);
-  if (primary) {
-    const temporary = path.join(dir, `.${newId('madar-media')}.part`);
+  const temporary = primary ? path.join(dir, `.${newId('madar-media')}.part`) : destination;
+  let copied = false;
+  try {
+    await fs.promises.copyFile(source, temporary, fs.constants.COPYFILE_EXCL);
+    copied = true;
+    const handle = await fs.promises.open(temporary, 'r+');
     try {
-      await fs.promises.copyFile(source, temporary, fs.constants.COPYFILE_EXCL);
-      const handle = await fs.promises.open(temporary, 'r+');
-      try { await handle.sync(); } finally { await handle.close(); }
-      await fs.promises.rename(temporary, destination);
-    } finally {
-      await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
-    }
-  } else {
-    await fs.promises.copyFile(source, destination, fs.constants.COPYFILE_EXCL);
+      await handle.sync();
+      if (record.sizeBytes > 0 && (await handle.stat()).size !== record.sizeBytes) throw new Error('حجم الملف المنسوخ غير مطابق');
+    } finally { await handle.close(); }
+    const [localHash, remoteHash] = await Promise.all([
+      sha256Of(fs.createReadStream(source)), sha256Of(fs.createReadStream(temporary)),
+    ]);
+    if (localHash !== remoteHash) throw new Error('محتوى الملف المنسوخ غير مطابق');
+    if (primary) await fs.promises.rename(temporary, destination);
+  } catch (error) {
+    if (copied) await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
   }
   return path.relative(root, destination).split(path.sep).join('/');
 }
@@ -1098,26 +1105,33 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
     const dir = uploadsDir(config.dataDir);
     await fs.promises.mkdir(dir, { recursive: true });
     const finalPath = path.join(dir, storedName);
-    const tmp = `${finalPath}.part`;
+    const declared = Number(req.get('content-length'));
+    if (declared > config.mediaMaxUploadBytes * 4) {
+      req.resume();
+      throw new HttpError(413, 'الملف أكبر من المسموح');
+    }
+    const tmp = `${finalPath}.${newId('bridge')}.part`;
     let size = 0;
-    await new Promise<void>((resolve, reject) => {
-      const out = fs.createWriteStream(tmp);
-      req.on('data', (chunk: Buffer) => {
+    const limit = new Transform({
+      transform(chunk: Buffer, _encoding, done) {
         size += chunk.length;
         if (size > config.mediaMaxUploadBytes * 4) {
-          req.unpipe(out);
-          out.destroy();
-          reject(new HttpError(413, 'الملف أكبر من المسموح'));
+          done(new HttpError(413, 'الملف أكبر من المسموح'));
+        } else {
+          done(null, chunk);
         }
-      });
-      out.on('error', reject);
-      out.on('finish', resolve);
-      req.pipe(out);
-    }).catch(async (err) => {
-      await fs.promises.rm(tmp, { force: true });
-      throw err;
+      },
     });
-    await fs.promises.rename(tmp, finalPath);
+    try {
+      await pipeline(req, limit, fs.createWriteStream(tmp, { flags: 'wx' }));
+      if (!size || (Number.isFinite(declared) && size !== declared)) throw new HttpError(400, 'حجم الملف المستلم غير مطابق');
+      await validateUploadSignature(tmp, record.mimeType, size);
+      await fs.promises.rename(tmp, finalPath);
+    } catch (error) {
+      await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
+      if (error instanceof UploadError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
     db.updateUploadStorage(record.id, storedName, size);
     db.setUploadEvicted(record.id, false);
     db.finishShareFetch(record.id);

@@ -1,5 +1,6 @@
 import { NoteText } from './NoteText';
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowUpLeft, ListChecks, Pin, PinOff, Plus, StickyNote, X } from 'lucide-react';
 import { useLiveData } from '../../hooks/useLiveData';
 import { authClient } from '../../services/authClient';
@@ -14,13 +15,15 @@ type DockModel = Pick<PersonalNotesModel, 'notes' | 'save' | 'pending'> & {
   open(id?: string): void;
 };
 
-export function PinnedNotesDock({ model }: { model?: DockModel } = {}) {
-  return model ? <NotesDock model={model} /> : <ConnectedNotesDock />;
+type DockSlots = { mobileSlot?: HTMLElement | null; toolbarSlot?: HTMLElement | null };
+
+export function PinnedNotesDock({ model, ...slots }: DockSlots & { model?: DockModel } = {}) {
+  return model ? <NotesDock model={model} /> : <ConnectedNotesDock {...slots} />;
 }
 
-function ConnectedNotesDock() {
+function ConnectedNotesDock(slots: DockSlots) {
   useLiveData(['personalNotes']);
-  return <NotesDock model={{
+  return <NotesDock {...slots} model={{
     notes: apiService.getPersonalNotes(),
     pending: id => dataStore.hasPendingWrite('personalNotes', id),
     save: note => {
@@ -40,21 +43,38 @@ const corners = {
   topEnd: 'top-[max(4rem,env(safe-area-inset-top))] end-3 flex-col items-end',
   topStart: 'top-[max(4rem,env(safe-area-inset-top))] start-3 flex-col items-start',
 };
-type Corner = keyof typeof corners;
+type Corner = keyof typeof corners | 'auto';
+const mobileNavQuery = '(width < 48rem)';
+const matchesMobileNav = () => window.matchMedia(mobileNavQuery).matches;
+function watchMobileNav(callback: () => void) {
+  const query = window.matchMedia(mobileNavQuery);
+  query.addEventListener('change', callback);
+  return () => query.removeEventListener('change', callback);
+}
 
-function NotesDock({ model }: { model: DockModel }) {
+function NotesDock({ model, mobileSlot, toolbarSlot }: DockSlots & { model: DockModel }) {
   const panelId = useId();
   const positionKey = 'madar.notes.corner.' + (authClient.getSession()?.user.id || 'local');
   const [corner, setCorner] = useState<Corner>(() => {
     try {
       const saved = localStorage.getItem(positionKey);
-      if (saved && Object.hasOwn(corners, saved)) return saved as Corner;
+      if (saved && (saved === 'auto' || Object.hasOwn(corners, saved))) return saved as Corner;
     } catch { /* Device storage may be unavailable. */ }
-    return 'bottomEnd';
+    return 'auto';
   });
   const trigger = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   const drag = useNotesDrag(positionKey + '.free', () => setExpanded(false));
+  const mobileNavVisible = useSyncExternalStore(watchMobileNav, matchesMobileNav);
+  const defaultSlot = mobileNavVisible ? mobileSlot : toolbarSlot;
+  const activeSlot = corner === 'auto' && !drag.position ? defaultSlot : null;
+  const inMobileNav = Boolean(activeSlot && mobileNavVisible);
+  const positionMenu = useRef<HTMLSelectElement>(null);
+  const restorePositionFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (restorePositionFocus.current) positionMenu.current?.focus();
+    restorePositionFocus.current = false;
+  }, [activeSlot]);
   const [saving, setSaving] = useState<string | null>(null);
   const pinned = model.notes.filter(note => note.pinned && !note.archived)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
@@ -89,19 +109,29 @@ function NotesDock({ model }: { model: DockModel }) {
     }
   }
 
-  return (
+  const dockClass = !activeSlot
+    ? 'pointer-events-none fixed z-20 flex w-[min(34rem,calc(100vw-1.5rem))] gap-2 ' + corners[corner === 'auto' ? 'bottomEnd' : corner]
+    : inMobileNav ? 'h-full' : 'relative';
+  const panelPosition = !activeSlot ? 'w-full' : inMobileNav
+    ? 'absolute inset-x-3 bottom-full z-10 mx-auto mb-2 max-w-[34rem]'
+    : 'absolute end-0 top-full z-10 mt-2 w-[min(34rem,calc(100vw-1.5rem))]';
+  const dock = (
     <aside aria-label="ملصقاتي"
       onKeyDown={event => { if (event.key === 'Escape' && expanded) { event.stopPropagation(); dismiss(); } }}
-      className={'pinned-notes-dock pointer-events-none fixed z-20 flex w-[min(34rem,calc(100vw-1.5rem))] gap-2 ' + corners[corner]}>
+      className={'pinned-notes-dock ' + dockClass}>
       <button type="button" ref={trigger} aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
-        {...drag.handlers} style={drag.buttonStyle} title="ملاحظاتي · اسحب لتغيير الموضع"
+        {...(!activeSlot ? drag.handlers : {})} style={drag.buttonStyle} title={activeSlot ? 'ملاحظاتي' : 'ملاحظاتي · اسحب لتغيير الموضع'}
         onClick={event => { if (event.detail === 0 || !drag.consumeClick()) setExpanded(!expanded); }}
-        className="pointer-events-auto touch-none select-none cursor-grab active:cursor-grabbing inline-flex min-h-11 min-w-11 max-w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-2 text-sm sm:px-3 font-bold text-slate-900 shadow-md hover:border-blue-500 hover:text-blue-800">
-        <StickyNote className="size-4 shrink-0 text-blue-700" aria-hidden="true" />
-        <span className="sr-only sm:not-sr-only">ملاحظاتي</span>
-        {pinned.length > 0 && <span className="rounded-full bg-blue-100 px-0.5 text-center text-2xs text-blue-900 tabular-nums sm:min-w-5 sm:px-1 sm:text-xs" aria-label={`${pinned.length} مثبتة`}>{pinned.length}</span>}
+        className={inMobileNav
+          ? 'relative flex min-h-[48px] min-w-[44px] w-full flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-2xs font-medium text-slate-600 hover:text-slate-900'
+          : activeSlot
+            ? 'workspace-icon-button relative'
+            : 'pointer-events-auto touch-none select-none cursor-grab active:cursor-grabbing inline-flex min-h-[44px] min-w-[44px] max-w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-2 text-sm sm:px-3 font-bold text-slate-900 shadow-md hover:border-blue-500 hover:text-blue-800'}>
+        <StickyNote className={activeSlot ? 'size-5 shrink-0' : 'size-4 shrink-0 text-blue-700'} aria-hidden="true" />
+        <span className={inMobileNav ? 'max-w-full truncate' : activeSlot ? 'sr-only' : 'sr-only sm:not-sr-only'}>ملاحظاتي</span>
+        {pinned.length > 0 && <span className={'rounded-full bg-blue-100 px-0.5 text-center text-2xs text-blue-900 tabular-nums sm:min-w-5 sm:px-1 sm:text-xs ' + (activeSlot ? 'absolute top-0.5 end-1' : '')} aria-label={`${pinned.length} مثبتة`}>{pinned.length}</span>}
       </button>
-      {expanded && <section style={drag.panelStyle} id={panelId} aria-label="الملاحظات المثبتة" className="pointer-events-auto w-full overflow-hidden rounded-xl bg-white text-slate-900 shadow-xl ring-1 ring-slate-300">
+      {expanded && <section style={drag.panelStyle} id={panelId} aria-label="الملاحظات المثبتة" className={'pointer-events-auto overflow-hidden rounded-xl bg-white text-slate-900 shadow-xl ring-1 ring-slate-300 ' + panelPosition}>
         <header className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-1.5">
           <h2 className="flex min-w-0 items-center gap-1.5 text-sm font-bold"><Pin className="size-4 text-blue-700" aria-hidden="true" /> المثبّتة</h2>
           <div className="flex shrink-0 items-center">
@@ -131,13 +161,16 @@ function NotesDock({ model }: { model: DockModel }) {
           <button type="button" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-blue-800 hover:underline" onClick={() => open()}>
             عرض كل الملاحظات <ArrowUpLeft className="size-4" aria-hidden="true" />
           </button>
-          <label className="text-xs">موضع الزر <select className="min-h-11 rounded px-1" value={drag.position ? 'free' : corner} onChange={event => {
+          <label className="text-xs">موضع الزر <select ref={positionMenu} className="min-h-11 rounded px-1" value={drag.position ? 'free' : corner} onChange={event => {
             const next = event.target.value as Corner;
+            const nextSlot = next === 'auto' ? defaultSlot : null;
+            restorePositionFocus.current = nextSlot !== activeSlot;
             drag.reset();
             setCorner(next);
             try { localStorage.setItem(positionKey, next); } catch { /* Position still applies in this session. */ }
           }}>
             {drag.position && <option value="free">موضع مخصص بالسحب</option>}
+            <option value="auto">الموضع الافتراضي</option>
             <option value="bottomEnd">أسفل اليسار</option><option value="bottomStart">أسفل اليمين</option>
             <option value="topEnd">أعلى اليسار</option><option value="topStart">أعلى اليمين</option>
           </select></label>
@@ -145,4 +178,5 @@ function NotesDock({ model }: { model: DockModel }) {
       </section>}
     </aside>
   );
+  return activeSlot ? createPortal(dock, activeSlot) : dock;
 }

@@ -161,7 +161,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   };
 
   app.disable('x-powered-by');
-  app.set('trust proxy', config.trustProxy);
+  app.set('trust proxy', config.isProduction && config.trustProxy === true ? 'loopback' : config.trustProxy);
   app.use(securityHeaders(config));
   app.use(compression({ filter: (req, res) => !req.path.endsWith('/stream') && compression.filter(req, res) }));
 
@@ -615,6 +615,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     }
     if (!Array.isArray(ops) || ops.length === 0) throw new HttpError(400, 'الطلب لا يحمل أي عملية مزامنة (ops)', 'NO_OPS');
     if (ops.length > MAX_OPS_PER_REQUEST) throw new HttpError(413, 'عدد العمليات في الطلب الواحد كبير جداً');
+    const syncScope = req.body?.syncScope;
+    if (syncScope !== undefined && (syncScope?.userId !== req.auth!.user.id || syncScope?.dbId !== db.dbId)) {
+      throw new HttpError(409, 'تغيّر الحساب أو قاعدة البيانات. تبقى تعديلاتك محفوظة على الجهاز.', 'SYNC_SCOPE_MISMATCH');
+    }
     const offlineWorkspace = req.body?.offlineWorkspace;
     if (offlineWorkspace !== undefined) {
       if (offlineWorkspace?.userId !== req.auth!.user.id || offlineWorkspace?.dbId !== db.dbId) {

@@ -12,6 +12,7 @@ import { hasPreparedOfflineShell } from './services/offlineAirShell';
 import { offlineWorkLogProtection } from './services/offlineWorkLog';
 import { automaticOfflineWorkspaceEnabled, offlineTabForPath, offlineWorkspacePreferenceKey, saveAutomaticOfflineWorkspace,
   type OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
+import { canFocus } from './shared/focus';
 import { useFieldUploadSession } from './components/media/useFieldUploadSession';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 
@@ -60,13 +61,21 @@ export default function AppShell() {
   const phaseRef = useRef<Phase>('checking');
   phaseRef.current = phase;
   const [workLogOpen, setWorkLogOpen] = useState(false);
+  const workLogOpener = useRef<HTMLElement | null>(null);
   const [workLogStarted, setWorkLogStarted] = useState(false);
   const [automaticOffline, setAutomaticOffline] = useState(automaticOfflineWorkspaceEnabled);
   const [workLogStatus, setWorkLogStatus] = useState<OfflineWorkspaceReadiness>('preparing');
   const [offlineTab, setOfflineTab] = useState<OfflinePersonalTab>('achievements');
   const openWorkLog = (tab: OfflinePersonalTab = 'achievements') => {
+    workLogOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setOfflineTab(tab); setWorkLogStarted(true); setWorkLogOpen(true);
   };
+  useEffect(() => {
+    if (workLogOpen) return;
+    const opener = workLogOpener.current;
+    workLogOpener.current = null;
+    if (canFocus(opener)) opener.focus({ preventScroll: true });
+  }, [workLogOpen]);
   const lockWorkLog = () => { setWorkLogOpen(false); setWorkLogStarted(false); setWorkLogStatus('preparing'); };
   const changeAutomaticOffline = useCallback((enabled: boolean) => {
     saveAutomaticOfflineWorkspace(enabled);

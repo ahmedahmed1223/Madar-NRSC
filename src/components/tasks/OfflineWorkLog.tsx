@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { useModalFocus } from '../../hooks/useModalFocus';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { stationWall } from '../../shared/stationTime';
 import { patchWorkLogValues, workLogDateError, workLogEntriesError, workLogFieldVisible } from '../../shared/workLogBatch';
@@ -65,10 +66,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
   useEffect(() => { onReadiness(readiness); }, [readiness, onReadiness]);
 
   useEffect(() => {
-    if (visible) {
-      setTab(initialTab);
-      screenRef.current?.focus({ preventScroll: true });
-    }
+    if (visible) setTab(initialTab);
   }, [visible, initialTab]);
   useEffect(() => {
     if (unlocked && !vault) {
@@ -321,7 +319,9 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
     } finally { setBusy(false); }
   };
 
-  return <section ref={screenRef} tabIndex={-1} dir="rtl" aria-labelledby="offline-workspace-title" className="h-dvh overflow-y-auto bg-slate-50 text-slate-900">
+  useModalFocus(visible, screenRef, { close: () => void leave(close), initialFocus: () => screenRef.current });
+
+  return <section ref={screenRef} tabIndex={-1} dir="rtl" role={visible ? 'dialog' : undefined} aria-modal={visible || undefined} aria-labelledby="offline-workspace-title" className="h-dvh overflow-y-auto bg-slate-50 text-slate-900">
     <div data-offline-workspace-content className="mx-auto grid min-w-0 max-w-2xl gap-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div><h1 id="offline-workspace-title" className="text-xl font-bold">مساحة العمل دون اتصال</h1>

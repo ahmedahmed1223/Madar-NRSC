@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type ErrorRequestHandler, type Request } from 'express';
 import { newId } from '../shared/ids';
-import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, sendErrorAfterDrain, type StagedUploadPersistence, UploadError, uploadsDir } from './uploads';
+import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, sendErrorAfterDrain, type StagedUploadPersistence, UploadError, uploadsDir, validateUploadSignature } from './uploads';
 import type { NewsroomDatabase, UploadRecord } from './db';
 import { logger } from './logger';
 import type { MediaStoragePlace } from '../shared/storage';
@@ -38,11 +38,34 @@ interface Stage {
   mimeType: string;
   size: number;
   offset: number;
+  chunkHashes?: (string | null)[];
   touchedAt: number;
   destination?: ResumableDestination;
   registerInLibrary?: boolean;
   catalog?: boolean;
   completed?: ReturnType<typeof uploaded>;
+}
+
+async function validateStagedChunks(file: string, stage: Stage): Promise<void> {
+  if (!stage.chunkHashes?.length) return;
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(CHUNK_BYTES);
+    for (const [index, expected] of stage.chunkHashes.entries()) {
+      if (expected === null) continue;
+      const start = index * CHUNK_BYTES;
+      const size = Math.min(CHUNK_BYTES, stage.size - start);
+      let received = 0;
+      while (received < size) {
+        const { bytesRead } = await handle.read(buffer, received, size - received, start + received);
+        if (!bytesRead) throw new UploadProgressChanged('ملف الرفع المؤقت غير مكتمل. أعد الرفع.');
+        received += bytesRead;
+      }
+      if (createHash('sha256').update(buffer.subarray(0, size)).digest('hex') !== expected) {
+        throw new UploadProgressChanged('تغيّر محتوى الملف المؤقت. أعد الرفع من البداية.');
+      }
+    }
+  } finally { await handle.close(); }
 }
 
 function safeUploadName(value: unknown) {
@@ -210,7 +233,9 @@ export function createResumableUploadRouter(
     if (actual > stage.offset) fs.truncateSync(temporaryFile, stage.offset);
     fs.writeFileSync(temporaryFile, bytes, { flag: 'a', flush: true });
     const offset = stage.offset + bytes.length;
-    writeStage({ ...stage, offset, touchedAt: Date.now() });
+    // An older stage may have acknowledged chunks before their checksums were persisted.
+    const chunkHashes = stage.chunkHashes ?? Array(Math.floor(stage.offset / CHUNK_BYTES)).fill(null);
+    writeStage({ ...stage, offset, chunkHashes: [...chunkHashes, hash], touchedAt: Date.now() });
     inFlight.delete(stage.id);
     res.json({ data: { offset } });
   });
@@ -227,12 +252,29 @@ export function createResumableUploadRouter(
     const staged = fs.existsSync(part);
     // A prior attempt may have moved the bytes before its database insert completed.
     const awaitingRegistration = staged ? part : target;
-    if (!fs.existsSync(awaitingRegistration) || fs.statSync(awaitingRegistration).size !== stage.size) throw new UploadError(409, 'لم يكتمل رفع الملف بعد');
     const record: UploadRecord = { id: stage.id, storedName, originalName: stage.originalName, mimeType: stage.mimeType, sizeBytes: stage.size, uploadedBy: stage.owner, scope: 'media', createdAt: new Date().toISOString() };
     const destination = persistence?.();
     let completed: UploadRecord;
     inFlight.set(stage.id, req);
     try {
+      try {
+        if (!fs.existsSync(awaitingRegistration) || fs.statSync(awaitingRegistration).size !== stage.size) {
+          throw new UploadProgressChanged('ملف الرفع المؤقت غير مكتمل. أعد الرفع.');
+        }
+        await validateStagedChunks(awaitingRegistration, stage);
+        await validateUploadSignature(awaitingRegistration, stage.mimeType, stage.size);
+      } catch (error) {
+        if (error instanceof UploadProgressChanged || (error instanceof UploadError && error.status === 415)) {
+          // A new attempt must upload fresh bytes instead of reusing this rejected stage.
+          try {
+            if (!staged) fs.rmSync(target, { force: true });
+            removeStage(stage.id);
+          } catch (cleanupError) {
+            logger.warn('invalid upload staging cleanup failed', { id: record.id, error: String(cleanupError) });
+          }
+        }
+        throw error;
+      }
       if (stage.destination) {
         if (!remote) throw new UploadError(409, 'لم تعد وجهة الرفع متاحة');
         writeStage({ ...stage, touchedAt: Date.now() });

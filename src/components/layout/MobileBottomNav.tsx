@@ -10,6 +10,7 @@ interface MobileBottomNavProps {
   onOpenMenu: () => void;
   badgeCounts?: Partial<Record<string, number>>;
   inert?: boolean;
+  notesSlotRef?: React.Ref<HTMLDivElement>;
 }
 
 interface NavItem {
@@ -26,6 +27,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   onOpenMenu,
   badgeCounts = {},
   inert = false,
+  notesSlotRef,
 }) => {
   const canOpen = (screen: string) => RbacService.canOpenScreen(currentUser, screen);
 
@@ -50,7 +52,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     <nav
       aria-label="التنقل السفلي السريع"
       inert={inert || undefined}
-      className="md:hidden shrink-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)] no-print"
+      className="relative md:hidden shrink-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)] no-print"
     >
       <div className="grid grid-flow-col auto-cols-fr items-stretch">
         {items.map(({ id, label, Icon, match }) => {
@@ -82,6 +84,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           );
         })}
 
+        <div ref={notesSlotRef} className="min-w-0 empty:hidden" />
         <button
           type="button"
           onClick={onOpenMenu}

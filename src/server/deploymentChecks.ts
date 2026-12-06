@@ -58,7 +58,7 @@ export function deploymentWarnings(db: NewsroomDatabase, config: AppConfig): Dep
     if (config.seedDemoData) out.push({ level: 'error', text: 'البيانات التجريبية مفعّلة على خادم إنتاج (ALLOW_DEMO_IN_PRODUCTION)؛ كلمة مرور الحسابات التجريبية منشورة في صفحة الدخول.', log: 'demo data is enabled in production (ALLOW_DEMO_IN_PRODUCTION=true): demo accounts share a published password' });
     if (!config.cookieSecure) out.push({ level: 'error', text: 'كوكي الجلسة غير آمنة (COOKIE_SECURE=false)؛ شغّل النظام خلف HTTPS وأعد تفعيلها.', log: 'COOKIE_SECURE=false in production: session cookies travel without HTTPS protection' });
     if (!db.hasStoredSecretsEncryption()) out.push({ level: 'error', text: 'تشفير الأسرار المخزنة غير مفعّل. اضبط STORED_SECRETS_KEY لتشفير مفاتيح الربط والتحقق الثنائي.', log: 'STORED_SECRETS_KEY is not configured: stored integration and TOTP secrets are not encrypted' });
-    if (config.trustProxy === true) out.push({ level: 'error', text: 'الخادم يثق بترويسات جميع الوسطاء. اضبط TRUST_PROXY على عناوين الوسطاء الموثوقين فقط.', log: 'TRUST_PROXY=true accepts forwarded addresses through any proxy; configure trusted proxy addresses' });
+    if (config.trustProxy === true) out.push({ level: 'error', text: 'TRUST_PROXY=true مقيّد بالوسيط المحلي في الإنتاج. اضبط شبكات الوسطاء الموثوقين صراحةً.', log: 'TRUST_PROXY=true is restricted to loopback in production; configure trusted proxy addresses' });
     if (db.engine === 'postgresql' && insecureRemotePostgres(config.database.postgresUrl)) out.push({
       level: 'warning', text: 'اتصال PostgreSQL البعيد لا يفرض TLS. اضبط التشفير وتحقق من شهادة الخادم.',
       log: 'remote PostgreSQL connection does not explicitly require TLS',

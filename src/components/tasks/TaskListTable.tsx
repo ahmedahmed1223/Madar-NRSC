@@ -241,7 +241,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
               type="button"
               disabled={bulkBusy}
               onClick={handleBulkPriority}
-              className="min-h-9 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold disabled:opacity-50"
+              className="min-h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-bold disabled:opacity-50"
             >
               تغيير الأولوية
             </button>
@@ -265,7 +265,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
               type="button"
               disabled={bulkBusy || !bulkAssigneeId}
               onClick={handleBulkReassign}
-              className="min-h-9 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-50"
+              className="min-h-9 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
             >
               إعادة إسناد
             </button>

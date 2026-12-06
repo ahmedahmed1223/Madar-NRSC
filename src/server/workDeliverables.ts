@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { CollectionName } from '../shared/collections';
-import { newId } from '../shared/ids';
 import { deliverablesError, type TaskDeliverable } from '../shared/workContext';
 import type { AuthContext } from './auth';
 import type { AppConfig } from './config';
@@ -11,7 +10,7 @@ import { logger } from './logger';
 import { moduleAllowed } from './moduleAccess';
 import { canRead } from './policy';
 import { SyncReject } from './syncStampers';
-import { UploadError, uploadsDir } from './uploads';
+import { receiveStagedUpload, UploadError, uploadsDir } from './uploads';
 
 type AuthenticatedRequest = Request & { auth?: AuthContext };
 
@@ -52,7 +51,6 @@ export const WORK_UPLOAD_TYPES: Record<string, string> = {
 
 export function isInlineWorkMimeType(mimeType: string): boolean {
   return (
-    mimeType === 'application/pdf' ||
     mimeType.startsWith('image/') ||
     mimeType.startsWith('video/') ||
     mimeType.startsWith('audio/')
@@ -76,81 +74,8 @@ export function receiveWorkUpload(
   maxBytes: number,
   userId: string,
 ): Promise<WorkUploadRecord> {
-  const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-  const ext = Object.prototype.hasOwnProperty.call(WORK_UPLOAD_TYPES, mimeType) ? WORK_UPLOAD_TYPES[mimeType] : undefined;
-  if (!ext) {
-    return Promise.reject(new UploadError(415, 'نوع الملف غير مدعوم'));
-  }
-
-  const declared = Number(req.headers['content-length']);
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    return Promise.reject(new UploadError(413, 'حجم الملف أكبر من الحد المسموح'));
-  }
-
-  let originalName = 'file';
-  try {
-    originalName = decodeURIComponent(String(req.headers['x-file-name'] || 'file'));
-  } catch {
-    // keep default
-  }
-  originalName = path.basename(originalName).replace(/[\u0000-\u001f]/g, '').slice(0, 200) || 'file';
-
-  const dir = uploadsDir(dataDir);
-  fs.mkdirSync(dir, { recursive: true });
-  const id = newId('wupl');
-  const storedName = `${id}.${ext}`;
-  const finalPath = path.join(dir, storedName);
-  const tempPath = `${finalPath}.part`;
-
-  return new Promise<WorkUploadRecord>((resolve, reject) => {
-    let size = 0;
-    let failed = false;
-    const out = fs.createWriteStream(tempPath, { flags: 'wx' });
-
-    const fail = (err: UploadError) => {
-      if (failed) return;
-      failed = true;
-      req.unpipe(out);
-      out.once('close', () => fs.rm(tempPath, { force: true }, () => undefined));
-      out.destroy();
-      reject(err);
-    };
-
-    req.on('data', (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > maxBytes) fail(new UploadError(413, 'حجم الملف أكبر من الحد المسموح'));
-    });
-    req.on('aborted', () => fail(new UploadError(400, 'انقطع رفع الملف')));
-    out.on('error', (err) => {
-      if (failed) return;
-      logger.error('work upload write failed', { error: String(err) });
-      fail(new UploadError(500, 'تعذر حفظ الملف'));
-    });
-    out.on('close', () => {
-      if (failed) return;
-      if (size === 0) {
-        fs.rm(tempPath, { force: true }, () => undefined);
-        return reject(new UploadError(400, 'الملف فارغ'));
-      }
-      const record: WorkUploadRecord = {
-        id,
-        storedName,
-        originalName,
-        mimeType,
-        sizeBytes: size,
-        uploadedBy: userId,
-        createdAt: new Date().toISOString(),
-      };
-      try {
-        fs.renameSync(tempPath, finalPath);
-        db.insertWorkUpload(record);
-        resolve(record);
-      } catch (err) {
-        fs.rm(tempPath, { force: true }, () => undefined);
-        reject(err instanceof UploadError ? err : new UploadError(500, 'تعذر حفظ الملف'));
-      }
-    });
-    req.pipe(out);
+  return receiveStagedUpload(req, dataDir, maxBytes, userId, {
+    prefix: 'wupl', allowed: WORK_UPLOAD_TYPES, insert: (record) => db.insertWorkUpload(record),
   });
 }
 

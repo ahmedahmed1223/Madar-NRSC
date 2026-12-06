@@ -1,3 +1,4 @@
+import { mp3Fixture, sizedMp4Fixture } from '../uploadFixtures';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ it('recovers one field upload across retries and notifies the authorized recipie
   const ownerId = (await owner.get('/api/v1/auth/me')).body.user.id;
   const otherId = (await other.get('/api/v1/auth/me')).body.user.id;
   const headers = { 'X-NRCS-Client': 'web', 'X-Madar-Upload-Owner': ownerId, 'X-Madar-Upload-Database': server.db.dbId };
-  const bytes = Buffer.from([17, 23, 42]);
+  const bytes = mp3Fixture;
   const plan = { name: 'field-only.mp3', mimeType: 'audio/mpeg', size: bytes.length, clientUploadId: randomUUID() };
 
   expect((await other.post(prefix).set(headers).send(plan)).status).toBe(403);
@@ -65,7 +66,7 @@ it('reopens expired field staging from byte zero while keeping the same operatio
   const owner = await loginAgent(server.app, 'producer@akhbar.tv');
   const ownerId = (await owner.get('/api/v1/auth/me')).body.user.id;
   const headers = { 'X-NRCS-Client': 'web', 'X-Madar-Upload-Owner': ownerId, 'X-Madar-Upload-Database': server.db.dbId };
-  const bytes = Buffer.alloc(2 * 1024 * 1024, 19);
+  const bytes = sizedMp4Fixture(2 * 1024 * 1024, 19);
   const last = Buffer.from([29, 31]);
   const plan = { name: 'expired-field.mp4', mimeType: 'video/mp4', size: bytes.length + last.length, clientUploadId: randomUUID() };
   const launched = await owner.post(prefix).set(headers).send(plan);

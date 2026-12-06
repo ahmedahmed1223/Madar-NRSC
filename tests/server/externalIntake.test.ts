@@ -1,3 +1,4 @@
+import { webmFixture } from '../uploadFixtures';
 import request from 'supertest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
@@ -211,7 +212,7 @@ it('attaches external card files as protected deliverables and enforces the atta
   fixture.db.writeRow('productionCards', card.id, card, 0, 'usr-1');
   const issued = await admin.post(prefix + '/links').set(headers).send({ kind: 'work', targetCollection: 'productionCards', targetId: card.id }).expect(200);
   const external = request(fixture.app);
-  await external.post(prefix + '/upload').set({ ...headers, 'X-Madar-Intake': tokenFrom(issued.body.data.path), 'X-File-Name': 'voice.webm', 'Content-Type': 'audio/webm' }).send(Buffer.from('recorded audio')).expect(201);
+  await external.post(prefix + '/upload').set({ ...headers, 'X-Madar-Intake': tokenFrom(issued.body.data.path), 'X-File-Name': 'voice.webm', 'Content-Type': 'audio/webm' }).send(webmFixture).expect(201);
   const saved = fixture.db.getRow('productionCards', card.id)!;
   expect(saved.d.deliverables[0]).toMatchObject({ mimeType: 'audio/webm', uploadedById: 'usr-1' });
   await external.get(saved.d.deliverables[0].url).expect(401);

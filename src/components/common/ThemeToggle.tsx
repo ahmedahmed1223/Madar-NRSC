@@ -10,7 +10,7 @@ const OPTIONS: { id: ThemePreference; label: string; hint: string; icon: typeof 
 ];
 
 /** Day, night, or follow the device (remembered on this device). */
-export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }) => {
+export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = ({ className = '', onDark = false }) => {
   const { mode, preference, setPreference } = useTheme();
   const [open, setOpen] = useState(false);
   const [calm, setCalm] = useState(reducedMotion);
@@ -42,12 +42,14 @@ export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-grid min-h-11 min-w-11 place-items-center rounded-xl text-slate-600 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+        className={'inline-grid min-h-[44px] min-w-[44px] place-items-center rounded-xl transition-colors ' + (onDark
+          ? 'theme-fixed border border-slate-600 bg-slate-900 text-slate-100 hover:bg-slate-700 focus-visible:outline-white'
+          : 'text-slate-600 hover:text-slate-800 hover:bg-slate-100')}
       >
         {mode === 'dark' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
       </button>
       {open && (
-        <div ref={menu} role="menu" aria-label="المظهر" className="theme-options absolute top-full mt-2 end-0 z-50 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 text-right" onKeyDown={event => {
+        <div ref={menu} role="menu" aria-label="المظهر" className="theme-options absolute top-full mt-2 end-0 z-50 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 text-start" onKeyDown={event => {
           if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();

@@ -75,6 +75,22 @@ describe('two-factor login flow', () => {
     expect(ok.status).toBe(200);
   });
 
+  it('accepts a concurrently submitted authenticator code only once', async () => {
+    const { app, db, close } = await createTestServer();
+    try {
+      const email = 'editor@akhbar.tv';
+      const userId = db.getCredentialsByEmail(email)!.userId;
+      const secret = base32Encode(Buffer.from('madar-login-race'));
+      db.setTotp(userId, secret, true);
+      const code = totp(secret);
+      const signIn = () => request(app).post('/api/v1/auth/login').set(H).send({ email, password: DEMO_PASSWORD, totp: code });
+      const replies = await Promise.all([signIn(), signIn()]);
+      expect(replies.map(reply => reply.status).sort()).toEqual([200, 401]);
+      expect(replies.find(reply => reply.status === 401)?.body.code).toBe('TOTP_INVALID');
+      expect(db.listSessions(new Date().toISOString()).filter(item => item.userId === userId)).toHaveLength(1);
+    } finally { close(); }
+  });
+
   it('does not let a client toggle twoFactorEnabled through data sync', async () => {
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     const data = await admin.get('/api/v1/data');
@@ -263,4 +279,15 @@ describe('internal chat', () => {
     const data = await other.get('/api/v1/data');
     expect(data.body.collections.messages.some((m: any) => m.id === 'msg-t1')).toBe(true);
   });
+});
+
+it('rejects a false media declaration without publishing its staged bytes', async () => {
+  const server = await createTestServer();
+  try {
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const before = server.db.uploadsSummary();
+    await editor.post('/api/v1/media/upload').set(H).type('image/png')
+      .set('X-File-Name', 'not-a-picture.png').send(Buffer.from('not a PNG')).expect(415);
+    expect(server.db.uploadsSummary()).toEqual(before);
+  } finally { server.close(); }
 });

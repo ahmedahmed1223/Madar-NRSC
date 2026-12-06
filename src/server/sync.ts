@@ -1,3 +1,4 @@
+import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
@@ -206,6 +207,7 @@ export class SyncService {
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
     if (row.c === 'auditLogs' && row.d && auth.user.role !== 'ADMIN' && auth.user.role !== 'SUPER_ADMIN') {
+      if (row.d.userId !== auth.user.id) return { ...row, d: stationAuditProjection(row.d) };
       const { ipAddress: _address, ...d } = row.d;
       return { ...row, d };
     }
@@ -350,10 +352,11 @@ export class SyncService {
       else [action, details] = ['STATUS_CHANGE', `${title}: ${statusLabel(before.status)} ← ${statusLabel(after.status)}`];
     } else return;
     const id = newId('aud');
+    const stationId = after.stationId ?? before?.stationId;
     this.db.writeRow(
       'auditLogs',
       id,
-      { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, actionType: action, targetEntity: entity, targetId: after.id, severity, details, ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
+      { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, actionType: action, targetEntity: entity, targetId: after.id, severity, details, ...(typeof stationId === 'string' && stationId && { stationId }), ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
       this.db.positionBounds('auditLogs').min - 1,
       null
     );
@@ -667,13 +670,19 @@ export class SyncService {
   }
 
   applyFromRequest(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] | Promise<SyncOpResult[]> {
-    if (this.db.engine !== 'postgresql' || !ops.every(isPersonalSyncOp)) return this.apply(auth, ops, ip);
+    if (this.db.engine !== 'postgresql' || !ops.some(isPersonalSyncOp)) return this.apply(auth, ops, ip);
     if (this.pendingPrivateWrites >= 96) throw new DatabaseMaintenanceBusy('Private workspace writer is busy');
     this.pendingPrivateWrites++;
     const result = this.db.maintenance.background(async () => {
       const run = this.privateWrites.then(async () => {
         const results: SyncOpResult[] = [];
-        for (const op of ops) results.push(await this.applyPersonalOperation(auth, op));
+        for (const op of ops) {
+          if (isPersonalSyncOp(op)) results.push(await this.applyPersonalOperation(auth, op));
+          else {
+            const actor = this.currentSyncActor(auth);
+            results.push(actor ? this.apply(actor, [op], ip)[0] : this.syncSessionChanged());
+          }
+        }
         return results;
       });
       this.privateWrites = run.then(() => {}, () => {});
@@ -685,16 +694,23 @@ export class SyncService {
     }).finally(() => { this.pendingPrivateWrites--; });
   }
 
+  private currentSyncActor(auth: AuthContext) {
+    const session = this.db.getSession(auth.sessionId);
+    const user = this.db.getRow('users', auth.user.id)?.d;
+    if (!session || session.userId !== auth.user.id || Date.parse(session.expiresAt) <= Date.now() ||
+        !user || user.isActive === false || user.deletedAt || this.db.getCredentials(user.id)?.mustChangePassword) return null;
+    return buildAuthContext(this.db, user, session.id);
+  }
+
+  private syncSessionChanged(): SyncOpResult {
+    return { ok: false, code: 'FORBIDDEN', message: 'انتهت الجلسة أو تغيّرت صلاحيات الحساب' };
+  }
+
   private async applyPersonalOperation(auth: AuthContext, op: PersonalSyncOp): Promise<SyncOpResult> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const rev = this.db.currentRev();
-      const session = this.db.getSession(auth.sessionId);
-      const user = this.db.getRow('users', auth.user.id)?.d;
-      if (!session || session.userId !== auth.user.id || Date.parse(session.expiresAt) <= Date.now() ||
-          !user || user.isActive === false || user.deletedAt || this.db.getCredentials(user.id)?.mustChangePassword) {
-        return { ok: false, code: 'FORBIDDEN', message: 'انتهت الجلسة أو تغيّرت صلاحيات الحساب' };
-      }
-      const actor = buildAuthContext(this.db, user, session.id);
+      const actor = this.currentSyncActor(auth);
+      if (!actor) return this.syncSessionChanged();
       const prepared = preparePersonalMutation(this.db, actor, op, MAX_ENTITY_BYTES);
       if ('result' in prepared) {
         const { result } = prepared;
@@ -703,7 +719,7 @@ export class SyncService {
         }
         return result.ok ? { ok: true, row: this.readableRow(actor, result.row) } : result;
       }
-      const row = await this.db.commitPersonalMutation(rev, prepared.mutation, user.id, session.id);
+      const row = await this.db.commitPersonalMutation(rev, prepared.mutation, actor.user.id, actor.sessionId);
       if (row) {
         changeBus.emit('rev', this.db.currentRev(), [op.c]);
         return { ok: true, row: this.readableRow(actor, row) };

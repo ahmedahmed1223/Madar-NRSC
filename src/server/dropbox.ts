@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { createHash, type Hash } from 'node:crypto';
 import { logger } from './logger';
 import { validDropboxTeamMemberId } from '../shared/dropboxAuthorization';
 
@@ -66,6 +67,27 @@ function teamTokenNeedsMember(error: unknown): boolean {
 }
 
 const CHUNK = 8 * 1024 * 1024;
+const CONTENT_HASH_BLOCK = 4 * 1024 * 1024;
+
+function appendContentHash(whole: Hash, data: Buffer): string {
+  const part = createHash('sha256');
+  for (let offset = 0; offset < data.length; offset += CONTENT_HASH_BLOCK) {
+    const block = createHash('sha256').update(data.subarray(offset, offset + CONTENT_HASH_BLOCK)).digest();
+    part.update(block);
+    whole.update(block);
+  }
+  return part.digest('hex');
+}
+
+async function verifiedUpload(response: Response, size: number, expectedHash: string): Promise<DropboxEntry> {
+  const metadata = await response.json();
+  const entry = toEntry(metadata);
+  if (!entry.path || entry.size !== size || metadata.content_hash !== expectedHash) {
+    throw new DropboxError(502, 'لم يؤكد Dropbox سلامة محتوى الملف المرفوع');
+  }
+  return entry;
+}
+
 const SINGLE_UPLOAD_LIMIT = 16 * 1024 * 1024;
 
 export { DROPBOX_AUTHORIZE_URL, dropboxAuthorizationUrl as authorizeUrl } from '../shared/dropboxAuthorization';
@@ -347,38 +369,50 @@ export class DropboxClient {
   /** Uploads a local file; Dropbox renames on a clash. Returns the stored path. */
   async upload(localPath: string, remotePath: string, size: number, autorename = true): Promise<DropboxEntry> {
     const commit = { path: remotePath, mode: 'add', autorename, mute: true };
+    const digest = createHash('sha256');
     if (size <= SINGLE_UPLOAD_LIMIT) {
+      const body = await fs.promises.readFile(localPath);
+      if (body.length !== size) throw new DropboxError(500, 'تغيّر حجم الملف قبل اكتمال الرفع');
+      const contentHash = appendContentHash(digest, body);
       const res = await this.storageRaw(`${this.hosts.content}/2/files/upload`, {
-        headers: { 'content-type': 'application/octet-stream', 'dropbox-api-arg': headerJson(commit) },
-        body: await fs.promises.readFile(localPath),
+        headers: { 'content-type': 'application/octet-stream', 'dropbox-api-arg': headerJson({ ...commit, content_hash: contentHash }) },
+        body,
       });
-      return toEntry(await res.json());
+      return verifiedUpload(res, size, digest.digest('hex'));
     }
     const handle = await fs.promises.open(localPath, 'r');
     try {
+      if ((await handle.stat()).size !== size) throw new DropboxError(500, 'تغيّر حجم الملف قبل اكتمال الرفع');
       const buffer = Buffer.alloc(CHUNK);
+      // Full chunks must end on a Dropbox content-hash block boundary.
       const readAt = async (offset: number) => {
-        const { bytesRead } = await handle.read(buffer, 0, Math.min(CHUNK, size - offset), offset);
-        if (!bytesRead) throw new DropboxError(500, 'انتهى الملف قبل اكتمال الرفع');
-        return Buffer.from(buffer.subarray(0, bytesRead));
+        const length = Math.min(CHUNK, size - offset);
+        let received = 0;
+        while (received < length) {
+          const { bytesRead } = await handle.read(buffer, received, length - received, offset + received);
+          if (!bytesRead) throw new DropboxError(500, 'انتهى الملف قبل اكتمال الرفع');
+          received += bytesRead;
+        }
+        return buffer.subarray(0, length);
       };
       const octet = (arg: unknown) => ({ 'content-type': 'application/octet-stream', 'dropbox-api-arg': headerJson(arg) });
       const first = await readAt(0);
-      const started = await this.storageRaw(`${this.hosts.content}/2/files/upload_session/start`, { headers: octet({ close: false }), body: first });
+      const started = await this.storageRaw(`${this.hosts.content}/2/files/upload_session/start`, { headers: octet({ close: false, content_hash: appendContentHash(digest, first) }), body: first });
       const sessionId = String((await started.json()).session_id);
       let offset = first.length;
       // Every chunk but the last is appended; the last one travels with the commit.
       while (true) {
         const chunk = offset < size ? await readAt(offset) : Buffer.alloc(0);
+        const contentHash = appendContentHash(digest, chunk);
         if (offset + chunk.length >= size) {
           const res = await this.storageRaw(`${this.hosts.content}/2/files/upload_session/finish`, {
-            headers: octet({ cursor: { session_id: sessionId, offset }, commit }),
+            headers: octet({ cursor: { session_id: sessionId, offset }, commit, content_hash: contentHash }),
             body: chunk,
           });
-          return toEntry(await res.json());
+          return verifiedUpload(res, size, digest.digest('hex'));
         }
         await this.storageRaw(`${this.hosts.content}/2/files/upload_session/append_v2`, {
-          headers: octet({ cursor: { session_id: sessionId, offset }, close: false }),
+          headers: octet({ cursor: { session_id: sessionId, offset }, close: false, content_hash: contentHash }),
           body: chunk,
         });
         offset += chunk.length;

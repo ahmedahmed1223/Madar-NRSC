@@ -640,6 +640,7 @@ export interface AuditLog {
   severity?: 'INFO' | 'WARNING' | 'SECURITY' | string;
   details: string;
   ipAddress?: string;
+  stationId?: string;
   timestamp?: string;
   createdAt?: string;
 }

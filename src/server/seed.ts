@@ -1,3 +1,4 @@
+import { recoverExpiredFirstPassword, trackFirstTemporaryPassword } from './bootstrapPassword';
 import type { User } from '../types/index';
 import { CollectionName, SINGLETON_ID } from '../shared/collections';
 import { DEFAULT_ROLE_DEFINITIONS } from '../shared/rbac';
@@ -404,7 +405,11 @@ function reconcileTwoFactorFlags(db: NewsroomDatabase) {
 
 /** Guarantees at least one account can sign in on a fresh installation. */
 async function ensureAdministrator(db: NewsroomDatabase, config: AppConfig) {
-  if (db.countCredentials() > 0 || browserSetupAvailable(db, config)) return;
+  if (db.countCredentials() > 0) {
+    await recoverExpiredFirstPassword(db, config);
+    return;
+  }
+  if (browserSetupAvailable(db, config)) return;
 
   const email = (config.admin.email || 'admin@madar.local').toLowerCase();
   const generated = !config.admin.password;
@@ -433,12 +438,13 @@ async function ensureAdministrator(db: NewsroomDatabase, config: AppConfig) {
     }
     // Whether generated or taken from ADMIN_PASSWORD (which stays in a file on disk), it is changed at first sign-in.
     db.setPassword(userId, email, hash, true);
+    if (generated) trackFirstTemporaryPassword(db, config, userId);
     closeBrowserSetup(db);
   });
 
   if (generated) {
     // Printed exactly once; the admin is forced to change it at first sign-in.
-    logger.warn('initial administrator created with a generated password (change it at first login)', {
+    logger.warn('initial administrator created with an expiring password (change it at first login)', {
       email,
       password,
     });

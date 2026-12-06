@@ -10,6 +10,7 @@ import {
   collectionForStorageKey,
 } from '../shared/collections';
 import { ApiError, apiFetch } from './http';
+import { migrateLegacyOutbox, newOutboxToken, syncScopeKey, updateOutbox, withOutboxLock, type OutboxEntry, type SyncScope } from './dataSyncOutbox';
 import { moduleForCollection, moduleForRecord, MODULE_UNAVAILABLE, type ModuleAvailability } from '../shared/moduleAccess';
 
 interface RowMeta {
@@ -114,31 +115,27 @@ type AttemptResult = 'ok' | 'again' | 'network' | 'server' | 'auth' | 'idle';
 
 type Listener = (event: DataStoreEvent) => void;
 
-interface PersistedPending {
-  userId: string;
-  ops: SyncOp[];
+interface PendingWrite {
+  token: string;
+  c: CollectionName;
+  id: string;
+  op: SyncOp['op'];
+  baseV?: number;
+  sent?: SyncOp;
 }
 
-const PENDING_KEY = 'nrcs_pending_sync_v3';
+interface PendingStorage {
+  scope: SyncScope;
+  saved: Map<string, SyncOp>;
+  writes: Promise<void>;
+  backlog: number;
+}
+
+const SCOPE_WARNING = 'تغيّر الحساب أو قاعدة البيانات. بقيت التعديلات المعلّقة مرتبطة بمصدرها.';
 const JOURNAL_KEY = 'nrcs_recent_writes_v1';
 const accountStorageKey = (key: string, userId: string) => `${key}:${userId}`;
 
-function readAccountStorage<T extends { userId: string }>(key: string, userId: string): T | null {
-  const accountKey = accountStorageKey(key, userId);
-  const value: T | null = JSON.parse(localStorage.getItem(accountKey) || 'null');
-  if (value?.userId === userId) return value;
-  const legacy = localStorage.getItem(key);
-  const previous: T | null = JSON.parse(legacy || 'null');
-  if (previous?.userId !== userId) return null;
-  // A failed migration must leave the only durable copy available for this employee.
-  try {
-    localStorage.setItem(accountKey, legacy!);
-    localStorage.removeItem(key);
-  } catch {
-    // Recovery can proceed in memory, even when the browser refuses the new key.
-  }
-  return previous;
-}
+const scopedJournalKey = (userId: string, dbId: string) => accountStorageKey(JOURNAL_KEY, syncScopeKey({ userId, dbId }));
 /** Writes the server confirmed recently, kept to resend if it later answers from older data. */
 const JOURNAL_MS = 30 * 60_000;
 const JOURNAL_MAX = 300;
@@ -202,8 +199,8 @@ export class DataStore {
   private collectionHydrations = new Map<CollectionName, Promise<void>>();
   private collectionSearchWindows = new Map<CollectionName, CollectionSearchWindow>();
   private searchGenerations = new Map<CollectionName, number>();
-  private dirty = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete'; baseV?: number }>();
-  private inFlight = new Map<string, { c: CollectionName; id: string; op: 'upsert' | 'delete'; baseV?: number }>();
+  private dirty = new Map<string, PendingWrite>();
+  private inFlight = new Map<string, PendingWrite>();
   private listeners = new Set<Listener>();
   private rev = 0;
   private accessRevision?: string;
@@ -248,7 +245,7 @@ export class DataStore {
     const k = keyOf(c, id);
     if (!this.hasPendingWrite(c, id)) return Promise.resolve({ ok: true });
     // No connection: say so at once instead of waiting; the write stays queued on this device.
-    if (this.waitingForConnection()) return Promise.resolve(this.offlineWriteOutcome());
+    if (this.waitingForConnection()) return this.pendingStorage?.writes.then(() => this.offlineWriteOutcome()) ?? Promise.resolve(this.offlineWriteOutcome());
     return new Promise((resolve) => {
       const done = (o: WriteOutcome) => {
         clearTimeout(timer);
@@ -281,7 +278,11 @@ export class DataStore {
   }
 
   /** Every write still waiting is kept on this device: tell its form now. */
-  private settleAllWaitersQueued() {
+  private async settleAllWaitersQueued() {
+    const lifecycle = this.lifecycle;
+    const userId = this.userId;
+    await this.pendingStorage?.writes;
+    if (!this.isCurrent(lifecycle, userId)) return;
     for (const k of [...this.waiters.keys()]) this.settleWaiters(k, this.offlineWriteOutcome());
   }
 
@@ -330,7 +331,7 @@ export class DataStore {
   }
 
   pendingCount() {
-    return this.dirty.size + this.inFlight.size;
+    return this.dirty.size + this.inFlight.size + (this.pendingStorage?.backlog ?? 0);
   }
 
   isServerOnline() {
@@ -526,7 +527,7 @@ export class DataStore {
   // --- Lifecycle -------------------------------------------------------------
 
   private starting: Promise<void> | null = null;
-  private pendingLoaded = false;
+  private pendingStorage: PendingStorage | null = null;
   private pendingStorageFailed = false;
 
   /** Idempotent per user (React StrictMode mounts effects twice in development). */
@@ -538,12 +539,9 @@ export class DataStore {
     this.lifecycleController = new AbortController();
     this.userId = userId;
     this.starting = (async () => {
-      this.loadJournal();
       this.watchConnectivity();
       await this.bootstrap(lifecycle, userId);
       if (!this.isCurrent(lifecycle, userId)) return;
-      this.pendingLoaded = true;
-      this.replayPersistedPending();
       this.connectRealtime();
     })().catch((err) => {
       if (!this.isCurrent(lifecycle, userId)) return;
@@ -558,7 +556,7 @@ export class DataStore {
   }
 
   stop() {
-    if (this.pendingLoaded && this.pendingCount() > 0) this.persistPending();
+    for (const key of [...this.waiters.keys()]) this.settleWaiters(key, { ok: false, pending: true });
     this.lifecycle++;
     this.lifecycleController?.abort();
     this.lifecycleController = null;
@@ -590,7 +588,9 @@ export class DataStore {
     this.ready = false;
     this.userId = null;
     this.starting = null;
-    this.pendingLoaded = false;
+    this.pendingStorage = null;
+    this.dbId = null;
+    this.dbSwitched = false;
     this.pendingStorageFailed = false;
     this.rev = 0;
     this.accessRevision = undefined;
@@ -602,7 +602,21 @@ export class DataStore {
     const signal = this.lifecycleController?.signal;
     const res = await this.request<{ rev: number; dbId?: string; access?: string; modules?: ModuleAvailability; collections: Partial<Record<CollectionName, EntityRow[]>>; windows?: Partial<Record<CollectionName, CollectionWindow>> }>('/api/v1/data', { signal });
     if (!this.isCurrent(lifecycle, userId)) return;
+    const scope = res.dbId ? { userId, dbId: res.dbId } : null;
+    if (this.journalDbId !== (scope?.dbId ?? null)) this.loadJournal(scope?.dbId ?? null);
+    const nextScopeKey = scope && syncScopeKey(scope);
+    const storageChanged = typeof window !== 'undefined' &&
+      nextScopeKey !== (this.pendingStorage && syncScopeKey(this.pendingStorage.scope));
+    if (storageChanged) {
+      this.ready = false;
+      for (const key of [...this.waiters.keys()]) this.settleWaiters(key, { ok: false, pending: true, message: SCOPE_WARNING });
+      this.dirty.clear();
+      this.inFlight.clear();
+      this.pendingStorage = scope && { scope, saved: new Map(), writes: Promise.resolve(), backlog: 0 };
+      this.pendingStorageFailed = false;
+    }
     this.checkDb(res.dbId);
+    this.dbSwitched = false;
     this.accessRevision = res.access;
     this.modules = res.modules;
     this.collectionWindows = new Map(Object.entries(res.windows || {}) as [CollectionName, CollectionWindow][]);
@@ -638,14 +652,27 @@ export class DataStore {
       }
     }
     this.rev = res.rev;
-    this.ready = true;
-    this.recoverRecentWrites(res.rev, res.dbId ?? null);
     for (const { c, id, m } of pending) {
       if (!this.meta.has(c)) continue;
       this.replaceLocal(c, { c, id, v: m.v, p: m.p, d: JSON.parse(m.json) });
     }
+    if (storageChanged && this.pendingStorage) {
+      const storage = this.pendingStorage;
+      try {
+        const entries = await migrateLegacyOutbox(storage.scope);
+        if (!this.isCurrent(lifecycle, userId) || storage !== this.pendingStorage) return;
+        this.replayOutbox(storage, entries);
+      } catch {
+        if (!this.isCurrent(lifecycle, userId) || storage !== this.pendingStorage) return;
+        this.reportStorageFailure();
+      }
+    }
+    this.ready = true;
+    this.recoverRecentWrites(res.rev, res.dbId ?? null);
     if (this.journal.size !== journalSize) this.persistJournal();
-    if (pendingKeys.length) this.persistPending();
+    if (this.pendingCount() || pendingKeys.length || this.pendingStorage?.saved.size) this.persistPending();
+    if (this.dirty.size) this.scheduleFlush(0);
+    this.emitStatus();
   }
 
   private watchConnectivity() {
@@ -661,7 +688,7 @@ export class DataStore {
       this.eventSource?.close();
       this.eventSource = null;
       this.setOnline(false);
-      this.settleAllWaitersQueued();
+      void this.settleAllWaitersQueued();
       if (this.dirty.size > 0 || this.inFlight.size > 0) this.scheduleRetry();
       this.emitStatus();
       return;
@@ -671,7 +698,7 @@ export class DataStore {
     this.failures = 0;
     this.clearRetry();
     if (this.realtime && !this.eventSource) this.openStream();
-    if (this.dirty.size > 0) this.scheduleFlush(Math.round(this.random() * RETRY_BASE_MS));
+    if (this.dirty.size > 0 || this.pendingStorage) this.scheduleFlush(Math.round(this.random() * RETRY_BASE_MS));
     void this.pull();
     this.emitStatus();
   }
@@ -843,7 +870,7 @@ export class DataStore {
   }
 
   private markDirty(c: CollectionName, id: string, op: 'upsert' | 'delete', baseV?: number) {
-    this.dirty.set(keyOf(c, id), baseV !== undefined ? { c, id, op, baseV } : { c, id, op });
+    this.dirty.set(keyOf(c, id), { token: newOutboxToken(), c, id, op, baseV });
   }
 
   // --- Push -----------------------------------------------------------------
@@ -912,7 +939,7 @@ export class DataStore {
    */
   private runOnce(): Promise<void> {
     if (this.syncing) return this.syncing;
-    if (!this.ready || this.dirty.size === 0) return Promise.resolve();
+    if (!this.ready || this.dbSwitched || (this.dirty.size === 0 && !this.pendingStorage)) return Promise.resolve();
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
@@ -923,7 +950,7 @@ export class DataStore {
     const userId = this.userId;
     const signal = this.lifecycleController?.signal;
     let pending: Promise<void>;
-    pending = this.sendBatch(lifecycle, userId, signal)
+    pending = this.syncOutbox(lifecycle, userId, signal)
       .then((r) => {
         result = r;
       })
@@ -943,10 +970,10 @@ export class DataStore {
       case 'ok':
         this.failures = 0;
         this.lastFailure = null;
-        if (this.dirty.size > 0) this.scheduleFlush(0);
+        if (this.dirty.size > 0 || this.pendingStorage?.backlog) this.scheduleFlush(0);
         break;
       case 'again':
-        if (this.dirty.size > 0) this.scheduleFlush(0);
+        if (this.dirty.size > 0 || this.pendingStorage?.backlog) this.scheduleFlush(0);
         break;
       case 'network':
       case 'server':
@@ -990,7 +1017,7 @@ export class DataStore {
         await this.nextAttempt(remaining);
         continue;
       }
-      if (!this.ready || this.dirty.size === 0) break;
+      if (!this.ready || this.dbSwitched || (this.dirty.size === 0 && !this.pendingStorage?.backlog)) break;
       await this.runOnce();
     }
     return this.pendingCount() === 0;
@@ -1003,27 +1030,75 @@ export class DataStore {
    */
   async flush(opts: { force?: boolean } = {}): Promise<void> {
     if (this.syncing) await this.syncing;
-    if (!this.ready || this.dirty.size === 0) return;
+    if (!this.ready || this.dbSwitched || (this.dirty.size === 0 && !this.pendingStorage)) return;
     if (!opts.force && (!this.connectivity.isOnline() || this.retryTimer)) return;
     await this.runOnce();
   }
 
+  private async syncOutbox(lifecycle: number, userId: string | null, signal?: AbortSignal): Promise<AttemptResult> {
+    const storage = this.pendingStorage;
+    if (!storage) return this.sendBatch(lifecycle, userId, signal);
+    try {
+      const result = await withOutboxLock(storage.scope, signal, async () => {
+        try {
+          // A local save can land while this tab waits for the read. Recheck before pruning.
+          while (this.isCurrent(lifecycle, userId) && this.pendingStorage === storage && !this.dbSwitched) {
+            const writes = storage.writes;
+            await writes;
+            const entries = await migrateLegacyOutbox(storage.scope);
+            if (!this.isCurrent(lifecycle, userId) || this.pendingStorage !== storage || this.dbSwitched) return 'idle' as const;
+            if (storage.writes !== writes) continue;
+            if (this.replayOutbox(storage, entries)) await this.bootstrap(lifecycle, userId!);
+            if (this.pendingStorage !== storage || this.dbSwitched) return 'idle' as const;
+            const persisted = this.persistPending();
+            await persisted;
+            if (storage.writes !== persisted) continue;
+            return this.sendBatch(lifecycle, userId, signal);
+          }
+          return 'idle' as const;
+        } catch {
+          if (!this.isCurrent(lifecycle, userId) || this.pendingStorage !== storage || this.dbSwitched) return 'idle' as const;
+          this.reportStorageFailure();
+          return storage.saved.size ? 'server' as const : this.sendBatch(lifecycle, userId, signal);
+        }
+      });
+      return result ?? 'server';
+    } catch {
+      if (!this.isCurrent(lifecycle, userId) || this.pendingStorage !== storage || this.dbSwitched) return 'idle';
+      this.reportStorageFailure();
+      await storage.writes;
+      if (!navigator.locks && !storage.saved.size && this.pendingStorage === storage) {
+        return this.sendBatch(lifecycle, userId, signal);
+      }
+      return 'server';
+    }
+  }
+
   /** One request with the next batch of dirty rows; never throws. */
   private async sendBatch(lifecycle: number, userId: string | null, signal?: AbortSignal): Promise<AttemptResult> {
-    if (!this.isCurrent(lifecycle, userId)) return 'idle';
+    if (!this.isCurrent(lifecycle, userId) || this.dbSwitched) return 'idle';
+    const storage = this.pendingStorage;
     const entries = [...this.dirty.entries()].slice(0, this.singleOps > 0 ? 1 : BATCH_SIZE);
     if (entries.length === 0) return 'idle';
 
     const ops = entries.map(([, e]) => this.buildOp(e.c, e.id, e.op, e.baseV));
-    entries.forEach(([k, e]) => {
+    entries.forEach(([k, e], i) => {
       this.dirty.delete(k);
-      this.inFlight.set(k, e);
+      this.inFlight.set(k, { ...e, sent: ops[i] });
     });
 
     try {
-      const res = await this.request<{ rev: number; dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', { method: 'POST', json: { ops }, signal });
-      if (!this.isCurrent(lifecycle, userId)) return 'idle';
-      this.checkDb(res.dbId);
+      const syncScope = storage?.scope ?? (userId && this.dbId ? { userId, dbId: this.dbId } : undefined);
+      const timeout = signal && typeof window !== 'undefined' ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : signal;
+      const res = await this.request<{ rev: number; dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
+        method: 'POST', json: { ops, syncScope }, signal: timeout,
+      });
+      if (!this.isCurrent(lifecycle, userId) || storage !== this.pendingStorage) return 'idle';
+      if (syncScope && res.dbId && res.dbId !== syncScope.dbId) {
+        this.checkDb(res.dbId);
+        throw new ApiError(409, SCOPE_WARNING, 'SYNC_SCOPE_MISMATCH');
+      }
+      if (res.results.length !== ops.length) throw new Error('Incomplete sync results');
       if (this.singleOps > 0) this.singleOps--;
       this.failures = 0;
       this.lastFailure = null;
@@ -1035,7 +1110,7 @@ export class DataStore {
       if (touched.size) this.emit({ type: 'data-changed', collections: [...touched], remote: true });
       return 'ok';
     } catch (err) {
-      if (!this.isCurrent(lifecycle, userId)) return 'idle';
+      if (!this.isCurrent(lifecycle, userId) || storage !== this.pendingStorage) return 'idle';
       const status = err instanceof ApiError ? err.status : 0;
       // Only a malformed request is final; everything else (404 from a proxy, 5xx, network) is retried.
       const malformed = status === 400 || status === 413 || status === 422;
@@ -1043,6 +1118,11 @@ export class DataStore {
         this.inFlight.delete(k);
         if (!this.dirty.has(k)) this.dirty.set(k, e);
       });
+      if (err instanceof ApiError && err.code === 'SYNC_SCOPE_MISMATCH') {
+        this.emit({ type: 'storage-warning', message: SCOPE_WARNING });
+        void this.pull();
+        return 'auth';
+      }
       if (status === 401) return 'auth';
       if (malformed && entries.length > 1) {
         // Isolate the bad op: resend these one at a time.
@@ -1063,7 +1143,7 @@ export class DataStore {
       this.setOnline(false);
       const network = status === 0;
       // No connection: forms waiting on these rows learn now that the rows are kept on this device.
-      if (network) this.settleAllWaitersQueued();
+      if (network) void this.settleAllWaitersQueued();
       // Say it once per streak of failures, with the server's reason, without dropping anything.
       // When the browser itself is offline the connection chip already says so.
       if (this.connectivity.isOnline() && Date.now() - this.lastErrorAt > 60_000 && entries[0]) {
@@ -1076,8 +1156,8 @@ export class DataStore {
       }
       return network ? 'network' : 'server';
     } finally {
-      if (this.isCurrent(lifecycle, userId)) {
-        this.persistPending();
+      if (this.isCurrent(lifecycle, userId) && storage === this.pendingStorage) {
+        await this.persistPending();
         this.emitStatus();
       }
     }
@@ -1099,8 +1179,8 @@ export class DataStore {
       const serverJson = JSON.stringify(row.d);
       const queued = this.dirty.get(k);
       if (queued) {
-        // Closing an editor before the acquisition response must release that exact lease.
-        if (op.c === 'editLocks' && queued.op === 'delete') queued.baseV = row.v;
+        // A newer operation on this row follows the confirmed version, including lease release.
+        if (queued.op === 'delete') queued.baseV = row.v;
         // Edited again while in flight: keep the newer local data, adopt the new version.
         if (m) metaMap.set(op.id, { ...m, v: row.v });
         return;
@@ -1142,9 +1222,9 @@ export class DataStore {
       if (!this.isCurrent(lifecycle, userId)) return;
       this.checkDb(res.dbId);
       this.setOnline(true);
-      if (res.reset || this.dbSwitched) {
-        this.dbSwitched = false;
-        await this.flush();
+      const rewound = res.dbId && res.dbId === this.journalDbId && res.rev < this.journalRev;
+      if (res.reset || this.dbSwitched || rewound) {
+        if (!this.dbSwitched) await this.flush();
         if (!this.isCurrent(lifecycle, userId)) return;
         await this.bootstrap(lifecycle, userId!);
         if (!this.isCurrent(lifecycle, userId)) return;
@@ -1219,6 +1299,7 @@ export class DataStore {
   // --- Recent-writes journal -------------------------------------------------
 
   private recordJournal(ops: SyncOp[], results: SyncOpResult[], rev: number, dbId: string | null) {
+    if (!dbId || dbId !== this.journalDbId) return;
     const now = Date.now();
     results.forEach((result, i) => {
       if (!result.ok) return;
@@ -1227,11 +1308,7 @@ export class DataStore {
       const { row } = result as Extract<SyncOpResult, { ok: true }>;
       this.journal.set(keyOf(op.c, op.id), { c: op.c, id: op.id, op: op.op, d: op.op === 'delete' ? undefined : row?.d ?? op.d, p: row?.p ?? op.p, v: row?.v ?? 0, at: now });
     });
-    if (dbId && dbId !== this.journalDbId) {
-      // Confirmed by another database than the older entries: those were already recovered.
-      this.journalDbId = dbId;
-      this.journalRev = rev;
-    } else this.journalRev = Math.max(this.journalRev, rev);
+    this.journalRev = Math.max(this.journalRev, rev);
     this.persistJournal();
   }
 
@@ -1245,40 +1322,47 @@ export class DataStore {
   }
 
   private persistJournal() {
-    if (typeof localStorage === 'undefined' || !this.userId) return;
+    if (typeof localStorage === 'undefined' || !this.userId || !this.journalDbId) return;
     this.pruneJournal();
     try {
       const payload: PersistedJournal = { userId: this.userId, dbId: this.journalDbId, rev: this.journalRev, entries: [...this.journal.values()] };
-      localStorage.setItem(accountStorageKey(JOURNAL_KEY, this.userId), JSON.stringify(payload));
+      localStorage.setItem(scopedJournalKey(this.userId, this.journalDbId), JSON.stringify(payload));
     } catch {
       // Storage full or disabled: the journal still protects this tab.
     }
   }
 
-  private loadJournal() {
-    if (typeof localStorage === 'undefined' || !this.userId) return;
-    try {
-      const saved = readAccountStorage<PersistedJournal>(JOURNAL_KEY, this.userId);
-      if (!saved || saved.userId !== this.userId || !Array.isArray(saved.entries)) return;
-      this.journal = new Map(saved.entries.filter(e => e.c !== 'editLocks').map((e) => [keyOf(e.c, e.id), e]));
-      this.journalDbId = saved.dbId;
-      this.journalRev = saved.rev || 0;
-      this.pruneJournal();
-    } catch {
-      // unreadable: start a new journal
+  private loadJournal(dbId: string | null) {
+    this.journal.clear();
+    this.journalDbId = dbId;
+    this.journalRev = 0;
+    if (typeof localStorage === 'undefined' || !this.userId || !dbId) return;
+    const target = scopedJournalKey(this.userId, dbId);
+    for (const key of [target, accountStorageKey(JOURNAL_KEY, this.userId), JOURNAL_KEY]) {
+      try {
+        const raw = localStorage.getItem(key);
+        const saved: PersistedJournal | null = raw ? JSON.parse(raw) : null;
+        if (!saved || saved.userId !== this.userId || saved.dbId !== dbId || !Array.isArray(saved.entries)) continue;
+        this.journal = new Map(saved.entries.filter(e => e.c !== 'editLocks').map(e => [keyOf(e.c, e.id), e]));
+        this.journalRev = saved.rev || 0;
+        this.pruneJournal();
+        if (key !== target && raw) {
+          localStorage.setItem(target, raw);
+          if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
+        }
+        return;
+      } catch {
+        // An unreadable legacy journal can be skipped. Failed writes leave the source in place.
+      }
     }
   }
 
   /**
-   * The server answered from another database, or from an older copy of the same one (a
-   * restarted instance, a second instance with its own disk, a restored backup). Writes it
-   * confirmed in the last half hour that this copy lacks are sent again instead of vanishing.
+   * Recover recent confirmations if the same database responds from a lower revision.
    */
   private recoverRecentWrites(serverRev: number, serverDbId: string | null) {
     this.pruneJournal();
-    if (this.journal.size === 0 || !this.journalDbId) return;
-    const rewound = (serverDbId && serverDbId !== this.journalDbId) || serverRev < this.journalRev;
-    if (!rewound) return;
+    if (this.journal.size === 0 || !serverDbId || this.journalDbId !== serverDbId || serverRev >= this.journalRev) return;
     let resent = 0;
     for (const e of this.journal.values()) {
       if (!this.meta.has(e.c)) continue;
@@ -1311,68 +1395,88 @@ export class DataStore {
 
   // --- Durability across reloads -------------------------------------------
 
-  private persistPending() {
-    if (typeof localStorage === 'undefined' || !this.userId) return;
-    try {
-      const storageKey = accountStorageKey(PENDING_KEY, this.userId);
-      const keys = [
-        ...this.dirty.values(),
-        ...[...this.inFlight.entries()].filter(([k]) => !this.dirty.has(k)).map(([, e]) => e),
-      ].filter(e => e.c !== 'editLocks' || e.op === 'delete');
-      if (keys.length === 0) {
-        // The scoped queue is empty after acknowledgement. Remove a legacy copy only if owned.
-        const legacy: PersistedPending | null = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
-        if (legacy?.userId === this.userId) localStorage.removeItem(PENDING_KEY);
-        localStorage.removeItem(storageKey);
-        this.pendingStorageFailed = false;
-        return;
-      }
-      const payload: PersistedPending = { userId: this.userId, ops: keys.map((e) => this.buildOp(e.c, e.id, e.op, e.baseV)) };
-      localStorage.setItem(storageKey, JSON.stringify(payload));
-      this.pendingStorageFailed = false;
-    } catch {
-      if (this.pendingStorageFailed) return;
-      this.pendingStorageFailed = true;
-      this.emit({
-        type: 'storage-warning',
-        message: PENDING_STORAGE_WARNING,
-      });
-    }
+  private reportStorageFailure() {
+    if (this.pendingStorageFailed) return;
+    this.pendingStorageFailed = true;
+    this.emit({ type: 'storage-warning', message: PENDING_STORAGE_WARNING });
   }
 
-  private replayPersistedPending() {
-    if (typeof localStorage === 'undefined' || !this.userId) return;
-    let saved: PersistedPending | null = null;
-    try {
-      saved = readAccountStorage<PersistedPending>(PENDING_KEY, this.userId);
-    } catch {
-      saved = null;
+  private persistPending(): Promise<void> {
+    const storage = this.pendingStorage;
+    if (!storage) {
+      if (typeof window !== 'undefined' && this.pendingCount()) this.reportStorageFailure();
+      return Promise.resolve();
     }
-    if (!saved || saved.userId !== this.userId || !Array.isArray(saved.ops) || saved.ops.length === 0) return;
-
-    const touched = new Set<CollectionName>();
-    for (const op of saved.ops) {
-      // Leases belong to the open editor, never to recovered content drafts.
-      if (op.c === 'editLocks' && op.op !== 'delete') continue;
-      if (!this.meta.has(op.c) || !this.allowsLocalRecord(op.c, op.id, op.d)) continue;
-      const metaMap = this.meta.get(op.c)!;
-      const known = metaMap.get(op.id);
-      if (op.op === 'delete') {
-        if (!known) continue;
-        this.removeLocal(op.c, op.id);
-        this.markDirty(op.c, op.id, 'delete', op.baseV ?? (known.v > 0 ? known.v : undefined));
-      } else {
-        // Keep the version the edit was based on so stale edits surface as conflicts.
-        const row: EntityRow = { c: op.c, id: op.id, v: op.baseV ?? 0, p: op.p ?? known?.p ?? 0, d: op.d };
-        this.replaceLocal(op.c, row);
-        this.markDirty(op.c, op.id, 'upsert');
+    const writes = [
+      ...this.dirty.values(),
+      ...this.inFlight.values(),
+    ].filter(entry => entry.c !== 'editLocks' || entry.op === 'delete');
+    const current = new Map(writes.map(entry =>
+      [entry.token, entry.sent ?? this.buildOp(entry.c, entry.id, entry.op, entry.baseV)]));
+    storage.writes = storage.writes.then(async () => {
+      const additions: OutboxEntry[] = [];
+      const updates: OutboxEntry[] = [];
+      for (const [token, op] of current) {
+        const previous = storage.saved.get(token);
+        if (!previous) additions.push({ token, op });
+        else if (JSON.stringify(previous) !== JSON.stringify(op)) updates.push({ token, op });
       }
+      const removals = [...storage.saved.keys()].filter(token => !current.has(token));
+      if (additions.length || updates.length || removals.length) {
+        await updateOutbox(storage.scope, additions, updates, removals);
+        if (this.pendingStorage === storage) this.pendingStorageFailed = false;
+      }
+      storage.saved = current;
+    }).catch(() => {
+      if (this.pendingStorage === storage) this.reportStorageFailure();
+    });
+    return storage.writes;
+  }
+
+  /** Load operations for this account/database, keeping the original edit versions. */
+  private replayOutbox(storage: PendingStorage, entries: OutboxEntry[]) {
+    const available = new Map(entries.map(entry => [entry.token, entry.op]));
+    let refresh = false;
+    for (const [key, edit] of this.dirty) {
+      if (!storage.saved.has(edit.token) || available.has(edit.token)) continue;
+      // An open tab can still have a local copy after another tab settled that operation.
+      this.dirty.delete(key);
+      storage.saved.delete(edit.token);
+      this.settleWaiters(key, { ok: false, message: 'عولج التعديل في نافذة أخرى. يُحدّث السجل الآن.' });
+      refresh = true;
+    }
+    const touched = new Set<CollectionName>();
+    storage.backlog = 0;
+    for (const { token, op } of entries) {
+      const key = keyOf(op.c, op.id);
+      const active = this.dirty.get(key);
+      if (active?.token === token) {
+        if (op.baseV !== storage.saved.get(token)?.baseV) {
+          active.baseV = op.baseV;
+          const meta = this.meta.get(op.c)?.get(op.id);
+          if (op.op === 'upsert' && meta) meta.v = op.baseV ?? 0;
+          storage.saved.set(token, op);
+        }
+        continue;
+      }
+      if (active || this.inFlight.has(key)) {
+        storage.backlog++;
+        continue;
+      }
+      storage.saved.set(token, op);
+      if (!this.meta.has(op.c) || !this.allowsLocalRecord(op.c, op.id, op.d)) continue;
+      const known = this.meta.get(op.c)!.get(op.id);
+      if (op.op === 'delete') {
+        if (!known && !op.baseV) continue;
+        this.removeLocal(op.c, op.id);
+      } else {
+        this.replaceLocal(op.c, { c: op.c, id: op.id, v: op.baseV ?? 0, p: op.p ?? known?.p ?? 0, d: op.d });
+      }
+      this.dirty.set(key, { token, c: op.c, id: op.id, op: op.op, baseV: op.baseV ?? (op.op === 'delete' ? known?.v : undefined) });
       touched.add(op.c);
     }
-    if (touched.size) {
-      this.emit({ type: 'data-changed', collections: [...touched], remote: false });
-      this.scheduleFlush(0);
-    }
+    if (touched.size) this.emit({ type: 'data-changed', collections: [...touched], remote: false });
+    return refresh;
   }
 }
 

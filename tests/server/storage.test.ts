@@ -1,3 +1,4 @@
+import { mp4Fixture, sizedMp4Fixture } from '../uploadFixtures';
 import fs from 'fs';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import os from 'os';
@@ -22,12 +23,19 @@ function fakeCloud() {
   const drive = new Map<string, { name: string; parents: string[]; data?: Buffer; folder?: boolean; driveId?: string }>();
   const sessions = new Map<string, Buffer[]>();
   let nextId = 1;
+  let incorrectChecksum = false;
+  const digest = (kind: string, data: Buffer) => createHash(kind).update(data).digest();
+  const hashForDropbox = (data: Buffer) => {
+    const blocks: Buffer[] = [];
+    for (let i = 0; i < data.length; i += 4 * 1024 * 1024) blocks.push(digest('sha256', data.subarray(i, i + 4 * 1024 * 1024)));
+    return digest('sha256', Buffer.concat(blocks)).toString('hex');
+  };
   const key = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const serviceEmail = 'media@madar-test.iam.gserviceaccount.com';
   const app = express();
   const raw = express.raw({ type: '*/*', limit: '200mb' });
   const arg = (req: express.Request) => JSON.parse(String(req.get('dropbox-api-arg') || '{}'));
-  const entry = (p: string) => ({ '.tag': 'file', id: `id:${p}`, name: path.posix.basename(p), path_display: p, size: dropbox.get(p)!.length, server_modified: '2026-11-19T10:00:00Z' });
+  const entry = (p: string) => ({ '.tag': 'file', id: `id:${p}`, name: path.posix.basename(p), path_display: p, size: dropbox.get(p)!.length, content_hash: incorrectChecksum ? '0'.repeat(64) : hashForDropbox(dropbox.get(p)!), server_modified: '2026-11-19T10:00:00Z' });
 
   app.post('/oauth2/token', express.urlencoded({ extended: false }), (req, res) => {
     if (req.body.grant_type === 'urn:ietf:params:oauth:grant-type:jwt-bearer') {
@@ -62,18 +70,21 @@ function fakeCloud() {
   app.post('/2/users/get_current_account', (_req, res) => res.json({ name: { display_name: 'غرفة الأخبار' }, email: 'desk@example.com', account_id: 'fake-dropbox-main' }));
   app.post('/2/files/upload', raw, (req, res) => {
     const a = arg(req);
+    expect(a.content_hash).toBe(hashForDropbox(req.body));
     let p = a.path;
     for (let i = 2; dropbox.has(p); i++) p = a.path.replace(/(\.[^.]*)?$/, ` (${i})$1`);
     dropbox.set(p, req.body);
     res.json(entry(p));
   });
   app.post('/2/files/upload_session/start', raw, (req, res) => {
+    expect(arg(req).content_hash).toBe(hashForDropbox(req.body));
     const id = `s${nextId++}`;
     sessions.set(id, [req.body]);
     res.json({ session_id: id });
   });
   app.post('/2/files/upload_session/append_v2', raw, (req, res) => {
     const a = arg(req);
+    expect(a.content_hash).toBe(hashForDropbox(req.body));
     const parts = sessions.get(a.cursor.session_id)!;
     expect(Buffer.concat(parts).length).toBe(a.cursor.offset);
     parts.push(req.body);
@@ -81,6 +92,7 @@ function fakeCloud() {
   });
   app.post('/2/files/upload_session/finish', raw, (req, res) => {
     const a = arg(req);
+    expect(a.content_hash).toBe(hashForDropbox(req.body));
     const parts = sessions.get(a.cursor.session_id)!;
     expect(Buffer.concat(parts).length).toBe(a.cursor.offset);
     parts.push(req.body);
@@ -153,6 +165,7 @@ function fakeCloud() {
     res.json({ id: req.params.id, name: f.name, size: String(f.data?.length || 0), parents: f.parents, driveId: f.driveId, capabilities: { canAddChildren: !!f.folder }, mimeType: f.folder ? 'application/vnd.google-apps.folder' : 'video/mp4' });
   });
   app.post('/upload/drive/v3/files', express.json(), (req, res) => {
+    expect(String(req.query.fields).split(',')).toContain('md5Checksum');
     const id = `file${nextId++}`;
     drive.set(id, { name: req.body.name, parents: req.body.parents, data: Buffer.alloc(0) });
     res.set('location', `${base}/upload/session/${id}`).json({});
@@ -163,10 +176,10 @@ function fakeCloud() {
     expect(start).toBe(f.data!.length);
     f.data = Buffer.concat([f.data!, req.body]);
     if (end + 1 < total) return res.status(308).set('range', `bytes=0-${end}`).end();
-    res.json({ id: req.params.id, name: f.name, size: String(f.data.length), mimeType: 'video/mp4' });
+    res.json({ id: req.params.id, name: f.name, size: String(f.data.length), md5Checksum: incorrectChecksum ? '0'.repeat(32) : digest('md5', f.data).toString('hex'), mimeType: 'video/mp4' });
   });
   let base = '';
-  return { app, dropbox, drive, serviceEmail, serviceJson: JSON.stringify({
+  return { app, dropbox, drive, setIncorrectChecksum: (value: boolean) => { incorrectChecksum = value; }, serviceEmail, serviceJson: JSON.stringify({
     type: 'service_account', client_email: serviceEmail, private_key: key.privateKey.export({ type: 'pkcs8', format: 'pem' }),
     token_uri: 'https://example.invalid/never-use-the-credential-file-token-url',
   }), setBase: (b: string) => (base = b) };
@@ -253,7 +266,7 @@ describe('media trash', () => {
   it('hides managed files while trashed and restores the same bytes through the central trash', async () => {
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const bytes = Buffer.from('recoverable local clip');
+    const bytes = mp4Fixture('recoverable local clip');
     const uploadId = await uploadToLibrary(editor, 'لقطة مستعادة.mp4', bytes);
     const id = `med-${uploadId}`;
     const entry = server.db.getRow('media', id)!;
@@ -300,7 +313,7 @@ describe('media trash', () => {
 
   it('keeps a retained media alias readable when a different row for its upload is permanently deleted', async () => {
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const uploadId = await uploadToLibrary(editor, 'لقطة مشتركة.mp4', Buffer.from('shared file'));
+    const uploadId = await uploadToLibrary(editor, 'لقطة مشتركة.mp4', mp4Fixture('shared file'));
     const id = `med-${uploadId}`;
     const row = server.db.getRow('media', id)!;
     const alias = { ...row.d, id: `${id}-alias`, url: `${row.d.url}?v=1` };
@@ -352,7 +365,7 @@ describe('Dropbox', () => {
 
   it('reports local and remote locations only for accessible library files', async () => {
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const id = await uploadToLibrary(editor, 'نسخة الخادم.mp4', Buffer.from('server copy'));
+    const id = await uploadToLibrary(editor, 'نسخة الخادم.mp4', mp4Fixture('server copy'));
     const location = (id: string) => `/api/v1/storage/locations/${id}`;
     const result = await editor.get(location(id));
     expect(result.status).toBe(200);
@@ -430,12 +443,12 @@ describe('Dropbox', () => {
 
     await saveSettings(admin, (s) => ({ ...s, storage: { keepLocalCopy: false, dropbox: { enabled: true, rootPath: '/مدار' } } }));
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const small = Buffer.from('small clip');
-    const big = Buffer.alloc(17 * 1024 * 1024 + 123, 7);
+    const small = mp4Fixture('small clip');
+    const big = sizedMp4Fixture(17 * 1024 * 1024 + 123, 7);
     const smallId = await uploadToLibrary(editor, 'لقطة قصيرة.mp4', small);
     const bigId = await uploadToLibrary(editor, 'تقرير طويل.mp4', big);
     // An upload nobody attached is never sent anywhere.
-    await editor.post('/api/v1/media/upload').set(H).set('Content-Type', 'video/mp4').set('X-File-Name', 'orphan.mp4').send(Buffer.from('x'));
+    await editor.post('/api/v1/media/upload').set(H).set('Content-Type', 'video/mp4').set('X-File-Name', 'orphan.mp4').send(mp4Fixture('x'));
 
     expect(await runStorageSync(server.db, server.config)).toBe(2);
     const paths = [...cloud.dropbox.keys()];
@@ -451,10 +464,10 @@ describe('Dropbox', () => {
     expect((await editor.get(`/api/v1/storage/locations/${smallId}`)).body.data).toMatchObject({ local: false, copies: [{ target: 'dropbox', state: 'DONE' }] });
     const file = await editor.get(`/api/v1/media/files/${smallId}`).buffer(true).parse((res, cb) => { const parts: Buffer[] = []; res.on('data', (c: Buffer) => parts.push(c)); res.on('end', () => cb(null, Buffer.concat(parts))); });
     expect(file.status).toBe(200);
-    expect(Buffer.from(file.body).toString()).toBe('small clip');
+    expect(Buffer.from(file.body)).toEqual(small);
     const part = await editor.get(`/api/v1/media/files/${smallId}`).set('Range', 'bytes=0-4');
     expect(part.status).toBe(206);
-    expect(part.headers['content-range']).toBe('bytes 0-4/10');
+    expect(part.headers['content-range']).toBe('bytes 0-4/' + small.length);
   });
 
   it('searches the station folder and brings a file in without copying it', async () => {
@@ -483,7 +496,7 @@ describe('Dropbox', () => {
     runRetention(server.db, server.config.dataDir, { trashDays: 1, notificationDays: 0, logDays: 0, auditLogDays: 0 }, Date.now() + 2 * 86_400_000);
     expect(server.db.getUpload(uploadId)).toBeNull();
     expect(server.db.copiesOf(uploadId)).toHaveLength(0);
-    expect(cloud.dropbox.get(found.body.data[0].ref)?.toString()).toBe('small clip');
+    expect(cloud.dropbox.get(found.body.data[0].ref)).toEqual(mp4Fixture('small clip'));
   });
 });
 
@@ -509,7 +522,7 @@ it('browses nested Dropbox folders, hides sibling roots, and respects server-onl
     await admin.post('/api/v1/storage/dropbox/import').set(H).send({ ref: outside }).expect(403);
     await admin.post('/api/v1/storage/dropbox/import').set(H).send({ ref: nested + '/مفقود.mp4' }).expect(404);
     await saveSettings(admin, s => ({ ...s, storage: { ...s.storage, dropbox: { enabled: true, rootPath: root } } }));
-    const uploadId = await uploadToLibrary(admin, 'نسخة-الخادم.mp4', Buffer.from('server only'), { 'X-Storage-Cloud-Targets': 'none' });
+    const uploadId = await uploadToLibrary(admin, 'نسخة-الخادم.mp4', mp4Fixture('server only'), { 'X-Storage-Cloud-Targets': 'none' });
     const metadata = await admin.post('/api/v1/storage/copies').set(H).send({ ids: [uploadId], inventory: true }).expect(200);
     expect(metadata.body.locations[uploadId]).toEqual({ local: true, copies: [], primary: { provider: 'local' } });
   } finally {
@@ -548,7 +561,7 @@ describe('Google Drive', () => {
       expect(imported.status).toBe(403);
       const inside = await editor.get('/api/v1/storage/gdrive/list').query({ at: 'folder-raw' });
       expect(inside.body.data.items.map((file: any) => file.ref)).toEqual(['scoped-video']);
-      const data = Buffer.from('service account bytes');
+      const data = mp4Fixture('service account bytes');
       const uploaded = await uploadToLibrary(editor, 'خدمة-drive.mp4', data);
       expect(await runStorageSync(server.db, server.config)).toBeGreaterThanOrEqual(1);
       const copy = server.db.copiesOf(uploaded).find(entry => entry.target === 'gdrive');
@@ -573,7 +586,7 @@ describe('Google Drive', () => {
     expect(url.body.data.redirectUri).toMatch(/\/api\/v1\/storage\/gdrive\/callback$/);
 
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const body = Buffer.alloc(9 * 1024 * 1024 + 5, 3);
+    const body = sizedMp4Fixture(9 * 1024 * 1024 + 5, 3);
     const id = await uploadToLibrary(editor, 'مقابلة.mp4', body);
     expect(await runStorageSync(server.db, server.config)).toBeGreaterThanOrEqual(1);
     const stored = [...cloud.drive.values()].find((f) => f.name === 'مقابلة.mp4')!;
@@ -597,7 +610,7 @@ describe('primary cloud media storage', () => {
     const credentials = provider === 'dropbox'
       ? { appKey: 'primary-dropbox', appSecret: 's', refreshToken: 'rt' }
       : { clientId: 'primary-drive', clientSecret: 's', refreshToken: 'g-rt' };
-    const bytes = Buffer.from(`only held by ${provider}`);
+    const bytes = mp4Fixture(provider);
     try {
       server.db.setMeta(key, JSON.stringify({ creds: credentials }));
       await saveSettings(admin, (settings) => ({ ...settings, storage: {
@@ -623,6 +636,12 @@ describe('primary cloud media storage', () => {
       const uploadSummaryBefore = server.db.uploadsSummary();
       const staging = path.join(server.dir, 'media-storage-staging');
       const collectionBefore = (await admin.get('/api/v1/data')).body.collections.media;
+      cloud.setIncorrectChecksum(true);
+      await admin.post('/api/v1/media/upload').set(H)
+        .set('Content-Type', 'video/mp4').set('X-File-Name', 'bad-provider-digest.mp4')
+        .send(bytes).expect(503);
+      expect(server.db.uploadsSummary()).toEqual(uploadSummaryBefore);
+      cloud.setIncorrectChecksum(false);
       server.db.setMeta(key, JSON.stringify({ creds: { ...credentials, refreshToken: 'provider-down' } }));
       await admin.post('/api/v1/media/upload').set(H)
         .set('Content-Type', 'video/mp4').set('X-File-Name', 'unavailable-primary.mp4')
@@ -632,6 +651,7 @@ describe('primary cloud media storage', () => {
       expect(fs.readdirSync(staging)).toEqual([]);
       expect((await admin.get('/api/v1/data')).body.collections.media).toEqual(collectionBefore);
     } finally {
+      cloud.setIncorrectChecksum(false);
       server.db.setMeta(key, oldCredentials ?? '');
       await saveSettings(admin, (settings) => ({ ...settings, storage: oldSettings }));
     }
@@ -647,12 +667,12 @@ describe('shared folder', () => {
     const status = await editor.get('/api/v1/storage/status');
     expect(status.body.data.isLocal).toBe(true);
     expect(status.body.data.share.mode).toBe('direct');
-    const asked = await uploadToLibrary(editor, 'صورة.mp4', Buffer.from('to share'), { 'X-Storage-Share': '1' });
-    const notAsked = await uploadToLibrary(editor, 'أخرى.mp4', Buffer.from('server only'));
+    const asked = await uploadToLibrary(editor, 'صورة.mp4', mp4Fixture('to share'), { 'X-Storage-Share': '1' });
+    const notAsked = await uploadToLibrary(editor, 'أخرى.mp4', mp4Fixture('server only'));
     await runStorageSync(server.db, server.config);
     const copy = server.db.copiesOf(asked).find((c) => c.target === 'share')!;
     expect(copy.state).toBe('DONE');
-    expect(fs.readFileSync(path.join(shareDir, copy.remotePath!)).toString()).toBe('to share');
+    expect(fs.readFileSync(path.join(shareDir, copy.remotePath!))).toEqual(mp4Fixture('to share'));
     expect(server.db.copiesOf(notAsked).find((c) => c.target === 'share')).toBeUndefined();
     delete process.env.SHARE_DIRECTORY;
   });
@@ -664,9 +684,9 @@ describe('shared folder', () => {
     expect(token).toMatch(/^mdb_/);
 
     const editor = await loginAgent(server.app, 'editor@akhbar.tv');
-    const id = await uploadToLibrary(editor, 'عبر الجسر.mp4', Buffer.from('via bridge'), { 'X-Storage-Share': '1' });
+    const id = await uploadToLibrary(editor, 'عبر الجسر.mp4', mp4Fixture('via bridge'), { 'X-Storage-Share': '1' });
     fs.mkdirSync(path.join(shareDir, 'أرشيف'), { recursive: true });
-    fs.writeFileSync(path.join(shareDir, 'أرشيف', 'مؤتمر صحفي.mp4'), 'archive clip');
+    fs.writeFileSync(path.join(shareDir, 'أرشيف', 'مؤتمر صحفي.mp4'), mp4Fixture('archive clip'));
 
     const live = await listen(server.app);
     try {
@@ -675,7 +695,7 @@ describe('shared folder', () => {
       const bridgeRun = await run(process.execPath, [bridge, '--once'], { env });
       const copy = server.db.copiesOf(id).find((c) => c.target === 'share')!;
       expect(copy.state, bridgeRun.stdout).toBe('DONE');
-      expect(fs.readFileSync(path.join(shareDir, copy.remotePath!)).toString()).toBe('via bridge');
+      expect(fs.readFileSync(path.join(shareDir, copy.remotePath!))).toEqual(mp4Fixture('via bridge'));
       expect((await editor.get('/api/v1/storage/status')).body.data.share).toMatchObject({ mode: 'bridge', bridgeOnline: true });
 
       const found = await editor.get('/api/v1/storage/share/search').query({ q: 'مؤتمر' });
@@ -692,7 +712,7 @@ describe('shared folder', () => {
       const second = await editor.get(imported.body.data.url);
       expect(second.status).toBe(200);
       expect((await editor.get(location)).body.data).toMatchObject({ local: true, copies: [{ target: 'share', state: 'DONE' }] });
-      expect(Buffer.from(second.body).toString()).toBe('archive clip');
+      expect(Buffer.from(second.body)).toEqual(mp4Fixture('archive clip'));
     } finally {
       await live.close();
     }
@@ -729,7 +749,7 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
   const firstDestination = await destination(first.body.data.remote, 'تحرير');
   const secondDestination = await destination(second.body.data.remote, 'أرشيف');
   const dropboxDestination = await destination(dropbox.body.data.remote, 'مونتاج', 'native-dropbox');
-  const bytes = Buffer.from('test bytes');
+  const bytes = mp4Fixture('test bytes');
   for (const id of [firstDestination, dropboxDestination]) {
     const started = await admin.post('/api/v1/media/resumable').set(H).send({
       name: 'native.mp4', mimeType: 'video/mp4', size: bytes.length, destination: { id, folder: '' }, ...(id === dropboxDestination && { registerInLibrary: 'catalog' }),

@@ -110,7 +110,7 @@ export const CHAT_UPLOAD_TYPES: Record<string, string> = {
 };
 
 /** Types a browser may show in place; everything else is offered as a download. */
-export const isInlineChatType = (mimeType: string) => /^(image|video|audio)\//.test(mimeType) || mimeType === 'application/pdf';
+export const isInlineChatType = (mimeType: string) => /^(image|video|audio)\//.test(mimeType);
 
 export const CHAT_REF_KINDS = [
   { id: 'news', name: 'خبر' },

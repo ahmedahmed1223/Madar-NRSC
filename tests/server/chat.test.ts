@@ -1,3 +1,4 @@
+import { pngFixture } from '../uploadFixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
@@ -8,7 +9,7 @@ const H = { 'X-NRCS-Client': 'web' };
 const sync = (agent: request.Agent, ops: any[]) => agent.post('/api/v1/data/sync').set(H).send({ ops });
 const send = (agent: request.Agent, id: string, d: Record<string, unknown>) => sync(agent, [{ c: 'messages', op: 'upsert', id, d: { id, ...d } }]);
 const visible = async (agent: request.Agent, collection: string) => ((await agent.get('/api/v1/data')).body.collections[collection] || []).map((r: any) => r.d);
-const upload = (agent: request.Agent, name: string, type: string, body: string) => agent.post('/api/v1/chat/upload').set(H).set('Content-Type', type).set('X-File-Name', encodeURIComponent(name)).send(Buffer.from(body));
+const upload = (agent: request.Agent, name: string, type: string, body: string | Buffer) => agent.post('/api/v1/chat/upload').set(H).set('Content-Type', type).set('X-File-Name', encodeURIComponent(name)).send(typeof body === 'string' ? Buffer.from(body) : body);
 
 it('shares public announcement pins and prevents changing them outside the authorized channel', async () => {
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
@@ -230,14 +231,14 @@ describe('files in messages', () => {
   });
 
   it('show pictures in place and survive the clean-up of unused uploads', async () => {
-    const up = await upload(reporter, 'صورة.png', 'image/png', 'png-bytes');
+    const up = await upload(reporter, 'صورة.png', 'image/png', pngFixture);
     const id = up.body.data.id;
     await send(reporter, 'msg-f-2', { channel: 'general', text: 'صورة من الميدان', attachments: [{ id }] });
     const file = await viewer.get(`/api/v1/chat/files/${id}`);
     expect(file.status).toBe(200);
     expect(file.headers['content-disposition']).toContain('inline');
 
-    const unused = (await upload(reporter, 'لم ترسل.png', 'image/png', 'x')).body.data.id;
+    const unused = (await upload(reporter, 'لم ترسل.png', 'image/png', pngFixture)).body.data.id;
     const orphans = server.db.findOrphanUploads(-60_000).map((u) => u.id);
     expect(orphans).toContain(unused);
     expect(orphans).not.toContain(id);

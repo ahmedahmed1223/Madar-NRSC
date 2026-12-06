@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { matchesQuery } from '../../shared/search';
 import { Keyboard, Search, HelpCircle, X } from 'lucide-react';
 import { Modal } from './Modal';
@@ -43,6 +43,7 @@ const CATEGORY_MAP = {
 };
 
 export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ isOpen, onClose }) => {
+  const searchInput = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
 
@@ -66,22 +67,26 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
         {/* Search & Filter bar */}
         <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
           <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
-              type="text"
+              ref={searchInput}
+              type="search"
+              aria-label="بحث في اختصارات لوحة المفاتيح"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث عن اختصار أو وظيفة..."
-              className="w-full pr-9 pl-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all text-slate-800 placeholder-slate-400"
+              className="min-h-[44px] w-full ps-9 pe-12 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all text-slate-800 placeholder-slate-500 [&::-webkit-search-cancel-button]:hidden"
               autoFocus
             />
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-600"
+                aria-label="مسح بحث الاختصارات"
+                title="مسح بحث الاختصارات"
+                onClick={() => { setSearchQuery(''); searchInput.current?.focus(); }}
+                className="absolute end-0 top-1/2 grid min-h-[44px] min-w-[44px] -translate-y-1/2 place-items-center text-slate-600 hover:text-slate-900"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
           </div>
@@ -90,6 +95,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
           <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
             <button
               type="button"
+              aria-pressed={selectedCategory === 'ALL'}
               onClick={() => setSelectedCategory('ALL')}
               className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
                 selectedCategory === 'ALL'
@@ -103,6 +109,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
               <button
                 key={cat}
                 type="button"
+                aria-pressed={selectedCategory === cat}
                 onClick={() => setSelectedCategory(cat)}
                 className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
                   selectedCategory === cat

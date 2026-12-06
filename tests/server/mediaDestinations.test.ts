@@ -1,3 +1,4 @@
+import { mp4Fixture } from '../uploadFixtures';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { createHash, randomUUID } from 'node:crypto';
@@ -8,11 +9,14 @@ import { pollMediaDestinations } from '../../src/server/mediaDestinations';
 const fixture = vi.hoisted(() => ({
   files: new Map<string, { Name: string; IsDir: boolean; Size: number; ModTime: string }[]>(),
   transfers: [] as string[][],
+  uploaded: new Map<string, Buffer>(),
+  altered: false,
   unavailable: false,
 }));
 
 vi.mock(import('node:child_process'), async original => {
   const actual = await original();
+  const { readFileSync } = await import('node:fs');
   const execFile = (file: string, args: string[], options: unknown, done: (error: Error | null, stdout: string) => void) => {
     if (file !== 'rclone') return (actual.execFile as Function)(file, args, options, done);
     fixture.transfers.push(args);
@@ -21,6 +25,11 @@ vi.mock(import('node:child_process'), async original => {
       if (args[0] === 'listremotes') {
         done(null, 'drive-news: drive newsroom\n' + 'drive-archive: drive archive\n' + 'dropbox-a: dropbox\n' + 'private-disk: local\n');
         return;
+      }
+      if (args[0] === 'copyto') {
+        const data = readFileSync(args[1]);
+        if (fixture.altered) data[data.length - 1] ^= 1;
+        fixture.uploaded.set(args[2], data);
       }
       done(null, args[0] === 'lsjson' ? JSON.stringify(fixture.files.get(args[1]) || []) : '');
     });
@@ -35,7 +44,7 @@ vi.mock(import('node:child_process'), async original => {
     const child = Object.assign(new EventEmitter(), {
       exitCode: null as number | null,
       kill: vi.fn(),
-      stdout: Readable.from([Buffer.from('abc')]),
+      stdout: Readable.from([fixture.uploaded.get(args[1]) || Buffer.from('%PDF-1.7 fixture')]),
     });
     child.stdout.once('end', () => { child.exitCode = 0; child.emit('close', 0); });
     return child;
@@ -51,7 +60,7 @@ let server: Awaited<ReturnType<typeof createTestServer>>;
 const remote = (id: string, provider: string, stationId: string, writable: boolean) => ({
   id, label: id, provider, stationId, writable, remote: id, root: 'Newsroom',
 });
-const item = (Name: string) => ({ Name, IsDir: false, Size: 3, ModTime: '2026-12-03T12:00:00Z' });
+const item = (Name: string, Size = 3) => ({ Name, IsDir: false, Size, ModTime: '2026-12-03T12:00:00Z' });
 beforeAll(async () => {
   vi.stubEnv('MADAR_MEDIA_DESTINATIONS', JSON.stringify([
     remote('dropbox-a', 'dropbox', 'gaza', true), remote('dropbox-b', 'dropbox', 'gaza', false),
@@ -85,7 +94,7 @@ it('keeps a named field destination through retry and reports the confirmed acco
   const operator = await loginAgent(server.app, 'media@akhbar.tv');
   const owner = (await operator.get('/api/v1/auth/me')).body.user.id;
   const fieldHeaders = { ...headers, 'X-Madar-Upload-Owner': owner, 'X-Madar-Upload-Database': server.db.dbId };
-  const bytes = Buffer.from('abc');
+  const bytes = mp4Fixture('abc');
   const plan = { name: 'field-team.mp4', mimeType: 'video/mp4', size: bytes.length,
     clientUploadId: randomUUID(), destination: { id: 'dropbox-a', folder: 'Incoming' } };
   expect((await operator.post(uploads).set(fieldHeaders).send({ ...plan, destination: { id: 'dropbox-b', folder: '' } })).status).toBe(403);
@@ -105,7 +114,7 @@ it('keeps a named field destination through retry and reports the confirmed acco
   const locations = await operator.get('/api/v1/storage/locations/' + id);
   expect(locations.body.data).toMatchObject({ local: false, primary: done.body.data.storageLocation });
   const storedName = done.body.data.storageLocation.path.split('/').at(-1);
-  fixture.files.set('dropbox-a:Newsroom/Incoming', [item(storedName)]);
+  fixture.files.set('dropbox-a:Newsroom/Incoming', [item(storedName, bytes.length)]);
   const downloaded = await operator.get(done.body.data.url + '?download=1');
   expect(downloaded.status).toBe(200);
   expect(downloaded.body).toEqual(bytes);
@@ -119,7 +128,7 @@ it('keeps a named field destination through retry and reports the confirmed acco
 it('retries destination finalization from the acknowledged offset and records the employee once', async () => {
   const operator = await loginAgent(server.app, 'media@akhbar.tv');
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  const bytes = Buffer.from('test');
+  const bytes = mp4Fixture('test');
   const started = await operator.post(uploads).set(headers).send({
     name: 'fixture.mp4', mimeType: 'video/mp4', size: bytes.length, destination: { id: 'dropbox-a', folder: 'Incoming' },
   });
@@ -130,6 +139,10 @@ it('retries destination finalization from the acknowledged offset and records th
   fixture.unavailable = true;
   expect((await operator.post(target + '/complete').set(headers)).status).toBe(502);
   fixture.unavailable = false;
+  fixture.altered = true;
+  try {
+    await operator.post(target + '/complete').set(headers).expect(502);
+  } finally { fixture.altered = false; }
   expect((await operator.get(target)).body.data.offset).toBe(bytes.length);
   const accepted = await operator.post(target + '/complete').set(headers).send({ destination: { id: 'dropbox-b', folder: 'other' } });
   expect(accepted.status).toBe(200);
@@ -146,11 +159,12 @@ it('retries destination finalization from the acknowledged offset and records th
 it('downloads and imports a remote file through the server and audits both employee actions', async () => {
   const operator = await loginAgent(server.app, 'media@akhbar.tv');
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-  fixture.files.set('dropbox-b:Newsroom/Incoming', [item('from-outside.pdf')]);
+  const pdf = Buffer.from('%PDF-1.7 fixture');
+  fixture.files.set('dropbox-b:Newsroom/Incoming', [item('from-outside.pdf', pdf.length)]);
   const direct = await operator.get(url + '/dropbox-b/download').query({ folder: 'Incoming', name: 'from-outside.pdf' });
   expect(direct.status).toBe(200);
   expect(direct.headers['content-disposition']).toContain('attachment');
-  expect(direct.body).toEqual(Buffer.from('abc'));
+  expect(direct.body).toEqual(pdf);
   const imported = await operator.post(url + '/dropbox-b/import').set(headers).send({ folder: 'Incoming', name: 'from-outside.pdf' });
   expect(imported.status).toBe(201);
   const linked = await operator.get(imported.body.data.url);

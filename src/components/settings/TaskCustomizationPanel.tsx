@@ -406,7 +406,7 @@ export function TaskCustomizationPanel() {
               <button
                 type="submit"
                 disabled={!catName.trim()}
-                className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg bg-slate-800 px-3 text-xs font-bold text-white disabled:opacity-40"
+                className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
               >
                 <Plus className="size-3.5" aria-hidden="true" /> إضافة تصنيف
               </button>
@@ -563,7 +563,7 @@ export function TaskCustomizationPanel() {
               <button
                 type="submit"
                 disabled={!tplName.trim() || !tplTitle.trim()}
-                className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-slate-800 px-3 text-xs font-bold text-white disabled:opacity-40"
+                className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
               >
                 <Plus className="size-3.5" aria-hidden="true" /> إضافة قالب
               </button>
@@ -655,7 +655,7 @@ export function TaskCustomizationPanel() {
               <button
                 type="submit"
                 disabled={!fldLabel.trim() || ((fldKind === 'select' || fldKind === 'multiSelect') && !fldOptionsText.trim())}
-                className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-slate-800 px-3 text-xs font-bold text-white disabled:opacity-40"
+                className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
               >
                 <Plus className="size-3.5" aria-hidden="true" /> إضافة حقل مخصص
               </button>

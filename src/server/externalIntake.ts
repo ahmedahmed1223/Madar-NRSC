@@ -2,7 +2,7 @@ import express, { type Request } from 'express';
 import { guestKey } from '../shared/episodePlan';
 import { newId } from '../shared/ids';
 import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
-import type { Episode, Guest } from '../types';
+import type { AuditLog, Episode, Guest } from '../types';
 import { buildAuthContext, requireAuth } from './auth';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase, UploadRecord, WorkUploadRecord } from './db';
@@ -50,12 +50,26 @@ function workIntakeTarget(db: NewsroomDatabase, ticket: IntakeTicket, requireVer
   return { row, collection, auth, list };
 }
 
+function auditIntake(db: NewsroomDatabase, issuerId: string, actionType: string, targetId: string, details: string) {
+  const issuer = activeUser(db, issuerId);
+  if (!issuer) return;
+  const entry: AuditLog = {
+    id: newId('aud'), userId: issuerId, userName: issuer.fullName, userRole: issuer.role,
+    actionType, targetEntity: 'EXTERNAL_INTAKE', targetId, severity: 'INFO', details, timestamp: new Date().toISOString(),
+  };
+  db.writeRow('auditLogs', entry.id, entry, db.positionBounds('auditLogs').min - 1, issuerId);
+}
+
 export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
   const router = express.Router();
   const uploading = new Set<string>();
   const maxUpload = Math.min(config.mediaMaxUploadBytes, 256 * 1024 * 1024);
   const denied = (res: express.Response) => res.status(410).json(invalidResponse);
   router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+
+  const externalLimit = createRateLimiter({ windowMs: 60_000, max: 30, key: req => req.ip || 'unknown',
+    message: 'طلبات استقبال كثيرة من هذه الشبكة. انتظر دقيقة ثم حاول مجددًا.' });
+  router.use(['/info', '/upload', '/speed', '/guest-result'], externalLimit);
 
   router.post('/links', requireAuth, createRateLimiter({ windowMs: 60_000, max: 10, key: req => req.auth!.user.id,
     message: 'انتظر دقيقة قبل إنشاء روابط أخرى.' }), async (req, res) => {
@@ -67,6 +81,8 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
       const issued = issueContributorDropLink(db, auth.user.id, { targetCollection: target.collection, targetId: target.row.id, targetVersion: target.row.v });
       if (issued.status === 'paused') return res.status(403).json({ success: false, error: 'إنشاء روابط الرفع الخارجي متوقف في الإعدادات.' });
       if (issued.status === 'limited') { res.setHeader('Retry-After', String(issued.retryAfter)); return res.status(429).json({ success: false, error: 'بلغت الحد اليومي لروابط الرفع الخارجي.' }); }
+      auditIntake(db, auth.user.id, 'INTAKE_LINK_ISSUED', target.row.id, 'إنشاء رابط استلام ملف لمهمة أو تكليف');
+      changeBus.emit('rev', db.currentRev());
       return res.json({ success: true, data: { path: issued.path, expiresAt: issued.expiresAt } });
     }
     if (kind === 'upload') {
@@ -80,6 +96,8 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
         res.setHeader('Retry-After', String(issued.retryAfter));
         return res.status(429).json({ success: false, code: 'RATE_LIMITED', error: 'بلغت الحد اليومي لروابط الرفع الخارجي.' });
       }
+      auditIntake(db, auth.user.id, 'INTAKE_LINK_ISSUED', 'media', 'إنشاء رابط رفع خارجي إلى الوسائط');
+      changeBus.emit('rev', db.currentRev());
       return res.json({ success: true, data: { path: issued.path, expiresAt: issued.expiresAt } });
     }
     const { episodeId, bulletinStoryId, guestId, email } = req.body;
@@ -96,6 +114,8 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
     if (email === true && (!config.mail || !config.appUrl || !address)) return res.status(400).json({ success: false, error: 'أضف بريد الضيف واضبط البريد وعنوان مدار لإرسال الرابط.' });
     const expiresAt = new Date(Date.now() + 12 * 3600_000).toISOString();
     const path = issue(db, { kind, issuer: auth.user.id, ...subject, expiresAt });
+    auditIntake(db, auth.user.id, 'GUEST_CHECK_LINK_ISSUED', target.row.id, 'إنشاء رابط فحص تقني للضيف');
+    changeBus.emit('rev', db.currentRev());
     if (email === true) {
       try { await sendEmail(config, address!, guestTechnicalEmail(config.appUrl!, path)); }
       catch { return res.status(502).json({ success: false, error: 'تعذر الإرسال بالبريد. أنشئ رابطًا لنسخه.', data: { path, expiresAt } }); }
@@ -133,6 +153,7 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
           const now = new Date().toISOString();
           db.writeRow(target.collection, target.row.id, { ...after, updatedAt: now }, target.row.p, found.ticket.issuer);
           db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now }));
+          auditIntake(db, found.ticket.issuer, 'INTAKE_UPLOAD_RECEIVED', target.row.id, 'استلام ملف خارجي لمهمة أو تكليف');
           return true;
         });
         if (!committed) return denied(res);
@@ -178,6 +199,7 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
         }, db.positionBounds('media').min - 1, found.ticket.issuer);
         queueCopiesForUpload(db, savedUpload);
         db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now }));
+        auditIntake(db, found.ticket.issuer, 'INTAKE_UPLOAD_RECEIVED', id, 'استلام ملف خارجي في الوسائط');
         return true;
       });
       if (!recorded) {
@@ -227,6 +249,7 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
         db.writeRow('bulletinStories', target.row.id, { ...target.story, remoteGuest, updatedAt: now }, target.row.p, null);
       }
       db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now }));
+      auditIntake(db, found.ticket.issuer, 'GUEST_CHECK_RECEIVED', target.row.id, 'استلام نتيجة الفحص التقني للضيف');
     });
     changeBus.emit('rev', db.currentRev());
     return res.json({ success: true, ready });

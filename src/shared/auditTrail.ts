@@ -51,6 +51,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   WORK_LOG_REVIEW: 'مراجعة إنجاز',
   WORK_LOG_CONFIG: 'تعديل نماذج سجل العمل',
   MONITOR_ROOM_SETTINGS: 'تعديل مصادر غرفة المراقبة',
+  INTAKE_LINK_ISSUED: 'إنشاء رابط استلام خارجي', INTAKE_UPLOAD_RECEIVED: 'استلام ملف خارجي',
+  GUEST_CHECK_LINK_ISSUED: 'إنشاء رابط فحص الضيف', GUEST_CHECK_RECEIVED: 'استلام نتيجة فحص الضيف',
 };
 export const auditActionName = (action: string) => AUDIT_ACTION_LABELS[action] || action;
 

@@ -126,13 +126,14 @@ export function transferDatabase(source: TransferStore, sourceEngine: Engine, de
 }
 
 /** The source holds one repeatable-read snapshot. The destination is a private, disposable file. */
-export async function streamPostgresSnapshot(source: AsyncReadSession, destination: TransferStore): Promise<void> {
+export async function streamPostgresSnapshot(source: AsyncReadSession, destination: TransferStore,
+  tables: readonly TransferTable[] = TRANSFER_TABLES): Promise<void> {
   destination.transaction(() => {
-    for (const table of [...TRANSFER_TABLES].reverse()) destination.prepare(`DELETE FROM ${identifier(table)}`).run();
+    for (const table of [...tables].reverse()) destination.prepare(`DELETE FROM ${identifier(table)}`).run();
   })();
 
   const originals: TransferEvidence['tables'] = [];
-  for (const table of TRANSFER_TABLES) {
+  for (const table of tables) {
     const measurement = tableMeasurement(table);
     await source.all(`DECLARE madar_backup NO SCROLL CURSOR FOR
       SELECT * FROM ${identifier(table)} ORDER BY ${keyOrder(table, 'postgresql')}`);
