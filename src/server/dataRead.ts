@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { requireAuth } from "./auth";
 import { requireModule } from "./moduleAccess";
 import { isValidCollectionPageCursor, type SyncService } from "./sync";
@@ -10,11 +10,28 @@ import {
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
 export function dataReadRouter(
 	databaseId: string | (() => string),
-	sync: Pick<SyncService, "bootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "workloadSummary" | "personalWorkspace">,
+	sync: Pick<SyncService, "bootstrap" | "prepareBootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "workloadSummary" | "personalWorkspace">,
 	error: (status: number, message: string) => Error,
+	refreshAuthentication?: RequestHandler,
+	checkPasswordChange?: RequestHandler,
 ) {
 	const router = Router();
-	router.get("/", requireAuth, (req, res) => {
+	const preload: RequestHandler = async (req, res, next) => {
+		const pending = refreshAuthentication && sync.prepareBootstrap();
+		if (!pending) return next();
+		await pending;
+		if (res.destroyed) return;
+		req.auth = undefined;
+		// Session revocations do not necessarily change the newsroom revision.
+		refreshAuthentication(req, res, error => {
+			if (error) return next(error);
+			requireAuth(req, res, () => {
+				if (checkPasswordChange) checkPasswordChange(req, res, next);
+				else next();
+			});
+		});
+	};
+	router.get("/", requireAuth, preload, (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		res.json({
 			success: true,

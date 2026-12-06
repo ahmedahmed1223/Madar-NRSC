@@ -591,6 +591,28 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  /** Bounded raw page candidates, collected in one PostgreSQL snapshot for a cold bootstrap. */
+  async bootstrapPageCandidates(rev: number, collections: readonly CollectionName[], limit: number) {
+    const raw = await this.readSnapshot(async session => {
+      const [snapshot] = await session.all<{ value: string }>("SELECT value FROM meta WHERE key = 'rev'");
+      if (Number(snapshot?.value) !== rev) return null;
+      return session.all<RawEntityRow>(`
+        SELECT page.*
+        FROM unnest(CAST(@collections AS text[])) AS requested(collection)
+        CROSS JOIN LATERAL (
+          SELECT e.* FROM entities AS e
+          WHERE e.collection = requested.collection AND e.deleted = 0
+          ORDER BY e.position, e.id
+          LIMIT @limit
+        ) AS page
+        ORDER BY page.collection, page.position, page.id
+      `, { collections, limit });
+    });
+    // Names are resolved against current reference data. Discard a stale snapshot before decoding.
+    if (!raw || this.currentRev() !== rev) return null;
+    return raw.map(this.decodeEntityRow);
+  }
+
   /** News still in the working set: unfinished work, or settled work touched since `sinceIso`. */
   listActiveNews(sinceIso: string): { rows: EntityRow[]; nextCutoff?: string } {
     const rows = this.db

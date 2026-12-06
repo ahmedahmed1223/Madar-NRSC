@@ -59,6 +59,10 @@ jobs:
         run: npm run build
       - name: Bundle and 50-session performance budgets
         run: npm run check:bundles && npm run bench:gate
+      - name: 50-session performance budgets on PostgreSQL
+        env:
+          POSTGRES_BENCH_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
+        run: npm run bench:gate -- --postgres
       - name: Install browsers for workflow tests
         run: npx playwright install --with-deps chromium webkit
       - name: Department work-log approval across stations on PostgreSQL

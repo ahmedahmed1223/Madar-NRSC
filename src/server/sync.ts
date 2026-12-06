@@ -35,6 +35,7 @@ import { moduleForRecord } from '../shared/moduleAccess';
 import { moduleAvailability, moduleAllowed } from './moduleAccess';
 import { linkedMediaAsset, linkedMediaIds } from './linkedMedia';
 import { matchesQuery } from '../shared/search';
+import { logger } from './logger';
 import { episodeGuestList, guestKey } from '../shared/episodePlan';
 import { isTaskTrashCollection, type TrashCollection } from '../shared/trash';
 
@@ -122,6 +123,7 @@ export class SyncService {
   }
 
   private bootstrapRows = { rev: -1, generation: -1, rows: new Map<CollectionName, EntityRow[]>(), initialBatches: new Map<string, EntityRow[]>() };
+  private warmingBootstrap?: Promise<void>;
   private activeNews?: { since: string; nextCutoff?: string; rows: EntityRow[] };
   private readCache?: { records: Map<string, any>; lists: Map<CollectionName, any[]> };
   private listData = (c: CollectionName) => {
@@ -380,6 +382,31 @@ export class SyncService {
     else if (collection === 'broadcastState' && !!before?.liveLock !== !!after?.liveLock) {
       this.writeAudit([{ actionType: after?.liveLock ? 'BROADCAST_LOCK' : 'BROADCAST_UNLOCK', targetEntity: 'BROADCAST', targetId: 'live-lock', severity: 'WARNING', details: after?.liveLock ? 'تفعيل قفل البث المباشر' : 'رفع قفل البث المباشر' }], auth, ip);
     }
+  }
+
+  /**
+   * Share the bounded first pages while PostgreSQL prepares them off the request thread.
+   * All user-specific filtering still runs in bootstrapSnapshot after authentication.
+   */
+  prepareBootstrap(): Promise<void> | undefined {
+    if (this.db.engine !== 'postgresql') return undefined;
+    const rev = this.db.currentRev();
+    const generation = this.db.generation;
+    if (this.bootstrapRows.rev === rev && this.bootstrapRows.generation === generation) return undefined;
+    if (this.warmingBootstrap) return this.warmingBootstrap;
+    const collections = [...PAGED_BOOTSTRAP_COLLECTIONS];
+    this.warmingBootstrap = this.db.bootstrapPageCandidates(rev, collections, COLLECTION_PAGE_LIMIT)
+      .then(rows => {
+        if (!rows || this.db.generation !== generation || this.db.currentRev() !== rev) return;
+        if (this.bootstrapRows.rev === rev && this.bootstrapRows.generation === generation) return;
+        const initialBatches = new Map<string, EntityRow[]>(collections.map(name => [name + '/', []]));
+        for (const row of rows) initialBatches.get(row.c + '/')?.push(row);
+        this.bootstrapRows = { rev, generation, rows: new Map(), initialBatches };
+        this.activeNews = undefined;
+      })
+      .catch(() => logger.warn('PostgreSQL bootstrap preload unavailable; using the regular read path'))
+      .finally(() => { this.warmingBootstrap = undefined; });
+    return this.warmingBootstrap;
   }
 
   bootstrap(auth: AuthContext) {
