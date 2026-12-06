@@ -1,7 +1,7 @@
 import { Archive, ArchiveRestore, Trash2 } from 'lucide-react';
 import { countLabel } from '../../shared/arabicPlural';
 import { DEFAULT_DEPARTMENTS, type Department } from '../../shared/departments';
-import type { Station } from '../../shared/stations';
+import { stationPlacementLabel, type Station } from '../../shared/stations';
 import { isWorkLogStarterFamily } from '../../shared/workLogTemplates';
 
 const INPUT = 'w-full min-h-11 px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm text-slate-900';
@@ -50,7 +50,7 @@ export function DepartmentFields({ department: d, parents, stations, availableSt
           <option value="">قسم رئيسي · نطاق عام أو عدة مواقع</option>
           <optgroup label="محطة أو نقطة مباشرة">
             {stations.map(station => <option key={station.id} value={'station:' + station.id}>
-              {station.kind === 'field' ? 'نقطة' : 'محطة'} · {station.name}
+              {stationPlacementLabel(station.id, stations)}
             </option>)}
           </optgroup>
           <optgroup label="قسم أعلى">

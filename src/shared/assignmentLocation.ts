@@ -1,4 +1,4 @@
-import { departmentsOf, findDepartmentId, type Department } from './departments';
+import { departmentOptionLabel, departmentsOf, findDepartmentId, type Department } from './departments';
 import { stationsOf, type Station } from './stations';
 import type { User } from '../types';
 
@@ -17,12 +17,15 @@ function hierarchy<T extends { id: string; name: string }>(
   return path;
 }
 
-export function assignmentLocationLabels(settings: { stations?: Station[]; departments?: Department[] }) {
+export function assignmentLocationLabels(settings: { stations?: Station[]; departments?: Department[] }, users: readonly Pick<User, 'id' | 'fullName'>[] = []) {
   const stations = stationsOf(settings);
   const departments = departmentsOf(settings);
   const departmentPath = (id?: string) => hierarchy(departments, id, entry => entry.parentId);
   return {
-    department: (id: string) => departmentPath(id).join(' / '),
+    department: (id: string) => {
+      const department = departments.find(item => item.id === id);
+      return department ? departmentOptionLabel(department, departments, stations, users) : '';
+    },
     user: (user: User) => [
       ...hierarchy(stations, user.stationId, entry => entry.parentStationId),
       ...departmentPath(findDepartmentId(user, departments)),

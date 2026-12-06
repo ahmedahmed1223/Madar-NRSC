@@ -98,7 +98,7 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await expect(connection(destinationId, deskIds[0])).toBeVisible();
     await chart.getByRole('button', { name: gaza }).click();
     const placement = form.getByLabel('يتبع إداريًا');
-    const stationOption = placement.getByRole('option', { name: 'محطة · إسطنبول', exact: true });
+    const stationOption = placement.getByRole('option', { name: 'محطة إسطنبول', exact: true });
     const stationValue = (await stationOption.getAttribute('value'))!;
     await placement.selectOption(stationValue);
     await expect(connection(destinationId, deskIds[0])).toHaveCount(0);
@@ -110,7 +110,8 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await expect(connection(destinationId, deskIds[0])).toHaveCount(0);
     await chart.getByRole('button', { name: new RegExp(desk + '.*إسطنبول') }).click();
     await expect(placement).toHaveValue(stationValue);
-    await placement.selectOption({ label: 'نقطة · ' + pointName });
+    await expect(chart.getByRole('button', { name: new RegExp(desk + '.*يتبع محطة إسطنبول') })).toBeVisible();
+    await placement.selectOption({ label: 'نقطة ميدانية ' + pointName + ' · محطة إسطنبول' });
     await form.getByRole('button', { name: 'حفظ الأقسام' }).click();
     await expect(confirmation).toContainText(pointName);
     await confirmation.getByRole('button', { name: 'تأكيد التغييرات', exact: true }).click();
@@ -118,6 +119,12 @@ test('administrator builds a hierarchy, distinguishes local desks and moves a br
     await page.reload();
     await chart.getByRole('button', { name: new RegExp(desk + '.*' + pointName) }).click();
     await expect(placement).toHaveValue('station:' + pointId);
+    await expect(chart.getByRole('button', { name: new RegExp(desk + '.*يتبع نقطة ميدانية ' + pointName + ' · محطة إسطنبول') })).toBeVisible();
+    await expect(branches.getByRole('button', { name: new RegExp(desk + '.*النطاق: محطة بيروت') })).toBeVisible();
+    await chart.getByRole('button', { name: new RegExp(destination) }).click();
+    await expect(placement.getByRole('option', { name: desk + ' — محطة بيروت', exact: true })).toHaveAttribute('value', 'department:' + deskIds[1]);
+    await expect(placement.getByRole('option', { name: desk + ' — نقطة ميدانية ' + pointName + ' · محطة إسطنبول', exact: true })).toHaveAttribute('value', 'department:' + deskIds[0]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(admin.errors).toEqual([]);
   } finally {
     try {

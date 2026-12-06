@@ -20,6 +20,7 @@ import { WorkLogTabs, type WorkLogTab } from './WorkLogTabs';
 import { WorkLogReportResults } from './WorkLogReportResults';
 import { PersonalWorkLogReport } from './PersonalWorkLogReport';
 import { apiFetch } from '../../services/http';
+import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
@@ -65,6 +66,7 @@ function keepReportChoices(previous: Data | null, next: Data, query: string): Da
 export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = false, initialEntryId }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; reportOnly?: boolean; initialEntryId?: string | null }) {
   const account = apiService.getCurrentUser();
   const settings = apiService.getSettings();
+  const labelDepartment = createDepartmentLabeler();
   const zone = stationTimeZone(settings.defaultTimezone) ?? 'UTC';
   const can = (permission: string) => RbacService.hasPermission(account, permission);
   const taskScreen = RbacService.canOpenScreen(account, 'tasks');
@@ -442,7 +444,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         <label>القسم<select aria-label="القسم" className={input} value={reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, departmentId: event.target.value, templateId: '', fieldId: '', employeeId: '' })}>
           <option value="">كل الأقسام المتاحة</option>
-          {data.reportDepartments.map(department => <option key={department.departmentId} value={department.departmentId}>{department.name}</option>)}
+          {data.reportDepartments.map(department => <option key={department.departmentId} value={department.departmentId}>{labelDepartment({ id: department.departmentId, name: department.name })}</option>)}
         </select></label>
         <label>نموذج الإنجاز<select aria-label="نموذج الإنجاز" className={input} value={reportFilter.templateId} disabled={!reportFilter.departmentId}
           onChange={event => setReportFilter({ ...reportFilter, templateId: event.target.value, fieldId: '' })}>

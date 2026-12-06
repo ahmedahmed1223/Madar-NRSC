@@ -94,9 +94,9 @@ describe('administrative departments', () => {
     expect(departmentsError([...list, { id: 'other', name: ' التحرير ', stationIds: ['a'], headUserId: 'lead' }])).toContain('مكرر');
     expect(departmentsError([...list, { id: 'other', name: 'التحرير', stationIds: ['a'], headUserId: 'second' }])).toBeNull();
     const people = [{ id: 'lead', fullName: 'ريم' }];
-    expect(departmentOptionLabel(list[1], list, stations, people)).toBe('التحرير — أ — ريم');
-    expect(departmentOptionLabel(list[2], list, stations, people)).toBe('التحرير — ب — ريم');
-    expect(departmentOptionLabel(list[0], list, stations, people)).toBe('الشمال');
+    expect(departmentOptionLabel(list[1], list, stations, people)).toBe('التحرير — محطة أ');
+    expect(departmentOptionLabel(list[2], list, stations, people)).toBe('التحرير — محطة ب');
+    expect(departmentOptionLabel(list[0], list, stations, people)).toBe('الشمال — محطة أ');
     const outside = [{ ...list[0] }, { ...list[1], stationIds: ['b'] }];
     expect(departmentsError(outside)).toContain('محطات');
     expect(departmentsError(outside, { previous: outside })).toBeNull();

@@ -7,8 +7,8 @@ import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { SINGLETON_ID } from '../../shared/collections';
 import { newId } from '../../shared/ids';
-import { departmentOptionLabel, departmentHead, departmentIdOf, departmentStationIds, departmentsError, departmentsOf, MAX_DEPARTMENTS, type Department } from '../../shared/departments';
-import { stationsOf } from '../../shared/stations';
+import { departmentOptionLabel, departmentHead, departmentLocationLabel, departmentIdOf, departmentStationIds, departmentsError, departmentsOf, MAX_DEPARTMENTS, type Department } from '../../shared/departments';
+import { stationPlacementLabel, stationsOf } from '../../shared/stations';
 import { matchesQuery } from '../../shared/search';
 import { DepartmentChart } from './DepartmentChart';
 import { DepartmentFields } from './DepartmentFields';
@@ -83,7 +83,7 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
     const head = people.find(person => person.id === departmentHead(department.id, list));
     return (!stationFilter || !scope || scope.includes(stationFilter)) &&
       (archiveFilter === 'all' || !!department.archived === (archiveFilter === 'archived')) &&
-      matchesQuery(query, department.name, head?.fullName, scope?.map(id => stations.find(station => station.id === id)?.name).join(' '));
+      matchesQuery(query, department.name, head?.fullName, scope && departmentLocationLabel(department, list, stations));
   });
   const chartIds = new Set<string>();
   const byId = new Map(list.map(department => [department.id, department]));
@@ -187,13 +187,13 @@ export function DepartmentsSettings({ onDirtyChange }: { onDirtyChange?: (dirty:
           <label className="relative block sm:col-span-2 xl:col-span-1">
             <span className="sr-only">بحث في الأقسام</span>
             <Search size={16} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
-            <input type="search" placeholder="بحث باسم القسم أو رئيسه…" value={query} onChange={event => setQuery(event.target.value)}
+            <input type="search" placeholder="بحث باسم القسم أو رئيسه أو موقعه…" value={query} onChange={event => setQuery(event.target.value)}
               className="min-h-11 w-full rounded-md border border-slate-300 bg-white pe-2 ps-8 text-sm" />
           </label>
           <select aria-label="تصفية الأقسام حسب المحطة" value={stationFilter} onChange={event => setStationFilter(event.target.value)}
             className="min-h-11 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 text-sm">
             <option value="">كل المحطات</option>
-            {stations.map(station => <option value={station.id} key={station.id}>{station.name}</option>)}
+            {stations.map(station => <option value={station.id} key={station.id}>{stationPlacementLabel(station.id, stations)}</option>)}
           </select>
           <select aria-label="حالة القسم" value={archiveFilter} onChange={event => setArchiveFilter(event.target.value)}
             className="min-h-11 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 text-sm">

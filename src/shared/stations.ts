@@ -32,6 +32,15 @@ export const DEFAULT_STATIONS: Station[] = [
   { id: 'istanbul', name: 'إسطنبول' },
 ];
 
+/** Display an organizational location with the type and immediate parent of the site. */
+export function stationPlacementLabel(id: string, stations: readonly Station[]): string {
+  const station = stations.find(item => item.id === id);
+  if (!station) return 'موقع غير معروف';
+  const parent = stations.find(item => item.id === station.parentStationId);
+  const label = (station.kind === 'field' ? 'نقطة ميدانية ' : 'محطة ') + station.name;
+  return parent ? label + ' · محطة ' + parent.name : label;
+}
+
 export const MAX_STATIONS = 40;
 const STATION_ID = /^[a-zA-Z0-9_-]{1,40}$/;
 

@@ -8,5 +8,8 @@ export function createDepartmentLabeler() {
   const departments = departmentsOf(settings);
   const stations = stationsOf(settings);
   const users = apiService.getUsers();
-  return (department: Department) => departmentOptionLabel(department, departments, stations, users);
+  return (option: Pick<Department, 'id' | 'name'>) => {
+    const department = departments.find(item => item.id === option.id);
+    return department ? departmentOptionLabel(department, departments, stations, users) : option.name;
+  };
 }
