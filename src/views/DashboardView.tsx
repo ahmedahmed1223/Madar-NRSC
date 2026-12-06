@@ -256,10 +256,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       ].filter(metric => canOpen(metric.screen)).map(({ screen, ...metric }) => ({ ...metric, onSelect: () => onNavigate(screen) }));
   const dailyBulletins = canOpen('bulletins') ? apiService.getBulletins().filter(bulletin => bulletin.date === todayKey && !bulletin.deletedAt) : [];
   const visibleOverview: OverviewSection[] = [
-    { id: 'tasks', rows: [{ label: 'مفتوحة ضمن المهلة', count: openTasks.length - overdueTasks }, { label: 'متأخرة', count: overdueTasks, tone: 'warning' as const }, { label: 'أُنجزت اليوم', count: completedTasksToday }] },
-    { id: 'cards', rows: [{ label: 'تكليفات جارية', count: openCards.length }, { label: 'منها متأخرة', count: lateCardsCount }, { label: 'منها متعطلة', count: blockedCardsCount }] },
-    { id: 'bulletins', rows: [{ label: 'قيد الإعداد اليوم', count: dailyBulletins.filter(item => item.status === 'PLANNING').length }, { label: 'على الهواء', count: dailyBulletins.filter(item => item.status === 'ON_AIR').length }, { label: 'أُذيعت اليوم', count: dailyBulletins.filter(item => item.status === 'DONE').length }] },
-    { id: 'programs', rows: [{ label: 'نشطة', count: programs.filter(item => item.status === 'ACTIVE').length }, { label: 'متوقفة مؤقتًا', count: programs.filter(item => item.status === 'HIATUS').length }, { label: 'مؤرشفة', count: programs.filter(item => item.status === 'ARCHIVED').length }] },
+    { id: 'tasks', rows: [
+      { label: 'مفتوحة ضمن المهلة', count: openTasks.length - overdueTasks, detail: 'المهام المفتوحة التي لم يفت موعدها، مع المهام التي لا موعد لها.' },
+      { label: 'متأخرة', count: overdueTasks, detail: 'المهام المفتوحة التي تجاوزت موعد التنفيذ.', tone: 'warning' },
+      { label: 'أُنجزت اليوم', count: completedTasksToday, detail: 'المهام التي سُجّل إنجازها في يوم عمل المحطة.' },
+    ] },
+    { id: 'cards', rows: [
+      { label: 'تكليفات جارية', count: openCards.length, detail: 'بطاقات التكليف المفتوحة ضمن نطاق عملك.' },
+      { label: 'منها متأخرة', count: lateCardsCount, detail: 'البطاقات المفتوحة التي تجاوزت موعدها.' },
+      { label: 'منها متعطلة', count: blockedCardsCount, detail: 'البطاقات المفتوحة التي فيها خطوة متعطلة واحدة على الأقل.' },
+    ] },
+    { id: 'bulletins', rows: [
+      { label: 'قيد الإعداد اليوم', count: dailyBulletins.filter(item => item.status === 'PLANNING').length, detail: 'نشرات يوم المحطة التي ما زالت في مرحلة الإعداد.' },
+      { label: 'على الهواء', count: dailyBulletins.filter(item => item.status === 'ON_AIR').length, detail: 'نشرات اليوم المسجلة بحالة «على الهواء».' },
+      { label: 'أُذيعت اليوم', count: dailyBulletins.filter(item => item.status === 'DONE').length, detail: 'نشرات اليوم المسجلة بحالة «أُذيعت».' },
+    ] },
+    { id: 'programs', rows: [
+      { label: 'نشطة', count: programs.filter(item => item.status === 'ACTIVE').length, detail: 'البرامج المستمرة في دليل البرامج، بما فيها البرامج التي لا حلقة مجدولة لها اليوم.' },
+      { label: 'متوقفة مؤقتًا', count: programs.filter(item => item.status === 'HIATUS').length, detail: 'البرامج التي سجّل المسؤول توقفها المؤقت.' },
+      { label: 'مؤرشفة', count: programs.filter(item => item.status === 'ARCHIVED').length, detail: 'البرامج المحفوظة في الأرشيف.' },
+    ] },
     { id: 'work-log', rows: [] },
   ];
   const overview = visibleOverview.filter(item => canOpen(item.id) || (item.id === 'work-log' && canOpen('work-log-reports')));

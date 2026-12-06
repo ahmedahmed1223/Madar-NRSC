@@ -15,6 +15,7 @@ test('home switches between operational charts and loads the appropriate work-lo
       const bar = overview.getByRole('button', { name: new RegExp('^' + legend + ' ') });
       await bar.click();
       await expect(bar).toHaveAttribute('aria-pressed', 'true');
+      await expect(overview.getByRole('status', { name: 'تفصيل المؤشر' })).toContainText(legend);
     }
     await overview.getByRole('button', { name: 'سجل العمل', exact: true }).click();
     await expect(overview.getByRole('button', { name: 'معتمد 2', exact: true })).toBeVisible();

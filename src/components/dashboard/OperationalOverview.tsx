@@ -5,7 +5,7 @@ import { addDaysIso } from '../../shared/dates';
 
 export interface OverviewSection {
   id: 'tasks' | 'cards' | 'bulletins' | 'programs' | 'work-log';
-  rows: { label: string; count: number; tone?: 'warning' }[];
+  rows: { label: string; count: number; detail: string; tone?: 'warning' }[];
 }
 const labels = {
   tasks: { name: 'المهام', icon: ListChecks, link: 'فتح المهام' },
@@ -21,6 +21,7 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
 }) {
   const [selected, setSelected] = useState<OverviewSection['id']>();
   const [attempt, setAttempt] = useState(0);
+  const [highlight, setHighlight] = useState('');
   const [period, setPeriod] = useState(7);
   const [teamSelected, setTeamSelected] = useState(false);
   const [workLog, setWorkLog] = useState<{ data?: WorkLogTotals; error?: boolean }>();
@@ -46,10 +47,13 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
   if (!section) return null;
   const data = workLog?.data;
   const rows: OverviewSection['rows'] = section.id === 'work-log' ? !data ? [] : [
-    { label: 'موثّق', count: data.recorded }, { label: 'معتمد', count: data.approved },
-    { label: 'بانتظار المراجعة', count: data.pending }, { label: 'مُعاد للتعديل', count: data.returned },
+    { label: 'موثّق', count: data.recorded, detail: 'إجمالي الإنجازات المسجلة في الفترة والنطاق المحددين.' },
+    { label: 'معتمد', count: data.approved, detail: 'الإنجازات التي اكتمل اعتمادها في الفترة المحددة.' },
+    { label: 'بانتظار المراجعة', count: data.pending, detail: 'الإنجازات المرسلة التي ما زالت بانتظار قرار المسؤول.' },
+    { label: 'مُعاد للتعديل', count: data.returned, detail: 'الإنجازات التي طلب المسؤول تعديلها قبل إعادة إرسالها.' },
   ] : section.rows;
   const max = Math.max(1, ...rows.map(row => row.count));
+  const active = rows.find(row => row.label === highlight);
   return <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="operational-overview-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="operational-overview-title" className="flex items-center gap-2 font-bold text-slate-900">
@@ -66,7 +70,7 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
         const Icon = labels[item.id].icon;
         return <button key={item.id} type="button" aria-pressed={section.id === item.id}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 aria-pressed:border-blue-500 aria-pressed:bg-blue-50 aria-pressed:text-blue-800"
-          onClick={() => setSelected(item.id)}>
+          onClick={() => { setSelected(item.id); setHighlight(''); }}>
           <Icon className="size-4" aria-hidden /> {labels[item.id].name}
         </button>;
       })}
@@ -82,15 +86,20 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
     </div>}
     {rows.length > 0 && <ul className="space-y-1" aria-label={'توزيع ' + labels[section.id].name}>
       {rows.map(row => <li key={row.label}>
-        <div className="grid min-h-9 grid-cols-[minmax(0,1fr)_minmax(2rem,2fr)_auto] items-center gap-3 px-2 text-sm">
+        <button type="button" aria-controls="operational-overview-detail" aria-pressed={active === row}
+          onClick={() => setHighlight(active === row ? '' : row.label)}
+          className="grid min-h-11 w-full grid-cols-[minmax(0,1fr)_minmax(2rem,2fr)_auto] items-center gap-3 rounded-md px-2 text-start text-sm hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-900">
           <span>{row.label}</span>
           <span aria-hidden className="h-2.5 overflow-hidden rounded-full bg-slate-100">
             <span className={'block h-full rounded-full ' + (row.tone === 'warning' ? 'bg-amber-600' : 'bg-blue-600')} style={{ width: (row.count / max * 100) + '%' }} />
           </span>
           <strong className="text-end tabular-nums">{row.count}</strong>
-        </div>
+        </button>
       </li>)}
     </ul>}
+    <p id="operational-overview-detail" role="status" aria-label="تفصيل المؤشر" className={active ? 'rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900' : 'sr-only'}>
+      {active && <><strong>{active.label}</strong> · {active.detail}</>}
+    </p>
     <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-2">
       {(section.id !== 'work-log' || canOpenPersonalLog) && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded px-2 text-sm font-bold text-blue-700 hover:bg-blue-50"
         onClick={() => onNavigate(section.id)}>{labels[section.id].link} <ArrowUpLeft className="size-4" aria-hidden /></button>}
