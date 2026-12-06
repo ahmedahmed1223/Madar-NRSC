@@ -72,9 +72,9 @@ export function CgUrgentManual({ stationId, itemId, title, mode, replacementAvai
       }
       if (result.rehearsalStarted && confirmed.rehearsal) setNotice('بدأت البروفة.');
       else if (result.sceneConfirmed === true) setNotice(result.autoHideFailed
-        ? 'أكد الجسر العرض، وتعذّر تفعيل الإخفاء التلقائي.' : 'أكد الجسر عرض العاجل.');
-      else if (result.autoHideFailed) setNotice('العرض غير مؤكّد، ولم يُجدول الإخفاء التلقائي. تحقّق من حالة الطبقة.');
-      else setNotice('نتيجة العرض غير مؤكدة. تحقّق من حالة الطبقة.');
+        ? 'تم العرض. تعذّر ضبط الإخفاء.' : 'تم العرض.');
+      else if (result.autoHideFailed) setNotice('لم يتأكد العرض أو الإخفاء.');
+      else setNotice('لم يتأكد العرض.');
     } finally {
       await refresh();
     }

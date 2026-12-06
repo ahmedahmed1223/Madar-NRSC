@@ -144,7 +144,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await expect(direct.getByText(/يحدّد الجسر مدة الإخفاء التلقائي/)).toBeVisible();
     expect(commandActions).toEqual(['preview']);
     await direct.getByRole('button', { name: 'تأكيد العرض على الهواء' }).click();
-    await expect(direct.getByRole('status').filter({ hasText: 'أكد الجسر عرض العاجل' })).toBeVisible();
+    await expect(direct.getByRole('status').filter({ hasText: 'تم العرض' })).toBeVisible();
     await direct.getByRole('button', { name: 'إغلاق' }).click();
     await page.getByRole('button', { name: /^عرض بمؤقّت: / }).click();
     const manual = page.getByRole('dialog', { name: 'عرض العاجل بمؤقّت' });
@@ -152,8 +152,8 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await manual.getByRole('button', { name: 'مراجعة العرض' }).click();
     await expect(manual.getByText('الطبقة 7 · 10 ثانية')).toBeVisible();
     await manual.getByRole('button', { name: 'تأكيد العرض على الهواء' }).click();
-    await expect(manual.getByRole('status').filter({ hasText: 'العرض غير مؤكّد، ولم يُجدول الإخفاء التلقائي' })).toBeVisible();
-    await expect(manual.getByText('أكد الجسر عرض العاجل', { exact: false })).toHaveCount(0);
+    await expect(manual.getByRole('status').filter({ hasText: 'لم يتأكد العرض أو الإخفاء' })).toBeVisible();
+    await expect(manual.getByText('تم العرض', { exact: false })).toHaveCount(0);
     await manual.getByRole('button', { name: 'إغلاق' }).click();
     const liveStatus = page.getByRole('region', { name: 'حالة العواجل على الهواء' });
     await expect(liveStatus.getByText('عرض يدوي مؤكّد · الطبقة 7')).toBeVisible();
@@ -171,7 +171,7 @@ test('CG reviews a manual urgent and reconciles a ticker publication conflict', 
     await expect(replace.getByText('الطبقة 7 · إخفاء يدوي')).toBeVisible();
     expect(displayedTitle).toBe('خبر عاجل للاختبار');
     await replace.getByRole('button', { name: 'تأكيد استبدال الرسم على الهواء' }).click();
-    await expect(replace.getByRole('status').filter({ hasText: 'أكد الجسر عرض العاجل' })).toBeVisible();
+    await expect(replace.getByRole('status').filter({ hasText: 'تم العرض' })).toBeVisible();
     expect(displayedTitle).toBe('عاجل مصحح');
     await replace.getByRole('button', { name: 'إغلاق' }).click();
     await expect(liveStatus.getByText('عاجل مصحح')).toBeVisible();
