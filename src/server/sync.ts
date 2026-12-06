@@ -199,6 +199,10 @@ export class SyncService {
   }
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
+    if (row.c === 'auditLogs' && row.d && auth.user.role !== 'ADMIN' && auth.user.role !== 'SUPER_ADMIN') {
+      const { ipAddress: _address, ...d } = row.d;
+      return { ...row, d };
+    }
     if (row.c === 'media' && row.id.startsWith('field-upl-') && row.d?.relatedEntityId) {
       const collection = row.d.relatedEntityType === 'NEWS' ? 'news' : row.d.relatedEntityType === 'TASK' ? 'tasks' : undefined;
       const target = collection ? this.db.getRow(collection, row.d.relatedEntityId) : undefined;

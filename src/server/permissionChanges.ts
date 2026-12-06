@@ -2,6 +2,7 @@ import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS, departmentGrantAllowed, eval
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { departmentsOf, findDepartmentId, type Department } from '../shared/departments';
 import type { PolicyInput } from './policy';
+import { stationGroupsOf, stationScope, stationsOf, type Station, type StationGroup } from '../shared/stations';
 import type { User } from '../types';
 
 export function permissionListError(value: unknown, department = false, role = false, stored: readonly string[] = []): string | null {
@@ -148,6 +149,19 @@ export function permissionChangeError(input: PolicyInput): string | null {
  * 2FA reset, or session revocation): only SUPER_ADMIN may act on ADMIN/SUPER_ADMIN accounts,
  * and no actor may reset security controls on an account holding permissions the actor lacks.
  */
+type AccountStationSettings = { stations?: Station[]; stationGroups?: StationGroup[] };
+
+export function accountStationError(
+  actor: User,
+  target: Pick<User, 'id' | 'stationId'>,
+  settings?: AccountStationSettings,
+): string | null {
+  if (actor.id === target.id || actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN') return null;
+  if (!actor.stationId && !actor.managedStationIds?.length && !actor.managedGroupIds?.length) return null;
+  return target.stationId && stationScope(stationsOf(settings), actor, stationGroupsOf(settings)).has(target.stationId)
+    ? null : 'هذا الحساب خارج نطاق محطاتك.';
+}
+
 export function accountSecurityAdminError(
   actor: { user: User; can: (permission: string) => boolean },
   target: User,

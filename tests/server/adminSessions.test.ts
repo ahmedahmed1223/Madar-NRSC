@@ -90,3 +90,47 @@ it('limits a station manager to their own station and keeps protected admin hist
     expect(outside.history.total).toBe(0);
   } finally { server.close(); }
 });
+
+it('keeps account recovery inside the same management scope as session visibility', async () => {
+  const server = await createTestServer();
+  try {
+    for (const [id, patch] of [
+      ['usr-3', { role: 'GENERAL_MANAGER', stationId: 'gaza', managedStationIds: ['gaza'], customPermissions: ['users.suspend_delete'] }],
+      ['usr-5', { stationId: 'beirut' }],
+    ] as const) {
+      const row = server.db.getRow('users', id)!;
+      server.db.writeRow('users', id, { ...row.d, ...patch }, row.p, null);
+    }
+    const manager = await loginAgent(server.app, 'journalist@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    await manager.post(endpoint + '/revoke').set(web).send({ userId: 'usr-5' }).expect(403);
+    await manager.post('/api/v1/users/usr-5/2fa/reset').set(web).expect(403);
+    const protectedUser = server.db.getRow('users', 'usr-5')!;
+    server.db.writeRow('users', protectedUser.id, { ...protectedUser.d, deletedAt: new Date().toISOString() }, protectedUser.p, null);
+    await admin.post(endpoint + '/revoke').set(web).send({ userId: protectedUser.id }).expect(404);
+    await admin.post('/api/v1/users/usr-5/2fa/reset').set(web).expect(404);
+  } finally { server.close(); }
+});
+
+it('projects only the signed-in editor’s operational audit rows without network addresses', async () => {
+  const server = await createTestServer();
+  try {
+    const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const entries = [
+      { id: 'audit-own', userId: 'usr-2', severity: 'INFO' },
+      { id: 'audit-other', userId: 'usr-3', severity: 'INFO' },
+      { id: 'audit-security', userId: 'usr-2', severity: 'SECURITY' },
+    ];
+    for (const entry of entries) {
+      server.db.writeRow('auditLogs', entry.id, { ...entry, ipAddress: '192.0.2.42', details: 'سجل تجريبي' }, -110, null);
+    }
+    const projected = (await editor.get('/api/v1/data').expect(200)).body.collections.auditLogs;
+    expect(projected).toContainEqual(expect.objectContaining({ id: 'audit-own' }));
+    expect(projected.find((row: { id: string }) => row.id === 'audit-own').d).not.toHaveProperty('ipAddress');
+    expect(projected).not.toContainEqual(expect.objectContaining({ id: 'audit-other' }));
+    expect(projected).not.toContainEqual(expect.objectContaining({ id: 'audit-security' }));
+    const full = (await admin.get('/api/v1/data').expect(200)).body.collections.auditLogs;
+    expect(full.find((row: { id: string }) => row.id === 'audit-security').d.ipAddress).toBe('192.0.2.42');
+  } finally { server.close(); }
+});

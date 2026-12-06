@@ -33,7 +33,7 @@ src/
 │   ├── config.ts         قراءة متغيرات البيئة والتحقق منها (zod)
 │   ├── db.ts             طبقة قاعدة البيانات الموحّدة (SQLite WAL + PostgreSQL) والاستعلامات المفهرسة
 │   ├── dbMigrations.ts   ترحيلات SQLite (حتى v16) وفهارس التعبيرات الجزئية
-│   ├── postgres/         محرك PostgreSQL: الاتصال، الترحيلات (schema.ts حتى v8)، وفهارس pg_trgm
+│   ├── postgres/         محرك PostgreSQL: الاتصال، الترحيلات (schema.ts حتى v11)، وفهارس pg_trgm
 │   ├── auth.ts           scrypt، رموز الجلسات، middleware، CSRF
 │   ├── policy.ts         قواعد الصلاحيات لكل مجموعة بيانات (تُطبق على الخادم)
 │   ├── sync.ts           تطبيق عمليات الكتابة، التحكم التفاؤلي بالتزامن، بث التغييرات

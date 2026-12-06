@@ -195,6 +195,10 @@ and record typing responsiveness in the editor, media upload and live broadcast 
 CI now runs critical browser workflows in addition to unit tests, type checks, build and
 production smoke tests. Run one active application instance and persist `DATA_DIR` with either database engine.
 
+### Stored integration and authenticator secrets
+
+Set `STORED_SECRETS_KEY` to a persistent, securely stored 32-byte hexadecimal key before enabling integrations or enrolling authenticators. Startup encrypts compatible legacy secrets already in the database. Production can still read existing legacy values while the key is absent, but saving new sensitive values requires the key. Keep the key with the recovery material and test a restore from before and after key rotation.
+
 ### Database engine selection and switching
 
 The Docker image defaults to PostgreSQL on a fresh data volume. Running via `npm start` defaults to SQLite. An installation with existing data keeps the engine selected in `DATA_DIR`.

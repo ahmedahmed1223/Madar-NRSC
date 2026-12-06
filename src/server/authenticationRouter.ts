@@ -7,7 +7,6 @@ import { randomInt } from 'node:crypto';
 import { ACCOUNT_SECURITY_KEY, readAccountSecurityPolicy } from './accountSecurity';
 import { parseAccountSecurityPolicy, passwordRulesFromPolicy } from '../shared/accountSecurity';
 import { temporaryPassword } from '../shared/passwords';
-import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { newId } from '../shared/ids';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { resolveColorPalette } from '../shared/appearancePalette';
@@ -16,7 +15,7 @@ import { createFirstAdministrator, loginSetupMode } from './loginSetup';
 import { createRateLimiter } from './rateLimit';
 import { generateTotpSecret, otpauthUrl, verifyTotp } from './totp';
 import { departmentsOf } from '../shared/departments';
-import { accountSecurityAdminError } from './permissionChanges';
+import { accountSecurityAdminError, accountStationError } from './permissionChanges';
 import {
   buildAuthContext, clearSessionCookie, getDummyHash,
   hashPassword, loadRoles, markTemporaryPassword, tempPasswordKey, temporaryPasswordExpired, newSessionToken,
@@ -267,11 +266,8 @@ export function authenticationRouter(options: {
     const settings = db.getRow('settings', 'singleton')?.d;
     const denied = accountSecurityAdminError(actor, target, loadRoles(db), departmentsOf(settings));
     if (denied) throw new HttpError(403, denied);
-    const scoped = actor.user.stationId || actor.user.managedStationIds?.length || actor.user.managedGroupIds?.length;
-    if (actor.user.role !== 'SUPER_ADMIN' && actor.user.role !== 'ADMIN' && scoped && target.id !== actor.user.id &&
-      (!target.stationId || !stationScope(stationsOf(settings), actor.user, stationGroupsOf(settings)).has(target.stationId))) {
-      throw new HttpError(403, 'هذا الحساب خارج نطاق محطاتك.');
-    }
+    const scopeError = accountStationError(actor.user, target, settings);
+    if (scopeError) throw new HttpError(403, scopeError);
     return target;
   };
 
@@ -393,11 +389,8 @@ export function authenticationRouter(options: {
   );
 
   /** Admin recovery when a user loses their authenticator device. */
-  app.post('/api/v1/users/:id/2fa/reset', requirePermission('users.suspend_delete'), (req: ApiRequest, res) => {
-    const target = db.getRow('users', req.params.id)?.d as User | undefined;
-    if (!target) throw new HttpError(404, 'المستخدم غير موجود');
-    const denied = accountSecurityAdminError(req.auth!, target, loadRoles(db), departmentsOf(db.getRow('settings', 'singleton')?.d));
-    if (denied) throw new HttpError(403, denied);
+  app.post('/api/v1/users/:id/2fa/reset', requirePermission('users.suspend_delete'), accountSecurityLimiter, (req: ApiRequest, res) => {
+    const target = manageableAccount(req);
     db.setTotp(target.id, null, false);
     db.deleteUserSessions(target.id);
     setTwoFactorFlag(target.id, false, req.auth!.user.id);

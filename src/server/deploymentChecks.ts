@@ -44,6 +44,8 @@ export function deploymentWarnings(db: NewsroomDatabase, config: AppConfig): Dep
   if (config.isProduction) {
     if (config.seedDemoData) out.push({ level: 'error', text: 'البيانات التجريبية مفعّلة على خادم إنتاج (ALLOW_DEMO_IN_PRODUCTION)؛ كلمة مرور الحسابات التجريبية منشورة في صفحة الدخول.', log: 'demo data is enabled in production (ALLOW_DEMO_IN_PRODUCTION=true): demo accounts share a published password' });
     if (!config.cookieSecure) out.push({ level: 'error', text: 'كوكي الجلسة غير آمنة (COOKIE_SECURE=false)؛ شغّل النظام خلف HTTPS وأعد تفعيلها.', log: 'COOKIE_SECURE=false in production: session cookies travel without HTTPS protection' });
+    if (!db.hasStoredSecretsEncryption()) out.push({ level: 'error', text: 'تشفير الأسرار المخزنة غير مفعّل. اضبط STORED_SECRETS_KEY لتشفير مفاتيح الربط والتحقق الثنائي.', log: 'STORED_SECRETS_KEY is not configured: stored integration and TOTP secrets are not encrypted' });
+    if (config.trustProxy === true) out.push({ level: 'error', text: 'الخادم يثق بترويسات جميع الوسطاء. اضبط TRUST_PROXY على عناوين الوسطاء الموثوقين فقط.', log: 'TRUST_PROXY=true accepts forwarded addresses through any proxy; configure trusted proxy addresses' });
     if (!config.appUrl) out.push({ level: 'warning', text: 'عنوان النظام APP_URL غير مضبوط؛ روابط البريد والتنبيهات لن تفتح النظام.', log: 'APP_URL is not set: links in e-mails and push notifications cannot point at the system' });
     if (!config.timeZone) out.push({ level: 'warning', text: 'المنطقة الزمنية للخادم (TZ) غير مضبوطة؛ يعمل الخادم بتوقيت UTC في السجلات والمهام الدورية.', log: 'TZ is not set: the server runs on UTC for logs and scheduled jobs' });
   }

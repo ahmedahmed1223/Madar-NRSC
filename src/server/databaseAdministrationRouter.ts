@@ -232,10 +232,13 @@ export function databaseAdministrationRouter(options: {
     if (!config.enableSqlConsole) throw new HttpError(403, 'وحدة استعلامات SQL معطلة في بيئة الإنتاج (ENABLE_SQL_CONSOLE)', 'DISABLED');
     const query = req.body?.query;
     if (typeof query !== 'string' || !query.trim()) throw new HttpError(400, 'نص الاستعلام مطلوب');
+    if (query.length > 16_000) throw new HttpError(400, 'نص الاستعلام أطول من الحد المسموح.');
     try {
       const result = db.runReadOnlyQuery(query);
+      audit(req.auth!.user, 'DB_QUERY', 'DATABASE', 'newsroom', 'SECURITY', `استعلام قراءة إداري · ${result.rowCount} صف`, req.ip);
       res.json({ success: true, data: result });
     } catch (err: any) {
+      audit(req.auth!.user, 'DB_QUERY_FAILED', 'DATABASE', 'newsroom', 'WARNING', 'تعذّر استعلام القراءة الإداري', req.ip);
       res.json({
         success: false,
         data: { columns: ['Error'], values: [[err.message]], rowCount: 0, executionTimeMs: 0, error: err.message },

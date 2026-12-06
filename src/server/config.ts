@@ -174,7 +174,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       defaultEngine: c.DATABASE_ENGINE,
       postgresUrl: c.POSTGRES_URL || undefined,
       postgresSchema: c.POSTGRES_SCHEMA,
-      storedSecrets: { key: c.STORED_SECRETS_KEY || undefined, previousKey: c.STORED_SECRETS_PREVIOUS_KEY || undefined },
+      storedSecrets: {
+        key: c.STORED_SECRETS_KEY || undefined,
+        previousKey: c.STORED_SECRETS_PREVIOUS_KEY || undefined,
+        requireEncryptionForWrites: isProduction && !c.ALLOW_DEMO_IN_PRODUCTION,
+      },
     },
     appUrl: c.APP_URL,
     trustProxy,

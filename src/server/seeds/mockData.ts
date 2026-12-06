@@ -24,8 +24,7 @@ export const INITIAL_USERS: User[] = [
 		email: "admin@akhbar.tv",
 		phone: "+971 50 123 4567",
 		role: "SUPER_ADMIN",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		jobTitle: "المدير العام لشبكة الأخبار",
 		department: "غرفة التحرير",
 		departmentId: "newsroom",
@@ -43,8 +42,7 @@ export const INITIAL_USERS: User[] = [
 		email: "editor@akhbar.tv",
 		phone: "+966 54 987 6543",
 		role: "EDITOR",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		jobTitle: "مديرة التحرير ورئيسة غرفة الأخبار",
 		department: "غرفة التحرير",
 		departmentId: "newsroom",
@@ -62,8 +60,7 @@ export const INITIAL_USERS: User[] = [
 		email: "journalist@akhbar.tv",
 		phone: "+962 79 555 1234",
 		role: "JOURNALIST",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		jobTitle: "صحفي ومحرر شؤون دولية",
 		department: "غرفة التحرير",
 		departmentId: "newsroom",
@@ -81,8 +78,7 @@ export const INITIAL_USERS: User[] = [
 		email: "producer@akhbar.tv",
 		phone: "+966 50 444 8888",
 		role: "PRODUCER",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		jobTitle: "منتجة برامج أولى",
 		department: "الإنتاج",
 		departmentId: "production",
@@ -100,8 +96,7 @@ export const INITIAL_USERS: User[] = [
 		email: "presenter@akhbar.tv",
 		phone: "+966 55 777 9999",
 		role: "PRESENTER",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		jobTitle: "مذيع ومقدم برامج رئيسي",
 		department: "المذيعون",
 		departmentId: "presenters",
@@ -119,8 +114,7 @@ export const INITIAL_USERS: User[] = [
 		email: "reporter@akhbar.tv",
 		phone: "+970 59 888 2222",
 		role: "REPORTER",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		jobTitle: "مراسلة ميدانية",
 		department: "المراسلون الميدانيون",
 		departmentId: "field",
@@ -138,8 +132,7 @@ export const INITIAL_USERS: User[] = [
 		email: "media@akhbar.tv",
 		phone: "+966 53 111 4444",
 		role: "MEDIA",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		jobTitle: "مسؤول المونتاج والمكتبة الرقمية",
 		department: "المونتاج",
 		departmentId: "montage",
@@ -157,8 +150,7 @@ export const INITIAL_USERS: User[] = [
 		email: "director@akhbar.tv",
 		phone: "+966 50 999 1122",
 		role: "ADMIN",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		jobTitle: "مدير العمليات والبث الإخباري",
 		department: "الكنترول",
 		departmentId: "control",
@@ -176,8 +168,7 @@ export const INITIAL_USERS: User[] = [
 		email: "trainee@akhbar.tv",
 		phone: "+966 55 333 7711",
 		role: "VIEWER",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		jobTitle: "متدربة صحافة رقمية",
 		department: "غرفة التحرير",
 		departmentId: "newsroom",
@@ -360,8 +351,7 @@ export const INITIAL_GUESTS: Guest[] = [
 	{
 		id: "gst-1",
 		fullName: "د. خالد بن صالح الشمري",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		organization: "مركز الدراسات الاستراتيجية والدولية",
 		jobTitle: "أستاذ العلوم السياسية والعلاقات الدولية",
 		specialty: "السياسات الإقليمية والأمن القومي",
@@ -374,8 +364,7 @@ export const INITIAL_GUESTS: Guest[] = [
 	{
 		id: "gst-2",
 		fullName: "نورة بنت راشد الكواري",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1567532939604-b6b5b0db2604?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		organization: "المعهد العربي لأسواق المال والطاقة",
 		jobTitle: "كبيرة مستشاري الاقتصاد الكلي",
 		specialty: "أسواق النفط، أوبك+ والاستثمار الأخضر",
@@ -388,8 +377,7 @@ export const INITIAL_GUESTS: Guest[] = [
 	{
 		id: "gst-3",
 		fullName: "م. مروان بن زياد التميمي",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		organization: "الهيئة الوطنية للذكاء الاصطناعي والأمن السيبراني",
 		jobTitle: "خبير التحول الرقمي والتقنيات الناشئة",
 		specialty: "الذكاء الاصطناعي التوليدي، حوكمة البيانات والتقنية",
@@ -402,8 +390,7 @@ export const INITIAL_GUESTS: Guest[] = [
 	{
 		id: "gst-4",
 		fullName: "د. سامي يوسف البشير",
-		avatarUrl:
-			"https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?auto=format&fit=crop&w=150&q=80",
+		avatarUrl: "/avatar.svg",
 		organization: "منظمة الصحة العالمية - إقليم الشرق المتوسط",
 		jobTitle: "خبير الأوبئة والسياسات الصحية",
 		specialty: "الأمن الصحي الوقائي وبروتوكولات الطوارئ",

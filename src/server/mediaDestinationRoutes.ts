@@ -182,6 +182,10 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       destinations: [...scoped(configuredMediaDestinations(), false), ...scoped(databaseMediaDestinations(db), true)],
     } });
   });
+  manage.use('/accounts', (req, _res, next) => {
+    if (!mayManageAllStations(req)) throw new UploadError(403, 'تتطلب إدارة حسابات التخزين المشتركة صلاحية كل المحطات');
+    next();
+  });
   const saveAccount = async (req: Request) => {
     if (!db.hasStoredSecretsEncryption()) throw new UploadError(409, 'اضبط مفتاح تشفير أسرار الخادم قبل حفظ حسابات التخزين');
     const account = await saveStorageAccount(db, req.body ?? {}, typeof req.params.remote === 'string' ? req.params.remote : undefined);
