@@ -559,7 +559,7 @@ export class DataStore {
   }
 
   stop() {
-    for (const key of [...this.waiters.keys()]) this.settleWaiters(key, { ok: false, pending: true });
+    for (const key of [...this.waiters.keys()]) this.settleWaiters(key, { ok: false, pending: true, message: 'انتهت الجلسة قبل تأكيد الحفظ' });
     this.lifecycle++;
     this.lifecycleController?.abort();
     this.lifecycleController = null;
@@ -726,13 +726,21 @@ export class DataStore {
         const remoteRev = Number((e as MessageEvent).data);
         if (Number.isFinite(remoteRev) && remoteRev !== this.rev) void this.pull();
       });
+      stream.addEventListener('session-ended', () => {
+        if (!this.isCurrent(lifecycle, userId)) return;
+        this.eventSource?.close();
+        this.eventSource = null;
+        void this.pull();
+      });
       stream.onopen = () => {
         if (!this.isCurrent(lifecycle, userId)) return;
         this.setOnline(true);
         void this.pull();
       };
       stream.onerror = () => {
-        if (this.isCurrent(lifecycle, userId)) this.setOnline(false);
+        if (!this.isCurrent(lifecycle, userId)) return;
+        this.setOnline(false);
+        if (this.connectivity.isOnline() && !this.pulling) void this.pull();
       };
     }
   }

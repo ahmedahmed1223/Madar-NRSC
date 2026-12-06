@@ -1,3 +1,10 @@
+/* Z-index overlay scale:
+ *   z-30..z-50: sticky bars, dropdowns, modals, drawers
+ *   z-[100]..z-[110]: password change, command palette, confirmations
+ *   z-[115]: administrative announcements dialog
+ *   z-[120]: offline work log & field upload emergency shell
+ *   z-[150]..z-[160]: blocking logout status & emergency offline prompts
+ */
 @layer components {
   .app-shell {
     --workspace-gutter: clamp(0.75rem, 1.8vw, 2rem);

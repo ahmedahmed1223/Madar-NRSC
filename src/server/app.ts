@@ -347,8 +347,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true, data: adminSessions(db, req.auth!, filters) });
   });
 
+  const adminSessionLimiter = createRateLimiter({
+    windowMs: 5 * 60_000,
+    max: 20,
+    key: req => req.auth!.user.id,
+    message: 'محاولات كثيرة لإنهاء الجلسات. حاول بعد بضع دقائق.',
+  });
+
   // Signs a colleague out of every device (a lost phone, a shared computer left open).
-  app.post('/api/v1/admin/sessions/revoke', requirePermission('users.suspend_delete'), async (req: ApiRequest, res) => {
+  app.post('/api/v1/admin/sessions/revoke', requirePermission('users.suspend_delete'), adminSessionLimiter, async (req: ApiRequest, res) => {
     const data = await sync.runBusiness(req.auth!, { kind: 'accountRevokeSessions', input: { targetId: String(req.body?.userId || '') } }, req.ip);
     res.json(data);
   });
@@ -674,6 +681,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   const streamsByUser = new Map<string, number>();
   app.get('/api/v1/data/stream', requireAuth, (req, res) => {
     const userId = req.auth!.user.id;
+    const sessionId = req.auth!.sessionId;
     const count = streamsByUser.get(userId) ?? 0;
     if (count >= 2 * MAX_SESSIONS_PER_USER) {
       res.setHeader('Retry-After', '30');
@@ -697,7 +705,22 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       if (collections) write(`event: collections\ndata: ${JSON.stringify({ rev, collections })}\n\n`);
     });
     const onRev = (rev: number, collections?: CollectionName[]) => revCoalescer.push(rev, collections);
-    const heartbeat = setInterval(() => write(': ping\n\n'), 25_000);
+    const onSessionRevoked = (payload: { userId?: string; sessionId?: string; exceptSessionId?: string }) => {
+      if (payload.sessionId === sessionId || (payload.userId === userId && payload.exceptSessionId !== sessionId)) {
+        write('event: session-ended\ndata: revoked\n\n');
+        res.end();
+      }
+    };
+    const heartbeat = setInterval(() => {
+      const session = db.getSession(sessionId);
+      const currentUser = db.getRow('users', userId)?.d as User | undefined;
+      if (!session || Date.parse(session.expiresAt) <= Date.now() || !currentUser || currentUser.isActive === false || currentUser.deletedAt) {
+        write('event: session-ended\ndata: expired\n\n');
+        res.end();
+        return;
+      }
+      write(': ping\n\n');
+    }, 25_000);
     const cleanup = () => {
       if (!streams.delete(res)) return;
       const remaining = (streamsByUser.get(userId) ?? 1) - 1;
@@ -706,8 +729,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       revCoalescer.cancel();
       clearInterval(heartbeat);
       changeBus.off('rev', onRev);
+      changeBus.off('session-revoked', onSessionRevoked);
     };
     changeBus.on('rev', onRev);
+    changeBus.on('session-revoked', onSessionRevoked);
     res.once('close', cleanup);
     res.once('error', cleanup);
     write(`retry: 5000\nevent: rev\ndata: ${db.currentRev()}\n\n`);

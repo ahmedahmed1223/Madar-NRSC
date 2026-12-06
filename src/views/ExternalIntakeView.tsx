@@ -120,7 +120,7 @@ function IntakeTicketPage({ token }: { token: string }) {
           <label className="block font-semibold text-sm">{info.kind === 'work' ? 'ملف التسليم' : 'ملف الفيديو أو الصوت'}
             <input
               type="file"
-              accept={info.kind === 'work' ? undefined : 'audio/*,video/*'}
+              accept={info.kind === 'work' ? undefined : 'audio/*,video/*,.mp4,.mov,.webm,.m4v,.mp3,.wav,.m4a,.ogg,.aac'}
               disabled={busy}
               aria-describedby="file-limit"
               onChange={event => {

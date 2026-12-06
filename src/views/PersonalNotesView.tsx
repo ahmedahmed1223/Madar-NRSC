@@ -300,7 +300,7 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
               </button>
               {note.body && <NoteText text={note.body} className="line-clamp-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 [overflow-wrap:anywhere]" />}
               {!!note.labels?.length && <ul aria-label={`وسوم ${note.title}`} className="mt-2 flex flex-wrap gap-1.5">
-                {note.labels.map(label => <li key={label} dir="auto" className="max-w-full rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700 [overflow-wrap:anywhere]"><button type="button" className="min-h-8 px-1 hover:underline" aria-label={'تصفية بوسم ' + label} onClick={() => setLabelFilter(label)}>{label}</button></li>)}
+                {note.labels.map(label => <li key={label} dir="auto" className="max-w-full rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700 [overflow-wrap:anywhere]"><button type="button" className="min-h-11 px-2 hover:underline" aria-label={'تصفية بوسم ' + label} onClick={() => setLabelFilter(label)}>{label}</button></li>)}
               </ul>}
               <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
                 <time dateTime={note.updatedAt}>{new Date(note.updatedAt).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}</time>

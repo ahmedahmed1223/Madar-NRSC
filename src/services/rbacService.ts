@@ -140,7 +140,7 @@ export class RbacService {
         workLogDepartments({ user, can: permission => this.hasPermission(user, permission) },
           departmentsOf(settings), settings ?? undefined, configuration).length > 0;
     }
-    if (nav === 'monitor-room' && assignedWorkOnly(permission => this.hasPermission(user, permission))) return false;
+    if ((nav === 'monitor-room' || nav === 'messages') && assignedWorkOnly(permission => this.hasPermission(user, permission))) return false;
     if (nav === 'trash') return this.availableTrashCollections(user).length > 0;
     if ((nav === 'workload' || nav === 'tasks' || nav === 'roster') && includeDepartmentWork && this.leadsDepartment(user)) return true;
     const can = (permission: string) => this.hasPermission(user, permission);

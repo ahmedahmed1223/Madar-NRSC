@@ -77,7 +77,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
         </nav>
 
         {statusBadge && (
-          <Badge variant={statusBadge.variant} className="mr-1">
+          <Badge variant={statusBadge.variant} className="ms-1">
             {statusBadge.label}
           </Badge>
         )}

@@ -571,7 +571,7 @@ function hashToken(token: string) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-export function storageStatus(db: NewsroomDatabase, req: Request): StorageStatus {
+export function storageStatus(db: NewsroomDatabase, req: Request, includeSensitive = true): StorageStatus {
   const s = settingsOf(db);
   const dbx = dropboxCredentials(db);
   const gd = driveCredentials(db);
@@ -581,30 +581,33 @@ export function storageStatus(db: NewsroomDatabase, req: Request): StorageStatus
     primaryMedia: s.primaryMedia,
     primaryBackups: s.primaryBackups,
     dropbox: {
-      enabled: s.dropbox.enabled, connected: !!dbx, managedByEnvironment: !!dbx?.fromEnv, account: dbx?.account,
-      accountMode: dbx ? (dbx.creds.useTeamSpace ? 'team-space' : dbx.creds.teamMemberId && !dbx.creds.automaticTeamMember ? 'member' : 'automatic') : undefined,
-      root: dropboxPath(s.dropbox.rootPath) || '/', lastError: lastErrors.dropbox,
+      enabled: s.dropbox.enabled, connected: !!dbx, managedByEnvironment: !!dbx?.fromEnv,
+      account: includeSensitive ? dbx?.account : undefined,
+      accountMode: includeSensitive && dbx ? (dbx.creds.useTeamSpace ? 'team-space' : dbx.creds.teamMemberId && !dbx.creds.automaticTeamMember ? 'member' : 'automatic') : undefined,
+      root: includeSensitive ? (dropboxPath(s.dropbox.rootPath) || '/') : undefined,
+      lastError: includeSensitive ? lastErrors.dropbox : undefined,
     },
     gdrive: {
-      enabled: s.gdrive.enabled, connected: !!gd, managedByEnvironment: driveManagedByEnvironment(), account: gd?.account,
-      serviceAccount: !!process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim(),
+      enabled: s.gdrive.enabled, connected: !!gd, managedByEnvironment: driveManagedByEnvironment(),
+      account: includeSensitive ? gd?.account : undefined,
+      serviceAccount: includeSensitive ? !!process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim() : false,
       browseEnabled: !process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim() || !!(s.gdrive.serviceBrowseEnabled && s.gdrive.rootFolderId),
-      root: s.gdrive.rootFolderId ? 'مجلد ' + s.gdrive.rootFolderId.slice(0, 8) + '…' : s.gdrive.rootName,
-      lastError: !gd && process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim() ? 'إعداد حساب خدمة Google Drive على الخادم غير صالح' : lastErrors.gdrive,
+      root: includeSensitive ? (s.gdrive.rootFolderId ? 'مجلد ' + s.gdrive.rootFolderId.slice(0, 8) + '…' : s.gdrive.rootName) : undefined,
+      lastError: includeSensitive ? (!gd && process.env.GDRIVE_SERVICE_ACCOUNT_JSON?.trim() ? 'إعداد حساب خدمة Google Drive على الخادم غير صالح' : lastErrors.gdrive) : undefined,
     },
     share: {
       enabled: s.share.enabled,
       mode: shareMode(db),
       bridgeOnline: bridgeOnline(db),
-      bridgeLastSeen: hb?.at,
-      bridgeVersion: hb?.version,
-      hasBridgeToken: !!db.getMeta('storage.bridge.tokenHash'),
-      displayPath: s.share.displayPath,
-      indexedFiles: db.shareIndexCount(),
-      indexedAt: db.getMeta('storage.share.indexedAt') || undefined,
+      bridgeLastSeen: includeSensitive ? hb?.at : undefined,
+      bridgeVersion: includeSensitive ? hb?.version : undefined,
+      hasBridgeToken: includeSensitive ? !!db.getMeta('storage.bridge.tokenHash') : false,
+      displayPath: includeSensitive ? s.share.displayPath : undefined,
+      indexedFiles: includeSensitive ? db.shareIndexCount() : 0,
+      indexedAt: includeSensitive ? (db.getMeta('storage.share.indexedAt') || undefined) : undefined,
     },
     isLocal: isLocalRequest(db, req),
-    queue: { pending: q.pending, failed: q.failed, done: q.done },
+    queue: includeSensitive ? { pending: q.pending, failed: q.failed, done: q.done } : { pending: 0, failed: 0, done: 0 },
   };
 }
 
@@ -633,7 +636,11 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
 
   app.get('/api/v1/storage/status', (req, res) => {
     if (!req.auth) throw new HttpError(401, 'يجب تسجيل الدخول أولاً', 'UNAUTHENTICATED');
-    res.json({ success: true, data: storageStatus(db, req) });
+    const isAdmin = req.auth.can('system.settings');
+    if (!isAdmin && !req.auth.can('media.view') && !req.auth.can('media.upload')) {
+      throw new HttpError(403, 'صلاحياتك لا تسمح بعرض حالة التخزين.', 'FORBIDDEN');
+    }
+    res.json({ success: true, data: storageStatus(db, req, isAdmin) });
   });
 
   app.get('/api/v1/storage/locations/:id', requirePermission('media.view'), (req, res) => {
@@ -1096,7 +1103,9 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
       throw new HttpError(409, 'هذا الملف محفوظ في التخزين الخارجي الأساسي');
     }
     if (req.get('x-fetch-error')) {
-      db.finishShareFetch(record.id, str(decodeURIComponent(req.get('x-fetch-error')!), 300));
+      let fetchError = req.get('x-fetch-error')!;
+      try { fetchError = decodeURIComponent(fetchError); } catch { /* preserve raw header text if percent-encoding is malformed */ }
+      db.finishShareFetch(record.id, str(fetchError, 300));
       req.resume();
       return res.json({ success: true });
     }

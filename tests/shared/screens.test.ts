@@ -45,7 +45,8 @@ describe('screens a role opens', () => {
     expect(canOpenScreen('users', { screens: ['users'] }, () => true)).toBe(true);
     expect(canOpenScreen('users', { screens: [] }, () => true)).toBe(false);
     expect(canOpenScreen('users', { screens: [] }, () => true, true)).toBe(true);
-    expect(canOpenScreen('database', {}, (p) => p !== 'system.settings')).toBe(false);
+    expect(canOpenScreen('database', {}, (p) => p !== 'system.database_manage')).toBe(false);
+    expect(canOpenScreen('database', {}, (p) => p === 'system.database_manage')).toBe(true);
   });
 
   it('strictly restricts tests diagnostics screen to SUPER_ADMIN or system.database_manage', () => {

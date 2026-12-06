@@ -1155,7 +1155,7 @@ export const WORK_ONLY_ROLE_PRESETS: readonly RolePreset[] = [
     color: '#059669',
     badgeBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     permissions: ['work.assigned_only', 'tasks.view', 'cards.view', 'cards.work', 'requests.create', 'handover.view'],
-    screens: ['messages', 'cards', 'requests', 'tasks'],
+    screens: ['cards', 'requests', 'tasks'],
   },
   {
     id: 'WORK_COORDINATOR',

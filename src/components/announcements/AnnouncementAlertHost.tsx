@@ -161,7 +161,7 @@ export function AnnouncementAlertHost({
 	};
 	return (
 		<div
-			className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/55 p-4"
+			className="fixed inset-0 z-[115] flex items-center justify-center bg-slate-950/55 p-4"
 			role="presentation"
 		>
 			<section

@@ -22,6 +22,7 @@ import { BackupDestinationRequired, createFullBackup } from './backupDelivery';
 import { listAllBackupFiles, primaryBackupReadiness, primaryBackupTarget, readPrimaryBackup, withPrimaryBackupStaging } from './primaryBackupStorage';
 import { databaseEngineStatus, readDatabaseEngineState, scheduleDatabaseEngine } from './databaseEngineState';
 import { initializeTrashRetention } from './retention';
+import { createRateLimiter } from './rateLimit';
 import type { SyncService } from './sync';
 import { permissionsWorkspaceRouter } from './permissionsWorkspace';
 
@@ -238,9 +239,17 @@ export function databaseAdministrationRouter(options: {
     }));
   }));
 
+  const queryLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 30,
+    key: req => req.auth!.user.id,
+    message: 'استعلامات كثيرة؛ انتظر دقيقة قبل المحاولة مجدداً.',
+  });
+
   let consoleRunning = false;
-  app.post('/api/v1/db/query', dbAdmin, wrap(async (req, res) => {
+  app.post('/api/v1/db/query', dbAdmin, queryLimiter, wrap(async (req, res) => {
     if (!config.enableSqlConsole) throw new HttpError(403, 'وحدة استعلامات SQL معطلة في بيئة الإنتاج (ENABLE_SQL_CONSOLE)', 'DISABLED');
+    if (broadcastActive()) throw new HttpError(409, 'توجد جلسة بث نشطة؛ أوقفها قبل تشغيل الاستعلامات الثقيلة', 'AIR_ACTIVE');
     const query = req.body?.query;
     if (typeof query !== 'string' || !query.trim()) throw new HttpError(400, 'نص الاستعلام مطلوب');
     if (query.length > 16_000) throw new HttpError(400, 'نص الاستعلام أطول من الحد المسموح.');

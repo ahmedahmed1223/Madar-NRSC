@@ -37,6 +37,7 @@ export class UploadError extends Error {
 }
 
 export async function validateUploadSignature(file: string, mimeType: string, size: number): Promise<void> {
+  await assertSafeUploadContent(file, size);
   if (!await uploadSignatureMatches(file, mimeType, size)) {
     throw new UploadError(415, 'محتوى الملف لا يطابق نوعه المعلن');
   }
@@ -49,6 +50,26 @@ export interface StagedUploadPersistence {
 
 export function uploadsDir(dataDir: string) {
   return path.join(dataDir, 'uploads');
+}
+
+export async function assertSafeUploadContent(filePath: string, size: number): Promise<void> {
+  if (size <= 0) return;
+  let fd: fs.promises.FileHandle;
+  try {
+    fd = await fs.promises.open(filePath, 'r');
+  } catch {
+    throw new UploadError(500, 'تعذر فحص الملف');
+  }
+  try {
+    const head = Buffer.alloc(Math.min(512, size));
+    const { bytesRead } = await fd.read(head, 0, head.length, 0);
+    const snippet = head.subarray(0, bytesRead).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+    if (/^(?:<!doctype|<html\b|<svg\b|<script\b|<\?xml\b)/i.test(snippet)) {
+      throw new UploadError(415, 'محتوى الملف غير مسموح');
+    }
+  } finally {
+    await fd.close().catch(() => undefined);
+  }
 }
 
 /**

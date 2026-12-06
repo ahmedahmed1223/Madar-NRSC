@@ -3,6 +3,7 @@ import type { AuditLog, User } from '../types';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import type { SyncService } from './sync';
+import { changeBus } from './changeBus';
 import { randomInt } from 'node:crypto';
 import { passwordPolicySnapshot, readAccountSecurityPolicy } from './accountSecurity';
 import { passwordRulesFromPolicy } from '../shared/accountSecurity';
@@ -134,15 +135,20 @@ export function authenticationRouter(options: {
             }
             db.resetFailedLogins(cred.userId);
             const session = db.createSession(id, user.id, ttl, req.ip, req.get('user-agent'));
-            db.listSessions(session.createdAt).filter(s => s.userId === user.id && s.id !== id)
-              .slice(maxSessions - 1).forEach(s => db.deleteSession(s.id));
+            const evicted = db.listSessions(session.createdAt).filter(s => s.userId === user.id && s.id !== id).slice(maxSessions - 1);
+            evicted.forEach(s => db.deleteSession(s.id));
             const updatedUser = { ...user, lastLogin: session.createdAt };
             db.writeRow('users', user.id, updatedUser, actor.p, user.id);
             audit(user, 'LOGIN', 'USER', user.id, 'INFO', detail, req.ip);
-            return { session, user: updatedUser };
+            return { session, user: updatedUser, evictedIds: evicted.map(s => s.id) };
           });
         if (accepted === undefined) throw new DatabaseMaintenanceBusy('Database maintenance');
         if (!accepted) throw invalid;
+        if ('evictedIds' in accepted && Array.isArray(accepted.evictedIds)) {
+          for (const evictedId of accepted.evictedIds) {
+            if (typeof evictedId === 'string') changeBus.emit('session-revoked', { userId: user.id, sessionId: evictedId });
+          }
+        }
         if (db.engine === 'postgresql') changed();
         if (res.destroyed) return;
         setSessionCookie(res, token, config, remembered ? ttl : undefined);
@@ -156,6 +162,7 @@ export function authenticationRouter(options: {
   app.post('/api/v1/auth/logout', (req, res) => {
     if (req.auth) {
       db.deleteSession(req.auth.sessionId);
+      changeBus.emit('session-revoked', { userId: req.auth.user.id, sessionId: req.auth.sessionId });
       audit(req.auth.user, 'LOGOUT', 'USER', req.auth.user.id, 'INFO', `تسجيل خروج: ${req.auth.user.fullName}`, req.ip);
     }
     clearSessionCookie(res, config);

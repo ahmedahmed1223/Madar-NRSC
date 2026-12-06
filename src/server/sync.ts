@@ -11,7 +11,8 @@ import { operationalReport } from './operationalReports';
 import { collectWork } from '../shared/workload';
 import { taskCategoriesOf } from '../shared/taskCustomization';
 
-import { EventEmitter } from 'events';
+import { changeBus } from './changeBus';
+export { changeBus };
 import { createHash } from 'node:crypto';
 import { APPEND_ONLY_COLLECTIONS, COLLECTION_NAMES, CollectionName, ENTITY_ID_PATTERN, EntityRow, LOG_BOOTSTRAP_LIMIT, COLLECTION_PAGE_LIMIT, PAGED_BOOTSTRAP_COLLECTIONS, PAGED_BOOTSTRAP_LIMIT, MESSAGE_BOOTSTRAP_LIMIT, MESSAGE_BOOTSTRAP_SCAN, SINGLETON_ID, SyncOp, SyncOpResult, isPrivateRecord } from '../shared/collections';
 import { buildAuthContext, currentBusinessActor, markTemporaryPassword, type AuthContext } from './auth';
@@ -66,10 +67,6 @@ function encodeCollectionCursor(position: CollectionPagePosition): string {
   return `${position.position}~${position.id}`;
 }
 export const MAX_CHANGES_PER_POLL = 5000;
-
-/** Broadcasts the latest revision to connected browsers (SSE). */
-export const changeBus = new EventEmitter();
-changeBus.setMaxListeners(0);
 
 export const SSE_REV_COALESCE_MS = 80;
 
@@ -730,6 +727,19 @@ export class SyncService {
     const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
       : executeBusiness(this.db, this, request);
     if (output.collections.length) changeBus.emit('rev', output.revision, output.collections);
+    if (command.kind === 'accountRevokeSessions') {
+      const targetId = (command.input as { targetId: string }).targetId;
+      changeBus.emit('session-revoked', { userId: targetId, exceptSessionId: targetId === auth.user.id ? auth.sessionId : undefined });
+    } else if (command.kind === 'accountPasswordReset' || command.kind === 'accountTotpReset') {
+      changeBus.emit('session-revoked', { userId: (command.input as { targetId: string }).targetId });
+    } else if (command.kind === 'changeOwnPassword' || command.kind === 'changeTotp') {
+      changeBus.emit('session-revoked', { userId: auth.user.id, exceptSessionId: auth.sessionId });
+    } else if (command.kind === 'sync' && (output.result as SyncOpResult)?.ok) {
+      const op = (command.input as { op: SyncOp }).op;
+      if (op.c === 'users' && (op.op === 'delete' || op.d?.isActive === false || op.d?.deletedAt)) {
+        changeBus.emit('session-revoked', { userId: op.id });
+      }
+    }
     return output.result as BusinessResult<K>;
   }
 

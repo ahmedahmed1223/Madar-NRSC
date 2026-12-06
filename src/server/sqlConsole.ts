@@ -79,7 +79,10 @@ export async function readConsoleQuery(file: string, sql: string, maxRows: numbe
   ((copy: (session: AsyncReadSession) => Promise<void>) => Promise<void>)): Promise<SqlResult> {
   const started = Date.now();
   const query = sql.trim();
+  if (query.length > 10_000) throw new Error('الاستعلام أطول من الحد المسموح (10,000 حرف)');
   if (!/^(SELECT|WITH)\b/i.test(query)) throw new Error('وحدة الاستعلام للقراءة فقط: يُسمح بجمل SELECT فقط');
+  if (/\bRECURSIVE\b/i.test(query)) throw new Error('وحدة الاستعلام لا تسمح بالاستعلامات التكرارية (WITH RECURSIVE)');
+  const rowCap = Math.min(Math.max(1, Number.isFinite(maxRows) ? Math.floor(maxRows) : 100), 1000);
   if (typeof source !== 'string') {
     const database = new Database(file);
     const schema = openSqliteDatabase(':memory:', false);
@@ -91,6 +94,6 @@ export async function readConsoleQuery(file: string, sql: string, maxRows: numbe
   }
   const requireHere = createRequire(path.resolve('package.json'));
   const result = await executeConsole({ driver: requireHere.resolve('better-sqlite3'), file,
-    sourceFile: typeof source === 'string' ? source : undefined, query, maxRows, tables: exposedTables });
+    sourceFile: typeof source === 'string' ? source : undefined, query, maxRows: rowCap, tables: exposedTables });
   return { ...result, executionTimeMs: Date.now() - started };
 }

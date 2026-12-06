@@ -378,7 +378,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                 {r.priority === 'URGENT' && <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-bold">عاجل</span>}
                 <span className={`px-2 py-0.5 rounded-md border font-bold ${pendingWrite ? STATUS_STYLE.ACCEPTED : STATUS_STYLE[r.status]}`}>{pendingWrite ? 'بانتظار تأكيد الخادم' : requestStatusName(r.status)}</span>
                 {overdue && <span className="px-2 py-0.5 rounded-md border border-amber-200 bg-amber-50 text-amber-800 font-bold">متأخر</span>}
-                <span className="text-slate-500 mr-auto">{when(r.createdAt)}</span>
+                <span className="text-slate-500 ms-auto">{when(r.createdAt)}</span>
               </div>
               <h2 className="text-sm font-bold text-slate-900 break-words">{r.title}</h2>
               <MessageOriginLabel origin={r.messageOrigin} />
@@ -395,7 +395,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                 })}
               </div>}
               {r.lines && r.lines.length > 0 && (
-                <ul className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-2 pr-6 space-y-0.5 font-bold text-slate-700 list-disc marker:text-slate-400">
+                <ul className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-2 ps-6 space-y-0.5 font-bold text-slate-700 list-disc marker:text-slate-400">
                   {r.lines.map((l, i) => (
                     <li key={i} dir="auto">{l}</li>
                   ))}

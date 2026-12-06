@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { authClient, SessionInfo } from './services/authClient';
 import { dataStore } from './services/dataStore';
-import { setPasswordChangeHandler, setUnauthorizedHandler } from './services/http';
+import { ApiError, setPasswordChangeHandler, setUnauthorizedHandler } from './services/http';
 import { interruptNewsTrashMoves } from './services/newsTrash';
 import { LoginView } from './components/auth/LoginView';
 import { ChangePasswordView } from './components/auth/ChangePasswordView';
@@ -170,8 +170,15 @@ export default function AppShell() {
             setPhase('login');
           }
         }
-      } catch {
-        if (!disposed) setPhase('offline');
+      } catch (error) {
+        if (!disposed) {
+          if (error instanceof ApiError && error.status >= 500) {
+            setErrorMessage(error.message || 'تعذر تشغيل النظام بسبب خطأ مؤقت في الخادم. أعد المحاولة بعد لحظات.');
+            setPhase('error');
+          } else {
+            setPhase('offline');
+          }
+        }
       } finally {
         checking = false;
       }
@@ -282,7 +289,7 @@ export default function AppShell() {
         <span role="alert">{errorMessage}</span>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => retryBoot.current()}
           className="mt-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
         >
           إعادة المحاولة

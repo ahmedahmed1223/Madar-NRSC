@@ -102,6 +102,9 @@ function passwordResetState(db: NewsroomDatabase, user: User, config: PolicyDefa
 export function readAccountPasswordReset(db: NewsroomDatabase, auth: AuthContext, targetId: string, config: PolicyDefaults) {
   requireAccountPermission(auth.can('users.create'));
   const { user } = readManageableAccount(db, auth, targetId);
+  if (user.id === auth.user.id) {
+    throw new BusinessWriteError(403, 'لتغيير كلمة مرورك استخدم شاشة تغيير كلمة المرور الخاصة بحسابك.', 'FORBIDDEN');
+  }
   const { policy, policyVersion, targetVersion } = passwordResetState(db, user, config);
   return { policy, policyVersion, targetVersion };
 }
@@ -129,6 +132,9 @@ export function executeAccountManagement(db: NewsroomDatabase, auth: AuthContext
   requireAccountPermission(auth.can(command.kind === 'accountPasswordReset' ? 'users.create' : 'users.suspend_delete'));
   const { user, rowPosition } = readManageableAccount(db, auth, command.input.targetId, command.kind === 'accountRevokeSessions');
   if (command.kind === 'accountPasswordReset') {
+    if (user.id === auth.user.id) {
+      throw new BusinessWriteError(403, 'لتغيير كلمة مرورك استخدم شاشة تغيير كلمة المرور الخاصة بحسابك.', 'FORBIDDEN');
+    }
     const { hash, expectedPolicyVersion, expectedTargetVersion, tempPasswordHours } = command.input;
     const state = passwordResetState(db, user, { tempPasswordHours });
     if (state.policyVersion !== expectedPolicyVersion) {
@@ -156,6 +162,9 @@ export function executeAccountManagement(db: NewsroomDatabase, auth: AuthContext
     db.deleteUserSessions(user.id, user.id === auth.user.id ? auth.sessionId : undefined);
     recordAuditEntry(db, auth.user, 'SESSIONS_REVOKED', 'USER', user.id, 'SECURITY', `إنهاء كل جلسات: ${user.fullName}`, ip);
   } else {
+    if (user.id === auth.user.id) {
+      throw new BusinessWriteError(403, 'لإلغاء التحقق بخطوتين لحسابك استخدم إعدادات الأمان في حسابك.', 'FORBIDDEN');
+    }
     db.writeRow('users', user.id, { ...user, twoFactorEnabled: false }, rowPosition, auth.user.id);
     db.setTotp(user.id, null, false);
     db.deleteUserSessions(user.id);

@@ -93,10 +93,35 @@ const errorMessages: Record<string, string> = {
   integration_expiry_invalid: 'تعذّر اعتماد مهلة الأمر. تحقق من تزامن وقت الخادمين.',
 };
 
+const UNCERTAIN_TTL_MS = 24 * 3600_000;
+const MAX_UNCERTAIN_ENTRIES = 500;
+
 export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = cgRequest, sync = new SyncService(db, db.dataDir)): Router {
   const router = Router();
-  const uncertain = new Map<string, symbol>();
+  const uncertain = new Map<string, { token: symbol; at: number }>();
   const pending = new Set<string>();
+  const readUncertain = (key: string) => {
+    const entry = uncertain.get(key);
+    if (!entry) return undefined;
+    if (Date.now() - entry.at > UNCERTAIN_TTL_MS) {
+      uncertain.delete(key);
+      return undefined;
+    }
+    return entry.token;
+  };
+  const markUncertain = (key: string) => {
+    const now = Date.now();
+    for (const [k, entry] of uncertain) {
+      if (now - entry.at > UNCERTAIN_TTL_MS) uncertain.delete(k);
+    }
+    uncertain.delete(key);
+    uncertain.set(key, { token: Symbol(), at: now });
+    while (uncertain.size > MAX_UNCERTAIN_ENTRIES) {
+      const oldest = uncertain.keys().next().value;
+      if (oldest === undefined) break;
+      uncertain.delete(oldest);
+    }
+  };
   const settings = () => db.getRow('settings', 'singleton')?.d;
   const configs = (): Record<string, StationConfig> => JSON.parse(db.getMeta(metaKey) || '{}');
   const allowedStations = (auth: AuthContext) => {
@@ -238,7 +263,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
     }
     const pendingKey = JSON.stringify([stationId, stateFor(route)]);
     const commandKey = JSON.stringify([stationId, stateFor(route), subject]);
-    const uncertaintyBeforeRead = uncertain.get(commandKey);
+    const uncertaintyBeforeRead = readUncertain(commandKey);
     if (command === 'air' && (uncertaintyBeforeRead || pending.has(pendingKey))) {
       res.status(409).json({ code: 'cg_verify_first', outcome: 'uncertain', error: 'حدّث حالة الجسر قبل إرسال أمر بث آخر.' }); return;
     }
@@ -294,7 +319,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
         const translated = Object.hasOwn(errorMessages, code) ? errorMessages[code] : undefined;
         const ambiguous = command !== 'read' && ((successful && !json) ||
           (reply.status >= 500 && (command !== 'capture' || !translated)));
-        if (ambiguous && command === 'air') uncertain.set(commandKey, Symbol());
+        if (ambiguous && command === 'air') markUncertain(commandKey);
         if (command !== 'read' || file) detail([ambiguous ? 'unconfirmed' : String(reply.status), code].join(' · '));
         res.status(ambiguous || reply.status < 400 || reply.status >= 500 ? 502 : reply.status === 401 ? 424 : reply.status).json({ ...json, code,
           ...(ambiguous && { outcome: 'uncertain' }),
@@ -308,7 +333,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       if (identity && json.subject !== subject) {
         res.status(424).json(linkedIdentityError); return;
       }
-      if (command === 'read' && uncertaintyBeforeRead && uncertain.get(commandKey) === uncertaintyBeforeRead &&
+      if (command === 'read' && uncertaintyBeforeRead && uncertain.get(commandKey)?.token === uncertaintyBeforeRead &&
           !pending.has(pendingKey) && (stateReads.has(route) || controlStatus.test(route))) uncertain.delete(commandKey);
       if (command === 'capture') {
         if (typeof json.id !== 'string' || !captureIdPattern.test(json.id)) {
@@ -334,7 +359,7 @@ export function cgBridgeRouter(db: NewsroomDatabase, audit: Audit, transport = c
       }
       res.json(json);
     } catch {
-      if (command === 'air') uncertain.set(commandKey, Symbol());
+      if (command === 'air') markUncertain(commandKey);
       if (command !== 'read' || file) detail('unconfirmed');
       res.status(502).json(command === 'read' ? { code: 'cg_unavailable', error: 'تعذّر الاتصال بجسر الجرافيك.' } :
         { code: 'cg_uncertain', outcome: 'uncertain', error: 'النتيجة قيد التحقق. حدّث حالة الجسر قبل المحاولة التالية.' });

@@ -5,7 +5,7 @@
  *
  * A role without a list opens every screen its permissions allow.
  */
-import { QUICK_SCREENS, screenPermission } from './commandPalette';
+import { QUICK_SCREENS, screenAllows } from './commandPalette';
 import type { RoleDefinition } from './rbac';
 
 /** Screens grouped as in the sidebar, for the role editor. */
@@ -48,15 +48,16 @@ export function roleOpensScreen(role: Pick<RoleDefinition, 'screens'> | undefine
 }
 
 /** Screens strictly limited to system administrators (not inheritable via generic settings access). */
-const ADMIN_DIAGNOSTIC_SCREENS = new Set(['tests']);
+const ADMIN_DIAGNOSTIC_SCREENS = new Set(['tests', 'database']);
 
 /** Whether a user opens a screen: the permission the screen needs, and their role's screen list. */
 export function canOpenScreen(nav: string, role: Pick<RoleDefinition, 'screens'> | undefined, can: (permission: string) => boolean, isSuperAdmin = false): boolean {
   if (ADMIN_DIAGNOSTIC_SCREENS.has(nav)) {
     return isSuperAdmin || can('system.database_manage');
   }
-  const permission = screenPermission(nav) ?? screenPermission(PARENT_SCREEN[nav] || '');
-  if (permission && !can(permission)) return false;
+  const hasEntry = QUICK_SCREENS.some((s) => s.nav === nav);
+  const allowed = hasEntry ? screenAllows(nav, can) : screenAllows(PARENT_SCREEN[nav] || '', can);
+  if (!allowed) return false;
   return isSuperAdmin || roleOpensScreen(role, nav);
 }
 

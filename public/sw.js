@@ -229,7 +229,9 @@ self.addEventListener('fetch', event => {
     return;
   }
   // Page loads of the app itself (any client route); other files (manifest, icons, JSON) go to the network.
-  if (request.mode === 'navigate' && !/\.[a-z0-9]+$/i.test(url.pathname)) event.respondWith(navigationResponse(event));
+  if (request.mode === 'navigate' && (!/\.[a-z0-9]+$/i.test(url.pathname) || url.pathname === '/index.html')) {
+    event.respondWith(navigationResponse(event));
+  }
 });
 
 self.addEventListener('push', (event) => {
@@ -264,7 +266,8 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if (new URL(client.url).origin === self.location.origin) {
+        const clientUrl = new URL(client.url);
+        if (clientUrl.origin === self.location.origin && clientUrl.pathname !== '/offline-air.html') {
           client.postMessage({ type: 'open-link', url });
           return client.focus();
         }

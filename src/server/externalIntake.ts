@@ -238,19 +238,25 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
     const ready = camera && microphone && light && uploadMbps >= 2;
     const status = ready ? 'PASSED' : 'FAILED';
     const note = `فحص ذاتي. الكاميرا ${camera ? 'تعمل' : 'تحتاج فحصًا'}، الميكروفون ${microphone ? 'يعمل' : 'يحتاج فحصًا'}، الإضاءة ${light ? 'كافية' : 'ضعيفة'}، الرفع ${uploadMbps.toFixed(1)} Mbps.`;
-    db.transaction(() => {
-      if (target.kind === 'episode') {
-        const guests = (target.episode.guests || []).map(guest => guestKey(guest) === found.ticket.guestId ? {
+    const saved = db.transaction(() => {
+      const currentTicket = readTicket(db, req.body.token, true);
+      if (!currentTicket || currentTicket.ticket.kind !== 'guest' || !activeUser(db, currentTicket.ticket.issuer)) return false;
+      const currentTarget = intakeGuestTarget(db, currentTicket.ticket);
+      if (!currentTarget) return false;
+      if (currentTarget.kind === 'episode') {
+        const guests = (currentTarget.episode.guests || []).map(guest => guestKey(guest) === currentTicket.ticket.guestId ? {
           ...guest, technicalCheckStatus: status, technicalCheckAt: now, technicalCheckNote: note,
         } : guest);
-        db.writeRow('episodes', target.row.id, { ...target.episode, guests, updatedAt: now }, target.row.p, null);
+        db.writeRow('episodes', currentTarget.row.id, { ...currentTarget.episode, guests, updatedAt: now }, currentTarget.row.p, null);
       } else {
-        const remoteGuest = { ...target.story.remoteGuest, check: { status, at: now, note } };
-        db.writeRow('bulletinStories', target.row.id, { ...target.story, remoteGuest, updatedAt: now }, target.row.p, null);
+        const remoteGuest = { ...currentTarget.story.remoteGuest, check: { status, at: now, note } };
+        db.writeRow('bulletinStories', currentTarget.row.id, { ...currentTarget.story, remoteGuest, updatedAt: now }, currentTarget.row.p, null);
       }
-      db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now }));
-      auditIntake(db, found.ticket.issuer, 'GUEST_CHECK_RECEIVED', target.row.id, 'استلام نتيجة الفحص التقني للضيف');
+      db.setMeta(currentTicket.key, JSON.stringify({ ...currentTicket.ticket, usedAt: now }));
+      auditIntake(db, currentTicket.ticket.issuer, 'GUEST_CHECK_RECEIVED', currentTarget.row.id, 'استلام نتيجة الفحص التقني للضيف');
+      return true;
     });
+    if (!saved) return denied(res);
     changeBus.emit('rev', db.currentRev());
     return res.json({ success: true, ready });
   });

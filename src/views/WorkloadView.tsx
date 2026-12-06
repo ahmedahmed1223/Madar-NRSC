@@ -63,10 +63,10 @@ const SELECT = 'min-w-0 max-w-full min-h-11 sm:min-h-9 px-3 border border-slate-
 const TOOL = 'inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50';
 const FILTER_BAR = 'grid grid-cols-2 items-center gap-2 no-print sm:flex sm:flex-wrap';
 const EXPORT_TOOLS = 'col-span-full flex flex-wrap items-center gap-2 sm:ms-auto';
-const TH = 'p-3 font-bold text-right whitespace-nowrap';
+const TH = 'p-3 font-bold text-start whitespace-nowrap';
 const TD = 'p-3 tabular-nums';
-/** The name column stays in view while a wide table scrolls sideways on a phone (RTL: the right edge). */
-const STICKY = 'sticky right-0 z-[1] bg-white';
+/** The name column stays in view while a wide table scrolls sideways on a phone (RTL: the inline-start edge). */
+const STICKY = 'sticky start-0 z-[1] bg-white';
 const LEVEL: Record<LoadLevel, { name: string; style: string }> = {
   HIGH: { name: 'حمل مرتفع', style: 'bg-rose-50 text-rose-700 border-rose-200' },
   NORMAL: { name: 'متوازن', style: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
@@ -468,7 +468,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
       <td className="p-3 whitespace-nowrap text-slate-600">{date}</td>
       <td className="p-3 whitespace-nowrap">{item.typeName}</td>
       <td className="p-3">
-        <button type="button" onClick={() => onOpen(item.ref)} className="text-blue-700 hover:underline text-right font-bold">{item.title}</button>
+        <button type="button" onClick={() => onOpen(item.ref)} className="text-blue-700 hover:underline text-start font-bold">{item.title}</button>
       </td>
       <td className={TD}>{item.points}</td>
       <td className={TD}>{minutesLabel(item.open ? item.estimateMinutes || 0 : item.spentMinutes || 0)}</td>
@@ -579,11 +579,11 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 <ul className="divide-y divide-slate-100 text-xs">
                   {drill.items.map((i) => (
                     <li key={i.key} className="py-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <button type="button" onClick={() => onOpen(i.ref)} className="font-bold text-blue-700 hover:underline text-right">{i.title}</button>
+                      <button type="button" onClick={() => onOpen(i.ref)} className="font-bold text-blue-700 hover:underline text-start">{i.title}</button>
                       <span className="text-slate-500">{i.typeName}</span>
                       {i.blocked && <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-bold text-2xs">متعطلة</span>}
                       {i.overdue && <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-bold text-2xs">متأخرة</span>}
-                      <span className="text-slate-600 mr-auto">
+                      <span className="text-slate-600 ms-auto">
                         {nameOf(i.userId) || (i.stationId ? `محطة ${stationName(stations, i.stationId)} — لم تُستلم` : 'غير مسندة')}
                         {i.dueAt ? ` · التسليم ${when(i.dueAt)}` : ''}
                       </span>
@@ -661,7 +661,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                   <tbody>
                     {stationRows.map((row) => (
                       <tr key={row.id || 'none'} className="border-b border-slate-100 last:border-0">
-                        <th scope="row" className={`p-3 text-right font-bold text-slate-900 whitespace-nowrap ${STICKY}`}>{row.name}</th>
+                        <th scope="row" className={`p-3 text-start font-bold text-slate-900 whitespace-nowrap ${STICKY}`}>{row.name}</th>
                         <td className="p-3">
                           {row.level ? (
                             <span title={LOAD_LEVEL_RULE} className={`px-2 py-0.5 rounded-md border font-bold whitespace-nowrap ${LEVEL[row.level].style}`}>{LEVEL[row.level].name}</span>
@@ -731,7 +731,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                   return (
                     <tbody key={team.id || 'none'} className="border-b border-slate-200 last:border-0">
                       <tr className="bg-slate-50">
-                        <th scope="rowgroup" className={`p-3 text-right font-bold text-slate-900 whitespace-nowrap ${STICKY} !bg-slate-50`}>
+                        <th scope="rowgroup" className={`p-3 text-start font-bold text-slate-900 whitespace-nowrap ${STICKY} !bg-slate-50`}>
                           <button
                             type="button"
                             onClick={() => setOpenTeams((s) => { const next = new Set(s); if (next.has(team.id)) next.delete(team.id); else next.add(team.id); return next; })}
@@ -755,8 +755,8 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                       {expanded &&
                         (team.members as unknown as (typeof peopleRows)[number][]).map((row) => (
                           <tr key={row.id} className="border-t border-slate-100">
-                            <th scope="row" className={`p-3 pr-8 text-right ${STICKY}`}>
-                              <button type="button" onClick={() => { setPersonId(row.id); setTab('FILE'); }} className="font-bold text-blue-700 hover:underline text-right whitespace-nowrap">{row.name}</button>
+                            <th scope="row" className={`p-3 ps-8 text-start ${STICKY}`}>
+                              <button type="button" onClick={() => { setPersonId(row.id); setTab('FILE'); }} className="font-bold text-blue-700 hover:underline text-start whitespace-nowrap">{row.name}</button>
                               <span className="block text-2xs font-normal text-slate-500 max-w-48 truncate">{row.jobTitle}</span>
                             </th>
                             <td className="p-3 whitespace-nowrap">
@@ -839,7 +839,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                   )}
                   {output.byStation.map((row) => (
                     <tr key={row.stationId || 'none'} className="border-b border-slate-100 last:border-0">
-                      <th scope="row" className={`p-3 text-right font-bold text-slate-900 whitespace-nowrap ${STICKY}`}>{stationName(stations, row.stationId)}</th>
+                      <th scope="row" className={`p-3 text-start font-bold text-slate-900 whitespace-nowrap ${STICKY}`}>{stationName(stations, row.stationId)}</th>
                       <td className={TD}>{row.cards}</td>
                       <td className={TD}>{row.shared}</td>
                       <td className={TD}>{row.steps}</td>
@@ -990,7 +990,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                 <option key={h} value={h}>آخر {countLabel(h, AR.hour)}</option>
               ))}
             </select>
-            <span className="flex items-center gap-2 mr-auto">
+            <span className="flex items-center gap-2 ms-auto">
               <button
                 type="button"
                 onClick={async () => {
@@ -1079,7 +1079,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
                   <ul className="divide-y divide-slate-100 text-xs">
                     {rows.map((row) => (
                       <li key={row.taskId ? `task:${row.taskId}` : row.cardId} className="py-2 leading-6">
-                        {row.urgent && <span className="ml-1 px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-3xs">عاجل</span>}
+                        {row.urgent && <span className="me-1 px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-3xs">عاجل</span>}
                         <button type="button" onClick={() => onOpen(row.kind === 'task' && row.taskId ? { nav: 'tasks', id: row.taskId } : { nav: 'cards', id: row.cardId })} className="font-bold text-blue-700 hover:underline">{row.title}</button>
                         <span className="text-slate-700"> — {row.detail}</span>
                         {row.doneInShift.length > 0 && <span className="block text-2xs text-emerald-800">أُنجز في المناوبة: {row.doneInShift.join('؛ ')}</span>}
