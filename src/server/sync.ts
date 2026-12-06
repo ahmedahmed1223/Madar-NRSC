@@ -1,7 +1,9 @@
 import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
-import { BusinessWriteError, sessionChanged, type AccountCredentials, type BusinessCommand } from './postgres/businessCommands';
+import { passwordPolicySnapshot } from './accountSecurity';
+import { BusinessWriteError, sessionChanged, type AccountCredentials, type BusinessCommand, type BusinessResult } from './postgres/businessCommands';
+import { executeBusiness, type Operations } from './postgres/businessOperations';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 export { MAX_ENTITY_BYTES } from './syncMutation';
 import { operationalReport } from './operationalReports';
@@ -679,7 +681,7 @@ export class SyncService {
         const results: SyncOpResult[] = [];
         for (const op of ops) {
           if (isPersonalSyncOp(op)) results.push(await this.applyPersonalOperation(auth, op));
-          else results.push(await this.applyBusiness(auth, { kind: 'sync', input: { op } }, ip));
+          else results.push(await this.runBusiness(auth, { kind: 'sync', input: { op } }, ip));
         }
         return results;
       });
@@ -692,11 +694,12 @@ export class SyncService {
     }).finally(() => { this.pendingPrivateWrites--; });
   }
 
-  async applyBusiness(auth: AuthContext, command: BusinessCommand, ip?: string): Promise<SyncOpResult> {
-    const output = await this.db.dispatchBusiness({ actor: { userId: auth.user.id, sessionId: auth.sessionId, ip },
-      command, flags: this.autoMedia });
+  async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
+    const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia };
+    const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
+      : executeBusiness(this.db, this, request);
     if (output.collections.length) changeBus.emit('rev', output.revision, output.collections);
-    return output.result;
+    return output.result as BusinessResult<K>;
   }
 
   private async applyPersonalOperation(auth: AuthContext, op: PersonalSyncOp): Promise<SyncOpResult> {
@@ -722,35 +725,40 @@ export class SyncService {
     throw new DatabaseMaintenanceBusy('The workspace changed while saving');
   }
 
-  consolidateCards(auth: AuthContext, id: string, choice: Parameters<typeof mergeCardOutputs>[3], ip?: string) {
+  consolidateCards(auth: AuthContext, id: string, choice: Parameters<typeof mergeCardOutputs>[3], ip?: string, publish = true) {
     mergeCardOutputs(this.db, auth, id, choice, op => this.applyOne(auth, op, ip));
-    changeBus.emit('rev', this.db.currentRev());
+    if (publish) changeBus.emit('rev', this.db.currentRev());
   }
 
   async createAccount(auth: AuthContext, id: string, profile: Record<string, unknown>, credentials: AccountCredentials, ip?: string) {
-    if (this.db.engine === 'postgresql') return this.applyBusiness(auth, { kind: 'createAccount', input: { id, profile, credentials } }, ip);
-    const result = this.createAccountLocal(auth, id, profile, credentials, ip);
+    if (this.db.engine === 'postgresql') return this.runBusiness(auth, { kind: 'createAccount', input: { id, profile, credentials } }, ip);
+    const actor = currentBusinessActor(this.db, { userId: auth.user.id, sessionId: auth.sessionId });
+    if (!actor) return sessionChanged;
+    const result = this.createAccountLocal(actor, id, profile, credentials, ip);
     if (result.ok) changeBus.emit('rev', this.db.currentRev());
     return result;
   }
 
   createAccountLocal(auth: AuthContext, id: string, profile: Record<string, unknown>, credentials: AccountCredentials, ip?: string) {
     return this.db.transaction(() => {
-      const { email, hash, temporaryHours } = credentials;
+      const { email, hash, proof } = credentials;
+      const { policy, proof: current } = passwordPolicySnapshot(this.db, proof);
+      if (current.version !== proof.version) throw new BusinessWriteError(409,
+        'تغيّرت سياسة كلمات المرور. أعد إعداد كلمة المرور المؤقتة.', 'ACCOUNT_POLICY_CHANGED');
       if (this.db.findUserIdByEmail(email) || this.db.getCredentialsByEmail(email)) {
         throw new BusinessWriteError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
       }
       const created = this.applyOne(auth, { c: 'users', op: 'upsert', id, d: profile }, ip);
       if (created.ok) {
         this.db.setPassword(id, email, hash, true);
-        markTemporaryPassword(this.db, id, temporaryHours);
+        markTemporaryPassword(this.db, id, policy.temporaryHours);
       }
       return created;
     });
   }
 
   async restoreTrash(auth: AuthContext, collection: TrashCollection, id: string, baseV: number, ip?: string) {
-    if (this.db.engine === 'postgresql') return this.applyBusiness(auth, { kind: 'restore', input: { collection, id, baseV } }, ip);
+    if (this.db.engine === 'postgresql') return this.runBusiness(auth, { kind: 'restore', input: { collection, id, baseV } }, ip);
     const result = this.restoreTrashLocal(auth, collection, id, baseV, ip);
     if (result.ok) changeBus.emit('rev', this.db.currentRev());
     return result;

@@ -4,8 +4,8 @@ import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import type { SyncService } from './sync';
 import { randomInt } from 'node:crypto';
-import { ACCOUNT_SECURITY_KEY, readAccountSecurityPolicy } from './accountSecurity';
-import { parseAccountSecurityPolicy, passwordRulesFromPolicy } from '../shared/accountSecurity';
+import { passwordPolicySnapshot, readAccountSecurityPolicy } from './accountSecurity';
+import { passwordRulesFromPolicy } from '../shared/accountSecurity';
 import { temporaryPassword } from '../shared/passwords';
 import { newId } from '../shared/ids';
 import { sanitizeDateSettings } from '../shared/dateFormat';
@@ -15,11 +15,10 @@ import { createFirstAdministrator, loginSetupMode } from './loginSetup';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { createRateLimiter } from './rateLimit';
 import { generateTotpSecret, otpauthUrl, verifyTotp } from './totp';
-import { departmentsOf } from '../shared/departments';
-import { accountSecurityAdminError, accountStationError } from './permissionChanges';
+import { accountSecurityPolicyState, readAccountPasswordReset, readAccountSecurityStatus } from './accountManagement';
 import {
   buildAuthContext, clearSessionCookie, getDummyHash,
-  hashPassword, loadRoles, markTemporaryPassword, tempPasswordKey, temporaryPasswordExpired, newSessionToken,
+  hashPassword, loadRoles, tempPasswordKey, temporaryPasswordExpired, newSessionToken,
   refreshOfflineWorkLogSessionCookie, requireAuth, requirePermission, sessionIdFromToken, setSessionCookie,
   validatePasswordStrength, verifyPassword,
 } from './auth';
@@ -34,7 +33,7 @@ type AuditWriter = (actor: Pick<User, 'id' | 'fullName' | 'role'> | null,
 export function authenticationRouter(options: {
   db: NewsroomDatabase;
   config: AppConfig;
-  sync: Pick<SyncService, 'createAccount'>;
+  sync: Pick<SyncService, 'createAccount' | 'runBusiness'>;
   audit: AuditWriter;
   loginIpLimiter: RequestHandler;
   loginAccountLimiter: RequestHandler;
@@ -243,13 +242,12 @@ export function authenticationRouter(options: {
       if (!cred || typeof currentPassword !== 'string' || !(await verifyPassword(currentPassword, cred.passwordHash))) {
         throw new HttpError(400, 'كلمة المرور الحالية غير صحيحة');
       }
-      const weak = validatePasswordStrength(newPassword, policy());
+      const { policy: security, proof } = passwordPolicySnapshot(db, config);
+      const weak = validatePasswordStrength(newPassword, security);
       if (weak) throw new HttpError(400, weak);
       if (newPassword === currentPassword) throw new HttpError(400, 'يجب أن تختلف كلمة المرور الجديدة عن الحالية');
-      db.setPassword(user.id, cred.email, await hashPassword(newPassword), false);
-      markTemporaryPassword(db, user.id, 0);
-      db.deleteUserSessions(user.id, req.auth!.sessionId);
-      audit(user, 'PASSWORD_CHANGE', 'USER', user.id, 'SECURITY', `قام ${user.fullName} بتغيير كلمة المرور`, req.ip);
+      const hash = await hashPassword(newPassword);
+      await sync.runBusiness(req.auth!, { kind: 'changeOwnPassword', input: { hash, previousHash: cred.passwordHash, proof } }, req.ip);
       res.json({ success: true });
     })
   );
@@ -257,7 +255,7 @@ export function authenticationRouter(options: {
   app.post('/api/v1/users', requirePermission('users.create'), wrap(async (req, res) => {
     const input = req.body?.user;
     const password = req.body?.password;
-    const security = policy();
+    const { policy: security, proof } = passwordPolicySnapshot(db, config);
     const weak = validatePasswordStrength(password, security);
     if (weak) throw new HttpError(400, weak);
     const fullName = typeof input?.fullName === 'string' ? input.fullName.trim() : '';
@@ -271,7 +269,7 @@ export function authenticationRouter(options: {
     for (const key of ['fullNameEn', 'phone', 'customRoleId', 'workflowRoles', 'workflowDelegations', 'jobTitle', 'departmentId', 'department', 'stationId', 'managedStationIds', 'managedGroupIds', 'staffId', 'bio', 'customPermissions', 'isActive']) {
       if (Object.hasOwn(input, key)) profile[key] = input[key];
     }
-    const result = await sync.createAccount(req.auth!, id, profile, { email, hash, temporaryHours: security.temporaryHours }, req.ip);
+    const result = await sync.createAccount(req.auth!, id, profile, { email, hash, proof }, req.ip);
     if (result.ok === false) throw new HttpError(result.code === 'SYNC_SESSION_CHANGED' ? 401 : result.code === 'FORBIDDEN' ? 403 : result.code === 'CONFLICT' ? 409 : 400, result.message || 'تعذر إنشاء الحساب');
     res.status(201).json({ success: true, row: result.row });
   }));
@@ -282,75 +280,40 @@ export function authenticationRouter(options: {
     res.json({ policy: policy(), attemptLimit: Math.min(20, config.loginRateLimitPer15Min) });
   };
   app.get('/api/v1/admin/account-security/policy', ...canAccessPolicy, sendPolicy);
-  app.put('/api/v1/admin/account-security/policy', ...canAccessPolicy, (req, res) => {
-    const next = parseAccountSecurityPolicy(req.body);
-    if (!next || next.maxAttempts > config.loginRateLimitPer15Min) throw new HttpError(400, 'راجع الحدود المسموح بها لسياسة تسجيل الدخول.');
-    db.setMeta(ACCOUNT_SECURITY_KEY, JSON.stringify(next));
-    audit(req.auth!.user, 'ACCOUNT_SECURITY_POLICY_UPDATE', 'SETTINGS', 'account-security', 'SECURITY',
-      'تحديث سياسة الدخول وكلمات المرور', req.ip);
-    sendPolicy(req, res);
+  app.put('/api/v1/admin/account-security/policy', ...canAccessPolicy, async (req, res) => {
+    const { version, attemptLimit } = accountSecurityPolicyState(db, config);
+    const data = await sync.runBusiness(req.auth!, { kind: 'accountSecurityPolicy', input: {
+      policy: req.body, expectedPolicyVersion: version, attemptLimit,
+    } }, req.ip);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(data);
   });
-
-  const manageableAccount = (req: ApiRequest) => {
-    const target = db.getRow('users', req.params.id)?.d as User | undefined;
-    if (!target || target.deletedAt) throw new HttpError(404, 'المستخدم غير موجود');
-    const actor = req.auth!;
-    const settings = db.getRow('settings', 'singleton')?.d;
-    const denied = accountSecurityAdminError(actor, target, loadRoles(db), departmentsOf(settings));
-    if (denied) throw new HttpError(403, denied);
-    const scopeError = accountStationError(actor.user, target, settings);
-    if (scopeError) throw new HttpError(403, scopeError);
-    return target;
-  };
 
   app.get('/api/v1/users/:id/security', requirePermission('users.view'), (req: ApiRequest, res) => {
-    const auth = req.auth!;
-    if (!auth.can('users.suspend_delete') && !auth.can('users.create')) throw new HttpError(403, 'صلاحياتك لا تسمح بإدارة أمان الحسابات.');
-    const target = manageableAccount(req);
-    const cred = db.getCredentials(target.id);
-    const lockedUntil = cred?.lockedUntil && Date.parse(cred.lockedUntil) > Date.now() ? cred.lockedUntil : null;
+    const data = readAccountSecurityStatus(db, req.auth!, req.params.id);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({
-      lockedUntil, failedAttempts: cred?.failedAttempts ?? 0,
-      hasPassword: Boolean(cred), mustChangePassword: Boolean(cred?.mustChangePassword),
-      temporaryExpiresAt: cred?.mustChangePassword ? db.getMeta(tempPasswordKey(target.id)) || null : null,
-      canUnlock: auth.can('users.suspend_delete') && !!cred, canIssueTemporaryPassword: auth.can('users.create') && target.id !== auth.user.id,
-    });
+    res.json(data);
   });
 
-  app.post('/api/v1/users/:id/unlock', requirePermission('users.suspend_delete'), accountSecurityLimiter, (req: ApiRequest, res) => {
-    const target = manageableAccount(req);
-    if (!db.getCredentials(target.id)) throw new HttpError(404, 'لا توجد بيانات دخول لهذا الحساب.');
-    db.resetFailedLogins(target.id);
-    audit(req.auth!.user, 'ACCOUNT_UNLOCKED', 'USER', target.id, 'SECURITY', 'رفع قفل الدخول وتصفير المحاولات', req.ip);
-    res.json({ success: true });
+  app.post('/api/v1/users/:id/unlock', requirePermission('users.suspend_delete'), accountSecurityLimiter, async (req: ApiRequest, res) => {
+    const data = await sync.runBusiness(req.auth!, { kind: 'accountUnlock', input: { targetId: req.params.id } }, req.ip);
+    res.json(data);
   });
 
-  app.post(
-    '/api/v1/users/:id/password',
-    requirePermission('users.create'),
-    accountSecurityLimiter,
-    wrap(async (req, res) => {
-      const target = manageableAccount(req);
-      const security = policy();
-      const generate = req.body?.generate === true;
-      const password = generate ? temporaryPassword(n => Array.from({ length: n }, () => randomInt(0x1_0000_0000)), security) : req.body?.password;
-      const weak = validatePasswordStrength(password, security);
-      if (weak) throw new HttpError(400, weak);
-      const owner = db.getCredentialsByEmail(target.email.toLowerCase());
-      if (owner && owner.userId !== target.id) throw new HttpError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
-      const hash = await hashPassword(password);
-      const issuedAt = Date.now();
-      db.transaction(() => {
-        db.setPassword(target.id, target.email.toLowerCase(), hash, true);
-        markTemporaryPassword(db, target.id, security.temporaryHours, issuedAt);
-        db.deleteUserSessions(target.id);
-      });
-      audit(req.auth!.user, 'PASSWORD_RESET', 'USER', target.id, 'SECURITY', 'إصدار كلمة مرور مؤقتة للمستخدم ' + target.fullName, req.ip);
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({ success: true, expiresAt: new Date(issuedAt + security.temporaryHours * 3600000).toISOString(), ...(generate ? { password } : {}) });
-    })
-  );
+  app.post('/api/v1/users/:id/password', requirePermission('users.create'), accountSecurityLimiter, wrap(async (req, res) => {
+    const targetId = req.params.id;
+    const { policy: security, policyVersion, targetVersion } = readAccountPasswordReset(db, req.auth!, targetId, config);
+    const generate = req.body?.generate === true;
+    const password = generate ? temporaryPassword(n => Array.from({ length: n }, () => randomInt(0x1_0000_0000)), security) : req.body?.password;
+    const weak = validatePasswordStrength(password, security);
+    if (weak) throw new HttpError(400, weak);
+    const hash = await hashPassword(password);
+    const data = await sync.runBusiness(req.auth!, { kind: 'accountPasswordReset', input: {
+      targetId, hash, expectedPolicyVersion: policyVersion, expectedTargetVersion: targetVersion, tempPasswordHours: config.tempPasswordHours,
+    } }, req.ip);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ...data, ...(generate ? { password } : {}) });
+  }));
 
   // --- Two-factor authentication (TOTP) --------------------------------------
 
@@ -420,13 +383,9 @@ export function authenticationRouter(options: {
   );
 
   /** Admin recovery when a user loses their authenticator device. */
-  app.post('/api/v1/users/:id/2fa/reset', requirePermission('users.suspend_delete'), accountSecurityLimiter, (req: ApiRequest, res) => {
-    const target = manageableAccount(req);
-    db.setTotp(target.id, null, false);
-    db.deleteUserSessions(target.id);
-    setTwoFactorFlag(target.id, false, req.auth!.user.id);
-    audit(req.auth!.user, '2FA_RESET', 'USER', target.id, 'SECURITY', `إلغاء التحقق بخطوتين للمستخدم ${target.fullName} من قبل الإدارة`, req.ip);
-    res.json({ success: true });
+  app.post('/api/v1/users/:id/2fa/reset', requirePermission('users.suspend_delete'), accountSecurityLimiter, async (req: ApiRequest, res) => {
+    const data = await sync.runBusiness(req.auth!, { kind: 'accountTotpReset', input: { targetId: req.params.id } }, req.ip);
+    res.json(data);
   });
 
   return app;

@@ -71,7 +71,7 @@ assert_engine() {
 }
 
 start
-for private_asset in server.cjs server.cjs.map assets/example.js.map; do
+for private_asset in server.cjs server.cjs.map business-worker.cjs business-worker.cjs.map assets/example.js.map; do
   code="$(curl -sS -o /dev/null -w '%{http_code}' "$endpoint/$private_asset")"
   test "$code" = "404"
 done

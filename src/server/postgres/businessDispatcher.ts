@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import type { Operations } from './businessOperations';
 import { DatabaseMaintenanceBusy } from '../databaseMaintenance';
-import { BusinessWriteError, type BusinessOutput, type BusinessRequest, type BusinessResponse, type BusinessWorkerOptions } from './businessCommands';
+import { BusinessWriteError, type BusinessOutput, type PostgresWork, type BusinessResponse, type BusinessWorkerOptions } from './businessCommands';
 
 let developmentSource: Promise<string> | undefined;
 function buildDevelopmentWorker() {
@@ -27,7 +28,7 @@ export class PostgresBusinessDispatcher {
 
   constructor(private readonly options: BusinessWorkerOptions) {}
 
-  dispatch(request: BusinessRequest) {
+  dispatch<K extends keyof Operations>(request: PostgresWork<K>) {
     if (this.closed || this.pending >= 96) throw new DatabaseMaintenanceBusy('PostgreSQL business writer is busy');
     this.pending++;
     const work = this.queue.then(() => this.run(request));
@@ -53,7 +54,7 @@ export class PostgresBusinessDispatcher {
     return worker;
   }
 
-  private async run(request: BusinessRequest): Promise<BusinessOutput> {
+  private async run<K extends keyof Operations>(request: PostgresWork<K>): Promise<BusinessOutput> {
     if (this.closed) throw new DatabaseMaintenanceBusy('PostgreSQL business writer is closed');
     const worker = this.worker ?? await this.start();
     // A killed worker cannot prove whether PostgreSQL received COMMIT. No transport retry is safe.
@@ -79,7 +80,7 @@ export class PostgresBusinessDispatcher {
       const timeout = setTimeout(() => {
         // Wait for termination before releasing the queue to a replacement.
         void worker.terminate().then(onLost, onLost);
-      }, 30_000);
+      }, 'job' in request ? 120_000 : 30_000);
       worker.ref();
       worker.once('message', onMessage);
       worker.once('error', onLost);

@@ -14,9 +14,10 @@ postgres('asynchronous PostgreSQL business writes', () => {
     try {
       const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
       const submit = (id: string) => admin.post('/api/v1/data/sync').set(headers).send({ ops: [{
-        op: 'upsert', c: 'news', id, d: { id, title: 'مسودة اختبار PostgreSQL', body: 'نص مسودة تجريبية', status: 'DRAFT' },
+        op: 'upsert', c: 'news', id, d: { id, title: 'مسودة اختبار PostgreSQL', content: 'نص مسودة تجريبية', status: 'DRAFT' },
       }] });
       const warm = await submit('worker-warmup');
+      expect(warm.status, JSON.stringify(warm.body)).toBe(200);
       expect(warm.body.results[0]).toMatchObject({ ok: true });
 
       await Promise.all([gate.connect(), monitor.connect()]);

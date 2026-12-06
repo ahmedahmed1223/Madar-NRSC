@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { defaultAccountSecurity, parseAccountSecurityPolicy } from '../shared/accountSecurity';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
@@ -16,3 +17,17 @@ export function readAccountSecurityPolicy(db: NewsroomDatabase, config: Pick<App
   }
   return defaultAccountSecurity(config.tempPasswordHours);
 }
+
+/** A queued password write must still use the policy against which it was validated. */
+export function passwordPolicySnapshot(db: NewsroomDatabase, config: Pick<AppConfig, 'tempPasswordHours'>) {
+  const policy = readAccountSecurityPolicy(db, config);
+  return {
+    policy,
+    proof: {
+      tempPasswordHours: config.tempPasswordHours,
+      version: createHash('sha256').update(JSON.stringify(policy)).digest('hex'),
+    },
+  };
+}
+
+export type PasswordPolicyProof = ReturnType<typeof passwordPolicySnapshot>['proof'];

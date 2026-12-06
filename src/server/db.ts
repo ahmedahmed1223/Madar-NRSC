@@ -2,7 +2,8 @@ import type { ChatMessage } from '../shared/chat';
 import { ADMIN_SESSION_ACTIONS, type AdminSessionAction } from '../shared/adminSessions';
 import { CHAT_PRESENCE_HEARTBEAT_MS, CHAT_PRESENCE_ONLINE_MS, type ChatPresence } from '../shared/chatPresence';
 import type { ChatSearchCursor } from '../shared/chatSearch';
-import type { BusinessRequest } from './postgres/businessCommands';
+import type { Operations } from './postgres/businessOperations';
+import type { PostgresWork } from './postgres/businessCommands';
 import { PostgresBusinessDispatcher } from './postgres/businessDispatcher';
 import { DatabaseMaintenance, DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
@@ -219,6 +220,7 @@ export class NewsroomDatabase {
   private readPool?: PostgresReadPool;
   private writePool?: PostgresWritePool;
   private businessDispatcher?: PostgresBusinessDispatcher;
+  private scheduledDispatcher?: PostgresBusinessDispatcher;
   private transactionDepth = 0;
   private afterCommitCallbacks: (() => void)[] = [];
   private archiveVocabularyCache?: { revision: number; before: string; vocabulary: Vocabulary };
@@ -324,6 +326,8 @@ export class NewsroomDatabase {
   close() {
     this.businessDispatcher?.close();
     this.businessDispatcher = undefined;
+    this.scheduledDispatcher?.close();
+    this.scheduledDispatcher = undefined;
     void this.readPool?.close().catch(() => {});
     this.readPool = undefined;
     void this.writePool?.close().catch(() => {});
@@ -367,16 +371,17 @@ export class NewsroomDatabase {
     else effect();
   }
 
-  async dispatchBusiness(request: BusinessRequest) {
+  async dispatchBusiness<K extends keyof Operations>(request: PostgresWork<K>) {
     const result = await this.maintenance.background(async () => {
       if (this.target.engine !== 'postgresql' || !this.postgresUrl || this.mode.businessWorker || this.postgresWriterLost) {
         throw new DatabaseMaintenanceBusy('PostgreSQL business writer is unavailable');
       }
-      this.businessDispatcher ??= new PostgresBusinessDispatcher({
+      const dispatchers = 'job' in request ? 'scheduledDispatcher' : 'businessDispatcher';
+      const dispatcher = this[dispatchers] ??= new PostgresBusinessDispatcher({
         schema: this.target.schema, connectionString: this.postgresUrl, dataDir: this.dataDir,
         databaseId: this.dbId, storedSecrets: this.secretsOptions,
       });
-      const output = await this.businessDispatcher.dispatch(request);
+      const output = await dispatcher.dispatch(request);
       if (output.collections.length) this.referenceRows.clear();
       return output;
     });
@@ -2140,6 +2145,8 @@ export class NewsroomDatabase {
           });
           this.businessDispatcher?.close();
           this.businessDispatcher = undefined;
+          this.scheduledDispatcher?.close();
+          this.scheduledDispatcher = undefined;
           this.generation++;
           this.archiveVocabularyCache = undefined;
           this.newsReportCache = { revision: -1, periods: new Map() };

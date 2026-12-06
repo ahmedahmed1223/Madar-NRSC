@@ -49,7 +49,7 @@ export class PostgresDatabase {
     }
     let pgPath: string;
     try {
-      const requireFromServer = createRequire(typeof __filename === 'string' ? __filename : path.resolve('package.json'));
+      const requireFromServer = createRequire(typeof __filename === 'string' && path.isAbsolute(__filename) ? __filename : path.resolve('package.json'));
       pgPath = requireFromServer.resolve('pg');
     } catch {
       throw new PostgresError('DRIVER_MISSING');

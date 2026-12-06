@@ -163,11 +163,11 @@ export function buildAuthContext(db: NewsroomDatabase, user: User, sessionId: st
 }
 
 /** Resolve a fresh principal inside the transaction that will use its permissions. */
-export function currentBusinessActor(db: NewsroomDatabase, actor: { userId: string; sessionId: string }, holdSession = false): AuthContext | null {
+export function currentBusinessActor(db: NewsroomDatabase, actor: { userId: string; sessionId: string }, holdSession = false, allowTemporaryPassword = false): AuthContext | null {
   const session = db.getSession(actor.sessionId, holdSession);
   if (!session || session.userId !== actor.userId || Date.parse(session.expiresAt) <= Date.now()) return null;
   const user = db.getRow('users', actor.userId)?.d;
-  if (!user || user.isActive === false || user.deletedAt || db.getCredentials(user.id)?.mustChangePassword) return null;
+  if (!user || user.isActive === false || user.deletedAt || (!allowTemporaryPassword && db.getCredentials(user.id)?.mustChangePassword)) return null;
   return buildAuthContext(db, user, session.id);
 }
 

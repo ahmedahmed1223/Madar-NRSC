@@ -45,8 +45,10 @@ it('keeps tokens server-side, gates playout, audits writes and documents confirm
     const audit = vi.fn();
     const app = express();
     app.use(express.json());
+    for (const user of [actor, employee]) fixture.db.createSession('cg-test-' + user.id, user.id, 3600000, undefined, undefined);
     app.use((req, _res, next) => {
-      req.auth = buildAuthContext(fixture.db, req.get('X-Employee') ? employee : actor, 'cg-test');
+      const user = req.get('X-Employee') ? employee : actor;
+      req.auth = buildAuthContext(fixture.db, user, 'cg-test-' + user.id);
       next();
     });
     app.use('/api/v1/cg', cgBridgeRouter(fixture.db, audit, transport));
@@ -122,8 +124,10 @@ it('requires distinct confirmed urgents and allows only a scoped manager to appr
       item.userId === actor.id && item.linkUrl === '/work-log');
     expect(reviewNotices()).toEqual([expect.objectContaining({ title: 'إنجازك بانتظار اعتماد القسم' })]);
     const app = express();
+    for (const user of [manager, employee]) fixture.db.createSession('cg-review-test-' + user.id, user.id, 3600000, undefined, undefined);
     app.use((req, _res, next) => {
-      req.auth = buildAuthContext(fixture.db, req.get('X-Employee') ? employee : manager, 'cg-review-test');
+      const user = req.get('X-Employee') ? employee : manager;
+      req.auth = buildAuthContext(fixture.db, user, 'cg-review-test-' + user.id);
       next();
     });
     app.use('/api/v1/cg', cgBridgeRouter(fixture.db, vi.fn()));

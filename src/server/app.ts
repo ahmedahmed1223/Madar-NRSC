@@ -1,7 +1,7 @@
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
-import { EDIT_LOCK_LABELS, isLockActive, parseEditLockId } from '../shared/collections';
+import { isLockActive, parseEditLockId } from '../shared/collections';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
 import { chatSearchRouter } from './chatSearchRouter';
@@ -11,19 +11,19 @@ import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
 import { dataReadRouter } from './dataRead';
 import { APP_VERSION } from '../shared/releaseVersion';
-import { correctionTarget, createNewsCorrection, NewsCorrectionError } from './newsCorrections';
+import { correctionTarget, NewsCorrectionError } from './newsCorrections';
 import { shiftHandoverRouter } from './shiftHandovers';
 import express, { NextFunction, Request, Response } from 'express';
 import compression from 'compression';
 import crypto from 'crypto';
-import type { AuditLog, Episode, User } from '../types/index';
+import type { Episode, User } from '../types/index';
 import { AI_PROVIDERS, type AiProvider, type AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import { logger } from './logger';
 import { withRequestCorrelation, currentCorrelationId } from './requestCorrelation';
 import { createRateLimiter } from './rateLimit';
 import { changeBus, createRevCoalescer, MAX_OPS_PER_REQUEST, SyncService } from './sync';
-import { canRead, stationBindingVisible } from './policy';
+import { canRead } from './policy';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { canPinAnnouncement, canonicalMessageChannel } from '../shared/chat';
 import { departmentsOf } from '../shared/departments';
@@ -33,16 +33,15 @@ import { firstMediaRightsBlocker, plannedMediaAirAt, segmentMediaIds } from '../
 import type { Bulletin, BulletinStory } from '../shared/bulletins';
 import { BulletinMediaReviewError, decideBulletinMediaReview } from './bulletinMediaReview';
 import { reportPrompterCorrection } from './prompterCorrections';
-import { addBroadcastCorrectionRequest } from './broadcastCorrectionRequests';
-import { bulletinStoryVersionAccess, restoreBulletinStoryDraft } from './bulletinStoryVersions';
+import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
-import { MODULE_UNAVAILABLE, moduleForScreen } from '../shared/moduleAccess';
+import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
 import { createAiBudget } from './aiBudget';
 import { OfflineAirError, prepareOfflinePacket } from './offlineAir';
 import { importOfflineSession } from './offlineAirSessions';
-import { applyOfflineDraft, offlineDraftTarget } from './offlineAirDrafts';
+import { offlineDraftTarget } from './offlineAirDrafts';
 import { MEDIA_FILE_URL_PREFIX, UploadError, mediaUploadIsTrashed, receiveUpload, sendErrorAfterDrain, uploadsDir } from './uploads';
 import { externalIntakeRouter } from './externalIntake';
 import { monitorRoomRouter } from './monitorRoomRouter';
@@ -60,7 +59,6 @@ import { bulletinImportRouter } from './bulletinImportRouter';
 import { mediaUploadPersistence, queueCopiesForUpload, registerStorageRoutes, sendStoredFile } from './storage';
 import path from 'path';
 import fs from 'fs';
-import { accountSecurityAdminError, accountStationError } from './permissionChanges';
 import { StoredSecretConfigurationError } from './storedSecrets';
 import {
   CSRF_HEADER,
@@ -78,12 +76,13 @@ import {
 import { readMonitoredSource, getFeedStatus, pollWires } from './wires';
 import { mailEnabled, notificationEmail, sendEmail, sendPush, vapidKeys } from './delivery';
 import { allowedPushEndpoint } from './networkDestinations';
-import { newId } from '../shared/ids';
+import { recordAuditEntry } from './businessAudit';
+import { editLockTarget } from './editLockAdministration';
 import { HISTORY_COLLECTIONS, SINGLETON_ID } from '../shared/collections';
 import { adminOverview } from './adminOverview';
 import { adminSessions, parseSessionFilters } from './adminSessions';
 import { lastVerifiedExternalBackup } from './backupDelivery';
-import { removeStation, StationRemovalError, stationUsage } from './stationRemoval';
+import { stationUsage } from './stationRemoval';
 import { listNewsReportRecords, summarizeNewsReport } from './newsReport';
 import { readDepartmentWork } from './departmentWork';
 import { canOpenScreen } from '../shared/screens';
@@ -260,21 +259,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     details: string,
     ip?: string
   ) => {
-    const entry: AuditLog = {
-      id: newId('aud'),
-      userId: actor?.id || 'system',
-      userName: actor?.fullName || 'النظام',
-      userRole: (actor?.role || 'SUPER_ADMIN') as User['role'],
-      actionType,
-      targetEntity,
-      targetId,
-      severity,
-      details: actionType.startsWith('DB_') && currentCorrelationId() ? `${details} · رقم التتبع: ${currentCorrelationId()}` : details,
-      ipAddress: ip || 'unknown',
-      timestamp: new Date().toISOString(),
-    };
-    db.writeRow('auditLogs', entry.id, entry, db.positionBounds('auditLogs').min - 1, actor?.id ?? null);
-    changeBus.emit('rev', db.currentRev());
+    const detail = actionType.startsWith('DB_') && currentCorrelationId() ? `${details} · رقم التتبع: ${currentCorrelationId()}` : details;
+    recordAuditEntry(db, actor, actionType, targetEntity, targetId, severity, detail, ip);
+    db.afterCommit(() => changeBus.emit('rev', db.currentRev()));
   };
 
   app.get('/api/v1/news/:id/corrections', requireAuth, requireModule('news'), (req: ApiRequest, res) => {
@@ -285,13 +272,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       res.json({ success: true, data: { newsVersion: row.v, newsTitle: row.d.title || '', newsText: row.d.content || '', records: db.listCollection('newsCorrections').map(r => r.d).filter(r => r.newsId === row.id), historyVersions: db.listHistory('news', row.id).map(h => h.version) } });
     } catch (error) { if (error instanceof NewsCorrectionError) throw new HttpError(error.status, error.message); throw error; }
   });
-  app.post('/api/v1/news/:id/corrections', requireAuth, requireModule('news'), (req: ApiRequest, res) => {
-    try {
-      const news = db.getRow('news', req.params.id)?.d;
-      if (!moduleAllowed(req.auth!, 'news', news?.stationId)) throw new HttpError(403, MODULE_UNAVAILABLE);
-      const record = createNewsCorrection(db, req.auth!, { ...req.body, newsId: req.params.id });
-      changeBus.emit('rev', db.currentRev()); res.json({ success: true, data: record });
-    } catch (error) { if (error instanceof NewsCorrectionError) throw new HttpError(error.status, error.message); throw error; }
+  app.post('/api/v1/news/:id/corrections', requireAuth, requireModule('news'), async (req: ApiRequest, res) => {
+    const data = await sync.runBusiness(req.auth!, { kind: 'correction', input: { ...req.body, newsId: req.params.id } }, req.ip);
+    res.json({ success: true, data });
   });
   // --- Health ----------------------------------------------------------------
   const updateNeedsBackup = () => {
@@ -366,18 +349,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   });
 
   // Signs a colleague out of every device (a lost phone, a shared computer left open).
-  app.post('/api/v1/admin/sessions/revoke', requirePermission('users.suspend_delete'), (req: ApiRequest, res) => {
-    const target = db.getRow('users', String(req.body?.userId || ''))?.d as User | undefined;
-    if (!target || target.deletedAt) throw new HttpError(404, 'المستخدم غير موجود');
-    const auth = req.auth!;
-    const settings = db.getRow('settings', SINGLETON_ID)?.d;
-    const denied = accountStationError(auth.user, target, settings)
-      ?? accountSecurityAdminError(auth, target, loadRoles(db), departmentsOf(settings));
-    if (denied) throw new HttpError(403, denied);
-    // My own other devices are signed out; this one stays.
-    db.deleteUserSessions(target.id, target.id === auth.user.id ? auth.sessionId : undefined);
-    audit(auth.user, 'SESSIONS_REVOKED', 'USER', target.id, 'SECURITY', `إنهاء كل جلسات: ${target.fullName}`, req.ip);
-    res.json({ success: true });
+  app.post('/api/v1/admin/sessions/revoke', requirePermission('users.suspend_delete'), async (req: ApiRequest, res) => {
+    const data = await sync.runBusiness(req.auth!, { kind: 'accountRevokeSessions', input: { targetId: String(req.body?.userId || '') } }, req.ip);
+    res.json(data);
   });
 
   // --- Authentication ------------------------------------------------------
@@ -468,8 +442,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
   app.use('/api/v1/work-focus', requireAuth, workFocusRouter(db, (status, message) => new HttpError(status, message)));
   app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));
-  app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit, undefined, () => changeBus.emit('rev', db.currentRev())));
-  app.use('/api/v1/bulletin-import', requireAuth, bulletinImportRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  app.use('/api/v1/cg', requireAuth, cgBridgeRouter(db, audit, undefined, sync));
+  app.use('/api/v1/bulletin-import', requireAuth, bulletinImportRouter(db, sync));
 
   // --- Messaging: files and older history -------------------------------------
 
@@ -586,9 +560,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     try { res.json({ success: true, row: offlineDraftTarget(db, req.auth!, req.params.collection, req.params.id), dbId: db.dbId, userId: req.auth!.user.id }); }
     catch (error) { if (error instanceof OfflineAirError) throw new HttpError(error.status, error.message); throw error; }
   });
-  app.post('/api/v1/air-offline/apply-draft', requireAuth, (req, res) => {
-    try { res.json({ success: true, result: applyOfflineDraft(db, sync, req.auth!, req.body, req.ip) }); }
-    catch (error) { if (error instanceof OfflineAirError) throw new HttpError(error.status, error.message); throw error; }
+  app.post('/api/v1/air-offline/apply-draft', requireAuth, async (req, res) => {
+    const result = await sync.runBusiness(req.auth!, { kind: 'offlineDraft', input: { body: req.body } }, req.ip);
+    res.json({ success: true, result });
   });
 
   app.get('/api/v1/work/department', requireAuth, (req, res) => {
@@ -669,63 +643,32 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true });
   });
 
-  const editLockTarget = (auth: NonNullable<ApiRequest['auth']>, id: string) => {
-    const target = parseEditLockId(id);
-    const lookup = (collection: Parameters<typeof db.getRow>[0], entityId: string) => db.getRow(collection, entityId)?.d;
-    const entity = target && lookup(target.collection, target.entityId);
-    if (!target || !entity || entity.deletedAt || !canRead(auth, target.collection, entity, lookup)) return;
-    const stationId = entity.stationId || (target.collection === 'bulletinStories' ? lookup('bulletins', entity.bulletinId)?.stationId : undefined)
-      || (target.collection === 'episodes' ? lookup('programs', entity.programId)?.stationId : undefined);
-    if (!stationBindingVisible(auth, stationId, lookup('settings', 'singleton'))) return;
-    return { ...target, title: String(entity.title || entity.slug || entity.name || entity.id), stationId };
-  };
-
   app.get('/api/v1/admin/edit-locks', requirePermission('system.settings'), (req: ApiRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const data = db.listCollection('editLocks').flatMap(row => {
       if (!isLockActive(row.d)) return [];
-      const target = editLockTarget(req.auth!, row.id);
+      const target = editLockTarget(db, req.auth!, row.id);
       return target ? [{ id: row.id, version: row.v, ...target, userName: row.d.userName, expiresAt: row.d.expiresAt }] : [];
     });
     res.json({ success: true, data });
   });
 
-  app.post('/api/v1/admin/edit-locks/revoke', requirePermission('system.settings'), (req: ApiRequest, res) => {
+  app.post('/api/v1/admin/edit-locks/revoke', requirePermission('system.settings'), async (req: ApiRequest, res) => {
     const { id, version } = req.body ?? {};
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
     if (!parseEditLockId(id) || !Number.isSafeInteger(version) || version < 1 || !reason || reason.length > 500) {
       throw new HttpError(400, 'حدد القفل ونسخته واكتب سببًا من 1 إلى 500 حرف');
     }
-    db.transaction(() => {
-      db.serializeEditLock(id);
-      const target = editLockTarget(req.auth!, id);
-      if (!target) throw new HttpError(404, 'السجل غير متاح');
-      const row = db.getRow('editLocks', id);
-      if (!row || row.v !== version || !isLockActive(row.d)) {
-        throw new HttpError(409, 'تغيّر القفل. حدّث القائمة ثم راجع القفل الحالي', 'EDIT_LOCK_CHANGED');
-      }
-      const now = new Date().toISOString();
-      db.writeRow('editLocks', id, { ...row.d, revokedAt: now, expiresAt: now }, row.p, req.auth!.user.id);
-      audit(req.auth!.user, 'EDIT_LOCK_REVOKED', target.collection, target.entityId, 'WARNING',
-        `فك قفل تحرير ${EDIT_LOCK_LABELS[target.collection]} «${target.title}» الذي كان لدى ${row.d.userName}. السبب: ${reason}`, req.ip);
-    });
+    await sync.runBusiness(req.auth!, { kind: 'revokeEditLock', input: { id, version, reason } }, req.ip);
     res.json({ success: true });
   });
 
   /** An unload releases only the exact lease still owned by the caller. */
-  app.post('/api/v1/data/locks/release', requireAuth, (req, res) => {
+  app.post('/api/v1/data/locks/release', requireAuth, async (req, res) => {
     const id = req.body?.id;
-    const target = parseEditLockId(id);
-    if (!target) throw new HttpError(400, 'معرّف القفل غير صالح');
-    const module = moduleForScreen(target.collection === 'bulletinStories' ? 'bulletins' : target.collection);
-    if (module && !moduleAllowed(req.auth!, module)) throw new HttpError(403, MODULE_UNAVAILABLE);
-    const lock = db.getRow('editLocks', id);
-    if (!lock || lock.d?.revokedAt || lock.d?.userId !== req.auth!.user.id) {
-      res.json({ success: true, released: false });
-      return;
-    }
-    const result = sync.apply(req.auth!, [{ c: 'editLocks', op: 'delete', id, baseV: lock.v }], req.ip)[0];
-    res.json({ success: true, released: result.ok });
+    if (typeof id !== 'string' || !parseEditLockId(id)) throw new HttpError(400, 'معرّف القفل غير صالح');
+    const released = await sync.runBusiness(req.auth!, { kind: 'releaseEditLock', input: { id } }, req.ip);
+    res.json({ success: true, released });
   });
 
   /** Server-Sent Events: tells browsers a new revision exists so they pull changes immediately. */
@@ -783,18 +726,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     }
   });
 
-  app.post('/api/v1/cards/:id/consolidate', requireAuth, requireModule('assignments'), (req, res) => {
+  app.post('/api/v1/cards/:id/consolidate', requireAuth, requireModule('assignments'), async (req, res) => {
     const { duplicateId, version, duplicateVersion, reason } = req.body || {};
     if (typeof req.params.id !== 'string' || typeof duplicateId !== 'string' || duplicateId.length > 128 ||
       !Number.isSafeInteger(version) || !Number.isSafeInteger(duplicateVersion) || typeof reason !== 'string' ||
       !reason.trim() || reason.length > 600) throw new HttpError(400, 'اختر التكليف المكرر واكتب سبب الدمج');
-    try {
-      sync.consolidateCards(req.auth!, req.params.id, { duplicateId, version, duplicateVersion, reason: reason.trim() }, req.ip);
-      res.json({ success: true });
-    } catch (error) {
-      if (error instanceof CardMergeError) throw new HttpError(error.status, error.message);
-      throw error;
-    }
+    await sync.runBusiness(req.auth!, { kind: 'consolidateCards', input: {
+      id: req.params.id, choice: { duplicateId, version, duplicateVersion, reason: reason.trim() },
+    } }, req.ip);
+    res.json({ success: true });
   });
 
   app.get('/api/v1/workflow-templates/:id/publications', requireAuth, requireModule('assignments'), (req, res) => {
@@ -850,19 +790,13 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true, data: { ...access, versions: db.listHistory('bulletinStories', access.current.id) } });
   });
 
-  app.post('/api/v1/bulletins/:id/stories/:storyId/history/restore', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {
-    const access = bulletinStoryVersionAccess(db, req.auth!, req.params.id, req.params.storyId);
-    if (!access) throw new HttpError(404, 'قصة النشرة غير متاحة');
-    if (!access.canRestore) throw new HttpError(403, 'استعادة المسودة لمحرر النشرة أو المفوّض');
+  app.post('/api/v1/bulletins/:id/stories/:storyId/history/restore', requireAuth, requireModule('bulletins'), async (req: ApiRequest, res) => {
     const { baseV, version } = req.body ?? {};
     if (!Number.isSafeInteger(baseV) || !Number.isSafeInteger(version) || baseV < 1 || version < 1) throw new HttpError(400, 'اختر نسخة صالحة للاستعادة');
-    if (baseV !== access.current.v) throw new HttpError(409, 'تغيرت القصة؛ افتح سجل النسخ مجدداً قبل الاستعادة');
-    const historical = db.getHistoryVersion('bulletinStories', access.current.id, version);
-    if (!historical || historical.deletedAt) throw new HttpError(404, 'النسخة السابقة غير متاحة');
-    const [result] = sync.apply(req.auth!, [{ c: 'bulletinStories', id: access.current.id, op: 'upsert', baseV,
-      d: restoreBulletinStoryDraft(access.current.d, historical) }], req.ip);
-    if (result.ok === false) throw new HttpError(result.code === 'CONFLICT' ? 409 : result.code === 'FORBIDDEN' ? 403 : 400, result.message || 'تعذرت استعادة المسودة');
-    res.json({ success: true, data: result.row });
+    const data = await sync.runBusiness(req.auth!, { kind: 'restoreBulletinDraft', input: {
+      bulletinId: req.params.id, storyId: req.params.storyId, baseV, version,
+    } }, req.ip);
+    res.json({ success: true, data });
   });
 
   app.post('/api/v1/bulletins/:id/stories/:storyId/media-review', requireAuth, requireModule('bulletins'), (req: ApiRequest, res) => {
@@ -883,10 +817,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true, id: result.id });
   });
 
-  app.post('/api/v1/onair/:id/correction-requests', requireAuth, (req: ApiRequest, res) => {
-    const result = addBroadcastCorrectionRequest(db, req.auth!, String(req.params.id), req.body || {});
+  app.post('/api/v1/onair/:id/correction-requests', requireAuth, async (req: ApiRequest, res) => {
+    const result = await sync.runBusiness(req.auth!, { kind: 'broadcastCorrection', input: { showId: req.params.id, input: req.body || {} } }, req.ip);
     if (result.error) throw new HttpError(result.status, result.error);
-    if (result.status === 201) changeBus.emit('rev', db.currentRev());
     res.status(result.status).json({ success: true, data: result.data });
   });
 
@@ -1119,7 +1052,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // --- Database administration ---------------------------------------------
 
-  app.use(databaseAdministrationRouter({ db, config, audit, HttpError, broadcastActive,
+  app.use(databaseAdministrationRouter({ db, sync, config, audit, HttpError, broadcastActive,
     isDraining: () => draining, changed: () => changeBus.emit('rev', db.currentRev()) }));
 
   // --- Stations: removing one moves its people and open work ---------------------
@@ -1129,14 +1062,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true, data: stationUsage(db, req.params.id) });
   });
 
-  app.post('/api/v1/admin/stations/:id/remove', requirePermission('system.settings'), (req: ApiRequest, res) => {
+  app.post('/api/v1/admin/stations/:id/remove', requirePermission('system.settings'), async (req: ApiRequest, res) => {
     const replacementId = typeof req.body?.replacementId === 'string' && req.body.replacementId ? req.body.replacementId : undefined;
-    let result;
-    try { result = removeStation(db, req.params.id, replacementId, req.auth!.user); }
-    catch (error) { if (error instanceof StationRemovalError) throw new HttpError(error.status, error.message); throw error; }
-    audit(req.auth!.user, 'STATION_REMOVE', 'STATION', result.station.id, 'WARNING',
-      `حذف محطة «${result.station.name}»${result.replacement ? `: نُقل ${result.movedUsers} من الزملاء و${result.movedSteps} مهمة مفتوحة إلى «${result.replacement.name}»` : ''}؛ يبقى اسمها في سجل الأعمال المنجزة`, req.ip);
-    res.json({ success: true, data: { movedUsers: result.movedUsers, movedSteps: result.movedSteps } });
+    const data = await sync.runBusiness(req.auth!, { kind: 'removeStation', input: { id: req.params.id, replacementId } }, req.ip);
+    res.json({ success: true, data });
   });
 
   registerStorageRoutes(app, { db, config, HttpError, wrap, audit });

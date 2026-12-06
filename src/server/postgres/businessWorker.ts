@@ -1,8 +1,9 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { currentBusinessActor } from '../auth';
+import { executeScheduledWrites } from '../scheduledBusinessWrites';
+import { executeBusiness } from './businessOperations';
 import { NewsroomDatabase } from '../db';
 import { SyncService } from '../sync';
-import { BusinessWriteError, sessionChanged, type BusinessRequest, type BusinessResponse, type BusinessWorkerOptions } from './businessCommands';
+import { BusinessWriteError, type PostgresWork, type BusinessResponse, type BusinessWorkerOptions } from './businessCommands';
 import { PostgresError } from './driver';
 
 const options = workerData as BusinessWorkerOptions;
@@ -11,26 +12,18 @@ const db = new NewsroomDatabase(options.dataDir, { engine: 'postgresql', schema:
   options.connectionString, options.databaseId, options.storedSecrets, { businessWorker: true });
 const port = parentPort!;
 
-port.on('message', (request: BusinessRequest) => {
+port.on('message', (request: PostgresWork) => {
   let reply: BusinessResponse;
   try {
-    const output = db.transaction(() => {
-      const before = db.currentRev();
-      const auth = currentBusinessActor(db, request.actor, true);
-      if (!auth) return { result: sessionChanged, revision: before, collections: [] };
-      const { command, actor } = request;
-      const sync = new SyncService(db, options.dataDir, 0, request.flags);
-      const result = command.kind === 'sync' ? sync.apply(auth, [command.input.op], actor.ip, false)[0]
-        : command.kind === 'restore' ? sync.restoreTrashLocal(auth, command.input.collection, command.input.id, command.input.baseV, actor.ip)
-          : sync.createAccountLocal(auth, command.input.id, command.input.profile, command.input.credentials, actor.ip);
-      const revision = db.currentRev();
-      return { result, revision, collections: revision > before ? db.changedCollectionsSince(before) : [] };
-    });
+    const output = 'job' in request ? executeScheduledWrites(db, request)
+      : executeBusiness(db, new SyncService(db, options.dataDir, 0, request.flags), request);
     reply = { ok: true, output };
   } catch (error) {
     if (error instanceof BusinessWriteError) reply = { ok: false, status: error.status, message: error.message, code: error.code };
     else if (error instanceof PostgresError && ['55P03', '40001', '40P01'].includes(error.code)) reply = { ok: false, unavailable: true };
-    else reply = { ok: false };
+    else if (error instanceof PostgresError && /^(22|23|42)/.test(error.code)) {
+      reply = { ok: false, status: 500, message: 'تعذّر حفظ المعاملة وأُلغيَت تغييراتها.' };
+    } else reply = { ok: false };
   }
   port.postMessage(reply);
   if (db.postgresWriterLost) port.close();

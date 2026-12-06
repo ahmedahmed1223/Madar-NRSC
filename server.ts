@@ -1,4 +1,5 @@
-import { runTaskScheduling } from './src/server/taskScheduling';
+import { runScheduledWrites } from './src/server/scheduledBusinessWrites';
+import type { ScheduledWork } from './src/server/postgres/businessCommands';
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import path from 'path';
@@ -8,15 +9,9 @@ import { ErrorJournal } from './src/server/errorJournal';
 import { openConfiguredDatabase } from './src/server/openDatabase';
 import { seedDatabase } from './src/server/seed';
 import { createApp } from './src/server/app';
-import { removeUpload } from './src/server/uploads';
-import { createScheduledBulletins, publishDueScheduledNews } from './src/server/scheduler';
-import { approveDueBulletinMedia } from './src/server/bulletinMediaReview';
-import { sendDuePersonalTaskReminders } from './src/server/personalTaskReminders';
-import { sendDueWorkReminders } from './src/server/workReminders';
 import { sendShiftGapNotices } from './src/server/shiftGapNotices';
 import { sendDueGuestTechnicalInvitations } from './src/server/guestTechInvitations';
 import { startAutoMediaTranscription } from './src/server/autoMediaTranscription';
-import { runRetention } from './src/server/retention';
 import { pollWires } from './src/server/wires';
 import { deliverPending, initializeNotificationDelivery } from './src/server/delivery';
 import { cleanupBackupStaging, createFullBackup } from './src/server/backupDelivery';
@@ -62,7 +57,7 @@ async function main() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use((req, res, next) => {
-      if (/(?:\.map|\/server\.cjs)$/i.test(req.path)) {
+      if (/\.(?:map|cjs)$/i.test(req.path)) {
         res.sendStatus(404);
         return;
       }
@@ -114,22 +109,14 @@ async function main() {
   });
   timers.push(setInterval(checkBackupIncidents, 60000));
   await checkBackupIncidents();
-  timers.push(
-    setInterval(() => {
-      if (db.maintenance.paused) return;
-      try {
-        db.purgeExpiredSessions();
-        runRetention(db, config.dataDir, { ...config.retention, wireDays: config.wires.retentionDays });
-        db.purgeTombstones(30 * 24 * 60 * 60 * 1000);
-        // Files uploaded but never attached to a media record or a message (abandoned forms).
-        db.findOrphanUploads(24 * 60 * 60 * 1000).forEach((u) => removeUpload(db, config.dataDir, u.id));
-        recordJob(JOBS.housekeeping);
-      } catch (err) {
-        recordJob(JOBS.housekeeping, err);
-        logger.error('housekeeping failed', { error: String(err) });
-      }
-    }, 60 * 60 * 1000)
-  );
+  const scheduleWrites = (name: string, request: ScheduledWork) => backgroundJob(name, async () => {
+    try { await trackJob(name, () => runScheduledWrites(db, request)); }
+    catch { logger.error('scheduled database write failed', { job: name }); }
+  });
+  const housekeeping = scheduleWrites(JOBS.housekeeping, {
+    job: 'housekeeping', retention: { ...config.retention, wireDays: config.wires.retentionDays },
+  });
+  timers.push(setInterval(housekeeping, 60 * 60 * 1000));
   // Agency wire feeds.
   if (config.wires.pollMinutes > 0) {
     registerJob(JOBS.wires, config.wires.pollMinutes);
@@ -153,49 +140,17 @@ async function main() {
     });
     timers.push(setInterval(() => void poll().catch(() => logger.warn('media destination polling failed')), 60_000));
   }
-  // Scheduled publishing: checked every 30 seconds.
-  timers.push(
-    setInterval(() => {
-      if (db.maintenance.paused) return;
-      try {
-        publishDueScheduledNews(db);
-        recordJob(JOBS.publish);
-      } catch (err) {
-        recordJob(JOBS.publish, err);
-        logger.error('scheduled publishing failed', { error: String(err) });
-      }
-    }, 30_000)
-  );
-  publishDueScheduledNews(db);
+  const publish = scheduleWrites(JOBS.publish, { job: 'publishNews' });
   const reminderJob = 'تذكيرات المهام الشخصية';
-  registerJob(reminderJob, 0.5);
-  const remind = () => {
-    if (db.maintenance.paused) return;
-    try {
-      sendDuePersonalTaskReminders(db);
-      recordJob(reminderJob);
-    } catch (error) {
-      recordJob(reminderJob, error);
-      logger.error('personal task reminders failed', { error: String(error) });
-    }
-  };
-  timers.push(setInterval(remind, 30_000));
-  remind();
   const workReminderJob = 'تذكيرات التكليفات والمهام';
+  registerJob(reminderJob, 0.5);
   registerJob(workReminderJob, 0.5);
-  const remindWork = () => {
-    if (db.maintenance.paused) return;
-    try {
-      runTaskScheduling(db, config.dataDir);
-      sendDueWorkReminders(db);
-      recordJob(workReminderJob);
-    } catch (error) {
-      recordJob(workReminderJob, error);
-      logger.error('work reminders failed', { error: String(error) });
-    }
-  };
-  timers.push(setInterval(remindWork, 30_000));
-  remindWork();
+  const remind = scheduleWrites(reminderJob, { job: 'personalReminders' });
+  const remindWork = scheduleWrites(workReminderJob, { job: 'workReminders' });
+  for (const job of [publish, remind, remindWork]) {
+    timers.push(setInterval(job, 30_000));
+    void job();
+  }
   const shiftGapJob = 'رصد نواقص مناوبات البث';
   registerJob(shiftGapJob, 5);
   const checkShiftGaps = () => {
@@ -221,28 +176,15 @@ async function main() {
     void invite();
   }
   const stopMediaTranscription = startAutoMediaTranscription(db, config, () => changeBus.emit('rev', db.currentRev()));
-  // Scheduled bulletins (only formats set to create automatically).
-  const scheduleBulletins = () => {
-    if (db.maintenance.paused) return;
-    try {
-      createScheduledBulletins(db);
-      recordJob(JOBS.bulletins);
-    } catch (err) {
-      recordJob(JOBS.bulletins, err);
-      logger.error('scheduled bulletins failed', { error: String(err) });
-    }
-  };
+  const scheduleBulletins = scheduleWrites(JOBS.bulletins, { job: 'bulletins' });
   timers.push(setInterval(scheduleBulletins, 10 * 60 * 1000));
-  scheduleBulletins();
+  void scheduleBulletins();
 
-  const updateMediaPreviews = () => {
-    if (db.maintenance.paused) return;
-    try {
-      if (approveDueBulletinMedia(db)) changeBus.emit('rev', db.currentRev());
-    } catch (error) { logger.error('scheduled bulletin media review failed', { error: String(error) }); }
-  };
+  const mediaReviewJob = 'اعتماد وسائط النشرات';
+  registerJob(mediaReviewJob, 1 / 6);
+  const updateMediaPreviews = scheduleWrites(mediaReviewJob, { job: 'bulletinMedia' });
   timers.push(setInterval(updateMediaPreviews, 10_000));
-  updateMediaPreviews();
+  void updateMediaPreviews();
 
   // E-mail and phone/desktop push for new notifications (per-colleague preferences).
   if (config.deliverySeconds > 0) {

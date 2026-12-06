@@ -1,16 +1,16 @@
-import type { CollectionName, SyncOp, SyncOpResult } from '../../shared/collections';
-import type { TrashCollection } from '../../shared/trash';
+import type { PasswordPolicyProof } from '../accountSecurity';
+import type { CollectionName, SyncOpResult } from '../../shared/collections';
+import type { RetentionConfig } from '../retention';
+import type { Operations } from './businessOperations';
 import type { StoredSecretsOptions } from '../storedSecrets';
 
 export type BusinessActor = { userId: string; sessionId: string; ip?: string };
-export type AccountCredentials = { email: string; hash: string; temporaryHours: number };
-export type BusinessInputs = {
-  sync: { op: SyncOp };
-  restore: { collection: TrashCollection; id: string; baseV: number };
-  createAccount: { id: string; profile: Record<string, unknown>; credentials: AccountCredentials };
-};
-export type BusinessOutput = { result: SyncOpResult; revision: number; collections: CollectionName[] };
-export type BusinessCommand = { [Kind in keyof BusinessInputs]: { kind: Kind; input: BusinessInputs[Kind] } }[keyof BusinessInputs];
+export type AccountCredentials = { email: string; hash: string; proof: PasswordPolicyProof };
+export type BusinessCommand<K extends keyof Operations = keyof Operations> = {
+  [Kind in K]: { kind: Kind; input: Parameters<Operations[Kind]>[1] }
+}[K];
+export type BusinessResult<K extends keyof Operations> = ReturnType<Operations[K]>;
+export type BusinessOutput<T = unknown> = { result: T; revision: number; collections: CollectionName[] };
 
 export type BusinessWorkerOptions = {
   schema: string;
@@ -20,7 +20,10 @@ export type BusinessWorkerOptions = {
   storedSecrets?: StoredSecretsOptions;
 };
 
-export type BusinessRequest = { actor: BusinessActor; command: BusinessCommand; flags?: { video: boolean } };
+export type BusinessRequest<K extends keyof Operations = keyof Operations> = { actor: BusinessActor; command: BusinessCommand<K>; flags?: { video: boolean } };
+export type ScheduledWork = { job: 'publishNews' | 'bulletins' | 'workReminders' | 'personalReminders' | 'bulletinMedia' }
+  | { job: 'housekeeping'; retention: RetentionConfig };
+export type PostgresWork<K extends keyof Operations = keyof Operations> = BusinessRequest<K> | ScheduledWork;
 export type BusinessResponse =
   | { ok: true; output: BusinessOutput }
   | { ok: false; unavailable?: boolean; status?: number; message?: string; code?: string };
