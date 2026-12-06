@@ -154,6 +154,10 @@ function FocusList({ catalog, reload, navigate }: { catalog: WorkFocusList; relo
         ]} value={category} onChange={setCategory} />
       </div>
     </div>
+    {(query || station || department || category) && <div className="flex items-center justify-between gap-2">
+      <span role="status">{visible.length} نتائج</span>
+      <button className={button} onClick={() => { setQuery(''); setStation(''); setDepartment(''); setCategory(''); }}>مسح عوامل التصفية</button>
+    </div>}
     {visible.length ? <ul className="space-y-2" aria-label={buckets[bucket]}>
       {visible.map(item => <li key={item.id} className={panel}>
         <div className="flex flex-wrap items-center justify-between gap-2">

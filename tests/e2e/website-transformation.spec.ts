@@ -3,7 +3,7 @@ import { DEMO_PASSWORD, signIn } from './helpers';
 
 const VIEWPORTS = [320, 375, 390, 430, 768, 1024, 1440, 1920];
 const WORKSPACES: ReadonlyArray<readonly [path: string, heading: string | RegExp]> = [
-  ['/', /^مرحباً،/],
+  ['/', /^(صباح الخير|مساء الخير)،/],
   ['/wires', 'المصادر'],
   ['/news', 'الأخبار'],
   ['/news/nws-1', 'تحرير الخبر'],
@@ -122,7 +122,7 @@ test('a failed first data load can retry without signing in again', async ({ bro
     const retry = page.getByRole('button', { name: 'إعادة المحاولة' });
     await retry.focus();
     await page.keyboard.press('Enter');
-    await expect(page.locator('#app-main').getByRole('heading', { name: /^مرحباً،/ })).toBeVisible();
+    await expect(page.locator('#app-main').getByRole('heading', { name: /^(صباح الخير|مساء الخير)،/ })).toBeVisible();
   } finally {
     finishRequest();
     await context.close();

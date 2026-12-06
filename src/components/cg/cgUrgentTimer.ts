@@ -42,7 +42,7 @@ export function timerError(error: unknown): string {
 
 export function requireTimerPlan(result: UrgentTimerResult, layer: number, templateKey?: string): UrgentTimerPlan {
   const plan = result?.plan;
-  if (!plan || plan.layer !== layer || !plan.templateKey || (templateKey && plan.templateKey !== templateKey)) throw staleScene();
+  if (!plan || plan.layer !== layer || !plan.templateKey || (templateKey && plan.templateKey.toLowerCase() !== templateKey.toLowerCase())) throw staleScene();
   return plan;
 }
 

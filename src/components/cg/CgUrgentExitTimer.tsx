@@ -1,4 +1,4 @@
-import { TimerReset } from 'lucide-react';
+import { Clock3 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../services/http';
 import { Modal } from '../common/Modal';
@@ -152,8 +152,10 @@ export function CgUrgentExitTimer({ stationId, layer, templateKey, verifyTarget,
   return <div className={cgRow}>
     {hideAt && readingFresh && <TimerCountdown key={hideAt} hideAt={hideAt} onElapsed={refresh} />}
     {hideAt && (!readingFresh || inspectionError) && <p className="text-xs text-slate-700">يظهر آخر موعد مؤكد. تعذّر تحديث حالة العرض.</p>}
-    <CgIconButton icon={TimerReset} label="مؤقت خروج العاجل" tone="signal" disabled={!statusKnown || blocked} onClick={() => {
+    <CgIconButton icon={Clock3} label="مؤقت خروج العاجل" tooltip="ضبط توقيت خروج العاجل المعروض" tone="signal" disabled={!statusKnown || blocked} onClick={() => {
       command.clearError();
+      setReview(undefined);
+      retry(value => value + 1);
       setOpen(true);
     }} />
     <Modal isOpen={open} title="مؤقت خروج العاجل" subtitle={'الطبقة ' + layer} onClose={() => {

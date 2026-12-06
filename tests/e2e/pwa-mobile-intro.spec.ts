@@ -13,7 +13,7 @@ test('the mobile offline reminder respects postpone, hide and the guide', async 
     await reminder.getByRole('button', { name: 'ذكّرني بعد أسبوع' }).click();
     await expect(reminder).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole('heading', { name: /مرحباً/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^(صباح الخير|مساء الخير)،/ })).toBeVisible();
     await expect(reminder).toHaveCount(0);
 
     await page.evaluate(key => localStorage.setItem(key, String(Date.now() - 1000)), key);
@@ -21,7 +21,7 @@ test('the mobile offline reminder respects postpone, hide and the guide', async 
     await expect(reminder).toBeVisible();
     await reminder.getByRole('button', { name: 'عدم العرض مجددًا' }).click();
     await page.reload();
-    await expect(page.getByRole('heading', { name: /مرحباً/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^(صباح الخير|مساء الخير)،/ })).toBeVisible();
     await expect(reminder).toHaveCount(0);
     expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe('hidden');
 

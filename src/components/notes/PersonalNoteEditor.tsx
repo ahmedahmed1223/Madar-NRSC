@@ -1,7 +1,8 @@
+import { NoteTextEditor } from './NoteText';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { FileText, ListChecks, Plus, Tag, X } from 'lucide-react';
 import {
-  PERSONAL_NOTE_BODY_LIMIT, PERSONAL_NOTE_ITEM_COUNT, PERSONAL_NOTE_ITEM_LIMIT,
+  PERSONAL_NOTE_ITEM_COUNT, PERSONAL_NOTE_ITEM_LIMIT,
   PERSONAL_NOTE_LABEL_COUNT, PERSONAL_NOTE_LABEL_LIMIT, PERSONAL_NOTE_TITLE_LIMIT, type PersonalNote,
 } from '../../shared/personalWorkspace';
 import { newId } from '../../shared/ids';
@@ -24,6 +25,7 @@ interface EditorProps {
 }
 
 export function PersonalNoteEditor({ draft, onChange, save, close, busy, pending, localStatus, conflict }: EditorProps) {
+  const [expanded, setExpanded] = useState(false);
   const [tag, setTag] = useState('');
   const labelId = useId();
   const labels = draft.labels ?? [];
@@ -38,7 +40,12 @@ export function PersonalNoteEditor({ draft, onChange, save, close, busy, pending
   const addItem = () => onChange({ ...draft, checklist: [...checklist, { id: newId('note-item'), checked: false, text: '' }] });
 
   return (
-    <form onSubmit={save} className="mx-auto max-w-[44rem] space-y-4">
+    <form onSubmit={save} onKeyDown={event => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        if (!busy && !pending && !conflict) event.currentTarget.requestSubmit();
+      }
+    }} className="mx-auto max-w-[44rem] space-y-4">
       {localStatus}
       {conflict && (
         <section aria-label="مراجعة تعارض الملاحظة" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3">
@@ -65,11 +72,13 @@ export function PersonalNoteEditor({ draft, onChange, save, close, busy, pending
           <input dir="auto" className={`${noteInput} min-h-11`} value={draft.title} maxLength={PERSONAL_NOTE_TITLE_LIMIT} required
             onChange={event => onChange({ ...draft, title: event.target.value })} />
         </label>
-        <label className="block space-y-1 text-sm font-semibold text-slate-800">
-          نص الملاحظة
-          <textarea dir="auto" className={`${noteInput} min-h-32 resize-y leading-relaxed`} rows={6} value={draft.body}
-            maxLength={PERSONAL_NOTE_BODY_LIMIT} onChange={event => onChange({ ...draft, body: event.target.value })} />
-        </label>
+        <NoteTextEditor body={draft.body} expanded={expanded} inputClass={noteInput} onChange={body => onChange({ ...draft, body })} />
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+          <span>{draft.body.trim() ? draft.body.trim().split(/\s+/).length : 0} كلمة</span>
+          <button type="button" aria-pressed={expanded} className={noteSecondary} onClick={() => setExpanded(value => !value)}>
+            {expanded ? 'تصغير مساحة الكتابة' : 'توسيع مساحة الكتابة'}
+          </button>
+        </div>
         <div className="space-y-2 border-t border-slate-200 pt-3">
           <label htmlFor={labels.length < PERSONAL_NOTE_LABEL_COUNT ? labelId : undefined} className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
             <Tag className="size-4" aria-hidden="true" /> الوسوم

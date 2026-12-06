@@ -11,20 +11,35 @@ import {
 import { safeFileName } from '../shared/storage';
 import { nativeStoragePrefix, publicStorageAccounts } from './mediaStorageAccounts';
 import { readNativeDestination } from './nativeMediaDestination';
-import { UploadError } from './uploads';
+import { MEDIA_FILE_URL_PREFIX, UploadError } from './uploads';
+import type { User } from '../types';
 
 const key = (id: string) => 'storage.upload.destination.' + id;
 export interface MediaDestinationReference {
   id: string;
   folder: string;
+  requestedFolder?: string;
   binding: string;
   name: string;
 }
 
-export function registerManagedDestination(db: NewsroomDatabase, record: UploadRecord, reference: MediaDestinationReference) {
+export function registerManagedDestination(db: NewsroomDatabase, record: UploadRecord, reference: MediaDestinationReference, catalogOwner?: User, discovered = false) {
   db.transaction(() => {
     db.insertUpload({ ...record, localEvicted: true, remotePrimary: true });
     db.setMeta(key(record.id), JSON.stringify(reference));
+    if (catalogOwner) {
+      const id = 'media-' + record.id;
+      const type = record.mimeType.split('/')[0];
+      const mediaType = type === 'application' ? 'DOCUMENT' : type.toUpperCase();
+      const url = MEDIA_FILE_URL_PREFIX + record.id;
+      db.writeRow('media', id, {
+        id, title: record.originalName, originalName: record.originalName, fileName: record.originalName,
+        fileSize: record.sizeBytes, fileSizeBytes: record.sizeBytes, mimeType: record.mimeType, mediaType, fileUrl: url, url,
+        createdAt: record.createdAt, uploadedAt: record.createdAt, ownerId: catalogOwner.id, uploadedById: catalogOwner.id,
+        uploadedByName: discovered ? 'ملف خارجي · متابعة المجلد' : catalogOwner.fullName, stationId: catalogOwner.stationId, rights: { status: 'UNKNOWN' },
+        ...(mediaType === 'VIDEO' && { videoStatus: 'RAW' }),
+      }, db.positionBounds('media').min - 1, catalogOwner.id);
+    }
   });
 }
 

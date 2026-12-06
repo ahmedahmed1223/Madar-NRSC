@@ -167,7 +167,7 @@ it('baselines a watched folder, detects outside arrivals and notifies only eligi
   const folderPath = 'dropbox-a:Newsroom/Incoming';
   fixture.files.set(folderPath, [item('old.mp4')]);
   expect((await admin.put(url + '/dropbox-a/watch').set(headers).send({
-    folder: 'Incoming', enabled: true, kind: 'video', recipient: { type: 'department', id: 'montage' },
+    folder: 'Incoming', enabled: true, catalog: true, kind: 'video', recipient: { type: 'department', id: 'montage' },
   })).status).toBe(200);
   await pollMediaDestinations(server.db);
   const notices = () => server.db.listCollection('notifications').filter(row => row.d.title === 'مواد جديدة في dropbox-a');
@@ -175,6 +175,8 @@ it('baselines a watched folder, detects outside arrivals and notifies only eligi
   fixture.files.set(folderPath, [item('old.mp4'), item('from-dropbox.mp4'), item('ignored.pdf')]);
   await pollMediaDestinations(server.db);
   await pollMediaDestinations(server.db);
+  expect(server.db.listCollection('media').filter(row => row.d.originalName === 'from-dropbox.mp4')).toHaveLength(1);
+  expect(server.db.listCollection('media').filter(row => row.d.originalName === 'old.mp4')).toHaveLength(0);
   const detections = server.db.listCollection('auditLogs').filter(row => row.d.actionType === 'STORAGE_FILE_DISCOVERED');
   expect(detections.map(row => row.d)).toEqual([
     expect.objectContaining({ details: 'Incoming/from-dropbox.mp4', userId: 'system' }),

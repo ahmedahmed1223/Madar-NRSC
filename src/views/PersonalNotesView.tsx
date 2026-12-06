@@ -1,3 +1,4 @@
+import { NoteText } from '../components/notes/NoteText';
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Archive, ArchiveRestore, Copy, ListChecks, Pin, PinOff, Plus, Search, Trash2, Undo2 } from 'lucide-react';
 import { FormPage } from '../components/common/FormPage';
@@ -18,9 +19,6 @@ import { copyTextToClipboard } from '../services/clipboard';
 type Feedback = { kind: 'error' | 'pending' | 'success'; text: string };
 type Section = 'active' | 'archived';
 type FocusProps = { focusId?: string | null; onClearFocus?: () => void };
-const order = (a: PersonalNote, b: PersonalNote) =>
-  Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
-
 function content(note: PersonalNoteContent): PersonalNoteContent {
   return { title: note.title, body: note.body, pinned: note.pinned, archived: note.archived ?? false, labels: note.labels ?? [], checklist: note.checklist ?? [] };
 }
@@ -79,6 +77,8 @@ function ConnectedNotes({ userId, ...focus }: { userId: string } & FocusProps) {
 function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string; model: PersonalNotesModel } & FocusProps) {
   const [section, setSection] = useState<Section>('active');
   const [query, setQuery] = useState('');
+  const [labelFilter, setLabelFilter] = useState('');
+  const [sort, setSort] = useState('recent');
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [draft, setDraft] = useState<PersonalNoteDraft | null>(null);
   const [recoverableDraft, setRecoverableDraft] = useState<PersonalNoteDraft | null>(null);
@@ -92,10 +92,12 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
   const persistedDraft = useRef<PersonalNoteDraft | null>(null);
   const draftWriteCount = useRef(0);
   const search = useRef<HTMLInputElement>(null);
-  const records = model.notes.filter(note => note.ownerId === userId).sort(order);
+  const records = model.notes.filter(note => note.ownerId === userId);
   const active = records.filter(note => !note.archived).length;
+  const labels = [...new Set(records.flatMap(note => note.labels ?? []))].sort((a, b) => a.localeCompare(b, 'ar'));
   const notes = records.filter(note => !!note.archived === (section === 'archived') && (section !== 'active' || !pinnedOnly || note.pinned) &&
-    matchesQuery(query, note.title, note.body, ...(note.labels ?? []), ...(note.checklist?.map(item => item.text) ?? [])));
+    (!labelFilter || note.labels?.includes(labelFilter)) && matchesQuery(query, note.title, note.body, ...(note.labels ?? []), ...(note.checklist?.map(item => item.text) ?? []))).sort((a, b) => Number(b.pinned) - Number(a.pinned) ||
+      (sort === 'title' ? a.title.localeCompare(b.title, 'ar') : sort === 'oldest' ? a.updatedAt.localeCompare(b.updatedAt) : b.updatedAt.localeCompare(a.updatedAt)) || a.id.localeCompare(b.id));
   const pending = (id: string) => model.pending?.(id) === true;
 
   const loadDraft = useEffectEvent(() => model.loadDraft?.());
@@ -267,6 +269,14 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
             <input ref={search} type="search" aria-label="بحث في ملاحظاتي" value={query} onChange={event => setQuery(event.target.value)}
               className={`${noteInput} min-h-11 ps-9`} placeholder="ابحث بالعنوان أو النص أو الوسم" />
           </div>
+          {labels.length > 0 && <label className="text-xs font-semibold">الوسم
+            <select className={noteInput} value={labelFilter} onChange={event => setLabelFilter(event.target.value)}>
+              <option value="">كل الوسوم</option>{labels.map(tag => <option key={tag}>{tag}</option>)}
+            </select></label>}
+          <label className="text-xs font-semibold">ترتيب الملاحظات
+            <select className={noteInput} value={sort} onChange={event => setSort(event.target.value)}>
+              <option value="recent">آخر تعديل</option><option value="oldest">الأقدم تعديلًا</option><option value="title">العنوان</option>
+            </select></label>
           {section === 'active' && <label className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700">
             <input type="checkbox" checked={pinnedOnly} onChange={event => setPinnedOnly(event.target.checked)} className="size-4 accent-blue-700" />
             المثبتة فقط
@@ -288,9 +298,9 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
                 {note.pinned && <Pin className="size-4 shrink-0" aria-hidden="true" />}
                 <span dir="auto" className="[overflow-wrap:anywhere]">{note.title}</span>
               </button>
-              {note.body && <p dir="auto" className="line-clamp-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 [overflow-wrap:anywhere]">{note.body}</p>}
+              {note.body && <NoteText text={note.body} className="line-clamp-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 [overflow-wrap:anywhere]" />}
               {!!note.labels?.length && <ul aria-label={`وسوم ${note.title}`} className="mt-2 flex flex-wrap gap-1.5">
-                {note.labels.map(label => <li key={label} dir="auto" className="max-w-full rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700 [overflow-wrap:anywhere]">{label}</li>)}
+                {note.labels.map(label => <li key={label} dir="auto" className="max-w-full rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700 [overflow-wrap:anywhere]"><button type="button" className="min-h-8 px-1 hover:underline" aria-label={'تصفية بوسم ' + label} onClick={() => setLabelFilter(label)}>{label}</button></li>)}
               </ul>}
               <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
                 <time dateTime={note.updatedAt}>{new Date(note.updatedAt).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}</time>
@@ -316,10 +326,11 @@ function AccountNotes({ userId, model, focusId, onClearFocus }: { userId: string
           </li>;
         })}
       </ul> : <ListEmptyState
-        message={query || (section === 'active' && pinnedOnly) ? 'لا توجد ملاحظات مطابقة.' : section === 'archived' ? 'لا توجد ملاحظات مؤرشفة.' : 'لا توجد ملاحظات محفوظة.'}
-        action={query || (section === 'active' && pinnedOnly) ? { label: 'مسح الفلاتر', run: () => {
+        message={query || labelFilter || (section === 'active' && pinnedOnly) ? 'لا توجد ملاحظات مطابقة.' : section === 'archived' ? 'لا توجد ملاحظات مؤرشفة.' : 'لا توجد ملاحظات محفوظة.'}
+        action={query || labelFilter || (section === 'active' && pinnedOnly) ? { label: 'مسح الفلاتر', run: () => {
           setQuery('');
           setPinnedOnly(false);
+          setLabelFilter('');
           search.current?.focus();
         } } : undefined}
       />}

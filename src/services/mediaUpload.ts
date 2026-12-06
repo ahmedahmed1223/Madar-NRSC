@@ -45,7 +45,7 @@ export interface ResumableMediaSource {
   slice(start: number, end: number): { arrayBuffer(): Promise<ArrayBuffer> };
 }
 
-async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, onProgress?: (percent: number) => void, headers?: Record<string, string>, destination?: UploadStorageChoice, clientUploadId?: string, registerInLibrary?: boolean): Promise<UploadedFile> {
+async function resumeMediaFile(file: ResumableMediaSource, signal: AbortSignal, onProgress?: (percent: number) => void, headers?: Record<string, string>, destination?: UploadStorageChoice, clientUploadId?: string, registerInLibrary?: boolean | 'catalog'): Promise<UploadedFile> {
   let cursor: UploadCursor | undefined;
   const requestSignal = () => clientUploadId ? AbortSignal.any([signal, AbortSignal.timeout(90_000)]) : signal;
   const known = resumeIds.get(file);
@@ -108,9 +108,9 @@ export async function discardQueuedMedia(scope: { queueId: string; userId: strin
   });
 }
 
-export async function uploadDestinationFile(file: File, destination: UploadStorageChoice, userId: string, signal: AbortSignal, onProgress: (percent: number) => void, registerInLibrary = false) {
+export async function uploadDestinationFile(file: File, destination: UploadStorageChoice, userId: string, signal: AbortSignal, onProgress: (percent: number) => void, registerInLibrary: boolean | 'catalog' = false) {
   if (!globalThis.crypto?.subtle) throw new Error('استخدم اتصال HTTPS لاستكمال رفع الملفات');
-  const input = new Blob([JSON.stringify([userId, destination, file.name, file.type, file.size, file.lastModified, ...(registerInLibrary ? ['library'] : [])]),
+  const input = new Blob([JSON.stringify([userId, destination, file.name, file.type, file.size, file.lastModified, ...(registerInLibrary ? [registerInLibrary === 'catalog' ? 'catalog' : 'library'] : [])]),
     file.slice(0, 64 * 1024), file.slice(Math.max(0, file.size - 64 * 1024))]);
   const hash = await crypto.subtle.digest('SHA-256', await input.arrayBuffer());
   const key = 'madar.storage.upload.' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');

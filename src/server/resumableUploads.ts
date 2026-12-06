@@ -29,7 +29,7 @@ export function checkFieldUploadOwner(req: Request, dbId: string): void {
   }
 }
 
-export interface ResumableDestination { id: string; folder: string; binding: string }
+export interface ResumableDestination { id: string; folder: string; binding: string; requestedFolder?: string }
 
 interface Stage {
   id: string;
@@ -41,6 +41,7 @@ interface Stage {
   touchedAt: number;
   destination?: ResumableDestination;
   registerInLibrary?: boolean;
+  catalog?: boolean;
   completed?: ReturnType<typeof uploaded>;
 }
 
@@ -62,7 +63,7 @@ export function createResumableUploadRouter(
   remote?: {
     choose: (req: Request) => ResumableDestination | undefined;
     complete: (destination: ResumableDestination, req: Request, record: UploadRecord, localFile: string, registerInLibrary: boolean) =>
-      Promise<{ url: string; name: string; location: MediaStoragePlace }>;
+      Promise<{ url: string; name: string; location: MediaStoragePlace; stationId?: string }>;
   },
 ): express.Router {
   const router = express.Router();
@@ -130,7 +131,7 @@ export function createResumableUploadRouter(
     const originalName = safeUploadName(name);
     const destination = remote?.choose(req);
     const sameDestination = (previous?: ResumableDestination) =>
-      previous?.id === destination?.id && previous?.folder === destination?.folder && previous?.binding === destination?.binding;
+      previous?.id === destination?.id && (previous?.requestedFolder ?? previous?.folder) === (destination?.requestedFolder ?? destination?.folder) && previous?.binding === destination?.binding;
     if (fieldId) {
       const ready = db.getUpload(fieldId);
       if (ready?.scope === 'media' && ready.uploadedBy === requestOwner(req)) {
@@ -168,7 +169,8 @@ export function createResumableUploadRouter(
     if (pending.filter(stage => stage.owner === owner).length >= 2 || pending.length >= 32 || pending.reduce((total, stage) => total + stage.size, 0) + size > 4 * maxBytes) {
       throw new UploadError(429, 'مساحة الرفع المؤقت مشغولة. أكمل رفعاً سابقاً أو ألغِه ثم أعد المحاولة.');
     }
-    const stage = { destination, registerInLibrary: !!fieldId || registerInLibrary === true, id: fieldId ?? newId('upl'),
+    const catalog = !!destination && !fieldId && registerInLibrary === 'catalog';
+    const stage = { destination, catalog, registerInLibrary: catalog || !!fieldId || registerInLibrary === true, id: fieldId ?? newId('upl'),
       owner, originalName, mimeType, size, offset: 0, touchedAt: Date.now() };
     try {
       fs.writeFileSync(bytesPath(stage.id), Buffer.alloc(0), { flag: 'wx' });
@@ -235,9 +237,9 @@ export function createResumableUploadRouter(
         if (!remote) throw new UploadError(409, 'لم تعد وجهة الرفع متاحة');
         writeStage({ ...stage, touchedAt: Date.now() });
         const registered = stage.registerInLibrary === true;
-        const { url, name, location } = await remote.complete(stage.destination, req, record, awaitingRegistration, registered);
+        const { url, name, location, stationId } = await remote.complete(stage.destination, req, record, awaitingRegistration, registered);
         if (registered) {
-          registerManagedDestination(db, record, { ...stage.destination, name });
+          registerManagedDestination(db, record, { ...stage.destination, name }, stage.catalog ? { ...req.auth!.user, stationId } : undefined);
           try { removeStage(stage.id); }
           catch (error) { logger.warn('upload staging cleanup failed', { id: record.id, error: String(error) }); }
           res.json({ data: uploaded(record, location) });

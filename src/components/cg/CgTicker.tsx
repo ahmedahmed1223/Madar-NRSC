@@ -40,6 +40,9 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
   const command = useCgCommand();
   const data = ticker.data;
   const draft = data?.draft;
+  const [selection, setSelection] = useState<{ revision: string; indices: number[] }>();
+  const indices = draft && selection?.revision === draft.revision ? selection.indices : [];
+  const [deleteNotice, setDeleteNotice] = useState('');
   const lockDeadline = Date.parse(data?.lock?.expiresAt ?? '');
   const deadlineText = Number.isFinite(lockDeadline)
     ? new Date(lockDeadline).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : undefined;
@@ -61,6 +64,30 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
       await cgCommand<TickerState>(station.id, '/ticker', body);
       done?.();
     } finally { await ticker.refresh(); }
+  });
+  const removeDraftItems = (all: boolean) => command.run(async () => {
+    if (!draft || !manageable || draft.scheduledAt || actionsDisabled || (all ? !draft.canClear : !draft.canRemove)) return;
+    const targets = [...indices].sort((a, b) => b - a);
+    const count = all ? draft.items.length : targets.length;
+    if (!count || !await confirmDialog({ title: 'حذف أخبار من مسودة الشريط؟', message: 'سيُحذف ' + count + ' من أخبار المسودة. يبقى الشريط المنشور على الهواء كما هو.', confirmLabel: 'تأكيد الحذف', danger: true })) return;
+    let confirmed = 0;
+    try {
+      if (all) {
+        await cgCommand(station.id, '/ticker', { action: 'clear', revision: draft.revision });
+        confirmed = count;
+      } else {
+        let revision = draft.revision;
+        for (const index of targets) {
+          const result = await cgCommand<TickerState>(station.id, '/ticker', { action: 'remove', revision, index });
+          confirmed++;
+          if (!result.draft?.revision && confirmed < count) throw new Error('تعذّر التحقق من نسخة المسودة.');
+          revision = result.draft?.revision ?? '';
+        }
+      }
+      setDeleteNotice('تم حذف ' + confirmed + ' من أخبار المسودة.');
+    } catch (error) {
+      throw new Error('تأكّد حذف ' + confirmed + ' من ' + count + '. ' + (error instanceof Error ? error.message : 'راجع المسودة المحدّثة.'));
+    } finally { setSelection(undefined); await ticker.refresh(); }
   });
   const publish = (action: 'publish' | 'append' | 'replace') => command.run(async () => {
     if (!review || !canAir || draft?.revision !== review.revision) return;
@@ -139,6 +166,11 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
       {draft && <>
         {edit && edit.index === undefined && editor}
         {draft.items.length === 0 && <p className="text-sm text-slate-600">المسودة خالية من الأخبار.</p>}
+        {manageable && !draft.scheduledAt && draft.items.length > 0 && <div className={cgRow}>
+          {draft.canRemove && <button className={cgRemove} disabled={actionsDisabled || !indices.length} onClick={() => void removeDraftItems(false)}>حذف المحدد ({indices.length})</button>}
+          {draft.canClear && <button className={cgRemove} disabled={actionsDisabled} onClick={() => void removeDraftItems(true)}>حذف كل أخبار المسودة ({draft.items.length})</button>}
+        </div>}
+        {deleteNotice && <p role="status">{deleteNotice}</p>}
         {(draft.items.length > 0 || draftSearch) && <div className={cgRow}>
           <input className={cgInput + ' min-w-0 flex-1'} type="search" aria-label="بحث في مسودة الشريط" placeholder="بحث في المسودة" value={draftSearch} disabled={actionsDisabled}
             onChange={event => { setDraftSearch(event.target.value); setDraftPage(0); }} />
@@ -155,6 +187,11 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
               disabled={actionsDisabled || Boolean(draft.sharedDraftKey && !draft.rowKeys?.[index])} aria-expanded={edit?.index === index}
               onClick={() => { command.clearError(); setEdit({ text: item, revision: draft.revision, index, review: draft.rowKeys?.[index] ?? draft.sharedDraftKey }); }} />}
             {manageable && <>
+              {draft.canRemove && !draft.scheduledAt && <label className="inline-flex min-h-11 items-center gap-1 text-sm">
+                <input type="checkbox" aria-label={'تحديد خبر المسودة ' + (index + 1)} disabled={actionsDisabled}
+                  checked={indices.includes(index)} onChange={event => setSelection({ revision: draft.revision,
+                    indices: event.target.checked ? [...indices, index] : indices.filter(value => value !== index) })} />تحديد
+              </label>}
             <CgReorderButtons label={'الخبر ' + (index + 1)} canUp={index > 0} canDown={index + 1 < draft.items.length} disabled={actionsDisabled}
               onMove={action => void perform({ action, index, revision: draft.revision })} />
             <CgIconButton icon={ListOrdered} label="نقل إلى موضع" disabled={actionsDisabled || draft.items.length < 2}
@@ -184,7 +221,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
           {([
             { action: 'share', label: 'مشاركة المسودة', ask: 'مشاركة المسودة مع المحررين؟' },
             { action: 'handover', label: 'تسليم المسودة', ask: 'تسليم المسودة وإتاحة استلامها لمحرر آخر؟' },
-            ...(draft.canClear ? [{ action: 'clear', label: 'إفراغ المسودة', ask: 'إزالة كل العناوين من المسودة؟' }] : []),
+
             { action: 'discard', label: 'حذف المسودة', ask: 'حذف مسودة الشريط؟' },
           ]).map(option => <button key={option.action} type="button"
             className={option.action === 'clear' || option.action === 'discard' ? cgRemove : cgButton}

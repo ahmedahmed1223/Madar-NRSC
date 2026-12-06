@@ -9,11 +9,12 @@ type ManualPreview = {
   stopsRun: boolean; stopsBulletin: boolean; graphicName?: string;
 };
 type ManualOptions = { durations?: number[]; canRehearse?: boolean };
-type ManualResult = { sceneConfirmed?: boolean; autoHideFailed?: boolean; rehearsalStarted?: boolean };
+type ManualResult = { live?: { itemId: string; layer: number; review: string }; sceneConfirmed?: boolean; autoHideFailed?: boolean; rehearsalStarted?: boolean };
 type Review = { requestedSeconds: number; rehearsal: boolean; plan: ManualPreview };
 
-export function CgUrgentManual({ stationId, itemId, title, mode, replacementAvailable, canAir, onClose, refresh }: {
+export function CgUrgentManual({ stationId, itemId, title, mode, replacementAvailable, canAir, onClose, refresh, onConfirmed }: {
   stationId: string; itemId: string; title?: string; mode: UrgentManualMode; replacementAvailable: boolean; canAir: boolean;
+  onConfirmed: (review: string, headline: string) => void;
   onClose: () => void; refresh: () => Promise<void>;
 }) {
   const direct = mode === 'direct';
@@ -65,6 +66,10 @@ export function CgUrgentManual({ stationId, itemId, title, mode, replacementAvai
         action: confirmed.rehearsal ? 'rehearse' : 'show', itemId,
         autoHideSeconds: confirmed.rehearsal ? null : confirmed.requestedSeconds, review: confirmed.plan.review,
       });
+      if (!confirmed.rehearsal && result.sceneConfirmed && result.live?.itemId === itemId && result.live.layer === confirmed.plan.layer && result.live.review) {
+        const headline = Object.values(confirmed.plan.values).find(value => value.trim());
+        if (headline) onConfirmed(result.live.review, headline);
+      }
       if (result.rehearsalStarted && confirmed.rehearsal) setNotice('بدأت البروفة.');
       else if (result.sceneConfirmed === true) setNotice(result.autoHideFailed
         ? 'أكد الجسر العرض، وتعذّر تفعيل الإخفاء التلقائي.' : 'أكد الجسر عرض العاجل.');
