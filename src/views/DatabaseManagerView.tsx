@@ -476,7 +476,7 @@ export const DatabaseManagerView: React.FC = () => {
                   }}
                   rows={5}
                   dir="ltr"
-                  className="w-full font-mono text-xs sm:text-sm bg-slate-950 text-emerald-400 p-4 rounded-xl border border-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 resize-y leading-relaxed shadow-inner"
+                  className="theme-fixed w-full font-mono text-xs sm:text-sm bg-slate-950 text-emerald-400 p-4 rounded-xl border border-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 resize-y leading-relaxed shadow-inner"
                   placeholder="اكتب استعلام SQL هنا (مثال: SELECT * FROM entities LIMIT 5;)..."
                 />
               </div>
