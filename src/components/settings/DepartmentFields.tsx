@@ -50,7 +50,7 @@ export function DepartmentFields({ department: d, parents, stations, availableSt
           <option value="">قسم رئيسي · نطاق عام أو عدة مواقع</option>
           <optgroup label="محطة أو نقطة مباشرة">
             {stations.map(station => <option key={station.id} value={'station:' + station.id}>
-              {station.parentStationId ? 'نقطة' : 'محطة'} · {station.name}
+              {station.kind === 'field' ? 'نقطة' : 'محطة'} · {station.name}
             </option>)}
           </optgroup>
           <optgroup label="قسم أعلى">
