@@ -701,12 +701,12 @@ export class SyncService {
         if (result.ok === false && result.current && !this.visible(actor, result.current)) {
           return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
         }
-        return result;
+        return result.ok ? { ok: true, row: this.readableRow(actor, result.row) } : result;
       }
       const row = await this.db.commitPersonalMutation(rev, prepared.mutation, user.id, session.id);
       if (row) {
         changeBus.emit('rev', this.db.currentRev(), [op.c]);
-        return { ok: true, row };
+        return { ok: true, row: this.readableRow(actor, row) };
       }
       // A zero-row result is proof the statement wrote nothing. Re-read the latest state.
     }

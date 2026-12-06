@@ -10,6 +10,7 @@ import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { canRead, POLICIES, WriteKind } from './policy';
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
+import { preparePersonalTask } from '../shared/personalTasks';
 import { sanitizeWorkSections } from '../shared/workContext';
 import { isPersonalSyncOp, preparePersonalMutation } from './personalSyncMutation';
 import { normalizeTaskStatus, stampTaskWorkflow } from '../shared/taskWorkflow';
@@ -74,13 +75,15 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
 
     try {
       return context.db.transaction(() => {
-        if (isPersonalSyncOp(op)) {
+        if (!restore && isPersonalSyncOp(op)) {
           const prepared = preparePersonalMutation(context.db, auth, op, MAX_ENTITY_BYTES);
-          if ('result' in prepared) return prepared.result;
+          if ('result' in prepared) return prepared.result.ok
+            ? { ok: true, row: context.readableRow(auth, prepared.result.row) }
+            : prepared.result;
           const { data, position, deleted } = prepared.mutation;
           const row = deleted ? context.db.deleteRow(op.c, op.id, auth.user.id)!
             : context.db.writeRow(op.c, op.id, data, position, auth.user.id);
-          return { ok: true, row } as SyncOpResult;
+          return { ok: true, row: context.readableRow(auth, row) };
         }
         if (assignedWorkOnly(auth.can) && !SUPPORT_WRITES.has(collection)) {
           return { ok: false, code: 'FORBIDDEN', message: 'يقتصر هذا الحساب على العمل المسند له' } as SyncOpResult;
@@ -279,6 +282,13 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             ...(chatInbox ? { chatInbox: sanitizeChatInbox(chatInbox, departmentsOf(context.db.getRow('settings', 'singleton')?.d)) } : {}),
             updatedAt: new Date().toISOString(),
           };
+        }
+        if (restore && collection === 'personalTasks') {
+          try {
+            after = preparePersonalTask(id, auth.user.id, after, before);
+          } catch (error) {
+            throw new SyncReject('INVALID', error instanceof Error ? error.message : 'المهمة الشخصية غير صالحة');
+          }
         }
         if (collection === 'pronunciationTerms') {
           const now = new Date().toISOString();

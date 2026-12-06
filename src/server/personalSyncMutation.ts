@@ -28,6 +28,9 @@ export function preparePersonalMutation(db: NewsroomDatabase, auth: AuthContext,
   const { c: collection, id } = op;
   const current = db.getRow(collection, id) ?? undefined;
   const before = current?.d ?? null;
+  if (collection === 'personalTasks' && op.op === 'upsert' && !current && typeof op.baseV === 'number' && op.baseV > 0) {
+    return { result: { ok: false, code: 'NOT_FOUND', message: 'لم يعد السجل موجوداً' } };
+  }
   if (collection === 'personalTasks' && (!moduleAllowsRecord(auth, collection, collection, before) ||
     !moduleAllowsRecord(auth, collection, collection, op.d))) {
     return { result: { ok: false, code: 'FORBIDDEN', message: MODULE_UNAVAILABLE } };
@@ -45,6 +48,11 @@ export function preparePersonalMutation(db: NewsroomDatabase, auth: AuthContext,
     if (op.baseV !== current.v) return conflict('تغيّر السجل؛ راجع النسخة الحالية قبل حذفه');
     const denied = POLICIES[collection]({ auth, collection, kind: 'delete', before, after: null });
     if (denied) return forbidden(denied);
+    if (collection === 'personalTasks') {
+      if (before.deletedAt) return { result: { ok: true, row: current } };
+      return { mutation: { collection, id, data: { ...before, deletedAt: new Date().toISOString() },
+        position: current.p, deleted: false } };
+    }
     return { mutation: { collection, id, data: before, position: current.p, deleted: true } };
   }
 
@@ -52,6 +60,9 @@ export function preparePersonalMutation(db: NewsroomDatabase, auth: AuthContext,
     return { result: { ok: false, code: 'NOT_FOUND', message: 'حُذفت الملاحظة التي كنت تعمل عليها' } };
   }
   if (owner && !current) return conflict('حُذف هذا السجل؛ أنشئ سجلًا جديدًا');
+  if (collection === 'personalTasks' && (before?.deletedAt || (isPlainObject(op.d) && op.d.deletedAt))) {
+    return { result: { ok: false, code: 'FORBIDDEN', message: 'استخدم سلة المحذوفات لاستعادة المهمة' } };
+  }
   if (!isPlainObject(op.d)) return invalid('بيانات غير صالحة');
   if (Buffer.byteLength(JSON.stringify(op.d)) > limit) return invalid('حجم السجل يتجاوز الحد المسموح');
   if (current && op.baseV !== current.v) {
