@@ -576,6 +576,9 @@ export class DataStore {
     this.syncing = null;
     this.pulling = false;
     this.pullAgain = false;
+    for (const k of [...this.waiters.keys()]) {
+      this.settleWaiters(k, { ok: false, message: 'انتهت الجلسة قبل تأكيد الحفظ' });
+    }
     this.data.clear();
     this.meta.clear();
     this.collectionWindows.clear();
@@ -694,13 +697,21 @@ export class DataStore {
         const remoteRev = Number((e as MessageEvent).data);
         if (Number.isFinite(remoteRev) && remoteRev !== this.rev) void this.pull();
       });
+      stream.addEventListener('session-ended', () => {
+        if (!this.isCurrent(lifecycle, userId)) return;
+        this.eventSource?.close();
+        this.eventSource = null;
+        void this.pull();
+      });
       stream.onopen = () => {
         if (!this.isCurrent(lifecycle, userId)) return;
         this.setOnline(true);
         void this.pull();
       };
       stream.onerror = () => {
-        if (this.isCurrent(lifecycle, userId)) this.setOnline(false);
+        if (!this.isCurrent(lifecycle, userId)) return;
+        this.setOnline(false);
+        if (this.connectivity.isOnline() && !this.pulling) void this.pull();
       };
     }
   }

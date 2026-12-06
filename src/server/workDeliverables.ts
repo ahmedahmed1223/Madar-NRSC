@@ -11,7 +11,7 @@ import { logger } from './logger';
 import { moduleAllowed } from './moduleAccess';
 import { canRead } from './policy';
 import { SyncReject } from './syncStampers';
-import { UploadError, uploadsDir } from './uploads';
+import { assertSafeUploadContent, UploadError, uploadsDir } from './uploads';
 
 type AuthenticatedRequest = Request & { auth?: AuthContext };
 
@@ -126,11 +126,17 @@ export function receiveWorkUpload(
       logger.error('work upload write failed', { error: String(err) });
       fail(new UploadError(500, 'تعذر حفظ الملف'));
     });
-    out.on('close', () => {
+    out.on('close', async () => {
       if (failed) return;
       if (size === 0) {
         fs.rm(tempPath, { force: true }, () => undefined);
         return reject(new UploadError(400, 'الملف فارغ'));
+      }
+      try {
+        await assertSafeUploadContent(tempPath, size);
+      } catch (err) {
+        fs.rm(tempPath, { force: true }, () => undefined);
+        return reject(err instanceof UploadError ? err : new UploadError(500, 'تعذر فحص الملف'));
       }
       const record: WorkUploadRecord = {
         id,

@@ -637,7 +637,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               إرسال مسوداتي للاعتماد ({mine.length})
             </button>
           )}
-          <label className="min-h-11 sm:min-h-0 flex items-center gap-1 text-slate-600 mr-auto cursor-pointer">
+          <label className="min-h-11 sm:min-h-0 flex items-center gap-1 text-slate-600 ms-auto cursor-pointer">
             <input type="checkbox" checked={showKilled} onChange={(e) => setShowKilled(e.target.checked)} /> إظهار المستبعدة ({all.filter((s) => s.killed).length})
           </label>
         </div>
@@ -693,9 +693,9 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               if (destination < 0) return;
               event.preventDefault();
               items[destination]?.focus();
-            }} className="absolute top-full mt-1 right-0 z-20 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid gap-1 w-64 max-w-[calc(100vw-2rem)] max-h-[50vh] overflow-auto">
+            }} className="absolute top-full mt-1 start-0 z-20 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid gap-1 w-64 max-w-[calc(100vw-2rem)] max-h-[50vh] overflow-auto">
               {bulletinStoryChoices(settings).map((t) => (
-                <button key={t.id} type="button" role="menuitem" tabIndex={-1} onClick={() => { addMenuTrigger.current?.focus(); addStory(t.base, t.id === t.base ? undefined : t.id); }} className="min-h-11 text-right px-2 py-1.5 rounded-lg hover:bg-blue-50 focus:bg-blue-50 text-xs">
+                <button key={t.id} type="button" role="menuitem" tabIndex={-1} onClick={() => { addMenuTrigger.current?.focus(); addStory(t.base, t.id === t.base ? undefined : t.id); }} className="min-h-11 text-start px-2 py-1.5 rounded-lg hover:bg-blue-50 focus:bg-blue-50 text-xs">
                   {t.code && <bdi className="me-1.5 font-semibold text-blue-700">{t.code}</bdi>}{t.name}
                 </button>
               ))}
@@ -735,10 +735,10 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                 <SelectApprovalRows total={visibleApprovalIds.length} selected={visibleApprovalIds.filter(id => batchApproval.selection.has(id)).length}
                   disabled={batchApproval.busy} onChange={checked => batchApproval.select(visibleApprovalIds, checked)} />
               </th>}
-              <th className="p-2 text-right w-8">#</th>
-              <th className="p-2 text-right">القصة</th>
+              <th className="p-2 text-start w-8">#</th>
+              <th className="p-2 text-start">القصة</th>
               <th className="p-2 text-center hidden sm:table-cell">النوع</th>
-              <th className="p-2 text-right hidden lg:table-cell">المذيع</th>
+              <th className="p-2 text-start hidden lg:table-cell">المذيع</th>
               <th className="p-2 text-center">الحالة</th>
               <th className="p-2 text-center rundown-timing-column hidden xl:table-cell">قراءة</th>
               <th className="p-2 text-center rundown-timing-column hidden xl:table-cell">لقطة</th>
@@ -806,8 +806,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   </td>
                   <td className="p-2">
                     <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`}
-                      className="text-right font-bold text-slate-800 hover:text-blue-700">
-                      {isLive && <span className="text-red-600 ml-1">●</span>}
+                      className="text-start font-bold text-slate-800 hover:text-blue-700">
+                      {isLive && <span className="text-red-600 me-1">●</span>}
                       {s.slug}
                     </button>
                     <div className="flex flex-wrap gap-1 mt-0.5">
@@ -1078,8 +1078,8 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                         {source === 'WIRES' && `${item.sourceName} · ${new Date(item.publishedAt).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}`}
                         {source === 'COPY' && `${storyTypeOf(item.type).code} · ${mmss(storyTiming(item).total)}`}
                       </span>
-                      {already && <span className="text-2xs font-bold text-amber-700 mr-2">موجود في النشرة</span>}
-                      {source === 'NEWS' && isUnderEmbargo(item) && <span className="text-2xs font-bold text-rose-700 mr-2">محظور حتى {embargoLabel(item.embargoUntil)}</span>}
+                      {already && <span className="text-2xs font-bold text-amber-700 ms-2">موجود في النشرة</span>}
+                      {source === 'NEWS' && isUnderEmbargo(item) && <span className="text-2xs font-bold text-rose-700 ms-2">محظور حتى {embargoLabel(item.embargoUntil)}</span>}
                     </span>
                   </label>
                 </li>

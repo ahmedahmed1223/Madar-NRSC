@@ -706,7 +706,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ['وجهة النسخ الخارجية', runtime.externalBackup ? 'معدة' : 'غير معدة', false],
             ['الوجهة السحابية', runtime.cloudBackup ? 'معدة' : 'غير معدة', false],
             ['كوكي الاتصال الآمن', runtime.secureCookie ? 'مفعلة' : 'غير مفعلة', !runtime.secureCookie],
-          ] as [string, unknown, boolean][]).map(([key, value, attention]) => <div key={key} className="flex items-baseline justify-between gap-3 border-b border-slate-200 py-2.5"><dt className="text-slate-600">{key}</dt><dd className="font-semibold break-words tabular-nums text-left">{String(value)}{attention && <span className="ms-2 text-2xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">يحتاج ضبطاً</span>}</dd></div>)}
+          ] as [string, unknown, boolean][]).map(([key, value, attention]) => <div key={key} className="flex items-baseline justify-between gap-3 border-b border-slate-200 py-2.5"><dt className="text-slate-600">{key}</dt><dd className="font-semibold break-words tabular-nums text-end">{String(value)}{attention && <span className="ms-2 text-2xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">يحتاج ضبطاً</span>}</dd></div>)}
         </dl>}
       </section></SettingsPanelTarget>}
       {section === 'system' && <SettingsPanelTarget id="backup"><BackupReadinessSummary canOpenBackups={RbacService.hasPermission(apiService.getCurrentUser(), 'system.database_manage') && RbacService.canOpenScreen(apiService.getCurrentUser(), 'database')} /></SettingsPanelTarget>}
@@ -871,14 +871,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       }
                     }}
                     placeholder="مثال: ذكاء اصطناعي، طاقة وبيئة..."
-                    className="w-full pr-3 pl-8 py-2 border border-slate-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-blue-500 font-medium"
+                    className="w-full min-h-11 ps-3 pe-11 py-2 border border-slate-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-blue-500 font-medium"
                   />
                   {newCatNameAr && (
                     <button
                       type="button"
                       onClick={() => setNewCatNameAr('')}
                       aria-label="مسح اسم التصنيف"
-                      className="absolute left-1 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700"
+                      className="absolute end-0 top-1/2 -translate-y-1/2 grid min-h-11 min-w-11 place-items-center text-slate-500 hover:text-slate-700"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1067,21 +1067,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {/* Search & Stats Bar */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={categorySearch}
                   onChange={(e) => setCategorySearch(e.target.value)}
                   aria-label="البحث في التصنيفات"
                   placeholder="ابحث بالاسم أو المعرف..."
-                  className="w-full pr-9 pl-8 py-2 border border-slate-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-blue-500"
+                  className="w-full min-h-11 ps-9 pe-11 py-2 border border-slate-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-blue-500"
                 />
                 {categorySearch && (
                   <button
                     type="button"
                     onClick={() => setCategorySearch('')}
                     aria-label="مسح البحث"
-                    className="absolute left-1 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700"
+                    className="absolute end-0 top-1/2 -translate-y-1/2 grid min-h-11 min-w-11 place-items-center text-slate-500 hover:text-slate-700"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1254,13 +1254,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={newSourceName}
                   onChange={(e) => setNewSourceName(e.target.value)}
                   placeholder="اسم الوكالة / المصدر..."
-                  className="w-full pr-3 pl-8 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                  className="w-full min-h-11 ps-3 pe-11 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
                 />
                 {newSourceName && (
                   <button
                     type="button"
                     onClick={() => setNewSourceName('')}
-                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-600 p-0.5"
+                    className="absolute end-0 top-1/2 -translate-y-1/2 grid min-h-11 min-w-11 place-items-center text-slate-500 hover:text-slate-600"
                     aria-label="مسح اسم المصدر"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1276,13 +1276,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={newSourceType}
                   onChange={(e) => setNewSourceType(e.target.value)}
                   placeholder="نوع المصدر..."
-                  className="w-full pr-3 pl-8 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                  className="w-full min-h-11 ps-3 pe-11 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
                 />
                 {newSourceType && (
                   <button
                     type="button"
                     onClick={() => setNewSourceType('')}
-                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-600 p-0.5"
+                    className="absolute end-0 top-1/2 -translate-y-1/2 grid min-h-11 min-w-11 place-items-center text-slate-500 hover:text-slate-600"
                     aria-label="مسح نوع المصدر"
                   >
                     <X className="w-3.5 h-3.5" />

@@ -500,7 +500,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
               <li className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-blue-200 bg-blue-50 text-xs text-blue-800 max-w-full">
                 <Link2 className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{ref.title}</span>
-                <button type="button" onClick={() => setRef(null)} aria-label="إزالة الإشارة" className="p-0.5"><X className="w-3.5 h-3.5" /></button>
+                <button type="button" onClick={() => setRef(null)} aria-label="إزالة الإشارة" className="grid min-h-11 min-w-11 place-items-center -my-1.5 -me-2.5 rounded-lg"><X className="w-3.5 h-3.5" /></button>
               </li>
             )}
             {pending.map((p) => (
@@ -508,7 +508,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                 <Paperclip className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{p.name}</span>
                 <span className="shrink-0 tabular-nums">{p.error || (p.attachment ? 'جاهز' : `${p.percent}%`)}</span>
-                {p.error && <button type="button" aria-label={`إعادة رفع ${p.name}`} className="min-h-8 px-1 font-bold underline" onClick={() => {
+                {p.error && <button type="button" aria-label={`إعادة رفع ${p.name}`} className="min-h-11 px-2 font-bold underline" onClick={() => {
                   const abort = uploadAttachment(p.key, p.file);
                   setPending((list) => list.map((entry) => entry.key === p.key ? { ...entry, error: undefined, percent: 0, abort } : entry));
                 }}>إعادة الرفع</button>}
@@ -519,7 +519,7 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
                     setPending((list) => list.filter((x) => x.key !== p.key));
                   }}
                   aria-label={`إزالة ${p.name}`}
-                  className="p-0.5"
+                  className="grid min-h-11 min-w-11 place-items-center -my-1.5 -me-2.5 rounded-lg"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>

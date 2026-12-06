@@ -33,6 +33,6 @@ describe('quick screens', () => {
   it('keeps the sidebar permissions for administration screens', () => {
     expect(screenPermission('settings')).toBe('system.settings');
     expect(screenPermission('audit')).toBe('audit.view');
-    expect(screenPermission('news')).toBeUndefined();
+    expect(screenPermission('news')).toBe('news.view');
   });
 });

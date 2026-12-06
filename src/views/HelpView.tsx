@@ -83,7 +83,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew,
         <ul className="grid sm:grid-cols-2 xl:grid-cols-3 gap-2">
           {toursFor(currentUser).map((tour) => (
             <li key={tour.id}>
-              <button type="button" onClick={() => tourCommand.emit(tour.id)} className="w-full h-full text-right flex items-start gap-3 p-3 rounded-lg border border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50/40">
+              <button type="button" onClick={() => tourCommand.emit(tour.id)} className="w-full h-full text-start flex items-start gap-3 p-3 rounded-lg border border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50/40">
                 <PlayCircle className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="block text-sm font-bold text-slate-900">{tour.title}</span>
@@ -94,7 +94,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew,
           ))}
           {RbacService.hasPermission(currentUser, 'system.settings') && (
             <li>
-              <button type="button" onClick={() => setupCommand.emit('open')} className="w-full h-full text-right flex items-start gap-3 p-3 rounded-lg border border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50/40">
+              <button type="button" onClick={() => setupCommand.emit('open')} className="w-full h-full text-start flex items-start gap-3 p-3 rounded-lg border border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50/40">
                 <Settings2 className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="block text-sm font-bold text-slate-900">الإعداد السريع للنظام</span>
@@ -108,14 +108,14 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew,
 
       <div className="flex flex-col sm:flex-row gap-2">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="ابحث: كيف أرسل طلب مونتاج؟ كيف أجدول خبراً؟..."
             aria-label="بحث في المساعدة"
-            className="w-full pr-9 pl-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white"
+            className="w-full ps-9 pe-3 py-2.5 border border-slate-300 rounded-xl text-xs bg-white"
           />
         </div>
         <label className="flex items-center gap-2 text-xs font-bold text-slate-700 px-2">
@@ -146,7 +146,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew,
                 type="button"
                 onClick={() => setActiveId(a.id)}
                 aria-current={active?.id === a.id ? 'page' : undefined}
-                className={`w-full text-right p-3 rounded-xl transition-colors ${active?.id === a.id ? 'bg-blue-50 border border-blue-200' : 'hover:bg-slate-50 border border-transparent'}`}
+                className={`w-full text-start p-3 rounded-xl transition-colors ${active?.id === a.id ? 'bg-blue-50 border border-blue-200' : 'hover:bg-slate-50 border border-transparent'}`}
               >
                 <span className="block text-xs font-bold text-slate-800">{a.title}</span>
                 <span className="block text-2xs text-slate-500 mt-0.5 line-clamp-2">{a.summary}</span>

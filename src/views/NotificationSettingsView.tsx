@@ -6,6 +6,9 @@ import { notify } from '../services/notify';
 import { confirmSaved } from '../services/confirmSave';
 import { currentPushSubscription, disablePush, enablePush, pushSupport } from '../services/push';
 import { useLiveData } from '../hooks/useLiveData';
+import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
+import { RbacService } from '../services/rbacService';
+import { assignedWorkOnly } from '../shared/assignedWork';
 import { NotificationHistory } from '../components/layout/NotificationHistory';
 import { PWAInstallButton } from '../components/common/PWAInstallButton';
 import { DEFAULT_CHANNELS, MAX_WATCH_WORDS, normalizeWatchPhrase, NOTIFICATION_CATEGORIES, NotificationCategory, NotificationPrefs, wantsDelivery } from '../shared/notifications';
@@ -88,6 +91,24 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
   const [busy, setBusy] = useState('');
   const [testStatus, setTestStatus] = useState<{ key: string; ok: boolean; message: string } | null>(null);
   const support = pushSupport();
+  useUnsavedChangesGuard(dirty);
+  const restricted = assignedWorkOnly((permission) => RbacService.hasPermission(currentUser, permission));
+  const canNews = !restricted && RbacService.canOpenScreen(currentUser, 'news');
+  const canWires = !restricted && RbacService.canOpenScreen(currentUser, 'wires');
+  const visibleCategories = NOTIFICATION_CATEGORIES.filter((c) => {
+    if (c.id === 'news-keyword') return false;
+    if (c.id === 'news') return canNews;
+    if (c.id === 'wire') return canWires;
+    if (c.id === 'bulletin') return !restricted && RbacService.canOpenScreen(currentUser, 'bulletins');
+    if (c.id === 'booking') return !restricted && RbacService.canOpenScreen(currentUser, 'bookings');
+    if (c.id === 'diary') return !restricted && RbacService.canOpenScreen(currentUser, 'diary');
+    if (c.id === 'message' || c.id === 'channel-message') return !restricted && RbacService.canOpenScreen(currentUser, 'messages');
+    if (c.id === 'request') return RbacService.canOpenScreen(currentUser, 'requests');
+    if (c.id === 'assignment' || c.id === 'assignment-reminder') {
+      return RbacService.canOpenScreen(currentUser, 'cards') || RbacService.canOpenScreen(currentUser, 'tasks');
+    }
+    return true;
+  });
 
   const loadDelivery = async () => {
     try {
@@ -173,14 +194,16 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
 
       <NotificationHistory currentUser={currentUser} />
 
-      <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-labelledby="news-watch-words-heading">
-        <h2 id="news-watch-words-heading" className="text-sm font-bold text-slate-800 flex items-center gap-2">
-          <Newspaper className="w-4 h-4 text-blue-600" />
-          كلمات متابعة الأخبار
-        </h2>
-        <p className="text-xs text-slate-600">يظهر تنبيه في الجرس فور حفظ خبر جديد أو تحديث يضيف كلمة تتابعها إلى العنوان أو الملخص أو النص أو الوسوم.</p>
-        <WatchWordsEditor label="كلمة لمتابعة الأخبار" words={prefs.newsWatchWords || []} disabled={saving} onChange={newsWatchWords => update({ newsWatchWords })} />
-      </section>
+      {canNews && (
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-labelledby="news-watch-words-heading">
+          <h2 id="news-watch-words-heading" className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <Newspaper className="w-4 h-4 text-blue-600" />
+            كلمات متابعة الأخبار
+          </h2>
+          <p className="text-xs text-slate-600">يظهر تنبيه في الجرس فور حفظ خبر جديد أو تحديث يضيف كلمة تتابعها إلى العنوان أو الملخص أو النص أو الوسوم.</p>
+          <WatchWordsEditor label="كلمة لمتابعة الأخبار" words={prefs.newsWatchWords || []} disabled={saving} onChange={newsWatchWords => update({ newsWatchWords })} />
+        </section>
+      )}
 
       <PWAInstallButton variant="card" />
 
@@ -217,7 +240,7 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
                 type="button"
                 disabled={!delivery || !!busy}
                 onClick={() => run('on', () => enablePush(delivery!.publicKey), 'فُعّلت التنبيهات على هذا الجهاز')}
-                className="inline-flex items-center gap-1.5 min-h-10 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-bold"
+                className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-bold"
               >
                 <BellRing className="w-3.5 h-3.5" />
                 {busy === 'on' ? 'جارٍ التفعيل...' : 'تفعيل التنبيهات على هذا الجهاز'}
@@ -272,13 +295,13 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
         <table className="w-full text-xs">
           <thead className="bg-slate-50 text-slate-500">
             <tr>
-              <th className="text-right p-3 font-bold">النوع</th>
+              <th className="text-start p-3 font-bold">النوع</th>
               <th className="p-3 font-bold w-24">الجهاز</th>
               <th className="p-3 font-bold w-24">البريد</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {NOTIFICATION_CATEGORIES.filter(c => c.id !== 'news-keyword').map((c) => (
+            {visibleCategories.map((c) => (
               <tr key={c.id}>
                 <td className="p-3">
                   <p className="font-bold text-slate-800">{c.name}</p>
@@ -303,19 +326,21 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
       </section>
 
       {/* Wires */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-label="تنبيهات المصادر">
-        <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-          <Radio className="w-4 h-4 text-red-600" />
-          المواد العاجلة وكلمات المتابعة
-        </h2>
-        <label className="flex min-h-11 items-center gap-2 text-xs font-bold text-slate-700">
-          <input type="checkbox" className="w-4 h-4 accent-red-600" disabled={saving} checked={prefs.flashAlerts} onChange={(e) => update({ flashAlerts: e.target.checked })} />
-          <Zap className="w-3.5 h-3.5 text-red-600" />
-          نبّهني فور وصول مادة عاجلة من أي وكالة
-        </label>
-        <p className="text-xs text-slate-600">نبّهني عندما تحوي مادة وكالة إحدى هذه الكلمات أو الأسماء. يُطابق النص دون اعتبار للتشكيل والهمزات.</p>
-        <WatchWordsEditor label="كلمة متابعة" words={prefs.watchWords} disabled={saving} onChange={watchWords => update({ watchWords })} />
-      </section>
+      {canWires && (
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" aria-label="تنبيهات المصادر">
+          <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <Radio className="w-4 h-4 text-red-600" />
+            المواد العاجلة وكلمات المتابعة
+          </h2>
+          <label className="flex min-h-11 items-center gap-2 text-xs font-bold text-slate-700">
+            <input type="checkbox" className="w-4 h-4 accent-red-600" disabled={saving} checked={prefs.flashAlerts} onChange={(e) => update({ flashAlerts: e.target.checked })} />
+            <Zap className="w-3.5 h-3.5 text-red-600" />
+            نبّهني فور وصول مادة عاجلة من أي وكالة
+          </label>
+          <p className="text-xs text-slate-600">نبّهني عندما تحوي مادة وكالة إحدى هذه الكلمات أو الأسماء. يُطابق النص دون اعتبار للتشكيل والهمزات.</p>
+          <WatchWordsEditor label="كلمة متابعة" words={prefs.watchWords} disabled={saving} onChange={watchWords => update({ watchWords })} />
+        </section>
+      )}
 
       {/* Quiet hours */}
       <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2" aria-label="ساعات الهدوء">

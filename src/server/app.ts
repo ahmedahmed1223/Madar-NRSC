@@ -58,6 +58,7 @@ import { mediaUploadPersistence, queueCopiesForUpload, registerStorageRoutes, se
 import path from 'path';
 import fs from 'fs';
 import { accountSecurityAdminError } from './permissionChanges';
+import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import {
   CSRF_HEADER,
   buildAuthContext,
@@ -361,15 +362,31 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true, data: adminSessions(db, req.auth!, filters) });
   });
 
+  const adminSessionLimiter = createRateLimiter({
+    windowMs: 5 * 60_000,
+    max: 20,
+    key: req => req.auth!.user.id,
+    message: 'محاولات كثيرة لإنهاء الجلسات. حاول بعد بضع دقائق.',
+  });
+
   // Signs a colleague out of every device (a lost phone, a shared computer left open).
-  app.post('/api/v1/admin/sessions/revoke', requirePermission('users.suspend_delete'), (req: ApiRequest, res) => {
+  app.post('/api/v1/admin/sessions/revoke', requirePermission('users.suspend_delete'), adminSessionLimiter, (req: ApiRequest, res) => {
     const target = db.getRow('users', String(req.body?.userId || ''))?.d as User | undefined;
-    if (!target) throw new HttpError(404, 'المستخدم غير موجود');
-    const denied = accountSecurityAdminError(req.auth!, target, loadRoles(db), departmentsOf(db.getRow('settings', SINGLETON_ID)?.d));
+    if (!target || target.deletedAt) throw new HttpError(404, 'المستخدم غير موجود');
+    const actor = req.auth!;
+    const settings = db.getRow('settings', SINGLETON_ID)?.d;
+    const denied = accountSecurityAdminError(actor, target, loadRoles(db), departmentsOf(settings));
     if (denied) throw new HttpError(403, denied);
+    const scoped = actor.user.stationId || actor.user.managedStationIds?.length || actor.user.managedGroupIds?.length;
+    if (actor.user.role !== 'SUPER_ADMIN' && actor.user.role !== 'ADMIN' && scoped && target.id !== actor.user.id &&
+      (!target.stationId || !stationScope(stationsOf(settings), actor.user, stationGroupsOf(settings)).has(target.stationId))) {
+      throw new HttpError(403, 'هذا الحساب خارج نطاق محطاتك.');
+    }
+    const exceptSessionId = target.id === actor.user.id ? actor.sessionId : undefined;
     // My own other devices are signed out; this one stays.
-    db.deleteUserSessions(target.id, target.id === req.auth!.user.id ? req.auth!.sessionId : undefined);
-    audit(req.auth!.user, 'SESSIONS_REVOKED', 'USER', target.id, 'SECURITY', `إنهاء كل جلسات: ${target.fullName}`, req.ip);
+    db.deleteUserSessions(target.id, exceptSessionId);
+    changeBus.emit('session-revoked', { userId: target.id, exceptSessionId });
+    audit(actor.user, 'SESSIONS_REVOKED', 'USER', target.id, 'SECURITY', `إنهاء كل جلسات: ${target.fullName}`, req.ip);
     res.json({ success: true });
   });
 
@@ -720,6 +737,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   const streamsByUser = new Map<string, number>();
   app.get('/api/v1/data/stream', requireAuth, (req, res) => {
     const userId = req.auth!.user.id;
+    const sessionId = req.auth!.sessionId;
     const count = streamsByUser.get(userId) ?? 0;
     if (count >= 2 * MAX_SESSIONS_PER_USER) {
       res.setHeader('Retry-After', '30');
@@ -743,7 +761,22 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       if (collections) write(`event: collections\ndata: ${JSON.stringify({ rev, collections })}\n\n`);
     });
     const onRev = (rev: number, collections?: CollectionName[]) => revCoalescer.push(rev, collections);
-    const heartbeat = setInterval(() => write(': ping\n\n'), 25_000);
+    const onSessionRevoked = (payload: { userId?: string; sessionId?: string; exceptSessionId?: string }) => {
+      if (payload.sessionId === sessionId || (payload.userId === userId && payload.exceptSessionId !== sessionId)) {
+        write('event: session-ended\ndata: revoked\n\n');
+        res.end();
+      }
+    };
+    const heartbeat = setInterval(() => {
+      const session = db.getSession(sessionId);
+      const currentUser = db.getRow('users', userId)?.d as User | undefined;
+      if (!session || Date.parse(session.expiresAt) <= Date.now() || !currentUser || currentUser.isActive === false || currentUser.deletedAt) {
+        write('event: session-ended\ndata: expired\n\n');
+        res.end();
+        return;
+      }
+      write(': ping\n\n');
+    }, 25_000);
     const cleanup = () => {
       if (!streams.delete(res)) return;
       const remaining = (streamsByUser.get(userId) ?? 1) - 1;
@@ -752,8 +785,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       revCoalescer.cancel();
       clearInterval(heartbeat);
       changeBus.off('rev', onRev);
+      changeBus.off('session-revoked', onSessionRevoked);
     };
     changeBus.on('rev', onRev);
+    changeBus.on('session-revoked', onSessionRevoked);
     res.once('close', cleanup);
     res.once('error', cleanup);
     write(`retry: 5000\nevent: rev\ndata: ${db.currentRev()}\n\n`);

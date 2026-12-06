@@ -44,6 +44,26 @@ export function uploadsDir(dataDir: string) {
   return path.join(dataDir, 'uploads');
 }
 
+export async function assertSafeUploadContent(filePath: string, size: number): Promise<void> {
+  if (size <= 0) return;
+  let fd: fs.promises.FileHandle;
+  try {
+    fd = await fs.promises.open(filePath, 'r');
+  } catch {
+    throw new UploadError(500, 'تعذر فحص الملف');
+  }
+  try {
+    const head = Buffer.alloc(Math.min(512, size));
+    const { bytesRead } = await fd.read(head, 0, head.length, 0);
+    const snippet = head.subarray(0, bytesRead).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+    if (/^(?:<!doctype|<html\b|<svg\b|<script\b|<\?xml\b)/i.test(snippet)) {
+      throw new UploadError(415, 'محتوى الملف غير مسموح');
+    }
+  } finally {
+    await fd.close().catch(() => undefined);
+  }
+}
+
 /**
  * Streams the raw request body to disk (never buffered in memory), enforcing
  * the size limit while bytes arrive. The file becomes visible only once complete.
@@ -107,6 +127,12 @@ export function receiveUpload(req: Readable & { headers: IncomingHttpHeaders }, 
       if (size === 0) {
         fs.rm(tempPath, { force: true }, () => undefined);
         return reject(new UploadError(400, 'الملف فارغ'));
+      }
+      try {
+        await assertSafeUploadContent(tempPath, size);
+      } catch (err) {
+        fs.rm(tempPath, { force: true }, () => undefined);
+        return reject(err instanceof UploadError ? err : new UploadError(500, 'تعذر فحص الملف'));
       }
       const record: UploadRecord = {
         id,

@@ -1,6 +1,7 @@
 import React from 'react';
-import { CheckSquare, ClipboardList, Home, Menu, Newspaper, Radio } from 'lucide-react';
+import { Briefcase, CheckSquare, ClipboardList, Film, Home, Inbox, Menu, MessageSquare, Newspaper, Radio, Tv } from 'lucide-react';
 import { RbacService } from '../../services/rbacService';
+import { sectionOrderFor } from '../../shared/navigation';
 import type { User } from '../../types';
 
 interface MobileBottomNavProps {
@@ -32,17 +33,43 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   const items: NavItem[] = [
     { id: 'dashboard', label: 'عملي', Icon: Home, match: ['dashboard'] },
   ];
+  const pushUnique = (item: NavItem) => {
+    if (items.length < 4 && !items.some((existing) => existing.id === item.id)) {
+      items.push(item);
+    }
+  };
 
-  if (canOpen('news')) {
-    items.push({ id: 'news', label: 'الأخبار', Icon: Newspaper, match: ['news', 'news-editor', 'breaking'] });
+  const domainItems: Record<string, NavItem> = {
+    newsroom: { id: 'news', label: 'الأخبار', Icon: Newspaper, match: ['news', 'news-editor', 'breaking', 'wires', 'monitor-room', 'stories', 'diary'] },
+    programs: { id: 'episodes', label: 'الحلقات', Icon: Tv, match: ['episodes', 'episode-workspace', 'programs', 'program-detail', 'calendar', 'guests'] },
+    air: { id: 'on-air', label: 'الهواء', Icon: Radio, match: ['on-air', 'studio-screen', 'wallboard', 'bulletins'] },
+    resources: { id: 'media', label: 'الوسائط', Icon: Film, match: ['media', 'media-archive', 'media-projects', 'bookings'] },
+  };
+  const order = sectionOrderFor(currentUser).filter((id) => id in domainItems);
+  for (const domain of order) {
+    const candidate = domainItems[domain];
+    if (canOpen(candidate.id)) {
+      pushUnique(candidate);
+      break;
+    }
   }
+
+  if (canOpen('messages')) {
+    pushUnique({ id: 'messages', label: 'المراسلات', Icon: MessageSquare, match: ['messages'] });
+  } else if (canOpen('cards')) {
+    pushUnique({ id: 'cards', label: 'التكليفات', Icon: Briefcase, match: ['cards'] });
+  } else if (canOpen('requests')) {
+    pushUnique({ id: 'requests', label: 'الطلبات', Icon: Inbox, match: ['requests'] });
+  }
+
   if (canOpen('tasks')) {
-    items.push({ id: 'tasks', label: 'المهام', Icon: CheckSquare, match: ['tasks'] });
-  }
-  if (canOpen('work-log')) {
-    items.push({ id: 'work-log', label: 'سجل العمل', Icon: ClipboardList, match: ['work-log', 'work-log-manage'] });
+    pushUnique({ id: 'tasks', label: 'المهام', Icon: CheckSquare, match: ['tasks', 'personal-tasks'] });
+  } else if (canOpen('work-log')) {
+    pushUnique({ id: 'work-log', label: 'سجل العمل', Icon: ClipboardList, match: ['work-log', 'work-log-reports'] });
   } else if (canOpen('bulletins')) {
-    items.push({ id: 'bulletins', label: 'النشرات', Icon: Radio, match: ['bulletins'] });
+    pushUnique({ id: 'bulletins', label: 'النشرات', Icon: Radio, match: ['bulletins'] });
+  } else if (canOpen('cards')) {
+    pushUnique({ id: 'cards', label: 'التكليفات', Icon: Briefcase, match: ['cards'] });
   }
 
   return (

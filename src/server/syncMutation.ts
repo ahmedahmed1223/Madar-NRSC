@@ -6,6 +6,7 @@ import { findUserRole } from '../shared/rbac';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
 import { canonicalMediaAsset, canonicalNewsItem } from '../shared/mediaCompatibility';
 import { APPEND_ONLY_COLLECTIONS, COLLECTIONS, CollectionName, HISTORY_COLLECTIONS, LOCKABLE_COLLECTIONS, MERGE_COLLECTIONS, MERGE_HISTORY_KEEP, isLockActive, lockIdFor, parseEditLockId, ENTITY_ID_PATTERN, EntityRow, SINGLETON_ID, SyncOp, SyncOpResult, isCollectionName, isPrivateRecord } from '../shared/collections';
+import { changeBus } from './changeBus';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { canRead, POLICIES, WriteKind } from './policy';
@@ -45,7 +46,7 @@ import { SyncReject, isPlainObject, stampRequest, stampOnAir, stampBulletinStory
 import { notifyUser, cardPeopleContext, settleCardNotifications, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
 
 const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions', 'rosterPlans']);
-const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'comments', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
+const SUPPORT_WRITES = new Set<CollectionName>(['users', 'tasks', 'productionCards', 'requests', 'comments', 'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
 export const MAX_ENTITY_BYTES = 512 * 1024;
 
 export interface SyncMutationContext {
@@ -200,6 +201,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             context.db.deleteCredentials(id);
             context.db.deleteUserSessions(id);
             context.db.deleteUserPushSubscriptions(id);
+            changeBus.emit('session-revoked', { userId: id });
           }
           const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
           // `tasks` always takes the `taskTrash` soft-delete branch above and purges in retention.ts.
@@ -330,7 +332,15 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           after = stampBulletinMediaReview(context.db, before, stampBulletinStory(before, after, auth, bulletin));
         }
         if (collection === 'cues') after = stampCue(before, after, auth);
-        if (collection === 'notifications') after = { ...after, senderId: before ? before.senderId : auth.user.id };
+        if (collection === 'notifications') {
+          const createdAt = before?.createdAt ?? (typeof after.createdAt === 'string' && Number.isFinite(Date.parse(after.createdAt)) ? after.createdAt : new Date().toISOString());
+          after = {
+            ...after,
+            senderId: before ? before.senderId : auth.user.id,
+            createdAt,
+            ...(before ? {} : { isRead: after.userId !== auth.user.id ? false : Boolean(after.isRead) }),
+          };
+        }
           if (collection === 'tasks') {
             const assigneeId = taskAssigneeId(after);
             const member = assigneeId ? context.db.getRow('users', String(assigneeId))?.d : null;
@@ -654,6 +664,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (after.isActive === false || after.deletedAt) {
             context.db.deleteUserSessions(id);
             context.db.deleteUserPushSubscriptions(id);
+            changeBus.emit('session-revoked', { userId: id });
           }
         }
         return { ok: true, row } as SyncOpResult;

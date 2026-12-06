@@ -599,7 +599,7 @@ describe('standalone low-privilege work mode — Work-First DashboardView & role
       id: 'WORK_EXECUTOR',
       nameAr: 'منفّذ مهام وتكليفات — مقيّد بعمله',
       permissions: ['work.assigned_only', 'tasks.view', 'cards.view', 'cards.work', 'requests.create', 'handover.view'],
-      screens: ['messages', 'cards', 'requests', 'tasks'],
+      screens: ['cards', 'requests', 'tasks'],
     });
     expect(presets[1]).toMatchObject({
       id: 'WORK_COORDINATOR',

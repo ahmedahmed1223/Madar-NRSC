@@ -327,7 +327,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                     type="button"
                     onClick={() => openRundown(b.id)}
                     aria-label={`فتح ${b.title}`}
-                    className="print-text w-full rounded-xl p-4 text-right hover:bg-slate-50 space-y-3"
+                    className="print-text w-full rounded-xl p-4 text-start hover:bg-slate-50 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -352,7 +352,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                       <span className="text-emerald-700 font-bold">{approved} معتمدة</span>
                       {ready > 0 && <span className="text-amber-700 font-bold">{ready} بانتظار الاعتماد</span>}
                       <span
-                        className={`font-bold mr-auto ${delta.state === 'OVER' ? 'text-rose-700' : delta.state === 'SHORT' ? 'text-amber-700' : 'text-emerald-700'}`}
+                        className={`font-bold ms-auto ${delta.state === 'OVER' ? 'text-rose-700' : delta.state === 'SHORT' ? 'text-amber-700' : 'text-emerald-700'}`}
                         title={`مجموع زمن القصص مقارنة بمدة النشرة المخططة (${mmss(timing.planned)})`}
                       >
                         {delta.text}
@@ -487,7 +487,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
                       setForm({ ...form, start: o.id });
                       if (o.id === 'FORMAT' && form.formatId) pickFormatForForm(form.formatId);
                     }}
-                    className={`p-2.5 rounded-xl border text-right disabled:opacity-50 ${form.start === o.id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700'}`}
+                    className={`p-2.5 rounded-xl border text-start disabled:opacity-50 ${form.start === o.id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700'}`}
                   >
                     <span className="block text-xs font-bold">{o.name}</span>
                     <span className={`block text-2xs ${form.start === o.id ? 'text-blue-100' : 'text-slate-500'}`}>{o.hint}</span>

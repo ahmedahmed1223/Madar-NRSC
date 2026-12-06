@@ -380,7 +380,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </>
         )}
-        {isCollapsed && item.badge && <span aria-hidden="true" className={`absolute top-2 left-2 w-2 h-2 rounded-full ${item.badgeColor === ON_AIR ? 'bg-red-500' : 'bg-blue-400'}`} />}
+        {isCollapsed && item.badge && <span aria-hidden="true" className={`absolute top-2 end-2 w-2 h-2 rounded-full ${item.badgeColor === ON_AIR ? 'bg-red-500' : 'bg-blue-400'}`} />}
       </button>
     );
   };
@@ -403,7 +403,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {...(isSmallScreen && !isMobileOpen ? { inert: true, 'aria-hidden': true } : {})}
         {...(isSmallScreen && isMobileOpen ? { role: 'dialog', 'aria-modal': true } : {})}
         className={`theme-fixed bg-slate-950 text-slate-300 border-s border-white/5 flex shrink-0 flex-col transition-transform duration-200 ease-out select-none
-          fixed inset-y-0 right-0 z-50 lg:relative lg:z-20
+          fixed inset-y-0 start-0 z-50 lg:relative lg:z-20
           ${isMobileOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full lg:translate-x-0'}
           ${isCollapsed ? 'w-16' : 'w-64 sm:w-72 lg:w-56 2xl:w-64'} max-w-[calc(100vw-3rem)]
         `}
@@ -485,7 +485,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className="w-full flex items-center gap-2 px-3 min-h-8 rounded-lg text-2xs font-bold text-slate-400 hover:text-slate-100 hover:bg-white/5"
                 >
                   <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${open ? '' : 'rotate-90'}`} aria-hidden="true" />
-                  <span className="flex-1 text-right">{group.label}</span>
+                  <span className="flex-1 text-start">{group.label}</span>
                   {!open && waiting > 0 && (
                     <span className="min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-3xs font-bold tabular-nums leading-5">{waiting > 99 ? '99+' : waiting}</span>
                   )}

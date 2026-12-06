@@ -93,7 +93,7 @@ export const BreakingNewsTicker: React.FC<BreakingNewsTickerProps> = ({
       </div>
 
       {/* Controls */}
-      <div className="flex items-center gap-1 shrink-0 pr-2 sm:pr-3">
+      <div className="flex items-center gap-1 shrink-0 ps-2 sm:ps-3">
         {rawList.length > 1 && (
           <div className="flex items-center bg-black/20 rounded-lg p-0.5 border border-white/10">
             <button

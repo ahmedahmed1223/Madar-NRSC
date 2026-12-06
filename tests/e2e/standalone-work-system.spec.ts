@@ -101,7 +101,7 @@ test('standalone WORK_EXECUTOR completes news-linked task with gates, work/uploa
       badgeText: 'منفّذ مهام وتكليفات — مقيّد بعمله',
       isSystemRole: false,
       permissions: ['work.assigned_only', 'tasks.view', 'cards.view', 'cards.work', 'requests.create', 'handover.view'],
-      screens: ['messages', 'cards', 'requests', 'tasks'],
+      screens: ['cards', 'requests', 'tasks'],
     };
 
     const taskId = 'task-standalone-e2e-1';

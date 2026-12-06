@@ -102,19 +102,19 @@ export const SavedTaskFilters: React.FC<SavedTaskFiltersProps> = ({ userId, curr
             onChange={(e) => setName(e.target.value)}
             placeholder="اسم العرض (مثلاً: مهامي العاجلة)"
             aria-label="اسم العرض المحفوظ"
-            className="min-h-8 px-2.5 rounded-lg border border-blue-400 bg-white text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+            className="min-h-11 px-2.5 rounded-lg border border-blue-400 bg-white text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
           />
           <button
             type="submit"
             disabled={!name.trim()}
-            className="min-h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-2xs font-bold disabled:opacity-40"
+            className="min-h-11 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-2xs font-bold disabled:opacity-40"
           >
             حفظ
           </button>
           <button
             type="button"
             onClick={() => { setAdding(false); setName(''); }}
-            className="min-h-8 px-2 rounded-lg border border-slate-300 text-2xs text-slate-600"
+            className="min-h-11 px-3 rounded-lg border border-slate-300 text-2xs text-slate-600"
           >
             إلغاء
           </button>

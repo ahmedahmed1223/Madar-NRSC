@@ -3,7 +3,7 @@ import { programClassificationError } from '../shared/programClassification';
 import { announcementCanRead } from '../shared/announcements';
 import { mayHandleDepartmentRequest, mayReadDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
 import { taskScheduleError, taskDependencyError } from '../shared/taskScheduling';
-import { canDeleteNotification, NEWS_KEYWORD_NOTICE_PREFIX, prefsError, requiresNotificationAcknowledgment } from '../shared/notifications';
+import { canDeleteNotification, isNotificationCategory, NEWS_KEYWORD_NOTICE_PREFIX, prefsError, requiresNotificationAcknowledgment } from '../shared/notifications';
 import { CATEGORY_HAS_CHILDREN, categoryParentError } from '../shared/newsCategories';
 import { savedNewsFilterError } from '../shared/savedNewsFilters';
 import { guestFollowUpError } from '../shared/guestFollowUp';
@@ -639,12 +639,12 @@ const mediaPolicy: Policy = (input) => {
   return mediaPlacementError(input) || mediaEditorialError(after);
 };
 
-const notificationsPolicy: Policy = ({ auth, kind, before, after }) => {
+const notificationsPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if (kind === 'delete') {
     if (before?.userId !== auth.user.id) return DENIED;
     return canDeleteNotification(before, auth.user.id) ? null : 'أقرّ قراءة التنبيه العاجل قبل حذفه';
   }
-  if (isSoftDelete(before, after) || (before && changed(before, after, 'userId'))) return DENIED;
+  if (isSoftDelete(before, after) || (before && (changed(before, after, 'userId') || changed(before, after, 'senderId')))) return DENIED;
   if (before && requiresNotificationAcknowledgment(before) &&
       (changed(before, after, 'urgent') || changed(before, after, 'category') ||
         (changed(before, after, 'isRead') && before.userId !== auth.user.id))) return DENIED;
@@ -659,8 +659,27 @@ const notificationsPolicy: Policy = ({ auth, kind, before, after }) => {
     const allowed = new Set(['isRead']);
     return Object.keys({ ...before, ...after }).some(key => !allowed.has(key) && changed(before, after, key)) ? DENIED : null;
   }
-  if (kind === 'create') return null; // any signed-in user may notify a colleague
-  if (before?.userId === auth.user.id) return null; // mark own as read / dismiss
+  if (kind === 'create') {
+    if (typeof after?.title !== 'string' || !after.title.trim() || after.title.length > 300) return 'عنوان التنبيه غير صالح';
+    if (after.category !== undefined && !isNotificationCategory(after.category)) return 'تصنيف التنبيه غير صالح';
+    if (after.userId !== auth.user.id) {
+      if (!auth.can('system.settings') && !auth.can('tasks.intercom_broadcast')) return DENIED;
+      if (after.userId !== 'all') {
+        if (typeof after.userId !== 'string' || !after.userId) return 'مستلم التنبيه غير صالح';
+        if (list && !list('users').some(u => u.id === after.userId && u.isActive !== false && !u.deletedAt)) {
+          return 'مستلم التنبيه غير موجود أو موقوف';
+        }
+      }
+    }
+    return null;
+  }
+  if (before?.userId === auth.user.id) {
+    const allowed = new Set(['isRead', 'acknowledgedAt', 'snoozedUntil']);
+    if (Object.keys({ ...before, ...after }).some(key => !allowed.has(key) && changed(before, after, key))) {
+      return auth.can('system.settings') ? null : DENIED;
+    }
+    return null;
+  }
   return auth.can('system.settings') ? null : DENIED;
 };
 
@@ -937,6 +956,17 @@ export const POLICIES: Record<CollectionName, Policy> = {
       return null;
     }
     if (assignedWorkOnly(auth.can) || !auth.can('news.view')) return DENIED;
+    const targetKind = after.target?.kind;
+    if (targetKind === 'news' || targetKind === 'story' || targetKind === 'episode' || targetKind === 'bulletinStory') {
+      const col: CollectionName = targetKind === 'news' ? 'news' : targetKind === 'story' ? 'stories' : targetKind === 'episode' ? 'episodes' : 'bulletinStories';
+      const parent = (list?.(col) || []).find((r: any) => r.id === after.target.id && !r.deletedAt);
+      if (!parent || !canRead(auth, col, parent, lookup)) return 'المادة المستهدفة غير متاحة للتعليق';
+    } else if (targetKind === 'segment') {
+      const epId = after.target?.episodeId;
+      const episode = typeof epId === 'string' ? (list?.('episodes') || []).find((e: any) => e.id === epId && !e.deletedAt) : null;
+      const seg = episode?.rundown?.some((s: any) => s.id === after.target.id);
+      if (!episode || !seg || !canRead(auth, 'episodes', episode, lookup)) return 'الفقرة غير متاحة للتعليق';
+    }
     return null;
   },
   bulletins: bulletinsPolicy,
@@ -1004,10 +1034,11 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (track && !any(auth, 'requests.manage', 'requests.create')) return DENIED;
     const settings = list?.('settings')[0];
     const departments = departmentsOf(settings);
-    const canManage = !track && (auth.can('requests.manage') || departmentHead((before || after)?.departmentId, departments) === auth.user.id);
+    const restricted = assignedWorkOnly(auth.can);
+    const canManage = !track && !restricted && (auth.can('requests.manage') || departmentHead((before || after)?.departmentId, departments) === auth.user.id);
     const scopedStations = assignmentScope(auth.user, settings).stations;
     const destinationStation = requestDestinationStation(before || after, list?.('users').find(user => user.id === (before?.requesterId || after.requesterId)));
-    const handlesRequest = !!before && mayHandleDepartmentRequest(before, auth.user, canManage, scopedStations, destinationStation, departments);
+    const handlesRequest = !!before && (restricted ? (before.addressedToId === auth.user.id || before.assigneeId === auth.user.id) : mayHandleDepartmentRequest(before, auth.user, canManage, scopedStations, destinationStation, departments));
     if (kind === 'delete' || isSoftDelete(before, after)) {
       if (!track && destinationStation && !scopedStations.has(destinationStation) && before?.requesterId !== auth.user.id) return 'محطة الطلب خارج نطاق حسابك';
       return canManage || (before?.requesterId === auth.user.id && before?.status === 'OPEN') ? null : 'لا يمكنك حذف هذا الطلب';
@@ -1284,7 +1315,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
   },
 };
 
-const SUPPORT_COLLECTIONS = new Set<CollectionName>(['roles', 'users', 'settings', 'tasks', 'productionCards', 'comments',
+const SUPPORT_COLLECTIONS = new Set<CollectionName>(['roles', 'users', 'settings', 'tasks', 'productionCards', 'requests', 'comments',
   'notifications', 'notificationPrefs', 'personalNotes', 'personalTasks', 'workspacePrefs']);
 
 /** Read filter per collection; returning false hides the row from the user. */
@@ -1312,6 +1343,9 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       return isEditLockTarget(data?.collection) && parentVisible(data.collection, data.entityId);
     case 'requests':
       if (!supportTrack(data?.type)) {
+        if (assignedWorkOnly(auth.can)) {
+          return data?.requesterId === auth.user.id || data?.addressedToId === auth.user.id || data?.assigneeId === auth.user.id;
+        }
         const settings = lookup?.('settings', 'singleton');
         const departments = departmentsOf(settings);
         return mayReadDepartmentRequest(data, auth.user, auth.can('requests.manage') || departmentHead(data?.departmentId, departments) === auth.user.id, assignmentScope(auth.user, settings).stations, requestDestinationStation(data, lookup?.('users', data?.requesterId)), departments);
@@ -1396,15 +1430,27 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       return data?.collection === 'news' ? parentVisible('news', data?.entityId) : parentVisible('bulletinStories', data?.entityId);
     case 'comments': {
       if (data?.threadId) return parentVisible('reviewThreads', data.threadId);
-      if (data?.target?.kind === 'task') {
-        const task = typeof data.target.id === 'string' ? lookup?.('tasks', data.target.id) : null;
+      const kind = data?.target?.kind;
+      const targetId = typeof data?.target?.id === 'string' ? data.target.id : null;
+      if (!targetId) return false;
+      if (kind === 'task') {
+        const task = lookup?.('tasks', targetId);
         return !!task && !task.deletedAt && canRead(auth, 'tasks', task, lookup);
       }
-      if (data?.target?.kind === 'card') {
-        const card = typeof data.target.id === 'string' ? lookup?.('productionCards', data.target.id) : null;
+      if (kind === 'card') {
+        const card = lookup?.('productionCards', targetId);
         return !!card && !card.deletedAt && canRead(auth, 'productionCards', card, lookup);
       }
-      return true;
+      if (kind === 'news' || kind === 'story' || kind === 'episode' || kind === 'bulletinStory') {
+        const col: CollectionName = kind === 'news' ? 'news' : kind === 'story' ? 'stories' : kind === 'episode' ? 'episodes' : 'bulletinStories';
+        const parent = lookup?.(col, targetId);
+        return !!parent && !parent.deletedAt && canRead(auth, col, parent, lookup);
+      }
+      if (kind === 'segment') {
+        const episode = typeof data?.target?.episodeId === 'string' ? lookup?.('episodes', data.target.episodeId) : null;
+        return !!episode && !episode.deletedAt && canRead(auth, 'episodes', episode, lookup);
+      }
+      return false;
     }
     case 'auditLogs':
       return auth.can('audit.view');

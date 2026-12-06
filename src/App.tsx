@@ -1341,7 +1341,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
               />
             )}
 
-            {activeNav === 'database' && <DatabaseManagerView />}
+            {activeNav === 'database' && (currentUser.role === 'SUPER_ADMIN' || RbacService.hasPermission(currentUser, 'system.database_manage')) && <DatabaseManagerView />}
 
               </div>
             )}

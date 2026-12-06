@@ -293,10 +293,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         aria-modal="true"
         aria-label="البحث الموحد"
         onKeyDown={onKeyDown}
-        className="relative w-full max-w-2xl bg-white rounded-lg shadow-2xl border border-slate-200 overflow-hidden text-right flex flex-col max-h-[calc(100dvh-2rem)] sm:max-h-[75vh]"
+        className="relative w-full max-w-2xl bg-white rounded-lg shadow-2xl border border-slate-200 overflow-hidden text-start flex flex-col max-h-[calc(100dvh-2rem)] sm:max-h-[75vh]"
       >
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-y-2 px-4 py-2.5 border-b border-slate-200 bg-slate-50/50">
-          <Search className="w-5 h-5 text-slate-500 shrink-0 ml-3" aria-hidden />
+          <Search className="w-5 h-5 text-slate-500 shrink-0 me-3" aria-hidden />
           <input
             ref={inputRef}
             type="text"

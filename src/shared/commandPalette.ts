@@ -48,6 +48,8 @@ export interface QuickScreen {
   keywords?: string;
   /** Permission needed to see it (the server enforces this too). */
   permission?: string;
+  /** Any of these permissions lets the user open the screen. */
+  anyPermission?: readonly string[];
 }
 
 /** Screens reachable from the search, in sidebar order. */
@@ -56,25 +58,25 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'dashboard', label: 'الرئيسية', keywords: 'لوحة القيادة عملي' },
   { nav: 'monitor-room', label: 'غرفة المراقبة', keywords: 'رصد قنوات بث مباشر خلاصات rss', permission: 'news.view' },
   { nav: 'wires', label: 'المصادر', keywords: 'برقيات وكالات rss خلاصات', permission: 'news.view' },
-  { nav: 'news', label: 'الأخبار', keywords: 'غرفة الأخبار' },
-  { nav: 'breaking', label: 'العاجل والجرافيك', keywords: 'خبر عاجل جرافيك cg شريط موجز لقطة البث' },
-  { nav: 'bulletins', label: 'النشرات', keywords: 'رانداون النشرة' },
-  { nav: 'stories', label: 'التغطيات' },
+  { nav: 'news', label: 'الأخبار', keywords: 'غرفة الأخبار', permission: 'news.view' },
+  { nav: 'breaking', label: 'العاجل والجرافيك', keywords: 'خبر عاجل جرافيك cg شريط موجز لقطة البث', anyPermission: ['news.view', 'news.breaking_request', 'news.breaking_push'] },
+  { nav: 'bulletins', label: 'النشرات', keywords: 'رانداون النشرة', anyPermission: ['rundown.view', 'bulletins.edit', 'bulletins.manage', 'bulletins.approve'] },
+  { nav: 'stories', label: 'التغطيات', permission: 'news.view' },
   { nav: 'diary', label: 'أجندة التغطية', keywords: 'الاحداث' },
-  { nav: 'programs', label: 'البرامج' },
-  { nav: 'episodes', label: 'الحلقات' },
+  { nav: 'programs', label: 'البرامج', anyPermission: ['programs.view', 'programs.manage'] },
+  { nav: 'episodes', label: 'الحلقات', anyPermission: ['programs.view', 'rundown.view', 'episodes.create', 'episodes.edit'] },
   { nav: 'calendar', label: 'جدول البث', keywords: 'التقويم' },
-  { nav: 'guests', label: 'الضيوف' },
+  { nav: 'guests', label: 'الضيوف', anyPermission: ['guests.view', 'guests.manage'] },
   { nav: 'on-air', label: 'وضع الهواء', keywords: 'بث مباشر' },
   { nav: 'studio-screen', label: 'شاشة الاستديو' },
   { nav: 'wallboard', label: 'شاشة غرفة الأخبار', keywords: 'عرض الجدار wallboard', permission: 'news.view' },
-  { nav: 'media', label: 'مكتبة الوسائط', keywords: 'صور فيديو' },
+  { nav: 'media', label: 'مكتبة الوسائط', keywords: 'صور فيديو', anyPermission: ['media.view', 'media.upload'] },
   { nav: 'media-archive', label: 'الأرشيف', keywords: 'أرشيف الوسائط MediaDB Dropbox تفريغ', permission: 'media.view' },
   { nav: 'media-projects', label: 'مشاريع المونتاج', keywords: 'قص فيديو خط زمني مشروع', permission: 'media.view' },
   { nav: 'messages', label: 'المراسلات', keywords: 'رسائل محادثة مجموعات دردشة قنوات' },
   { nav: 'cards', label: 'التكليفات', keywords: 'تكليف تسليم محطات متابعة اليوم', permission: 'cards.view' },
   { nav: 'requests', label: 'طلبات الأقسام' },
-  { nav: 'tasks', label: 'المهام' },
+  { nav: 'tasks', label: 'المهام', anyPermission: ['tasks.view', 'tasks.create_assign'] },
   { nav: 'bookings', label: 'حجز الموارد' },
   { nav: 'my-roster', label: 'جدول دوامي', keywords: 'عملي ساعات دوام مناوباتي وردياتي' },
   { nav: 'roster', label: 'جدول الدوام', keywords: 'المناوبات الورديات' },
@@ -83,12 +85,13 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'work-log-reports', label: 'متابعة سجل العمل', permission: 'tasks.view', keywords: 'إحصائيات إنجاز تقارير الأقسام' },
   { nav: 'announcements', label: 'التعاميم والإعلانات', keywords: 'إعلان تعميم إدارة' },
   { nav: 'workload', label: 'الأعباء والأداء', keywords: 'ملف انجاز تسليم المناوبة المحطات انتاج' },
-  { nav: 'reports', label: 'التقارير', keywords: 'احصائيات' },
+  { nav: 'reports', label: 'التقارير', keywords: 'احصائيات', permission: 'reports.export' },
   { nav: 'trash', label: 'سلة المحذوفات' },
   { nav: 'audit', label: 'سجل التدقيق', permission: 'audit.view' },
   { nav: 'tests', label: 'تشخيص وحالة النظام', keywords: 'مراقبة اختبار فحص جاهزية', permission: 'system.database_manage' },
   { nav: 'users', label: 'المستخدمون والصلاحيات', keywords: 'الادوار', permission: 'users.view' },
   { nav: 'settings', label: 'الإعدادات', permission: 'system.settings' },
+  { nav: 'alerts', label: 'تنبيهاتي', keywords: 'إشعارات تنبيهات ساعات الهدوء كلمات المتابعة' },
   { nav: 'work-log-settings', label: 'إعدادات سجل العمل', permission: 'tasks.view', keywords: 'قوالب نماذج مهلة صلاحيات' },
   { nav: 'help', label: 'المساعدة', keywords: 'دليل' },
   { nav: 'guide', label: 'دليل الاستخدام', keywords: 'دليل شرح تعليمات كيف' },
@@ -102,7 +105,16 @@ export function screenPermission(nav: string): string | undefined {
   return QUICK_SCREENS.find((s) => s.nav === nav)?.permission;
 }
 
+/** Whether a user's permissions allow opening a screen entry. */
+export function screenAllows(nav: string, can: (permission: string) => boolean): boolean {
+  const entry = QUICK_SCREENS.find((s) => s.nav === nav);
+  if (!entry) return true;
+  if (entry.permission && !can(entry.permission)) return false;
+  if (entry.anyPermission && !entry.anyPermission.some((p) => can(p))) return false;
+  return true;
+}
+
 /** Screens the user may open whose name or keywords match the query (all of them when it is empty). */
 export function matchScreens(query: string, can: (permission: string) => boolean): QuickScreen[] {
-  return QUICK_SCREENS.filter((s) => (!s.permission || can(s.permission)) && matchesQuery(query, s.label, s.keywords));
+  return QUICK_SCREENS.filter((s) => screenAllows(s.nav, can) && matchesQuery(query, s.label, s.keywords));
 }

@@ -419,3 +419,21 @@ it('does not replace a newer collaborator update with an older in-flight referen
     expect(store.get<any[]>(COLLECTIONS.tasks.storageKey, [])[0]).toMatchObject(newer.d);
   } finally { store.stop(); }
 });
+
+it('settles pending awaitWrite promises immediately when stop() clears the store', async () => {
+  const net = new FakeConnectivity();
+  const transport = (async (url: string) => {
+    if (url === '/api/v1/data') return { dbId: 'waiter-stop', rev: 1, collections: { guests: [] } };
+    if (url.startsWith('/api/v1/data/changes')) return { rev: 1, dbId: 'waiter-stop', reset: false, changes: [] };
+    if (url === '/api/v1/data/sync') return new Promise(() => undefined); // never resolves
+    throw new Error(`unexpected ${url}`);
+  }) as Transport;
+  const store = new DataStore(transport, false, { connectivity: net });
+  await store.start('u1');
+  rename(store, 'gst-waiter', 'قيد الانتظار');
+  const pendingOutcome = store.awaitWrite('guests', 'gst-waiter', 60_000);
+  store.stop();
+  const outcome = await pendingOutcome;
+  expect(outcome.ok).toBe(false);
+  expect(outcome.message).toContain('انتهت الجلسة');
+});

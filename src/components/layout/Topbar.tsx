@@ -239,13 +239,25 @@ export const Topbar: React.FC<TopbarProps> = ({
           {connectionFeedback(typeof navigator === 'undefined' || navigator.onLine, syncStatus.online, syncStatus.pending)}
         </div>
 
-        {/* Compact sync indicator for narrower screens */}
+        {/* Compact sync indicator for narrower screens (always paired with text label per DESIGN.md) */}
         <span
           role="status"
           title={connectionFeedback(typeof navigator === 'undefined' || navigator.onLine, syncStatus.online, syncStatus.pending)}
           aria-label={!syncStatus.online ? 'غير متصل بالخادم' : syncStatus.pending > 0 ? 'جارٍ المزامنة' : 'متصل بالخادم'}
-          className={`max-[390px]:sr-only 2xl:hidden w-2.5 h-2.5 rounded-full shrink-0 ${!syncStatus.online ? 'bg-red-500 animate-pulse' : syncStatus.pending > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-        />
+          className={`inline-flex 2xl:hidden items-center gap-1 px-2 py-1 rounded-lg text-2xs font-bold border whitespace-nowrap shrink-0 ${
+            !syncStatus.online
+              ? 'bg-red-50 text-red-700 border-red-200'
+              : syncStatus.pending > 0
+              ? 'bg-amber-50 text-amber-700 border-amber-200'
+              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`w-2 h-2 rounded-full shrink-0 ${!syncStatus.online ? 'bg-red-500 animate-pulse' : syncStatus.pending > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+          />
+          <span>{!syncStatus.online ? 'غير متصل' : syncStatus.pending > 0 ? 'مزامنة' : 'متصل'}</span>
+        </span>
 
         {/* Mobile Search Button */}
         <button
@@ -420,7 +432,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             aria-controls={isUserMenuOpen ? 'workspace-account-actions' : undefined}
           >
             <span aria-hidden="true" className="inline-flex"><Avatar src={currentUser.avatarUrl} name={currentUser.fullName} className="size-7 rounded-full ring-1 ring-slate-200" /></span>
-            <div className="hidden sm:block text-right max-w-[9rem] min-w-0">
+            <div className="hidden sm:block text-start max-w-[9rem] min-w-0">
               <span className="text-2xs font-bold text-slate-800 2xl:hidden">الحساب</span>
               <span className="hidden 2xl:block text-xs font-bold text-slate-800 leading-tight truncate">
                 {currentUser.fullName}

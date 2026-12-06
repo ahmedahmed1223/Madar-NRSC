@@ -9,7 +9,10 @@ const exposedTables = ['entities', 'uploads', 'entity_history', 'upload_copies',
 export function readConsoleQuery(database: Database.Database | PostgresDatabase, sql: string, maxRows: number) {
   const started = Date.now();
   const query = sql.trim();
+  if (query.length > 10_000) throw new Error('الاستعلام أطول من الحد المسموح (10,000 حرف)');
   if (!/^(SELECT|WITH)\b/i.test(query)) throw new Error('وحدة الاستعلام للقراءة فقط: يُسمح بجمل SELECT فقط');
+  if (/\bRECURSIVE\b/i.test(query)) throw new Error('وحدة الاستعلام لا تسمح بالاستعلامات التكرارية (WITH RECURSIVE)');
+  const rowCap = Math.min(Math.max(1, Number.isFinite(maxRows) ? Math.floor(maxRows) : 100), 1000);
   const snapshot = new Database(':memory:');
   try {
     if (database instanceof PostgresDatabase) {
@@ -35,9 +38,9 @@ export function readConsoleQuery(database: Database.Database | PostgresDatabase,
     statement.raw(true);
     for (const row of statement.iterate() as Iterable<unknown[]>) {
       values.push(row);
-      if (values.length >= maxRows) break;
+      if (values.length >= rowCap) break;
     }
-    return { columns, values, rowCount: values.length, executionTimeMs: Date.now() - started, truncated: values.length >= maxRows };
+    return { columns, values, rowCount: values.length, executionTimeMs: Date.now() - started, truncated: values.length >= rowCap };
   } finally {
     snapshot.close();
   }

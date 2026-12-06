@@ -55,7 +55,8 @@ export function chatSearchRouter(db: NewsroomDatabase, error: (status: number, m
       throw error(400, 'طلب بحث غير صالح');
     }
     const saved = sanitizeChatInbox(db.getRow('workspacePrefs', auth.user.id)?.d?.chatInbox).saved ?? [];
-    const remaining = beforeId ? saved.slice(saved.indexOf(beforeId) + 1) : saved;
+    const cursorIdx = beforeId ? saved.indexOf(beforeId) : -1;
+    const remaining = beforeId ? (cursorIdx === -1 ? [] : saved.slice(cursorIdx + 1)) : saved;
     const rows = db.chatRowsByIds(remaining);
     const messages = remaining.flatMap(id => {
       const message = rows.get(id);

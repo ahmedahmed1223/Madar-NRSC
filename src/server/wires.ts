@@ -98,7 +98,7 @@ const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
   textNodeName: '#text',
-  processEntities: true,
+  processEntities: { enabled: true, maxTotalExpansions: 1000, maxEntitySize: 10_000 },
   htmlEntities: true,
   trimValues: true,
   parseTagValue: false,

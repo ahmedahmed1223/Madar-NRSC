@@ -3,6 +3,7 @@ import type { User } from '../types';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import type { SyncService } from './sync';
+import { changeBus } from './changeBus';
 import { randomInt } from 'node:crypto';
 import { ACCOUNT_SECURITY_KEY, readAccountSecurityPolicy } from './accountSecurity';
 import { parseAccountSecurityPolicy, passwordRulesFromPolicy } from '../shared/accountSecurity';
@@ -107,7 +108,10 @@ export function authenticationRouter(options: {
       const ttl = remembered ? config.rememberSessionTtlMs : config.sessionTtlMs;
       const session = db.createSession(sessionIdFromToken(token), user.id, ttl, req.ip, req.get('user-agent'));
       // At most maxSessions devices: the least recently used sign-ins are ended.
-      db.listSessions(new Date().toISOString()).filter((s) => s.userId === user.id && s.id !== session.id).slice(maxSessions - 1).forEach((s) => db.deleteSession(s.id));
+      db.listSessions(new Date().toISOString()).filter((s) => s.userId === user.id && s.id !== session.id).slice(maxSessions - 1).forEach((s) => {
+        db.deleteSession(s.id);
+        changeBus.emit('session-revoked', { userId: user.id, sessionId: s.id });
+      });
       const updatedUser = { ...user, lastLogin: new Date().toISOString() };
       db.writeRow('users', user.id, updatedUser, db.getRow('users', user.id)!.p, user.id);
       audit(user, 'LOGIN', 'USER', user.id, 'INFO', `تسجيل دخول ناجح: ${user.fullName}`, req.ip);
@@ -121,6 +125,7 @@ export function authenticationRouter(options: {
   app.post('/api/v1/auth/logout', (req, res) => {
     if (req.auth) {
       db.deleteSession(req.auth.sessionId);
+      changeBus.emit('session-revoked', { userId: req.auth.user.id, sessionId: req.auth.sessionId });
       audit(req.auth.user, 'LOGOUT', 'USER', req.auth.user.id, 'INFO', `تسجيل خروج: ${req.auth.user.fullName}`, req.ip);
     }
     clearSessionCookie(res, config);
@@ -213,6 +218,7 @@ export function authenticationRouter(options: {
       db.setPassword(user.id, cred.email, await hashPassword(newPassword), false);
       markTemporaryPassword(db, user.id, 0);
       db.deleteUserSessions(user.id, req.auth!.sessionId);
+      changeBus.emit('session-revoked', { userId: user.id, exceptSessionId: req.auth!.sessionId });
       audit(user, 'PASSWORD_CHANGE', 'USER', user.id, 'SECURITY', `قام ${user.fullName} بتغيير كلمة المرور`, req.ip);
       res.json({ success: true });
     })
@@ -304,6 +310,9 @@ export function authenticationRouter(options: {
     accountSecurityLimiter,
     wrap(async (req, res) => {
       const target = manageableAccount(req);
+      if (target.id === req.auth!.user.id) {
+        throw new HttpError(403, 'لتغيير كلمة مرورك استخدم شاشة تغيير كلمة المرور الخاصة بحسابك.');
+      }
       const security = policy();
       const generate = req.body?.generate === true;
       const password = generate ? temporaryPassword(n => Array.from({ length: n }, () => randomInt(0x1_0000_0000)), security) : req.body?.password;
@@ -318,6 +327,7 @@ export function authenticationRouter(options: {
         markTemporaryPassword(db, target.id, security.temporaryHours, issuedAt);
         db.deleteUserSessions(target.id);
       });
+      changeBus.emit('session-revoked', { userId: target.id });
       audit(req.auth!.user, 'PASSWORD_RESET', 'USER', target.id, 'SECURITY', 'إصدار كلمة مرور مؤقتة للمستخدم ' + target.fullName, req.ip);
       res.setHeader('Cache-Control', 'no-store');
       res.json({ success: true, expiresAt: new Date(issuedAt + security.temporaryHours * 3600000).toISOString(), ...(generate ? { password } : {}) });
@@ -368,6 +378,7 @@ export function authenticationRouter(options: {
     db.setTotp(user.id, cred.totpSecret, true);
     db.setTotpLastCounter(user.id, counter);
     db.deleteUserSessions(user.id, req.auth!.sessionId);
+    changeBus.emit('session-revoked', { userId: user.id, exceptSessionId: req.auth!.sessionId });
     setTwoFactorFlag(user.id, true, user.id);
     audit(user, '2FA_ENABLED', 'USER', user.id, 'SECURITY', `تفعيل التحقق بخطوتين للحساب ${user.fullName}`, req.ip);
     res.json({ success: true });
@@ -386,6 +397,7 @@ export function authenticationRouter(options: {
       }
       db.setTotp(user.id, null, false);
       db.deleteUserSessions(user.id, req.auth!.sessionId);
+      changeBus.emit('session-revoked', { userId: user.id, exceptSessionId: req.auth!.sessionId });
       setTwoFactorFlag(user.id, false, user.id);
       audit(user, '2FA_DISABLED', 'USER', user.id, 'SECURITY', `إلغاء التحقق بخطوتين للحساب ${user.fullName}`, req.ip);
       res.json({ success: true });
@@ -393,13 +405,14 @@ export function authenticationRouter(options: {
   );
 
   /** Admin recovery when a user loses their authenticator device. */
-  app.post('/api/v1/users/:id/2fa/reset', requirePermission('users.suspend_delete'), (req: ApiRequest, res) => {
-    const target = db.getRow('users', req.params.id)?.d as User | undefined;
-    if (!target) throw new HttpError(404, 'المستخدم غير موجود');
-    const denied = accountSecurityAdminError(req.auth!, target, loadRoles(db), departmentsOf(db.getRow('settings', 'singleton')?.d));
-    if (denied) throw new HttpError(403, denied);
+  app.post('/api/v1/users/:id/2fa/reset', requirePermission('users.suspend_delete'), accountSecurityLimiter, (req: ApiRequest, res) => {
+    const target = manageableAccount(req);
+    if (target.id === req.auth!.user.id) {
+      throw new HttpError(403, 'لإلغاء التحقق بخطوتين لحسابك استخدم إعدادات الأمان في حسابك.');
+    }
     db.setTotp(target.id, null, false);
     db.deleteUserSessions(target.id);
+    changeBus.emit('session-revoked', { userId: target.id });
     setTwoFactorFlag(target.id, false, req.auth!.user.id);
     audit(req.auth!.user, '2FA_RESET', 'USER', target.id, 'SECURITY', `إلغاء التحقق بخطوتين للمستخدم ${target.fullName} من قبل الإدارة`, req.ip);
     res.json({ success: true });

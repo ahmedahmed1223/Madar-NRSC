@@ -343,7 +343,7 @@ const PersonPicker: React.FC<{ isOpen: boolean; onClose: () => void; users: User
         <ul className="space-y-1">
           {list.map((u) => (
             <li key={u.id}>
-              <button type="button" onClick={() => onPick(u.id)} className="w-full text-right flex items-center gap-3 px-3 py-2 rounded-xl border border-transparent hover:bg-slate-50 hover:border-slate-200">
+              <button type="button" onClick={() => onPick(u.id)} className="w-full text-start flex items-center gap-3 px-3 py-2 rounded-xl border border-transparent hover:bg-slate-50 hover:border-slate-200">
                 <Avatar src={u.avatarUrl} name={u.fullName} className="w-9 h-9 rounded-full shrink-0 text-xs" />
                 <span className="min-w-0">
                   <span className="block text-sm font-bold text-slate-900 truncate">{u.fullName}</span>
@@ -482,7 +482,7 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
                 onGone();
                 return true;
               })}
-              className="min-h-11 px-4 rounded-xl border border-rose-200 text-rose-700 text-sm font-bold ml-auto"
+              className="min-h-11 px-4 rounded-xl border border-rose-200 text-rose-700 text-sm font-bold me-auto"
             >
               حذف المجموعة
             </button>
@@ -496,7 +496,7 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, onClose, currentUser, user
                 onGone();
                 return true;
               })}
-              className="min-h-11 px-4 rounded-xl border border-rose-200 text-rose-700 text-sm font-bold ml-auto"
+              className="min-h-11 px-4 rounded-xl border border-rose-200 text-rose-700 text-sm font-bold me-auto"
             >
               مغادرة المجموعة
             </button>

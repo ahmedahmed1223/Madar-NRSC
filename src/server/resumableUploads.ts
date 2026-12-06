@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type ErrorRequestHandler, type Request } from 'express';
 import { newId } from '../shared/ids';
-import { ALLOWED_UPLOAD_TYPES, MEDIA_FILE_URL_PREFIX, sendErrorAfterDrain, type StagedUploadPersistence, UploadError, uploadsDir } from './uploads';
+import { ALLOWED_UPLOAD_TYPES, assertSafeUploadContent, MEDIA_FILE_URL_PREFIX, sendErrorAfterDrain, type StagedUploadPersistence, UploadError, uploadsDir } from './uploads';
 import type { NewsroomDatabase, UploadRecord } from './db';
 import { logger } from './logger';
 import type { MediaStoragePlace } from '../shared/storage';
@@ -228,6 +228,14 @@ export function createResumableUploadRouter(
     // A prior attempt may have moved the bytes before its database insert completed.
     const awaitingRegistration = staged ? part : target;
     if (!fs.existsSync(awaitingRegistration) || fs.statSync(awaitingRegistration).size !== stage.size) throw new UploadError(409, 'لم يكتمل رفع الملف بعد');
+    try {
+      await assertSafeUploadContent(awaitingRegistration, stage.size);
+    } catch (error) {
+      if (error instanceof UploadError && error.status === 415) {
+        try { removeStage(stage.id); } catch { /* ignore cleanup errors */ }
+      }
+      throw error;
+    }
     const record: UploadRecord = { id: stage.id, storedName, originalName: stage.originalName, mimeType: stage.mimeType, sizeBytes: stage.size, uploadedBy: stage.owner, scope: 'media', createdAt: new Date().toISOString() };
     const destination = persistence?.();
     let completed: UploadRecord;

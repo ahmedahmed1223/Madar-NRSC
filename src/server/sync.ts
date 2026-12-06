@@ -4,7 +4,8 @@ import { operationalReport } from './operationalReports';
 import { collectWork } from '../shared/workload';
 import { taskCategoriesOf } from '../shared/taskCustomization';
 
-import { EventEmitter } from 'events';
+import { changeBus } from './changeBus';
+export { changeBus };
 import { createHash } from 'node:crypto';
 import { APPEND_ONLY_COLLECTIONS, COLLECTION_NAMES, CollectionName, ENTITY_ID_PATTERN, EntityRow, LOG_BOOTSTRAP_LIMIT, COLLECTION_PAGE_LIMIT, PAGED_BOOTSTRAP_COLLECTIONS, PAGED_BOOTSTRAP_LIMIT, MESSAGE_BOOTSTRAP_LIMIT, MESSAGE_BOOTSTRAP_SCAN, SINGLETON_ID, SyncOp, SyncOpResult, isPrivateRecord } from '../shared/collections';
 import { buildAuthContext, type AuthContext } from './auth';
@@ -58,10 +59,6 @@ function encodeCollectionCursor(position: CollectionPagePosition): string {
   return `${position.position}~${position.id}`;
 }
 export const MAX_CHANGES_PER_POLL = 5000;
-
-/** Broadcasts the latest revision to connected browsers (SSE). */
-export const changeBus = new EventEmitter();
-changeBus.setMaxListeners(0);
 
 export const SSE_REV_COALESCE_MS = 80;
 

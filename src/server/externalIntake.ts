@@ -55,6 +55,12 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
   const uploading = new Set<string>();
   const maxUpload = Math.min(config.mediaMaxUploadBytes, 256 * 1024 * 1024);
   const denied = (res: express.Response) => res.status(410).json(invalidResponse);
+  const intakeLimiter = createRateLimiter({
+    windowMs: 15 * 60_000,
+    max: 60,
+    key: req => req.ip || 'unknown',
+    message: 'محاولات كثيرة على رابط الرفع، انتظر قليلاً.',
+  });
   router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 
   router.post('/links', requireAuth, createRateLimiter({ windowMs: 60_000, max: 10, key: req => req.auth!.user.id,
@@ -103,7 +109,7 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
     return res.json({ success: true, data: { path, expiresAt, emailed: email === true } });
   });
 
-  router.post('/info', (req, res) => {
+  router.post('/info', intakeLimiter, (req, res) => {
     const found = readTicket(db, req.body.token);
     if (!found) return denied(res);
     const { ticket } = found;
@@ -113,7 +119,7 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
     return res.json({ success: true, data: { kind: ticket.kind, expiresAt: ticket.expiresAt, maxUpload } });
   });
 
-  router.post('/upload', async (req, res) => {
+  router.post('/upload', intakeLimiter, async (req, res) => {
     const token = req.get('X-Madar-Intake');
     const found = readTicket(db, token);
     if (found?.ticket.kind === 'work') {
@@ -196,13 +202,13 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
     } finally { uploading.delete(found.key); }
   });
 
-  router.post('/speed', express.raw({ type: 'application/octet-stream', limit: '256kb' }), (req, res) => {
+  router.post('/speed', intakeLimiter, express.raw({ type: 'application/octet-stream', limit: '256kb' }), (req, res) => {
     const found = readTicket(db, req.get('X-Madar-Intake'));
     if (!found || found.ticket.kind !== 'guest' || !intakeGuestTarget(db, found.ticket)) return denied(res);
     return Buffer.isBuffer(req.body) ? res.json({ success: true, bytes: req.body.length }) : res.status(400).json({ success: false });
   });
 
-  router.post('/guest-result', (req, res) => {
+  router.post('/guest-result', intakeLimiter, (req, res) => {
     const found = readTicket(db, req.body.token);
     if (!found || found.ticket.kind !== 'guest' || !activeUser(db, found.ticket.issuer)) return denied(res);
     const target = intakeGuestTarget(db, found.ticket);
@@ -216,18 +222,24 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
     const ready = camera && microphone && light && uploadMbps >= 2;
     const status = ready ? 'PASSED' : 'FAILED';
     const note = `فحص ذاتي. الكاميرا ${camera ? 'تعمل' : 'تحتاج فحصًا'}، الميكروفون ${microphone ? 'يعمل' : 'يحتاج فحصًا'}، الإضاءة ${light ? 'كافية' : 'ضعيفة'}، الرفع ${uploadMbps.toFixed(1)} Mbps.`;
-    db.transaction(() => {
-      if (target.kind === 'episode') {
-        const guests = (target.episode.guests || []).map(guest => guestKey(guest) === found.ticket.guestId ? {
+    const saved = db.transaction(() => {
+      const currentTicket = readTicket(db, req.body.token, true);
+      if (!currentTicket || currentTicket.ticket.kind !== 'guest' || !activeUser(db, currentTicket.ticket.issuer)) return false;
+      const currentTarget = intakeGuestTarget(db, currentTicket.ticket);
+      if (!currentTarget) return false;
+      if (currentTarget.kind === 'episode') {
+        const guests = (currentTarget.episode.guests || []).map(guest => guestKey(guest) === currentTicket.ticket.guestId ? {
           ...guest, technicalCheckStatus: status, technicalCheckAt: now, technicalCheckNote: note,
         } : guest);
-        db.writeRow('episodes', target.row.id, { ...target.episode, guests, updatedAt: now }, target.row.p, null);
+        db.writeRow('episodes', currentTarget.row.id, { ...currentTarget.episode, guests, updatedAt: now }, currentTarget.row.p, null);
       } else {
-        const remoteGuest = { ...target.story.remoteGuest, check: { status, at: now, note } };
-        db.writeRow('bulletinStories', target.row.id, { ...target.story, remoteGuest, updatedAt: now }, target.row.p, null);
+        const remoteGuest = { ...currentTarget.story.remoteGuest, check: { status, at: now, note } };
+        db.writeRow('bulletinStories', currentTarget.row.id, { ...currentTarget.story, remoteGuest, updatedAt: now }, currentTarget.row.p, null);
       }
-      db.setMeta(found.key, JSON.stringify({ ...found.ticket, usedAt: now }));
+      db.setMeta(currentTicket.key, JSON.stringify({ ...currentTicket.ticket, usedAt: now }));
+      return true;
     });
+    if (!saved) return denied(res);
     changeBus.emit('rev', db.currentRev());
     return res.json({ success: true, ready });
   });

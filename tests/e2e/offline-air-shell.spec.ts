@@ -80,12 +80,14 @@ test('prepared shell opens offline and restores durable local operation after re
     await unlock();
     await expect(page.getByRole('heading', { name: packet.show.title, exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'تشغيل محلي', exact: true }).click();
-    await expect(page.locator('footer output')).toContainText('RUNNING');
+    await expect(page.locator('footer output')).toContainText('قيد البث المحلي');
+    await expect(page.locator('footer output')).toHaveAttribute('data-status', 'RUNNING');
     await page.getByRole('button', { name: 'إيقاف مؤقت', exact: true }).click();
-    await expect(page.locator('footer output')).toContainText('PAUSED');
+    await expect(page.locator('footer output')).toContainText('متوقف مؤقتًا');
+    await expect(page.locator('footer output')).toHaveAttribute('data-status', 'PAUSED');
     await page.reload();
     await unlock();
-    await expect(page.locator('footer output')).toContainText('PAUSED');
+    await expect(page.locator('footer output')).toContainText('متوقف مؤقتًا');
     for (let index = 0; index < packet.show.segments.length; index++) {
       await page.getByLabel('الفقرة المعروضة', { exact: true }).selectOption(String(index));
       await expect(page.getByRole('heading', { level: 2, name: packet.show.segments[index].title, exact: true })).toBeVisible();

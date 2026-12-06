@@ -90,7 +90,7 @@ export const NewsStoryFields: React.FC<NewsStoryFieldsProps> = ({
                     <button
                       type="button"
                       onClick={handleCopyTitle}
-                      className="text-2xs text-slate-500 hover:text-blue-600 flex items-center gap-1 bg-slate-100 hover:bg-blue-50 min-h-6 px-2 py-0.5 rounded transition-colors"
+                      className="text-2xs text-slate-500 hover:text-blue-600 flex items-center gap-1 bg-slate-100 hover:bg-blue-50 min-h-11 px-3 py-1 rounded transition-colors"
                       title="نسخ العنوان"
                     >
                       {copiedTitle ? <Check className="w-3 h-3 text-emerald-700" /> : <Copy className="w-3 h-3" />}
