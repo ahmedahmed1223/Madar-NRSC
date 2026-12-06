@@ -13,7 +13,7 @@ test('creates an assignment in free mode and keeps the draft when reviewing it',
     await expect(page.getByRole('alert')).toContainText('أدخل عنوان المهمة');
 
     const title = `تكليف حر ${Date.now()}`;
-    await page.getByLabel('عنوان المهمة').fill(title);
+    await page.getByRole('region', { name: 'معالج التكليف', exact: true }).getByRole('textbox', { name: /عنوان المهمة/ }).fill(title);
     await page.getByRole('button', { name: 'التالي', exact: true }).click();
     await page.getByLabel('المسؤول المكلّف').selectOption('usr-6');
     await page.getByLabel('درجة الأولوية').selectOption('HIGH');
@@ -39,7 +39,7 @@ test('prefills the program in its assignment wizard and recovers the draft for t
     const program = await (await page.request.get('/api/v1/data')).json().then(data =>
       data.collections.programs.find((row: { id: string }) => row.id === 'prg-1').d);
     await page.getByRole('button', { name: 'معالج التكليف', exact: true }).click();
-    const titleInput = page.getByLabel('عنوان المهمة');
+    const titleInput = page.getByRole('region', { name: 'معالج التكليف', exact: true }).getByRole('textbox', { name: /عنوان المهمة/ });
     await expect(titleInput).toHaveValue(program.name);
     await expect(page.getByLabel('المحتوى المرتبط')).toHaveValue('prg-1');
     const title = `متابعة إعداد البرنامج ${Date.now()}`;
@@ -112,7 +112,7 @@ test('cancels a contextual assignment after confirmation and discards its recove
     await page.goto('/programs/prg-1');
     const add = page.getByRole('button', { name: 'معالج التكليف', exact: true });
     await add.click();
-    const title = page.getByLabel('عنوان المهمة');
+    const title = page.getByRole('region', { name: 'معالج التكليف', exact: true }).getByRole('textbox', { name: /عنوان المهمة/ });
     const original = await title.inputValue();
     const changes = 'تكليف تجريبي غير مطلوب';
     await title.fill(changes);

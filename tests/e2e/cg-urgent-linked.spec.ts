@@ -137,6 +137,7 @@ for (const identityMode of ['linked', 'service'] as const) {
       await air.getByRole('button', { name: 'تصحيح النص على الهواء' }).click();
       await expect(page.getByRole('textbox', { name: 'عنوان القالب', exact: true })).toHaveValue('نص الجسر الأول');
       await page.keyboard.press('Escape');
+      await expect(text).toHaveCount(0);
       await air.getByRole('button', { name: 'مؤقت خروج العاجل' }).click();
       await expect(page.getByRole('button', { name: 'مراجعة المؤقّت' })).toBeEnabled();
       expect(errors).toEqual([]);

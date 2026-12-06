@@ -85,6 +85,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   }, [stationId, target, verifyManual]);
   const valid = useRef(false);
   const tokenGeneration = useRef(0);
+  const applyInFlight = useRef(false);
   valid.current = ready;
   useEffect(() => () => { valid.current = false; tokenGeneration.current++; }, []);
   useEffect(() => {
@@ -97,6 +98,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
 
   const request = (work: (current: () => boolean) => Promise<void>, applying = false) => operation.run(async () => {
     const generation = ++tokenGeneration.current;
+    applyInFlight.current = applying;
     const current = () => valid.current && generation === tokenGeneration.current;
     try {
       await verify();
@@ -108,7 +110,7 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         throw new Error(applying && (!(error instanceof ApiError) || error.code === 'cg_uncertain') ? uncertain : controlError(error));
       }
     } finally {
-      await refresh();
+      try { await refresh(); } finally { applyInFlight.current = false; }
     }
   });
   const path = '/urgent/layers/' + scene.layer;
@@ -232,7 +234,12 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
     <CgError error={operation.error} />
     <Modal isOpen={Boolean(active && canEdit && canAir && !activeRun && !reviewExpired)} maxWidth="lg"
       title={active?.label ?? 'التحكم بالعاجل'} subtitle={'الطبقة ' + scene.layer + ' · ' + (scene.name || scene.key)}
-      onClose={() => { if (!operation.busy) { setAction(undefined); setReview(undefined); } }}>
+      onClose={() => {
+        if (applyInFlight.current) return;
+        tokenGeneration.current++;
+        setAction(undefined);
+        setReview(undefined);
+      }}>
       <div className="space-y-3 text-sm">
         {operation.busy && <p role="status">جارٍ التحقق من المشهد…</p>}
         {action === 'text' && !!fields.length && <form className="space-y-3" onSubmit={event => { event.preventDefault(); previewText(); }}>
