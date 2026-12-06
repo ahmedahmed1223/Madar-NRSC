@@ -356,7 +356,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     if (origin) navigateTo.emit(origin);
   };
 
-  const location = assignmentLocationLabels(apiService.getSettings());
+  const location = assignmentLocationLabels(apiService.getSettings(), apiService.getUsers());
   const selectedDeadline = dueDate ? Date.parse(fromLocalInputValue(dueDate)) : NaN;
   const pastDueOpenTask = Number.isFinite(selectedDeadline) && selectedDeadline < now && !isTaskClosed(status);
 

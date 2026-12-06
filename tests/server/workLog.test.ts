@@ -338,7 +338,9 @@ it('credits photography work once, validates delivery and scopes crew, equipment
     expect(resources.rows.map((row: { id: string }) => row.id)).toContain('camera-local');
     expect(resources.rows.map((row: { id: string }) => row.id)).not.toContain('camera-outside');
     const departmentsResponse = (await staff.get(api + '/sources').query({ kind: 'department' }).expect(200)).body;
-    expect(departmentsResponse.rows).toEqual([{ id: 'camera-gaza', title: 'الإنتاج الميداني' }]);
+    expect(departmentsResponse.rows).toEqual([{ id: 'camera-gaza', title: 'الإنتاج الميداني', trail: 'محطة غزة' }]);
+    const byLocation = (await staff.get(api + '/sources').query({ kind: 'department', q: 'محطة غزة' }).expect(200)).body;
+    expect(byLocation.rows).toEqual(departmentsResponse.rows);
     const taskSources = (await staff.get(api + '/sources').query({ kind: 'task', q: 'تصوير تقرير', context: 'photography' }).expect(200)).body;
     expect(taskSources.rows).toContainEqual({ id: 'photo-job', title: 'تصوير تقرير', path: '/tasks/photo-job', prefill: {
       title: 'تصوير تقرير', description: 'تصوير لقاء قصير', priority: 'عالية',

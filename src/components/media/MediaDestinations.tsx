@@ -1,3 +1,4 @@
+import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { useEffect, useRef, useState } from 'react';
 import { Bell, Download, FolderInput, FolderOutput, History, Folder, FolderPlus, Pencil, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
 import { Modal } from '../common/Modal';
@@ -140,6 +141,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
     }
     return [...scope].some(id => storageDestinationServesStation(destination, id));
   }) : [];
+  const labelDepartment = createDepartmentLabeler();
   const departments = isAdmin && recipientType === 'department' && destination ? departmentsOf(settings)
     .filter(item => !item.archived && (!item.stationIds?.length || item.stationIds.some(id => storageDestinationServesStation(destination, id)))) : [];
 
@@ -274,7 +276,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
             <select className={input} value={recipientId} onChange={event => setRecipientId(event.target.value)}>
               <option value="">اختر…</option>
               {users.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}
-              {departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}
+              {departments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}
             </select>
           </label>}
           <label className="grid gap-1 text-sm">كلمات في اسم الملف

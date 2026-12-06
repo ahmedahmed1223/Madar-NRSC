@@ -1,3 +1,4 @@
+import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { StorageAccountsPanel, type StorageAccountOption } from './StorageAccountsPanel';
 import { useEffect, useState, type Ref } from 'react';
 import { FolderTree, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
@@ -35,6 +36,7 @@ function UploadDefaultFields({ value, onChange, departments, disabled }: {
   departments: UploadDepartment[];
   disabled: boolean;
 }) {
+  const labelDepartment = createDepartmentLabeler();
   return <fieldset disabled={disabled} className="grid min-w-0 gap-2 rounded-lg border border-slate-200 px-3 py-2 sm:grid-cols-2">
     <legend className="px-1 text-sm font-semibold text-slate-900">توجيه عمليات الرفع الجديدة</legend>
     <label className="grid min-w-0 gap-1 text-sm">
@@ -52,7 +54,7 @@ function UploadDefaultFields({ value, onChange, departments, disabled }: {
       القسم
       <select className={input} required value={value.uploadDepartmentId ?? ''} onChange={event => onChange({ ...value, uploadDepartmentId: event.target.value })}>
         <option value="">اختر القسم</option>
-        {departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}
+        {departments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}
       </select>
     </label>}
     <p className="text-xs text-slate-600 sm:col-span-2">يحل هذا التعيين محل الافتراضي الحالي للنطاق نفسه عند الحفظ. تبقى الملفات في مجلداتها.</p>

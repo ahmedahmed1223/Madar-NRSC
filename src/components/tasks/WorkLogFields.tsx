@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ExternalLink, Maximize2, Plus, X } from 'lucide-react';
+import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { apiFetch } from '../../services/http';
 import { normalizeWorkLogTags, WORK_LOG_LONG_TEXT_MAX, WORK_LOG_REFERENCE_LIST_MAX, WORK_LOG_TAG_MAX, WORK_LOG_TAGS_MAX, type WorkLogFieldValue, type WorkLogSource } from '../../shared/workLogBatch';
 import { WORK_LOG_NO_REFERENCE, WORK_LOG_NO_REFERENCE_LABEL, type WorkLogField, type WorkLogReferenceKind } from '../../shared/workLogTemplates';
@@ -150,6 +151,7 @@ function RecordPicker({ kind, label, value, employeeId, required, allowNoReferen
   const [categoryId, setCategoryId] = useState('');
   const [options, setOptions] = useState<ReferenceOptions>();
   const departmentId = referenceContext?.departmentId ?? departmentFilter;
+  const labelDepartment = createDepartmentLabeler();
   const dated = workLogReferenceHasPeriod(kind);
   const invalidPeriod = dated && !!focusFilter.from && !!focusFilter.to && focusFilter.from > focusFilter.to;
   const query = invalidPeriod ? '' : new URLSearchParams({ kind, q: term.trim(),
@@ -197,7 +199,7 @@ function RecordPicker({ kind, label, value, employeeId, required, allowNoReferen
         <label className="grid min-w-0 gap-1 text-xs font-semibold">{kind === 'employee' ? 'قسم الموظف' : 'قسم المحدد'}
           <select aria-label={(kind === 'employee' ? 'قسم الموظف — ' : 'قسم المحدد — ') + label.replace(/ \*$/, '')} className={input} value={departmentFilter} onChange={event => setDepartmentFilter(event.target.value)}>
             <option value="">كل الأقسام المتاحة</option>
-            {options.departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}
+            {options.departments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}
           </select>
         </label>}
       {kind === 'workFocus' && (!!options.categories?.length || categoryId) && <label className="grid min-w-0 gap-1 text-xs font-semibold">تصنيف المحدد

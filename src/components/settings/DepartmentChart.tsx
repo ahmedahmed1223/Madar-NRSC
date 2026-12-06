@@ -1,10 +1,11 @@
 import { useId, useState } from 'react';
-import { Check, GitBranch, MapPin, Move, Plus, UserRound } from 'lucide-react';
-import { departmentHead, departmentStationIds, MAX_DEPARTMENTS, type Department } from '../../shared/departments';
+import { Building2, Check, GitBranch, MapPin, Move, Plus, UserRound } from 'lucide-react';
+import { departmentHead, departmentLocationLabel, MAX_DEPARTMENTS, type Department } from '../../shared/departments';
+import type { Station } from '../../shared/stations';
 
 interface Props {
   departments: Department[];
-  stations: readonly { id: string; name: string }[];
+  stations: readonly Station[];
   users: readonly { id: string; fullName: string }[];
   visibleIds?: ReadonlySet<string>;
   editor?: {
@@ -46,20 +47,24 @@ export function DepartmentChart({ departments, stations, users, editor, visibleI
 
   const describe = (department: Department) => {
     const name = department.name.trim() || 'قسم جديد';
-    const stationIds = departmentStationIds(department, departments);
-    const locations = stationIds?.map(id => stations.find(s => s.id === id)?.name || id).join('، ');
-    const scope = stationIds ? locations || 'خارج نطاق المحطات' : 'كل المحطات';
+    const directSite = !department.parentId && department.stationIds?.length === 1
+      ? stations.find(station => station.id === department.stationIds?.[0]) : undefined;
+    const location = departmentLocationLabel(department, departments, stations);
+    const scope = directSite ? 'يتبع ' + location : 'النطاق: ' + location;
+    const LocationIcon = directSite && directSite.kind !== 'field' ? Building2 : MapPin;
     const head = departmentHead(department.id, departments);
     const person = users.find(user => user.id === head);
-    return { name, scope, headName: person?.fullName || (head ? 'حساب غير نشط' : 'بلا رئيس محدد') };
+    return { name, scope, LocationIcon, headName: person?.fullName || (head ? 'حساب غير نشط' : 'بلا رئيس محدد') };
   };
   const sourceDetails = source && describe(source);
 
   const renderBranch = (department: Department, parent?: Department, across = false, depth = 0) => {
-    const { name, scope, headName } = describe(department);
+    const { name, scope, LocationIcon, headName } = describe(department);
     const reports = children.get(department.id);
     const current = selected?.id === department.id;
     const compactLink = depth > 3;
+    const parentOutsideBranch = !parent && departments.find(item => item.id === department.parentId);
+    const namedParent = compactLink ? parent : parentOutsideBranch;
     const unavailable = !!source && (
       department.archived || source.parentId === department.id || !editor?.parents.some(p => p.id === department.id)
     );
@@ -71,9 +76,9 @@ export function DepartmentChart({ departments, stations, users, editor, visibleI
           <span className="min-w-0 wrap-anywhere">{name}{department.archived && ' (مؤرشف)'}</span>
           {current && <Check size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-blue-700" />}
         </span>
-        {compactLink && parent && <span className="mt-0.5 block text-xs leading-5 text-slate-700">يتبع {describe(parent).name}</span>}
+        {namedParent && <span className="mt-0.5 block text-xs leading-5 text-slate-700">يتبع قسم {describe(namedParent).name}</span>}
         <span className="mt-1 flex items-start gap-1.5 text-xs leading-5 text-slate-700">
-          <MapPin size={14} aria-hidden="true" className="mt-0.5 shrink-0" />{scope}
+          <LocationIcon size={14} aria-hidden="true" className="mt-0.5 shrink-0" />{scope}
         </span>
         <span className="flex items-start gap-1.5 text-xs leading-5 text-slate-600">
           <UserRound size={14} aria-hidden="true" className="mt-0.5 shrink-0" />{headName}
