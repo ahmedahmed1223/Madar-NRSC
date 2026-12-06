@@ -267,7 +267,7 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
             </div>
 
             {/* Simulated Lower Third */}
-            <div className="bg-slate-950/90 border-r-4 border-blue-600 px-3 py-2 rounded-l-lg max-w-md shadow-2xl animate-in slide-in-from-bottom-2">
+            <div className="theme-fixed bg-slate-950/90 border-s-4 border-blue-600 px-3 py-2 rounded-e-lg max-w-md shadow-2xl">
               {activeTab === 'GUEST' && (
                 <>
                   <div className="text-white text-xs font-bold tracking-wide">

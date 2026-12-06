@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 import { logger } from '../../src/server/logger';
@@ -52,7 +53,7 @@ it('checks and downloads the selected snapshot without changing the live databas
   expect(downloaded.headers['content-disposition']).toContain(name);
   expect(downloaded.headers['cache-control']).toBe('no-store');
   expect(downloaded.body).toEqual(fs.readFileSync(path.join(server.db.backupsDir, name)));
-  expect(downloaded.body).not.toEqual(server.db.serialize());
+
   // One confirmation, one download; and it is in the audit trail.
   expect((await admin.post('/api/v1/db/backups/download').set('X-NRCS-Client', 'web').send({ fileName: name, confirmationToken: token })).status).toBe(401);
   expect(server.db.listCollection('auditLogs').some((r) => r.d.actionType === 'DB_BACKUP_DOWNLOAD' && r.d.targetId === name)).toBe(true);
@@ -63,6 +64,32 @@ it('checks and downloads the selected snapshot without changing the live databas
   expect(status.status).toBe(200);
   // Nothing but the audit trail of the download changed.
   expect(server.db.changesSince(before, 1000).rows.every((r) => r.c === 'auditLogs')).toBe(true);
+});
+
+it('exports a portable SQLite file without serializing the database in memory', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const headers = { 'X-NRCS-Client': 'web' };
+  const confirm = await admin.post('/api/v1/db/confirm-operation').set(headers)
+    .send({ action: 'export', password: 'Madar@Demo2026' }).expect(200);
+  const serialize = vi.spyOn(Database.prototype, 'serialize').mockImplementation(() => {
+    throw new Error('Database exports must stream from a staged snapshot');
+  });
+  try {
+    const result = await admin.post('/api/v1/db/export').set(headers)
+      .send({ confirmationToken: confirm.body.data.token }).buffer(true).parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on('data', chunk => chunks.push(Buffer.from(chunk)));
+        response.on('end', () => callback(null, Buffer.concat(chunks)));
+        response.on('error', callback);
+      }).expect(200);
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.body.subarray(0, 16).toString()).toBe('SQLite format 3\u0000');
+    expect(Number(result.headers['content-length'])).toBe(result.body.length);
+    expect(serialize).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(fs.readdirSync(path.join(server.dir, 'backup-staging'))).toEqual([]));
+  } finally {
+    serialize.mockRestore();
+  }
 });
 
 it('reports missing or overdue backups and a failed delivery independently', async () => {
@@ -106,17 +133,16 @@ it('schedules from the last complete delivery instead of resetting the interval 
 it('records a real snapshot write failure without exposing its raw error', async () => {
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
   const failure = new Error('password=do-not-export');
-  const write = server.db.engine === 'postgresql'
-    ? vi.spyOn(fs.promises, 'writeFile').mockRejectedValueOnce(failure)
-    : vi.spyOn((server.db as any).db, 'backup').mockRejectedValueOnce(failure);
+  const stage = vi.spyOn(fs.promises, 'open').mockRejectedValueOnce(failure);
   try {
     const response = await admin.post('/api/v1/db/backups').set('X-NRCS-Client', 'web');
     expect(response.status).toBe(500);
     expect(JSON.stringify(response.body)).not.toContain('do-not-export');
     const status = await admin.get('/api/v1/db/backup-status');
     expect(status.body.data.lastAttempt.status).toBe('failed');
+    expect(fs.readdirSync(server.db.backupsDir)).toEqual([]);
     const errors = await admin.get('/api/v1/db/errors');
     expect(errors.body.data.entries[0].message).toBe('manual backup failed');
     expect(JSON.stringify(errors.body)).not.toContain('do-not-export');
-  } finally { write.mockRestore(); }
+  } finally { stage.mockRestore(); }
 });

@@ -197,7 +197,6 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const guests = useCollection(['guests', 'episodes'], () => apiService.getGuests());
   const tasks = useCollection(['tasks'], () => apiService.getTasks());
   const mediaAssets = useCollection(['media'], () => apiService.getMediaAssets());
-  const auditLogs = useCollection(['auditLogs'], () => apiService.getAuditLogs());
   const categories = useCollection(['categories'], () => apiService.getCategories());
   const sources = useCollection(['sources'], () => apiService.getNewsSources());
   const wires = useCollection(['wires', 'sources'], () => apiService.getWires());
@@ -1285,7 +1284,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
 
             {activeNav === 'trash' && <TrashView focusId={focusId} user={currentUser} onOpen={openLink} />}
-            {activeNav === 'audit' && <AuditLogsView logs={auditLogs} />}
+            {activeNav === 'audit' && <AuditLogsView />}
 
             {activeNav === 'users' && (
               <UsersView currentUser={currentUser} sessionsSelected={focusId === 'sessions'}

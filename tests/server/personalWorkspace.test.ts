@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 
 type Agent = Awaited<ReturnType<typeof loginAgent>>;
@@ -114,4 +114,39 @@ it('scopes offline workspace identity to the session when work log access is dis
   expect(metadata.headers['cache-control']).toBe('no-store');
   await employee.get('/api/v1/work-log').expect(403);
   await employee.get('/api/v1/work-log/mine').query({ metadataOnly: '1', offlineReferences: '1' }).expect(403);
+});
+
+it.skipIf(!process.env.POSTGRES_TEST_URL)('commits private PostgreSQL writes asynchronously and rejects a competing edit', async () => {
+  const fixture = await createTestServer({ DATABASE_ENGINE: 'postgresql' });
+  try {
+    const firstDevice = await loginAgent(fixture.app, 'reporter@akhbar.tv');
+    const secondDevice = await loginAgent(fixture.app, 'reporter@akhbar.tv');
+    const writeRow = fixture.db.writeRow.bind(fixture.db);
+    vi.spyOn(fixture.db, 'writeRow').mockImplementation((...args) => {
+      if (args[0] === 'personalNotes' || args[0] === 'personalTasks') throw new Error('Private sync used the blocking writer');
+      return writeRow(...args);
+    });
+    const note = { c: 'personalNotes', id: 'concurrent-note', op: 'upsert', d: { title: 'نص أولي', body: '' } };
+    const original = await change(firstDevice, note);
+    expect(original.ok).toBe(true);
+    const results = await Promise.all([firstDevice, secondDevice].map((device, index) => change(device, {
+      ...note, baseV: original.row.v, d: { ...note.d, title: 'تعديل ' + index },
+    })));
+    expect(results.filter(result => result.ok)).toHaveLength(1);
+    expect(results.find(result => !result.ok)).toMatchObject({ code: 'CONFLICT', current: { v: original.row.v + 1 } });
+    expect(fixture.db.getRow('personalNotes', note.id)?.v).toBe(original.row.v + 1);
+
+    const commit = fixture.db.commitPersonalMutation.bind(fixture.db);
+    const revoke = vi.spyOn(fixture.db, 'commitPersonalMutation').mockImplementationOnce((...args) => {
+      fixture.db.deleteUserSessions(args[2]);
+      return commit(...args);
+    });
+    const refused = await change(firstDevice, { ...note, id: 'note-revoked-session' });
+    expect(revoke).toHaveBeenCalledOnce();
+    expect(refused).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    expect(fixture.db.getRow('personalNotes', 'note-revoked-session')).toBeNull();
+
+  } finally {
+    fixture.close();
+  }
 });

@@ -13,6 +13,8 @@
     "src/server/storedSecrets.ts",
     "src/server/announcementHtml.ts",
     "src/server/sqlConsole.ts",
-    "src/shared/assignedWork.ts"
+    "src/shared/assignedWork.ts",
+    "src/shared/setup.ts",
+    "src/build/appAssetsManifest.ts"
   ]
 }

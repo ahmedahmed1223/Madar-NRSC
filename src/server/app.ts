@@ -1,3 +1,4 @@
+import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { EDIT_LOCK_LABELS, isLockActive, parseEditLockId } from '../shared/collections';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
 import { mediaProjectsRouter } from './mediaProjectsRouter';
@@ -57,7 +58,8 @@ import { bulletinImportRouter } from './bulletinImportRouter';
 import { mediaUploadPersistence, queueCopiesForUpload, registerStorageRoutes, sendStoredFile } from './storage';
 import path from 'path';
 import fs from 'fs';
-import { accountSecurityAdminError } from './permissionChanges';
+import { accountSecurityAdminError, accountStationError } from './permissionChanges';
+import { StoredSecretConfigurationError } from './storedSecrets';
 import {
   CSRF_HEADER,
   buildAuthContext,
@@ -364,12 +366,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   // Signs a colleague out of every device (a lost phone, a shared computer left open).
   app.post('/api/v1/admin/sessions/revoke', requirePermission('users.suspend_delete'), (req: ApiRequest, res) => {
     const target = db.getRow('users', String(req.body?.userId || ''))?.d as User | undefined;
-    if (!target) throw new HttpError(404, 'المستخدم غير موجود');
-    const denied = accountSecurityAdminError(req.auth!, target, loadRoles(db), departmentsOf(db.getRow('settings', SINGLETON_ID)?.d));
+    if (!target || target.deletedAt) throw new HttpError(404, 'المستخدم غير موجود');
+    const auth = req.auth!;
+    const settings = db.getRow('settings', SINGLETON_ID)?.d;
+    const denied = accountStationError(auth.user, target, settings)
+      ?? accountSecurityAdminError(auth, target, loadRoles(db), departmentsOf(settings));
     if (denied) throw new HttpError(403, denied);
     // My own other devices are signed out; this one stays.
-    db.deleteUserSessions(target.id, target.id === req.auth!.user.id ? req.auth!.sessionId : undefined);
-    audit(req.auth!.user, 'SESSIONS_REVOKED', 'USER', target.id, 'SECURITY', `إنهاء كل جلسات: ${target.fullName}`, req.ip);
+    db.deleteUserSessions(target.id, target.id === auth.user.id ? auth.sessionId : undefined);
+    audit(auth.user, 'SESSIONS_REVOKED', 'USER', target.id, 'SECURITY', `إنهاء كل جلسات: ${target.fullName}`, req.ip);
     res.json({ success: true });
   });
 
@@ -434,7 +439,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     if (!record) throw new HttpError(404, 'الملف غير موجود');
     // Prevent execution and recheck authorization before reusing a cached asset.
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
-    const download = req.query.download === '1';
+    const download = req.query.download === '1' || record.mimeType.split(';', 1)[0].trim().toLowerCase() === 'application/pdf';
     res.setHeader('Cache-Control', download ? 'private, no-store, no-transform' : record.scope === 'legacy' ? 'private, no-store' : 'private, no-cache');
     const trackDownload = download && req.method === 'GET';
     let streamedBytes: number | undefined;
@@ -546,7 +551,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   });
 
   app.use('/api/v1/announcements', announcementsRouter(db, () => changeBus.emit('rev', db.currentRev())));
-  app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message)));
+  app.use('/api/v1/data', dataReadRouter(() => db.dbId, sync, (status, message) => new HttpError(status, message),
+    sessionMiddleware(db, config), passwordChangeGuard(db)));
 
   app.get('/api/v1/saved-news-filters', requireAuth, requireModule('news'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -598,7 +604,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true, dbId: db.dbId, ...sync.changes(req.auth!, since, access) });
   });
 
-  app.post('/api/v1/data/sync', requireAuth, (req, res) => {
+  app.post('/api/v1/data/sync', requireAuth, async (req, res) => {
     const ops = req.body?.ops;
     if (req.get('X-Madar-Upload-Owner') !== undefined || req.get('X-Madar-Upload-Database') !== undefined) {
       try { checkFieldUploadOwner(req, db.dbId); }
@@ -618,7 +624,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
         throw new HttpError(400, 'المجموعة غير متاحة للمزامنة من مساحة العمل الشخصية.');
       }
     }
-    const results = sync.apply(req.auth!, ops as SyncOp[], req.ip);
+    const results = await sync.applyFromRequest(req.auth!, ops as SyncOp[], req.ip);
     res.json({ success: true, rev: db.currentRev(), dbId: db.dbId, results });
   });
 
@@ -1135,8 +1141,19 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // Central error handler: never leak internals to clients.
   app.use('/api', (err: any, req: Request, res: Response, _next: NextFunction) => {
+    if (res.destroyed) return;
+    if (res.headersSent) return _next(err);
+    if (err instanceof DatabaseMaintenanceBusy) {
+      res.setHeader('Retry-After', '5');
+      sendErrorAfterDrain(req, res, 503, { success: false, error: 'قاعدة البيانات مشغولة؛ أعد المحاولة بعد لحظات', code: 'DATABASE_BUSY' });
+      return;
+    }
     if (err instanceof HttpError) {
       sendErrorAfterDrain(req, res, err.status, { success: false, error: err.message, code: err.code });
+      return;
+    }
+    if (err instanceof StoredSecretConfigurationError) {
+      sendErrorAfterDrain(req, res, 409, { success: false, error: err.message, code: 'STORED_SECRETS_KEY_REQUIRED' });
       return;
     }
     if (err?.type === 'entity.too.large') {

@@ -11,7 +11,7 @@ export function OfflineScriptDrafts({ packet, segmentId, draft, onSave }: { pack
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  useEffect(() => { setText(draft?.script ?? plainText(segment.script)); setCurrent(null); setConsent(false); setError(''); }, [segmentId]);
+  useEffect(() => { setText(draft?.script ?? plainText(segment.script)); setCurrent(null); setConsent(false); setError(''); setSaved(false); }, [segmentId]);
   async function request(url: string, body?: unknown) {
     const response = await fetch(url, { cache: 'no-store', ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NRCS-Client': 'web' }, body: JSON.stringify(body) } : {}) });
     const result = await response.json(); if (!response.ok) throw new Error(result.error || 'تعذر الاتصال بالخادم'); return result;

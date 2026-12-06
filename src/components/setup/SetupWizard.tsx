@@ -188,7 +188,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, startAtOrganiz
   const total = SETUP_STEPS.length - 1;
 
   return (
-    <FormPage isOpen={isOpen} onClose={onClose} title="الإعداد السريع للنظام" subtitle={`${done} من ${total} خطوات مكتملة`} maxWidth="6xl">
+    <FormPage isOpen={isOpen} onClose={onClose} title="الإعداد السريع للنظام" subtitle={`اكتمل ${done} من ${total} إعدادات قبل المراجعة النهائية`} maxWidth="6xl">
       <div className="grid gap-6 lg:grid-cols-[15rem_minmax(0,1fr)]">
         <nav aria-label="خطوات الإعداد">
           <div className="lg:hidden mb-2">

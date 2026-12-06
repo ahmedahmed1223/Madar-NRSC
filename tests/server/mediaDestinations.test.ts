@@ -246,6 +246,11 @@ it('shares one destination across stations while enforcing station and role exce
     expect(roleList).toContainEqual(expect.objectContaining({ id: second.body.data.id, excludedRoleIds: ['role-media'] }));
     server.db.writeRow('users', beirutRow.id, { ...beirutRow.d, role: 'ADMIN', stationId: 'beirut' }, beirutRow.p, null);
     await beirut.post(config).set(headers).send({ ...draft, root: 'Shared/Unauthorized' }).expect(403);
+    await beirut.post(config + '/accounts').set(headers).send({}).expect(403);
+    await beirut.post(config + '/accounts/dropbox/members').set(headers).send({}).expect(403);
+    await beirut.put(config + '/accounts/drive-news').set(headers).send({}).expect(403);
+    await beirut.delete(config + '/accounts/drive-news').set(headers).expect(403);
+
   } finally {
     server.db.writeRow('users', beirutRow.id, beirutRow.d, beirutRow.p, null);
     await admin.delete(config + '/' + first.body.data.id).set(headers).expect(200);

@@ -3,6 +3,7 @@ import { matchesQuery } from '../shared/search';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Shield, Search, X, Download } from 'lucide-react';
 import { ActivityLog, AuditLog } from '../types';
+import { useCollection } from '../hooks/useCollection';
 import { Badge } from '../components/common/Badge';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
@@ -12,10 +13,6 @@ import { downloadCsv } from '../services/csvExport';
 import { filterLogRows, logUsers } from '../services/logFilters';
 import { localDateString } from '../shared/dates';
 import { AUDIT_ACTION_LABELS, AUDIT_CATEGORIES, auditCategory, readableAuditDetails, type AuditCategory } from '../shared/auditTrail';
-
-interface AuditLogsViewProps {
-  logs: AuditLog[];
-}
 
 /** Every action the server writes, in Arabic (shared with the server's audit trail). */
 const ACTION_LABELS = AUDIT_ACTION_LABELS;
@@ -42,7 +39,8 @@ const FIELD = 'min-h-11 px-3 bg-white border border-slate-300 rounded-lg text-xs
 
 type LogTab = 'AUDIT' | 'ACTIVITY';
 
-export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ logs = [] }) => {
+export const AuditLogsView: React.FC = () => {
+  const logs = useCollection(['auditLogs'], () => apiService.getAuditLogs());
   const [tab, setTab] = useState<LogTab>('AUDIT');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedAction, setSelectedAction] = useState('ALL');

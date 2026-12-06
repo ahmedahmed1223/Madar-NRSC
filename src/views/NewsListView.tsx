@@ -564,7 +564,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         </section>
       )}
       {selectedIds.length > 0 && (
-          <div className="bg-slate-900 text-white px-4 py-3 rounded-lg flex flex-wrap items-center justify-between gap-4 text-xs shadow-md animate-fadeIn">
+          <div className="theme-fixed bg-slate-900 text-white px-4 py-3 rounded-lg flex flex-wrap items-center justify-between gap-4 text-xs shadow-md">
           <div className="flex flex-wrap items-center gap-2">
             <span role="status" aria-live="polite" className="font-bold tabular-nums">{bulkSubmitting ? 'جارٍ تأكيد الإجراء...' : `تم تحديد ${countLabel(selectedIds.length, AR.news)}`}</span>
             <button type="button" disabled={bulkSubmitting} onClick={() => setSelectedIds([])} aria-label="إلغاء تحديد الأخبار"

@@ -801,6 +801,7 @@ export function registerStorageRoutes(app: Express, deps: Deps) {
   }));
 
   app.post('/api/v1/storage/gdrive/authorize-url', admin, (req, res) => {
+    if (config.isProduction && !config.appUrl) throw new HttpError(409, 'اضبط عنوان النظام APP_URL قبل ربط Google Drive.');
     if (driveManagedByEnvironment()) throw new HttpError(409, 'مفاتيح Google Drive محددة في إعدادات الخادم ولا تُغيّر من هنا');
     const clientId = str(req.body?.clientId, 300);
     const clientSecret = str(req.body?.clientSecret, 300);

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { createTestServer, loginAgent } from '../helpers';
 import { PostgresReadPool } from '../../src/server/postgres/readPool';
 import { PostgresDatabase } from '../../src/server/postgres/driver';
 import { initializePostgresSchema } from '../../src/server/postgres/schema';
@@ -32,5 +33,50 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('performs concurrent read-only Postgre
     await reader.close();
     writer.exec(`DROP SCHEMA "${schema}" CASCADE`);
     writer.close();
+  }
+});
+
+it.skipIf(!process.env.POSTGRES_TEST_URL)('warms bounded bootstrap pages and rechecks sessions after the asynchronous read', async () => {
+  const { app, db, close } = await createTestServer({ DATABASE_ENGINE: 'postgresql' });
+  try {
+    const candidates = ['audit-task-b', 'audit-task-a', 'audit-task-removed', 'audit-task-late'];
+    for (const id of candidates) {
+      db.writeRow('tasks', id, { id, title: id }, id.endsWith('late') ? -1 : -2, null);
+    }
+    db.deleteRow('tasks', 'audit-task-removed', null);
+    db.writeRow('media', 'audit-media', { id: 'audit-media' }, -2, null);
+
+    const revision = db.currentRev();
+    const pages = await db.bootstrapPageCandidates(revision, ['tasks', 'media'], 2);
+    expect(pages?.filter(row => row.c === 'tasks').map(row => row.id)).toEqual(['audit-task-a', 'audit-task-b']);
+    expect(pages?.find(row => row.c === 'media')?.id).toBe('audit-media');
+    await expect(db.bootstrapPageCandidates(revision - 1, ['tasks'], 2)).resolves.toBeNull();
+
+    const agent = await loginAgent(app, 'editor@akhbar.tv');
+    const userId = db.listCollection('users').find(row => row.d.email === 'editor@akhbar.tv')!.id;
+    let releaseRead!: () => void;
+    const blocked = new Promise<void>(resolve => { releaseRead = resolve; });
+    const readPages = db.bootstrapPageCandidates.bind(db);
+    const read = vi.spyOn(db, 'bootstrapPageCandidates').mockImplementation(async (...args) => {
+      await blocked;
+      return readPages(...args);
+    });
+    const response = agent.get('/api/v1/data').then(result => result);
+    try {
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      db.deleteUserSessions(userId);
+    } finally {
+      releaseRead();
+      await response;
+      read.mockRestore();
+    }
+    expect((await response).status).toBe(401);
+
+    const valid = await loginAgent(app, 'editor@akhbar.tv');
+    const bootstrap = await valid.get('/api/v1/data').expect(200);
+    expect(bootstrap.body).toMatchObject({ success: true, rev: db.currentRev() });
+    expect(bootstrap.body.collections.tasks.some((row: { id: string }) => row.id === 'audit-task-removed')).toBe(false);
+  } finally {
+    close();
   }
 });

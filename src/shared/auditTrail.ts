@@ -14,6 +14,7 @@ import { WORKFLOW_DELEGATION_LABEL, WORKFLOW_ROLE_LABEL, WORKFLOW_TRACK_LABEL, W
 
 /** Arabic names of every audit action type the server writes (older rows' types included). */
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  DB_QUERY: 'استعلام قاعدة البيانات', DB_QUERY_FAILED: 'فشل استعلام قاعدة البيانات',
   CREATE: 'إنشاء', UPDATE: 'تعديل', DELETE: 'حذف', RESTORE: 'استعادة', PUBLISH: 'نشر', UNPUBLISH: 'إلغاء نشر',
   STATUS_CHANGE: 'تغيير حالة', LOGIN: 'تسجيل دخول', LOGOUT: 'تسجيل خروج', LOGIN_FAILED: 'محاولة دخول فاشلة',
   ACCOUNT_SECURITY_POLICY_UPDATE: 'تعديل سياسة الدخول', ACCOUNT_UNLOCKED: 'رفع قفل الدخول',

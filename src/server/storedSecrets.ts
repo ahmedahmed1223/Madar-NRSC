@@ -8,6 +8,7 @@ const prefix = 'enc:v1:';
 export interface StoredSecretsOptions {
   key?: string;
   previousKey?: string;
+  requireEncryptionForWrites?: boolean;
 }
 
 function parseKey(value: string | undefined) {
@@ -16,11 +17,17 @@ function parseKey(value: string | undefined) {
   return Buffer.from(value, 'hex');
 }
 
+export class StoredSecretConfigurationError extends Error {
+  constructor() {
+    super('اضبط مفتاح تشفير أسرار الخادم STORED_SECRETS_KEY لحفظ بيانات الربط أو التحقق الثنائي.');
+  }
+}
+
 export class StoredSecrets {
   private readonly key: Buffer | undefined;
   private readonly previousKey: Buffer | undefined;
 
-  constructor(options: StoredSecretsOptions = {}) {
+  constructor(private readonly options: StoredSecretsOptions = {}) {
     this.key = parseKey(options.key);
     this.previousKey = parseKey(options.previousKey);
     if (this.previousKey && !this.key) throw new Error('STORED_SECRETS_PREVIOUS_KEY requires STORED_SECRETS_KEY');
@@ -45,7 +52,11 @@ export class StoredSecrets {
   }
 
   private encode(context: string, value: string) {
-    if (!this.key || value === '') return value;
+    if (value === '') return value;
+    if (!this.key) {
+      if (this.options.requireEncryptionForWrites) throw new StoredSecretConfigurationError();
+      return value;
+    }
     const nonce = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', this.key, nonce);
     cipher.setAAD(Buffer.from(context));

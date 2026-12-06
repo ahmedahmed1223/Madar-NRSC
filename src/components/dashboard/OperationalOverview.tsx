@@ -5,7 +5,7 @@ import { addDaysIso } from '../../shared/dates';
 
 export interface OverviewSection {
   id: 'tasks' | 'cards' | 'bulletins' | 'programs' | 'work-log';
-  rows: { label: string; count: number }[];
+  rows: { label: string; count: number; tone?: 'warning' }[];
 }
 const labels = {
   tasks: { name: 'المهام', icon: ListChecks, link: 'فتح المهام' },
@@ -41,7 +41,7 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
   }, [fetchLog, period, today, teamLog]);
   if (!section) return null;
   const data = workLog?.data;
-  const rows = section.id === 'work-log' ? !data ? [] : [
+  const rows: OverviewSection['rows'] = section.id === 'work-log' ? !data ? [] : [
     { label: 'موثّق', count: data.recorded }, { label: 'معتمد', count: data.approved },
     { label: 'بانتظار المراجعة', count: data.pending }, { label: 'مُعاد للتعديل', count: data.returned },
   ] : section.rows;
@@ -79,7 +79,7 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
           className="grid min-h-11 w-full grid-cols-[minmax(0,1fr)_minmax(2rem,2fr)_3ch] items-center gap-3 rounded px-2 text-start text-sm hover:bg-slate-50 aria-pressed:bg-blue-50">
           <span>{row.label}</span>
           <span aria-hidden className="h-2.5 overflow-hidden rounded-full bg-slate-100">
-            <span className="block h-full rounded-full bg-blue-600" style={{ width: (row.count / max * 100) + '%' }} />
+            <span className={'block h-full rounded-full ' + (row.tone === 'warning' ? 'bg-amber-600' : 'bg-blue-600')} style={{ width: (row.count / max * 100) + '%' }} />
           </span>
           <strong className="text-end tabular-nums">{row.count}</strong>
         </button>

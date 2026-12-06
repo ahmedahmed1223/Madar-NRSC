@@ -1,6 +1,8 @@
 import { readAccountSecurityPolicy } from './accountSecurity';
 import { Router, type Request, type Response, type NextFunction, type RequestHandler } from 'express';
 import path from 'node:path';
+import { createReadStream, promises as fs } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import type { User } from '../types';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
@@ -17,7 +19,7 @@ import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { DatabaseConfirmations, ConfirmationFailures } from './databaseConfirmation';
 import { reconcileBackupIncidents } from './backupIncidents';
 import { BackupDestinationRequired, createFullBackup } from './backupDelivery';
-import { listAllBackupFiles, primaryBackupReadiness, primaryBackupTarget, readPrimaryBackup } from './primaryBackupStorage';
+import { listAllBackupFiles, primaryBackupReadiness, primaryBackupTarget, readPrimaryBackup, withPrimaryBackupStaging } from './primaryBackupStorage';
 import { databaseEngineStatus, readDatabaseEngineState, scheduleDatabaseEngine } from './databaseEngineState';
 import { initializeTrashRetention } from './retention';
 import { permissionsWorkspaceRouter } from './permissionsWorkspace';
@@ -217,25 +219,34 @@ export function databaseAdministrationRouter(options: {
     res.json({ success: true, data });
   });
 
-  app.post('/api/v1/db/export', dbAdmin, (req, res) => {
+  app.post('/api/v1/db/export', dbAdmin, wrap(async (req, res) => {
     requireDownloadConfirmation(req, 'export');
-    const buffer = db.serialize();
-    audit(req.auth!.user, 'DB_EXPORT', 'DATABASE', 'newsroom', 'SECURITY', 'تنزيل نسخة كاملة من قاعدة البيانات', req.ip);
-    res.setHeader('Content-Type', 'application/x-sqlite3');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Disposition', `attachment; filename="newsroom_${new Date().toISOString().slice(0, 10)}.sqlite"`);
-    res.setHeader('Content-Length', buffer.length);
-    res.send(buffer);
-  });
+    await databaseWork(() => withPrimaryBackupStaging(db.dataDir, async directory => {
+      const file = path.join(directory, 'database.sqlite');
+      await db.writeSnapshotFile(file);
+      if (res.destroyed) return;
+      const { size } = await fs.stat(file);
+      const actor = currentDatabaseActor(req);
+      audit(actor.user, 'DB_EXPORT', 'DATABASE', 'newsroom', 'SECURITY', 'تنزيل نسخة كاملة من قاعدة البيانات', req.ip);
+      res.setHeader('Content-Type', 'application/x-sqlite3');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Disposition', `attachment; filename="newsroom_${new Date().toISOString().slice(0, 10)}.sqlite"`);
+      res.setHeader('Content-Length', size);
+      await pipeline(createReadStream(file), res);
+    }));
+  }));
 
   app.post('/api/v1/db/query', dbAdmin, (req, res) => {
     if (!config.enableSqlConsole) throw new HttpError(403, 'وحدة استعلامات SQL معطلة في بيئة الإنتاج (ENABLE_SQL_CONSOLE)', 'DISABLED');
     const query = req.body?.query;
     if (typeof query !== 'string' || !query.trim()) throw new HttpError(400, 'نص الاستعلام مطلوب');
+    if (query.length > 16_000) throw new HttpError(400, 'نص الاستعلام أطول من الحد المسموح.');
     try {
       const result = db.runReadOnlyQuery(query);
+      audit(req.auth!.user, 'DB_QUERY', 'DATABASE', 'newsroom', 'SECURITY', `استعلام قراءة إداري · ${result.rowCount} صف`, req.ip);
       res.json({ success: true, data: result });
     } catch (err: any) {
+      audit(req.auth!.user, 'DB_QUERY_FAILED', 'DATABASE', 'newsroom', 'WARNING', 'تعذّر استعلام القراءة الإداري', req.ip);
       res.json({
         success: false,
         data: { columns: ['Error'], values: [[err.message]], rowCount: 0, executionTimeMs: 0, error: err.message },
