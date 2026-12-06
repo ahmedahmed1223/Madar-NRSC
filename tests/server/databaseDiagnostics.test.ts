@@ -133,17 +133,16 @@ it('schedules from the last complete delivery instead of resetting the interval 
 it('records a real snapshot write failure without exposing its raw error', async () => {
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
   const failure = new Error('password=do-not-export');
-  const write = server.db.engine === 'postgresql'
-    ? vi.spyOn(fs.promises, 'writeFile').mockRejectedValueOnce(failure)
-    : vi.spyOn((server.db as any).db, 'backup').mockRejectedValueOnce(failure);
+  const stage = vi.spyOn(fs.promises, 'open').mockRejectedValueOnce(failure);
   try {
     const response = await admin.post('/api/v1/db/backups').set('X-NRCS-Client', 'web');
     expect(response.status).toBe(500);
     expect(JSON.stringify(response.body)).not.toContain('do-not-export');
     const status = await admin.get('/api/v1/db/backup-status');
     expect(status.body.data.lastAttempt.status).toBe('failed');
+    expect(fs.readdirSync(server.db.backupsDir)).toEqual([]);
     const errors = await admin.get('/api/v1/db/errors');
     expect(errors.body.data.entries[0].message).toBe('manual backup failed');
     expect(JSON.stringify(errors.body)).not.toContain('do-not-export');
-  } finally { write.mockRestore(); }
+  } finally { stage.mockRestore(); }
 });
