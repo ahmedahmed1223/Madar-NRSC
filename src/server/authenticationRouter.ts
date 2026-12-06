@@ -264,7 +264,6 @@ export function authenticationRouter(options: {
     const email = typeof input?.email === 'string' ? input.email.trim().toLowerCase() : '';
     if (!fullName || fullName.length > 120 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'أدخل اسماً وبريداً إلكترونياً صالحاً');
     const hash = await hashPassword(password);
-    if (db.findUserIdByEmail(email) || db.getCredentialsByEmail(email)) throw new HttpError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
     const id = newId('usr');
     const profile: Record<string, unknown> = {
       id, fullName, email, role: input.role || 'JOURNALIST', avatarUrl: '/avatar.svg', createdAt: new Date().toISOString(), isActive: true,
@@ -272,12 +271,8 @@ export function authenticationRouter(options: {
     for (const key of ['fullNameEn', 'phone', 'customRoleId', 'workflowRoles', 'workflowDelegations', 'jobTitle', 'departmentId', 'department', 'stationId', 'managedStationIds', 'managedGroupIds', 'staffId', 'bio', 'customPermissions', 'isActive']) {
       if (Object.hasOwn(input, key)) profile[key] = input[key];
     }
-    const result = sync.createAccount(req.auth!, id, profile, () => {
-      if (db.getCredentialsByEmail(email)) throw new HttpError(409, 'البريد الإلكتروني مستخدم لحساب آخر');
-      db.setPassword(id, email, hash, true);
-      markTemporaryPassword(db, id, security.temporaryHours);
-    }, req.ip);
-    if (result.ok === false) throw new HttpError(result.code === 'FORBIDDEN' ? 403 : result.code === 'CONFLICT' ? 409 : 400, result.message || 'تعذر إنشاء الحساب');
+    const result = await sync.createAccount(req.auth!, id, profile, { email, hash, temporaryHours: security.temporaryHours }, req.ip);
+    if (result.ok === false) throw new HttpError(result.code === 'SYNC_SESSION_CHANGED' ? 401 : result.code === 'FORBIDDEN' ? 403 : result.code === 'CONFLICT' ? 409 : 400, result.message || 'تعذر إنشاء الحساب');
     res.status(201).json({ success: true, row: result.row });
   }));
 

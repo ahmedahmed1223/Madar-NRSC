@@ -2,7 +2,9 @@ import type { ChatMessage } from '../shared/chat';
 import { ADMIN_SESSION_ACTIONS, type AdminSessionAction } from '../shared/adminSessions';
 import { CHAT_PRESENCE_HEARTBEAT_MS, CHAT_PRESENCE_ONLINE_MS, type ChatPresence } from '../shared/chatPresence';
 import type { ChatSearchCursor } from '../shared/chatSearch';
-import { DatabaseMaintenance } from './databaseMaintenance';
+import type { BusinessRequest } from './postgres/businessCommands';
+import { PostgresBusinessDispatcher } from './postgres/businessDispatcher';
+import { DatabaseMaintenance, DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { REFERENCE_FIELDS, resolveReferenceNames } from '../shared/referenceNames';
 import { PostgresReadPool, type AsyncReadSession } from './postgres/readPool';
 import { canonicalTaskPayload } from '../shared/canonicalTask';
@@ -216,14 +218,18 @@ export class NewsroomDatabase {
   generation = 0;
   private readPool?: PostgresReadPool;
   private writePool?: PostgresWritePool;
+  private businessDispatcher?: PostgresBusinessDispatcher;
+  private transactionDepth = 0;
+  private afterCommitCallbacks: (() => void)[] = [];
   private archiveVocabularyCache?: { revision: number; before: string; vocabulary: Vocabulary };
   private newsReportCache = { revision: -1, periods: new Map<string | null, NewsReportGroup[]>() };
 
   private readonly storedSecrets: StoredSecrets;
 
   constructor(dataDir: string, private readonly target: DatabaseTarget = { engine: 'sqlite', filename: 'newsroom.sqlite' },
-    private readonly postgresUrl?: string, private readonly startupIdentity?: string, storedSecrets?: StoredSecretsOptions) {
-    this.storedSecrets = new StoredSecrets(storedSecrets);
+    private readonly postgresUrl?: string, private readonly startupIdentity?: string, private readonly secretsOptions?: StoredSecretsOptions,
+    private readonly mode: { businessWorker?: boolean } = {}) {
+    this.storedSecrets = new StoredSecrets(this.secretsOptions);
     this.dataDir = dataDir;
     this.engine = target.engine;
     this.filePath = path.join(dataDir, target.engine === 'sqlite' ? target.filename : 'newsroom.sqlite');
@@ -255,7 +261,10 @@ export class NewsroomDatabase {
       return;
     }
     if (!this.postgresUrl) throw new Error('يتطلب تشغيل PostgreSQL رابط اتصال مضبوطًا على الخادم');
-    const postgres = new PostgresDatabase(this.postgresUrl, { schema: this.target.schema });
+    const postgres = new PostgresDatabase(this.postgresUrl, {
+      schema: this.target.schema, acquireAppLock: !this.mode.businessWorker,
+      ...(this.mode.businessWorker && { applicationName: 'madar-nrcs-business:' + this.target.schema }),
+    });
     try {
       if (this.startupIdentity) {
         let identity: unknown;
@@ -263,9 +272,10 @@ export class NewsroomDatabase {
         catch { throw new Error('قاعدة PostgreSQL المتصلة لا تحتوي على هوية القاعدة النشطة'); }
         this.verifyStartupIdentity(identity);
       }
+      this.connection = postgres;
+      if (this.mode.businessWorker) return;
       initializePostgresSchema(postgres);
       this.storedSecrets.migrate(postgres);
-      this.connection = postgres;
       this.readPool = new PostgresReadPool(this.postgresUrl, postgres.schema);
       this.writePool = new PostgresWritePool(this.postgresUrl);
     } catch (error) {
@@ -312,6 +322,8 @@ export class NewsroomDatabase {
   }
 
   close() {
+    this.businessDispatcher?.close();
+    this.businessDispatcher = undefined;
     void this.readPool?.close().catch(() => {});
     this.readPool = undefined;
     void this.writePool?.close().catch(() => {});
@@ -321,7 +333,55 @@ export class NewsroomDatabase {
 
   transaction<T>(fn: () => T): T {
     const database: TransferStore = this.db;
-    try { return database.transaction(fn)(); } finally { this.referenceRows.clear(); }
+    const outer = this.transactionDepth === 0;
+    const effectsStart = this.afterCommitCallbacks.length;
+    this.transactionDepth++;
+    let result: T;
+    try {
+      result = database.transaction(() => {
+        if (outer && database instanceof PostgresDatabase) {
+          // Take the same row locked by the native login and personal-write commands, before
+          // reading a policy or entity that any competing writer could change.
+          database.prepare("SELECT value FROM meta WHERE key = 'rev' FOR UPDATE").get();
+          this.referenceRows.clear();
+        }
+        return fn();
+      })();
+    } catch (error) {
+      this.afterCommitCallbacks.length = effectsStart;
+      throw error;
+    } finally {
+      this.transactionDepth--;
+      this.referenceRows.clear();
+    }
+    if (outer) {
+      for (const effect of this.afterCommitCallbacks.splice(0)) {
+        try { effect(); } catch { logger.warn('post-commit cleanup failed'); }
+      }
+    }
+    return result;
+  }
+
+  afterCommit(effect: () => void) {
+    if (this.transactionDepth) this.afterCommitCallbacks.push(effect);
+    else effect();
+  }
+
+  async dispatchBusiness(request: BusinessRequest) {
+    const result = await this.maintenance.background(async () => {
+      if (this.target.engine !== 'postgresql' || !this.postgresUrl || this.mode.businessWorker || this.postgresWriterLost) {
+        throw new DatabaseMaintenanceBusy('PostgreSQL business writer is unavailable');
+      }
+      this.businessDispatcher ??= new PostgresBusinessDispatcher({
+        schema: this.target.schema, connectionString: this.postgresUrl, dataDir: this.dataDir,
+        databaseId: this.dbId, storedSecrets: this.secretsOptions,
+      });
+      const output = await this.businessDispatcher.dispatch(request);
+      if (output.collections.length) this.referenceRows.clear();
+      return output;
+    });
+    if (!result) throw new DatabaseMaintenanceBusy('Database maintenance');
+    return result;
   }
 
   /** Serialize lease and entity writes across processes on the same PostgreSQL database. */
@@ -916,7 +976,7 @@ export class NewsroomDatabase {
     if (collection === 'tasks' && data && typeof data === 'object' && !Array.isArray(data)) {
       data = canonicalTaskPayload(data as Partial<EditorialTask>);
     }
-    if (this.db instanceof PostgresDatabase && ['news', 'personalTasks', 'personalNotes'].includes(collection)) {
+    if (this.engine === 'postgresql' && !this.transactionDepth) {
       return this.transaction(() => this.writeEntity(collection, id, data, position, userId));
     }
     return this.writeEntity(collection, id, data, position, userId);
@@ -1119,7 +1179,7 @@ export class NewsroomDatabase {
 
   deleteRow(collection: CollectionName, id: string, userId: string | null): EntityRow | null {
     this.referenceRows.delete(collection);
-    if (this.db instanceof PostgresDatabase && ['news', 'personalTasks', 'personalNotes'].includes(collection)) {
+    if (this.engine === 'postgresql' && !this.transactionDepth) {
       return this.transaction(() => this.tombstoneEntity(collection, id, userId));
     }
     return this.tombstoneEntity(collection, id, userId);
@@ -1795,8 +1855,9 @@ export class NewsroomDatabase {
     return record;
   }
 
-  getSession(id: string): SessionRecord | null {
-    const r = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as any;
+  getSession(id: string, holdForWrite = false): SessionRecord | null {
+    const lock = holdForWrite && this.engine === 'postgresql' ? ' FOR SHARE' : '';
+    const r = this.db.prepare('SELECT * FROM sessions WHERE id = ?' + lock).get(id) as any;
     if (!r) return null;
     return { id: r.id, userId: r.user_id, createdAt: r.created_at, expiresAt: r.expires_at, lastSeenAt: r.last_seen_at };
   }
@@ -2077,6 +2138,8 @@ export class NewsroomDatabase {
             rebuildPostgresArchive(target);
             refresh();
           });
+          this.businessDispatcher?.close();
+          this.businessDispatcher = undefined;
           this.generation++;
           this.archiveVocabularyCache = undefined;
           this.newsReportCache = { revision: -1, periods: new Map() };

@@ -1,4 +1,5 @@
 import { PostgresCommandTimeout } from './postgres/deadline';
+import { BusinessWriteError } from './postgres/businessCommands';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { EDIT_LOCK_LABELS, isLockActive, parseEditLockId } from '../shared/collections';
 import { mediaArchiveRouter } from './mediaArchiveRouter';
@@ -654,15 +655,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ success: true, data });
   });
 
-  app.post('/api/v1/trash/:collection/:id/restore', requireAuth, (req, res) => {
+  app.post('/api/v1/trash/:collection/:id/restore', requireAuth, async (req, res) => {
     const { collection, id } = req.params;
     if (!isTrashCollection(collection)) throw new HttpError(404, 'القسم غير موجود في سلة المحذوفات');
     if (typeof id !== 'string') throw new HttpError(400, 'معرّف السجل غير صالح');
     const baseV: unknown = req.body?.baseV;
     if (typeof baseV !== 'number' || !Number.isSafeInteger(baseV) || baseV < 1) throw new HttpError(400, 'نسخة السجل غير صالحة');
-    const result = sync.restoreTrash(req.auth!, collection, id, baseV, req.ip);
+    const result = await sync.restoreTrash(req.auth!, collection, id, baseV, req.ip);
     if (result.ok === false) {
-      const status = { INVALID: 400, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409 }[result.code];
+      const status = { INVALID: 400, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, SYNC_SESSION_CHANGED: 401 }[result.code];
       throw new HttpError(status, result.message, result.code);
     }
     res.json({ success: true });
@@ -1151,6 +1152,10 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     if (err instanceof PostgresCommandTimeout) {
       logger.warn('PostgreSQL command response deadline exceeded');
       sendErrorAfterDrain(req, res, 503, { success: false, error: 'تعذر تأكيد نتيجة العملية. حدّث الحالة قبل إعادة المحاولة.', code: 'DATABASE_TIMEOUT' });
+      return;
+    }
+    if (err instanceof BusinessWriteError) {
+      res.status(err.status).json({ success: false, error: err.message, ...(err.code && { code: err.code }) });
       return;
     }
     if (err instanceof DatabaseMaintenanceBusy) {

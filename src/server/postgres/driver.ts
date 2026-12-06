@@ -4,7 +4,7 @@ import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from '
 import { compilePostgresStatement } from './statements';
 import { postgresWorkerSource, type PostgresRequest, type PostgresResponse, type PostgresResult, type WorkerOptions } from './worker';
 
-type PostgresOptions = { schema?: string; acquireAppLock?: boolean; timeoutMs?: number };
+type PostgresOptions = { schema?: string; acquireAppLock?: boolean; timeoutMs?: number; applicationName?: string };
 export type { PostgresResult } from './worker';
 
 const messages: Record<string, string> = {
@@ -59,6 +59,7 @@ export class PostgresDatabase {
     const workerData: WorkerOptions = {
       port: port2, signal: this.signal.buffer as SharedArrayBuffer, pgPath, connectionString,
       schema: this.schema, acquireAppLock: options.acquireAppLock ?? true, timeoutMs: this.timeoutMs,
+      applicationName: options.applicationName ?? 'madar-nrcs',
     };
     try {
       this.worker = new Worker(postgresWorkerSource, { eval: true, execArgv: [], transferList: [port2], workerData });

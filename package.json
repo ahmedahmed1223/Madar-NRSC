@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist-server/server.cjs",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist-server/server.cjs && esbuild src/server/postgres/businessWorker.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist-server/business-worker.cjs",
     "start": "node dist-server/server.cjs",
     "preview": "vite preview",
     "clean": "node -e \"for (const dir of ['dist', 'dist-server']) require('node:fs').rmSync(dir, { recursive: true, force: true })\"",
