@@ -357,7 +357,7 @@ existing installation.
 
 PostgreSQL deployments use BullMQ with a dedicated queue schema derived from the active Madar schema. The app role installs the queue schema at startup. See the official [BullMQ PostgreSQL guide](https://docs.bullmq.io/guide/postgresql).
 
-- The queue stores only job types and their state. Workers read current Madar records when each job runs. Backups continue to contain the source records and persisted workflow state.
+- Scheduled publishing and bulletin jobs have a separate worker from storage, notifications and transcription. The queues store job types and their state. Workers read current Madar records when each job runs. Backups continue to contain the source records and persisted workflow state.
 - The administration overview shows queue readiness and the latest result for each job. When BullMQ cannot start, the overview shows the failure and the local scheduler runs the periodic jobs.
 - Set `BACKGROUND_JOB_QUEUE=local` to choose the local runner on PostgreSQL. SQLite uses the local runner.
 - Retain the PostgreSQL volume during deployments. A confirmed on-air command stays in its direct bridge workflow.

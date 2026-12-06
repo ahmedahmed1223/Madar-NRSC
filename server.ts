@@ -1,4 +1,4 @@
-import { DurableJobs } from './src/server/durableJobs';
+import { DurableJobs, type JobLane } from './src/server/durableJobs';
 import { DatabaseMaintenanceBusy } from './src/server/databaseMaintenance';
 import { runScheduledWrites } from './src/server/scheduledBusinessWrites';
 import type { ScheduledWork } from './src/server/postgres/businessCommands';
@@ -117,14 +117,14 @@ async function main() {
       reportQueueError();
     }
   }
-  const periodicJob = (key: string, name: string, work: () => Promise<unknown>) => {
+  const periodicJob = (key: string, name: string, work: () => Promise<unknown>, lane: JobLane = 'services') => {
     const run = backgroundJob(name, () => trackJob(name, work));
     durableJobs?.register(key, async () => {
       if (shuttingDown || db.maintenance.paused || db.postgresWriterLost) {
         throw new DatabaseMaintenanceBusy('Scheduled writes are paused');
       }
       await run();
-    });
+    }, lane);
     return () => {
       if (shuttingDown || db.maintenance.paused || db.postgresWriterLost) return Promise.resolve();
       const pending = durableJobs ? durableJobs.enqueue(key) : run();
@@ -149,7 +149,7 @@ async function main() {
   timers.push(setInterval(checkBackupIncidents, 60000));
   await checkBackupIncidents();
   const scheduleWrites = (name: string, request: ScheduledWork) =>
-    periodicJob(request.job, name, () => runScheduledWrites(db, request));
+    periodicJob(request.job, name, () => runScheduledWrites(db, request), request.job === 'housekeeping' ? 'services' : 'newsroom');
   const housekeeping = scheduleWrites(JOBS.housekeeping, {
     job: 'housekeeping', retention: { ...config.retention, wireDays: config.wires.retentionDays },
   });

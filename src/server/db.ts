@@ -219,8 +219,7 @@ export class NewsroomDatabase {
   generation = 0;
   private readPool?: PostgresReadPool;
   private writePool?: PostgresWritePool;
-  private businessDispatcher?: PostgresBusinessDispatcher;
-  private scheduledDispatcher?: PostgresBusinessDispatcher;
+  private readonly dispatchers = new Map<'business' | 'scheduled' | 'housekeeping', PostgresBusinessDispatcher>();
   private transactionDepth = 0;
   private writerLease?: PostgresWriterLease;
   private afterCommitCallbacks: (() => void)[] = [];
@@ -329,10 +328,7 @@ export class NewsroomDatabase {
   }
 
   close() {
-    this.businessDispatcher?.close();
-    this.businessDispatcher = undefined;
-    this.scheduledDispatcher?.close();
-    this.scheduledDispatcher = undefined;
+    this.closeDispatchers();
     void this.readPool?.close().catch(() => {});
     this.readPool = undefined;
     void this.writePool?.close().catch(() => {});
@@ -400,16 +396,25 @@ export class NewsroomDatabase {
     else effect();
   }
 
+  private closeDispatchers() {
+    this.dispatchers.forEach(dispatcher => dispatcher.close());
+    this.dispatchers.clear();
+  }
+
   async dispatchBusiness<K extends keyof Operations>(request: PostgresWork<K>) {
     const result = await this.maintenance.background(async () => {
       if (this.target.engine !== 'postgresql' || !this.postgresUrl || !this.writerLease || this.mode.businessWorker || this.postgresWriterLost) {
         throw new DatabaseMaintenanceBusy('PostgreSQL business writer is unavailable');
       }
-      const dispatchers = 'job' in request ? 'scheduledDispatcher' : 'businessDispatcher';
-      const dispatcher = this[dispatchers] ??= new PostgresBusinessDispatcher({
-        schema: this.target.schema, connectionString: this.postgresUrl, dataDir: this.dataDir,
-        databaseId: this.dbId, writerLease: this.writerLease, storedSecrets: this.secretsOptions,
-      });
+      const name = 'job' in request ? request.job === 'housekeeping' ? 'housekeeping' : 'scheduled' : 'business';
+      let dispatcher = this.dispatchers.get(name);
+      if (!dispatcher) {
+        dispatcher = new PostgresBusinessDispatcher({
+          schema: this.target.schema, connectionString: this.postgresUrl, dataDir: this.dataDir,
+          databaseId: this.dbId, writerLease: this.writerLease, storedSecrets: this.secretsOptions,
+        });
+        this.dispatchers.set(name, dispatcher);
+      }
       const output = await dispatcher.dispatch(request);
       if (output.collections.length) this.referenceRows.clear();
       return output;
@@ -2177,10 +2182,7 @@ export class NewsroomDatabase {
             rebuildPostgresArchive(target);
             refresh();
           });
-          this.businessDispatcher?.close();
-          this.businessDispatcher = undefined;
-          this.scheduledDispatcher?.close();
-          this.scheduledDispatcher = undefined;
+          this.closeDispatchers();
           this.generation++;
           this.archiveVocabularyCache = undefined;
           this.newsReportCache = { revision: -1, periods: new Map() };
