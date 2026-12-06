@@ -11,9 +11,9 @@ import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { canRead, POLICIES, WriteKind } from './policy';
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
-import { sanitizeWorkSections } from '../shared/workContext';
 import { preparePersonalTask } from '../shared/personalTasks';
-import { preparePersonalNote } from '../shared/personalWorkspace';
+import { sanitizeWorkSections } from '../shared/workContext';
+import { isPersonalSyncOp, preparePersonalMutation } from './personalSyncMutation';
 import { normalizeTaskStatus, stampTaskWorkflow } from '../shared/taskWorkflow';
 import { captureBroadcastPlan } from './broadcastArchive';
 import { stampBulletinMediaReview } from './bulletinMediaReview';
@@ -76,6 +76,16 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
 
     try {
       return context.db.transaction(() => {
+        if (!restore && isPersonalSyncOp(op)) {
+          const prepared = preparePersonalMutation(context.db, auth, op, MAX_ENTITY_BYTES);
+          if ('result' in prepared) return prepared.result.ok
+            ? { ok: true, row: context.readableRow(auth, prepared.result.row) }
+            : prepared.result;
+          const { data, position, deleted } = prepared.mutation;
+          const row = deleted ? context.db.deleteRow(op.c, op.id, auth.user.id)!
+            : context.db.writeRow(op.c, op.id, data, position, auth.user.id);
+          return { ok: true, row: context.readableRow(auth, row) };
+        }
         if (assignedWorkOnly(auth.can) && !SUPPORT_WRITES.has(collection)) {
           return { ok: false, code: 'FORBIDDEN', message: 'يقتصر هذا الحساب على العمل المسند له' } as SyncOpResult;
         }
@@ -134,9 +144,6 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
           if (current && op.op === 'delete' && op.baseV !== current.v) {
             return { ok: false, code: 'CONFLICT', message: 'تغيّر السجل؛ راجع النسخة الحالية قبل حذفه', current } as SyncOpResult;
-          }
-          if (collection === 'personalNotes' && !current && op.op === 'upsert' && typeof op.baseV === 'number' && op.baseV > 0) {
-            return { ok: false, code: 'NOT_FOUND', message: 'حُذفت الملاحظة التي كنت تعمل عليها' } as SyncOpResult;
           }
           if (owner && !current && op.op === 'upsert' && collection !== 'workspacePrefs') {
             return { ok: false, code: 'CONFLICT', message: 'حُذف هذا السجل؛ أنشئ سجلًا جديدًا' } as SyncOpResult;
@@ -197,16 +204,16 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             context.auditLifecycle(collection, before, after, auth, ip);
             return { ok: true, row: context.readableRow(auth, row) } as SyncOpResult;
           }
+          const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
+          // `tasks` always takes the `taskTrash` soft-delete branch above and purges in retention.ts.
+          const workUploadIds = collection === 'productionCards' ? workUploadIdsFromEntity(before) : [];
+          const row = context.db.deleteRow(collection, id, auth.user.id)!;
           if (collection === 'users') {
             context.db.deleteCredentials(id);
             context.db.deleteUserSessions(id);
             context.db.deleteUserPushSubscriptions(id);
             changeBus.emit('session-revoked', { userId: id });
           }
-          const uploadId = collection === 'media' ? uploadIdFromMedia(before) : null;
-          // `tasks` always takes the `taskTrash` soft-delete branch above and purges in retention.ts.
-          const workUploadIds = collection === 'productionCards' ? workUploadIdsFromEntity(before) : [];
-          const row = context.db.deleteRow(collection, id, auth.user.id)!;
           context.auditAdministration(collection, before, null, auth, ip);
           if (uploadId) removeUnreferencedMediaUpload(context.db, context.dataDir, uploadId);
           for (const workUploadId of workUploadIds) removeUnreferencedWorkUpload(context.db, context.dataDir, workUploadId);
@@ -278,14 +285,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             updatedAt: new Date().toISOString(),
           };
         }
-        if (collection === 'personalNotes') {
-          try {
-            after = preparePersonalNote(id, auth.user.id, after, before);
-          } catch (error) {
-            throw new SyncReject('INVALID', error instanceof Error ? error.message : 'الملاحظة غير صالحة');
-          }
-        }
-        if (collection === 'personalTasks') {
+        if (restore && collection === 'personalTasks') {
           try {
             after = preparePersonalTask(id, auth.user.id, after, before);
           } catch (error) {

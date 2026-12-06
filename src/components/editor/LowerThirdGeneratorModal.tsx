@@ -260,14 +260,13 @@ export const LowerThirdGeneratorModal: React.FC<LowerThirdGeneratorModalProps> =
             <Tv className="w-4 h-4 text-slate-500" />
             معاينة شارة البث على شاشة التلفزيون
           </label>
-          <div className="relative h-28 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 rounded-xl overflow-hidden p-3 flex flex-col justify-end border border-slate-700 shadow-inner">
-            <div className="absolute top-2 left-3 flex items-center gap-1.5 text-2xs font-mono text-red-400 font-bold">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-              LIVE 1080p50 HD
+          <div className="theme-fixed relative h-28 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 rounded-xl overflow-hidden p-3 flex flex-col justify-end border border-slate-700 shadow-inner">
+            <div className="absolute top-2 end-3 flex items-center gap-1.5 text-2xs font-mono text-slate-200 font-bold">
+              <span dir="ltr">1080p50 HD</span>
             </div>
 
             {/* Simulated Lower Third */}
-            <div className="bg-slate-950/90 border-r-4 border-blue-600 px-3 py-2 rounded-l-lg max-w-md shadow-2xl animate-in slide-in-from-bottom-2">
+            <div className="bg-slate-950/90 border-s-4 border-blue-600 px-3 py-2 rounded-e-lg max-w-md shadow-2xl">
               {activeTab === 'GUEST' && (
                 <>
                   <div className="text-white text-xs font-bold tracking-wide">

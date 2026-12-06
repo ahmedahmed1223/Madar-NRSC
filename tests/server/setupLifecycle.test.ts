@@ -81,6 +81,31 @@ it('requires replacement of a temporary password created through browser setup',
   await request(server.app).post('/api/v1/auth/login').set(H).send(data).expect(401);
 });
 
+it('expires the unclaimed temporary setup password and permits one explicit server-side recovery', async () => {
+  server = await createTestServer({ SEED_DEMO_DATA: 'false', INSTALL_SETUP_TOKEN: INSTALL_TOKEN });
+  const { app, db, config } = server;
+  const data = { fullName: 'مدير التثبيت', email: 'expire-first@example.com', password: 'BootstrapOwner2026' };
+  await request(app).post(setupAdministrator).set(H).send({ ...data, token: INSTALL_TOKEN, temporaryPassword: true }).expect(201);
+  const claimDate = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(claimDate + (config.tempPasswordHours + 1) * 3_600_000);
+  try {
+    const denied = await request(app).post('/api/v1/auth/login').set(H).send(data).expect(401);
+    expect(denied.body.code).toBe('TEMP_PASSWORD_EXPIRED');
+    // An ordinary restart cannot re-issue an operator's initial password.
+    await seedDatabase(db, config);
+    expect((await request(app).post('/api/v1/auth/login').set(H).send(data).expect(401)).body.code).toBe('TEMP_PASSWORD_EXPIRED');
+    const admin = { ...config.admin, email: data.email, password: 'RecoveryOwner2026' };
+    await seedDatabase(db, { ...config, admin });
+    expect(db.countCredentials()).toBe(1);
+    clock.mockRestore();
+    const recovered = await loginAgent(app, data.email, admin.password);
+    expect((await recovered.get('/api/v1/auth/me').expect(200)).body.mustChangePassword).toBe(true);
+    await recovered.post('/api/v1/auth/change-password').set(H).send({ currentPassword: admin.password, newPassword: 'PrivateRecovered2026' }).expect(200);
+    await seedDatabase(db, { ...config, admin });
+    await request(app).post('/api/v1/auth/login').set(H).send({ email: data.email, password: admin.password }).expect(401);
+  } finally { clock.mockRestore(); }
+});
+
 it('offers setup on a clean install after the bootstrap password change and remembers a displayed review across restarts', async () => {
   server = await createTestServer({ SEED_DEMO_DATA: 'false', ADMIN_EMAIL: 'owner@example.com', ADMIN_PASSWORD: 'InitialPass2026' });
   const client = request(server.app);

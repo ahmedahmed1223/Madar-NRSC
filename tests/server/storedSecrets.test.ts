@@ -46,6 +46,21 @@ describe('stored secrets', () => {
     finally { reopened.close(); }
   });
 
+  it('allows reading and removing legacy credentials but blocks new unencrypted secrets in production', () => {
+    const initial = new NewsroomDatabase(dataDir);
+    initial.setMeta(metaKey, credential);
+    initial.close();
+    const database = new NewsroomDatabase(dataDir, undefined, undefined, undefined, { requireEncryptionForWrites: true });
+    try {
+      expect(database.getMeta(metaKey)).toBe(credential);
+      expect(() => database.setMeta(metaKey, 'replacement')).toThrow(/STORED_SECRETS_KEY/);
+      expect(() => database.setTotp('authenticator-user', 'JBSWY3DPEHPK3PXP', true)).toThrow(/STORED_SECRETS_KEY/);
+      expect(database.getMeta(metaKey)).toBe(credential);
+      database.setMeta(metaKey, '');
+      expect(database.getMeta(metaKey)).toBe('');
+    } finally { database.close(); }
+  });
+
   it('keeps the Archive integration credential encrypted on disk', () => {
     const database = new NewsroomDatabase(dataDir, undefined, undefined, undefined, { key });
     const archiveKey = 'integrations.mediaArchive.credentials';

@@ -460,6 +460,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {mode === 'simple' ? 'مبسّط' : 'احترافي'}
         </button>)}
       </div>}
+      {!isCollapsed && simpleNavigation && <p className="px-3 pt-2 text-xs leading-5 text-slate-300">
+        اختر «احترافي» لإظهار بقية أقسامك.
+      </p>}
       {/* Navigation List */}
       <nav className="flex-1 overflow-y-auto overscroll-contain py-2 px-2 space-y-0.5" aria-label="التنقل">
         {canSeeNav('dashboard') && navButton(ITEMS.dashboard)}

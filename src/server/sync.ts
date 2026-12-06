@@ -1,4 +1,7 @@
-import { applySyncMutation } from './syncMutation';
+import { stationAuditProjection } from './stationAudit';
+import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
+import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
+import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 export { MAX_ENTITY_BYTES } from './syncMutation';
 import { operationalReport } from './operationalReports';
 import { collectWork } from '../shared/workload';
@@ -36,6 +39,7 @@ import { moduleForRecord } from '../shared/moduleAccess';
 import { moduleAvailability, moduleAllowed } from './moduleAccess';
 import { linkedMediaAsset, linkedMediaIds } from './linkedMedia';
 import { matchesQuery } from '../shared/search';
+import { logger } from './logger';
 import { episodeGuestList, guestKey } from '../shared/episodePlan';
 import { isTaskTrashCollection, type TrashCollection } from '../shared/trash';
 
@@ -119,6 +123,9 @@ export class SyncService {
   }
 
   private bootstrapRows = { rev: -1, generation: -1, rows: new Map<CollectionName, EntityRow[]>(), initialBatches: new Map<string, EntityRow[]>() };
+  private warmingBootstrap?: Promise<void>;
+  private privateWrites = Promise.resolve();
+  private pendingPrivateWrites = 0;
   private activeNews?: { since: string; nextCutoff?: string; rows: EntityRow[] };
   private readCache?: { records: Map<string, any>; lists: Map<CollectionName, any[]> };
   private listData = (c: CollectionName) => {
@@ -196,6 +203,11 @@ export class SyncService {
   }
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
+    if (row.c === 'auditLogs' && row.d && auth.user.role !== 'ADMIN' && auth.user.role !== 'SUPER_ADMIN') {
+      if (row.d.userId !== auth.user.id) return { ...row, d: stationAuditProjection(row.d) };
+      const { ipAddress: _address, ...d } = row.d;
+      return { ...row, d };
+    }
     if (row.c === 'media' && row.id.startsWith('field-upl-') && row.d?.relatedEntityId) {
       const collection = row.d.relatedEntityType === 'NEWS' ? 'news' : row.d.relatedEntityType === 'TASK' ? 'tasks' : undefined;
       const target = collection ? this.db.getRow(collection, row.d.relatedEntityId) : undefined;
@@ -337,10 +349,11 @@ export class SyncService {
       else [action, details] = ['STATUS_CHANGE', `${title}: ${statusLabel(before.status)} ← ${statusLabel(after.status)}`];
     } else return;
     const id = newId('aud');
+    const stationId = after.stationId ?? before?.stationId;
     this.db.writeRow(
       'auditLogs',
       id,
-      { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, actionType: action, targetEntity: entity, targetId: after.id, severity, details, ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
+      { id, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role, actionType: action, targetEntity: entity, targetId: after.id, severity, details, ...(typeof stationId === 'string' && stationId && { stationId }), ipAddress: ip ?? 'unknown', timestamp: new Date().toISOString() },
       this.db.positionBounds('auditLogs').min - 1,
       null
     );
@@ -373,6 +386,31 @@ export class SyncService {
     else if (collection === 'broadcastState' && !!before?.liveLock !== !!after?.liveLock) {
       this.writeAudit([{ actionType: after?.liveLock ? 'BROADCAST_LOCK' : 'BROADCAST_UNLOCK', targetEntity: 'BROADCAST', targetId: 'live-lock', severity: 'WARNING', details: after?.liveLock ? 'تفعيل قفل البث المباشر' : 'رفع قفل البث المباشر' }], auth, ip);
     }
+  }
+
+  /**
+   * Share the bounded first pages while PostgreSQL prepares them off the request thread.
+   * All user-specific filtering still runs in bootstrapSnapshot after authentication.
+   */
+  prepareBootstrap(): Promise<void> | undefined {
+    if (this.db.engine !== 'postgresql') return undefined;
+    const rev = this.db.currentRev();
+    const generation = this.db.generation;
+    if (this.bootstrapRows.rev === rev && this.bootstrapRows.generation === generation) return undefined;
+    if (this.warmingBootstrap) return this.warmingBootstrap;
+    const collections = [...PAGED_BOOTSTRAP_COLLECTIONS];
+    this.warmingBootstrap = this.db.bootstrapPageCandidates(rev, collections, COLLECTION_PAGE_LIMIT)
+      .then(rows => {
+        if (!rows || this.db.generation !== generation || this.db.currentRev() !== rev) return;
+        if (this.bootstrapRows.rev === rev && this.bootstrapRows.generation === generation) return;
+        const initialBatches = new Map<string, EntityRow[]>(collections.map(name => [name + '/', []]));
+        for (const row of rows) initialBatches.get(row.c + '/')?.push(row);
+        this.bootstrapRows = { rev, generation, rows: new Map(), initialBatches };
+        this.activeNews = undefined;
+      })
+      .catch(() => logger.warn('PostgreSQL bootstrap preload unavailable; using the regular read path'))
+      .finally(() => { this.warmingBootstrap = undefined; });
+    return this.warmingBootstrap;
   }
 
   bootstrap(auth: AuthContext) {
@@ -591,9 +629,9 @@ export class SyncService {
     const rev = this.db.currentRev();
     if (knownAccess !== undefined && knownAccess !== this.accessRevision(auth)) return { rev, reset: true as const };
     if (since < this.db.tombstoneFloor() || since > rev) return { rev, reset: true as const };
-    const { rows, truncated } = this.db.changesSince(since, MAX_CHANGES_PER_POLL);
+    const { rows, truncated } = this.db.changesSince(since, MAX_CHANGES_PER_POLL, rev);
     if (truncated) return { rev, reset: true as const };
-    // Writes are synchronous in this process, so `rev` is consistent with `rows`.
+    // Rows published after the captured revision remain eligible for the next poll.
     return {
       rev,
       reset: false as const,
@@ -626,6 +664,66 @@ export class SyncService {
     });
     if (results.some((r) => r.ok)) changeBus.emit('rev', this.db.currentRev(), this.db.changedCollectionsSince(beforeRevision));
     return results;
+  }
+
+  applyFromRequest(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] | Promise<SyncOpResult[]> {
+    if (this.db.engine !== 'postgresql' || !ops.some(isPersonalSyncOp)) return this.apply(auth, ops, ip);
+    if (this.pendingPrivateWrites >= 96) throw new DatabaseMaintenanceBusy('Private workspace writer is busy');
+    this.pendingPrivateWrites++;
+    const result = this.db.maintenance.background(async () => {
+      const run = this.privateWrites.then(async () => {
+        const results: SyncOpResult[] = [];
+        for (const op of ops) {
+          if (isPersonalSyncOp(op)) results.push(await this.applyPersonalOperation(auth, op));
+          else {
+            const actor = this.currentSyncActor(auth);
+            results.push(actor ? this.apply(actor, [op], ip)[0] : this.syncSessionChanged());
+          }
+        }
+        return results;
+      });
+      this.privateWrites = run.then(() => {}, () => {});
+      return run;
+    });
+    return result.then(results => {
+      if (!results) throw new DatabaseMaintenanceBusy('Database maintenance');
+      return results;
+    }).finally(() => { this.pendingPrivateWrites--; });
+  }
+
+  private currentSyncActor(auth: AuthContext) {
+    const session = this.db.getSession(auth.sessionId);
+    const user = this.db.getRow('users', auth.user.id)?.d;
+    if (!session || session.userId !== auth.user.id || Date.parse(session.expiresAt) <= Date.now() ||
+        !user || user.isActive === false || user.deletedAt || this.db.getCredentials(user.id)?.mustChangePassword) return null;
+    return buildAuthContext(this.db, user, session.id);
+  }
+
+  private syncSessionChanged(): SyncOpResult {
+    return { ok: false, code: 'SYNC_SESSION_CHANGED', message: 'انتهت الجلسة أو تغيّرت صلاحيات الحساب' };
+  }
+
+  private async applyPersonalOperation(auth: AuthContext, op: PersonalSyncOp): Promise<SyncOpResult> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const rev = this.db.currentRev();
+      const actor = this.currentSyncActor(auth);
+      if (!actor) return this.syncSessionChanged();
+      const prepared = preparePersonalMutation(this.db, actor, op, MAX_ENTITY_BYTES);
+      if ('result' in prepared) {
+        const { result } = prepared;
+        if (result.ok === false && result.current && !this.visible(actor, result.current)) {
+          return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
+        }
+        return result.ok ? { ok: true, row: this.readableRow(actor, result.row) } : result;
+      }
+      const row = await this.db.commitPersonalMutation(rev, prepared.mutation, actor.user.id, actor.sessionId);
+      if (row) {
+        changeBus.emit('rev', this.db.currentRev(), [op.c]);
+        return { ok: true, row: this.readableRow(actor, row) };
+      }
+      // A zero-row result is proof the statement wrote nothing. Re-read the latest state.
+    }
+    throw new DatabaseMaintenanceBusy('The workspace changed while saving');
   }
 
   consolidateCards(auth: AuthContext, id: string, choice: Parameters<typeof mergeCardOutputs>[3], ip?: string) {

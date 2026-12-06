@@ -6,9 +6,9 @@ import { RbacService } from '../../services/rbacService';
 import { apiService } from '../../services/api';
 import { navigateTo } from '../../services/uiEvents';
 import { countLabel } from '../../shared/arabicPlural';
-import { departmentIdOf, departmentsAtStation, departmentsOf, type Department } from '../../shared/departments';
+import { departmentIdOf, departmentLocationLabel, departmentsAtStation, departmentsOf, type Department } from '../../shared/departments';
 import { buildStationNetwork } from '../../shared/stationNetwork';
-import { stationGroupsOf, stationsOf } from '../../shared/stations';
+import { stationGroupsOf, stationPlacementLabel, stationsOf } from '../../shared/stations';
 import { DepartmentsSettings } from './DepartmentsSettings';
 import { DepartmentChart } from './DepartmentChart';
 import { StationNetworkChart } from './StationNetworkChart';
@@ -130,7 +130,7 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
               <select className="min-h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-sm" aria-label="المحطات في المصفوفة"
                 value={matrixStation} onChange={event => setMatrixStation(event.target.value)}>
                 <option value="">كل المحطات</option>
-                {stations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
+                {stations.map(station => <option key={station.id} value={station.id}>{stationPlacementLabel(station.id, stations)}</option>)}
               </select>
             </div>
             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white focus-visible:outline-2 focus-visible:outline-blue-600" role="region" aria-labelledby="org-departments-title" tabIndex={0}>
@@ -148,7 +148,9 @@ export function OrgStructureSettings({ onOpenSection }: { onOpenSection: (sectio
                     const centralCount = count(dept.id, null);
                     const total = perStation.reduce<number>((sum, value) => sum + (value || 0), 0) + centralCount;
                     return <tr key={dept.id} className="hover:bg-slate-50/60">
-                      <th scope="row" className="sticky start-0 z-10 min-w-36 border-e border-slate-200 bg-white px-3 py-2 text-right font-bold text-slate-800"><span style={{ paddingInlineStart: `${Math.min(depth, 3)}rem` }} className={`inline-block ${depth ? 'font-semibold text-slate-700' : ''}`}>{depth > 0 && <span className="me-1 text-slate-500" aria-hidden="true">└</span>}{dept.name}</span></th>
+                      <th scope="row" className="sticky start-0 z-10 min-w-36 border-e border-slate-200 bg-white px-3 py-2 text-right font-bold text-slate-800"><span style={{ paddingInlineStart: `${Math.min(depth, 3)}rem` }} className={`inline-block ${depth ? 'font-semibold text-slate-700' : ''}`}>{depth > 0 && <span className="me-1 text-slate-500" aria-hidden="true">└</span>}{dept.name}
+                        {(Boolean(dept.stationIds?.length) || dept.parentId) && <span className="block text-xs font-normal leading-5 text-slate-600">{departmentLocationLabel(dept, allDepartments, stations)}</span>}
+                      </span></th>
                       {perStation.map((value, index) => <td key={shownStations[index].id} className="px-3 py-2 text-center tabular-nums">{value === null ? <span className="text-slate-500" title="القسم غير موجود في هذه المحطة">—<span className="sr-only">غير موجود</span></span> : <span className={value ? 'font-bold text-slate-900' : 'text-slate-500'}>{value}</span>}</td>)}
                       <td className="px-3 py-2 text-center tabular-nums"><span className={centralCount ? 'font-bold text-slate-900' : 'text-slate-500'}>{centralCount}</span></td>
                       <td className="px-3 py-2 text-center font-bold tabular-nums text-slate-900">{total}</td>

@@ -16,7 +16,7 @@ import type { CollectionName } from '../shared/collections';
 import { completedTaskWorkLog, completedCardStepWorkLog, pendingCgWorkLog, reviewedStepDelivery, type CompletedWorkLogItem } from '../shared/workLogCompletedWork';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { SystemSettings, User } from '../types';
-import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
+import { stationGroupsOf, stationPlacementLabel, stationScope, stationsOf } from '../shared/stations';
 import { matchesQuery } from '../shared/search';
 import { compareWorkLogRows, workLogListMatches, workLogPage, WORK_LOG_ROW_KINDS, WORK_LOG_ROW_LABELS, WORK_LOG_ROW_STATUSES,
   WORK_LOG_SEARCH_LIMIT, WORK_LOG_SORT_OPTIONS, type WorkLogListFilters } from '../shared/workLogListFilters';
@@ -689,7 +689,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       return;
     }
     const selectedStations = new Set(scopedStations?.filter(station => !stationId || station.id === stationId).map(station => station.id));
-    const scopeNames = new Map(scopedStations?.map(station => [station.id, station.name]));
+    const locationChoices = kind === 'department' || kind === 'employee' ? referenceStations(auth, employeeAuth) : [];
+    const scopeNames = new Map(locationChoices.map(station => [station.id, stationPlacementLabel(station.id, locationChoices)]));
     const records = kind === 'department' ? list.map(d => ({ id: d.id, d })) :
       kind === 'station' ? referenceStations(auth, employeeAuth).map(d => ({ id: d.id, d })) : db.listCollection(sourceCollections[kind]);
     const rows = [];
@@ -705,7 +706,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const title = referenceTitle(row.d, row.id);
       const department = scopedStations && kind === 'employee' ? activeDepartment(row.d, list) : undefined;
       const trail = department ? [department.name, scopeNames.get(row.d.stationId)].filter(Boolean).join(' · ')
-        : scopedStations && kind === 'department' ? departmentStationIds(row.d, list)?.map(id => scopeNames.get(id)).filter(Boolean).join('، ')
+        : kind === 'department' ? departmentStationIds(row.d, list)?.map(id => scopeNames.get(id)).filter(Boolean).join('، ') ?? 'كل المحطات'
           : kind === 'bulletinStory' ? lookup('bulletins', row.d.bulletinId)?.title : dated ? creationDate(row.d.createdAt) : undefined;
       if (!matchesQuery(q || '', title, trail)) continue;
       const prefill = context === 'photography' && (kind === 'task' || kind === 'productionCard')
@@ -1025,7 +1026,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     if (!departmentId.success || !canEditConfiguration(auth, departmentId.data, list)) {
       res.status(403).json({ error: 'لا تملك صلاحية إدارة نماذج هذا القسم.' }); return;
     }
-    const stations = new Map(referenceStations(auth, auth).map(station => [station.id, station.name]));
+    const visibleStations = referenceStations(auth, auth);
+    const stations = new Map(visibleStations.map(station => [station.id, stationPlacementLabel(station.id, visibleStations)]));
     const stationIds = new Set(stations.keys());
     const editableDepartments = list.filter(department => {
       const assigned = departmentStationIds(department, list);

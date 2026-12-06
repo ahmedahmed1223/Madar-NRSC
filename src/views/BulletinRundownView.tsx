@@ -651,12 +651,12 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
       {showSelection && <div role="group" aria-label="اعتماد قصص النشرة" className="flex w-full flex-wrap items-center gap-1.5 border-t border-slate-200 pt-2 sm:w-auto sm:border-0 sm:pt-0">
             <button type="button" disabled={batchApproval.busy || !selectedStories.length}
               onClick={() => void batchApproval.approve(selectedStories, bulletin, actor, lockOf, 'selected')}
-              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 sm:min-h-8">
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50 sm:min-h-8">
               <CheckCircle2 className="h-4 w-4" aria-hidden /> اعتماد المحدد ({selectedStories.length})
             </button>
             <button type="button" disabled={batchApproval.busy || !canBatchApprove}
               onClick={() => void batchApproval.approve(readyStories, bulletin, actor, lockOf, 'all')}
-              className="inline-flex min-h-11 items-center rounded-lg border border-emerald-300 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 sm:min-h-8"
+              className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:min-h-8"
               title="القصص الجاهزة في النشرة كلها، بما فيها القصص خارج البحث الحالي">اعتماد الكل</button>
             {selectedStories.length > 0 && <button type="button" disabled={batchApproval.busy}
               onClick={() => batchApproval.select(selectedStories.map(story => story.id), false)}
@@ -744,7 +744,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               <th className="p-2 text-center rundown-timing-column hidden xl:table-cell">لقطة</th>
               <th className="p-2 text-center">المدة</th>
               <th className="p-2 text-center hidden sm:table-cell">البداية</th>
-              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell" title="الوقت العكسي: متى يجب أن تبدأ القصة لتنتهي النشرة في موعدها">Back</th>
+              <th className="p-2 text-center rundown-timing-column hidden xl:table-cell" title="الوقت العكسي: متى يجب أن تبدأ القصة لتنتهي النشرة في موعدها">التوقيت العكسي</th>
               <th className="p-2 text-center"><span className="sr-only sm:not-sr-only">إجراءات</span></th>
             </tr>
           </thead>
@@ -791,7 +791,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   <>
                   {showSelection && <td className="p-0 text-center">
                     {s.status === 'READY' || batchApproval.selection.has(s.id) ? (
-                      <label className="inline-flex min-h-11 min-w-10 items-center justify-center sm:min-h-8" title={approvalBlocked || undefined}>
+                      <label className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center pointer-fine:sm:min-h-8" title={approvalBlocked || undefined}>
                         <input type="checkbox" aria-label={'تحديد ' + s.slug} checked={batchApproval.selection.has(s.id)}
                           disabled={batchApproval.busy || (!!approvalBlocked && !batchApproval.selection.has(s.id))}
                           onChange={event => batchApproval.select([s.id], event.target.checked)} />
@@ -807,7 +807,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                   <td className="p-2">
                     <button type="button" onClick={() => setEditing(s)} aria-label={`فتح ${s.slug}`}
                       className="text-start font-bold text-slate-800 hover:text-blue-700">
-                      {isLive && <span className="text-red-600 me-1">●</span>}
+                      {isLive && <span className="text-red-600 me-1" aria-label="على الهواء">●</span>}
                       {s.slug}
                     </button>
                     <div className="flex flex-wrap gap-1 mt-0.5">
@@ -846,7 +846,6 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                           value={s.status}
                           aria-label={`حالة «${s.slug}»`}
                           title="تغيير حالة القصة"
-                          data-compact
                           onChange={(e) => {
                             const to = e.target.value as BulletinStory['status'];
                             const pr = approvalProgress(bulletin, s);
@@ -862,7 +861,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                                   : `أُعيدت «${s.slug}» مسودة`
                             );
                           }}
-                          className={`text-2xs font-bold ps-1 pe-4 sm:ps-1.5 sm:pe-5 py-0.5 rounded border-0 cursor-pointer ${STATUS_TONE[s.status]}`}
+                          className={`min-h-[44px] max-w-full text-2xs font-bold ps-1 pe-4 sm:ps-1.5 sm:pe-5 py-0.5 rounded border-0 cursor-pointer pointer-fine:sm:min-h-0 ${STATUS_TONE[s.status]}`}
                         >
                           {options.map((o) => (
                             <option key={o.id} value={o.id}>

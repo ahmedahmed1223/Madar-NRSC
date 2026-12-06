@@ -1,5 +1,5 @@
 import { Router, type Request, type Response, type NextFunction, type RequestHandler } from 'express';
-import type { User } from '../types';
+import type { AuditLog, User } from '../types';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 import type { SyncService } from './sync';
@@ -8,16 +8,16 @@ import { randomInt } from 'node:crypto';
 import { ACCOUNT_SECURITY_KEY, readAccountSecurityPolicy } from './accountSecurity';
 import { parseAccountSecurityPolicy, passwordRulesFromPolicy } from '../shared/accountSecurity';
 import { temporaryPassword } from '../shared/passwords';
-import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { newId } from '../shared/ids';
 import { sanitizeDateSettings } from '../shared/dateFormat';
 import { resolveColorPalette } from '../shared/appearancePalette';
 import { createDemoAccountReader } from './seed';
 import { createFirstAdministrator, loginSetupMode } from './loginSetup';
+import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { createRateLimiter } from './rateLimit';
 import { generateTotpSecret, otpauthUrl, verifyTotp } from './totp';
 import { departmentsOf } from '../shared/departments';
-import { accountSecurityAdminError } from './permissionChanges';
+import { accountSecurityAdminError, accountStationError } from './permissionChanges';
 import {
   buildAuthContext, clearSessionCookie, getDummyHash,
   hashPassword, loadRoles, markTemporaryPassword, tempPasswordKey, temporaryPasswordExpired, newSessionToken,
@@ -46,6 +46,14 @@ export function authenticationRouter(options: {
   const app = Router();
   const { db, config, sync, audit, loginIpLimiter, loginAccountLimiter, HttpError, changed, maxSessions } = options;
   const policy = () => readAccountSecurityPolicy(db, config);
+  const loginLanes = new Map<string, Promise<void>>();
+  const withAccountLogin = async <T,>(id: string, work: () => Promise<T>) => {
+    const run = (loginLanes.get(id) ?? Promise.resolve()).then(work);
+    const settled = run.then(() => {}, () => {});
+    loginLanes.set(id, settled);
+    try { return await run; }
+    finally { if (loginLanes.get(id) === settled) loginLanes.delete(id); }
+  };
   const publicUser = (user: User, mustChangePassword: boolean, permissions: string[]) => ({
     user,
     mustChangePassword,
@@ -64,61 +72,91 @@ export function authenticationRouter(options: {
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
       if (!email || !password) throw new HttpError(400, 'البريد الإلكتروني وكلمة المرور مطلوبان');
 
-      const cred = db.getCredentialsByEmail(email);
+      const initial = db.getCredentialsByEmail(email);
       const invalid = new HttpError(401, 'البريد الإلكتروني أو كلمة المرور غير صحيحة', 'INVALID_CREDENTIALS');
-      if (!cred) {
+      if (!initial) {
         await verifyPassword(password, await getDummyHash());
         throw invalid;
       }
-      const remaining = cred.lockedUntil ? Date.parse(cred.lockedUntil) - Date.now() : 0;
-      if (remaining > 0) {
+      const checkLock = (until: string | null) => {
+        const remaining = until ? Date.parse(until) - Date.now() : 0;
+        if (remaining <= 0) return;
         res.setHeader('Retry-After', String(Math.ceil(remaining / 1000)));
         throw new HttpError(423, 'تم قفل الحساب مؤقتاً بسبب محاولات دخول فاشلة متكررة. أعد المحاولة بعد ' +
           Math.ceil(remaining / 60000) + ' دقيقة أو راجع مدير النظام.', 'LOCKED');
-      }
-      const loginPolicy = policy();
-      const ok = await verifyPassword(password, cred.passwordHash);
-      const user = db.getRow('users', cred.userId)?.d as User | undefined;
-      if (!ok) {
-        db.recordFailedLogin(cred.userId, loginPolicy.maxAttempts, loginPolicy.lockMinutes * 60000);
-        audit(user ?? null, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `محاولة دخول فاشلة للحساب ${email}`, req.ip);
-        throw invalid;
-      }
-      if (!user || user.isActive === false || user.deletedAt) throw new HttpError(403, 'الحساب موقوف، يرجى مراجعة مدير النظام', 'INACTIVE');
-      if (cred.mustChangePassword && temporaryPasswordExpired(db, cred.userId)) {
-        audit(user, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `كلمة مرور مؤقتة منتهية الصلاحية للحساب ${email}`, req.ip);
-        throw new HttpError(401, 'انتهت صلاحية كلمة المرور المؤقتة؛ اطلب من مدير النظام إصدار كلمة جديدة', 'TEMP_PASSWORD_EXPIRED');
-      }
-
-      if (cred.totpEnabled && cred.totpSecret) {
-        const code = typeof req.body?.totp === 'string' ? req.body.totp : '';
-        if (!code) throw new HttpError(401, 'أدخل رمز التحقق من تطبيق المصادقة', 'TOTP_REQUIRED');
-        const counter = verifyTotp(cred.totpSecret, code, cred.totpLastCounter);
-        if (counter === null) {
-          db.recordFailedLogin(cred.userId, loginPolicy.maxAttempts, loginPolicy.lockMinutes * 60000);
-          audit(user, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `رمز تحقق ثنائي خاطئ للحساب ${email}`, req.ip);
-          throw new HttpError(401, 'رمز التحقق غير صحيح أو مستخدم مسبقاً', 'TOTP_INVALID');
+      };
+      checkLock(initial.lockedUntil);
+      const matches = await verifyPassword(password, initial.passwordHash);
+      await withAccountLogin(initial.userId, async () => {
+        const cred = db.getCredentials(initial.userId);
+        if (!cred || cred.email.toLowerCase() !== email || cred.passwordHash !== initial.passwordHash) throw invalid;
+        checkLock(cred.lockedUntil);
+        const actor = db.getRow('users', cred.userId);
+        const user = actor?.d as User | undefined;
+        const loginPolicy = policy();
+        const failed = () => db.recordFailedLogin(cred, loginPolicy.maxAttempts, loginPolicy.lockMinutes * 60000);
+        if (!matches) {
+          await failed();
+          audit(user ?? null, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `محاولة دخول فاشلة للحساب ${email}`, req.ip);
+          throw invalid;
         }
-        db.setTotpLastCounter(cred.userId, counter);
-      }
+        if (!actor || !user || user.isActive === false || user.deletedAt) throw new HttpError(403, 'الحساب موقوف، يرجى مراجعة مدير النظام', 'INACTIVE');
+        if (cred.mustChangePassword && temporaryPasswordExpired(db, cred.userId)) {
+          audit(user, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `كلمة مرور مؤقتة منتهية الصلاحية للحساب ${email}`, req.ip);
+          throw new HttpError(401, 'انتهت صلاحية كلمة المرور المؤقتة؛ راجع مدير النظام أو مسؤول الخادم', 'TEMP_PASSWORD_EXPIRED');
+        }
 
-      db.resetFailedLogins(cred.userId);
-      const token = newSessionToken();
-      const remembered = req.body?.rememberMe === true && !cred.mustChangePassword;
-      const ttl = remembered ? config.rememberSessionTtlMs : config.sessionTtlMs;
-      const session = db.createSession(sessionIdFromToken(token), user.id, ttl, req.ip, req.get('user-agent'));
-      // At most maxSessions devices: the least recently used sign-ins are ended.
-      db.listSessions(new Date().toISOString()).filter((s) => s.userId === user.id && s.id !== session.id).slice(maxSessions - 1).forEach((s) => {
-        db.deleteSession(s.id);
-        changeBus.emit('session-revoked', { userId: user.id, sessionId: s.id });
+        let counter: number | null = null;
+        if (cred.totpEnabled) {
+          const code = typeof req.body?.totp === 'string' ? req.body.totp : '';
+          if (!code) throw new HttpError(401, 'أدخل رمز التحقق من تطبيق المصادقة', 'TOTP_REQUIRED');
+          counter = cred.totpSecret ? verifyTotp(cred.totpSecret, code, cred.totpLastCounter) : null;
+          if (counter === null) {
+            await failed();
+            audit(user, 'LOGIN_FAILED', 'USER', cred.userId, 'SECURITY', `رمز تحقق ثنائي خاطئ للحساب ${email}`, req.ip);
+            throw new HttpError(401, 'رمز التحقق غير صحيح أو مستخدم مسبقاً', 'TOTP_INVALID');
+          }
+        }
+
+        const token = newSessionToken();
+        const id = sessionIdFromToken(token);
+        const remembered = req.body?.rememberMe === true && !cred.mustChangePassword;
+        const ttl = remembered ? config.rememberSessionTtlMs : config.sessionTtlMs;
+        const detail = `تسجيل دخول ناجح: ${user.fullName}`;
+        const auditEntry: AuditLog = {
+          id: newId('aud'), userId: user.id, userName: user.fullName, userRole: user.role,
+          actionType: 'LOGIN', targetEntity: 'USER', targetId: user.id, severity: 'INFO', details: detail,
+          ipAddress: req.ip || 'unknown', timestamp: new Date().toISOString(),
+        };
+        const accepted = db.engine === 'postgresql'
+          ? await db.maintenance.background(() => db.finishPostgresLogin(cred, actor, counter, id, ttl, maxSessions, auditEntry, req.ip, req.get('user-agent')))
+          : db.transaction(() => {
+            if (counter !== null && !db.consumeTotp(cred, counter)) {
+              throw new HttpError(401, 'رمز التحقق غير صحيح أو مستخدم مسبقاً', 'TOTP_INVALID');
+            }
+            db.resetFailedLogins(cred.userId);
+            const session = db.createSession(id, user.id, ttl, req.ip, req.get('user-agent'));
+            const evicted = db.listSessions(session.createdAt).filter(s => s.userId === user.id && s.id !== id).slice(maxSessions - 1);
+            evicted.forEach(s => db.deleteSession(s.id));
+            const updatedUser = { ...user, lastLogin: session.createdAt };
+            db.writeRow('users', user.id, updatedUser, actor.p, user.id);
+            audit(user, 'LOGIN', 'USER', user.id, 'INFO', detail, req.ip);
+            return { session, user: updatedUser, evictedIds: evicted.map(s => s.id) };
+          });
+        if (accepted === undefined) throw new DatabaseMaintenanceBusy('Database maintenance');
+        if (!accepted) throw invalid;
+        if ('evictedIds' in accepted && Array.isArray(accepted.evictedIds)) {
+          for (const evictedId of accepted.evictedIds) {
+            if (typeof evictedId === 'string') changeBus.emit('session-revoked', { userId: user.id, sessionId: evictedId });
+          }
+        }
+        if (db.engine === 'postgresql') changed();
+        if (res.destroyed) return;
+        setSessionCookie(res, token, config, remembered ? ttl : undefined);
+        refreshOfflineWorkLogSessionCookie(req, res, config, cred.mustChangePassword ? undefined : accepted.session, remembered);
+        const ctx = buildAuthContext(db, accepted.user, id);
+        res.json({ success: true, ...publicUser(accepted.user, cred.mustChangePassword, ctx.permissions), trashRetentionDays: config.retention.trashDays });
       });
-      const updatedUser = { ...user, lastLogin: new Date().toISOString() };
-      db.writeRow('users', user.id, updatedUser, db.getRow('users', user.id)!.p, user.id);
-      audit(user, 'LOGIN', 'USER', user.id, 'INFO', `تسجيل دخول ناجح: ${user.fullName}`, req.ip);
-      setSessionCookie(res, token, config, remembered ? ttl : undefined);
-      refreshOfflineWorkLogSessionCookie(req, res, config, cred.mustChangePassword ? undefined : session, remembered);
-      const ctx = buildAuthContext(db, updatedUser, session.id);
-      res.json({ success: true, ...publicUser(updatedUser, cred.mustChangePassword, ctx.permissions), trashRetentionDays: config.retention.trashDays });
     })
   );
 
@@ -273,11 +311,8 @@ export function authenticationRouter(options: {
     const settings = db.getRow('settings', 'singleton')?.d;
     const denied = accountSecurityAdminError(actor, target, loadRoles(db), departmentsOf(settings));
     if (denied) throw new HttpError(403, denied);
-    const scoped = actor.user.stationId || actor.user.managedStationIds?.length || actor.user.managedGroupIds?.length;
-    if (actor.user.role !== 'SUPER_ADMIN' && actor.user.role !== 'ADMIN' && scoped && target.id !== actor.user.id &&
-      (!target.stationId || !stationScope(stationsOf(settings), actor.user, stationGroupsOf(settings)).has(target.stationId))) {
-      throw new HttpError(403, 'هذا الحساب خارج نطاق محطاتك.');
-    }
+    const scopeError = accountStationError(actor.user, target, settings);
+    if (scopeError) throw new HttpError(403, scopeError);
     return target;
   };
 
@@ -375,8 +410,7 @@ export function authenticationRouter(options: {
     if (cred.totpEnabled) throw new HttpError(409, 'التحقق بخطوتين مفعّل مسبقاً');
     const counter = verifyTotp(cred.totpSecret, String(req.body?.code || ''));
     if (counter === null) throw new HttpError(400, 'رمز التحقق غير صحيح، تأكد من ضبط وقت الجهاز');
-    db.setTotp(user.id, cred.totpSecret, true);
-    db.setTotpLastCounter(user.id, counter);
+    db.setTotp(user.id, cred.totpSecret, true, counter);
     db.deleteUserSessions(user.id, req.auth!.sessionId);
     changeBus.emit('session-revoked', { userId: user.id, exceptSessionId: req.auth!.sessionId });
     setTwoFactorFlag(user.id, true, user.id);
@@ -392,10 +426,10 @@ export function authenticationRouter(options: {
       const user = req.auth!.user;
       const cred = await requireCurrentPassword(user.id, req.body?.password);
       if (!cred.totpEnabled || !cred.totpSecret) throw new HttpError(400, 'التحقق بخطوتين غير مفعّل');
-      if (verifyTotp(cred.totpSecret, String(req.body?.code || ''), cred.totpLastCounter) === null) {
-        throw new HttpError(400, 'رمز التحقق غير صحيح');
+      const counter = verifyTotp(cred.totpSecret, String(req.body?.code || ''), cred.totpLastCounter);
+      if (counter === null || !db.consumeTotp(cred, counter, true)) {
+        throw new HttpError(400, 'رمز التحقق غير صحيح أو مستخدم مسبقاً');
       }
-      db.setTotp(user.id, null, false);
       db.deleteUserSessions(user.id, req.auth!.sessionId);
       changeBus.emit('session-revoked', { userId: user.id, exceptSessionId: req.auth!.sessionId });
       setTwoFactorFlag(user.id, false, user.id);

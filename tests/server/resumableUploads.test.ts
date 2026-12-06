@@ -1,4 +1,7 @@
+import { sizedMp4Fixture } from '../uploadFixtures';
 import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 
@@ -12,7 +15,7 @@ afterAll(() => server.close());
 it('continues from the acknowledged offset, checks contents and hides unfinished uploads from other owners', async () => {
   const owner = await loginAgent(server.app, 'media@akhbar.tv');
   const another = await loginAgent(server.app, 'producer@akhbar.tv');
-  const first = Buffer.alloc(chunkBytes, 17);
+  const first = sizedMp4Fixture(chunkBytes, 17);
   const last = Buffer.from([1, 3, 5]);
   const opened = await owner.post(URL).set(H).send({ name: 'fixture.mp4', mimeType: 'video/mp4', size: first.length + last.length });
   expect(opened.status).toBe(201);
@@ -64,4 +67,36 @@ it('rejects early-failed resumable PUT chunks cleanly without socket reset', asy
     .set('X-Upload-Offset', '0')
     .send(Buffer.alloc(chunkBytes + 1024, 2));
   expect(tooLarge.status).toBe(413);
+});
+
+it('rejects changed staging bytes even when the size and format signature are intact', async () => {
+  const owner = await loginAgent(server.app, 'media@akhbar.tv');
+  const data = Buffer.from('255044462d312e370d0a6f726967696e616c', 'hex');
+  const changed = Buffer.from(data);
+  changed[changed.length - 1] ^= 1;
+  const opened = await owner.post(URL).set(H).send({ name: 'note.pdf', mimeType: 'application/pdf', size: data.length }).expect(201);
+  const id = opened.body.data.id as string;
+  const target = URL + '/' + id;
+  await owner.put(target).set(H).type('application/octet-stream').set('X-Upload-Offset', '0')
+    .set('X-Upload-Sha256', createHash('sha256').update(data).digest('hex')).send(data).expect(200);
+
+  const stage = join(server.dir, 'resumable-media', id + '.part');
+  writeFileSync(stage, changed);
+  const failed = await owner.post(target + '/complete').set(H).expect(409);
+  expect(failed.body.code).toBe('UPLOAD_PROGRESS_CHANGED');
+  expect(server.db.getUpload(id)).toBeNull();
+  await owner.get(target).expect(404);
+});
+
+it('rejects a resumable upload that has valid chunk checksums but the wrong format', async () => {
+  const owner = await loginAgent(server.app, 'media@akhbar.tv');
+  const data = Buffer.from('not an MP4');
+  const opened = await owner.post(URL).set(H).send({ name: 'clip.mp4', mimeType: 'video/mp4', size: data.length }).expect(201);
+  const id = opened.body.data.id as string;
+  const target = URL + '/' + id;
+  await owner.put(target).set(H).type('application/octet-stream').set('X-Upload-Offset', '0')
+    .set('X-Upload-Sha256', createHash('sha256').update(data).digest('hex')).send(data).expect(200);
+  await owner.post(target + '/complete').set(H).expect(415);
+  expect(server.db.getUpload(id)).toBeNull();
+  await owner.get(target).expect(404);
 });

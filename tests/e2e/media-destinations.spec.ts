@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './helpers';
+import { mp3Fixture } from '../uploadFixtures';
 
 test('shows department and station upload choices and marks the actual saved service on the media card', async ({ browser }, info) => {
   const session = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
@@ -24,7 +25,7 @@ test('shows department and station upload choices and marks the actual saved ser
     if (process.env.E2E_CAPTURE_MEDIA) await page.screenshot({ path: info.outputPath('media-destination-desktop.png') });
     await destination.selectOption('');
     await page.locator('#media-file-input').setInputFiles({
-      name: 'actual-location.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from([17, 23, 42]),
+      name: 'actual-location.mp3', mimeType: 'audio/mpeg', buffer: mp3Fixture,
     });
     await expect(page.getByText('مكان الحفظ الفعلي', { exact: false })).toContainText('خادم مدار');
     await page.getByLabel('عنوان المادة أو الملف').fill('ملف التحقق من التخزين');

@@ -4,6 +4,7 @@ import { validatePasswordStrength } from '../shared/passwords';
 import type { LoginSetupMode } from '../shared/setup';
 import type { User } from '../types';
 import { hashPassword } from './auth';
+import { trackFirstTemporaryPassword } from './bootstrapPassword';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
 
@@ -85,6 +86,7 @@ export async function createFirstAdministrator(
     };
     db.writeRow('users', user.id, user, -1, null);
     db.setPassword(user.id, email, hash, temporary === true);
+    if (temporary) trackFirstTemporaryPassword(db, config, user.id);
     closeBrowserSetup(db);
     auditCreated(user);
     return { status: 201 };

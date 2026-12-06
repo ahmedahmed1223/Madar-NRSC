@@ -218,6 +218,6 @@ export interface SyncOp {
 
 export type SyncOpResult =
   | { ok: true; row: EntityRow }
-  | { ok: false; code: 'FORBIDDEN' | 'CONFLICT' | 'INVALID' | 'NOT_FOUND'; message: string; current?: EntityRow | null };
+  | { ok: false; code: 'FORBIDDEN' | 'CONFLICT' | 'INVALID' | 'NOT_FOUND' | 'SYNC_SESSION_CHANGED'; message: string; current?: EntityRow | null };
 
 export const ENTITY_ID_PATTERN = /^[A-Za-z0-9_.:\-]{1,128}$/;

@@ -26,7 +26,7 @@ services:
     volumes:
       - nrcs-data:/data
       - nrcs-backups:/backups
-    stop_grace_period: 15s
+    stop_grace_period: ${MADAR_STOP_GRACE_PERIOD:-70s}
     # One JSON line per API request: keep the log files bounded.
     logging:
       driver: json-file

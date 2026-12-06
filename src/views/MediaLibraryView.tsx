@@ -899,7 +899,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 <img
                   src={fileUrl}
                   alt="معاينة"
-                  className="w-16 h-12 object-cover rounded-lg bg-slate-900 shrink-0"
+                  className="theme-fixed w-16 h-12 object-cover rounded-lg bg-slate-900 shrink-0"
                   onError={(e) => {
                     (e.target as HTMLElement).style.display = 'none';
                   }}

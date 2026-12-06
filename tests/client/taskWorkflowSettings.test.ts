@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskWorkflowSettings } from '../../src/components/settings/TaskWorkflowSettings';
 
 const { getSettings } = vi.hoisted(() => ({ getSettings: vi.fn() }));
-vi.mock('../../src/services/api', () => ({ apiService: { getSettings } }));
+vi.mock('../../src/services/api', () => ({ apiService: { getSettings, getUsers: () => [] } }));
 vi.mock('../../src/services/confirmSave', () => ({ confirmSaved: vi.fn() }));
 vi.mock('../../src/hooks/useLiveData', () => ({ useLiveData: vi.fn() }));
 

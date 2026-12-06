@@ -116,7 +116,7 @@ it('queues new local uploads only with opt-in and retries a temporary provider f
   const automated = await createTestServer({ MEDIA_TRANSCRIPTION_AUTO: 'true', MEDIA_TRANSCRIPTION_AZURE_REGION: 'eastus', MEDIA_TRANSCRIPTION_AZURE_KEY: 'mock-only-key' });
   try {
     const editor = await loginAgent(automated.app, 'editor@akhbar.tv');
-    const uploaded = await editor.post('/api/v1/media/upload').set(headers).set('Content-Type', 'audio/wav').set('X-File-Name', 'automatic-test.wav').send(Buffer.from('synthetic file')).expect(201);
+    const uploaded = await editor.post('/api/v1/media/upload').set(headers).set('Content-Type', 'audio/wav').set('X-File-Name', 'automatic-test.wav').send(Buffer.from('RIFF0000WAVEfmt ')).expect(201);
     const sourceUrl = uploaded.body.data.url;
     const id = 'automatic-test';
     const result = await editor.post('/api/v1/data/sync').set(headers).send({ ops: [{ c: 'media', op: 'upsert', id, d: { id, title: 'اختبار آلي', mediaType: 'AUDIO', url: sourceUrl } }] });

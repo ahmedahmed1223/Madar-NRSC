@@ -1,3 +1,4 @@
+import { readsStationActivity } from './stationAudit';
 import { isProductionDuty } from '../shared/productionDuties';
 import { programClassificationError } from '../shared/programClassification';
 import { announcementCanRead } from '../shared/announcements';
@@ -55,7 +56,7 @@ import { assignedWorkOnly, cardAssignedTo, taskAssignedTo, taskAssigneeId } from
 import { assignmentScope } from '../shared/assignmentScope';
 import { workReminderError, workReminderInstant } from '../shared/workReminders';
 import { canEditOwnStation, ownStationChangeError } from '../shared/ownStationChange';
-import { permissionChangeError, permissionListError, restrictionRemovalError } from './permissionChanges';
+import { accountStationError, permissionChangeError, permissionListError, restrictionRemovalError } from './permissionChanges';
 import { mayManageWorkflowTrack, workflowScopeError, WORKFLOW_TRACKS } from '../shared/workflowTracks';
 
 export type WriteKind = 'create' | 'update' | 'delete';
@@ -224,9 +225,17 @@ const usersPolicy: Policy = (input) => {
   const self = auth.user.id;
   const targetId = (after ?? before)?.id;
   const actorIsSuper = auth.user.role === 'SUPER_ADMIN';
-  // Super-admin accounts can only be touched by a super admin (or themselves for profile fields).
-  const targetIsSuper = before?.role === 'SUPER_ADMIN' || after?.role === 'SUPER_ADMIN';
-  if (targetIsSuper && !actorIsSuper && targetId !== self) return 'فقط مدير النظام العام يمكنه تعديل أو حذف حسابات المدير العام';
+  if (!actorIsSuper && targetId !== self &&
+    (before?.role === 'ADMIN' || before?.role === 'SUPER_ADMIN' || after?.role === 'SUPER_ADMIN')) {
+    return 'فقط مدير النظام العام يمكنه تعديل أو حذف حسابات الإدارة العليا';
+  }
+  if (after?.role === 'ADMIN' && !actorIsSuper && auth.user.role !== 'ADMIN') return DENIED;
+  const settings = list?.('settings')?.[0];
+  for (const target of [before, after]) {
+    if (!target) continue;
+    const scopeError = accountStationError(auth.user, target, settings);
+    if (scopeError) return scopeError;
+  }
 
   const workflowRolesChanged = after && changed(before, after, 'workflowRoles');
   const workflowDelegationsChanged = after && changed(before, after, 'workflowDelegations');
@@ -268,7 +277,6 @@ const usersPolicy: Policy = (input) => {
   if (targetId === self && privilegedChanges.length) {
     if (privilegedChanges.length !== 1 || privilegedChanges[0] !== 'stationId') return 'لا يمكنك تعديل دورك أو صلاحياتك أو حالة حسابك بنفسك';
     if (!canEditOwnStation(auth.user.role, auth.can)) return 'تغيير محطة حسابك يتطلب مسؤولاً مخوّلاً';
-    const settings = list?.('settings')?.[0];
     const error = ownStationChangeError(before, after.stationId, settings, findUserRole(auth.user, auth.roles)?.id, auth.can);
     if (error) return error;
     const recordError = inferredStationPolicyChangeError(before, after, settings, list);
@@ -1453,7 +1461,9 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       return false;
     }
     case 'auditLogs':
-      return auth.can('audit.view');
+      return auth.can('audit.view') &&
+        (auth.user.role === 'ADMIN' || auth.user.role === 'SUPER_ADMIN' ||
+          (data?.userId === auth.user.id && data?.severity !== 'SECURITY') || readsStationActivity(auth, data, lookup?.('settings', 'singleton')));
     case 'wires':
       return auth.can('news.view') || auth.can('news.create');
     case 'notifications':

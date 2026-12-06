@@ -38,12 +38,31 @@ export interface DeploymentWarning {
   log: string;
 }
 
+/** pg uses plaintext unless TLS is selected in the URL or its environment. */
+function insecureRemotePostgres(connectionString?: string): boolean {
+  if (!connectionString) return false;
+  try {
+    const url = new URL(connectionString);
+    const host = url.searchParams.get('host') || url.hostname;
+    if (!host || host.startsWith('/') || ['localhost', '127.0.0.1', '[::1]', '::1'].includes(host.toLowerCase())) return false;
+    const mode = url.searchParams.get('sslmode') ?? process.env.PGSSLMODE;
+    if (mode) return !['require', 'verify-ca', 'verify-full'].includes(mode);
+    return url.searchParams.get('ssl') !== 'true' && !url.searchParams.has('sslrootcert');
+  } catch { return false; }
+}
+
 /** Deployment settings that put a production installation at risk (logged at start-up, shown in «مراقبة النظام»). */
 export function deploymentWarnings(db: NewsroomDatabase, config: AppConfig): DeploymentWarning[] {
   const out: DeploymentWarning[] = [];
   if (config.isProduction) {
     if (config.seedDemoData) out.push({ level: 'error', text: 'البيانات التجريبية مفعّلة على خادم إنتاج (ALLOW_DEMO_IN_PRODUCTION)؛ كلمة مرور الحسابات التجريبية منشورة في صفحة الدخول.', log: 'demo data is enabled in production (ALLOW_DEMO_IN_PRODUCTION=true): demo accounts share a published password' });
     if (!config.cookieSecure) out.push({ level: 'error', text: 'كوكي الجلسة غير آمنة (COOKIE_SECURE=false)؛ شغّل النظام خلف HTTPS وأعد تفعيلها.', log: 'COOKIE_SECURE=false in production: session cookies travel without HTTPS protection' });
+    if (!db.hasStoredSecretsEncryption()) out.push({ level: 'error', text: 'تشفير الأسرار المخزنة غير مفعّل. اضبط STORED_SECRETS_KEY لتشفير مفاتيح الربط والتحقق الثنائي.', log: 'STORED_SECRETS_KEY is not configured: stored integration and TOTP secrets are not encrypted' });
+    if (config.trustProxy === true) out.push({ level: 'error', text: 'TRUST_PROXY=true مقيّد بالوسيط المحلي في الإنتاج. اضبط شبكات الوسطاء الموثوقين صراحةً.', log: 'TRUST_PROXY=true is restricted to loopback in production; configure trusted proxy addresses' });
+    if (db.engine === 'postgresql' && insecureRemotePostgres(config.database.postgresUrl)) out.push({
+      level: 'warning', text: 'اتصال PostgreSQL البعيد لا يفرض TLS. اضبط التشفير وتحقق من شهادة الخادم.',
+      log: 'remote PostgreSQL connection does not explicitly require TLS',
+    });
     if (!config.appUrl) out.push({ level: 'warning', text: 'عنوان النظام APP_URL غير مضبوط؛ روابط البريد والتنبيهات لن تفتح النظام.', log: 'APP_URL is not set: links in e-mails and push notifications cannot point at the system' });
     if (!config.timeZone) out.push({ level: 'warning', text: 'المنطقة الزمنية للخادم (TZ) غير مضبوطة؛ يعمل الخادم بتوقيت UTC في السجلات والمهام الدورية.', log: 'TZ is not set: the server runs on UTC for logs and scheduled jobs' });
   }

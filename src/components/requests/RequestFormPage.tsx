@@ -1,3 +1,4 @@
+import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { newId } from '../../shared/ids';
 import React, { useEffect, useState } from 'react';
 import { FormPage } from '../common/FormPage';
@@ -167,6 +168,7 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
   const settings = apiService.getSettings();
   const stationScope = assignmentScope(me, settings).stations;
   const destinationStations = stationsOf(settings).filter(station => stationScope.has(station.id));
+  const labelDepartment = createDepartmentLabeler();
   const destinationDepartments = departmentsAtStation(destinationStation, departmentsOf(settings));
   const receivingDepartment = type === 'GENERAL' ? destinationDepartment : target?.departmentId;
   const recipients = apiService.getUsers().filter(user => user.isActive !== false && !user.deletedAt && RbacService.canOpenScreen(user, 'requests') && departmentIdOf(user) === receivingDepartment && (!destinationStation || !user.stationId || user.stationId === destinationStation));
@@ -202,7 +204,7 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
         {!track && <fieldset disabled={saving} className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
           <legend className="px-1 font-bold">جهة التنفيذ</legend>
           <label className="grid gap-1 font-semibold">محطة التنفيذ<select aria-label="محطة التنفيذ" className="min-h-11 w-full rounded-lg border bg-white px-2" disabled={!!editing} value={destinationStation} onChange={event => { setDestinationStation(event.target.value); setRecipientId(''); }}><option value="">غير محددة · السجلات السابقة</option>{destinationStations.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}</select></label>
-          {type === 'GENERAL' ? <label className="grid gap-1 font-semibold">القسم المنفذ<select aria-label="القسم المنفذ" required disabled={!!editing} className="min-h-11 w-full rounded-lg border bg-white px-2" value={destinationDepartment} onChange={event => { setDestinationDepartment(event.target.value); setRecipientId(''); }}><option value="">اختر القسم</option>{destinationDepartments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}</select></label> : <p className="self-center text-sm">القسم المنفذ: {departmentName(receivingDepartment)}</p>}
+          {type === 'GENERAL' ? <label className="grid gap-1 font-semibold">القسم المنفذ<select aria-label="القسم المنفذ" required disabled={!!editing} className="min-h-11 w-full rounded-lg border bg-white px-2" value={destinationDepartment} onChange={event => { setDestinationDepartment(event.target.value); setRecipientId(''); }}><option value="">اختر القسم</option>{destinationDepartments.map(department => <option key={department.id} value={department.id}>{labelDepartment(department)}</option>)}</select></label> : <p className="self-center text-sm">القسم المنفذ: {departmentName(receivingDepartment)}</p>}
           <label className="grid gap-1 font-semibold sm:col-span-2">المستلم<select aria-label="المستلم" className="min-h-11 w-full rounded-lg border bg-white px-2" value={recipientId} onChange={event => setRecipientId(event.target.value)}><option value="">قائمة القسم · يستلمه أحد الزملاء المخوّلين</option>{recipients.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}</select></label>
           {!recipients.length && <p role="status" className="sm:col-span-2 text-slate-600">لا يوجد زميل نشط في هذا القسم والمحطة. يمكنك إرسال الطلب إلى قائمة القسم.</p>}
         </fieldset>}

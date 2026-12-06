@@ -102,7 +102,6 @@ function IntakeTicketPage({ token }: { token: string }) {
       <section className="mx-auto max-w-xl space-y-4 rounded-xl border border-slate-200 bg-white p-5 sm:p-8 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-blue-600" aria-hidden="true" />
             <span className="text-xs font-bold text-slate-600">مدار — غرفة الأخبار</span>
           </div>
           {info?.expiresAt && (

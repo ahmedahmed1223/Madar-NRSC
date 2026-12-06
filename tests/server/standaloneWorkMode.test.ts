@@ -546,7 +546,7 @@ describe('standalone low-privilege work mode — isolated work_uploads deliverab
 
     const ownPdf = await executor.get(pdfDeliv.url).expect(200);
     expect(ownPdf.headers['x-content-type-options']).toBe('nosniff');
-    expect(ownPdf.headers['content-disposition']).toMatch(/^inline;/);
+    expect(ownPdf.headers['content-disposition']).toMatch(/^attachment;/);
 
     // Admin and otherExec CANNOT download unattached private work upload yet
     await admin.get(docxDeliv.url).expect(404);

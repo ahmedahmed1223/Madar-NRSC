@@ -441,8 +441,14 @@ function useArchive() {
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    api<Capability>('/capabilities', { signal: controller.signal }).then(setCaps)
-      .catch(error => { if (!controller.signal.aborted) setNotice(message(error)); });
+    const deadline = AbortSignal.timeout(15_000);
+    api<Capability>('/capabilities', { signal: AbortSignal.any([controller.signal, deadline]) }).then(data => {
+      if (controller.signal.aborted) return;
+      if (!data || typeof data.enabled !== 'boolean') setNotice('أعاد الأرشيف حالة غير صالحة.');
+      else setCaps(data);
+    }).catch(error => {
+      if (!controller.signal.aborted) setNotice(deadline.aborted ? 'انتهت مهلة الاتصال بالأرشيف.' : message(error));
+    });
     return () => controller.abort();
   }, [retry]);
   return { caps, notice, retry: () => { setNotice(''); setRetry(value => value + 1); } };

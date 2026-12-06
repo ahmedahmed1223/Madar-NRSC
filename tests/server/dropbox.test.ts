@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -35,8 +36,12 @@ function fakeDropbox(options: { active?: boolean; personal?: boolean; userInTeam
         return Response.json({ entries: [{ '.tag': 'file', path_display: '/News/clip.mp4' }] });
       case '/2/files/download':
         return new Response('clip');
-      case '/2/files/upload':
-        return Response.json({ '.tag': 'file', path_display: '/News/clip.mp4' });
+      case '/2/files/upload': {
+        const bytes = Buffer.from(init.body as Buffer);
+        const content_hash = createHash('sha256').update(createHash('sha256').update(bytes).digest()).digest('hex');
+        expect(JSON.parse(headers.get('dropbox-api-arg')!)).toMatchObject({ content_hash });
+        return Response.json({ '.tag': 'file', path_display: '/News/clip.mp4', size: bytes.length, content_hash });
+      }
       case '/2/files/get_metadata':
         return Response.json({ '.tag': 'folder', sharing_info: { read_only: !!options.readOnly } });
       default:

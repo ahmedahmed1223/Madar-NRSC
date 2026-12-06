@@ -10,7 +10,7 @@ const OPTIONS: { id: ThemePreference; label: string; hint: string; icon: typeof 
 ];
 
 /** Day, night, or follow the device (remembered on this device). */
-export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }) => {
+export const ThemeToggle: React.FC<{ className?: string; onDark?: boolean }> = ({ className = '', onDark = false }) => {
   const { mode, preference, setPreference } = useTheme();
   const [open, setOpen] = useState(false);
   const [calm, setCalm] = useState(reducedMotion);
@@ -42,12 +42,14 @@ export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+        className={'inline-grid min-h-[44px] min-w-[44px] place-items-center rounded-xl transition-colors ' + (onDark
+          ? 'theme-fixed border border-slate-600 bg-slate-900 text-slate-100 hover:bg-slate-700 focus-visible:outline-white'
+          : 'text-slate-600 hover:text-slate-800 hover:bg-slate-100')}
       >
         {mode === 'dark' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
       </button>
       {open && (
-        <div ref={menu} role="menu" aria-label="المظهر" className="theme-options absolute top-full mt-2 left-0 z-50 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 text-right" onKeyDown={event => {
+        <div ref={menu} role="menu" aria-label="المظهر" className="theme-options absolute top-full mt-2 end-0 z-50 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 text-start" onKeyDown={event => {
           if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
@@ -97,7 +99,7 @@ export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }
                 setReducedMotion(!calm);
                 setCalm(!calm);
               }}
-              className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-right ${calm ? 'bg-blue-50' : 'hover:bg-slate-50'}`}
+              className={`w-full min-h-11 flex items-center gap-2.5 p-2 rounded-xl text-right ${calm ? 'bg-blue-50' : 'hover:bg-slate-50'}`}
             >
               <Waves className={`w-4 h-4 shrink-0 ${calm ? 'text-blue-600' : 'text-slate-500'}`} />
               <span className="flex-1 min-w-0">
@@ -121,7 +123,7 @@ export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }
                     setTextScale(option.id);
                     setScale(option.id);
                   }}
-                  className={`min-h-9 rounded-lg border text-2xs font-bold ${scale === option.id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
+                  className={`min-h-11 rounded-lg border text-2xs font-bold ${scale === option.id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
                 >
                   {option.name}
                 </button>

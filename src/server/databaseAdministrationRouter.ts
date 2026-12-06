@@ -1,6 +1,8 @@
 import { readAccountSecurityPolicy } from './accountSecurity';
 import { Router, type Request, type Response, type NextFunction, type RequestHandler } from 'express';
 import path from 'node:path';
+import { createReadStream, promises as fs } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import type { User } from '../types';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
@@ -17,7 +19,7 @@ import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 import { DatabaseConfirmations, ConfirmationFailures } from './databaseConfirmation';
 import { reconcileBackupIncidents } from './backupIncidents';
 import { BackupDestinationRequired, createFullBackup } from './backupDelivery';
-import { listAllBackupFiles, primaryBackupReadiness, primaryBackupTarget, readPrimaryBackup } from './primaryBackupStorage';
+import { listAllBackupFiles, primaryBackupReadiness, primaryBackupTarget, readPrimaryBackup, withPrimaryBackupStaging } from './primaryBackupStorage';
 import { databaseEngineStatus, readDatabaseEngineState, scheduleDatabaseEngine } from './databaseEngineState';
 import { initializeTrashRetention } from './retention';
 import { createRateLimiter } from './rateLimit';
@@ -96,12 +98,12 @@ export function databaseAdministrationRouter(options: {
     const currentCred = db.getCredentials(auth.user.id);
     let counter: number | null = null;
     if (valid && currentCred?.totpEnabled && currentCred.totpSecret) counter = verifyTotp(currentCred.totpSecret, String(req.body?.totp || ''), currentCred.totpLastCounter);
-    if (!valid || !currentCred || currentCred.passwordHash !== cred?.passwordHash || (currentCred.totpEnabled && counter === null) || confirmationFailures.blocked(keys)) {
+    if (!valid || !currentCred || currentCred.passwordHash !== cred?.passwordHash ||
+        confirmationFailures.blocked(keys) || (currentCred.totpEnabled && (counter === null || !db.consumeTotp(currentCred, counter)))) {
       confirmationFailures.record(keys);
       audit(auth.user, 'DB_CONFIRM_FAILED', 'DATABASE', 'newsroom', 'SECURITY', 'فشل تأكيد هوية مدير قاعدة البيانات', req.ip);
       throw new HttpError(401, 'تعذر تأكيد الهوية؛ تحقق من كلمة المرور ورمز المصادقة إن كان مفعلاً', 'CONFIRMATION_AUTH_FAILED');
     }
-    if (counter !== null) db.setTotpLastCounter(auth.user.id, counter);
     let sha256: string | undefined;
     let target: string | undefined;
     if (action === 'restore') {
@@ -218,16 +220,22 @@ export function databaseAdministrationRouter(options: {
     res.json({ success: true, data });
   });
 
-  app.post('/api/v1/db/export', dbAdmin, (req, res) => {
+  app.post('/api/v1/db/export', dbAdmin, wrap(async (req, res) => {
     requireDownloadConfirmation(req, 'export');
-    const buffer = db.serialize();
-    audit(req.auth!.user, 'DB_EXPORT', 'DATABASE', 'newsroom', 'SECURITY', 'تنزيل نسخة كاملة من قاعدة البيانات', req.ip);
-    res.setHeader('Content-Type', 'application/x-sqlite3');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Disposition', `attachment; filename="newsroom_${new Date().toISOString().slice(0, 10)}.sqlite"`);
-    res.setHeader('Content-Length', buffer.length);
-    res.send(buffer);
-  });
+    await databaseWork(() => withPrimaryBackupStaging(db.dataDir, async directory => {
+      const file = path.join(directory, 'database.sqlite');
+      await db.writeSnapshotFile(file);
+      if (res.destroyed) return;
+      const { size } = await fs.stat(file);
+      const actor = currentDatabaseActor(req);
+      audit(actor.user, 'DB_EXPORT', 'DATABASE', 'newsroom', 'SECURITY', 'تنزيل نسخة كاملة من قاعدة البيانات', req.ip);
+      res.setHeader('Content-Type', 'application/x-sqlite3');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Disposition', `attachment; filename="newsroom_${new Date().toISOString().slice(0, 10)}.sqlite"`);
+      res.setHeader('Content-Length', size);
+      await pipeline(createReadStream(file), res);
+    }));
+  }));
 
   const queryLimiter = createRateLimiter({
     windowMs: 60_000,
@@ -236,21 +244,33 @@ export function databaseAdministrationRouter(options: {
     message: 'استعلامات كثيرة؛ انتظر دقيقة قبل المحاولة مجدداً.',
   });
 
-  app.post('/api/v1/db/query', dbAdmin, queryLimiter, (req, res) => {
+  let consoleRunning = false;
+  app.post('/api/v1/db/query', dbAdmin, queryLimiter, wrap(async (req, res) => {
     if (!config.enableSqlConsole) throw new HttpError(403, 'وحدة استعلامات SQL معطلة في بيئة الإنتاج (ENABLE_SQL_CONSOLE)', 'DISABLED');
     if (broadcastActive()) throw new HttpError(409, 'توجد جلسة بث نشطة؛ أوقفها قبل تشغيل الاستعلامات الثقيلة', 'AIR_ACTIVE');
     const query = req.body?.query;
     if (typeof query !== 'string' || !query.trim()) throw new HttpError(400, 'نص الاستعلام مطلوب');
+    if (query.length > 16_000) throw new HttpError(400, 'نص الاستعلام أطول من الحد المسموح.');
+    if (consoleRunning) throw new HttpError(429, 'يوجد استعلام إداري قيد التنفيذ', 'DATABASE_BUSY');
+    consoleRunning = true;
     try {
-      const result = db.runReadOnlyQuery(query);
+      const result = await db.maintenance.background(() => db.runReadOnlyQuery(query));
+      if (!result) throw new HttpError(503, 'قاعدة البيانات تحت الصيانة', 'DATABASE_MAINTENANCE');
+      if (res.destroyed) return;
+      const actor = currentDatabaseActor(req);
+      audit(actor.user, 'DB_QUERY', 'DATABASE', 'newsroom', 'SECURITY', `استعلام قراءة إداري · ${result.rowCount} صف`, req.ip);
       res.json({ success: true, data: result });
     } catch (err: any) {
+      if (err instanceof HttpError) throw err;
+      if (res.destroyed) return;
+      const actor = currentDatabaseActor(req);
+      audit(actor.user, 'DB_QUERY_FAILED', 'DATABASE', 'newsroom', 'WARNING', 'تعذّر استعلام القراءة الإداري', req.ip);
       res.json({
         success: false,
         data: { columns: ['Error'], values: [[err.message]], rowCount: 0, executionTimeMs: 0, error: err.message },
       });
-    }
-  });
+    } finally { consoleRunning = false; }
+  }));
 
   app.post(
     '/api/v1/db/reset',

@@ -195,6 +195,14 @@ and record typing responsiveness in the editor, media upload and live broadcast 
 CI now runs critical browser workflows in addition to unit tests, type checks, build and
 production smoke tests. Run one active application instance and persist `DATA_DIR` with either database engine.
 
+### Graceful shutdown
+
+In production, the server gives active requests and tracked background jobs 60 seconds to finish after receiving SIGTERM. Set `SHUTDOWN_GRACE_SECONDS` to match the deployment's needs. Keep the container or service-manager stop timeout longer than the application grace period (`MADAR_STOP_GRACE_PERIOD` defaults to 70 seconds in the supplied Compose file). Schedule deployment outside long cloud backups that can exceed this window.
+
+### Stored integration and authenticator secrets
+
+Set `STORED_SECRETS_KEY` to a persistent, securely stored 32-byte hexadecimal key before enabling integrations or enrolling authenticators. Startup encrypts compatible legacy secrets already in the database. Production can still read existing legacy values while the key is absent, but saving new sensitive values requires the key. Keep the key with the recovery material and test a restore from before and after key rotation.
+
 ### Database engine selection and switching
 
 The Docker image defaults to PostgreSQL on a fresh data volume. Running via `npm start` defaults to SQLite. An installation with existing data keeps the engine selected in `DATA_DIR`.
@@ -319,7 +327,9 @@ existing installation.
   `DEMO_USER_PASSWORD` and lists them as an alert until their passwords change.
 - **First administrator.** Whether generated or from `ADMIN_PASSWORD`, the first password must be changed
   at first sign-in. Remove `ADMIN_PASSWORD` from `.env` afterwards. A generated password is printed once
-  in the log: rotate the log or change it promptly.
+  in the server log and expires according to `TEMP_PASSWORD_HOURS`. An expired first password can be
+  replaced by setting `ADMIN_EMAIL` to that account and setting a new `ADMIN_PASSWORD`, then restarting.
+  Recovery applies only to the unclaimed sole first administrator. The replacement must be changed at sign-in.
 - **Browser setup on a fresh database.** Set `SEED_DEMO_DATA=false`, leave `ADMIN_PASSWORD` empty, and
   set `INSTALL_SETUP_TOKEN` to a private value generated with `openssl rand -hex 32` before the first
   start. In the HTTPS sign-in page, choose **بدء إعداد النظام** and enter the token to create the first
@@ -331,6 +341,11 @@ existing installation.
 - **Session lifetime.** Regular sign-in uses a browser-session cookie and a server expiration
   of `SESSION_TTL_HOURS`. The optional «تذكّرني على هذا الجهاز» checkbox keeps a persistent
   cookie for `REMEMBER_SESSION_DAYS` (14 by default, maximum 30). Logout revokes either session.
+- **PostgreSQL writer recovery.** Run the server under a supervisor that restarts off-normal exits.
+  When the writer connection is irrecoverably lost, the process drains and exits so the supervisor
+  can acquire a fresh database lease. The server does not retry a write whose outcome is unknown.
+- **Trusted proxies.** In production, `TRUST_PROXY=true` trusts only loopback. For a separate HTTPS
+  proxy, set `TRUST_PROXY` to the exact trusted address or network range before deploying.
 - **Health.** `/api/health` shows `dbId`/`instance` to signed-in users only; use `/api/ready` for probes.
 - **Audit trail.** Only the server writes audit entries (accounts, roles, permission exceptions,
   suspensions, stations, departments, settings, backups and downloads); browsers cannot add rows.

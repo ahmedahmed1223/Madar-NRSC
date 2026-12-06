@@ -14,9 +14,9 @@ export function appAssetsManifest(): Plugin {
         .filter((name) => /^assets\/[A-Za-z0-9_.-]+\.(js|css|woff2)$/.test(name))
         .map((name) => '/' + name)
         .sort();
-      if (assets.length > 400) this.warn(`app-assets.json lists ${assets.length} files; the service worker caches at most 400`);
+      if (assets.length > 400) this.error(`app-assets.json lists ${assets.length} files; raise the service worker limit or reduce the asset count before shipping`);
       const version = createHash('sha256').update(assets.join('\n')).digest('hex').slice(0, 24);
-      this.emitFile({ type: 'asset', fileName: 'app-assets.json', source: JSON.stringify({ version, assets: assets.slice(0, 400) }) });
+      this.emitFile({ type: 'asset', fileName: 'app-assets.json', source: JSON.stringify({ version, assets }) });
     },
   };
 }

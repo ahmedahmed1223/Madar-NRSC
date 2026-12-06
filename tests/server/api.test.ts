@@ -326,3 +326,14 @@ describe('first run without demo data', () => {
     }
   });
 });
+
+it('keeps queued writes bound to their original database and authenticated account', async () => {
+  const editor = await loginAgent(server.app, 'editor@akhbar.tv');
+  const note = { c: 'personalNotes', id: 'scoped-queue-test-note', op: 'upsert', d: { title: 'مسودة', body: '', pinned: false } };
+  const submit = (syncScope: object) => editor.post('/api/v1/data/sync').set(H).send({ syncScope, ops: [note] });
+  for (const scope of [{ dbId: server.db.dbId, userId: 'usr-1' }, { dbId: 'another-database', userId: 'usr-2' }]) {
+    expect((await submit(scope).expect(409)).body.code).toBe('SYNC_SCOPE_MISMATCH');
+    expect(server.db.getRow('personalNotes', note.id)).toBeNull();
+  }
+  expect((await submit({ dbId: server.db.dbId, userId: 'usr-2' }).expect(200)).body.results[0].ok).toBe(true);
+});

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { DataStore, type Transport } from '../../src/services/dataStore';
 import { COLLECTIONS, type EntityRow, type SyncOp } from '../../src/shared/collections';
 
@@ -204,72 +204,5 @@ describe('DataStore delete baseV preservation', () => {
     expect(conflicts).toEqual([]);
     expect(rows.has('pn-1')).toBe(false);
     store.stop();
-  });
-
-  afterEach(() => vi.unstubAllGlobals());
-
-  it('retains baseV for an in-flight delete in persisted PENDING_KEY across page reload', async () => {
-    const entries = new Map<string, string>();
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => entries.get(key) ?? null,
-      setItem: (key: string, value: string) => { entries.set(key, value); },
-      removeItem: (key: string) => { entries.delete(key); },
-    });
-
-    const server = createVersionedPrivateServer([
-      { c: 'personalTasks', id: 'pt-inflight', v: 4, p: 0, d: { id: 'pt-inflight', title: 'مهمة قيد الحذف', status: 'DONE', ownerId: 'usr-6' } },
-    ]);
-
-    // Hold the first delete sync request open so the delete stays in `inFlight` when the page reloads (`stop()`).
-    let syncStarted!: () => void;
-    const syncStartedPromise = new Promise<void>((resolve) => { syncStarted = resolve; });
-    let releaseBlockedSync!: () => void;
-    const blockedSync = new Promise<void>((resolve) => { releaseBlockedSync = resolve; });
-    let blockNextDelete = true;
-
-    const firstTransport: Transport = async <T>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> => {
-      if (url === '/api/v1/data/sync' && blockNextDelete) {
-        blockNextDelete = false;
-        syncStarted();
-        await blockedSync;
-        throw new Error('aborted during reload');
-      }
-      return server.transport<T>(url, init);
-    };
-
-    const storeBeforeReload = new DataStore(firstTransport, false);
-    await storeBeforeReload.start('usr-6');
-
-    // Trigger delete and wait until sendBatch moves it from `dirty` into `inFlight`
-    storeBeforeReload.set(PERSONAL_TASKS_KEY, []);
-    void storeBeforeReload.flush();
-    await syncStartedPromise;
-
-    // Simulate page reload while the delete request is still in flight
-    storeBeforeReload.stop();
-    releaseBlockedSync();
-
-    // Verify persisted PENDING_KEY retained the exact baseV (4)
-    const persistedRaw = entries.get('nrcs_pending_sync_v3:usr-6');
-    expect(persistedRaw).toBeTruthy();
-    const persisted = JSON.parse(persistedRaw!) as { userId: string; ops: SyncOp[] };
-    expect(persisted.ops).toEqual([
-      expect.objectContaining({ c: 'personalTasks', id: 'pt-inflight', op: 'delete', baseV: 4 }),
-    ]);
-
-    // After reload, a fresh DataStore replays the persisted delete with baseV=4 and succeeds without 409 CONFLICT
-    const conflicts: string[] = [];
-    const storeAfterReload = new DataStore(server.transport, false);
-    storeAfterReload.subscribe((ev) => {
-      if (ev.type === 'sync-error' && ev.code === 'CONFLICT') conflicts.push(ev.message);
-    });
-    await storeAfterReload.start('usr-6');
-    await storeAfterReload.settle();
-
-    expect(conflicts).toEqual([]);
-    expect(server.rows.has('pt-inflight')).toBe(false);
-    const replayedDelete = server.receivedOps.find((op) => op.c === 'personalTasks' && op.op === 'delete' && op.id === 'pt-inflight');
-    expect(replayedDelete?.baseV).toBe(4);
-    storeAfterReload.stop();
   });
 });

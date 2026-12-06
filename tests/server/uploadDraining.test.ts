@@ -71,3 +71,19 @@ it('drains a rate-limited request with a pending body and replies immediately wi
   expect(upload.responseHeaders.get('Retry-After')).toBe('60');
   expect(upload.responseHeaders.get('Connection')).toBe('close');
 });
+
+it('keeps tracked request limits and serves fresh clients through bounded overflow counters', () => {
+  const limiter = createRateLimiter({ windowMs: 60_000, max: 1, maxKeys: 1, key: req => req.get('x-test-scope')!, message: 'Later' });
+  const send = (scope: string) => {
+    const { req, res, json } = requestStream({ 'x-test-scope': scope });
+    const next = vi.fn();
+    limiter(req, res, next);
+    return { allowed: next.mock.calls.length === 1, denied: json.mock.calls[0]?.[0] };
+  };
+  expect(send('tracked').allowed).toBe(true);
+  expect(send('overflow').allowed).toBe(true);
+  expect(send('tracked').denied).toBe(429);
+  expect(send('overflow').denied).toBe(429);
+  vi.advanceTimersByTime(60_000);
+  expect(send('overflow').allowed).toBe(true);
+});

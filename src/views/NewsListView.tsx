@@ -446,7 +446,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           onBlur={(e) => { if (!searchBoxRef.current?.contains(e.relatedTarget as Node | null)) setSearchFocused(false); }}
         >
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-500 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={searchInputRef}
               id="news-list-search-input"
@@ -463,14 +463,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 }
               }}
               placeholder="بحث بالعنوان، الملخص، أو اسم المحرر..."
-              className="min-h-11 w-full pr-9 pl-12 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-cancel-button]:hidden"
+              className="min-h-11 w-full ps-9 pe-12 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-cancel-button]:hidden"
             />
             <span id="news-search-help" className="sr-only">اكتب كلمات البحث؛ ضع العبارة بين علامتي تنصيص للبحث عنها كما هي، وضع «-» قبل كلمة لاستبعادها. السهم للأسفل يفتح الاقتراحات.</span>
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => { setSearchQuery(''); searchInputRef.current?.focus(); }}
-                className="absolute left-0 top-1/2 -translate-y-1/2 min-h-11 min-w-11 flex items-center justify-center text-slate-500 hover:text-slate-600"
+                className="absolute end-0 top-1/2 -translate-y-1/2 min-h-11 min-w-11 flex items-center justify-center text-slate-500 hover:text-slate-600"
                 aria-label="مسح البحث"
               >
                 <X className="w-3.5 h-3.5" />
@@ -564,11 +564,11 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         </section>
       )}
       {selectedIds.length > 0 && (
-          <div className="bg-slate-900 text-white px-4 py-3 rounded-lg flex flex-wrap items-center justify-between gap-4 text-xs shadow-md animate-fadeIn">
+          <div className="border border-slate-300 bg-slate-50 px-4 py-3 rounded-lg flex flex-wrap items-center justify-between gap-4 text-xs text-slate-900">
           <div className="flex flex-wrap items-center gap-2">
             <span role="status" aria-live="polite" className="font-bold tabular-nums">{bulkSubmitting ? 'جارٍ تأكيد الإجراء...' : `تم تحديد ${countLabel(selectedIds.length, AR.news)}`}</span>
             <button type="button" disabled={bulkSubmitting} onClick={() => setSelectedIds([])} aria-label="إلغاء تحديد الأخبار"
-              title="إلغاء التحديد" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-slate-700 disabled:opacity-50"><X className="w-4 h-4" /></button>
+              title="إلغاء التحديد" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-slate-200 disabled:opacity-50"><X className="w-4 h-4" /></button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -579,7 +579,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                   void runBulkAction('APPROVE');
                 }}
                 disabled={bulkSubmitting}
-                className="min-h-11 px-3 py-1.5 bg-blue-700 hover:bg-blue-600 rounded-lg font-semibold disabled:opacity-50"
+                className="min-h-11 px-3 py-1.5 bg-blue-600 text-white hover:bg-blue-700 rounded-lg font-semibold disabled:opacity-50"
               >
                 اعتماد المحدد
               </button>
@@ -591,7 +591,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                   void runBulkAction('PUBLISH');
                 }}
                 disabled={bulkSubmitting}
-                className="min-h-11 px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 rounded-lg font-semibold disabled:opacity-50"
+                className="min-h-11 px-3 py-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 rounded-lg font-semibold disabled:opacity-50"
               >
                 نشر المحدد
               </button>
@@ -707,7 +707,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 {showColumn('author') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="المصدر / المحرر" sortKey="author" sort={sort} onSort={toggleSort} />}
                 <SortTh className="py-3.5 px-3 whitespace-nowrap hidden sm:table-cell" label="الحالة" sortKey="status" sort={sort} onSort={toggleSort} />
                 {showColumn('updatedAt') && <SortTh className="py-3.5 px-3 whitespace-nowrap text-center hidden md:table-cell" label="آخر تحديث" sortKey="updatedAt" sort={sort} onSort={toggleSort} defaultDir="desc" />}
-                <th className="sticky left-0 z-[1] w-13 bg-slate-50 px-1 text-center sm:w-24 sm:px-3 sm:py-3.5 xl:static xl:w-auto xl:bg-transparent">إجراءات</th>
+                <th className="sticky end-0 z-[1] w-13 bg-slate-50 px-1 text-center sm:w-24 sm:px-3 sm:py-3.5 xl:static xl:w-auto xl:bg-transparent">إجراءات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -795,7 +795,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               )}
                             </span>
                             {item.status === 'SCHEDULED' && item.scheduledDate && (
-                              <span className="inline-flex items-center gap-1 mt-1 ml-1 text-2xs font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
+                              <span className="inline-flex items-center gap-1 mt-1 me-1 text-2xs font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
                                 <Clock className="w-3 h-3" />
                                 ينشر في {new Date(item.scheduledDate).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })}
                               </span>
@@ -864,7 +864,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       </td>}
 
                       {/* Actions stay in view (sticky) while a narrow table scrolls. */}
-                      <td className="sticky left-0 z-[1] bg-white px-1 text-center sm:px-3 sm:py-3.5 xl:static xl:bg-transparent">
+                      <td className="sticky end-0 z-[1] bg-white px-1 text-center sm:px-3 sm:py-3.5 xl:static xl:bg-transparent">
                         <div className="flex flex-wrap items-center justify-center gap-0.5 sm:min-w-[4.75rem] xl:min-w-0 xl:flex-nowrap">
                           {/* Quick Preview (on phones the title itself opens it) */}
                           <button
@@ -947,9 +947,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                                   ? 'text-red-700 bg-red-50 hover:bg-red-100'
                                   : 'text-slate-600 hover:text-red-700 hover:bg-red-50'
                               }`}
+                              aria-label={isBreakingLive(item) ? 'إيقاف من شريط العاجل' : 'إطلاق على شريط العاجل (4 ساعات)'}
                               title={isBreakingLive(item) ? 'إيقاف من شريط العاجل' : 'إطلاق على شريط العاجل (4 ساعات)'}
                             >
-                              <Flame className="w-4 h-4" />
+                              <Flame className="w-4 h-4" aria-hidden="true" />
                             </button>
                           )}
 
@@ -959,9 +960,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                               type="button"
                               onClick={() => setConfirmDeleteId(item.id)}
                               className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-red-700 hover:bg-red-50"
+                              aria-label="نقل إلى سلة المحذوفات"
                               title="نقل إلى سلة المحذوفات"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
                             </button>
                           )}
                         </div>

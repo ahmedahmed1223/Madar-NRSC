@@ -290,7 +290,7 @@ async function main() {
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
 
-  const shutdown = (signal: string) => {
+  const shutdown = (signal: string, exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
     app.locals.beginShutdown();
@@ -299,22 +299,34 @@ async function main() {
     timers.forEach(clearInterval);
     stopMediaTranscription();
     const force = setTimeout(() => {
-      logger.warn('forcing shutdown after timeout');
+      logger.warn('forcing shutdown after timeout', { graceSeconds: config.shutdownGraceMs / 1000, activeJobs: [...backgroundJobs.keys()] });
       db.close();
       process.exit(1);
-    }, 10_000);
+    }, config.shutdownGraceMs);
     force.unref();
     server.close(async () => {
       await Promise.allSettled(backgroundJobs.values());
       await journal.close();
       db.close();
       logger.info('shutdown complete');
-      process.exit(0);
+      process.exit(exitCode);
     });
     // Long-lived SSE connections would otherwise keep server.close() waiting.
     server.closeIdleConnections?.();
     // In-flight uploads and writes may finish until the final shutdown deadline.
   };
+  if (db.engine === 'postgresql') {
+    const writerWatch = setInterval(() => {
+      if (!shuttingDown && !db.maintenance.paused && db.postgresWriterLost) {
+        // The last write may have committed. Let the supervisor restart the
+        // process and reacquire its writer lease without replaying that write.
+        logger.error('PostgreSQL writer lost; restarting under the service supervisor');
+        shutdown('POSTGRES_WRITER_LOST', 1);
+      }
+    }, 5000);
+    writerWatch.unref();
+    timers.push(writerWatch);
+  }
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('unhandledRejection', (reason) => logger.error('unhandled rejection', { reason: String(reason) }));

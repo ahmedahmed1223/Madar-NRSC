@@ -12,6 +12,7 @@ const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-co
 const SCREENS = [
   '', 'wires', 'news', 'breaking', 'monitor-room', 'bulletins', 'stories', 'diary', 'programs', 'episodes', 'calendar', 'guests',
   'on-air', 'studio-screen', 'media', 'cards', 'requests', 'tasks', 'bookings', 'roster', 'my-roster', 'workload', 'reports',
+  'work-focus', 'media-archive', 'media-projects',
   'work-calendar', 'work-log', 'work-log-reports', 'announcements', 'audit', 'users', 'settings', 'help', 'whats-new', 'alerts',
 ];
 

@@ -8,6 +8,7 @@
  * Not to be confused with the news categories («تصنيفات الأخبار»), which classify stories.
  */
 
+import { stationPlacementLabel, type Station } from './stations';
 import { isWorkLogStarterFamily, type WorkLogStarterFamily } from './workLogTemplates';
 
 export interface Department {
@@ -148,14 +149,27 @@ export const departmentChildren = (id: string | undefined, list: readonly Depart
 
 const normalizedName = (name: string) => name.trim().normalize('NFC').toLocaleLowerCase();
 
-/** Qualify only repeated names, so a station's desk can be selected without guessing. */
-export function departmentOptionLabel(d: Department, list: readonly Department[], stations: readonly { id: string; name: string }[], users: readonly { id: string; fullName: string }[]): string {
-  const name = normalizedName(d.name);
-  if (!list.some(other => other.id !== d.id && normalizedName(other.name) === name)) return d.name;
+export function departmentLocationLabel(d: Department, list: readonly Department[], stations: readonly Station[]): string {
   const scope = departmentStationIds(d, list);
-  const locations = scope ? scope.map(id => stations.find(s => s.id === id)?.name || id).join('، ') || 'خارج نطاق المحطات' : 'كل المحطات';
-  const head = departmentHead(d.id, list);
-  return [d.name, locations, head ? users.find(u => u.id === head)?.fullName || head : 'بلا رئيس محدد'].join(' — ');
+  if (!scope) return 'كل المحطات';
+  return scope.map(id => stationPlacementLabel(id, stations)).join('، ') || 'خارج نطاق المحطات';
+}
+
+/** Use the effective location and disambiguate matching names within the same location. */
+export function departmentOptionLabel(d: Department, list: readonly Department[], stations: readonly Station[], users: readonly { id: string; fullName: string }[]): string {
+  const name = normalizedName(d.name);
+  const matches = list.filter(other => other.id !== d.id && !other.archived && normalizedName(other.name) === name);
+  if (!matches.length && !d.parentId && !d.stationIds?.length) return d.name;
+
+  const location = departmentLocationLabel(d, list, stations);
+  const parts = [d.name, location];
+  if (matches.some(other => departmentLocationLabel(other, list, stations) === location)) {
+    const head = departmentHead(d.id, list);
+    const person = users.find(u => u.id === head);
+    const supervisor = person?.fullName || (head ? 'رئيس غير ظاهر' : 'بلا رئيس محدد');
+    parts.push(supervisor);
+  }
+  return parts.join(' — ');
 }
 
 /** Validation of the departments list in the settings. */

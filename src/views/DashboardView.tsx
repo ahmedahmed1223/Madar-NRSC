@@ -6,7 +6,7 @@ import { Avatar } from '../components/common/Avatar';
 import React, { useState } from 'react';
 import { useLiveData } from '../hooks/useLiveData';
 import { stationWorkDay, stationWorkTime } from '../shared/myWork';
-import { Newspaper, Flame, Video, CheckSquare, ClipboardList, Users, ArrowUpRight, Plus, Radio, FileCheck, Calendar as CalendarIcon, AlertTriangle, Filter } from 'lucide-react';
+import { Newspaper, Flame, Video, CheckSquare, ClipboardList, Users, ArrowUpRight, Plus, Radio, FileCheck, Calendar as CalendarIcon, AlertTriangle, Filter, FolderOpen } from 'lucide-react';
 import { Badge } from '../components/common/Badge';
 import { RbacService } from '../services/rbacService';
 import { NewsItem, Program, Episode, EditorialTask, Guest, BreakingNews, User, Category } from '../types';
@@ -189,6 +189,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     ? nextIssue
       ? { label: nextIssue.blocked ? 'متابعة تكليف متعطل' : 'متابعة تكليف متأخر', Icon: AlertTriangle, run: () => onNavigate(`/cards/${encodeURIComponent(nextIssue.card.id)}`) }
       : { label: 'متابعة التكليفات', Icon: ClipboardList, run: () => onNavigate('cards') }
+    : currentUser.role === 'MEDIA' && canOpen('media')
+      ? { label: 'فتح مكتبة الوسائط', Icon: FolderOpen, run: () => onNavigate('media') }
     : workFirst
       ? canAssignTasks
         ? { label: 'إسناد مهمة جديدة', Icon: Plus, run: () => (onCreateTask ? onCreateTask() : onNavigate('tasks')) }
@@ -266,7 +268,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       ].filter(metric => canOpen(metric.screen)).map(({ screen, ...metric }) => ({ ...metric, onSelect: () => onNavigate(screen) }));
   const dailyBulletins = canOpen('bulletins') ? apiService.getBulletins().filter(bulletin => bulletin.date === todayKey && !bulletin.deletedAt) : [];
   const visibleOverview: OverviewSection[] = [
-    { id: 'tasks', rows: [{ label: 'مفتوحة ضمن المهلة', count: openTasks.length - overdueTasks }, { label: 'متأخرة', count: overdueTasks }, { label: 'أُنجزت اليوم', count: completedTasksToday }] },
+    { id: 'tasks', rows: [{ label: 'مفتوحة ضمن المهلة', count: openTasks.length - overdueTasks }, { label: 'متأخرة', count: overdueTasks, tone: 'warning' as const }, { label: 'أُنجزت اليوم', count: completedTasksToday }] },
     { id: 'cards', rows: [{ label: 'تكليفات جارية', count: openCards.length }, { label: 'منها متأخرة', count: lateCardsCount }, { label: 'منها متعطلة', count: blockedCardsCount }] },
     { id: 'bulletins', rows: [{ label: 'قيد الإعداد اليوم', count: dailyBulletins.filter(item => item.status === 'PLANNING').length }, { label: 'على الهواء', count: dailyBulletins.filter(item => item.status === 'ON_AIR').length }, { label: 'أُذيعت اليوم', count: dailyBulletins.filter(item => item.status === 'DONE').length }] },
     { id: 'programs', rows: [{ label: 'نشطة', count: programs.filter(item => item.status === 'ACTIVE').length }, { label: 'متوقفة مؤقتًا', count: programs.filter(item => item.status === 'HIATUS').length }, { label: 'مؤرشفة', count: programs.filter(item => item.status === 'ARCHIVED').length }] },
@@ -327,7 +329,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <primaryAction.Icon className="size-4" aria-hidden="true" />
             {primaryAction.label}
           </button>}
-          {canOpen('tasks') && RbacService.hasPermission(currentUser, 'tasks.create') && primaryAction?.label !== 'مهمة جديدة' && (
+          {canAssignTasks && primaryAction?.label !== 'إسناد مهمة جديدة' && (
             <button type="button" onClick={onCreateTask} className="min-h-11 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
               <CheckSquare className="size-4 text-blue-600" aria-hidden="true" />
               مهمة جديدة

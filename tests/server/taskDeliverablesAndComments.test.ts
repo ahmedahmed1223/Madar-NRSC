@@ -1,3 +1,4 @@
+import { webmFixture } from '../uploadFixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
@@ -68,7 +69,7 @@ describe('Wave 3 — Assignee execution, deliverables protection, and task/card 
     const other = await loginAgent(server.app, 'exec-b@akhbar.tv');
     const upload = await executor.post('/api/v1/work/upload').set(H)
       .set('Content-Type', 'audio/webm;codecs=opus').set('X-File-Name', 'voice-note.webm')
-      .send(Buffer.from('browser-recorded-audio')).expect(201);
+      .send(webmFixture).expect(201);
     expect(upload.body.deliverable.mimeType).toBe('audio/webm');
     const url = upload.body.deliverable.url;
     await executor.get(url).expect(200);

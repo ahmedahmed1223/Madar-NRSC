@@ -631,7 +631,7 @@ export interface AuditLog {
   id: string;
   userId: string;
   userName: string;
-  userRole: UserRole;
+  userRole?: UserRole;
   action?: string;
   actionType?: 'LOGIN' | 'LOGOUT' | 'PASSWORD_CHANGE' | 'ROLE_CHANGE' | 'PUBLISH' | 'UNPUBLISH' | 'DELETE' | 'SETTINGS_UPDATE' | string;
   targetEntity?: string;
@@ -640,6 +640,7 @@ export interface AuditLog {
   severity?: 'INFO' | 'WARNING' | 'SECURITY' | string;
   details: string;
   ipAddress?: string;
+  stationId?: string;
   timestamp?: string;
   createdAt?: string;
 }

@@ -3,7 +3,7 @@ import { configureDateFormat } from '../../shared/dateFormat';
 import { APP_ICON_URL, APP_NAME, APP_TAGLINE } from '../../shared/brand';
 import { APP_VERSION } from '../../shared/releaseVersion';
 import type { LoginSetupMode } from '../../shared/setup';
-import { apiFetch } from '../../services/http';
+import { ApiError, apiFetch } from '../../services/http';
 import { applyColorPalette } from '../../services/theme';
 import { ThemeToggle } from '../common/ThemeToggle';
 import { FirstAdministratorForm } from './FirstAdministratorForm';
@@ -98,12 +98,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
         setNeedsCode(true);
         setError(null);
       } else {
+        const fallbackStatus = err instanceof ApiError && err.message === 'HTTP ' + err.status ? err.status : undefined;
         setError(
           err?.name === 'TimeoutError' || err?.name === 'AbortError'
             ? 'لم يستجب الخادم في الوقت المناسب؛ تحقق من الاتصال ثم أعد المحاولة'
             : err?.name === 'TypeError'
               ? 'تعذر الاتصال بالخادم؛ تحقق من الشبكة ثم أعد المحاولة'
-              : err?.message || 'تعذر تسجيل الدخول'
+              : fallbackStatus === 403
+                ? 'رُفض طلب تسجيل الدخول. إن تكرر الرفض، راجع مسؤول النظام.'
+                : fallbackStatus !== undefined
+                  ? 'تعذّر تسجيل الدخول. أعد المحاولة أو راجع مسؤول النظام.'
+                  : err?.message || 'تعذّر تسجيل الدخول'
         );
         if (totp !== undefined) {
           setCode('');
@@ -128,8 +133,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, notice, automatic
     <div className="relative isolate min-h-dvh flex items-center justify-center px-4 py-16 sm:py-12 font-sans" dir="rtl">
       <div aria-hidden className="theme-fixed absolute inset-0 -z-10 bg-[var(--madar-login-backdrop)]" />
       {/* Appearance before sign-in, in the top corner (the end side), clear of the card. */}
-      <div className="absolute top-3 left-3">
-        <ThemeToggle />
+      <div className="absolute top-3 end-3">
+        <ThemeToggle onDark />
       </div>
       <section className="w-full max-w-md flex flex-col gap-5" aria-label="الدخول إلى مدار">
       <StationClock variant="hero" onDark />
