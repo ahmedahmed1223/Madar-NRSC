@@ -2,11 +2,16 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { newId } from '../shared/ids';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
+import { assignedWorkOnly } from '../shared/assignedWork';
+import { findUserRole } from '../shared/rbac';
+import { canOpenScreen } from '../shared/screens';
 import { focusWithinScope, WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_STATES, type WorkFocus, type WorkFocusDraft, type WorkFocusCategory, type WorkFocusRecordLinks } from '../shared/workFocus';
 import { readWorkFocusCatalog, WORK_FOCUS_CATALOG_KEY as catalogKey } from './workLogFocus';
 import { focusCategoryKey, readFocusCategories, WORK_FOCUS_CATEGORIES_KEY } from './workFocusCategories';
 import { focusScope } from './workFocusScope';
-import { linkTotals, recordReader, sourceTarget, targetKey, type FocusTarget } from './workFocusRecords';
+import { linksForFocus, linkTotals, recordReader, sourceTarget, targetKey, type FocusTarget } from './workFocusRecords';
+import { summarizeWorkFocusUsage } from './workFocusReport';
+import { moduleAllowed, requireModule } from './moduleAccess';
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 
@@ -17,6 +22,12 @@ const fields = z.object({ title: z.string().trim().min(1).max(140), description:
   endsOn: z.iso.date(), priority: z.enum(['NORMAL', 'URGENT']), state: z.enum(WORK_FOCUS_STATES) }).strict();
 const patch = fields.partial().extend({ revision: z.number().int().positive() }).strict();
 const ref = z.object({ kind: z.enum(WORK_FOCUS_RECORD_KINDS), recordId: id.regex(ENTITY_ID_PATTERN).refine(value => value !== '.' && value !== '..') }).strict();
+const reportQuery = z.object({
+  days: z.enum(['7', '30', '90', '365']).default('30').transform(Number),
+  station: id.optional(), department: id.optional(), category: id.optional(),
+  kind: z.enum(WORK_FOCUS_RECORD_KINDS).optional(), state: z.enum(WORK_FOCUS_STATES).optional(),
+  query: z.string().trim().max(140).optional(),
+}).strict();
 const categoryName = z.string().trim().min(1).max(90).refine(name => !!focusCategoryKey(name));
 const categoryCreate = z.object({ name: categoryName, stationIds: ids.default([]), departmentIds: ids.default([]) }).strict();
 const categoryPatch = z.object({
@@ -181,38 +192,29 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
   router.get('/records/:kind/:id', (req, res) => {
     res.json(request(req.auth!).forRecord(targetOf({ kind: req.params.kind, recordId: req.params.id })));
   });
+  router.get('/report', requireModule('reports'), (req, res) => {
+    const auth = req.auth!;
+    if (assignedWorkOnly(auth.can) || !canOpenScreen('reports', findUserRole(auth.user, auth.roles), auth.can, auth.user.role === 'SUPER_ADMIN')) {
+      return fail(403, 'لا تملك صلاحية عرض التقارير');
+    }
+    const filters = reportQuery.safeParse(req.query).data ?? fail(400, 'فلاتر تقرير المحددات غير صالحة');
+    const { scope, record, identified, categories } = request(auth);
+    const stationAllowed = (id?: string) => moduleAllowed(auth, 'reports', id);
+    if (filters.station && (!scope.stations.some(station => station.id === filters.station) || !stationAllowed(filters.station)) ||
+      filters.department && !scope.choices.some(department => department.id === filters.department) ||
+      filters.category && !categories.some(category => category.id === filters.category)) {
+      return fail(403, 'اختر محطة أو قسمًا أو تصنيفًا ضمن نطاقك');
+    }
+    const focuses = catalog().filter(item => scope.visible(item) && (!item.stationIds.length || item.stationIds.some(stationAllowed))).map(identified);
+    const report = summarizeWorkFocusUsage(db, scope, record, focuses, focusId => read<FocusTarget>(linksKey(focusId)), { ...filters, days: filters.days ?? 30 }, stationAllowed);
+    res.json({ ...report, stations: report.stations.filter(station => stationAllowed(station.id)),
+      categories: categories.map(({ id, name }) => ({ id, name })) });
+  });
   router.get('/:id', (req, res) => {
-    const { scope, identified, find, record, covers } = request(req.auth!);
+    const { scope, identified, find, record } = request(req.auth!);
     const all = catalog();
     const current = find(all, req.params.id);
-    function linksFor(focus: WorkFocus) {
-      const direct = read<FocusTarget>(linksKey(focus.id));
-      const visible = new Set<string>();
-      const links = direct.flatMap(target => {
-        const item = record(target)?.view(focus);
-        if (!item) return [];
-        visible.add(targetKey(target));
-        return [item];
-      });
-      for (const row of db.workLogEntriesForFocusField(focus.id)) {
-        const target = { kind: 'workLogEntries', recordId: row.id } as const;
-        if (visible.has(targetKey(target))) continue;
-        const item = record(target, row.d)?.view(focus, false, true);
-        if (!item) continue;
-        visible.add(targetKey(target));
-        links.push(item);
-      }
-      if (visible.size && direct.some(target => target.kind !== 'workLogEntries' && visible.has(targetKey(target)))) {
-        for (const row of db.workLogEntriesForFocusSources(direct.filter(target => visible.has(targetKey(target))).map(target => target.recordId))) {
-          const original = sourceTarget(row.d.source);
-          const target = { kind: 'workLogEntries', recordId: row.id } as const;
-          if (!original || !visible.has(targetKey(original)) || visible.has(targetKey(target)) || !covers(focus, row.d.workDate)) continue;
-          const item = record(target, row.d)?.view(focus, true);
-          if (item) links.push(item);
-        }
-      }
-      return links;
-    }
+    const linksFor = (focus: WorkFocus) => linksForFocus(db, record, focus, read<FocusTarget>(linksKey(focus.id)));
     const links = linksFor(current);
     const parent = current.parentId ? all.find(item => item.id === current.parentId && scope.visible(item)) : undefined;
     const children = all.filter(item => item.parentId === current.id && scope.visible(item));

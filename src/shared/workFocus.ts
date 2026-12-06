@@ -73,4 +73,37 @@ export type WorkFocusList = {
   departments: { id: string; name: string }[];
 };
 
+export type WorkFocusReportFilters = {
+  days: number;
+  station?: string;
+  department?: string;
+  category?: string;
+  kind?: WorkFocusRecordKind;
+  state?: WorkFocus['state'];
+  query?: string;
+};
+
+export type WorkFocusUsageReport = {
+  from: string;
+  to: string;
+  rows: ({
+    id: string;
+    title: string;
+    parentTitle?: string;
+    category?: string;
+    state: WorkFocus['state'];
+    startsOn: string;
+    endsOn: string;
+  } & WorkFocusTotals)[];
+  totals: WorkFocusTotals & { focuses: number; used: number };
+  byKind: WorkFocusUsageBucket[];
+  byStation: WorkFocusUsageBucket[];
+  byDepartment: WorkFocusUsageBucket[];
+  stations: WorkFocusList['stations'];
+  departments: WorkFocusList['departments'];
+  categories: { id: string; name: string }[];
+};
+
+type WorkFocusUsageBucket = { id: string; count: number };
+
 export type WorkFocusRecordLinks = { linked: WorkFocus[]; available: WorkFocus[]; canChange?: boolean };

@@ -1,4 +1,5 @@
 import { WorkLogPanel } from '../components/tasks/WorkLogPanel';
+import { WorkFocusUsageReportView } from '../components/reports/WorkFocusUsageReportView';
 import { OperationalReports } from '../components/reports/OperationalReports';
 import { countLabel } from '../shared/labels';
 import { AR, countLabel as countOf } from '../shared/arabicPlural';
@@ -68,6 +69,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   onOpenNews,
 }) => {
   const [showWorkLog, setShowWorkLog] = useState(false);
+  const [showFocusUsage, setShowFocusUsage] = useState(false);
   const [selectedPeriod, setSelectedPeriod] = useState<'today' | 'week' | 'month' | 'all'>('all');
   const completeness = useCompleteCollections(["productionCards", "episodes", "guests"]);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -225,6 +227,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     downloadCsv(`nrcs_performance_report_${selectedPeriod}_${categorySlug}_${selectedStation === 'ALL' ? 'all' : selectedStation.replace(':', '-')}_${localDateString()}.csv`, csvRows);
   };
 
+  if (showFocusUsage) return <WorkFocusUsageReportView key={currentUser.id}
+    onBack={() => setShowFocusUsage(false)} canExport={RbacService.hasPermission(currentUser, 'reports.export')} />;
   if (showWorkLog) return <WorkLogPanel reportOnly onClose={() => setShowWorkLog(false)} />;
   return (
     <div className="space-y-6">
@@ -240,6 +244,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <button type="button" className="mt-2 min-h-11 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3 text-xs font-bold text-slate-700"
               onClick={() => setShowWorkLog(true)}>تقارير سجل العمل</button>
           )}
+          <button type="button" className="mt-2 ms-2 min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            onClick={() => setShowFocusUsage(true)}>تقرير استخدام المحددات</button>
           <p className="text-xs text-slate-500 mt-1">
             ما أُنتج من أخبار وحلقات، وسرعة الاعتماد، ودقة توقيت الرانداون، لكل محطة وتصنيف.
           </p>

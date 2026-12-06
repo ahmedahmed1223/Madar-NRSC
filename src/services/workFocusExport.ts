@@ -1,4 +1,4 @@
-import type { WorkFocus, WorkFocusDetail } from '../shared/workFocus';
+import type { WorkFocus, WorkFocusDetail, WorkFocusUsageReport } from '../shared/workFocus';
 import { spreadsheetZip } from '../shared/spreadsheetWorkbook';
 
 export async function exportWorkFocus(focus: WorkFocus, totals: WorkFocusDetail['totals'], rows: string[][]) {
@@ -12,6 +12,27 @@ export async function exportWorkFocus(focus: WorkFocus, totals: WorkFocusDetail[
     { title: 'السجلات', filter: true, widths: [20, 54, 24, 18, 26, 26],
       rows: [['النوع', 'العنوان', 'الحالة', 'التاريخ', 'القسم', 'المحطة'], ...rows] },
   ]);
+  await downloadWorkbook(spreadsheet, 'مدار-تقرير-المحدد.xlsx');
+}
+
+export async function exportWorkFocusUsage(report: WorkFocusUsageReport, rows: WorkFocusUsageReport['rows'], filters: string[][]) {
+  const { totals } = report;
+  const states = { OPEN: 'مفتوح', CLOSED: 'مغلق', ARCHIVED: 'مؤرشف' };
+  const spreadsheet = spreadsheetZip([
+    { title: 'ملخص الاستخدام', widths: [30, 48], rows: [
+      ['المؤشر', 'القيمة'], ['من تاريخ', report.from], ['إلى تاريخ', report.to], ...filters,
+      ['المحددات في الفترة', totals.focuses], ['محددات استُخدمت', totals.used], ['السجلات المرتبطة دون تكرار', totals.linked],
+      ['المكتملة', totals.completed], ['المعتمدة', totals.approved], ['المتأخرة', totals.overdue],
+    ] },
+    { title: 'المحددات', filter: true, widths: [43, 38, 26, 16, 16, 16, 13, 13, 13, 13], rows: [
+      ['المحدد', 'الموضوع الرئيسي', 'التصنيف', 'الحالة', 'بدء المحدد', 'نهاية المحدد', 'المرتبطة', 'المكتملة', 'المعتمدة', 'المتأخرة'],
+      ...rows.map(row => [row.title, row.parentTitle, row.category, states[row.state], row.startsOn, row.endsOn, row.linked, row.completed, row.approved, row.overdue]),
+    ] },
+  ]);
+  await downloadWorkbook(spreadsheet, 'مدار-استخدام-المحددات.xlsx');
+}
+
+async function downloadWorkbook(spreadsheet: ReturnType<typeof spreadsheetZip>, fileName: string) {
   const blob = await spreadsheet.generateAsync({
     type: 'blob',
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -21,7 +42,7 @@ export async function exportWorkFocus(focus: WorkFocus, totals: WorkFocusDetail[
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = 'مدار-تقرير-المحدد.xlsx';
+  anchor.download = fileName;
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
