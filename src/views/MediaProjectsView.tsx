@@ -498,6 +498,9 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
                   </button>
                 </div>}
               </div>
+              {draft.shared && !readOnly && <p className="text-sm text-slate-700">
+                التقسيم غير متاح في المشروع المشترك حاليًا. يمكنك قص المقطع وحفظه.
+              </p>}
               {selectedAsset && selected && preview ? <>
                 <div className="flex min-w-0 flex-wrap justify-between gap-1">
                   <p className="wrap-anywhere text-sm font-semibold">{assetName(selectedAsset)} · <bdi>{playing + 1}/{draft.clips.length}</bdi></p>
@@ -513,9 +516,6 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
                 </div>}
               </> : <p className="text-sm text-slate-700">{draft.clips.length ? 'اختر مقطعًا أو شغّل التسلسل.' :
                 readOnly ? 'لا توجد مقاطع في الخط الزمني.' : draft.shared ? 'أضف أول مقطع من الأرشيف.' : 'أضف أول مقطع من المكتبة أو الأرشيف.'}</p>}
-              {draft.shared && !readOnly && <p className="text-sm text-slate-700">
-                التقسيم غير متاح في المشروع المشترك حاليًا. يمكنك تعيين نقطتي الدخول والخروج للمقطع نفسه وحفظهما.
-              </p>}
             </section>
           <MontageTimeline segments={segments} position={position} activeId={preview?.id} readOnly={readOnly}
             canUndo={history.before.length > 0} canRedo={history.after.length > 0}
