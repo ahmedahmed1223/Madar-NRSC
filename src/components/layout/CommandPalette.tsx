@@ -1,5 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, FileText, Tv, Video, Users, CheckSquare, X, History, FilePlus2, ArrowUpLeft, ListVideo, ClipboardList } from 'lucide-react';
+import { Search, FileText, Tv, Video, Users, CheckSquare, X, History, FilePlus2, ArrowUpLeft, ListVideo, ClipboardList, Pin, PinOff } from 'lucide-react';
 import { ApiService, newsMatchUsesContent } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { NewsItem, Program, Episode, Guest, User } from '../../types';
@@ -7,7 +7,9 @@ import { statusLabel } from '../../shared/labels';
 import { useLiveData } from '../../hooks/useLiveData';
 import { RbacService } from '../../services/rbacService';
 import { clearRecent, loadRecent, rememberRecent } from '../../services/recentItems';
-import { matchScreens, QUICK_SCREENS, type RecentEntry, type RecentKind } from '../../shared/commandPalette';
+import { matchScreens, QUICK_SCREENS, SHORTCUT_LIMIT, type RecentEntry, type RecentKind } from '../../shared/commandPalette';
+import { NAV_SECTIONS, sectionOfScreen, sectionOrderFor } from '../../shared/navigation';
+import { loadCommandShortcuts, saveCommandShortcuts } from '../../services/commandShortcuts';
 import { matchesQuery } from '../../shared/search';
 import { buildVocabulary, completeQuery, didYouMean, matchingRecentSearches, FEW_RESULTS } from '../../shared/arabicSearch';
 import { bulletinKindName, BULLETIN_STATUSES } from '../../shared/bulletins';
@@ -47,6 +49,7 @@ interface Result {
   meta?: string;
   badge?: string;
   news?: NewsItem;
+  screenNav?: string;
   open: () => void;
 }
 
@@ -55,6 +58,7 @@ const RECENT_GROUP = 'فتح مؤخراً';
 const QUICK_WORDS = QUICK_SCREENS.flatMap((s) => [s.label, s.keywords || '']);
 const ACTIONS_GROUP = 'إجراءات سريعة';
 const SCREENS_GROUP = 'الشاشات';
+const SHORTCUT_GROUP = 'اختصاراتي المثبّتة';
 const KIND_LOOK: Record<RecentKind, { icon: React.ElementType; label: string }> = {
   news: { icon: FileText, label: 'خبر' },
   program: { icon: Tv, label: 'برنامج' },
@@ -112,6 +116,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const userId = currentUser?.id || '';
   const [recent, setRecent] = useState<RecentEntry[]>([]);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [shortcuts, setShortcuts] = useState<{ owner: string; ids: string[] }>({ owner: '', ids: [] });
+  const [shortcutNotice, setShortcutNotice] = useState('');
+  const [showShortcutManager, setShowShortcutManager] = useState(false);
+  const [managedNav, setManagedNav] = useState('');
+  useEffect(() => {
+    if (isOpen) {
+      setShortcuts({ owner: userId, ids: userId ? loadCommandShortcuts(userId) : [] });
+      setShortcutNotice('');
+      setShowShortcutManager(false);
+    }
+  }, [isOpen, userId]);
   const hasQuery = !!searchTerm.trim();
   // The newsroom's own words, for suggestions and «هل تقصد»; built once per data change, on first use.
   const vocabulary = useMemo(
@@ -180,9 +195,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       if (canOpen('tasks') && currentUser && !assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission)) && (RbacService.hasPermission(currentUser, 'tasks.create_assign') || RbacService.leadsDepartment(currentUser)) && matchesQuery(searchTerm, 'مهمة عمل جديدة', 'انشاء إسناد تكليف')) actions.push({ key: 'a-new-task', group: ACTIONS_GROUP, icon: FilePlus2, title: 'مهمة عمل جديدة', open: run(() => onOpenLink('/tasks/new')) });
       if (canOpen('work-calendar') && matchesQuery(searchTerm, 'تقويم العمل', 'موعد يوم أسبوع شهر')) actions.push({ key: 'a-calendar', group: ACTIONS_GROUP, icon: CheckSquare, title: 'فتح تقويم العمل', open: run(() => onOpenLink('/work-calendar')) });
     }
-    const screens: Result[] = onNavigate
-      ? matchScreens(searchTerm, can).filter((s) => !currentUser || RbacService.canOpenScreen(currentUser, s.nav)).map((s) => ({ key: `s-${s.nav}`, group: SCREENS_GROUP, icon: ArrowUpLeft, title: s.label, open: run(() => onNavigate(s.nav)) }))
-      : [];
+    const allowedScreens = onNavigate ? matchScreens(searchTerm, can).filter((screen) => canOpen(screen.nav)) : [];
+    const screenById = new Map(allowedScreens.map(screen => [screen.nav, screen]));
+    const shortcutIds = shortcuts.owner === userId && !searchTerm.trim() ? shortcuts.ids : [];
+    const screens: Result[] = [];
+    const addScreen = (nav: string, group: string, icon: React.ElementType = ArrowUpLeft) => {
+      const screen = screenById.get(nav);
+      if (!screen) return;
+      screens.push({ key: `s-${nav}`, screenNav: nav, group, icon, title: screen.label, open: run(() => { onNavigate?.(nav); }) });
+      screenById.delete(nav);
+    };
+    shortcutIds.forEach(nav => addScreen(nav, SHORTCUT_GROUP, Pin));
+    for (const section of sectionOrderFor(currentUser)) {
+      // Reuse rail categories and order, not a second permission or navigation list.
+      NAV_SECTIONS[section].items.forEach(nav => addScreen(nav, NAV_SECTIONS[section].label));
+      for (const nav of screenById.keys()) if (sectionOfScreen(nav) === section) addScreen(nav, NAV_SECTIONS[section].label);
+    }
+    for (const nav of screenById.keys()) addScreen(nav, SCREENS_GROUP);
 
     if (!searchTerm.trim()) {
       const recentResults = recent.flatMap((entry): Result[] => {
@@ -193,7 +222,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         const look = KIND_LOOK[entry.kind];
         return [{ key: `r-${entry.kind}-${entry.id}`, group: RECENT_GROUP, icon: History, title, meta: look.label, open: pick(entry.kind, entry.id, title) }];
       });
-      return [...recentResults, ...actions, ...screens];
+      return [...screens.filter(result => result.group === SHORTCUT_GROUP), ...recentResults, ...actions, ...screens.filter(result => result.group !== SHORTCUT_GROUP)];
     }
 
     const r = ApiService.globalSearch(searchTerm);
@@ -221,9 +250,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       ...actions,
       ...screens,
     ];
-  }, [searchTerm, dataVersion, recent, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
+  }, [searchTerm, dataVersion, recent, shortcuts, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
 
-  const recordCount = results.filter((r) => RESULT_GROUPS.includes(r.group)).length;
+  const recordCount = results.filter((r) => !r.screenNav && RESULT_GROUPS.includes(r.group)).length;
   // «هل تقصد»: only when the records found are few, and only when the correction finds more.
   const correction = useMemo(() => {
     if (!vocabulary || !hasQuery || recordCount > FEW_RESULTS) return null;
@@ -244,8 +273,32 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     inputRef.current?.focus();
   };
 
-  const filteredResults = results.filter(r => !groupFilter || r.group === groupFilter);
+  const filteredResults = results.filter(r => !groupFilter || (groupFilter === SCREENS_GROUP ? !!r.screenNav : !r.screenNav && r.group === groupFilter));
   const visibleResults = filteredResults.slice(0, limit);
+  const selectedScreen = visibleResults[active];
+  const pinOptions = showShortcutManager && currentUser ? matchScreens('', permission => RbacService.hasPermission(currentUser, permission))
+    .filter(screen => RbacService.canOpenScreen(currentUser, screen.nav)) : [];
+  const managedScreen = pinOptions.find(screen => screen.nav === managedNav) || pinOptions[0];
+  const shortcutIds = shortcuts.owner === userId ? shortcuts.ids : [];
+  const pinned = !!managedScreen && shortcutIds.includes(managedScreen.nav);
+  const toggleShortcut = () => {
+    if (!managedScreen || !userId || !currentUser || !RbacService.canOpenScreen(currentUser, managedScreen.nav)) return;
+    const nav = managedScreen.nav;
+    // Never display or count shortcuts the current role cannot open.
+    const allowedIds = shortcutIds.filter(id => RbacService.canOpenScreen(currentUser, id));
+    if (!pinned && allowedIds.length >= SHORTCUT_LIMIT) {
+      setShortcutNotice(`يمكن تثبيت ${SHORTCUT_LIMIT} شاشات. أزل تثبيت إحدى الشاشات أولًا.`);
+      return;
+    }
+    const ids = pinned ? allowedIds.filter(id => id !== nav) : [...allowedIds, nav];
+    if (!saveCommandShortcuts(userId, ids)) {
+      setShortcutNotice('تعذّر حفظ التثبيت في هذا المتصفح.');
+      return;
+    }
+    setShortcuts({ owner: userId, ids });
+    setShortcutNotice(pinned ? `أُزيل تثبيت «${managedScreen.label}».` : `ثُبّتت «${managedScreen.label}».`);
+    setActive(0);
+  };
   useEffect(() => { setActive(0); setLimit(40); }, [query, dataVersion, groupFilter]);
   useEffect(() => {
     document.getElementById(`cmdk-${active}`)?.scrollIntoView({ block: 'nearest' });
@@ -399,8 +452,31 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             عرض المزيد من النتائج ({filteredResults.length - visibleResults.length})
           </button>
         )}
-        <div className="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-2xs text-slate-500">
+        {userId && onNavigate && (
+          <div className="px-2 border-t border-slate-100">
+            <button type="button" aria-expanded={showShortcutManager} aria-controls="cmdk-shortcuts" className="min-h-11 px-2 rounded-md text-sm text-start font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600" onClick={() => {
+              if (!showShortcutManager) setManagedNav(selectedScreen?.screenNav || shortcutIds[0] || '');
+              setShowShortcutManager(open => !open);
+              setShortcutNotice('');
+            }}>إدارة الاختصارات</button>
+            <div id="cmdk-shortcuts" hidden={!showShortcutManager} className="pb-2">
+              {managedScreen && <div className="flex flex-wrap items-end gap-2 px-2">
+                <label className="grid flex-1 min-w-40 gap-1 text-xs font-semibold text-slate-700">الشاشة
+                  <select value={managedScreen.nav} onChange={event => { setManagedNav(event.target.value); setShortcutNotice(''); }} className="min-h-11 w-full min-w-0 px-2 rounded-lg border border-slate-200 bg-white">
+                    {pinOptions.map(screen => <option key={screen.nav} value={screen.nav}>{screen.label}</option>)}
+                  </select>
+                </label>
+                <button type="button" onClick={toggleShortcut} className="min-h-11 px-2 max-w-full inline-flex items-center gap-2 rounded-md text-sm text-start font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600">
+                  {pinned ? <PinOff className="w-4 h-4 shrink-0" aria-hidden /> : <Pin className="w-4 h-4 shrink-0" aria-hidden />}
+                  {pinned ? `إزالة تثبيت «${managedScreen.label}»` : `تثبيت «${managedScreen.label}»`}
+                </button>
+              </div>}
+            </div>
+          </div>
+        )}
+        <div className="p-3 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-2xs text-slate-500">
           <span className="hidden sm:inline">{query.trim() ? '↑↓ للتنقل · Enter للفتح · Esc للإغلاق' : 'اكتب للبحث، أو اختر من الوصول السريع بالأسهم وEnter'}</span>
+          <span role="status">{shortcutNotice}</span>
           <span aria-live="polite">{query.trim() ? `${visibleResults.length} من ${countLabel(filteredResults.length, RESULT_FORMS)}` : ''}</span>
         </div>
       </div>

@@ -101,6 +101,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 }) => {
   const [storyId, setStoryId] = useState<string>(defaultStoryId || '');
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [focusWriting, setFocusWriting] = useState(false);
   const [scheduleAt, setScheduleAt] = useState('');
   // Version of the story this editor is based on; a different server copy means someone else saved.
   const [baseUpdatedAt, setBaseUpdatedAt] = useState<string | undefined>(newsItem?.updatedAt);
@@ -455,6 +456,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const qualityPassed = !!newsItem && isQualityPassed(newsItem);
   // Review mode whenever this person has a review decision to take on the story (not its author's withdraw).
   const reviewMode = underReview && !!newsItem && canReviewNews(can) && (transitions.some((t) => t === 'APPROVED' || t === 'NEEDS_REVISION' || t === 'REJECTED') || mayPassQuality || mayClaim || !!reviewClaim);
+  const canFocusWriting = !ro && !reviewMode;
+  const focusedWriting = canFocusWriting && focusWriting;
   const canPostReview = !!newsItem?.id && (canEditContent || can('news.review') || can('news.edit_any'));
   const queueIndex = newsItem?.id ? reviewQueue.indexOf(newsItem.id) : -1;
   const queuePosition = queueIndex >= 0 && reviewQueue.length > 1 ? `${queueIndex + 1} من ${reviewQueue.length}` : null;
@@ -1242,10 +1245,20 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         />
       )}
 
+      {canFocusWriting && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <button type="button" aria-pressed={focusedWriting} aria-controls="news-editor-metadata"
+            onClick={() => setFocusWriting(active => !active)}
+            className={`min-h-11 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ${focusedWriting ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}>
+            وضع التركيز
+          </button>
+          {focusedWriting && <span className="text-sm text-slate-700">بيانات الخبر مخفية، والحفظ متاح.</span>}
+        </div>
+      )}
+
       {/* Main Grid: Content Area & Metadata Sidebar */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Main Editor */}
-        <div className="lg:col-span-2 space-y-5">
+      <div className={focusedWriting ? 'mx-auto w-full max-w-5xl' : 'grid grid-cols-1 gap-6 lg:grid-cols-3'}>
+        <div className={focusedWriting ? 'min-w-0 space-y-5' : 'min-w-0 space-y-5 lg:col-span-2'}>
           <NewsStoryFields
             title={title}
             shortTitle={shortTitle}
@@ -1422,6 +1435,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
 
         {/* Right 1 Col: Editorial Metadata & Publishing Controls */}
+        <div id="news-editor-metadata" className="min-w-0" hidden={focusedWriting}>
         <NewsMetadataPanel
           newsItem={newsItem}
           currentUser={currentUser}
@@ -1460,6 +1474,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           onAddTag={handleAddTag}
           onRemoveTag={handleRemoveTag}
         />
+        </div>
       </div>
 
       {/* Status Transition Comment Modal: returning and rejecting say plainly what each does */}

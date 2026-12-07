@@ -6,10 +6,11 @@ import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { attachFocusToCreatedRecord, focusIdForCreation } from '../services/workFocus';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks } from 'lucide-react';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
+import { readDefaultSavedTaskFilter } from '../services/savedTaskFilters';
 import { SavedTaskFilters } from '../components/tasks/SavedTaskFilters';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
@@ -131,7 +132,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
     !(taskAssigneeId(task)) &&
     (!task.departmentId || task.departmentId === actorDeptId) &&
     (!task.stationId || !currentUser.stationId || task.stationId === currentUser.stationId);
-  const [savedTab, setActiveTabState] = useQueueFilter<TaskView>(currentUser.id, 'tasks', 'view', DEFAULT_TASK_VIEW, TASK_VIEWS);
+  // The named default only fills fields without a one-tab preference, including after reload.
+  const startingView = useMemo(() => readDefaultSavedTaskFilter(currentUser.id)?.definition, [currentUser.id]);
+  const [savedTab, setActiveTabState] = useQueueFilter<TaskView>(currentUser.id, 'tasks', 'view', startingView ? startingView.taskView ?? 'LIST' : DEFAULT_TASK_VIEW, TASK_VIEWS);
   const activeTab = focusId || workQueue ? 'LIST' : savedTab;
   const setActiveTab = (view: TaskView) => {
     if (focusId) onClearFocus?.();
@@ -142,25 +145,29 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const canMove = (task: EditorialTask) => !task.cgOrigin && canEditExecution(task);
   const optionsFor = (t: EditorialTask, includeCurrent = false) =>
     taskStatusChoices(t.status, workflow, canManage(t), includeCurrent);
-  const [searchQuery, setSearchQuery] = useQueueFilter(currentUser.id, 'tasks', 'query', '');
-  const [selectedStatus, setSelectedStatus] = useQueueFilter(currentUser.id, 'tasks', 'status', 'ALL', TASK_STATUS_OPTIONS.map(option => option.value));
-  const [priorityFilter, setPriorityFilter] = useQueueFilter<'ALL' | NewsPriority>(currentUser.id, 'tasks', 'priority', 'ALL', ['URGENT', 'HIGH', 'NORMAL', 'LOW']);
-  const [categoryFilter, setCategoryFilter] = useQueueFilter(currentUser.id, 'tasks', 'category', 'ALL', categories.map((c) => c.id));
-  const [assigneeFilter, setAssigneeFilter] = useQueueFilter(currentUser.id, 'tasks', 'assignee', 'ALL', [...new Set(tasks.map(task => taskAssigneeId(task)).filter((id): id is string => !!id))]);
-  const [overdueOnly, setOverdueOnly] = useQueueFilter(currentUser.id, 'tasks', 'overdueOnly', false);
+  const [searchQuery, setSearchQuery] = useQueueFilter(currentUser.id, 'tasks', 'query', startingView?.searchQuery ?? '');
+  const [selectedStatus, setSelectedStatus] = useQueueFilter(currentUser.id, 'tasks', 'status', startingView?.selectedStatus ?? 'ALL', TASK_STATUS_OPTIONS.map(option => option.value));
+  const [priorityFilter, setPriorityFilter] = useQueueFilter<'ALL' | NewsPriority>(currentUser.id, 'tasks', 'priority', startingView?.priorityFilter ?? 'ALL', ['URGENT', 'HIGH', 'NORMAL', 'LOW']);
+  const [categoryFilter, setCategoryFilter] = useQueueFilter(currentUser.id, 'tasks', 'category', categories.some(category => category.id === startingView?.categoryFilter) ? startingView?.categoryFilter ?? 'ALL' : 'ALL', categories.map((c) => c.id));
+  const assigneeIds = [...new Set(tasks.map(task => taskAssigneeId(task)).filter((id): id is string => !!id))];
+  const defaultAssignee = !assignedOnly && startingView?.assigneeFilter && assigneeIds.includes(startingView.assigneeFilter)
+    ? startingView.assigneeFilter : 'ALL';
+  const [assigneeFilter, setAssigneeFilter] = useQueueFilter(currentUser.id, 'tasks', 'assignee', defaultAssignee, assigneeIds);
+  const [overdueOnly, setOverdueOnly] = useQueueFilter(currentUser.id, 'tasks', 'overdueOnly', startingView?.overdueOnly ?? false);
   const [period, setPeriod] = useQueueFilter<TaskPeriod>(currentUser.id, 'tasks', 'period', () => {
+    if (startingView?.period) return startingView.period;
     if (!assignedOnly) return 'ALL';
     const dueToday = taskPeriodMatcher('TODAY', now, settings.defaultTimezone);
     return tasks.some(task => isMyTask(task, currentUser.id) && dueToday(task)) ? 'TODAY' : 'ALL';
   }, TASK_PERIOD_OPTIONS.map(option => option.value));
   // Colleagues who only carry out tasks start on their own; task managers see the whole team.
-  const [periodFrom, setPeriodFrom] = useQueueFilter(currentUser.id, 'tasks', 'periodFrom', '');
-  const [periodTo, setPeriodTo] = useQueueFilter(currentUser.id, 'tasks', 'periodTo', '');
-  const [sort, setSort] = useQueueFilter<TaskSort>(currentUser.id, 'tasks', 'sort', 'FOLLOW_UP', TASK_SORT_OPTIONS.map(option => option.value));
-  const [pageSize, setPageSize] = useQueueFilter<TaskPageSize>(currentUser.id, 'tasks', 'pageSize', '25', ['25', '50']);
+  const [periodFrom, setPeriodFrom] = useQueueFilter(currentUser.id, 'tasks', 'periodFrom', startingView?.from ?? '');
+  const [periodTo, setPeriodTo] = useQueueFilter(currentUser.id, 'tasks', 'periodTo', startingView?.to ?? '');
+  const [sort, setSort] = useQueueFilter<TaskSort>(currentUser.id, 'tasks', 'sort', startingView?.sort ?? 'FOLLOW_UP', TASK_SORT_OPTIONS.map(option => option.value));
+  const [pageSize, setPageSize] = useQueueFilter<TaskPageSize>(currentUser.id, 'tasks', 'pageSize', startingView?.pageSize ?? '25', ['25', '50']);
   const [unifiedSource, setUnifiedSource] = useQueueFilter<'ALL' | UnifiedWorkSource>(currentUser.id, 'tasks', 'unifiedSource', 'ALL',
     ['TASK', 'CARD_STEP', 'REQUEST', 'PERSONAL_TASK']);
-  const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', !canAssign);
+  const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', startingView?.mineOnly ?? !canAssign);
   const [showCancelled, setShowCancelled] = useQueueFilter(currentUser.id, 'tasks', 'showCancelled', false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [guidedAssignment, setGuidedAssignment] = useState(false);
@@ -384,7 +391,6 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const userNames = new Map(allUsers.map(user => [user.id, user.fullName]));
   const assigneeOf = (t: EditorialTask) => taskAssigneeName(t) || userNames.get(taskAssigneeId(t) || '') || 'غير مسندة';
   const dueInPeriod = taskPeriodMatcher(period, now, settings.defaultTimezone, { from: periodFrom, to: periodTo });
-  const assigneeIds = [...new Set((tasks || []).map(task => taskAssigneeId(task)).filter((id): id is string => !!id))];
   const assigneeOptions = assigneeIds.map(id => ({
     id,
     name: allUsers.find(user => user.id === id)?.fullName
@@ -612,7 +618,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <strong>{WORK_QUEUE_LABELS[workQueue]}</strong><span className="text-xs text-slate-600">{filteredTasks.length} مهمة</span>
         <button type="button" className="min-h-11 px-2 font-semibold text-blue-800" onClick={onClearQueue}>العودة إلى عرضي المحفوظ</button>
       </div> :
-      <TaskFilterToolbar searchQuery={searchQuery} onSearch={setSearchQuery} unified={unified} sort={sort} onSort={setSort} chips={chips} onReset={clearFilters}>
+      <TaskFilterToolbar searchQuery={searchQuery} onSearch={setSearchQuery} unified={unified} sort={sort} onSort={setSort} chips={chips} onReset={clearFilters}
+        savedViews={!focusId && !workQueue && <SavedTaskFilters key={currentUser.id} userId={currentUser.id} canSave={!unified}
+          current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly,
+            mineOnly, searchQuery, sort, assigneeFilter, taskView: unified ? 'LIST' : activeTab, pageSize }}
+          onApply={definition => {
+            setActiveTab(definition.taskView ?? 'LIST');
+            setSearchQuery(definition.searchQuery ?? ''); setSort(definition.sort ?? 'FOLLOW_UP'); setPageSize(definition.pageSize ?? '25');
+            setSelectedStatus(definition.selectedStatus); setPriorityFilter(definition.priorityFilter); setCategoryFilter(definition.categoryFilter);
+            setPeriod(definition.period); setPeriodFrom(definition.from ?? ''); setPeriodTo(definition.to ?? '');
+            setOverdueOnly(definition.overdueOnly);
+            if (!assignedOnly) { setMineOnly(definition.mineOnly); setAssigneeFilter(definition.assigneeFilter ?? 'ALL'); }
+          }} />}>
         <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-status-filter">الحالة
             <select id="tasks-status-filter" className={taskFilterInput} value={activeStatus} onChange={event => setSelectedStatus(event.target.value)}>
@@ -655,14 +672,6 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <input type="checkbox" checked={mineOnly} onChange={event => setMineOnly(event.target.checked)} className="size-4 accent-blue-700" />مهامي فقط
           </label>}
         </div>
-        {!unified && <SavedTaskFilters userId={currentUser.id}
-          current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly, mineOnly }}
-          onApply={definition => {
-            setSelectedStatus(definition.selectedStatus); setPriorityFilter(definition.priorityFilter); setCategoryFilter(definition.categoryFilter);
-            setPeriod(definition.period); setPeriodFrom(definition.from ?? ''); setPeriodTo(definition.to ?? '');
-            setOverdueOnly(definition.overdueOnly);
-            if (!assignedOnly) setMineOnly(definition.mineOnly);
-          }} />}
       </TaskFilterToolbar>}
       {!unified && <dl aria-label="مؤشرات المهام" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[

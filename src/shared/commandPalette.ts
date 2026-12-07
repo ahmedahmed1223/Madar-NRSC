@@ -119,3 +119,12 @@ export function screenAllows(nav: string, can: (permission: string) => boolean):
 export function matchScreens(query: string, can: (permission: string) => boolean): QuickScreen[] {
   return QUICK_SCREENS.filter((s) => screenAllows(s.nav, can) && matchesQuery(query, s.label, s.keywords));
 }
+
+export const SHORTCUT_LIMIT = 8;
+
+/** Browser storage may be stale or malformed. Only known, unique screen IDs are retained. */
+export function sanitizeScreenShortcuts(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const known = new Set(QUICK_SCREENS.map((screen) => screen.nav));
+  return [...new Set(value.filter((nav): nav is string => typeof nav === 'string' && known.has(nav)))].slice(0, SHORTCUT_LIMIT);
+}
