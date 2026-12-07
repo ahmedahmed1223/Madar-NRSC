@@ -22,9 +22,9 @@ const uploadTypes = Object.fromEntries(Object.entries(ALLOWED_UPLOAD_TYPES).filt
 const invalid = 'الرابط غير صالح أو انتهت صلاحيته.';
 const invalidResponse = { success: false, error: invalid };
 
-function mayIssueGuestCheck(req: Request, episode: Episode) {
+function mayIssueGuestCheck(req: Request) {
   const auth = req.auth!;
-  return auth.can('episodes.edit') || auth.can('programs.manage') || episode.producerId === auth.user.id && auth.can('episodes.view');
+  return auth.can('episodes.edit') || auth.can('programs.manage');
 }
 
 function mayRedeemDropLink(db: NewsroomDatabase, issuer: string) {
@@ -107,7 +107,7 @@ export function externalIntakeRouter(db: NewsroomDatabase, config: AppConfig) {
       guestId: typeof guestId === 'string' ? guestId : undefined,
     };
     const target = kind === 'guest' && subject.guestId ? intakeGuestTarget(db, { ...subject, issuer: auth.user.id }) : null;
-    const canInvite = target?.kind === 'episode' ? mayIssueGuestCheck(req, target.episode)
+    const canInvite = target?.kind === 'episode' ? mayIssueGuestCheck(req)
       : target?.kind === 'bulletin' && (auth.can('bulletins.manage') || auth.can('bulletins.edit') && [target.bulletin.editorId, target.story.writerId].includes(auth.user.id));
     if (!target || !canInvite) return res.status(404).json({ success: false, error: 'اختر ضيفًا مؤكدًا يشارك عبر الإنترنت.' });
     const address = (db.getRow('guests', guestId)?.d as Guest | undefined)?.email?.trim();

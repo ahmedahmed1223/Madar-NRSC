@@ -18,7 +18,7 @@ const fieldLabels: Record<BulletinImportField, string> = {
 const input = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const button = 'min-h-11 rounded-lg border border-slate-300 bg-white px-4 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 const primaryButton = 'min-h-11 rounded-lg bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:opacity-50';
-type Options = { staff: { id: string; fullName: string; stationId?: string }[]; tasksEnabled: boolean;
+type Options = { staff: { id: string; fullName: string; stationId?: string }[]; tasksEnabled: boolean; canImportAired: boolean;
   programmes: { id: string; title: string }[] };
 type Result = { id: string; stories: number; tasks: number; completedTasks?: number };
 type PreviewChoice = { skip?: boolean; type?: StoryType; storyKindId?: string; editorId?: string; montageId?: string };
@@ -50,7 +50,8 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
   const [choices, setChoices] = useState<Record<number, PreviewChoice>>({});
   const [initialTarget] = useState({ title: '', date: defaultDate, time: '12:00', minutes: 30, kind: 'MAIN' as BulletinKind, programmeId: '' });
   const [target, setTarget] = useState(initialTarget);
-  const [bulletinStatus, setBulletinStatus] = useState<BulletinImportStatus>('DONE');
+  const [selectedStatus, setBulletinStatus] = useState<BulletinImportStatus>('DONE');
+  const bulletinStatus = options?.canImportAired ? selectedStatus : 'PLANNING';
   const [mode, setMode] = useState<BulletinImportTaskMode>('AUTO');
   const [includeVideoDurations, setIncludeVideoDurations] = useState(false);
   const [step, setStep] = useState(1);
@@ -233,9 +234,9 @@ export function BulletinImportWizard({ defaultDate, onImported, onCancel }: {
       <label className="grid max-w-xs gap-1">حالة النشرة عند الحفظ
         <select className={input} value={bulletinStatus} disabled={busy}
           onChange={event => setBulletinStatus(event.target.value as BulletinImportStatus)}>
-          {BULLETIN_IMPORT_STATUSES.map(status => <option key={status.id} value={status.id}>{status.label}</option>)}
+          {BULLETIN_IMPORT_STATUSES.filter(status => status.id !== 'DONE' || options?.canImportAired).map(status => <option key={status.id} value={status.id}>{status.label}</option>)}
         </select>
-        <span className="text-slate-600">اختر «تم البث» لتوثيق نشرة أُذيعت سابقًا.</span>
+        <span className="text-slate-600">{options?.canImportAired ? 'اختر «تم البث» لتوثيق نشرة أُذيعت سابقًا.' : 'صلاحياتك الحالية تتيح استيراد النشرة قيد الإعداد.'}</span>
       </label>
       <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
         <label className="flex min-h-11 items-center gap-2 font-semibold">

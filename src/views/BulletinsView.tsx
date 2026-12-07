@@ -20,6 +20,7 @@ import { FormPage } from '../components/common/FormPage';
 import { moveInArray, SortableItem, SortableList, SortableScope } from '../components/dnd/Sortable';
 import { addDaysIso, localDateString } from '../shared/dates';
 import { matchesQuery } from '../shared/search';
+import { assignedWorkOnly } from '../shared/assignedWork';
 import { timingDelta } from '../shared/bulletinReadiness';
 import { AR, countLabel } from '../shared/arabicPlural';
 import { departmentIdOf } from '../shared/departments';
@@ -79,9 +80,11 @@ const STATUS_TONE: Record<string, string> = {
 };
 
 export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) => {
-  useLiveData(['bulletins', 'bulletinStories', 'bulletinFormats', 'onAir', 'settings']);
+  useLiveData(['bulletins', 'bulletinStories', 'bulletinFormats', 'onAir', 'settings', 'roles', 'users']);
   const settings = apiService.getSettings();
   const canManage = RbacService.hasPermission(currentUser, 'bulletins.manage');
+  const canImport = RbacService.hasPermission(currentUser, 'bulletins.import_excel') &&
+    !assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission));
   const [tab, setTab] = useState<'DAY' | 'FORMATS' | 'WORK'>('DAY');
   const [date, setDate] = useState(localDateString());
   const [form, setForm] = useState<NewForm | null>(null);
@@ -259,14 +262,14 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
           </h1>
           <p className="mt-1 text-sm text-slate-700">خطّط للنشرات من الجدول والقوالب، ورتّب القصص في الرانداون وتابع اعتمادها قبل البث.</p>
         </div>
-        {canManage && tab === 'DAY' && (
+        {(canManage || canImport) && tab === 'DAY' && (
           <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setImporting(true)} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold">
-                استيراد من Excel
-              </button>
-              <button type="button" onClick={openNew} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
-            <Plus className="w-4 h-4" /> نشرة جديدة
-          </button>
+            {canImport && <button type="button" onClick={() => setImporting(true)} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-bold">
+              استيراد من Excel
+            </button>}
+            {canManage && <button type="button" onClick={openNew} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs self-start sm:self-auto">
+              <Plus className="w-4 h-4" /> نشرة جديدة
+            </button>}
           </div>
         )}
         {tab === 'FORMATS' && (
@@ -503,7 +506,7 @@ export const BulletinsView: React.FC<Props> = ({ currentUser, onOpenBulletin }) 
       {/* New bulletin */}
       </div>
 
-      {importing && <BulletinImportWizard defaultDate={date} onCancel={() => setImporting(false)} onImported={async result => {
+      {importing && canImport && <BulletinImportWizard defaultDate={date} onCancel={() => setImporting(false)} onImported={async result => {
         try {
           await dataStore.loadCollectionContext('bulletins', result.id);
         } catch {

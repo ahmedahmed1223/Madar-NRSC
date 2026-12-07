@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import JSZip from 'jszip';
-import { signIn } from './helpers';
+import { openNav, signIn } from './helpers';
 
 test('selects an Excel sheet, previews the column mapping and opens the imported rundown', async ({ browser }) => {
   const account = await signIn(browser, 'admin@akhbar.tv');
@@ -93,5 +93,64 @@ test('selects an Excel sheet, previews the column mapping and opens the imported
     await expect(card).toHaveCount(0);
   } finally {
     await Promise.all([account.close(), worker?.close()]);
+  }
+});
+
+
+test('a built-in journalist role can gain and lose the Excel import action', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const journalist = await signIn(browser, 'journalist@akhbar.tv');
+  const permissionCode = 'bulletins.import_excel';
+  const permissionsUrl = '/api/v1/admin/permissions';
+  let originalPermissions: string[] | undefined;
+  try {
+    const importButton = journalist.page.getByRole('button', { name: 'استيراد من Excel', exact: true });
+    await journalist.page.goto('/bulletins');
+    await expect(journalist.page.getByTestId('bulletins-view')).toBeVisible();
+    await expect(importButton).toHaveCount(0);
+
+    await openNav(admin.page, 'المستخدمون والصلاحيات');
+    await admin.page.getByRole('tab', { name: 'مساحة الصلاحيات', exact: true }).click();
+    const roleTarget = admin.page.locator('#permission-target');
+    await roleTarget.selectOption('role-journalist');
+    await expect(roleTarget.locator('option:checked')).toContainText('نظامي');
+    const snapshot = (await (await admin.page.request.get(permissionsUrl)).json()).data;
+    originalPermissions = snapshot.roles.find((role: { id: string }) => role.id === 'role-journalist').permissions;
+    await admin.page.getByRole('searchbox', { name: 'بحث في الصلاحيات' }).fill('اكسل');
+    await admin.page.getByRole('button', { name: /استيراد إعداد نشرة من Excel/ }).click();
+    const save = async () => {
+      await admin.page.getByRole('button', { name: 'مراجعة ثم حفظ', exact: true }).click();
+      await expect(admin.page.getByRole('region', { name: 'مراجعة التغييرات قبل الحفظ' }).getByText(permissionCode, { exact: true }).first()).toBeVisible();
+      await admin.page.getByRole('button', { name: 'تأكيد الحفظ', exact: true }).click();
+      await expect(admin.page.getByRole('status').filter({ hasText: 'تم حفظ الصلاحيات بنجاح' })).toBeVisible();
+    };
+
+    await admin.page.getByRole('button', { name: 'نعم، يمنح', exact: true }).click();
+    await save();
+    await journalist.page.reload();
+    await expect(importButton).toBeVisible();
+    await expect(journalist.page.getByRole('button', { name: 'نشرة جديدة', exact: true })).toHaveCount(0);
+    const optionsLoaded = journalist.page.waitForResponse(response => response.url().endsWith('/bulletin-import/options'));
+    await importButton.click();
+    expect((await optionsLoaded).ok()).toBe(true);
+    await expect(journalist.page.getByRole('button', { name: 'اختيار ملف Excel', exact: true })).toBeVisible();
+
+    await admin.page.getByRole('button', { name: 'استعادة صلاحيات الدور الافتراضية', exact: true }).click();
+    const beforeSave = await journalist.page.request.get('/api/v1/bulletin-import/options');
+    expect(beforeSave.ok()).toBe(true);
+    await save();
+    await journalist.page.reload();
+    await expect(journalist.page.getByTestId('bulletins-view')).toBeVisible();
+    await expect(importButton).toHaveCount(0);
+    expect((await journalist.page.request.get('/api/v1/bulletin-import/options')).status()).toBe(403);
+  } finally {
+    if (originalPermissions) {
+      const current = (await (await admin.page.request.get(permissionsUrl)).json()).data;
+      await admin.page.request.put(permissionsUrl, {
+        headers: { 'X-NRCS-Client': 'web' },
+        data: { version: current.version, kind: 'role', id: 'role-journalist', permissions: originalPermissions },
+      });
+    }
+    await Promise.all([admin.close(), journalist.close()]);
   }
 });

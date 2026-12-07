@@ -110,8 +110,11 @@ function applyCgWork(db: NewsroomDatabase, actor: User, { stationId, evidence: i
   done = status === 'COMPLETED';
   if (previous?.status === status && oldEvidence && oldEvidence.manual === evidence.manual
     && oldEvidence.urgentIds.length === evidence.urgentIds.length && oldEvidence.tickerPublished === evidence.tickerPublished) return;
+  const titleEdited = previous?.cgTitleEdited || previous?.editHistory?.some(entry => entry.fields.includes('title'));
   const task: EditorialTask = {
-    ...previous, id, title, priority: 'MEDIUM', status, stationId,
+    ...previous, id, title: previous && titleEdited ? previous.title : title,
+    cgTitleEdited: titleEdited ? true : undefined,
+    priority: previous?.priority ?? 'MEDIUM', status, stationId,
     assigneeId: actor.id, assigneeName: actor.fullName, creatorId: actor.id, creatorName: actor.fullName,
     departmentId: previous?.departmentId || findDepartmentId(actor, departmentsOf(settings)),
     createdAt: previous?.createdAt ?? at, completedAt: done ? at : undefined,

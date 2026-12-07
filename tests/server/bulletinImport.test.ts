@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
+import { seedDatabase } from '../../src/server/seed';
+import { departmentsOf } from '../../src/shared/departments';
 
 it('imports the rundown and assigned completions atomically, and makes retries idempotent', async () => {
   const server = await createTestServer();
@@ -183,4 +185,94 @@ it('documents only the matched work for aired imports in automatic mode and pres
     expect(editorLog.filter((item: { title: string }) => item.title === expected.title)).toMatchObject([expected]);
     expect(archiveLog.filter((item: { title: string }) => item.title === expected.title)).toMatchObject([expected]);
   } finally { server.close(); }
+});
+
+
+it('grants and revokes Excel import on an existing system role without delegating publishing or task assignment', async () => {
+  const { db, app, close } = await createTestServer();
+  try {
+    const admin = await loginAgent(app, 'admin@akhbar.tv');
+    const writer = await loginAgent(app, 'journalist@akhbar.tv');
+    const role = db.getRow('roles', 'role-journalist')!;
+    const permission = 'bulletins.import_excel';
+    const route = '/api/v1/bulletin-import';
+    const headers = { 'X-NRCS-Client': 'web' };
+    const editPermissions = async (granted: boolean) => {
+      const stored = db.getRow('roles', role.id)!;
+      const response = await admin.post('/api/v1/data/sync').set(headers).send({ ops: [{
+        c: 'roles', id: role.id, op: 'upsert', baseV: stored.v,
+        d: { ...stored.d, permissions: granted ? [...role.d.permissions, permission] : role.d.permissions },
+      }] }).expect(200);
+      expect(response.body.results[0]).toMatchObject({ ok: true });
+    };
+    await writer.get(route + '/options').expect(403);
+    await editPermissions(true);
+    expect((await writer.get(route + '/options').expect(200)).body).toMatchObject({ tasksEnabled: false, canImportAired: false });
+    const payload = { key: randomUUID(), title: 'نشرة من محرر صحفي', kind: 'MAIN', date: '2025-10-01',
+      time: '12:00', minutes: 30, taskMode: 'none',
+      rows: [{ row: 1, slug: 'قصة مستوردة', type: 'READER', script: 'نص للاعتماد لاحقًا' }] };
+    await writer.post(route).set(headers).send({ ...payload, taskMode: 'COMPLETED' }).expect(403);
+    await writer.post(route).set(headers).send({ ...payload, bulletinStatus: 'DONE' }).expect(403);
+    const created = await writer.post(route).set(headers).send(payload).expect(201);
+    expect(created.body).toMatchObject({ stories: 1, tasks: 0 });
+    const imported = db.getRow('bulletins', created.body.id)!;
+    expect(imported.d.status).toBe('PLANNING');
+    expect(imported.d.editorId).toBeUndefined();
+    const story = db.listCollection('bulletinStories').find(row => row.d.bulletinId === imported.id)!;
+    expect(story.d.status).toBe('DRAFT');
+    const reviewStory = (status: string, version: number) =>
+      writer.post('/api/v1/data/sync').set(headers).send({ ops: [{
+        c: 'bulletinStories', id: story.id, op: 'upsert', baseV: version,
+        d: { ...story.d, status },
+      }] }).expect(200);
+    expect((await reviewStory('READY', story.v)).body.results[0]).toMatchObject({ ok: true });
+    expect((await reviewStory('APPROVED', db.getRow('bulletinStories', story.id)!.v)).body.results[0])
+      .toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    const denied = await writer.post('/api/v1/data/sync').set(headers).send({ ops: [{
+      c: 'bulletins', id: 'unrelated-bulletin', op: 'upsert',
+      d: { ...imported.d, id: 'unrelated-bulletin' },
+    }] }).expect(200);
+    expect(denied.body.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    const markAired = await writer.post('/api/v1/data/sync').set(headers).send({ ops: [{
+      c: 'bulletins', id: imported.id, op: 'upsert', baseV: imported.v,
+      d: { ...imported.d, status: 'DONE' },
+    }] }).expect(200);
+    expect(markAired.body.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    await editPermissions(false);
+    await writer.get(route + '/options').expect(403);
+    await writer.post(route).set(headers).send({ ...payload, key: randomUUID() }).expect(403);
+  } finally { await close(); }
+});
+
+
+it('preserves legacy import rights once for an eligible department head', async () => {
+  const { db, app, config, close } = await createTestServer();
+  try {
+    const writer = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+    const settings = db.getRow('settings', 'singleton')!;
+    const departments = departmentsOf(settings.d);
+    db.writeRow('settings', settings.id, {
+      ...settings.d,
+      departments: departments.map(department => department.id === 'newsroom' ? { ...department, headUserId: writer.id } : department),
+    }, settings.p, null);
+    const permission = 'bulletins.import_excel';
+    const updateOverrides = (codes: string[]) => {
+      const user = db.getRow('users', writer.id)!;
+      db.writeRow('users', writer.id, { ...user.d, customPermissions: codes }, user.p, null);
+    };
+    updateOverrides(['bulletins.manage']);
+    db.setMeta('bulletin_import_legacy_heads', '0');
+    const agent = await loginAgent(app, writer.d.email);
+    const options = '/api/v1/bulletin-import/options';
+    await agent.get(options).expect(403);
+    await seedDatabase(db, config);
+    await agent.get(options).expect(200);
+    expect(db.getRow('users', writer.id)?.d.customPermissions).toContain(permission);
+    expect(db.getRow('roles', 'role-journalist')?.d.permissions).not.toContain(permission);
+    updateOverrides(['bulletins.manage']);
+    await seedDatabase(db, config);
+    await agent.get(options).expect(403);
+  } finally {
+    close();
+  }
 });

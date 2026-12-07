@@ -506,6 +506,7 @@ export type TaskPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'URGENT' | '
 
 export interface EditorialTask {
   cgOrigin?: 'cgBulletin' | 'cgDaily';
+  cgTitleEdited?: true;
   cgEvidence?: { date: string; area?: 'urgent' | 'ticker' | 'bulletin'; urgentIds: string[]; tickerPublished: boolean; manual: boolean };
   recurrence?: import('../shared/taskScheduling').TaskRecurrence;
   dependsOnTaskIds?: string[];

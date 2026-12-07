@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Archive, ArchiveRestore, Copy, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
 import { confirmDialog } from '../../services/dialogs';
 import { confirmSaved } from '../../services/confirmSave';
 import { notify } from '../../services/notify';
@@ -25,6 +26,7 @@ const BTN = 'inline-flex items-center gap-1.5 min-h-11 px-3 py-2 rounded-lg text
 export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({ templates, cards, canManage, onUse, onEdit, onNew }) => {
   const stepTypes = stepTypesOf(apiService.getSettings());
   const currentUser = apiService.getCurrentUser();
+  const can = (permission: string) => RbacService.hasPermission(currentUser, permission);
   const [showArchived, setShowArchived] = useState(false);
   const shown = templates.filter((t) => !!t.archived === showArchived);
   const used = (id: string) => cards.filter((c) => c.templateId === id).length;
@@ -47,7 +49,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({ templates, cards
           <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} className="w-4 h-4 accent-blue-600" />
           عرض المؤرشفة
         </label>
-        {canManage && (
+        {(canManage || can('cards.manage_shared_templates')) && (
           <button type="button" onClick={onNew} className={`${BTN} bg-blue-600 text-white`}>
             <Plus className="w-4 h-4" />
             قالب جديد
@@ -59,7 +61,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({ templates, cards
         {shown.map((t) => {
           const scope = templateScope(t);
           const published = publishedWorkflow(t);
-          const editable = !!currentUser && mayManageTemplate(currentUser, t, canManage);
+          const editable = !!currentUser && mayManageTemplate(currentUser, t, can);
           const usable = assignmentTemplate(t);
           return (
           <li key={t.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 text-xs">
@@ -79,9 +81,9 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({ templates, cards
               ))}
             </ol>
             <p className="text-2xs text-slate-500">{countLabel(t.steps.length, AR.task)} · {used(t.id) ? `استُخدم في ${countLabel(used(t.id), { one: 'تكليف واحد', two: 'تكليفين', few: 'تكليفات', many: 'تكليفاً' })}` : 'لم يُستخدم بعد'}</p>
-            {canManage && (
+            {(canManage || editable) && (
               <div className="flex flex-wrap gap-2 pt-1">
-                {usable && (
+                {canManage && usable && (
                   <button type="button" onClick={() => onUse(usable)} className={`${BTN} bg-blue-600 text-white`}>
                     <Play className="w-3.5 h-3.5" />
                     إنشاء تكليف

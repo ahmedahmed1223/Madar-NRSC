@@ -30,14 +30,16 @@ export interface Department {
 
 export type DepartmentId = string;
 
+export const ADMINISTRATION_DEPARTMENT = { id: 'administration', name: 'الإدارة' } satisfies Department;
+
 /** Starting list of a new installation (ids are stable: users, rosters and requests point at them). */
 export const DEFAULT_DEPARTMENTS: readonly Department[] = [
   { id: 'newsroom', name: 'غرفة التحرير' },
   { id: 'production', name: 'الإنتاج' },
   { id: 'montage', name: 'المونتاج' },
   { id: 'graphics', name: 'الجرافيكس' },
-  { id: 'direction', name: 'الإخراج' },
-  { id: 'control', name: 'الكنترول' },
+  { id: 'direction', name: 'الإخراج', permissionOverrides: ['onair.control'] },
+  { id: 'control', name: 'الكنترول', permissionOverrides: ['onair.control'] },
   { id: 'studio', name: 'الاستديو' },
   { id: 'presenters', name: 'المذيعون' },
   { id: 'field', name: 'المراسلون الميدانيون' },
@@ -47,6 +49,7 @@ export const DEFAULT_DEPARTMENTS: readonly Department[] = [
   { id: 'monitoring', name: 'الرصد والمراقبة' },
   { id: 'quality', name: 'الجودة' },
   { id: 'reports', name: 'التقارير' },
+  ADMINISTRATION_DEPARTMENT,
 ];
 
 export const MAX_DEPARTMENTS = 60;

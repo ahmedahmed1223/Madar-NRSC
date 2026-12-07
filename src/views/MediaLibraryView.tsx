@@ -197,6 +197,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [keepInShare, setKeepInShare] = useState(true);
   const [showExternal, setShowExternal] = useState(false);
   const [locations, setLocations] = useState<{ id: string; data?: StorageLocations; failed?: boolean } | null>(null);
+  const canConfigureStorage = RbacService.hasPermission(currentUser, 'system.settings') &&
+    RbacService.hasPermission(currentUser, 'system.storage_destinations_manage');
   const storageOptions = useNamedMediaDestinations(isUploadModalOpen);
   const namedDestinations = storageOptions?.choices ?? [];
   const destinationId = namedDestination.id ?? preferredMediaDestination(namedDestinations)?.id ?? '';
@@ -802,9 +804,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       <CollectionPager collection="media" query={searchQuery} noun="المواد" />
 
       {(destinationsOpen || storageFocus) && <MediaDestinations key={focusId || 'destinations'} initial={storageFocus} userId={currentUser.id} onClose={closeDestinations}
-        isAdmin={RbacService.hasPermission(currentUser, 'system.settings')}
+        isAdmin={canConfigureStorage}
         canManage={RbacService.hasPermission(currentUser, 'media.delete')}
-        onConfigure={['ADMIN', 'SUPER_ADMIN'].includes(currentUser.role) && RbacService.hasPermission(currentUser, 'system.settings') ? () => {
+        onConfigure={canConfigureStorage ? () => {
           closeDestinations();
           navigateTo.emit('/settings/storage');
         } : undefined}

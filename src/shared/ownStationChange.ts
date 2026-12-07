@@ -4,8 +4,8 @@ import { allowsModule, MODULE_IDS, moduleAllowsNewWork, moduleSubject } from './
 import { canGovernCard, type CardActor } from './productionCards';
 import { stationGroupsOf, stationScope, stationsArchiveOf, stationsOf } from './stations';
 
-export function canEditOwnStation(role: User['role'], can: (permission: string) => boolean): boolean {
-  return (role === 'ADMIN' || role === 'SUPER_ADMIN') && can('users.edit_profile') && can('users.manage_roles_permissions');
+export function canEditOwnStation(can: (permission: string) => boolean): boolean {
+  return can('users.change_own_station') && can('users.edit_profile');
 }
 
 /** An administrator's home station may change without granting access outside their current scope. */

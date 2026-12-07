@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../../services/http';
+import { approveCgWorkTask } from '../../services/cgWork';
 import { notify } from '../../services/notify';
 
 interface ReviewRow {
@@ -35,7 +36,7 @@ export function CgWorkReview({ onApproved }: { onApproved: () => Promise<void> }
     setBusy(id);
     setError('');
     try {
-      await apiFetch('/api/v1/cg/work-review/' + encodeURIComponent(id) + '/approve', { method: 'POST', json: {} });
+      await approveCgWorkTask(id);
       setRows(current => current.filter(row => row.id !== id));
       notify({ type: 'success', message: 'اعتُمد إنجاز الجرافيك اليومي.' });
       await onApproved();

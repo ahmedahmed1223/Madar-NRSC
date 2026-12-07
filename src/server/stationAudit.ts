@@ -2,12 +2,11 @@ import type { AuditLog, SystemSettings } from '../types';
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import type { AuthContext } from './auth';
 
-const STATION_AUDIT_ROLES = new Set(['GENERAL_MANAGER', 'MAIN_STATION_MANAGER', 'STATION_MANAGER']);
 const OPERATIONS = new Set(['CREATE', 'STATUS_CHANGE', 'PUBLISH', 'UNPUBLISH', 'DELETE', 'RESTORE']);
 const RECORDS = new Set(['NEWS', 'STORY', 'PROGRAM', 'EPISODE', 'BULLETIN', 'MEDIA', 'TASK', 'DIARY', 'BOOKING', 'RESOURCE', 'REQUEST', 'PRODUCTION_CARD']);
 
 export function readsStationActivity(auth: AuthContext, log: AuditLog | undefined, settings?: SystemSettings) {
-  if (!log?.stationId || !STATION_AUDIT_ROLES.has(auth.user.role) || !auth.can('audit.view') ||
+  if (!log?.stationId || !auth.can('audit.view_station') || !auth.can('audit.view') ||
       log.severity === 'SECURITY' || !OPERATIONS.has(log.actionType ?? '') || !RECORDS.has(log.targetEntity ?? '')) return false;
   return stationScope(stationsOf(settings), auth.user, stationGroupsOf(settings)).has(log.stationId);
 }

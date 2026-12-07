@@ -11,6 +11,7 @@ import {
 import { ASSIGNABLE_SCREENS, SCREEN_GROUPS, screenLabel } from '../../shared/screens';
 import { screenPermission } from '../../shared/commandPalette';
 import { Shield, Check } from 'lucide-react';
+import { matchesQuery } from '../../shared/search';
 
 interface RoleEditModalProps {
   isOpen: boolean;
@@ -18,6 +19,7 @@ interface RoleEditModalProps {
   /** Returns an error message when the role was refused (the form stays open and shows it). */
   onSave: (role: RoleDefinition) => void | string | null | Promise<void | string | null>;
   roleToEdit?: RoleDefinition | null;
+  canGrantPermission: (code: string) => boolean;
 }
 
 const PRESET_ROLE_COLORS = [
@@ -37,6 +39,7 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
   onClose,
   onSave,
   roleToEdit,
+  canGrantPermission,
 }) => {
   const [nameAr, setNameAr] = useState('');
   const [nameEn, setNameEn] = useState('');
@@ -46,11 +49,15 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
   /** null = every screen the permissions allow. */
   const [screens, setScreens] = useState<string[] | null>(null);
+  const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<PermissionCategory | 'ALL'>('ALL');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (!isOpen) return;
+    setQuery('');
+    setActiveCategory('ALL');
     if (roleToEdit) {
       setNameAr(roleToEdit.nameAr || '');
       setNameEn(roleToEdit.nameEn || '');
@@ -74,7 +81,7 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
         'programs.view',
         'media.view',
         'tasks.view',
-      ]);
+      ].filter(canGrantPermission));
     }
     setErrors({});
   }, [roleToEdit, isOpen]);
@@ -95,7 +102,7 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
     setDescription(preset.description);
     const foundColor = PRESET_ROLE_COLORS.find((c) => c.hex === preset.color);
     if (foundColor) setSelectedColor(foundColor);
-    setSelectedPermissions([...preset.permissions]);
+    setSelectedPermissions(preset.permissions.filter(canGrantPermission));
     setScreens([...preset.screens]);
     setErrors({});
   };
@@ -148,10 +155,12 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
     onClose();
   };
 
-  const filteredPermissions =
-    activeCategory === 'ALL'
-      ? ALL_PERMISSIONS
-      : ALL_PERMISSIONS.filter((p) => p.category === activeCategory);
+  const filteredPermissions = ALL_PERMISSIONS.filter((permission) =>
+    (activeCategory === 'ALL' || permission.category === activeCategory) &&
+    matchesQuery(query, permission.nameAr, permission.nameEn, permission.code, permission.description)
+  );
+  const visibleCodes = new Set(filteredPermissions.map(permission => permission.code));
+  const grantableCodes = filteredPermissions.map(permission => permission.code).filter(canGrantPermission);
 
   return (
     <FormPage
@@ -273,7 +282,7 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
 
         {/* Permissions Assignment Matrix */}
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                 <Shield className="w-4 h-4 text-blue-600" />
@@ -285,21 +294,29 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setSelectedPermissions(ALL_PERMISSIONS.map((p) => p.code))}
+                disabled={!grantableCodes.length}
+                onClick={() => setSelectedPermissions(previous => [...new Set([...previous, ...grantableCodes])])}
                 className="text-2xs text-blue-600 hover:text-blue-800 font-bold underline"
               >
-                تحديد الكل
+                منح النتائج المتاحة
               </button>
               <span className="text-slate-300">|</span>
               <button
                 type="button"
-                onClick={() => setSelectedPermissions([])}
+                disabled={!filteredPermissions.length}
+                onClick={() => setSelectedPermissions(previous => previous.filter(code => !visibleCodes.has(code)))}
                 className="text-2xs text-slate-500 hover:text-slate-700 underline"
               >
-                إلغاء التحديد
+                سحب صلاحيات النتائج
               </button>
             </div>
           </div>
+
+          <label className="block space-y-1 text-xs font-semibold text-slate-700">
+            البحث في صلاحيات الدور
+            <input type="search" value={query} onChange={event => setQuery(event.target.value)}
+              className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm" />
+          </label>
 
           {/* Category Filter Chips */}
           <div className="flex flex-wrap gap-1.5 pb-1">
@@ -346,6 +363,7 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
 
           {/* Permissions Checklist Grid */}
           <div className="max-h-72 overflow-y-auto p-2 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
+            {!filteredPermissions.length && <p className="p-3 text-xs text-slate-600">لا توجد صلاحيات مطابقة.</p>}
             {filteredPermissions.map((perm) => {
               const isSelected = selectedPermissions.includes(perm.code);
               const riskColor = {
@@ -372,7 +390,7 @@ export const RoleEditModal: React.FC<RoleEditModalProps> = ({
                   }`}
                 >
                   <span className="flex items-start gap-3">
-                    <input type="checkbox" checked={isSelected} onChange={() => togglePermission(perm.code)} aria-label={perm.nameAr} className="mt-0.5 size-4 shrink-0 accent-blue-600" />
+                    <input type="checkbox" checked={isSelected} disabled={!isSelected && !canGrantPermission(perm.code)} onChange={() => togglePermission(perm.code)} aria-label={perm.nameAr} className="mt-0.5 size-4 shrink-0 accent-blue-600" />
                     <span>
                       <span className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-bold text-slate-800">{perm.nameAr}</span>

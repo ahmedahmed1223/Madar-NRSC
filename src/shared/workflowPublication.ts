@@ -14,10 +14,10 @@ export function templateScope(template: WorkflowTemplate): TemplateScope {
   return template.track ?? workflowTrackOf(template.kind);
 }
 
-export function mayManageTemplate(user: User, template: WorkflowTemplate, legacyManage: boolean) {
+export function mayManageTemplate(user: User, template: WorkflowTemplate, can: (permission: string) => boolean) {
   const track = templateScope(template);
-  if (track === 'shared') return ['SUPER_ADMIN', 'GENERAL_MANAGER'].includes(user.role);
-  return mayManageWorkflowTrack(user, track, legacyManage);
+  if (track === 'shared') return can('cards.manage_shared_templates');
+  return mayManageWorkflowTrack(user, track, can('cards.manage'));
 }
 
 export function draftSnapshot(template: WorkflowTemplate, version: number): PublishedWorkflow {

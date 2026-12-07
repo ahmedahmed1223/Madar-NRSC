@@ -370,6 +370,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
               ...canonicalTask,
               ...(checklist !== undefined ? { checklist } : {}),
               status,
+              cgTitleEdited: before?.cgOrigin && (before.cgTitleEdited || before.title !== after.title) ? true : undefined,
               assigneeId,
               assigneeName: assigneeId ? (member?.fullName || after.assigneeName || after.assignedToName) : undefined,
               creatorId: before?.creatorId || auth.user.id,

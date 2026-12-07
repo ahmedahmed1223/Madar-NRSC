@@ -86,8 +86,8 @@ export const TemplateFormPage: React.FC<TemplateFormPageProps> = ({ isOpen, onCl
     shared: 'مشترك',
   };
   const actor = apiService.getCurrentUser();
-  const legacyManage = RbacService.hasPermission(actor, 'cards.manage');
-  const allowedTracks = (Object.keys(scopeLabels) as TemplateScope[]).filter(scope => mayManageTemplate(actor, { track: scope } as WorkflowTemplate, legacyManage));
+  const can = (permission: string) => RbacService.hasPermission(actor, permission);
+  const allowedTracks = (Object.keys(scopeLabels) as TemplateScope[]).filter(scope => mayManageTemplate(actor, { track: scope } as WorkflowTemplate, can));
   const editing = !!template && apiService.getWorkflowTemplates().some((t) => t.id === template.id);
 
   useEffect(() => {

@@ -114,7 +114,7 @@ const PULLABLE = ['APPROVED', 'SCHEDULED', 'PUBLISHED', 'UNDER_REVIEW'];
 const NEWS_STATUS: Record<string, string> = { APPROVED: 'معتمد', SCHEDULED: 'مجدول', PUBLISHED: 'منشور', UNDER_REVIEW: 'قيد المراجعة' };
 
 export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId, onClearFocusStory, currentUser, onBack, onOpenOnAir, onOpenNews, editOnOpen, onEditOpened }) => {
-  useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media', 'settings'], 1000);
+  useLiveData(['bulletins', 'bulletinStories', 'onAir', 'news', 'editLocks', 'media', 'settings', 'roles', 'users'], 1000);
   const settings = apiService.getSettings();
   const bulletin = apiService.getBulletins().find((b) => b.id === bulletinId);
   const all = apiService.getBulletinStories(bulletinId);

@@ -314,6 +314,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'MEDIUM',
   },
   {
+    code: 'episodes.view',
+    nameAr: 'عرض الحلقات والرانداون',
+    nameEn: 'View Episodes',
+    description: 'قراءة تفاصيل الحلقات وفقراتها ضمن الوحدات والمحطات المتاحة.',
+    category: 'PROGRAMS',
+    categoryNameAr: 'البرامج التلفزيونية والحلقات',
+    riskLevel: 'LOW',
+  },
+  {
     code: 'episodes.edit',
     nameAr: 'تعديل ملف ومحتوى الحلقة',
     nameEn: 'Edit Episode Workspace',
@@ -438,6 +447,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'LOW',
   },
   {
+    code: 'requests.view',
+    nameAr: 'عرض طلبات الأقسام',
+    nameEn: 'View Department Requests',
+    description: 'عرض الطلبات التي تتيحها عضوية القسم والمحطة أو علاقة الحساب بالطلب.',
+    category: 'TASKS',
+    categoryNameAr: 'المهام والتواصل',
+    riskLevel: 'LOW',
+  },
+  {
     code: 'requests.manage',
     nameAr: 'إدارة طلبات كل الأقسام',
     nameEn: 'Manage All Department Requests',
@@ -456,6 +474,24 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'HIGH',
   },
   {
+    code: 'onair.delete_records',
+    nameAr: 'حذف سجلات الهواء والتنبيهات',
+    nameEn: 'Delete On-Air Records and Cues',
+    description: 'حذف سجلات جلسات الهواء وتنبيهاتها. حذف جلسة الهواء يتطلب أيضًا صلاحية التحكم بوضع الهواء.',
+    category: 'RUNDOWN',
+    categoryNameAr: 'الرانداون والبث الحي',
+    riskLevel: 'HIGH',
+  },
+  {
+    code: 'bulletins.view',
+    nameAr: 'عرض النشرات وقصصها',
+    nameEn: 'View Bulletins',
+    description: 'قراءة النشرات والقصص دون صلاحيات التحرير والاعتماد.',
+    category: 'RUNDOWN',
+    categoryNameAr: 'الرانداون والبث الحي',
+    riskLevel: 'LOW',
+  },
+  {
     code: 'bulletins.edit',
     nameAr: 'كتابة قصص النشرات',
     nameEn: 'Write Bulletin Stories',
@@ -472,6 +508,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     category: 'RUNDOWN',
     categoryNameAr: 'الرانداون والبث الحي',
     riskLevel: 'HIGH',
+  },
+  {
+    code: 'bulletins.import_excel',
+    nameAr: 'استيراد إعداد نشرة من Excel',
+    nameEn: 'Import a Bulletin from Excel',
+    description: 'استيراد ملف إكسل وإنشاء نشرة بفقرات مسودة. توثيق التكليفات أثناء الاستيراد يتطلب صلاحية الإسناد.',
+    category: 'RUNDOWN',
+    categoryNameAr: 'الرانداون والبث الحي',
+    riskLevel: 'MEDIUM',
   },
   {
     code: 'bulletins.manage',
@@ -547,6 +592,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'LOW',
   },
   {
+    code: 'cards.manage_shared_templates',
+    nameAr: 'إدارة ونشر قوالب التكليف المشتركة',
+    nameEn: 'Manage Shared Assignment Templates',
+    description: 'إنشاء قوالب التكليف المشتركة بين المسارات وتحريرها ونشرها. الوصول إلى شاشة التكليفات يتطلب صلاحية عرضها.',
+    category: 'TASKS',
+    categoryNameAr: 'المهام التحريرية',
+    riskLevel: 'HIGH',
+  },
+  {
     code: 'cards.manage',
     nameAr: 'إنشاء التكليفات وتوزيع خطواتها',
     nameEn: 'Manage Production Cards',
@@ -596,12 +650,30 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   // --- AUDIT ---
   {
     code: 'audit.view',
-    nameAr: 'عرض سجل التدقيق والأمان',
-    nameEn: 'View Audit Logs',
-    description: 'متابعة سجل نشاطات المستخدمين والتعديلات والانتهاكات',
+    nameAr: 'عرض سجل نشاطي',
+    nameEn: 'View Own Audit Activity',
+    description: 'يفتح سجل التدقيق ويعرض نشاط صاحب الحساب. عرض سجلات المحطة أو المؤسسة يتطلب صلاحية النطاق المقابلة.',
     category: 'AUDIT',
     categoryNameAr: 'سجل التدقيق والأمان',
     riskLevel: 'MEDIUM',
+  },
+  {
+    code: 'audit.view_station',
+    nameAr: 'عرض النشاط التشغيلي لمحطاتي',
+    nameEn: 'View Station Activity',
+    description: 'يتطلب صلاحية عرض سجل نشاطي. يعرض النشاط التشغيلي لمحطات الحساب ويحجب هوية الموظف وعنوان الشبكة.',
+    category: 'AUDIT',
+    categoryNameAr: 'سجل التدقيق والأمان',
+    riskLevel: 'HIGH',
+  },
+  {
+    code: 'audit.view_all',
+    nameAr: 'عرض سجل التدقيق والأمان للمؤسسة',
+    nameEn: 'View Organization Audit and Security Logs',
+    description: 'يتطلب صلاحية عرض سجل نشاطي. يشمل سجل المؤسسة الكامل، بما فيه سجلات الأمان وتفاصيل المنفذين.',
+    category: 'AUDIT',
+    categoryNameAr: 'سجل التدقيق والأمان',
+    riskLevel: 'CRITICAL',
   },
   {
     code: 'reports.export',
@@ -614,6 +686,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
   },
 
   // --- USERS ---
+  {
+    code: 'users.change_own_station',
+    nameAr: 'تغيير محطة حسابي',
+    nameEn: 'Change Own Home Station',
+    description: 'يسمح بتحديث محطة الحساب مع صلاحية تعديل البيانات. يتحقق مدار من بقاء نطاق الوصول والقسم كما تسمح به السياسة الحالية.',
+    category: 'USERS',
+    categoryNameAr: 'المستخدمون والصلاحيات',
+    riskLevel: 'HIGH',
+  },
   {
     code: 'users.view',
     nameAr: 'استعراض قائمة المستخدمين',
@@ -665,10 +746,28 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     code: 'system.settings',
     nameAr: 'تعديل إعدادات المحطة والبث',
     nameEn: 'Station Configuration',
-    description: 'تغيير اسم القناة والتوقيت والتصنيفات والمصادر. إدارة مفاتيح التخزين والربط مخصّصة لحسابات إدارة النظام.',
+    description: 'تغيير اسم القناة والتوقيت والتصنيفات والمصادر. لتهيئة حسابات التخزين أو ربط الأرشيف امنح صلاحية الإعداد المتخصصة.',
     category: 'SYSTEM',
     categoryNameAr: 'إعدادات النظام',
     riskLevel: 'HIGH',
+  },
+  {
+    code: 'system.storage_destinations_manage',
+    nameAr: 'إدارة حسابات التخزين ووجهاته',
+    nameEn: 'Manage Storage Accounts and Destinations',
+    description: 'إعداد حسابات Drive وDropbox ووجهات الوسائط ضمن نطاق المحطات المسموح. يتطلب صلاحية تعديل إعدادات النظام.',
+    category: 'SYSTEM',
+    categoryNameAr: 'إعدادات النظام',
+    riskLevel: 'CRITICAL',
+  },
+  {
+    code: 'system.archive_manage',
+    nameAr: 'إدارة ربط الأرشيف',
+    nameEn: 'Manage Media Archive Connection',
+    description: 'تعيين عنوان الأرشيف ومفتاح التوقيع وفحص الاتصال. يتطلب صلاحية تعديل إعدادات النظام.',
+    category: 'SYSTEM',
+    categoryNameAr: 'إعدادات النظام',
+    riskLevel: 'CRITICAL',
   },
   {
     code: 'system.database_manage',
@@ -726,7 +825,7 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     badgeBg: 'bg-purple-50 text-purple-700 border-purple-200',
     badgeText: 'مدير الأخبار',
     isSystemRole: true,
-    permissions: ALL_PERMISSIONS.filter((p) => p.code !== 'system.database_manage').map((p) => p.code),
+    permissions: ALL_PERMISSIONS.filter((p) => !['system.database_manage', 'cards.manage_shared_templates'].includes(p.code)).map((p) => p.code),
   },
   {
     id: 'role-editor',
@@ -839,6 +938,8 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
       'rundown.view',
       'rundown.edit',
       'rundown.reorder',
+      'onair.control',
+      'onair.delete_records',
       'programs.view',
       'programs.manage',
       'episodes.create',
@@ -1002,7 +1103,7 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
       'rundown.view', 'rundown.edit', 'rundown.reorder', 'programs.view', 'episodes.create', 'episodes.edit', 'episodes.delete', 'roster.manage',
       'guests.view', 'guests.manage', 'media.view', 'media.upload', 'tasks.view', 'tasks.create_assign', 'tasks.intercom_broadcast',
       'requests.create', 'requests.manage', 'cards.view', 'cards.work', 'cards.manage', 'workload.view', 'workload.view_all',
-      'audit.view', 'reports.export', 'users.view',
+      'audit.view', 'audit.view_station', 'reports.export', 'users.view',
     ],
   },
   {
@@ -1022,8 +1123,8 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
       'news.view', 'news.create', 'news.edit_own', 'news.edit_any', 'news.review', 'news.approve', 'news.publish', 'news.breaking_push',
       'rundown.view', 'rundown.edit', 'rundown.reorder', 'programs.view', 'episodes.create', 'episodes.edit', 'roster.manage',
       'guests.view', 'guests.manage', 'media.view', 'media.upload', 'tasks.view', 'tasks.create_assign', 'tasks.intercom_broadcast',
-      'requests.create', 'requests.manage', 'cards.view', 'cards.work', 'cards.manage', 'workload.view',
-      'audit.view', 'reports.export', 'users.view',
+      'requests.create', 'requests.manage', 'cards.view', 'cards.work', 'cards.manage', 'cards.manage_shared_templates', 'workload.view',
+      'audit.view', 'audit.view_station', 'reports.export', 'users.view',
     ],
   },
   {
@@ -1059,7 +1160,7 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     permissions: [
       'messages.groups',
       'resources.book', 'news.view', 'rundown.view', 'rundown.edit', 'rundown.reorder', 'programs.view', 'episodes.edit', 'guests.view',
-      'media.view', 'onair.control', 'tasks.view', 'tasks.intercom_broadcast', 'requests.create', 'cards.view', 'cards.work',
+      'media.view', 'onair.control', 'onair.delete_records', 'tasks.view', 'tasks.intercom_broadcast', 'requests.create', 'cards.view', 'cards.work',
     ],
   },
   {
@@ -1185,7 +1286,7 @@ export interface PermissionDecision {
 }
 
 export const departmentGrantAllowed = (code: string) =>
-  !code.startsWith('users.') && !code.startsWith('system.') && code !== 'audit.view';
+  !code.startsWith('users.') && !code.startsWith('system.') && !code.startsWith('audit.') && code !== 'cards.manage_shared_templates';
 
 /**
  * Flags that restrict scope instead of granting an action. Their absence means "unrestricted",

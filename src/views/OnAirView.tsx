@@ -50,6 +50,7 @@ interface OnAirViewProps {
 /** Live control of the show, shared in real time with every department. */
 /** On-air control and the As-Run log (what actually aired). */
 export const OnAirView: React.FC<OnAirViewProps> = (props) => {
+  useLiveData(['roles', 'users', 'settings']);
   const [tab, setTab] = useState<'CONTROL' | 'ASRUN'>('CONTROL');
   const canControl = canControlOnAir(props.currentUser, (p) => RbacService.hasPermission(props.currentUser, p));
   const liveNow = apiService.getOnAirStates().find((s) => s.status === 'LIVE');

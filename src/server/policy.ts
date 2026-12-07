@@ -42,6 +42,7 @@ import { cardWorkflowAccess, cardWorkflowTrack, workflowAccess } from '../shared
 import { mayManageTemplate, publishedWorkflow, templateScope } from '../shared/workflowPublication';
 import { templateChangeError } from '../shared/workflowTemplates';
 import { screensError } from '../shared/screens';
+import { permissionTargetRestriction } from '../shared/permissionsWorkspace';
 import { canReadMessage, chatReadsError, conversationChangeError, sendError, splitMessageFocus } from '../shared/chat';
 import { stationsOf, stationGroupsOf, stationScope } from '../shared/stations';
 import { mediaFolderInScope } from '../shared/mediaFolders';
@@ -277,7 +278,7 @@ const usersPolicy: Policy = (input) => {
   const privilegedChanges = PRIVILEGED_USER_FIELDS.filter((field) => changed(before, after, field));
   if (targetId === self && privilegedChanges.length) {
     if (privilegedChanges.length !== 1 || privilegedChanges[0] !== 'stationId') return 'لا يمكنك تعديل دورك أو صلاحياتك أو حالة حسابك بنفسك';
-    if (!canEditOwnStation(auth.user.role, auth.can)) return 'تغيير محطة حسابك يتطلب مسؤولاً مخوّلاً';
+    if (!canEditOwnStation(auth.can)) return 'تغيير محطة حسابك يتطلب مسؤولاً مخوّلاً';
     const error = ownStationChangeError(before, after.stationId, settings, findUserRole(auth.user, auth.roles)?.id, auth.can);
     if (error) return error;
     const recordError = inferredStationPolicyChangeError(before, after, settings, list);
@@ -300,13 +301,11 @@ const rolesPolicy: Policy = ({ auth, kind, before, after, list }) => {
     const invalid = permissionListError(after?.permissions, false, true);
     if (invalid) return invalid;
   }
-  const actorIsSuper = auth.user.role === 'SUPER_ADMIN';
-  const role = after ?? before;
-  const codes = [before?.roleCode, after?.roleCode].filter(Boolean);
-  if (!actorIsSuper) {
-    if (codes.some((c) => c === 'SUPER_ADMIN' || c === 'ADMIN')) return 'فقط مدير النظام العام يمكنه تعديل أدوار الإدارة العليا';
-    const ownRole = codes.includes(auth.user.role) || (auth.user.customRoleId && role?.id === auth.user.customRoleId);
-    if (ownRole) return 'لا يمكنك تعديل الدور الذي تحمله';
+  for (const role of [before, after]) {
+    const restriction = permissionTargetRestriction(auth.user, 'role', role);
+    if (restriction) return restriction;
+  }
+  if (auth.user.role !== 'SUPER_ADMIN') {
     const added = ((after?.permissions as string[]) || []).filter((p) => !((before?.permissions as string[]) || []).includes(p));
     const notHeld = added.filter((p) => !auth.can(p));
     if (notHeld.length) return `لا يمكنك منح صلاحيات لا تملكها: ${notHeld.join('، ')}`;
@@ -395,6 +394,10 @@ const bulletinsPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if (!auth.can('bulletins.manage') && JSON.stringify(after?.approvalSteps || null) !== JSON.stringify(before?.approvalSteps || null)) {
     return 'تغيير مسار الاعتماد لمسؤولي النشرات';
   }
+  if (before?.status !== after?.status) {
+    if (after?.status === 'ON_AIR' && !canControlOnAir(auth.user, auth.can)) return 'تشغيل وضع الهواء للمخرج والكنترول فقط';
+    if (after?.status === 'DONE' && !any(auth, 'bulletins.manage', 'bulletins.approve')) return 'توثيق النشرة المذاعة لمسؤولي النشرات أو اعتمادها';
+  }
   return after?.deletedAt ? null : bulletinError(after, list?.('settings')[0]);
 };
 
@@ -471,23 +474,29 @@ const foreignDeliverablesTampered = (before: any, after: any, actorId: string) =
   return false;
 };
 
+/** The same delegated team may update a task and obtain its editing lock. */
+function departmentTaskAccess(auth: AuthContext, settings: SystemSettings | undefined) {
+  const team = auth.departmentTaskMembers?.();
+  if (!team) return undefined;
+  const led = departmentWorkScope(auth.user.id, departmentsOf(settings)).led;
+  return (task: { assigneeId?: string; assignedToId?: string; departmentId?: string } | undefined) => {
+    const assignee = taskAssigneeId(task);
+    if (assignee) return team.has(assignee);
+    return !!settings?.taskWorkflow?.allowSelfClaim && !!task?.departmentId && led.some(desk => desk.id === task.departmentId);
+  };
+}
+
 const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if (after && (after.cgOrigin !== before?.cgOrigin || changed(before, after, 'cgEvidence'))) return 'مصدر مهمة الجرافيك يحدده الجسر';
   if (before?.cgOrigin && after && !isSoftDelete(before, after)
-      && ['status', 'assigneeId', 'departmentId', 'stationId'].some(key => changed(before, after, key))) {
-    return 'تُستكمل مهمة الجرافيك من الجسر أو من مراجعة سجل العمل';
+      && ['status', 'assigneeId', 'departmentId', 'stationId', 'recurrence', 'recurrenceSourceId'].some(key => changed(before, after, key))) {
+    return 'يمكن تعديل بيانات المهمة. تعتمد الحالة والمسؤول على سجل الجسر، ويُعتمد الإنجاز اليدوي من تفاصيل المهمة أو سجل العمل.';
   }
   const settings = list?.('settings')[0];
   const rules = settings?.taskWorkflow;
   const departments = departmentsOf(settings);
-  const team = auth.departmentTaskMembers?.();
-  const ledDepartments = team ? departmentWorkScope(auth.user.id, departments).led : [];
-  const inTeam = (task: any) => {
-    const id = taskAssigneeId(task);
-    if (id) return team?.has(id) === true;
-    return !!rules?.allowSelfClaim && !!task?.departmentId && ledDepartments.some((d) => d.id === task.departmentId);
-  };
-  const canManage = team ? (!before || inTeam(before)) && (kind === 'delete' || inTeam(after)) : auth.can('tasks.create_assign');
+  const inTeam = departmentTaskAccess(auth, settings);
+  const canManage = inTeam ? (!before || inTeam(before)) && (kind === 'delete' || inTeam(after)) : auth.can('tasks.create_assign');
   if (after && kind !== 'delete') {
     if (kind === 'create' && !canManage && (after.recurrence || after.recurrenceSourceId || after.dependsOnTaskIds?.length)) return 'إعداد التكرار ومتطلبات المهام لمسؤولي المهام';
     const scheduleError = taskScheduleError(after);
@@ -605,7 +614,7 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
   }
 
   // Assignees may progress their own active tasks (status, blockedReason, checklist ticking, deliveryNote, deliverables, customFieldValues).
-  if ((auth.can('tasks.view') || team) && kind === 'update' &&
+  if ((auth.can('tasks.view') || inTeam) && kind === 'update' &&
       !before?.deletedAt && !after?.deletedAt &&
       taskAssignedTo(before, auth.user.id) && taskAssignedTo(after, auth.user.id) && !isSoftDelete(before, after)) {
     const editOwnDetails = !isAssignedOnly && auth.can('tasks.view') &&
@@ -990,7 +999,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
   bulletinFormats: (input) => require('bulletins.manage')(input) || (input.after && !input.after.deletedAt ? formatError(input.after, input.list?.('settings')[0]) : null),
   onAir: ({ auth, kind, before, after, list }) => {
     if (!canControlOnAir(auth.user, auth.can)) return 'تشغيل وضع الهواء للمخرج والكنترول فقط';
-    if (kind === 'delete') return auth.can('onair.control') ? null : DENIED;
+    if (kind === 'delete') return auth.can('onair.delete_records') ? null : DENIED;
     if (!['LIVE', 'ENDED'].includes(after?.status)) return 'حالة البث غير صالحة';
     const episode = findShow(String(after?.episodeId), (c) => list?.(c) || []);
     if (!episode || after?.id !== episode.id) return 'الحلقة أو النشرة غير موجودة';
@@ -1038,7 +1047,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
       }
       return null;
     }
-    if (kind === 'delete') return auth.can('onair.control') ? null : DENIED;
+    if (kind === 'delete') return auth.can('onair.delete_records') ? null : DENIED;
     if (!before || !isCueForUser(before, auth.user)) return DENIED;
     // Recipients may only acknowledge (the server records who and when).
     const { acks: _a, ...restBefore } = before || {};
@@ -1148,12 +1157,13 @@ export const POLICIES: Record<CollectionName, Policy> = {
     return handledChangeError(before, after, auth.user.id);
   },
   offlineAirSessions: () => 'السجل المحلي يستورد عبر المسار المخصص ولا يعدل أو يحذف',
-  editLocks: ({ auth, kind, before, after }) => {
+  editLocks: ({ auth, kind, before, after, list }) => {
     const target = after ?? before;
     if (!target || !isEditLockTarget(target.collection) || target.id !== `${target.collection}:${target.entityId}`) {
       return 'قفل تحرير غير صالح';
     }
-    const noun = target.collection === 'episodes' ? 'الحلقة' : target.collection === 'bulletinStories' ? 'قصة النشرة' : 'الخبر';
+    const noun = target.collection === 'episodes' ? 'الحلقة' : target.collection === 'bulletinStories' ? 'قصة النشرة'
+      : target.collection === 'tasks' ? 'المهمة' : 'الخبر';
     const overridePerm = target.collection === 'episodes' ? 'rundown.lock_override'
       : target.collection === 'bulletinStories' ? 'bulletins.approve' : target.collection === 'bulletins' ? 'bulletins.manage'
       : target.collection === 'tasks' ? 'tasks.create_assign' : 'news.edit_any';
@@ -1165,13 +1175,16 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (heldByOther && (kind === 'delete' || !after?.explicit || !auth.can(overridePerm))) {
       return `${noun} قيد التحرير لدى ${before.userName}`;
     }
+    const task = target.collection === 'tasks' ? list?.('tasks').find(row => row.id === target.entityId && !row.deletedAt) : undefined;
+    const canHoldTeamTask = task && moduleAllowed(auth, 'tasks', task.stationId) &&
+      departmentTaskAccess(auth, list?.('settings')[0])?.(task);
     const canHold =
       target.collection === 'episodes'
         ? any(auth, 'episodes.edit', 'rundown.edit', 'rundown.reorder', 'rundown.presenter_teleprompter')
         : target.collection === 'bulletinStories'
         ? any(auth, 'bulletins.edit', 'bulletins.approve', 'bulletins.manage')
         : target.collection === 'bulletins' ? any(auth, 'bulletins.edit', 'bulletins.manage')
-        : target.collection === 'tasks' ? auth.can('tasks.create_assign')
+        : target.collection === 'tasks' ? auth.can('tasks.create_assign') || canHoldTeamTask
         : any(auth, 'news.create', 'news.edit_any');
     if (kind !== 'delete' && !canHold) return DENIED;
     return null;
@@ -1304,7 +1317,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     return null;
   },
   workflowTemplates: ({ auth, kind, before, after, list }) => {
-    const canManage = mayManageTemplate(auth.user, before || after, auth.can('cards.manage'));
+    const canManage = mayManageTemplate(auth.user, before || after, auth.can);
     if (kind === 'delete') return canManage ? null : 'قوالب سير العمل لمسؤولي التكليف في المسار';
     const error = templateChangeError(before, after, canManage);
     if (error || !after.publishRequested) return error;
@@ -1366,7 +1379,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
         const departments = departmentsOf(settings);
         return mayReadDepartmentRequest(data, auth.user, auth.can('requests.manage') || departmentHead(data?.departmentId, departments) === auth.user.id, assignmentScope(auth.user, settings).stations, requestDestinationStation(data, lookup?.('users', data?.requesterId)), departments);
       }
-      return any(auth, 'requests.create', 'requests.manage') && (data?.requesterId === auth.user.id || handlesSupport(data, auth.user));
+      return any(auth, 'requests.view', 'requests.create', 'requests.manage') && (data?.requesterId === auth.user.id || handlesSupport(data, auth.user));
     case 'shiftHandovers':
     case 'handoverReceipts': return false;
     case 'savedNewsFilters':
@@ -1391,11 +1404,11 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     case 'programs':
       return any(auth, 'programs.view', 'programs.manage');
     case 'episodes':
-      return any(auth, 'rundown.view', 'rundown.edit', 'episodes.create', 'episodes.edit') || delegated('episode', data?.id);
+      return any(auth, 'rundown.view', 'rundown.edit', 'episodes.view', 'episodes.create', 'episodes.edit') || delegated('episode', data?.id);
     case 'bulletins':
-      return any(auth, 'rundown.view', 'bulletins.edit', 'bulletins.manage', 'bulletins.approve') || delegated('bulletin', data?.id);
+      return any(auth, 'rundown.view', 'bulletins.view', 'bulletins.edit', 'bulletins.manage', 'bulletins.approve', 'bulletins.import_excel') || delegated('bulletin', data?.id);
     case 'bulletinFormats':
-      return any(auth, 'rundown.view', 'bulletins.edit', 'bulletins.manage', 'bulletins.approve');
+      return any(auth, 'rundown.view', 'bulletins.view', 'bulletins.edit', 'bulletins.manage', 'bulletins.approve');
     case 'bulletinStories':
       return parentVisible('bulletins', data?.bulletinId);
     case 'onAir':
@@ -1470,7 +1483,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     }
     case 'auditLogs':
       return auth.can('audit.view') &&
-        (auth.user.role === 'ADMIN' || auth.user.role === 'SUPER_ADMIN' ||
+        (auth.can('audit.view_all') ||
           (data?.userId === auth.user.id && data?.severity !== 'SECURITY') || readsStationActivity(auth, data, lookup?.('settings', 'singleton')));
     case 'wires':
       return auth.can('news.view') || auth.can('news.create');
@@ -1485,7 +1498,8 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       if (!data) return WORKFLOW_TRACKS.some(track => workflowAccess(auth.user, track, legacy).view);
       if (collection === 'productionCards') return cardWorkflowAccess(auth.user, data, legacy).view;
       const scope = templateScope(data);
-      if (!publishedWorkflow(data)) return mayManageTemplate(auth.user, data, legacy.manage);
+      if (mayManageTemplate(auth.user, data, auth.can)) return true;
+      if (!publishedWorkflow(data)) return false;
       return scope === 'shared' ? WORKFLOW_TRACKS.some(track => workflowAccess(auth.user, track, legacy).view)
         : workflowAccess(auth.user, scope, legacy).view;
     }

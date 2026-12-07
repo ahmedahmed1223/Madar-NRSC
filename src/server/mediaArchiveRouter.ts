@@ -58,10 +58,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   initializeLegacyArchiveOrigin(db);
   router.use(requireAuth, (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   const settings = Router();
-  settings.use(requirePermission('system.settings'), (req, res, next) => {
-    if (!['ADMIN', 'SUPER_ADMIN'].includes(req.auth!.user.role)) { error(res, 403, 'ARCHIVE_ADMIN_REQUIRED'); return; }
-    next();
-  });
+  settings.use(requirePermission('system.settings'), requirePermission('system.archive_manage'));
   settings.get('/', (_req, res) => res.json(publicArchiveSettings(db)));
   settings.put('/', (req, res) => {
     const { origin, privateKey } = req.body ?? {};
@@ -75,7 +72,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     return res.json(publicArchiveSettings(db));
   });
   router.use('/settings', settings);
-  router.get('/status', requirePermission('system.settings'), async (req, res) => {
+  router.get('/status', requirePermission('system.settings'), requirePermission('system.archive_manage'), async (req, res) => {
     const connection = readArchiveConnection(db);
     if (connection.state !== 'configured') return res.json({ state: connection.state });
     try {

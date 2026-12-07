@@ -6,7 +6,7 @@ import { cgOrigin } from '../../src/server/cgBridgeHttp';
 import { recordCgWork } from '../../src/server/cgWorkLog';
 import { cgBridgeRouter } from '../../src/server/cgBridgeRouter';
 import { buildAuthContext } from '../../src/server/auth';
-import { createTestServer } from '../helpers';
+import { createTestServer, loginAgent } from '../helpers';
 
 it('classifies sensitive commands from the bridge contract and accepts only public HTTPS origins', () => {
   expect(cgCommandAccess('POST', '/ticker', { action: 'replace' })).toBe('air');
@@ -312,4 +312,55 @@ it('keeps the Cinegy exit timer refusal code from its ErrorResponse payload', as
     expect(write.body).toMatchObject({ code: 'live_timer_save_failed', outcome: 'uncertain' });
     expect(JSON.stringify(audit.mock.calls)).not.toContain('review-test');
   } finally { fixture.close(); }
+});
+
+
+it('lets the department head edit graphics task details and preserves them when bridge evidence arrives', async () => {
+  const { db, app, close } = await createTestServer();
+  try {
+    const headers = { 'X-NRCS-Client': 'web' };
+    const settings = db.getRow('settings', 'singleton')!;
+    const manager = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+    const employee = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+    const outsider = db.listCollection('users').find(row => row.d.email === 'producer@akhbar.tv')!;
+    const desks = [
+      { id: 'graphics-test', name: 'الجرافيك', headUserId: manager.id, stationIds: ['gaza'] },
+      { id: 'graphics-other', name: 'قسم آخر', headUserId: outsider.id, stationIds: ['gaza'] },
+    ];
+    db.writeRow('settings', settings.id, { ...settings.d, departments: desks }, settings.p, null);
+    for (const [user, departmentId] of [[employee, desks[0].id], [manager, desks[0].id], [outsider, desks[1].id]] as const) {
+      db.writeRow('users', user.id, { ...user.d, departmentId, stationId: 'gaza' }, user.p, null);
+    }
+    const [head, operator, unrelated] = await Promise.all([manager, employee, outsider].map(row => loginAgent(app, row.d.email)));
+    const user = db.getRow('users', employee.id)!.d;
+    const day = new Date('2026-11-30T12:00:00Z');
+    const show = (itemId: string) => recordCgWork(db, user, 'gaza', '/urgent/manual', 'show', { itemId },
+      { sceneConfirmed: true }, day, { mode: 'manual', urgentThreshold: 2, tickerCounts: true });
+    show('first');
+    const generated = db.listCollection('tasks').find(row => row.d.cgOrigin)!;
+    const lockId = 'tasks:' + generated.id;
+    const lock = { c: 'editLocks', id: lockId, op: 'upsert', d: { id: lockId, collection: 'tasks', entityId: generated.id, explicit: true } };
+    const sync = async (agent: typeof head, op: object) => (await agent.post('/api/v1/data/sync').set(headers).send({ ops: [op] }).expect(200)).body.results[0];
+    expect((await sync(unrelated, lock)).ok).toBe(false);
+    expect(await sync(head, lock)).toMatchObject({ ok: true });
+    const update = (agent: typeof head, data: object, row = generated) =>
+      sync(agent, { c: 'tasks', id: row.id, op: 'upsert', baseV: row.v, d: { ...row.d, ...data } });
+
+    expect((await update(operator, { title: 'تعديل غير مخوّل' })).ok).toBe(false);
+    expect((await update(head, { status: 'COMPLETED' })).ok).toBe(false);
+    expect((await update(head, { cgEvidence: { ...generated.d.cgEvidence, urgentIds: [] } })).ok).toBe(false);
+    const saved = await update(head, { title: 'متابعة الشريط المرئي', description: 'وصف المشرف', priority: 'HIGH' });
+    expect(saved.ok, saved.message).toBe(true);
+    show('second');
+    const updated = db.getRow('tasks', generated.id)!;
+    expect(updated.d).toMatchObject({ title: 'متابعة الشريط المرئي', description: 'وصف المشرف', priority: 'HIGH',
+      assigneeId: employee.id, departmentId: desks[0].id, status: 'IN_REVIEW', cgEvidence: { urgentIds: ['first', 'second'] },
+      editHistory: [expect.objectContaining({ fields: ['title', 'description', 'priority'], byId: manager.id })],
+    });
+    await operator.post('/api/v1/cg/work-review/' + generated.id + '/approve').set(headers).send({}).expect(404);
+    await head.post('/api/v1/cg/work-review/' + generated.id + '/approve').set(headers).send({}).expect(200);
+    expect(db.listCollection('workLogCompletions').map(row => row.d)).toContainEqual(expect.objectContaining({
+      employeeId: employee.id, title: updated.d.title, reviewStatus: 'approved',
+    }));
+  } finally { await close(); }
 });
