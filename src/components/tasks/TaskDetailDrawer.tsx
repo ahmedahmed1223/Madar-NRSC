@@ -2,9 +2,11 @@ import { ArchiveAttachments } from '../archive/MediaArchive';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
 import type { TaskCustomFieldValue } from '../../shared/taskCustomization';
-import { taskAssigneeId, taskAssigneeName } from '../../shared/assignedWork';
+import { assignedWorkOnly, taskAssigneeId, taskAssigneeName } from '../../shared/assignedWork';
 import { TASK_RECURRENCE_LABELS } from '../../shared/taskScheduling';
 import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
+import { mayEditOwnTaskDetails, taskEditFieldLabel } from '../../shared/taskEdits';
 import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -153,6 +155,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const [linkFormOpen, setLinkFormOpen] = useState(false);
   const [linkName, setLinkName] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
+  const [detailsDraft, setDetailsDraft] = useState<{ id: string; title: string; description: string; originalTitle: string; originalDescription: string }>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -168,6 +171,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     setActionError('');
   }, [task?.id, task?.deliveryNote, task?.blockedReason, JSON.stringify(task?.customFieldValues || {})]);
 
+  useEffect(() => { setDetailsDraft(undefined); }, [task?.id]);
   useEffect(() => { setDeliveryNote(task?.deliveryNote || ''); }, [task?.id, task?.deliveryNote]);
   useEffect(() => { setCfValues(task?.customFieldValues || {}); }, [task?.id, JSON.stringify(task?.customFieldValues || {})]);
 
@@ -411,6 +415,21 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const contextTitle = snap?.title || task.relatedEntityTitle || 'بلا عنوان';
   const contextOpenable = !!relatedPath && !!onOpenLink && canOpenWorkTarget(currentUser, relatedPath);
   const disabled = busy || pending;
+  const canEditOwnDetails = !canManage && canEditExecution &&
+    !assignedWorkOnly(perm => RbacService.hasPermission(currentUser, perm)) && mayEditOwnTaskDetails(task, currentUser.id, workflow);
+  const ownDetails = canEditOwnDetails && detailsDraft?.id === task.id ? detailsDraft : undefined;
+  const updateOwnDetails = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!ownDetails || !ownDetails.title.trim() || disabled) return;
+    if (task.title !== ownDetails.originalTitle || (task.description || '') !== ownDetails.originalDescription) {
+      setActionError('تغيّرت بيانات المهمة. ألغِ التعديل وافتح أحدث نسخة.');
+      return;
+    }
+    if (await runSave({ title: ownDetails.title.trim(), description: ownDetails.description.trim() }, 'حُفظ تعديل المهمة.')) {
+      setDetailsDraft(undefined);
+    }
+  };
+
 
   return (
     <div
@@ -472,6 +491,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   <Edit2 className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
+              {canEditOwnDetails && !ownDetails && <button type="button" aria-label="تعديل بيانات المهمة" title="تعديل بيانات المهمة"
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+                disabled={disabled} onClick={() => setDetailsDraft({ id: task.id, title: task.title, originalTitle: task.title,
+                  description: task.description || '', originalDescription: task.description || '' })}>
+                <Edit2 className="h-4 w-4" aria-hidden="true" />
+              </button>}
               {canManage && onDelete && (
                 <button
                   type="button"
@@ -644,7 +669,23 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
           {/* Instructions & Safe Context */}
           <section className="space-y-3">
             <h3 className="text-xs font-bold text-slate-800">التعليمات والتفاصيل</h3>
-            {task.description ? (
+            {ownDetails ? <form className="grid gap-3" onSubmit={event => void updateOwnDetails(event)} aria-label="تعديل بيانات مهمتي">
+              <label className="grid gap-1 text-sm font-semibold">عنوان المهمة
+                <input className="min-h-11 rounded-lg border border-slate-300 bg-white px-3" autoFocus value={ownDetails.title}
+                  onChange={event => setDetailsDraft({ ...ownDetails, title: event.target.value })} maxLength={240} required disabled={disabled} />
+              </label>
+              <label className="grid gap-1 text-sm font-semibold">وصف المهمة
+                <textarea className="min-h-24 resize-y rounded-lg border border-slate-300 bg-white p-3" value={ownDetails.description}
+                  onChange={event => setDetailsDraft({ ...ownDetails, description: event.target.value })} maxLength={4000} disabled={disabled} />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button type="submit" disabled={disabled || !ownDetails.title.trim() ||
+                  (ownDetails.title === ownDetails.originalTitle && ownDetails.description === ownDetails.originalDescription)}
+                  className="min-h-11 rounded-lg bg-blue-700 px-4 font-semibold text-white disabled:opacity-50">حفظ التعديل</button>
+                <button type="button" disabled={disabled} onClick={() => setDetailsDraft(undefined)}
+                  className="min-h-11 rounded-lg border border-slate-300 px-4 font-semibold">إلغاء</button>
+              </div>
+            </form> : task.description ? (
               <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed bg-slate-50/60 border border-slate-200 rounded-xl p-3.5">
                 {task.description}
               </p>
@@ -947,6 +988,19 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               )}
             </div>
           </section>
+
+          {!!task.editHistory?.length && <details className="rounded-xl border border-slate-200">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 text-sm font-semibold">
+              <History className="h-4 w-4 text-slate-600" aria-hidden="true" /> سجل التعديلات
+              <ChevronDown className="ms-auto h-4 w-4" aria-hidden="true" />
+            </summary>
+            <ol className="divide-y divide-slate-200 border-t border-slate-200 px-4">
+              {[...task.editHistory].reverse().map((entry, index) => <li key={entry.at + '-' + index} className="grid gap-1 py-3 text-sm">
+                <p className="break-words font-semibold">{entry.fields.map(taskEditFieldLabel).join('، ')}</p>
+                <p className="break-words text-xs text-slate-600">{entry.byName || userNameById.get(entry.byId)} · <bdi>{formatDateTime(entry.at)}</bdi></p>
+              </li>)}
+            </ol>
+          </details>}
 
           {/* Collapsible Status History */}
           {task.statusHistory && task.statusHistory.length > 0 && (

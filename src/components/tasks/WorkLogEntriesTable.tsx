@@ -320,6 +320,8 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         const needsReview = row.entry?.canReview && row.status === 'pending';
         const actionLabel = needsReview ? 'مراجعة' : 'التفاصيل';
         const isExpanded = expanded === row.key;
+        const canCorrect = showReviewFilter && row.entry?.canCorrect;
+        const editLabel = canCorrect ? 'تصحيح الإنجاز' : 'تعديل الإنجاز';
         const activityClock = workLogClock(row.activityAt, zone);
         const timestamp = <><time dateTime={row.workDate}>{arabicDate(row.workDate)}</time>
           {activityClock && <span className="block" dir="ltr">{activityClock}</span>}</>;
@@ -355,12 +357,12 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
                   onClick={() => setExpanded(current => current === row.key ? null : row.key)}>
                   {needsReview ? <ClipboardCheck size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
                 </button>}
-                {row.entry?.canChange && row.entry.version !== undefined && <>
-                  <button type="button" className={iconAction} disabled={busy || deleting} aria-label="تعديل الإنجاز" title="تعديل الإنجاز"
-                    onClick={() => onEdit(row.entry!)}><Pencil size={17} aria-hidden="true" /></button>
+                {row.entry?.version !== undefined && (canCorrect || row.entry.canChange) &&
+                  <button type="button" className={iconAction} disabled={busy || deleting || bulkDisabled} aria-label={editLabel} title={editLabel}
+                    onClick={() => onEdit(row.entry!)}><Pencil size={17} aria-hidden="true" /></button>}
+                {row.entry?.canChange && row.entry.version !== undefined &&
                   <button type="button" className={iconAction.replace('text-blue-800 hover:bg-blue-50', 'text-rose-700 hover:bg-rose-50')} disabled={busy || deleting} aria-label="حذف الإنجاز" title="حذف الإنجاز"
-                    onClick={() => onDelete(row.entry!, row.title)}><Trash2 size={17} aria-hidden="true" /></button>
-                </>}
+                    onClick={() => onDelete(row.entry!, row.title)}><Trash2 size={17} aria-hidden="true" /></button>}
                 {path && <button type="button" className={iconAction} aria-label={linked?.label ?? 'فتح الأصل'} title={linked?.label ?? 'فتح الأصل'}
                   onClick={() => onOpenLink(path)}><Link2 size={18} aria-hidden="true" /></button>}
               </div>

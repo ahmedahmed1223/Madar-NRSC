@@ -110,7 +110,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [categoryId, setCategoryId] = useState(() => editingTask ? (editingTask.categoryId || '') : (activeCategories[0]?.id || ''));
   const [departmentId, setDepartmentId] = useState(() => editingTask ? (editingTask.departmentId || '') : (actorDeptId || ''));
   const [dueDate, setDueDate] = useState(() =>
-    editingTask ? toLocalInputValue(editingTask.dueDate || new Date()) : toLocalInputValue(new Date(Date.now() + 86400000)),
+    editingTask ? (editingTask.dueDate ? toLocalInputValue(editingTask.dueDate) : '') : toLocalInputValue(new Date(Date.now() + 86400000)),
   );
   const [recurrence, setRecurrence] = useState<EditorialTask['recurrence']>(() => editingTask?.recurrence);
   const [dependsOnTaskIds, setDependsOnTaskIds] = useState<string[]>(() => editingTask?.dependsOnTaskIds || []);
@@ -230,8 +230,10 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     ? (effectiveAssigneeId === originalAssignee ? allUsers : assignableUsers).find(u => u.id === effectiveAssigneeId)
     : undefined;
   const deadline = fromLocalInputValue(dueDate);
-  const assigneeError = !assignee && !(allowPool && !effectiveAssigneeId) ? 'اختر مسؤولًا نشطًا عن المهمة.' :
-    !assignee && teamIds && !activeDepartments.some(department => department.id === departmentId) ? 'اختر قسمًا ضمن نطاق إدارتك.' : '';
+  const keepAssignment = !!editingTask && effectiveAssigneeId === (originalAssignee ?? '') &&
+    (!!originalAssignee || departmentId === (editingTask.departmentId ?? ''));
+  const assigneeError = !assignee && !keepAssignment && !(allowPool && !effectiveAssigneeId) ? 'اختر مسؤولًا نشطًا عن المهمة.' :
+    !assignee && !keepAssignment && teamIds && !activeDepartments.some(department => department.id === departmentId) ? 'اختر قسمًا ضمن نطاق إدارتك.' : '';
   const moveToStep = (next: AssignmentStep) => {
     focusStep.current = true;
     setSaveError('');
@@ -275,7 +277,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       setSaveError(assigneeError);
       return;
     }
-    if (!deadline) {
+    if (!deadline && (!editingTask || !!editingTask.dueDate || !!dueDate)) {
       setSaveError('حدد موعد تسليم صالحًا.');
       return;
     }
@@ -290,7 +292,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     try {
       if (editingTask) {
         const nameChange = title.trim() !== editingTask.title.trim() ? `تغيير العنوان إلى «${title.trim()}».` : '';
-        const moved = originalAssignee !== assignee?.id || (!assignee && (editingTask.departmentId || '') !== departmentId);
+        const moved = !keepAssignment;
         const move = moved ? `إسناد المهمة إلى ${assignee?.fullName || 'مجموعة مهام القسم'}.` : '';
         if ((nameChange || move) && !await confirmDialog({
           title: 'تأكيد تعديل المهمة', message: [nameChange, move].filter(Boolean).join(' '), confirmLabel: 'حفظ التعديل',
@@ -308,18 +310,18 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
         description,
         priority,
         ...(categoryId ? { categoryId } : { categoryId: undefined }),
-        ...(!assignee && departmentId ? { departmentId } : { departmentId: undefined }),
-        dueDate: deadline,
+        ...(!keepAssignment && {
+          departmentId: !assignee && departmentId ? departmentId : undefined,
+          assigneeId: assignee?.id, assigneeName: assignee?.fullName, assigneeAvatar: assignee?.avatarUrl,
+        }),
+        ...(deadline && (editingTask?.dueDate ? dueDate !== toLocalInputValue(editingTask.dueDate) : true) && { dueDate: deadline }),
         reminderOptions,
         ...(canAssign ? { recurrence, dependsOnTaskIds } : {}),
-        assigneeName: assignee?.fullName,
         status,
         ...(status === 'BLOCKED' && (reason || editingTask?.blockedReason) ? { blockedReason: reason } : {}),
         ...(deliveryNote.trim() ? { deliveryNote: deliveryNote.trim() } : { deliveryNote: undefined }),
         checklist,
         customFieldValues,
-        assigneeId: assignee?.id,
-        assigneeAvatar: assignee?.avatarUrl,
         ...(editingTask ? {} : { createdById: currentUser.id, createdByName: currentUser.fullName }),
         ...(messageOrigin ? {
           relatedEntityType: 'MESSAGE',

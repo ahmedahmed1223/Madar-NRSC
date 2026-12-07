@@ -49,3 +49,62 @@ test('workflow settings wait for server confirmation and reuse production config
     await close();
   }
 });
+
+test('edits self-created task details and corrects an old task with a server-authored history', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const staff = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const headers = { 'X-NRCS-Client': 'web' };
+  const send = async (page: typeof admin.page, ops: object[]) => {
+    const response = await page.request.post('/api/v1/data/sync', { headers, data: { ops } });
+    expect(response.status()).toBe(200);
+    const { results } = await response.json();
+    expect(results.every((result: { ok: boolean }) => result.ok), JSON.stringify(results)).toBe(true);
+  };
+  try {
+    const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
+    const [settings] = collections.settings;
+    const actor = collections.users.find((row: { d: { email: string } }) => row.d.email === 'reporter@akhbar.tv');
+    const own = 'e2e-own-task-edit';
+    const legacy = 'e2e-legacy-task-edit';
+    const title = 'مراجعة أرشيف الظهيرة';
+    const oldTitle = 'مهمة سابقة بدون موعد';
+    await send(admin.page, [
+      { c: 'settings', id: settings.id, baseV: settings.v, op: 'upsert',
+        d: { ...settings.d, taskWorkflow: { allowAssigneeCreateOwn: true } } },
+      { c: 'tasks', id: legacy, op: 'upsert', d: { id: legacy, title: oldTitle, status: 'COMPLETED', priority: 'NORMAL' } },
+    ]);
+    await send(staff.page, [{ c: 'tasks', id: own, op: 'upsert', d: {
+      id: own, title, assigneeId: actor.id, status: 'TODO', priority: 'NORMAL',
+    } }]);
+
+    const openTask = async (page: typeof admin.page, id: string, name: string) => {
+      await page.goto('/tasks/' + id);
+      const modal = page.getByRole('dialog', { name });
+      if (!await modal.isVisible()) {
+        await page.getByText(name, { exact: true }).filter({ visible: true }).first().click();
+      }
+      await expect(modal).toBeVisible();
+      return modal;
+    };
+    const personal = await openTask(staff.page, own, title);
+    await personal.getByRole('button', { name: 'تعديل بيانات المهمة' }).click();
+    const form = personal.getByRole('form', { name: 'تعديل بيانات مهمتي' });
+    await form.getByLabel('وصف المهمة').fill('تدوين المواد الجديدة قبل اجتماع التحرير');
+    await form.getByRole('button', { name: 'حفظ التعديل' }).click();
+    await expect(personal.getByText('تدوين المواد الجديدة قبل اجتماع التحرير', { exact: true })).toBeVisible();
+    await personal.getByText('سجل التعديلات', { exact: true }).click();
+    await expect(personal.getByRole('listitem').filter({ hasText: 'الوصف' })).toContainText(actor.d.fullName);
+
+    const oldTask = await openTask(admin.page, legacy, oldTitle);
+    await oldTask.getByRole('button', { name: 'تعديل بيانات المهمة' }).click();
+    await admin.page.locator('#task-title-input').fill(oldTitle + ' بعد التصحيح');
+    await admin.page.getByRole('button', { name: 'حفظ المهمة', exact: true }).click();
+    await admin.page.getByRole('button', { name: 'حفظ التعديل', exact: true }).click();
+    await expect.poll(async () => {
+      const data = await (await admin.page.request.get('/api/v1/data')).json();
+      return data.collections.tasks.find((row: { id: string }) => row.id === legacy)?.d;
+    }).toMatchObject({ title: oldTitle + ' بعد التصحيح', status: 'COMPLETED', editHistory: [
+      expect.objectContaining({ fields: ['title'] }),
+    ] });
+  } finally { await Promise.all([admin.close(), staff.close()]); }
+});

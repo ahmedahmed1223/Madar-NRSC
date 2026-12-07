@@ -14,6 +14,7 @@ import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia 
 import { preparePersonalTask } from '../shared/personalTasks';
 import { sanitizeWorkSections } from '../shared/workContext';
 import { isPersonalSyncOp, preparePersonalMutation } from './personalSyncMutation';
+import { taskEditedFields } from '../shared/taskEdits';
 import { normalizeTaskStatus, stampTaskWorkflow } from '../shared/taskWorkflow';
 import { captureBroadcastPlan } from './broadcastArchive';
 import { stampBulletinMediaReview } from './bulletinMediaReview';
@@ -463,6 +464,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'tasks') {
           if (!after.deletedAt) after = stampTaskContextSnapshot(context.db, before, after, auth);
           after = stampWorkDeliverables(context.db, before, after, auth);
+          const fields = before && !after.deletedAt ? taskEditedFields(before, after) : [];
+          after = { ...after, editHistory: fields.length
+            ? [...(Array.isArray(before?.editHistory) ? before.editHistory.slice(-49) : []), { at: new Date().toISOString(), byId: auth.user.id, byName: auth.user.fullName, fields }]
+            : Array.isArray(before?.editHistory) ? before.editHistory : undefined };
         }
         if (collection === 'news' && (before?.digitalPackage !== undefined || after.digitalPackage !== undefined)) {
           const prepared = prepareDigitalPackage(before, after, { id: auth.user.id, canApprove: auth.can('news.approve'), now: new Date().toISOString() });

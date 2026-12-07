@@ -18,6 +18,7 @@ import { APPEND_ONLY_COLLECTIONS, COLLECTION_NAMES, CollectionName, ENTITY_ID_PA
 import { buildAuthContext, currentBusinessActor, markTemporaryPassword, type AuthContext } from './auth';
 import type { CollectionPagePosition, NewsroomDatabase } from './db';
 import { canRead, stationBindingVisible } from './policy';
+import { taskEditedFields, taskEditFieldLabel } from '../shared/taskEdits';
 
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { departmentTaskIds } from './departmentWork';
@@ -377,7 +378,7 @@ export class SyncService {
   }
 
   /**
-   * Server-side audit of administration: accounts (role, exceptions, suspension, station,
+   * Server-side audit of tasks and administration: accounts (role, exceptions, suspension, station,
    * department), roles (permissions and screens), settings, stations, departments and the live lock,
    * each with a readable «before ← after». Written after the change was accepted, in the same transaction.
    */
@@ -386,6 +387,13 @@ export class SyncService {
     const ctx = () => ({ roles: this.listData('roles') as RoleDefinition[], stations: stationsOf(settings), groups: stationGroupsOf(settings) });
     if (collection === 'users') this.writeAudit(userAuditEntries(before, after, ctx()), auth, ip);
     else if (collection === 'roles') this.writeAudit(roleAuditEntries(before, after), auth, ip);
+    else if (collection === 'tasks' && before && after && !after.deletedAt) {
+      const fields = taskEditedFields(before, after);
+      if (fields.length) this.writeAudit([{
+        actionType: 'TASK_UPDATE', targetEntity: 'TASK', targetId: after.id, severity: 'INFO',
+        details: 'تعديل ' + fields.map(taskEditFieldLabel).join('، '),
+      }], auth, ip);
+    }
     else if (collection === 'settings' && after) this.writeAudit(settingsAuditEntries(before, after), auth, ip);
     else if (collection === 'broadcastState' && !!before?.liveLock !== !!after?.liveLock) {
       this.writeAudit([{ actionType: after?.liveLock ? 'BROADCAST_LOCK' : 'BROADCAST_UNLOCK', targetEntity: 'BROADCAST', targetId: 'live-lock', severity: 'WARNING', details: after?.liveLock ? 'تفعيل قفل البث المباشر' : 'رفع قفل البث المباشر' }], auth, ip);

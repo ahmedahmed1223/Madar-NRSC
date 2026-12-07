@@ -732,3 +732,82 @@ it('finds dated bulletin stories by title and resolves their permitted bulletin 
     server.close();
   }
 });
+
+it('lets authorized managers correct a historical entry and transfer it to a department they also manage', async () => {
+  const { db, app, close } = await createTestServer();
+  try {
+    const employee = db.listCollection('users').find(row => row.d.email === 'reporter@akhbar.tv')!;
+    const sourceHead = db.listCollection('users').find(row => row.d.email === 'journalist@akhbar.tv')!;
+    const targetHead = db.listCollection('users').find(row => row.d.email === 'producer@akhbar.tv')!;
+    const admin = db.listCollection('users').find(row => ['ADMIN', 'SUPER_ADMIN'].includes(row.d.role))!;
+    const settings = db.getRow('settings', 'singleton')!;
+    const source = { id: 'old-editing', name: 'المونتاج الأول', stationIds: ['gaza'], headUserId: sourceHead.id };
+    const destination = { id: 'new-editing', name: 'المونتاج الثاني', stationIds: ['gaza'], headUserId: targetHead.id };
+    const outside = { id: 'away-editing', name: 'مونتاج بيروت', stationIds: ['beirut'] };
+    db.writeRow('settings', settings.id, { ...settings.d, departments: [source, destination, outside] }, settings.p, null);
+    for (const [row, departmentId] of [[employee, source.id], [sourceHead, source.id], [targetHead, destination.id]] as const) {
+      db.writeRow('users', row.id, { ...row.d, departmentId, stationId: 'gaza' }, row.p, null);
+    }
+    const [worker, former, current, administrator] = await Promise.all([employee, sourceHead, targetHead, admin]
+      .map(row => loginAgent(app, row.d.email)));
+    const headers = { 'X-NRCS-Client': 'web' };
+    const api = '/api/v1/work-log';
+    const form = { id: 'custom', title: 'المونتاج', reviewRequired: true,
+      fields: [{ id: 'minutes', label: 'الدقائق', kind: 'number', required: true }] };
+    await administrator.put(api + '/configuration').set(headers).send({ departmentId: source.id, graceDays: 2, templates: [form] }).expect(200);
+    const workDate = stationWall(Date.now(), stationTimeZone(settings.d.defaultTimezone) || 'UTC').date;
+    const submitted = await administrator.post(api + '/entries').set(headers).send({
+      employeeId: employee.id, workDate, entries: [{ templateId: form.id, values: { minutes: 3 } }],
+    });
+    expect(submitted.status, submitted.text).toBe(201);
+    const inserted = db.listCollection('workLogEntries')[0]!;
+    const entryPath = api + '/entries/' + inserted.id;
+    const correction = entryPath + '/correction';
+    await former.post(entryPath + '/review').set(headers).send({ status: 'approved', version: inserted.v }).expect(200);
+
+    // Transfer via the account write path with both managers already signed in.
+    const user = db.getRow('users', employee.id)!;
+    const transfer = await administrator.post('/api/v1/data/sync').set(headers).send({ ops: [{
+      c: 'users', id: user.id, op: 'upsert', baseV: user.v, d: { ...user.d, departmentId: destination.id, department: destination.name },
+    }] }).expect(200);
+    expect(transfer.body.results[0]).toMatchObject({ ok: true });
+    const team = async (agent: typeof current) => (await agent.get('/api/v1/work/department').expect(200)).body.data.members;
+    expect(await team(current)).toContainEqual(expect.objectContaining({ id: employee.id, departmentName: destination.name }));
+    expect(await team(former)).not.toContainEqual(expect.objectContaining({ id: employee.id }));
+    expect((await current.get(api + '?includeRows=0').expect(200)).body.reportEmployees)
+      .toContainEqual(expect.objectContaining({ employeeId: employee.id }));
+
+    const before = db.getRow('workLogEntries', inserted.id)!;
+    const rows = await former.get(api + '/rows').query({ view: 'reports', entryId: inserted.id }).expect(200);
+    expect(rows.body.items[0].entry).toMatchObject({ canCorrect: true, canChange: false, departmentId: source.id });
+    await worker.get(correction).expect(404);
+    await current.get(correction).expect(404);
+    expect((await former.get(correction).expect(200)).body.departments.map((item: { id: string }) => item.id)).toEqual([source.id]);
+    const move = { version: before.v, departmentId: destination.id, reason: 'توثيق الإنجاز تحت القسم الصحيح' };
+    await former.patch(correction).set(headers).send(move).expect(403);
+    await administrator.patch(correction).set(headers).send({ ...move, departmentId: outside.id }).expect(403);
+    await former.delete(entryPath).set(headers).send({ version: before.v }).expect(404);
+
+    await former.patch(correction).set(headers).send({ version: before.v, values: { minutes: 12 }, reason: 'تصحيح المدة' }).expect(200);
+    const amended = db.getRow('workLogEntries', inserted.id)!;
+    expect(amended.d).toMatchObject({ status: 'pending', departmentId: source.id, values: { minutes: 12 } });
+    expect(amended.d.reviewedBy).toBeUndefined();
+    await administrator.patch(correction).set(headers).send(move).expect(409);
+    expect((await administrator.get(correction).expect(200)).body.suggestedDepartmentId).toBe(destination.id);
+    await administrator.patch(correction).set(headers).send({ ...move, version: amended.v }).expect(200);
+
+    await former.get(correction).expect(404);
+    const stored = db.getRow('workLogEntries', inserted.id)!;
+    expect(stored.d).toMatchObject({ employeeId: employee.id, stationId: 'gaza', departmentId: destination.id,
+      workDate, recordedById: admin.id, templateSnapshot: form, supervisorId: targetHead.id, values: { minutes: 12 } });
+    expect(db.listWorkLogEntriesWithField(source.id, form.id, 'minutes')).toEqual([]);
+    expect(db.listWorkLogEntriesWithField(destination.id, form.id, 'minutes').map(row => row.id)).toEqual([stored.id]);
+    expect(db.listCollection('auditLogs').map(row => row.d)).toContainEqual(expect.objectContaining({
+      actionType: 'WORK_LOG_CORRECTED', userId: admin.id, targetId: stored.id,
+      details: expect.stringContaining(move.reason),
+    }));
+    await current.post(entryPath + '/review').set(headers).send({ status: 'approved', version: stored.v }).expect(200);
+  } finally {
+    await close();
+  }
+});

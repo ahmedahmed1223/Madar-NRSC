@@ -280,6 +280,24 @@ it('enforces allowSelfClaim and allowAssigneeCreateOwn while keeping work.assign
     assigneeId: newsStaff.id,
   });
   expect(ownTask.ok, ownTask.message).toBe(true);
+  const edited = await send(newsAgent, 'tasks', ownTask.row.id, { ...ownTask.row.d, title: 'مراجعة أرشيف المساء',
+    description: 'إضافة مواد النشرات', editHistory: [{ at: '2020-01-01', byId: 'fake', fields: ['priority'] }],
+  }, ownTask.row.v);
+  expect(edited.ok, edited.message).toBe(true);
+  expect(edited.row.d.editHistory).toEqual([expect.objectContaining({ byId: newsStaff.id, fields: ['title', 'description'] })]);
+  expect((await send(newsAgent, 'tasks', claimed.row.id, { ...claimed.row.d, title: 'تغيير مهمة القسم' }, claimed.row.v)).ok).toBe(false);
+  expect((await send(newsAgent, 'tasks', edited.row.id, { ...edited.row.d, priority: 'HIGH' }, edited.row.v)).ok).toBe(false);
+  const closed = await send(manager, 'tasks', edited.row.id, { ...edited.row.d, status: 'COMPLETED' }, edited.row.v);
+  expect(closed.ok).toBe(true);
+  expect((await send(newsAgent, 'tasks', closed.row.id, { ...closed.row.d, title: 'تغيير سجل مكتمل' }, closed.row.v)).ok).toBe(false);
+  const correction = await send(manager, 'tasks', closed.row.id, { ...closed.row.d, title: 'تصحيح عنوان مهمة مكتملة' }, closed.row.v);
+  expect(correction.ok, correction.message).toBe(true);
+  expect(correction.row.d).toMatchObject({ status: 'COMPLETED', completedAt: closed.row.d.completedAt,
+    statusHistory: closed.row.d.statusHistory });
+  expect(correction.row.d.editHistory.at(-1)).toMatchObject({ fields: ['title'] });
+  expect(server.db.listCollection('auditLogs').map(row => row.d)).toContainEqual(expect.objectContaining({
+    actionType: 'TASK_UPDATE', targetId: closed.row.id, details: expect.stringContaining('العنوان'),
+  }));
   const forOther = await send(newsAgent, 'tasks', 'other-task-1', {
     id: 'other-task-1',
     title: 'مهمة لزميل',

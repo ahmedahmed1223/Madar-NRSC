@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
-import { departmentHead, departmentsOf, departmentStationIds, findDepartmentId } from '../shared/departments';
+import { departmentHead, departmentOptionLabel, departmentsOf, departmentStationIds, findDepartmentId } from '../shared/departments';
 import { newId } from '../shared/ids';
 import { stationTimeZone } from '../shared/dates';
 import { stationWall } from '../shared/stationTime';
@@ -33,6 +33,7 @@ import { WORK_LOG_FOCUS_PERIODS, workLogCreationMatches, workLogFocusDates, work
 import type { WorkFocus } from '../shared/workFocus';
 import { workLogCompletionKey } from './workLogCompletions';
 import { notifyWorkLogDecision, notifyWorkLogPending, notifyWorkLogReviewers } from './workLogNotices';
+import { writeNotification } from './notifications';
 
 const sourceCollections = {
   task: 'tasks', news: 'news', episode: 'episodes', bulletin: 'bulletins', bulletinStory: 'bulletinStories',
@@ -789,6 +790,39 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     return entry.recordedById === auth.user.id && canManage(auth, entry, list);
   }
 
+  function canCorrectEntry(auth: AuthContext, entry: { employeeId: string; departmentId: string; stationId?: string }, list: Department[]) {
+    if (entry.employeeId !== auth.user.id) return reviewable(auth, entry, list);
+    return ['SUPER_ADMIN', 'ADMIN'].includes(auth.user.role) && moduleAllowed(auth, 'tasks', entry.stationId);
+  }
+
+  function correctionDepartmentAllowed(auth: AuthContext, department: Department, stationId: string | undefined, list: Department[]) {
+    const stations = departmentStationIds(department, list);
+    return !department.archived && (!stations || !!stationId && stations.includes(stationId)) &&
+      canManage(auth, { departmentId: department.id, stationId }, list);
+  }
+
+  router.get('/entries/:id/correction', (req, res) => {
+    const auth = req.auth!;
+    const list = departments();
+    const row = db.getRow('workLogEntries', String(req.params.id));
+    if (!row || !canCorrectEntry(auth, row.d, list)) {
+      res.status(404).json({ error: 'الإنجاز غير متاح للتصحيح.' }); return;
+    }
+    const { departmentId, stationId, employeeId } = row.d;
+    const stations = stationsOf(settingsForWork());
+    const eligible = list.filter(department => correctionDepartmentAllowed(auth, department, stationId, list));
+    const employee = lookup('users', employeeId);
+    const currentDepartmentId = findDepartmentId(employee, list);
+    res.json({
+      departmentId, departmentName: list.find(department => department.id === departmentId)?.name ?? 'قسم سابق',
+      stationName: stations.find(station => station.id === stationId)?.name,
+      suggestedDepartmentId: currentDepartmentId !== departmentId && employee?.stationId === stationId &&
+        eligible.some(department => department.id === currentDepartmentId) ? currentDepartmentId : undefined,
+      departments: eligible.map(department => ({ id: department.id, label: departmentOptionLabel(department, list, stations, []) }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'ar')),
+    });
+  });
+
   router.get('/rows', (req, res) => {
     const auth = req.auth!;
     const parsed = rowQuery.safeParse(req.query);
@@ -832,7 +866,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           workDate: entry.workDate, activityAt: entry.createdAt, kind: 'manual' as const, status: entry.status,
           employeeId: entry.employeeId, departmentId: entry.departmentId, stationId: entry.stationId, templateId: entry.templateId,
           linkable: linkable(entry.source), entry: { ...entry, version, own: entry.employeeId === auth.user.id,
-            canReview: reviewable(auth, entry, list), canChange: canChangeEntry(auth, entry, list) } };
+            canReview: reviewable(auth, entry, list), canChange: canChangeEntry(auth, entry, list),
+            canCorrect: reportMode && canCorrectEntry(auth, stored, list) } };
       }),
       ...(filters.entryId ? [] : completions(auth, allowed)).map(completion => ({
         key: 'automatic:' + completion.id, title: completion.title, subtitle: name(completion.employeeId),
@@ -1190,12 +1225,44 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   const entryVersion = z.number().int().positive();
   const saveEntry = z.object({ version: entryVersion, values: fieldValues });
   const deleteEntry = z.object({ version: entryVersion });
+  function prepareEntryChanges(auth: AuthContext, stored: StoredReferenceFields & { workDate: string },
+    snapshot: WorkLogTemplate, values: Record<string, WorkLogFieldValue>, list: Department[], allowInactive = false) {
+    if (Object.keys(values).some(key => !snapshot.fields.some(field => field.id === key && !field.managerOnly && field.kind !== 'duration'))) {
+      return { code: 400, error: 'عدّل حقول الإدخال في النموذج فقط.' };
+    }
+    const merged = { ...stored.values, ...values };
+    const error = workLogEntriesError([{ templateId: snapshot.id, values: merged }], [snapshot]);
+    if (error) return { code: 400, error };
+    const employee = lookup('users', stored.employeeId);
+    if (!employee || (!allowInactive && (employee.deletedAt || employee.isActive === false))) return { code: 409, error: 'حساب الموظف غير متاح.' };
+    const employeeAuth = employee.id === auth.user.id ? auth : buildAuthContext(db, employee, auth.sessionId);
+    const catalog = workLogFocusIds(snapshot, merged).length ? readWorkFocusCatalog(db, true) : undefined;
+    const prepared = prepareFields(auth, employeeAuth, snapshot, merged, list, 'submit', stored.workDate, stored, catalog);
+    if ('error' in prepared) return { code: 403, error: prepared.error };
+    for (const field of snapshot.fields) {
+      if (!field.managerOnly || workLogReferenceDepartment(snapshot, field, stored.values ?? {}) !== workLogReferenceDepartment(snapshot, field, merged)) continue;
+      if (Object.hasOwn(stored.values ?? {}, field.id)) prepared.values[field.id] = stored.values[field.id];
+      if (Object.hasOwn(stored.referenceLabels ?? {}, field.id)) prepared.referenceLabels[field.id] = stored.referenceLabels[field.id];
+      if (Object.hasOwn(stored.referenceListLabels ?? {}, field.id)) prepared.referenceListLabels[field.id] = stored.referenceListLabels[field.id];
+    }
+    const focusIds = workLogFocusIds(snapshot, prepared.values);
+    return { prepared: { ...prepared, workFocusIds: focusIds.length ? focusIds : undefined } };
+  }
+
+  function duplicatePhotographyEntry(stored: { status: WorkLogReviewStatus; templateSnapshot?: WorkLogTemplate;
+    employeeId: string; workDate: string; source?: { kind: string; id: string } }, rowId: string) {
+    return stored.status === 'returned' && stored.templateSnapshot?.profile === 'photography' && stored.source?.kind === 'task' &&
+      db.listCollection('workLogEntries').some(({ id, d }) =>
+        id !== rowId && d.employeeId === stored.employeeId && d.workDate === stored.workDate && d.status !== 'returned' &&
+        d.templateSnapshot?.profile === 'photography' && d.source?.kind === 'task' && d.source.id === stored.source?.id);
+  }
+
   router.patch('/entries/:id', (req, res) => {
     const auth = req.auth!;
     const parsed = saveEntry.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: 'تعديلات الإنجاز غير صالحة.' }); return; }
     const list = departments();
-    const result = db.transaction(() => {
+    const result = db.transaction<{ code: number; error?: string }>(() => {
       const row = db.getRow('workLogEntries', String(req.params.id));
       if (!row || !canChangeEntry(auth, row.d, list)) return { code: 404 };
       if (row.v !== parsed.data.version) return { code: 409 };
@@ -1203,34 +1270,15 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const snapshot = stored.templateSnapshot as WorkLogTemplate | undefined;
       if (!snapshot) return { code: 409, error: 'تعذّر فتح نموذج الإنجاز المحفوظ.' };
       const values = parsed.data.values;
-      if (Object.keys(values).some(key => !snapshot.fields.some(field => field.id === key && !field.managerOnly && field.kind !== 'duration'))) {
-        return { code: 400, error: 'عدّل حقول الإدخال في النموذج فقط.' };
-      }
-      const merged = { ...stored.values, ...values };
-      const error = workLogEntriesError([{ templateId: snapshot.id, values: merged }], [snapshot]);
-      if (error) return { code: 400, error };
-      const employee = lookup('users', stored.employeeId);
-      if (!employee || employee.deletedAt || employee.isActive === false) return { code: 409, error: 'حساب الموظف غير متاح.' };
-      const employeeAuth = employee.id === auth.user.id ? auth : buildAuthContext(db, employee, auth.sessionId);
-      const catalog = workLogFocusIds(snapshot, merged).length ? readWorkFocusCatalog(db, true) : undefined;
-      const prepared = prepareFields(auth, employeeAuth, snapshot, merged, list, 'submit', stored.workDate, stored, catalog);
-      if ('error' in prepared) return { code: 403, error: prepared.error };
-      for (const field of snapshot.fields) {
-        if (!field.managerOnly || workLogReferenceDepartment(snapshot, field, stored.values ?? {}) !== workLogReferenceDepartment(snapshot, field, merged)) continue;
-        if (Object.hasOwn(stored.values ?? {}, field.id)) prepared.values[field.id] = stored.values[field.id];
-        if (Object.hasOwn(stored.referenceLabels ?? {}, field.id)) prepared.referenceLabels[field.id] = stored.referenceLabels[field.id];
-        if (Object.hasOwn(stored.referenceListLabels ?? {}, field.id)) prepared.referenceListLabels[field.id] = stored.referenceListLabels[field.id];
-      }
-      if (stored.status === 'returned' && snapshot.profile === 'photography' && stored.source?.kind === 'task' &&
-        db.listCollection('workLogEntries').some(({ id, d }) =>
-          id !== row.id && d.employeeId === stored.employeeId && d.workDate === stored.workDate && d.status !== 'returned' &&
-          d.templateSnapshot?.profile === 'photography' && d.source?.kind === 'task' && d.source.id === stored.source.id)) {
+      const validation = prepareEntryChanges(auth, stored, snapshot, values, list);
+      if (!validation.prepared) return { code: validation.code, error: validation.error };
+      const { prepared } = validation;
+      if (duplicatePhotographyEntry(stored, row.id)) {
         return { code: 409, error: 'هذه المهمة مرتبطة بإنجاز تصوير آخر لهذا الموظف في التاريخ نفسه.' };
       }
       const resubmitted = stored.status === 'returned';
-      const focusIds = workLogFocusIds(snapshot, prepared.values);
       db.writeRow('workLogEntries', row.id, {
-        ...stored, ...prepared, workFocusIds: focusIds.length ? focusIds : undefined, updatedAt: new Date().toISOString(),
+        ...stored, ...prepared, updatedAt: new Date().toISOString(),
         ...(resubmitted && { status: 'pending', note: undefined, reviewedBy: undefined, reviewedByName: undefined, reviewedAt: undefined }),
       }, 0, auth.user.id);
       if (resubmitted) notifyWorkLogReviewers(db, stored, 'إنجاز معاد بانتظار الاعتماد', snapshot.title + ' · ' + stored.workDate);
@@ -1240,6 +1288,77 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     res.status(result.code).json(result.code === 200 ? { success: true } : {
       error: result.error ?? (result.code === 409 ? 'تغيّر الإنجاز. حدّث السجل وأعد المحاولة.' : 'الإنجاز غير متاح للتعديل.'),
     });
+  });
+
+  const correctionPayload = z.object({
+    version: entryVersion, departmentId: id.optional(), values: fieldValues.optional(),
+    reason: z.string().trim().min(1).max(500),
+  }).strict();
+
+  router.patch('/entries/:id/correction', (req, res) => {
+    const auth = req.auth!;
+    const parsed = correctionPayload.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'اكتب سبب التصحيح وتحقق من التعديلات.' }); return; }
+    const { version, departmentId, values, reason } = parsed.data;
+    const result = db.transaction<{ code: number; error?: string; pending?: boolean; departmentName?: string }>(() => {
+      const list = departments();
+      const row = db.getRow('workLogEntries', String(req.params.id));
+      if (!row || !canCorrectEntry(auth, row.d, list)) return { code: 404, error: 'الإنجاز غير متاح للتصحيح.' };
+      if (row.v !== version) return { code: 409, error: 'تغيّر الإنجاز. حدّث السجل وأعد المحاولة.' };
+      const stored = row.d;
+      const snapshot = stored.templateSnapshot as WorkLogTemplate | undefined;
+      if (!snapshot) return { code: 409, error: 'تعذّر فتح نموذج الإنجاز المحفوظ.' };
+      const moving = !!departmentId && departmentId !== stored.departmentId;
+      const destination = moving ? list.find(department => department.id === departmentId) : undefined;
+      if (moving && (!destination || !correctionDepartmentAllowed(auth, destination, stored.stationId, list))) {
+        return { code: 403, error: 'لا يمكنك نقل الإنجاز إلى هذا القسم ضمن المحطة المسجّلة.' };
+      }
+      const fieldChanges = Object.fromEntries(Object.entries(values ?? {}).filter(([key, value]) =>
+        !Object.hasOwn(stored.values ?? {}, key) || JSON.stringify(stored.values[key]) !== JSON.stringify(value)));
+      const hasChanges = Object.keys(fieldChanges).length > 0;
+      if (!hasChanges && !destination) return { code: 400, error: 'عدّل حقلًا أو اختر قسمًا آخر قبل الحفظ.' };
+      const validation = hasChanges ? prepareEntryChanges(auth, stored, snapshot, fieldChanges, list, true) : undefined;
+      if (validation && !validation.prepared) return { code: validation.code, error: validation.error };
+      if (duplicatePhotographyEntry(stored, row.id)) {
+        return { code: 409, error: 'هذه المهمة مرتبطة بإنجاز تصوير آخر لهذا الموظف في التاريخ نفسه.' };
+      }
+
+      const headId = destination && departmentHead(destination.id, list);
+      const head = headId ? lookup('users', headId) : undefined;
+      const supervisor = head && head.isActive !== false && !head.deletedAt ? head : undefined;
+      const pending = stored.status !== 'recorded' || !!destination && (!!configFor(destination).requireApproval ||
+        snapshot.reviewRequired || snapshot.fields.some(field => field.managerOnly));
+      const now = new Date().toISOString();
+      const next = {
+        ...stored, ...validation?.prepared, updatedAt: now,
+        ...(destination && { departmentId: destination.id, supervisorId: supervisor?.id, supervisorName: supervisor?.fullName }),
+        ...(pending && { status: 'pending', note: undefined, reviewedBy: undefined, reviewedByName: undefined, reviewedAt: undefined }),
+      };
+      db.writeRow('workLogEntries', row.id, next, row.p, auth.user.id);
+      const summary = snapshot.title + ' · ' + stored.workDate;
+      if (pending) notifyWorkLogReviewers(db, next, 'إنجاز مصحّح بانتظار الاعتماد', summary);
+      const employee = lookup('users', stored.employeeId);
+      if (employee && employee.id !== auth.user.id && employee.isActive !== false && !employee.deletedAt) {
+        writeNotification(db, { userId: employee.id, senderId: auth.user.id, title: 'تم تصحيح إنجازك',
+          message: [summary, destination?.name].filter(Boolean).join(' · '), category: 'assignment', linkUrl: '/work-log' });
+      }
+      const from = list.find(department => department.id === stored.departmentId)?.name ?? stored.departmentId;
+      const location = destination ? `${from} (${stored.departmentId}) إلى ${destination.name} (${destination.id})` : from;
+      const fieldLabels = snapshot.fields.filter(field => Object.hasOwn(fieldChanges, field.id)).map(field => field.label);
+      const changeSummary = [...(fieldLabels.length ? ['الحقول المعدّلة · ' + fieldLabels.join('، ')] : []), reason].join(' · ');
+      const auditId = newId('aud');
+      db.writeRow('auditLogs', auditId, {
+        id: auditId, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role,
+        actionType: 'WORK_LOG_CORRECTED', targetEntity: 'WORK_LOG', targetId: row.id, severity: 'INFO',
+        details: `تصحيح إنجاز بتاريخ ${stored.workDate} · ${location} · ${changeSummary}`,
+        ipAddress: req.ip || 'unknown', timestamp: now,
+      }, db.positionBounds('auditLogs').min - 1, auth.user.id);
+      return { code: 200, pending, departmentName: destination?.name };
+    });
+    if (result.code === 200) changed();
+    res.status(result.code).json(result.code === 200 ? {
+      success: true, pending: result.pending, departmentName: result.departmentName,
+    } : { error: result.error });
   });
 
   router.delete('/entries/:id', (req, res) => {

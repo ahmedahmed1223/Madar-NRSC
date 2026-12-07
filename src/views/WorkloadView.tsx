@@ -23,7 +23,7 @@ import { buildHandover, handoverSections, handoverText } from '../shared/handove
 import { cardKindName, stepTypesOf } from '../shared/productionCards';
 import { stationName, stationsOf } from '../shared/stations';
 import { managerScope, stationBranchOptions, stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
-import { departmentIdOf, departmentName, DEPARTMENTS } from '../shared/departments';
+import { departmentIdOf, departmentName, departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { findUserRole } from '../shared/rbac';
 import { onDutyAt } from '../shared/roster';
 import { taskCategoriesOf } from '../shared/taskCustomization';
@@ -150,13 +150,12 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
     error: projection.error || cardCompleteness.error,
     retry: () => { setProjectionAttempt(value => value + 1); cardCompleteness.retry(); },
   };
-  const userDeptId = departmentIdOf(currentUser);
   const deptOnly = canViewDept && !canViewStation && !canViewAll;
   const [tab, setTab] = useState<Tab>(canView ? 'LOAD' : 'FILE');
   const [range, setRange] = useState<Range>('week');
   const [fromDay, setFromDay] = useState(() => stationDay(Date.now() - 6 * 86400_000));
   const [toDay, setToDay] = useState(() => stationDay(Date.now()));
-  const [department, setDepartment] = useState(() => (deptOnly && userDeptId ? userDeptId : 'ALL'));
+  const [department, setDepartment] = useState('ALL');
   const [role, setRole] = useState('ALL');
   const [groupBy, setGroupBy] = useState<GroupBy>('department');
   const [show, setShow] = useState<Show>('ALL');
@@ -195,6 +194,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
   const settings = useMemo(() => apiService.getSettings(), [version]);
   const stations = stationsOf(settings);
+  const departments = useMemo(() => departmentsOf(settings), [settings]);
+  const ledScope = useMemo(() => departmentWorkScope(currentUser.id, departments), [currentUser.id, departments]);
+  const userDeptId = findDepartmentId(currentUser, departments);
   const stepTypes = stepTypesOf(settings);
   const cards = useMemo(() => apiService.getCards(), [version]);
   const roles = RbacService.getRoleDefinitions();
@@ -202,8 +204,9 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const roleIdOf = (u: User) => u.customRoleId || u.role;
 
   // Supervisors follow their own station and the ones linked to it; central management follows all.
-  const scope = useMemo(() => managerScope(currentUser, stations, canViewAll), [canViewAll, stations, currentUser]);
-  const groups = stationGroupsOf(settings).filter((g) => g.stationIds.some((id) => scope.has(id)));
+  const stationGroups = useMemo(() => stationGroupsOf(settings), [settings]);
+  const scope = useMemo(() => managerScope(currentUser, stations, canViewAll, stationGroups), [canViewAll, stations, currentUser, stationGroups]);
+  const groups = stationGroups.filter((g) => g.stationIds.some((id) => scope.has(id)));
   const seesEverything = scope.size === stations.length;
   const visibleStations = stations.filter((s) => scope.has(s.id));
   const branches = stationBranchOptions(visibleStations);
@@ -217,13 +220,13 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
             (u) =>
               u.isActive !== false &&
               !u.deletedAt &&
-              (!deptOnly || (!!userDeptId && departmentIdOf(u) === userDeptId) || u.id === currentUser.id) &&
+              (!deptOnly || (!!userDeptId && findDepartmentId(u, departments) === userDeptId) || !!ledScope.departmentFor(u) || u.id === currentUser.id) &&
               (seesEverything || (u.stationId && scope.has(u.stationId)) || u.id === currentUser.id)
           )
         : users.filter((u) => u.id === currentUser.id),
-    [canView, deptOnly, userDeptId, users, scope, seesEverything, currentUser.id]
+    [canView, deptOnly, userDeptId, users, departments, ledScope, scope, seesEverything, currentUser.id]
   );
-  const departmentsInUse = DEPARTMENTS.filter((d) => visibleUsers.some((u) => departmentIdOf(u) === d.id));
+  const departmentsInUse = departments.filter((d) => visibleUsers.some((u) => departmentIdOf(u, departments) === d.id));
   const rolesInUse = [...new Map(visibleUsers.map((u) => [roleIdOf(u), roleOf(u)])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'ar'));
 
   const period: Period = useMemo(() => {
@@ -244,7 +247,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
 
   // Filters: station, department and role pick the people; their work follows them.
   const teamFiltered = deptOnly || department !== 'ALL' || role !== 'ALL';
-  const matchesTeam = (u: User) => (department === 'ALL' || departmentIdOf(u) === department) && (role === 'ALL' || roleIdOf(u) === role);
+  const matchesTeam = (u: User) => (department === 'ALL' || departmentIdOf(u, departments) === department) && (role === 'ALL' || roleIdOf(u) === role);
   const teamUsers = visibleUsers.filter(matchesTeam);
   const inStation = stationFilterMatcher(station, groups, stations);
   const peopleUsers = teamUsers.filter((u) => inStation(u.stationId));
@@ -267,7 +270,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
       ...r,
       stationId: u?.stationId,
       jobTitle: u?.jobTitle,
-      departmentId: u ? departmentIdOf(u) : '',
+      departmentId: u ? departmentIdOf(u, departments) : '',
       roleName: u ? roleOf(u) : '',
       onDuty: onDuty.has(r.id),
     };
