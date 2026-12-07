@@ -34,7 +34,6 @@ export const ADMINISTRATION_DEPARTMENT = { id: 'administration', name: 'الإد
 
 /** Starting list of a new installation (ids are stable: users, rosters and requests point at them). */
 export const DEFAULT_DEPARTMENTS: readonly Department[] = [
-  ADMINISTRATION_DEPARTMENT,
   { id: 'newsroom', name: 'غرفة التحرير' },
   { id: 'production', name: 'الإنتاج' },
   { id: 'montage', name: 'المونتاج' },
@@ -50,6 +49,7 @@ export const DEFAULT_DEPARTMENTS: readonly Department[] = [
   { id: 'monitoring', name: 'الرصد والمراقبة' },
   { id: 'quality', name: 'الجودة' },
   { id: 'reports', name: 'التقارير' },
+  ADMINISTRATION_DEPARTMENT,
 ];
 
 export const MAX_DEPARTMENTS = 60;
