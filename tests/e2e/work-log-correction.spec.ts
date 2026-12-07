@@ -39,10 +39,8 @@ test('updates a signed-in manager after an account transfer and corrects the his
     employeeId: employee.id, workDate, entries: [{ templateId: form.id, values: { subject: title } }],
   } });
   expect(created.status(), await created.text()).toBe(201);
-  const [formerManager, newManager] = await Promise.all([
-    signIn(browser, former.d.email, { viewport: { width: 360, height: 800 } }),
-    signIn(browser, current.d.email),
-  ]);
+  const newManager = await signIn(browser, current.d.email);
+  const contexts = [admin.page.context(), newManager.page.context()];
 
   try {
     const report = (page: typeof admin.page) => page.getByRole('form', { name: 'تصفية تحليل سجل العمل' });
@@ -57,8 +55,11 @@ test('updates a signed-in manager after an account transfer and corrects the his
     await accountEditor.getByLabel('القسم', { exact: true }).selectOption(target.id);
     await accountEditor.getByRole('button', { name: 'حفظ التعديلات', exact: true }).click();
     await expect(admin.page.getByText('تم حفظ بيانات المستخدم بنجاح: ' + employee.d.fullName, { exact: true })).toBeVisible();
+    await admin.page.context().close();
     await expect(employeeOption(newManager.page)).toHaveCount(1);
 
+    const formerManager = await signIn(browser, former.d.email, { viewport: { width: 360, height: 800 } });
+    contexts.push(formerManager.page.context());
     await formerManager.page.goto('/work-log-reports');
     const row = (page: typeof admin.page) => page.getByRole('row').filter({ hasText: title });
     await row(formerManager.page).getByRole('button', { name: 'تصحيح الإنجاز', exact: true }).click();
@@ -72,18 +73,21 @@ test('updates a signed-in manager after an account transfer and corrects the his
     await editor(formerManager.page).getByRole('button', { name: 'حفظ التصحيح', exact: true }).click();
     await expect(row(formerManager.page)).toContainText(title + ' بعد التصحيح');
     await expect(row(newManager.page)).toHaveCount(0);
+    await formerManager.page.context().close();
 
-    await admin.page.goto('/work-log-reports');
-    await row(admin.page).getByRole('button', { name: 'تصحيح الإنجاز', exact: true }).click();
-    const department = editor(admin.page).getByLabel('نقل الإنجاز إلى قسم');
+    const correctionAdmin = await signIn(browser, 'admin@akhbar.tv');
+    contexts.push(correctionAdmin.page.context());
+    await correctionAdmin.page.goto('/work-log-reports');
+    await row(correctionAdmin.page).getByRole('button', { name: 'تصحيح الإنجاز', exact: true }).click();
+    const department = editor(correctionAdmin.page).getByLabel('نقل الإنجاز إلى قسم');
     await expect(department.getByRole('option', { name: /مونتاج البرامج.*قسم الموظف الحالي/ })).toHaveCount(1);
     await department.selectOption(target.id);
-    await editor(admin.page).getByLabel('سبب التصحيح').fill('أُضيف الإنجاز تحت القسم السابق');
-    await editor(admin.page).getByRole('button', { name: 'حفظ التصحيح', exact: true }).click();
-    await expect(admin.page.getByText(/نُقل الإنجاز إلى مونتاج البرامج/)).toBeVisible();
+    await editor(correctionAdmin.page).getByLabel('سبب التصحيح').fill('أُضيف الإنجاز تحت القسم السابق');
+    await editor(correctionAdmin.page).getByRole('button', { name: 'حفظ التصحيح', exact: true }).click();
+    await expect(correctionAdmin.page.getByText(/نُقل الإنجاز إلى مونتاج البرامج/)).toBeVisible();
     await expect(row(newManager.page)).toContainText(title + ' بعد التصحيح');
     await expect(row(newManager.page).getByRole('button', { name: 'مراجعة', exact: true })).toBeVisible();
   } finally {
-    await Promise.all([admin.close(), newManager.close(), formerManager.close()]);
+    await Promise.all(contexts.map(context => context.close()));
   }
 });
