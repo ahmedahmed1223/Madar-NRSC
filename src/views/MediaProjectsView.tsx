@@ -296,7 +296,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   const insideCut = !!(selected && mark !== undefined && mark > selected.startMs && mark < selected.endMs);
   function trimAtMonitor(kind: 'in' | 'out' | 'split') {
     if (!draft || !selected || !insideCut || mark === undefined || readOnly) return;
-    if (kind === 'split' && draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS) return;
+    if (kind === 'split' && (draft.shared || draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS)) return;
     changeClips(draft.clips.flatMap(clip => {
       if (clip.id !== selected.id) return [clip];
       if (kind === 'in') return [{ ...clip, startMs: mark }];
@@ -507,12 +507,15 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
                 {!readOnly && <div className="flex flex-wrap gap-1.5" role="group" aria-label="القص من المعاينة">
                   <button type="button" className={button} disabled={!insideCut} onClick={() => trimAtMonitor('in')} aria-keyshortcuts="I">تعيين نقطة الدخول</button>
                   <button type="button" className={button} disabled={!insideCut} onClick={() => trimAtMonitor('out')} aria-keyshortcuts="O">تعيين نقطة الخروج</button>
-                  <button type="button" className={button} disabled={!insideCut || draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS} onClick={() => trimAtMonitor('split')}>
+                  {!draft.shared && <button type="button" className={button} disabled={!insideCut || draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS} onClick={() => trimAtMonitor('split')}>
                     <Scissors size={15} aria-hidden="true" />تقسيم عند المؤشر
-                  </button>
+                  </button>}
                 </div>}
               </> : <p className="text-sm text-slate-700">{draft.clips.length ? 'اختر مقطعًا أو شغّل التسلسل.' :
                 readOnly ? 'لا توجد مقاطع في الخط الزمني.' : draft.shared ? 'أضف أول مقطع من الأرشيف.' : 'أضف أول مقطع من المكتبة أو الأرشيف.'}</p>}
+              {draft.shared && !readOnly && <p className="text-sm text-slate-700">
+                التقسيم غير متاح في المشروع المشترك حاليًا. يمكنك تعيين نقطتي الدخول والخروج للمقطع نفسه وحفظهما.
+              </p>}
             </section>
           <MontageTimeline segments={segments} position={position} activeId={preview?.id} readOnly={readOnly}
             canUndo={history.before.length > 0} canRedo={history.after.length > 0}
