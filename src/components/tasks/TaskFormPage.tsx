@@ -6,6 +6,7 @@ import { taskAssigneeId } from '../../shared/assignedWork';
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { FormPage } from '../common/FormPage';
+import { CgWorkStatusControl } from './CgWorkStatusControl';
 import { TaskScheduleFields } from './TaskScheduleFields';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import { BLOCKED_REASON_LIMIT, INITIAL_STATUS_OPTIONS } from './taskUiHelpers';
@@ -273,7 +274,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       setSaveError('أدخل سبب توقف المهمة.');
       return;
     }
-    if (!(editingTask ? optionsFor(editingTask, true) : INITIAL_STATUS_OPTIONS).some(option => option.value === status)) {
+    if (!bridgeManaged && !(editingTask ? optionsFor(editingTask, true) : INITIAL_STATUS_OPTIONS).some(option => option.value === status)) {
       setSaveError('الحالة المختارة غير متاحة لهذه المهمة. اختر حالة من القائمة.');
       return;
     }
@@ -532,24 +533,22 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               </select>
             </div>
 
-            <div>
-              <label htmlFor="task-status-select" className="block text-xs font-bold text-slate-700 mb-1">حالة المعالجة</label>
-              <select
-                id="task-status-select"
-                disabled={bridgeManaged}
-                aria-describedby={bridgeManaged ? 'task-cg-status-hint' : undefined}
-                value={status}
-                onChange={(e) => setStatus(e.target.value as TaskStatus)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white font-bold focus:ring-2 focus:ring-blue-500"
-              >
-                {(editingTask ? optionsFor(editingTask, true) : INITIAL_STATUS_OPTIONS).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </div>
+            {bridgeManaged && editingTask ? (
+              <div className="col-span-2 lg:col-span-1">
+                <CgWorkStatusControl key={editingTask.id} task={editingTask} user={currentUser}
+                  disabled={saving || !!queued || draft.dirty || draft.recovered} onSaved={() => { draft.clearDraft(); onClose(); }} />
+                {(draft.dirty || draft.recovered) && <p className="mt-1 text-xs text-slate-600">احفظ تعديلات بيانات المهمة قبل تغيير حالة الإنجاز.</p>}
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="task-status-select" className="block text-xs font-bold text-slate-700 mb-1">حالة المعالجة</label>
+                <select id="task-status-select" value={status} onChange={event => setStatus(event.target.value as TaskStatus)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white font-bold focus:ring-2 focus:ring-blue-500">
+                  {(editingTask ? optionsFor(editingTask, true) : INITIAL_STATUS_OPTIONS).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select>
+              </div>
+            )}
           </div>
-
-          {bridgeManaged && <p id="task-cg-status-hint" className="text-sm text-slate-600">
-            يربط الجسر المهمة بالمسؤول والمحطة ويحدّث حالتها عند تأكيد العملية. يظهر اعتماد الإنجاز اليدوي في تفاصيل المهمة.
-          </p>}
 
           {status === 'BLOCKED' && (
             <label className="block space-y-1 text-xs font-bold text-slate-700">

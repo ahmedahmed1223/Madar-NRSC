@@ -362,5 +362,26 @@ it('lets the department head edit graphics task details and preserves them when 
     expect(db.listCollection('workLogCompletions').map(row => row.d)).toContainEqual(expect.objectContaining({
       employeeId: employee.id, title: updated.d.title, reviewStatus: 'approved',
     }));
+    const completed = db.getRow('tasks', generated.id)!;
+    const reopen = '/api/v1/cg/work-review/' + generated.id + '/reopen';
+    await unrelated.post(reopen).set(headers).send({ version: completed.v, reason: 'سبب' }).expect(404);
+    await head.post(reopen).set(headers).send({ version: updated.v, reason: 'نسخة قديمة' }).expect(409);
+    await head.post(reopen).set(headers).send({ version: completed.v, reason: ' ' }).expect(400);
+    await head.post(reopen).set(headers).send({ version: completed.v, reason: 'مراجعة احتساب العاجل' }).expect(200);
+    const reopened = db.getRow('tasks', generated.id)!;
+    expect(reopened.d).toMatchObject({ status: 'IN_REVIEW', cgEvidence: completed.d.cgEvidence,
+      statusHistory: expect.arrayContaining([expect.objectContaining({ reason: 'مراجعة احتساب العاجل', byId: manager.id })]),
+    });
+    expect(reopened.d.completedAt).toBeUndefined();
+    const activeCompletions = () => db.listCollection('workLogCompletions').filter(row => row.d.source?.id === generated.id);
+    expect(activeCompletions()).toHaveLength(0);
+    show('third');
+    expect(db.getRow('tasks', generated.id)!.d).toMatchObject({ status: 'IN_REVIEW',
+      cgEvidence: { urgentIds: ['first', 'second', 'third'] },
+    });
+    const approval = '/api/v1/cg/work-review/' + generated.id + '/approve';
+    await head.post(approval).set(headers).send({ version: reopened.v }).expect(409);
+    await head.post(approval).set(headers).send({ version: db.getRow('tasks', generated.id)!.v }).expect(200);
+    expect(activeCompletions()).toHaveLength(1);
   } finally { await close(); }
 });

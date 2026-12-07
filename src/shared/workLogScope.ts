@@ -1,6 +1,8 @@
 import { departmentHead, departmentMemberStation, departmentStationIds, type Department } from './departments';
 import type { WorkLogReportEntry } from './workLogReport';
-import type { User } from '../types';
+import type { EditorialTask, User } from '../types';
+import { assignedWorkOnly, taskAssigneeId } from './assignedWork';
+import { normalizeTaskStatus } from './taskWorkflow';
 import { stationGroupsOf, stationScope, stationsOf, type Station, type StationGroup } from './stations';
 
 /** Evaluate the department and station recorded at submission, even if the employee moves later. */
@@ -25,6 +27,21 @@ export function canManageWorkLogScope(
   if (departmentHead(department.id, departments) === user.id) return true;
   return auth.can('workLog.manage') && user.departmentId === department.id &&
     !!stationId && departmentMemberStation(user.stationId, department, departments) === stationId;
+}
+
+export function cgWorkDecision(
+  auth: Parameters<typeof canManageWorkLogScope>[0],
+  task: EditorialTask,
+  departments: readonly Department[],
+  settings?: Parameters<typeof canManageWorkLogScope>[3],
+): 'approve' | 'reopen' | undefined {
+  const assigneeId = taskAssigneeId(task);
+  if (!task.cgOrigin || !task.cgEvidence || !assigneeId || assigneeId === auth.user.id ||
+      !auth.can('tasks.view') || assignedWorkOnly(auth.can) || !task.departmentId ||
+      !canManageWorkLogScope(auth, { departmentId: task.departmentId, stationId: task.stationId }, departments, settings)) return;
+  const status = normalizeTaskStatus(task.status);
+  if (status === 'IN_REVIEW' && task.cgEvidence.manual) return 'approve';
+  if (status === 'COMPLETED' && task.completedAt) return 'reopen';
 }
 
 export function managesWorkLogFamilies(user: User): boolean {

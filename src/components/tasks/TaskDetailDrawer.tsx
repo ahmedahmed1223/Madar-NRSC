@@ -6,10 +6,7 @@ import { assignedWorkOnly, taskAssigneeId, taskAssigneeName } from '../../shared
 import { TASK_RECURRENCE_LABELS } from '../../shared/taskScheduling';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
-import { approveCgWorkTask } from '../../services/cgWork';
-import { departmentsOf } from '../../shared/departments';
-import { canManageWorkLogScope } from '../../shared/workLogScope';
-import { pendingCgWorkLog } from '../../shared/workLogCompletedWork';
+import { CgWorkStatusControl } from './CgWorkStatusControl';
 import { mayEditOwnTaskDetails, taskEditFieldLabel } from '../../shared/taskEdits';
 import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
@@ -162,7 +159,6 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const [detailsDraft, setDetailsDraft] = useState<{ id: string; title: string; description: string; originalTitle: string; originalDescription: string }>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [approvedBridgeTaskId, setApprovedBridgeTaskId] = useState<string>();
   const [uploading, setUploading] = useState(false);
   const [actionError, setActionError] = useState('');
 
@@ -189,12 +185,6 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   if (!task) return null;
 
   const currentStatus = normalizeTaskStatus(task.status);
-  const cgPending = pendingCgWorkLog(task);
-  const settings = task.cgOrigin ? apiService.getSettings() : undefined;
-  const taskPermission = (permission: string) => RbacService.hasPermission(currentUser, permission);
-  const canApproveCg = !!cgPending?.departmentId && cgPending.employeeId !== currentUser.id && taskPermission('tasks.view') &&
-    canManageWorkLogScope({ user: currentUser, can: taskPermission },
-      { departmentId: cgPending.departmentId, stationId: cgPending.stationId }, departmentsOf(settings), settings);
   const allowedNext = canEditExecution && !task.cgOrigin ? taskWorkflowOptions(task.status, workflow, canManage) : [];
   const category = taskCategoryById(categories, task.categoryId);
   const fields = applicableCustomFields(customFields, task.categoryId);
@@ -252,21 +242,6 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     } catch (err: any) {
       setActionError(err?.message || 'تعذر حفظ التعديل');
       return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCgApproval = async () => {
-    if (busy || pending || !canApproveCg || approvedBridgeTaskId === task.id) return;
-    setBusy(true);
-    setActionError('');
-    try {
-      await approveCgWorkTask(task.id);
-      setApprovedBridgeTaskId(task.id);
-      notify({ type: 'success', message: 'اعتُمد إنجاز الجرافيك.' });
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'تعذّر اعتماد إنجاز الجرافيك.');
     } finally {
       setBusy(false);
     }
@@ -581,15 +556,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
           {nextAction && <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
             <strong className="me-2">الإجراء التالي</strong>{nextAction}
           </p>}
-          {task.cgOrigin && <section aria-label="إنجاز جسر الجرافيك" className="rounded-lg border border-slate-200 p-3">
+          {task.cgOrigin && <section aria-label="إنجاز جسر الجرافيك" className="space-y-2 rounded-lg border border-slate-200 p-3">
             <h3 className="font-semibold">إنجاز جسر الجرافيك</h3>
-            <p className="mt-1 text-sm text-slate-600">{approvedBridgeTaskId === task.id || currentStatus === 'COMPLETED' ?
-              'سُجّل الإنجاز في سجل العمل.' : cgPending ? 'بانتظار اعتماد المشرف المخوّل.' : 'تُحدّث الحالة عند تأكيد العملية من الجسر.'}</p>
-            {canApproveCg && approvedBridgeTaskId !== task.id &&
-              <button type="button" disabled={disabled} onClick={() => void handleCgApproval()}
-                className="mt-2 min-h-11 rounded-lg bg-blue-700 px-3 font-semibold text-white disabled:opacity-50">
-                {busy ? 'جارٍ الاعتماد…' : 'اعتماد إنجاز الجرافيك'}
-              </button>}
+            <CgWorkStatusControl key={task.id} task={task} user={currentUser} disabled={disabled} />
           </section>}
           <WorkFocusRecordLinks kind="tasks" recordId={task.id} />
           {/* Blocked reason callout */}

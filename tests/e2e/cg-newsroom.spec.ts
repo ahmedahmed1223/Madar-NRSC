@@ -382,3 +382,37 @@ test('linked CG identity limits visible desks and opens monitoring for the same 
     await page.context().close();
   }
 });
+
+test('an authorized manager can choose an administrative graphics status in the task editor', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const title = 'إنجاز اختباري لجسر الجرافيك';
+  try {
+    const original = await (await page.request.get('/api/v1/data')).json();
+    const task = original.collections.tasks[0];
+    const taskId: string = task.id;
+    const version: number = task.v;
+    await page.route('**/api/v1/data', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.collections.tasks = [{ ...task, d: { ...task.d, title, departmentId: task.d.departmentId || 'newsroom',
+        assigneeId: 'usr-6', status: 'COMPLETED', completedAt: '2026-11-30T12:00:00Z', cgOrigin: 'cgDaily',
+        cgEvidence: { area: 'urgent', date: '2026-11-30', urgentIds: ['demo-bridge-urgent'], manual: true },
+      } }];
+      await route.fulfill({ response, json: data });
+    });
+    await page.route('**/api/v1/cg/work-review/*/reopen', route => route.fulfill({ json: { ok: true } }));
+    await page.goto('/tasks/' + taskId);
+    await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'تعديل المهمة: ' + title, exact: true }).click();
+    const status = page.getByRole('combobox', { name: 'حالة إنجاز الجرافيك' });
+    await expect(status).toBeEnabled();
+    await status.selectOption('reopen');
+    await page.getByRole('button', { name: 'تطبيق الحالة' }).click();
+    const dialog = page.getByRole('dialog', { name: 'إعادة إنجاز الجرافيك للمراجعة' });
+    await dialog.getByLabel('سبب الإعادة').fill('مراجعة السجل التجريبي');
+    const request = page.waitForRequest(value => value.url().endsWith('/' + taskId + '/reopen'));
+    await dialog.getByRole('button', { name: 'إعادة للمراجعة' }).click();
+    expect((await request).postDataJSON()).toEqual({ version, reason: 'مراجعة السجل التجريبي' });
+    await expect(page.getByText('أُعيد إنجاز الجرافيك للمراجعة.', { exact: true })).toBeVisible();
+  } finally { await close(); }
+});
