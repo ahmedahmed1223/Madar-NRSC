@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { Building2, FolderTree, LayoutList, MapPin, Network, Pencil, Plus, Search, Users } from 'lucide-react';
 import { departmentIdOf, departmentLocationLabel, departmentStationIds, type Department } from '../../shared/departments';
 import { stationPlacementLabel, type Station, type StationGroup } from '../../shared/stations';
@@ -112,6 +112,9 @@ export function OrganizationChart(props: Props) {
     });
   }, [mode, showAll, query, visible, expanded, byId]);
   const current = chartUnits.find(unit => unit.id === selected) ?? matches[0];
+  const parents: Unit[] = [];
+  for (let unit = current?.parent ? byId.get(current.parent) : undefined;
+    unit && parents.length < byId.size; unit = unit.parent ? byId.get(unit.parent) : undefined) parents.unshift(unit);
   const membersAvailable = canViewEmployees && current?.kind !== 'shared';
   const people = useMemo(() => {
     if (!membersAvailable || !showEmployees || !current) return [];
@@ -219,6 +222,12 @@ export function OrganizationChart(props: Props) {
     {current && <div id={detailId} tabIndex={-1} className="min-w-0 space-y-3 border-t border-slate-200 p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 sm:p-4 @3xl/org-chart:border-s @3xl/org-chart:border-t-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
+          {parents.length > 0 && <nav aria-label="مسار العنصر في الهيكل" className="flex flex-wrap items-center gap-x-1 text-xs text-slate-700">
+            {parents.map(parent => <React.Fragment key={parent.id}>
+              <button type="button" className="min-h-9 text-start font-semibold text-blue-800 hover:underline" onClick={() => pick(parent.id)}>{parent.label}</button>
+              <span aria-hidden="true">/</span>
+            </React.Fragment>)}
+          </nav>}
           <h4 className="font-bold text-slate-900 [overflow-wrap:anywhere]">{current.label}</h4>
           {current.kind !== 'institution' && <p className="text-sm text-slate-700">{current.location}</p>}
           {current.manager && <p className="text-sm text-slate-700">رئيس القسم {current.manager}</p>}

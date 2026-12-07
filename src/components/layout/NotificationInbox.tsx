@@ -61,19 +61,27 @@ export function NotificationInbox({
   const list = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
   const [managing, setManaging] = useState(false);
+  const [onlyUnacknowledged, setOnlyUnacknowledged] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [working, setWorking] = useState(false);
   const operationInProgress = useRef(false);
-  useEffect(() => setSelected(new Set()), [userId, selectionScope]);
+  useEffect(() => setSelected(new Set()), [userId, selectionScope, onlyUnacknowledged]);
   const sectionId = onClose ? 'notification-inbox' : 'notification-history';
   const titleId = sectionId + '-title';
-  const visibleNotices = inbox.groups.flatMap(group => group.items);
+  const needsAttention = (notice: AppNotification) =>
+    !notice.isRead && notice.userId === userId && requiresNotificationAcknowledgment(notice);
+  const unacknowledged = inbox.groups.flatMap(group => group.items).filter(needsAttention).length;
+  const visibleGroups = onlyUnacknowledged
+    ? inbox.groups.map(group => ({ ...group, items: group.items.filter(needsAttention) })).filter(group => group.items.length)
+    : inbox.groups;
+  const snoozed = onlyUnacknowledged ? inbox.snoozed.filter(needsAttention) : inbox.snoozed;
+  const visibleNotices = visibleGroups.flatMap(group => group.items);
   const hasUnread = visibleNotices.some(notice => !notice.isRead && notice.userId === userId && !requiresNotificationAcknowledgment(notice));
   const hasUnacknowledged = visibleNotices.some(notice => !notice.isRead && notice.userId === userId && requiresNotificationAcknowledgment(notice));
   const canDelete = (notice: AppNotification) => canDeleteNotification(notice, userId) &&
     (!requiresNotificationAcknowledgment(notice) || !dataStore.hasPendingWrite('notifications', notice.id));
   const selectable = visibleNotices.filter(canDelete);
-  const selectableSnoozed = inbox.snoozed.filter(canDelete);
+  const selectableSnoozed = snoozed.filter(canDelete);
   const selectedNotices = [...selectable, ...selectableSnoozed].filter(notice => selected.has(notice.id));
   const selectedUnread = selectedNotices.filter(notice => !notice.isRead && !requiresNotificationAcknowledgment(notice));
   const selectedToSnooze = selectedNotices.filter(notice => !notice.urgent && !inbox.snoozed.includes(notice));
@@ -214,6 +222,14 @@ export function NotificationInbox({
           )}
         </header>
         {filters}
+        {(unacknowledged > 0 || onlyUnacknowledged) && (
+          <div className="flex shrink-0 flex-wrap gap-1 border-b border-slate-200 px-3">
+            <button type="button" aria-pressed={onlyUnacknowledged} disabled={working} className={actionClass}
+              onClick={() => { setSelected(new Set()); setOnlyUnacknowledged(value => !value); }}>
+              {onlyUnacknowledged ? 'عرض كل الإشعارات' : `بانتظار تأكيد الاطلاع (${unacknowledged})`}
+            </button>
+          </div>
+        )}
 
         {managing && <div role="group" aria-label="إجراءات الإشعارات المحددة" className="shrink-0 border-b border-slate-200 px-3 py-1">
           <div className="flex flex-wrap items-center gap-x-2">
@@ -253,8 +269,10 @@ export function NotificationInbox({
 
         <div ref={list} tabIndex={onClose ? -1 : 0} role={onClose ? undefined : 'region'} aria-label="قائمة الإشعارات"
           className={`min-h-11 ${onClose ? 'max-h-96' : 'max-h-[min(32rem,60dvh)]'} overflow-y-auto overscroll-contain divide-y divide-slate-100`}>
-          {inbox.groups.length === 0 && inbox.snoozed.length === 0 && <p role="status" className="px-3 py-6 text-center text-sm text-slate-600">{emptyMessage || 'لا توجد إشعارات معروضة حالياً'}</p>}
-          {inbox.groups.map(({ id, items }) => (
+          {visibleGroups.length === 0 && snoozed.length === 0 && <p role="status" className="px-3 py-6 text-center text-sm text-slate-600">
+            {onlyUnacknowledged ? 'لا توجد إشعارات بانتظار تأكيد الاطلاع.' : emptyMessage || 'لا توجد إشعارات معروضة حالياً'}
+          </p>}
+          {visibleGroups.map(({ id, items }) => (
             <div key={id}>
               <h3 className={`px-4 py-2 text-xs font-bold ${id === 'urgent' ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-700'}`}>
                 {id === 'urgent' ? 'إشعارات عاجلة' : id === 'other' ? 'إشعارات أخرى' : categoryName(id)}
@@ -314,10 +332,10 @@ export function NotificationInbox({
               </ul>
             </div>
           ))}
-          {inbox.snoozed.length > 0 && <details className="bg-slate-50">
-            <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-slate-700">المؤجلة ({inbox.snoozed.length})</summary>
+          {snoozed.length > 0 && <details className="bg-slate-50">
+            <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-slate-700">المؤجلة ({snoozed.length})</summary>
             <ul className="divide-y divide-slate-100">
-              {inbox.snoozed.map((notice) => (
+              {snoozed.map((notice) => (
                 <li key={notice.id} className="flex items-center justify-between gap-2 px-4 py-1 text-xs text-slate-700">
                   {selectionControl(notice)}
                   <span className="min-w-0 flex-1 break-words">

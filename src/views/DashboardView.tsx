@@ -6,7 +6,7 @@ import { Avatar } from '../components/common/Avatar';
 import React from 'react';
 import { useLiveData } from '../hooks/useLiveData';
 import { stationWorkDay, stationWorkTime } from '../shared/myWork';
-import { Flame, Video, CheckSquare, ClipboardList, Users, ArrowUpRight, Plus, Radio, FileCheck, Calendar as CalendarIcon, AlertTriangle, FolderOpen } from 'lucide-react';
+import { Flame, Video, CheckSquare, ClipboardList, Users, ArrowUpRight, Plus, Radio, FileCheck, Calendar as CalendarIcon, AlertTriangle, FolderOpen, NotebookPen } from 'lucide-react';
 import { Badge } from '../components/common/Badge';
 import { RbacService } from '../services/rbacService';
 import { NewsItem, Program, Episode, EditorialTask, Guest, BreakingNews, User, Category } from '../types';
@@ -29,7 +29,7 @@ import { AdminExceptionSummary, ApprovedMaterialSummary } from '../components/da
 import { canShowAdminExceptions, canShowApprovedMaterial, isApprovedMaterial } from '../shared/dailyDashboardSummaries';
 import { isTaskClosed } from '../shared/taskWorkflow';
 import { assignedWorkOnly, cardAssignedTo, taskAssigneeId } from '../shared/assignedWork';
-import { isCardLate, isStepOpen } from '../shared/productionCards';
+import { cardState, isCardLate, isStepOpen } from '../shared/productionCards';
 import { isRequestClosed } from '../shared/production';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 interface DashboardViewProps {
@@ -135,7 +135,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     .filter((c) => !c.deletedAt && (!restrictedToOwnWork || cardAssignedTo(c, currentUser.id)));
   const openCards = allCards.filter((c) => c.status === 'OPEN');
   const lateCardsCount = openCards.filter((c) => isCardLate(c, referenceTime)).length;
-  const blockedCardsCount = openCards.filter((c) => (c.steps || []).some((s) => s.status === 'BLOCKED')).length;
+  const blockedCardsCount = openCards.filter((card) => cardState(card, referenceTime) === 'BLOCKED').length;
   const myOpenCardSteps = openCards
     .flatMap((c) => c.steps || [])
     .filter((s) => isStepOpen(s) && (s.assigneeId === currentUser.id || s.reviewerId === currentUser.id));
@@ -173,19 +173,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const nextIssue = canTrackCards
     ? issuesInScope(apiService.getCards(), managerScope(currentUser, stations, can('workload.view_all'), stationGroupsOf(apiService.getSettings())), referenceTime)[0]
     : undefined;
+  const canRecordWork = canOpen('work-log');
+  const nextActionDetail = nextIssue
+    ? [nextIssue.card.title, nextIssue.step?.title, nextIssue.step?.assigneeName].filter(Boolean).join(' · ')
+    : undefined;
   const primaryAction = canTrackCards
     ? nextIssue
       ? { label: nextIssue.blocked ? 'متابعة تكليف متعطل' : 'متابعة تكليف متأخر', Icon: AlertTriangle, run: () => onNavigate(`/cards/${encodeURIComponent(nextIssue.card.id)}`) }
-      : { label: 'متابعة التكليفات', Icon: ClipboardList, run: () => onNavigate('cards') }
+      : { label: 'متابعة التكليفات', Icon: ClipboardList, run: () => onNavigate('/cards?queue=open') }
     : currentUser.role === 'MEDIA' && canOpen('media')
       ? { label: 'فتح مكتبة الوسائط', Icon: FolderOpen, run: () => onNavigate('media') }
     : workFirst
       ? canAssignTasks
         ? { label: 'إسناد مهمة جديدة', Icon: Plus, run: () => (onCreateTask ? onCreateTask() : onNavigate('tasks')) }
         : canOpen('tasks') && myOpenTasks.length > 0
-          ? { label: 'متابعة مهامي المفتوحة', Icon: CheckSquare, run: () => onNavigate('tasks') }
+          ? { label: 'متابعة مهامي المفتوحة', Icon: CheckSquare, run: () => onNavigate('/tasks?queue=mine') }
           : canOpen('cards')
-            ? { label: 'فتح تكليفاتي', Icon: ClipboardList, run: () => onNavigate('cards') }
+            ? { label: 'فتح تكليفاتي', Icon: ClipboardList, run: () => onNavigate('/cards?queue=mine') }
             : null
       : domain === 'programs' && canOpen('episodes')
         ? nextEpisode && canOpen('episode-workspace')
@@ -214,7 +218,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               value: openTasks.length,
               note: `${overdueTasks} متأخرة · من ${visibleTasks.length} في كل الفترات`,
               tone: overdueTasks ? 'text-amber-700' : 'text-slate-900',
-              onSelect: () => onNavigate('tasks'),
+              onSelect: () => onNavigate('/tasks?queue=open'),
             }
           : null,
         canOpen('cards')
@@ -224,7 +228,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               value: openCards.length,
               note: `${lateCardsCount} متأخرة · ${blockedCardsCount} متعطلة`,
               tone: blockedCardsCount ? 'text-red-700' : lateCardsCount ? 'text-amber-700' : 'text-slate-900',
-              onSelect: () => onNavigate('cards'),
+              onSelect: () => onNavigate('/cards?queue=open'),
             }
           : null,
         canOpen('requests')
@@ -244,7 +248,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               value: completedTodayCount,
               note: `${completedTasksToday} مهام · ${completedStepsToday} خطوات تكليف`,
               tone: completedTodayCount > 0 ? 'text-emerald-700' : 'text-slate-900',
-              onSelect: () => onNavigate(canOpen('tasks') ? 'tasks' : 'cards'),
             }
           : null,
       ].filter((m): m is NonNullable<typeof m> => m !== null)
@@ -253,18 +256,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         { screen: 'breaking', label: 'العاجل على الشريط', period: 'الآن', value: activeBreakingCount, note: `من ${breakingNews.length} عاجل مسجل`, tone: activeBreakingCount ? 'text-red-700' : 'text-slate-900' },
         { screen: 'episodes', label: 'حلقات', period: 'اليوم', value: todayEpisodes.length, note: `${countLabel(upcomingEpisodes.length, { zero: 'لا حلقات قادمة', one: 'حلقة قادمة واحدة', two: 'حلقتان قادمتان', few: 'حلقات قادمة', many: 'حلقة قادمة' })} · ${countLabel(programs.length, { zero: 'لا برامج', one: 'برنامج واحد', two: 'برنامجان', few: 'برامج', many: 'برنامجاً' })}`, tone: 'text-slate-900' },
         { screen: 'tasks', label: 'مهام مفتوحة', period: 'الآن', value: openTasks.length, note: `${overdueTasks} متأخرة · من ${visibleTasks.length} في كل الفترات`, tone: overdueTasks ? 'text-amber-700' : 'text-slate-900' },
-      ].filter(metric => canOpen(metric.screen)).map(({ screen, ...metric }) => ({ ...metric, onSelect: () => onNavigate(screen) }));
+      ].filter(metric => canOpen(metric.screen)).map(({ screen, ...metric }) => ({ ...metric, onSelect: () => onNavigate(screen === 'tasks' ? '/tasks?queue=open' : screen) }));
   const dailyBulletins = canOpen('bulletins') ? apiService.getBulletins().filter(bulletin => bulletin.date === todayKey && !bulletin.deletedAt) : [];
   const visibleOverview: OverviewSection[] = [
     { id: 'tasks', rows: [
       { label: 'مفتوحة ضمن المهلة', count: openTasks.length - overdueTasks, detail: 'المهام المفتوحة التي لم يفت موعدها، مع المهام التي لا موعد لها.' },
-      { label: 'متأخرة', count: overdueTasks, detail: 'المهام المفتوحة التي تجاوزت موعد التنفيذ.', tone: 'warning' },
+      { label: 'متأخرة', count: overdueTasks, detail: 'المهام المفتوحة التي تجاوزت موعد التنفيذ.', tone: 'warning', path: '/tasks?queue=late' },
       { label: 'أُنجزت اليوم', count: completedTasksToday, detail: 'المهام التي سُجّل إنجازها في يوم عمل المحطة.' },
     ] },
     { id: 'cards', rows: [
-      { label: 'تكليفات جارية', count: openCards.length, detail: 'بطاقات التكليف المفتوحة ضمن نطاق عملك.' },
-      { label: 'منها متأخرة', count: lateCardsCount, detail: 'البطاقات المفتوحة التي تجاوزت موعدها.' },
-      { label: 'منها متعطلة', count: blockedCardsCount, detail: 'البطاقات المفتوحة التي فيها خطوة متعطلة واحدة على الأقل.' },
+      { label: 'تكليفات جارية', count: openCards.length, detail: 'بطاقات التكليف المفتوحة ضمن نطاق عملك.', path: '/cards?queue=open' },
+      { label: 'منها متأخرة', count: lateCardsCount, detail: 'البطاقات المفتوحة التي تجاوزت موعدها.', tone: 'warning', path: '/cards?queue=late' },
+      { label: 'منها متعطلة', count: blockedCardsCount, detail: 'البطاقات المفتوحة التي فيها خطوة متعطلة واحدة على الأقل.', tone: 'warning', path: '/cards?queue=blocked' },
     ] },
     { id: 'bulletins', rows: [
       { label: 'قيد الإعداد اليوم', count: dailyBulletins.filter(item => item.status === 'PLANNING').length, detail: 'نشرات يوم المحطة التي ما زالت في مرحلة الإعداد.' },
@@ -328,21 +331,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start @2xl/dashboard:self-end">
-          {primaryAction && <button type="button" onClick={primaryAction.run} className="min-h-11 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700">
-            <primaryAction.Icon className="size-4" aria-hidden="true" />
-            {primaryAction.label}
-          </button>}
-          {canAssignTasks && primaryAction?.label !== 'إسناد مهمة جديدة' && (
-            <button type="button" onClick={onCreateTask} className="min-h-11 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
-              <CheckSquare className="size-4 text-blue-600" aria-hidden="true" />
-              مهمة جديدة
-            </button>
-          )}
+        <div className="min-w-0 space-y-1.5 self-start @2xl/dashboard:self-end">
+          <div className="flex flex-wrap items-center gap-2">
+            {primaryAction && <button type="button" onClick={primaryAction.run} aria-describedby={nextActionDetail ? 'dashboard-next-action' : undefined} className="min-h-11 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700">
+              <primaryAction.Icon className="size-4" aria-hidden="true" />
+              {primaryAction.label}
+            </button>}
+            {canAssignTasks && primaryAction?.label !== 'إسناد مهمة جديدة' && (
+              <button type="button" onClick={onCreateTask ?? (() => onNavigate('tasks'))} className="min-h-11 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                <CheckSquare className="size-4 text-blue-600" aria-hidden="true" />
+                مهمة جديدة
+              </button>
+            )}
+            {canRecordWork && <button type="button" onClick={() => onNavigate('/work-log')} className="min-h-11 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
+              <NotebookPen className="size-4 text-blue-600" aria-hidden="true" />
+              تسجيل إنجاز في سجل العمل
+            </button>}
+          </div>
+          {nextActionDetail && <p id="dashboard-next-action" className="max-w-lg text-sm text-slate-700 [overflow-wrap:anywhere]">{nextActionDetail}</p>}
         </div>
       </header>
-
-      <PWAMobilePrompt key={'pwa-' + currentUser.id} userId={currentUser.id} />
 
       {canOpen('news') && criticalNews.length > 0 && (
         <section aria-labelledby="dashboard-critical-title" className="rounded-xl border border-red-200 bg-red-50">
@@ -407,6 +415,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onNavigate={(v) => onNavigate(v as AppView)}
         onOpenBulletin={onOpenBulletin}
       />
+
+      <PWAMobilePrompt key={'pwa-' + currentUser.id} userId={currentUser.id} />
 
       <OperationalOverview key={'overview-' + currentUser.id} sections={overview} today={todayKey}
         canOpenPersonalLog={canOpen('work-log')} canReviewWorkLog={canOpen('work-log-reports')} onNavigate={onNavigate} />

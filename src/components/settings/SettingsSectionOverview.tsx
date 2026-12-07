@@ -25,6 +25,18 @@ const context: Record<SettingsSection, string> = {
   preferences: 'تُطبّق تفضيلات العرض فورًا في هذا المتصفح.',
 };
 
+const scope: Partial<Record<SettingsSection, string>> = {
+  preferences: 'هذا المتصفح',
+  station: 'إعداد مشترك للمؤسسة',
+  stations: 'حسب المحطة',
+  departments: 'حسب القسم',
+  workLog: 'حسب القسم أو قالب المؤسسة',
+  modules: 'المؤسسة أو المحطة أو القسم',
+  cg: 'حسب المحطة',
+  editorial: 'إعداد مشترك للمؤسسة',
+  system: 'خادم مدار',
+};
+
 type Target = readonly [id: string, label: string];
 const destinations: Partial<Record<SettingsSection, readonly Target[]>> = {
   station: [['identity', 'بيانات البث'], ['directory', 'الفريق والصلاحيات']],
@@ -43,6 +55,7 @@ export function SettingsSectionOverview({ section, omit = [] }: { section: Setti
     target.focus({ preventScroll: true });
   };
   return <div className="grid gap-2 border-b border-slate-200 pb-3">
+    {scope[section] && <p className="text-xs text-slate-700"><strong className="me-1">نطاق الإعداد</strong>{scope[section]}</p>}
     <p className="max-w-prose text-sm leading-relaxed text-slate-700">{context[section]}</p>
     {targets && targets.length > 1 && <nav aria-label="الانتقال داخل القسم" className="flex flex-wrap gap-x-2 gap-y-1">
       {targets.map(([id, label]) => <button type="button" key={id} onClick={() => jump(id)}

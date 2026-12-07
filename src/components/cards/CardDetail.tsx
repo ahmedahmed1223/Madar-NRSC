@@ -137,6 +137,10 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const state = cardState(card);
   const late = isCardLate(card);
   const progress = cardProgress(card);
+  const actionableSteps = open ? card.steps.filter(step => isStepOpen(step) &&
+    (step.status === 'IN_REVIEW' || !stepStartError(card, step))) : [];
+  const myNextStep = actionableSteps.find(step => step.assigneeId === actor.id);
+  const nextStep = myNextStep ?? actionableSteps[0] ?? (open ? card.steps.find(isStepOpen) : undefined);
   const hold = cardHoldReason(card, stepTypes, Date.now(), stations);
   const isOwner = card.ownerId === actor.id;
   const worksOnCard = card.steps.some((s) => s.assigneeId === actor.id);
@@ -242,14 +246,15 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     setPanel({ stepId: step.id, kind });
   };
 
-  const manageStep = (node: WorkflowGraphNode) => {
-    const id = node.id.slice('step:'.length);
+  const focusStep = (id: string) => {
     requestAnimationFrame(() => {
       const item = document.getElementById(`card-step-${id}`);
       item?.scrollIntoView({ block: 'center' });
       item?.focus();
     });
   };
+
+  const manageStep = (node: WorkflowGraphNode) => focusStep(node.id.slice('step:'.length));
 
   /** What happens next once this step is done, said only after the server confirmed it. */
   const handoffText = (step: CardStep) => {
@@ -490,6 +495,18 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
         )}
 
         {open && governs && <CardConsolidationControl cardId={card.id} />}
+
+        {nextStep && (
+          <section aria-label="الخطوة التالية للتكليف" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2">
+            <div className="min-w-0 text-sm text-slate-800">
+              <span className="block text-xs font-semibold text-blue-800">{myNextStep ? 'خطوتك الحالية' : 'خطوة تتطلب المتابعة'}</span>
+              <strong className="wrap-anywhere">{nextStep.title || stepTypeName(stepTypes, nextStep.type)}</strong>
+              <span className="block wrap-anywhere text-xs">{stepAssigneeLabel(nextStep, stations, labelDepartment)}</span>
+            </div>
+            <button type="button" className="min-h-11 rounded-lg border border-blue-300 bg-white px-3 font-semibold text-blue-800"
+              onClick={() => focusStep(nextStep.id)}>فتح الخطوة</button>
+          </section>
+        )}
 
         {card.brief && (
           <section>

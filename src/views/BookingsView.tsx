@@ -1,4 +1,4 @@
-import { appLocale, zoneOptions } from '../shared/dateFormat';
+import { appLocale, basisZone, zoneOptions } from '../shared/dateFormat';
 import { confirmDialog } from '../services/dialogs';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CollectionPager } from '../components/common/CollectionPager';
@@ -29,6 +29,7 @@ interface BookingsViewProps {
 /** Studios, cameras, live units, edit suites and crews on one day timeline; overlapping bookings are refused. */
 export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, focusId }) => {
   useLiveData(['resources', 'bookings', 'settings'], 60_000);
+  const timezone = basisZone();
   const canBook = RbacService.hasPermission(currentUser, 'resources.book') || RbacService.hasPermission(currentUser, 'resources.manage');
   const canManage = RbacService.hasPermission(currentUser, 'resources.manage');
   const resources = apiService.getResources();
@@ -103,7 +104,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
             <CalendarRange className="w-5 h-5 text-blue-600" />
             حجز الموارد
           </h1>
-          <p className="text-xs text-slate-500 mt-1">الاستوديوهات والكاميرات ووحدات البث وغرف المونتاج والطواقم على جدول اليوم؛ لا يقبل النظام حجزين متعارضين للمورد نفسه.</p>
+          <p className="text-xs text-slate-500 mt-1">احجز الاستوديوهات والمعدات والطواقم. تُراجع التداخلات لكل مورد. {timezone ? <>التوقيت <bdi>{timezone}</bdi>.</> : 'المواعيد بتوقيت الجهاز.'}</p>
         </div>
         <div role="group" aria-label="تاريخ الحجوزات وإجراءاتها" className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 xl:flex xl:flex-wrap">
           <button type="button" onClick={() => setDay(shiftDay(day, -1))} className="w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50" aria-label="اليوم السابق">

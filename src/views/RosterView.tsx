@@ -266,7 +266,7 @@ export const RosterView: React.FC<RosterViewProps> = ({ users, currentUser, onNa
             جدول الدوام
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            من المناوب في كل قسم وكل وردية؛ تُوجَّه طلبات الأقسام وتنبيهات الهواء إلى المناوبين.
+            المناوبون حسب القسم والوردية. تُوجَّه إليهم طلبات الأقسام وتنبيهات الهواء. التوقيت <bdi>{zone}</bdi>.
           </p>
         </div>
         {canManage && planningStations.length > 0 && <button type="button" className="min-h-11 self-start rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50"

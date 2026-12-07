@@ -9,6 +9,7 @@ import type { MediaAsset } from '../types';
 import { confirmUnsavedDiscard, useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 
+import { loadPrivateMediaProjects, savePrivateMediaProject } from '../components/media/mediaProjectApi';
 import { ArchiveProjectMediaPicker } from '../components/archive/MediaArchive';
 
 const localApi = '/api/v1/media-projects';
@@ -84,7 +85,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   async function loadLocal(signal?: AbortSignal) {
     setFailure('');
     try {
-      const data = await apiFetch<{ items: MediaProject[] }>(localApi, { signal, cache: 'no-store' });
+      const data = await loadPrivateMediaProjects(signal);
       if (!signal?.aborted) setItems(data.items);
     } catch (error) { if (!signal?.aborted) setFailure(message(error)); }
   }
@@ -174,7 +175,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     if (!input.success) { setFailure('أدخل عنوانًا وتأكد أن وقت نهاية كل مقطع بعد بدايته.'); return; }
     setBusy(true); setFailure(''); setNotice('');
     try {
-      const saved = await apiFetch<MediaProject>(localApi + '/' + encodeURIComponent(draft.id), { method: 'PUT', json: input.data });
+      const saved = await savePrivateMediaProject(draft.id, input.data);
       const next = { id: saved.id, title: saved.title, clips: saved.clips, version: saved.version };
       setDraft(next); setBaseline(JSON.stringify(next));
       setItems(current => [saved, ...current.filter(item => item.id !== saved.id)]);

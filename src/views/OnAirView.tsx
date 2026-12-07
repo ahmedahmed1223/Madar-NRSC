@@ -1,5 +1,7 @@
 import { createDepartmentLabeler } from '../services/departmentLabels';
 import { arabicDate } from '../shared/dates';
+import { appLocale } from '../shared/dateFormat';
+import { stationsOf } from '../shared/stations';
 import { airDisplayDefault, type AirDisplayMode } from '../shared/airDisplay';
 import { AirBroadcastCapture } from '../components/onair/AirBroadcastCapture';
 import { matchesQuery } from '../shared/search';
@@ -319,7 +321,7 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
       <AirSourceStatus connected={connected} control={canControl} />
       {episode && canControl && <PrompterCorrectionCue showId={episode.id} user={currentUser} />}
       {episode && canControl && <BulletinCorrectionNotices showId={episode.id} operatorId={currentUser.id} />}
-      {!live && bulletin && <ReadinessPanel issues={issues} stories={bulletinStories} users={apiService.getUsers()} airStoryCount={rundown.length} onOpen={canOpenBulletin ? story => {
+      {!live && bulletin && <ReadinessPanel issues={issues} stories={bulletinStories} users={apiService.getUsers()} stations={stationsOf(settings)} airStoryCount={rundown.length} onOpen={canOpenBulletin ? story => {
         try { sessionStorage.setItem('madar-open-bulletin-story', story.id); } catch { /* The bulletin remains reachable. */ }
         navigateTo.emit(`/bulletins/${encodeURIComponent(bulletin.id)}`);
       } : undefined} />}
@@ -377,7 +379,10 @@ const OnAirControl: React.FC<OnAirViewProps> = ({ currentUser, onOpenStudioScree
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <div className="lg:col-span-2 space-y-1">
                   <span className="text-xs font-bold text-slate-300">الفقرة الحالية ({timing.index + 1} من {rundown.length})</span>
-                  <h2 className="text-2xl sm:text-3xl font-bold leading-tight">{timing.current.title}</h2>
+                  <h2 dir="auto" className="text-2xl sm:text-3xl font-bold leading-tight wrap-anywhere">{timing.current.title}</h2>
+                  {live && state?.segmentStartedAt && <p className="text-xs text-slate-300">بداية الفقرة بتوقيت المحطة <time dateTime={state.segmentStartedAt} dir="auto">
+                    {new Date(state.segmentStartedAt).toLocaleTimeString(appLocale(), { timeZone: stationZone, timeStyle: 'medium' })}
+                  </time></p>}
                   <p className="text-sm text-slate-300">
                     {timing.current.presenterName || ''}
                     {segmentGuests(timing.current).length ? ` · ${segmentGuests(timing.current).map((g) => g.guestName).join('، ')}` : ''}

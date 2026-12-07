@@ -1,3 +1,4 @@
+import { workFocusLinkTotals } from '../shared/workFocus';
 import { Router } from 'express';
 import { z } from 'zod';
 import { newId } from '../shared/ids';
@@ -9,7 +10,7 @@ import { focusWithinScope, WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_STATES, type Work
 import { readWorkFocusCatalog, WORK_FOCUS_CATALOG_KEY as catalogKey } from './workLogFocus';
 import { focusCategoryKey, readFocusCategories, WORK_FOCUS_CATEGORIES_KEY } from './workFocusCategories';
 import { focusScope } from './workFocusScope';
-import { linksForFocus, linkTotals, recordReader, sourceTarget, targetKey, type FocusTarget } from './workFocusRecords';
+import { linksForFocus, recordReader, sourceTarget, targetKey, type FocusTarget } from './workFocusRecords';
 import { summarizeWorkFocusUsage } from './workFocusReport';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import type { AuthContext } from './auth';
@@ -222,9 +223,9 @@ export function workFocusRouter(db: NewsroomDatabase, error: (status: number, me
     for (const child of children) {
       for (const link of linksFor(child)) combined.set(targetKey(link), link);
     }
-    res.json({ focus: identified(current), links, totals: linkTotals(links, scope.today),
+    res.json({ focus: identified(current), links, totals: workFocusLinkTotals(links, scope.today),
       ...((parent || children.length) && { topic: { ...(parent && { parent: identified(parent) }),
-        children: children.map(identified), totals: linkTotals([...combined.values()], scope.today) } }),
+        children: children.map(identified), totals: workFocusLinkTotals([...combined.values()], scope.today) } }),
     });
   });
   function change(auth: AuthContext, focusId: string, target: FocusTarget, attach: boolean) {

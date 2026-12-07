@@ -11,6 +11,7 @@ import { dataStore } from '../services/dataStore';
 import { VIDEO_STATUSES, isVideoReady, videoStatusName } from '../shared/production';
 import { FormPage } from '../components/common/FormPage';
 import { RbacService } from '../services/rbacService';
+import { AddMediaToProject } from '../components/media/AddMediaToProject';
 import { confirmSaved } from '../services/confirmSave';
 import { notify } from '../services/notify';
 import { navigateTo } from '../services/uiEvents';
@@ -156,6 +157,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const [dropboxOpen, setDropboxOpen] = useState(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [previewAsset, setPreviewAsset] = useState<MediaAsset | null>(null);
+  const [previewFailure, setPreviewFailure] = useState('');
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  const canOpenProjects = RbacService.canOpenScreen(currentUser, 'media-projects');
   const [quote, setQuote] = useState<{ asset: MediaAsset; segment: MediaTranscriptSegment }>();
   const canQuote = (RbacService.hasPermission(currentUser, 'news.create') && RbacService.canOpenScreen(currentUser, 'news')) ||
     (RbacService.hasPermission(currentUser, 'requests.create') && RbacService.canOpenScreen(currentUser, 'requests'));
@@ -206,6 +210,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const previewUrl = previewAsset?.fileUrl || previewAsset?.url || '';
   const previewUploadId = previewAsset ? mediaUploadId(previewAsset) : undefined;
   const previewLocations = locations?.id === previewUploadId ? locations : null;
+  const previewKey = (previewAsset?.id ?? '') + ':' + previewUrl + ':' + previewAttempt;
   useEffect(() => {
     if (!previewUploadId) return;
     let active = true;
@@ -681,8 +686,12 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                     <Eye className="w-5 h-5 shrink-0 text-blue-700" aria-hidden="true" />
                   </button>
                 </h3>
-                <MediaStorageBadge location={sourceFilter.location(asset) ?? visibleStorage.location(asset)}
-                  external={!mediaUploadId(asset) && /^https?:\/\//i.test(asset.fileUrl || asset.url || '')} />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <MediaStorageBadge location={sourceFilter.location(asset) ?? visibleStorage.location(asset)}
+                    external={!mediaUploadId(asset) && /^https?:\/\//i.test(asset.fileUrl || asset.url || '')} />
+                  {!(asset.fileUrl || asset.url) ? <span className="text-xs text-slate-600">تفاصيل فقط</span>
+                    : !['IMAGE', 'VIDEO', 'AUDIO'].includes(asset.mediaType) && <span className="text-xs text-slate-600">متاح للتنزيل</span>}
+                </div>
                 {mediaRightsIssue(asset) && <p className="mt-1 text-2xs font-bold text-amber-800">{mediaRightsIssue(asset)}</p>}
                 {(asset.mediaType === 'VIDEO' || usageCount(asset.id) > 0) && (
                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-2xs font-bold">
@@ -1043,23 +1052,32 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       {previewAsset && (
         <Modal
           isOpen={true}
-          onClose={() => setPreviewAsset(null)}
+          onClose={() => { setPreviewAsset(null); setPreviewFailure(''); }}
           title={`معاينة المادة: ${previewAsset.title || previewAsset.fileName}`}
-          subtitle="استعراض الأصل الرقمي والتفاصيل التقنية للوسيط"
           maxWidth="lg"
         >
           <div className="space-y-4">
-            {previewAsset.mediaType === 'IMAGE' ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+              <span>{MEDIA_TYPE_NAMES[previewAsset.mediaType] || previewAsset.mediaType}</span>
+              <MediaStorageBadge location={previewLocations?.data ?? sourceFilter.location(previewAsset) ?? visibleStorage.location(previewAsset)}
+                external={!previewUploadId && /^https?:\/\//i.test(previewUrl)} />
+            </div>
+            {!previewUrl ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+              بيانات المادة متاحة. لا يوجد ملف للمعاينة.
+            </p> : previewAsset.mediaType === 'IMAGE' ? (
               <img
-                src={previewAsset.fileUrl || previewAsset.url}
-                alt={previewAsset.title}
+                key={previewKey}
+                src={previewUrl}
+                onError={() => setPreviewFailure(previewKey)}
+                alt={previewAsset.title || previewAsset.fileName}
                 className="theme-fixed w-full max-h-96 object-contain rounded-xl bg-slate-950"
               />
             ) : previewAsset.mediaType === 'VIDEO' ? (
               <video
                 ref={element => { previewPlayer.current = element; }}
-                key={previewAsset.id}
-                src={previewAsset.fileUrl || previewAsset.url}
+                key={previewKey}
+                src={previewUrl}
+                onError={() => setPreviewFailure(previewKey)}
                 controls
                 preload="metadata"
                 aria-label={`تشغيل الفيديو: ${previewAsset.title || previewAsset.fileName}`}
@@ -1073,8 +1091,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 <p className="text-xs font-mono">{previewAsset.fileName}</p>
                 <audio
                   ref={element => { previewPlayer.current = element; }}
-                  key={previewAsset.id}
-                  src={previewAsset.fileUrl || previewAsset.url}
+                  key={previewKey}
+                  src={previewUrl}
+                  onError={() => setPreviewFailure(previewKey)}
                   controls
                   preload="metadata"
                   aria-label={`تشغيل الصوت: ${previewAsset.title || previewAsset.fileName}`}
@@ -1087,10 +1106,20 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               <div className="theme-fixed p-8 bg-slate-900 rounded-xl text-center text-white space-y-2">
                 <FileText className="w-12 h-12 mx-auto text-amber-400" aria-hidden="true" />
                 <p className="text-xs font-mono">{previewAsset.fileName}</p>
+                <p className="text-sm">يمكنك تنزيل الملف لعرضه خارج مدار.</p>
               </div>
             )}
 
-            <MediaEditorialPanel key={previewAsset.id} asset={previewAsset} player={previewPlayer} canEdit={canUpload} canManageRights={canApproveVideo}
+            {previewUrl && previewFailure === previewKey && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+              <p role="status" className="flex-1 text-sm text-amber-900">تعذّر تحميل المعاينة. يمكنك المحاولة مجددًا أو تنزيل الملف من التفاصيل.</p>
+              <button type="button" className="min-h-11 rounded-lg border border-amber-300 px-3 text-sm font-semibold text-amber-900"
+                onClick={() => setPreviewAttempt(attempt => attempt + 1)}>إعادة تحميل المعاينة</button>
+            </div>}
+
+            {canOpenProjects && previewUrl && (previewAsset.mediaType === 'VIDEO' || previewAsset.mediaType === 'AUDIO') &&
+              <AddMediaToProject key={'project:' + previewAsset.id} source={{ source: 'library', mediaId: previewAsset.id }} durationSeconds={previewAsset.durationSeconds} />}
+
+            <MediaEditorialPanel key={'editorial:' + previewAsset.id} asset={previewAsset} player={previewPlayer} canEdit={canUpload} canManageRights={canApproveVideo}
               onQuote={canQuote ? segment => setQuote({ asset: previewAsset, segment }) : undefined}
               onSave={async patch => {
                 const current = apiService.getMedia().find(asset => asset.id === previewAsset.id);

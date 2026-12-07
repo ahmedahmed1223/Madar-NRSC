@@ -124,3 +124,46 @@ test('cancel closes private and shared project creation without saving', async (
     expect(createdOnArchive).toBe(0);
   } finally { await close(); }
 });
+
+test('adds a library excerpt to a versioned private project without losing filtered results', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const headers = { 'X-NRCS-Client': 'web' };
+  const project = '/api/v1/media-projects/library-excerpt-project';
+  const id = 'library-excerpt-fixture';
+  const title = 'مادة المراجعة الميدانية';
+  try {
+    const saved = await page.request.put(project, { headers, data: { title: 'مونتاج المساء الميداني', version: 0, clips: [] } });
+    expect(saved.ok()).toBe(true);
+    const media = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [{
+      c: 'media', id, op: 'upsert', d: { title, fileName: title + '.mp4',
+        url: 'https://media.example.test/excerpt.mp4', mediaType: 'VIDEO', durationSeconds: 12, tags: ['ميداني'] },
+    }] } });
+    expect((await media.json()).results[0].ok).toBe(true);
+    await page.goto('/media');
+    const search = page.getByRole('searchbox', { name: /البحث في مكتبة الوسائط/ });
+    await search.fill(title);
+    const tile = page.getByRole('button', { name: 'معاينة المادة: ' + title, exact: true });
+    await tile.click();
+    const preview = page.getByRole('dialog', { name: 'معاينة المادة: ' + title, exact: true });
+    await preview.getByRole('button', { name: 'إضافة إلى مشروع مونتاج', exact: true }).click({ timeout: 4000 });
+    const editor = preview.getByRole('form', { name: 'إضافة مقطع إلى مشروع خاص' });
+    await editor.getByRole('combobox', { name: 'المشروع الخاص' }).selectOption('library-excerpt-project');
+    await editor.getByRole('spinbutton', { name: 'البداية بالثواني' }).fill('2');
+    await editor.getByRole('spinbutton', { name: 'النهاية بالثواني' }).fill('7');
+    const changed = await page.request.put(project, { headers, data: { title: 'مونتاج المساء الميداني', version: 1, clips: [] } });
+    expect(changed.ok()).toBe(true);
+    await editor.getByRole('button', { name: 'إضافة المقطع', exact: true }).click();
+    await expect(editor.getByRole('alert')).toContainText('تغيّر المشروع');
+    await editor.getByRole('button', { name: 'إعادة تحميل المشاريع' }).click();
+    await expect(editor.getByRole('spinbutton', { name: 'النهاية بالثواني' })).toHaveValue('7');
+    await editor.getByRole('button', { name: 'إضافة المقطع', exact: true }).click();
+    await expect(preview.getByRole('status').filter({ hasText: 'أُضيف المقطع إلى «مونتاج المساء الميداني».' })).toBeVisible();
+    const list = await (await page.request.get('/api/v1/media-projects')).json();
+    expect(list.items.find((entry: { id: string }) => entry.id === 'library-excerpt-project')).toMatchObject({
+      version: 3, clips: [{ mediaId: id, source: 'library', startMs: 2000, endMs: 7000 }],
+    });
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveValue(title);
+    await expect(tile).toBeFocused();
+  } finally { await close(); }
+});

@@ -5,7 +5,7 @@ import { addDaysIso } from '../../shared/dates';
 
 export interface OverviewSection {
   id: 'tasks' | 'cards' | 'bulletins' | 'programs' | 'work-log';
-  rows: { label: string; count: number; detail: string; tone?: 'warning' }[];
+  rows: { label: string; count: number; detail: string; tone?: 'warning'; path?: string }[];
 }
 const labels = {
   tasks: { name: 'المهام', icon: ListChecks, link: 'فتح المهام' },
@@ -54,6 +54,7 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
   ] : section.rows;
   const max = Math.max(1, ...rows.map(row => row.count));
   const active = rows.find(row => row.label === highlight);
+  const activePath = active?.path;
   return <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="operational-overview-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="operational-overview-title" className="flex items-center gap-2 font-bold text-slate-900">
@@ -101,6 +102,8 @@ export function OperationalOverview({ sections, today, canReviewWorkLog, canOpen
       {active && <><strong>{active.label}</strong> · {active.detail}</>}
     </p>
     <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-2">
+      {activePath && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded bg-blue-50 px-3 text-sm font-bold text-blue-800 hover:bg-blue-100"
+        onClick={() => onNavigate(activePath)}>عرض سجلات المؤشر <ArrowUpLeft className="size-4" aria-hidden /></button>}
       {(section.id !== 'work-log' || canOpenPersonalLog) && <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded px-2 text-sm font-bold text-blue-700 hover:bg-blue-50"
         onClick={() => onNavigate(section.id)}>{labels[section.id].link} <ArrowUpLeft className="size-4" aria-hidden /></button>}
       {section.id === 'work-log' && canReviewWorkLog && <button type="button" className="min-h-11 rounded px-2 text-sm font-bold text-blue-700 hover:bg-blue-50"

@@ -15,6 +15,7 @@ import { episodeReadiness } from '../shared/production';
 import { episodeStudioBookings, episodeStudioSlot } from '../shared/productionWorkQueues';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { departmentName } from '../shared/departments';
+import { stationsOf } from '../shared/stations';
 import { BookingForm } from '../components/planning/BookingForm';
 import { ProductionFollowUp } from '../components/common/ProductionFollowUp';
 import { ProductionAssignmentForm } from '../components/bulletins/AssignmentForm';
@@ -80,6 +81,10 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
   // Hold the episode's edit lock while this workspace is open so colleagues cannot save over it.
   const lock = useEditLock('episodes', episode.id, mayEditRundown || mayEditQuestions);
   const lockedByOther = lock.status === 'locked';
+  const users = apiService.getUsers();
+  const stations = stationsOf(apiService.getSettings());
+  const staffStation = (userId?: string) => stations.find(station => station.id === users.find(user => user.id === userId)?.stationId)?.name;
+  const lockStation = staffStation(lock.holder?.userId);
   const canEditEpisode = mayEditEpisode && !lockedByOther;
   const canEditRundown = mayEditRundown && !lockedByOther;
   const canEditQuestions = mayEditQuestions && !lockedByOther;
@@ -183,8 +188,9 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
     });
   };
   const checkReadiness = () => {
+    setActiveTab('RUNDOWN');
     setShowBlockers(true);
-    document.getElementById('episode-readiness')?.focus();
+    requestAnimationFrame(() => document.getElementById('episode-readiness')?.focus());
   };
   const preparationSteps = [
     { label: 'الفكرة', detail: episode.brief?.idea ? 'موجز الفكرة مسجل' : 'راجع موجز الحلقة', action: () => openPreparationTab('PLAN') },
@@ -247,6 +253,88 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
     } finally { savingScriptRef.current = false; setSavingScript(false); }
   };
 
+  const readinessPanel = (
+      <section id="episode-readiness" tabIndex={-1} aria-label="قائمة تحضير الحلقة" className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600">
+        <h2 className="text-sm font-bold text-slate-900 mb-3">قائمة تحضير الحلقة</h2>
+        <ul className="divide-y divide-slate-200 text-sm">
+        <li className="py-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-slate-800">
+              جاهزية البث: {readiness.readySegments} من {countLabel(readiness.total, EP_NOUNS.segment)} جاهزة
+            </h3>
+            <p className="text-2xs text-slate-500 mt-0.5">
+              {readiness.ready
+                ? 'كل الأقسام سلّمت المواد المطلوبة.'
+                : readiness.total === 0
+                ? 'أضف فقرات الرانداون أولاً.'
+                : `بانتظار التحرير أو المونتاج أو الأقسام الأخرى: ${countLabel(readiness.blockers.length, EP_NOUNS.item)}.`}
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="h-2 w-28 max-w-full rounded-full bg-slate-200 overflow-hidden" aria-hidden>
+              <div className={`h-full ${readiness.ready ? 'bg-emerald-500' : 'bg-amber-500'}`} style={{ width: `${readiness.total ? (readiness.readySegments / readiness.total) * 100 : 0}%` }} />
+            </div>
+            {readiness.blockers.length > 0 && (
+              <button type="button" onClick={() => setShowBlockers((v) => !v)} aria-expanded={showBlockers} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">
+                {showBlockers ? 'إخفاء النواقص' : 'عرض النواقص'}
+              </button>
+            )}
+          </div>
+        </div>
+        {showBlockers && readiness.blockers.length > 0 && (
+          <ul className="mt-3 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-1.5 text-xs">
+            {readiness.blockers.map((b, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-amber-50/70 border border-amber-200">
+                <span className="font-bold text-slate-800 break-words min-w-0">{b.segmentTitle}</span>
+                <span className="text-amber-800">{b.detail}</span>
+                <span className="text-xs text-slate-600">المسؤول: {departmentName(b.departmentId)}{requests.filter(r => r.link?.segmentId === b.segmentId && r.departmentId === b.departmentId && ['OPEN', 'ACCEPTED'].includes(r.status)).map(r => [r.assigneeName || r.addressedToName, staffStation(r.assigneeId || r.addressedToId)].filter(Boolean).join(' · ')).filter(Boolean).filter((name, i, all) => all.indexOf(name) === i).map(name => `، ${name}`).join('')}</span>
+                <button type="button" aria-label={`معالجة النقص: ${b.segmentTitle} - ${b.label}`} onClick={() => resolveBlocker(b)} className="min-h-11 mr-auto px-3 text-blue-700 font-semibold hover:underline">معالجة النقص</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        </li>
+        <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
+          <div>
+            <h3 className="font-bold text-slate-800">خطة الوقت</h3>
+            <p className="text-xs text-slate-600">{slotSeconds > 0 && readiness.total > 0 ? `${minutesOf(plannedSeconds, slotSeconds)} · ${timingOk ? 'ضمن المدة المخططة' : gap.text}` : 'بانتظار تحديد مدة الحلقة وإضافة الفقرات'}</p>
+          </div>
+          <button type="button" onClick={() => openPreparationTab('RUNDOWN')} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">مراجعة الرانداون</button>
+        </li>
+        <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
+          <div className="min-w-0">
+            <h3 className="font-bold text-slate-800">الضيوف</h3>
+            <p className="text-xs text-slate-600">{!guestCount ? 'لا يوجد ضيوف مدرجون' : guestWait || readiness.warnings.length ? 'توجد حجوزات أو تجهيزات تحتاج متابعة' : 'لا توجد متابعة معلّقة للضيوف'}</p>
+            {readiness.warnings.length > 0 && <ul className="mt-1 space-y-1 text-xs text-amber-800 break-words">{readiness.warnings.map((warning, index) => <li key={index}>{warning.guestName}: {warning.detail}</li>)}</ul>}
+          </div>
+          <button type="button" onClick={() => openPreparationTab('GUESTS')} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">متابعة الضيوف</button>
+        </li>
+        <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
+          <div className="min-w-0">
+            <h3 className="font-bold text-slate-800">حجز الاستوديو</h3>
+            {studioTimingMismatch && <p className="text-xs font-semibold text-amber-800">وقت بدء الحلقة خارج الحجوزات المؤكدة. راجع موعد الاستديو.</p>}
+            {!canSeeBookings ? <p className="text-xs text-slate-600">تحتاج صلاحية عرض الحجوزات.</p> : studioBookings.length === 0 ? <p className="text-xs text-slate-600">لا يوجد حجز استوديو مرتبط بالحلقة.</p> : (
+              <ul className="mt-1 space-y-1 text-xs text-slate-600">
+                {studioBookings.map(item => {
+                  const owner = apiService.getUsers().find(user => user.id === (item.assigneeId || item.bookedById))?.fullName || item.bookedByName;
+                  const canEditBooking = canBook && (RbacService.hasPermission(currentUser, 'resources.manage') || item.bookedById === currentUser.id);
+                  return (
+                    <li key={item.id} className="flex flex-wrap items-center gap-x-2 break-words">
+                      <span>{resources.find(resource => resource.id === item.resourceId)?.name} · {new Date(item.start).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })} · {dataStore.hasPendingWrite('bookings', item.id) ? 'بانتظار تأكيد الخادم' : bookingStatusOf(item.status).name}{owner ? ` · ${owner}` : ''}</span>
+                      {canEditBooking && <button type="button" className="min-h-11 font-bold text-blue-700 hover:underline" onClick={() => setBooking({ data: item, studioOnly: true })}>تعديل حجز الاستديو</button>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          {canBook && <button type="button" onClick={() => openBooking(true)} className="min-h-11 inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 hover:underline"><CalendarPlus className="w-4 h-4" />حجز استوديو</button>}
+        </li>
+        </ul>
+      </section>
+  );
+
   return (
     <div className="space-y-6">
       {/* Contextual Navigation Breadcrumbs */}
@@ -275,7 +363,7 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
           <div className="flex items-center gap-2.5">
             <Lock className="w-5 h-5 text-amber-700 shrink-0" />
             <div>
-              <strong className="text-xs font-bold block">هذه الحلقة قيد التحرير الآن لدى {lock.holder.userName}</strong>
+              <strong className="text-xs font-bold block">هذه الحلقة قيد التحرير الآن لدى {lock.holder.userName}{lockStation && ` · ${lockStation}`}</strong>
               <span className="text-2xs text-amber-700">يمكنك المتابعة للقراءة فقط، وستُتاح الكتابة تلقائياً عند إغلاقه لمساحة العمل.</span>
             </div>
           </div>
@@ -445,19 +533,24 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
       )}
 
       {activeTab === 'RUNDOWN' && (
-        <RundownTable
-          userId={currentUser.id}
-          segments={episode.rundown || []}
-          plannedDurationMinutes={episode.durationMinutes}
-          onUpdateRundown={onUpdateRundown}
-          guests={allGuests}
-          newsList={allNews}
-          defaultPresenter={episode.presenterName}
-          canEdit={canEditRundown}
-          episodeId={episode.id}
-          topics={episode.topics || []}
-          focusSegment={focusSegment}
-        />
+        <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,3fr)_minmax(14rem,1fr)]">
+          <div className="min-w-0 xl:order-2">{readinessPanel}</div>
+          <div className="min-w-0">
+            <RundownTable
+              userId={currentUser.id}
+              segments={episode.rundown || []}
+              plannedDurationMinutes={episode.durationMinutes}
+              onUpdateRundown={onUpdateRundown}
+              guests={allGuests}
+              newsList={allNews}
+              defaultPresenter={episode.presenterName}
+              canEdit={canEditRundown}
+              episodeId={episode.id}
+              topics={episode.topics || []}
+              focusSegment={focusSegment}
+            />
+          </div>
+        </div>
       )}
 
       {activeTab === 'QUESTIONS' && <EpisodeQuestionsPanel episode={episode} canEdit={canEditQuestions} onSaveEpisode={onSaveEpisode} focusSegment={focusSegment} />}
@@ -607,85 +700,7 @@ export const EpisodeWorkspaceView: React.FC<EpisodeWorkspaceViewProps> = ({
           </li>)}
         </ol>
       </details>
-      <section id="episode-readiness" tabIndex={-1} aria-label="قائمة تحضير الحلقة" className="p-4 rounded-2xl border bg-white border-slate-200">
-        <h2 className="text-sm font-bold text-slate-900 mb-3">قائمة تحضير الحلقة</h2>
-        <ul className="divide-y divide-slate-200 text-sm">
-        <li className="py-2">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold text-slate-800">
-              جاهزية البث: {readiness.readySegments} من {countLabel(readiness.total, EP_NOUNS.segment)} جاهزة
-            </h3>
-            <p className="text-2xs text-slate-500 mt-0.5">
-              {readiness.ready
-                ? 'كل الأقسام سلّمت المواد المطلوبة.'
-                : readiness.total === 0
-                ? 'أضف فقرات الرانداون أولاً.'
-                : `بانتظار التحرير أو المونتاج أو الأقسام الأخرى: ${countLabel(readiness.blockers.length, EP_NOUNS.item)}.`}
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="w-40 h-2 rounded-full bg-slate-200 overflow-hidden" aria-hidden>
-              <div className={`h-full ${readiness.ready ? 'bg-emerald-500' : 'bg-amber-500'}`} style={{ width: `${readiness.total ? (readiness.readySegments / readiness.total) * 100 : 0}%` }} />
-            </div>
-            {readiness.blockers.length > 0 && (
-              <button type="button" onClick={() => setShowBlockers((v) => !v)} aria-expanded={showBlockers} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">
-                {showBlockers ? 'إخفاء النواقص' : 'عرض النواقص'}
-              </button>
-            )}
-          </div>
-        </div>
-        {showBlockers && readiness.blockers.length > 0 && (
-          <ul className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-1.5 text-xs">
-            {readiness.blockers.map((b, i) => (
-              <li key={i} className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-amber-50/70 border border-amber-200">
-                <span className="font-bold text-slate-800 break-words min-w-0">{b.segmentTitle}</span>
-                <span className="text-amber-800">{b.detail}</span>
-                <span className="text-xs text-slate-600">المسؤول: {departmentName(b.departmentId)}{requests.filter(r => r.link?.segmentId === b.segmentId && r.departmentId === b.departmentId && ['OPEN', 'ACCEPTED'].includes(r.status)).map(r => r.assigneeName || r.addressedToName).filter(Boolean).filter((name, i, all) => all.indexOf(name) === i).map(name => `، ${name}`).join('')}</span>
-                <button type="button" aria-label={`معالجة النقص: ${b.segmentTitle} - ${b.label}`} onClick={() => resolveBlocker(b)} className="min-h-11 mr-auto px-3 text-blue-700 font-semibold hover:underline">معالجة النقص</button>
-              </li>
-            ))}
-          </ul>
-        )}
-        </li>
-        <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
-          <div>
-            <h3 className="font-bold text-slate-800">خطة الوقت</h3>
-            <p className="text-xs text-slate-600">{slotSeconds > 0 && readiness.total > 0 ? `${minutesOf(plannedSeconds, slotSeconds)} · ${timingOk ? 'ضمن المدة المخططة' : gap.text}` : 'بانتظار تحديد مدة الحلقة وإضافة الفقرات'}</p>
-          </div>
-          <button type="button" onClick={() => openPreparationTab('RUNDOWN')} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">مراجعة الرانداون</button>
-        </li>
-        <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
-          <div className="min-w-0">
-            <h3 className="font-bold text-slate-800">الضيوف</h3>
-            <p className="text-xs text-slate-600">{!guestCount ? 'لا يوجد ضيوف مدرجون' : guestWait || readiness.warnings.length ? 'توجد حجوزات أو تجهيزات تحتاج متابعة' : 'لا توجد متابعة معلّقة للضيوف'}</p>
-            {readiness.warnings.length > 0 && <ul className="mt-1 space-y-1 text-xs text-amber-800 break-words">{readiness.warnings.map((warning, index) => <li key={index}>{warning.guestName}: {warning.detail}</li>)}</ul>}
-          </div>
-          <button type="button" onClick={() => openPreparationTab('GUESTS')} className="min-h-11 text-xs font-bold text-blue-700 hover:underline">متابعة الضيوف</button>
-        </li>
-        <li className="py-2 flex flex-wrap items-center justify-between gap-x-3">
-          <div className="min-w-0">
-            <h3 className="font-bold text-slate-800">حجز الاستوديو</h3>
-            {studioTimingMismatch && <p className="text-xs font-semibold text-amber-800">وقت بدء الحلقة خارج الحجوزات المؤكدة. راجع موعد الاستديو.</p>}
-            {!canSeeBookings ? <p className="text-xs text-slate-600">تحتاج صلاحية عرض الحجوزات.</p> : studioBookings.length === 0 ? <p className="text-xs text-slate-600">لا يوجد حجز استوديو مرتبط بالحلقة.</p> : (
-              <ul className="mt-1 space-y-1 text-xs text-slate-600">
-                {studioBookings.map(item => {
-                  const owner = apiService.getUsers().find(user => user.id === (item.assigneeId || item.bookedById))?.fullName || item.bookedByName;
-                  const canEditBooking = canBook && (RbacService.hasPermission(currentUser, 'resources.manage') || item.bookedById === currentUser.id);
-                  return (
-                    <li key={item.id} className="flex flex-wrap items-center gap-x-2 break-words">
-                      <span>{resources.find(resource => resource.id === item.resourceId)?.name} · {new Date(item.start).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' })} · {dataStore.hasPendingWrite('bookings', item.id) ? 'بانتظار تأكيد الخادم' : bookingStatusOf(item.status).name}{owner ? ` · ${owner}` : ''}</span>
-                      {canEditBooking && <button type="button" className="min-h-11 font-bold text-blue-700 hover:underline" onClick={() => setBooking({ data: item, studioOnly: true })}>تعديل حجز الاستديو</button>}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-          {canBook && <button type="button" onClick={() => openBooking(true)} className="min-h-11 inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 hover:underline"><CalendarPlus className="w-4 h-4" />حجز استوديو</button>}
-        </li>
-        </ul>
-      </section>
+      {activeTab !== 'RUNDOWN' && readinessPanel}
 
       <div className="space-y-2">
         <ProductionAssignmentForm target={{ kind: 'EPISODE', id: episode.id, title: episode.title, segments: episode.rundown || episode.rundownSegments }} />

@@ -50,7 +50,7 @@ import { NewsroomIntercomDrawer } from './components/common/NewsroomIntercomDraw
 import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
 import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsModal';
 import { isEditingTarget, matchesShortcutKey } from './shared/keyboard';
-import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle } from './services/router';
+import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle, type WorkQueue } from './services/router';
 import { workspaceLayoutFor } from './shared/workspaceLayout';
 import { browserAddress, writeBrowserHistory } from './services/browserHistory';
 import { navigateTo, routeChanged, setupCommand, type SetupCommand } from './services/uiEvents';
@@ -117,12 +117,16 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   }, []);
   /** Item opened from a notification link (wire, diary entry, booking). */
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [queueRoute, setQueueRoute] = useState<{ view: string; queue: WorkQueue }>();
+  const workQueue = queueRoute?.view === activeNav ? queueRoute.queue : undefined;
+  const clearWorkQueue = () => setQueueRoute(undefined);
   const [createTarget, setCreateTarget] = useState<'programs' | 'episodes' | 'tasks' | 'cards' | null>(null);
   const clearCreateTarget = useCallback(() => setCreateTarget(null), []);
   const openCreate = (target: NonNullable<typeof createTarget>, programId: string | null = null) => {
     if (target === 'episodes') setFilterProgramId(programId);
     if (target === 'programs') setEditProgramId(null);
     setFocusId(null);
+    clearWorkQueue();
     setCreateTarget(target);
     setActiveNav(target);
   };
@@ -416,6 +420,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       confirmPermissionNavigation(() => openLinkRef.current(nav));
       return;
     }
+    setQueueRoute(route.workQueue ? { view, queue: route.workQueue } : undefined);
     setFocusId(view === 'users' ? (userSessionsTarget ? 'sessions' : null) : id);
     if (view === 'requests') setRequestSegmentId(route.requestSegmentId);
     if (view === 'episodes' && !id) setFilterProgramId(route.episodeProgramId || null);
@@ -793,6 +798,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     bulletinStoryId,
     episodeProgramId: filterProgramId,
     requestSegmentId,
+    workQueue,
     airShowId: activeNav === 'studio-screen' ? studioEpisodeId : onAirShowId,
     focusId,
   });
@@ -946,6 +952,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           {/* Topbar */}
           <Topbar
             currentUser={currentUser}
+            activeScreen={activeNav}
             onLogout={onLogout}
             onChangePassword={onChangePassword}
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
@@ -1230,7 +1237,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
             {activeNav === 'tasks' && (
               <TasksView
-                focusId={focusId}
+                focusId={focusId} workQueue={workQueue} onClearQueue={clearWorkQueue}
                 onClearFocus={() => setFocusId(null)}
                 tasks={tasks}
                 currentUser={currentUser}
@@ -1391,7 +1398,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'studio-screen' && <StudioScreenView currentUser={currentUser} selectedShowId={studioEpisodeId} onSelectShow={setStudioEpisodeId} />}
 
             {activeNav === 'help' && (
-              <HelpView currentUser={currentUser} onOpenWhatsNew={() => setActiveNav('whats-new')} onOpenShortcuts={() => setIsKeyboardShortcutsOpen(true)} />
+              <HelpView key={focusId ?? 'index'} articleId={focusId} currentUser={currentUser} onOpenWhatsNew={() => setActiveNav('whats-new')} onOpenShortcuts={() => setIsKeyboardShortcutsOpen(true)} />
             )}
 
             {activeNav === 'guide' && <GuideView currentUser={currentUser} focusId={focusId} onFocus={setFocusId} />}
@@ -1402,7 +1409,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'messages' && <MessagesView currentUser={currentUser} users={allUsers} channel={focusId} onChannel={setFocusId} onOpenLink={openLink} />}
 
             {activeNav === 'cards' && (
-              <ProductionCardsView currentUser={currentUser} users={allUsers} focusId={focusId} onFocus={setFocusId} onOpenNews={handleEditNewsClick} onOpenEpisode={handleSelectEpisode} openNewRequest={createTarget === 'cards'} onOpenNewHandled={clearCreateTarget} />
+              <ProductionCardsView workQueue={workQueue} onClearQueue={clearWorkQueue} currentUser={currentUser} users={allUsers} focusId={focusId} onFocus={setFocusId} onOpenNews={handleEditNewsClick} onOpenEpisode={handleSelectEpisode} openNewRequest={createTarget === 'cards'} onOpenNewHandled={clearCreateTarget} />
             )}
 
             {activeNav === 'workload' && (

@@ -50,9 +50,23 @@ interface Props {
   /** Story to edit, or a new-story draft (no id yet). */
   story: Partial<BulletinStory> | null;
   currentUser: User;
+  focusIssue?: string;
   onClose: () => void;
   onSaved?: (text: string) => void;
 }
+
+const ISSUE_FIELDS: Record<string, string> = {
+  SCRIPT: '#story-script',
+  DURATION: '#story-manual-seconds, #story-clip-seconds, #story-script',
+  VIDEO: '#story-media',
+  MEDIA_REVIEW: '#story-media',
+  MEDIA_RIGHTS: '#story-media',
+  APPROVAL: '#story-approval',
+  EMBARGO: '#story-source',
+  SOURCE_CHANGED: '#story-source',
+  SOURCE_DELETED: '#story-source',
+  PRESENTER: '#story-presenter input',
+};
 
 const STATUS_TONE: Record<string, string> = {
   DRAFT: 'bg-slate-100 text-slate-600',
@@ -80,7 +94,7 @@ function hasStoryApproval(story: BulletinStory | undefined, stepId: string, user
     !!story.approvals?.some(approval => approval.stepId === stepId && approval.byId === userId);
 }
 
-export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onClose, onSaved }) => {
+export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, focusIssue, onClose, onSaved }) => {
   const isOpen = !!story;
   const isNew = !story?.id;
   const [base, setBase] = useState<EntityRow | null>(null);
@@ -114,6 +128,19 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [initialized, setInitialized] = useState('');
+  const editorForm = useRef<HTMLFormElement>(null);
+  const storyId = story?.id;
+  useEffect(() => {
+    if (!focusIssue || !storyId || initialized !== storyId) return;
+    const field = ISSUE_FIELDS[focusIssue];
+    if (!field) return;
+    const frame = requestAnimationFrame(() => {
+      const target = editorForm.current?.querySelector<HTMLElement>(field);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusIssue, initialized, storyId]);
   const graphicsRequestId = useRef<string | undefined>(undefined);
   const [sourceSnapshot, setSourceSnapshot] = useState<string | undefined>();
   const [comparison, setComparison] = useState<{ script: string; stamp: string } | null>(null);
@@ -327,6 +354,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
           }}
           aria-keyshortcuts="Control+S Meta+S Control+Enter Meta+Enter"
           className="space-y-4"
+          ref={editorForm}
           data-testid="story-editor"
         >
           <fieldset disabled={saving} className="space-y-4 [&_button]:min-h-11">
@@ -357,7 +385,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
           </section>}
 
           {newsChanged && (
-            <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 rounded-xl p-3">
+            <div id="story-source" tabIndex={-1} role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 rounded-xl p-3">
               <span className="flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4" /> تحدّث الخبر في غرفة الأخبار بعد إضافته للنشرة.
               </span>
@@ -367,6 +395,12 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
                 </button>
               )}
             </div>
+          )}
+          {!newsChanged && focusIssue && ISSUE_FIELDS[focusIssue] === '#story-source' && (
+            <p id="story-source" tabIndex={-1} className="rounded-xl border border-slate-200 p-3 text-xs text-slate-700">
+              {focusIssue === 'EMBARGO' ? 'الخبر الأصلي تحت حظر النشر. راجع حالة المصدر قبل البث.' :
+                focusIssue === 'SOURCE_DELETED' ? 'الخبر الأصلي محذوف. راجع ارتباط هذه القصة بالمصدر.' : 'راجع حالة الخبر الأصلي.'}
+            </p>
           )}
           {comparison && <section aria-label="مقارنة نص الخبر" className="border-y border-slate-200 py-3 space-y-3">
             <div className="grid sm:grid-cols-2 gap-3">
@@ -397,7 +431,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
               عنوان القصة (Slug) *
               <input id="story-slug" data-autofocus required readOnly={!canEdit} value={slug} onChange={(e) => setSlug(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-bold" />
             </label>
-            <label className="block text-xs font-bold text-slate-700">
+            <label id="story-presenter" className="block text-xs font-bold text-slate-700">
               المذيع
               <ProductionNameField kind="PRESENTER" label="المذيع" fallbackNames={bulletin.anchors} readOnly={!canEdit} value={anchorName} placeholder={bulletin.anchors[0] || ''} onChange={setAnchorName} className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs" />
             </label>
@@ -453,7 +487,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
           )}
 
           {meta.clip && (
-            <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+            <div id="story-media" tabIndex={-1} className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                   <Film className="w-4 h-4 text-blue-600" /> اللقطة / الفيديو
@@ -557,7 +591,7 @@ export const StoryEditor: React.FC<Props> = ({ bulletin, story, currentUser, onC
 
           {story.id && <ReviewThreads collection="bulletinStories" entityId={story.id} title={story.slug} text={script} version={story.updatedAt || 'legacy'} canPost={canEdit && !saving} />}
           <FormSaveBar draft={recovery} error={error ?? undefined} saving={saving}>
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div id="story-approval" tabIndex={-1} className="flex min-w-0 flex-wrap items-center gap-2">
               {canEdit && status === 'DRAFT' && (
                 <button type="button" onClick={() => save('READY')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold">
                   <Send className="w-4 h-4" /> حفظ وإرسال للاعتماد

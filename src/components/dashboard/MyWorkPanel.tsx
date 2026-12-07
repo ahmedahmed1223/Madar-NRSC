@@ -1,10 +1,11 @@
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
 import { awaitsMyReview } from '../../shared/newsWorkflow';
 import React, { useState } from 'react';
-import { ArrowUp, ArrowDown, Settings2, CalendarDays, CloudUpload, Radio, AtSign, CheckSquare, ClipboardList, FileEdit, FileSearch, FileText, Inbox, Send, Tv, UserCheck, type LucideIcon } from 'lucide-react';
+import { Settings2, CalendarDays, CloudUpload, Radio, AtSign, CheckSquare, ClipboardList, FileEdit, FileSearch, FileText, Inbox, Send, Tv, UserCheck, type LucideIcon } from 'lucide-react';
 import { useWorkSections } from '../../hooks/useWorkSections';
 import { orderWorkSections, stationWorkDay } from '../../shared/myWork';
-import { sanitizeWorkSections, type WorkSectionKey } from '../../shared/workContext';
+import type { WorkSectionKey } from '../../shared/workContext';
+import { WorkSectionPreferencesDrawer, workSectionControlsId } from './WorkSectionPreferencesDrawer';
 import type { EditorialTask, Episode, NewsItem, User } from '../../types';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
@@ -336,7 +337,7 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
   const sections: (Omit<CardProps, 'testId'> & { key: WorkSectionKey; enabled: boolean; mandatory?: boolean })[] = [
     { key: 'my-news', title: 'أخباري قيد العمل', icon: FileEdit, rows: myNews, empty: 'لا توجد مسودات أو أخبار معادة إليك', more: () => onNavigate('news'), enabled: canOpen('news') && RbacService.hasPermission(currentUser, 'news.create') },
     { key: 'my-review', title: 'بانتظار مراجعتي', icon: FileSearch, rows: toReview, empty: 'لا أخبار تنتظر المراجعة', more: () => onNavigate('news'), enabled: canOpen('news') && canReview },
-    { key: 'my-tasks', title: 'مهامي', icon: CheckSquare, rows: myTasks, empty: 'لا مهام مفتوحة مسندة إليك', more: () => onNavigate('tasks'), enabled: canOpen('tasks') },
+    { key: 'my-tasks', title: 'مهامي', icon: CheckSquare, rows: myTasks, empty: 'لا مهام مفتوحة مسندة إليك', more: () => onNavigate('/tasks?queue=mine'), enabled: canOpen('tasks') },
     { key: 'my-personal-tasks', title: 'مهامي الشخصية', icon: CheckSquare, rows: personalTaskRows, empty: 'لا توجد مهام شخصية مفتوحة', more: () => onNavigate('personal-tasks'), enabled: canOpen('personal-tasks') },
     { key: 'my-personal-notes', title: 'ملاحظاتي', icon: FileText, rows: personalNoteRows, empty: 'لا توجد ملاحظات محفوظة', more: () => onNavigate('personal-notes'), enabled: canOpen('personal-notes') },
     { key: 'my-dept-requests', title: `طلبات واردة لقسم ${departmentName(myDept)}`, icon: Inbox, rows: deptInbox, empty: 'لا طلبات مفتوحة لقسمك', more: () => onNavigate('requests'), enabled: canOpen('requests') && (!isManager || deptInbox.length > 0), mandatory: deptInbox.some(r => r.tone === 'red') },
@@ -352,20 +353,8 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
     .map(section => ({ ...section, testId: section.key }));
   const busy = visibleCards.filter(card => card.rows.length > 0);
   const idle = visibleCards.filter(card => card.rows.length === 0);
-  const move = (key: WorkSectionKey, direction: -1 | 1) => {
-    const order = [...preferences.order];
-    const index = order.indexOf(key);
-    const visibleIndex = ordered.findIndex(section => section.key === key);
-    const neighbor = ordered[visibleIndex + direction];
-    if (!neighbor) return;
-    const target = order.indexOf(neighbor.key);
-    [order[index], order[target]] = [order[target], order[index]];
-    savePreferences({ ...preferences, order });
-  };
-
   return (
     <section aria-labelledby="my-work-title" data-testid="my-work" className="space-y-3">
-      <IncomingHandovers currentUser={currentUser} onNavigate={onNavigate} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 id="my-work-title" className="text-base font-bold text-slate-900">عملي</h2>
@@ -393,28 +382,13 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
               {myDuty ? `مناوب الآن · ${myDuty.shiftLabel ?? shiftName(myDuty.shift)}${myDuty.isLead ? ' (رئيس المناوبة)' : ''}` : 'لست ضمن المناوبة الحالية'}
             </button>
           )}
-          <button type="button" aria-expanded={customizing} aria-controls={customizing ? 'work-section-controls' : undefined} onClick={() => setCustomizing(value => !value)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          <button type="button" aria-haspopup="dialog" aria-controls={customizing ? workSectionControlsId : undefined} onClick={event => { event.currentTarget.focus({ preventScroll: true }); setCustomizing(true); }} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
             <Settings2 className="size-4" aria-hidden="true" />
             تخصيص عملي
           </button>
         </div>
       </div>
-      {customizing && <div id="work-section-controls" className="border-y border-slate-200 py-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 py-1">
-          <p className="text-xs text-slate-600">يرتبط ترتيب الأقسام وظهورها بحسابك.</p>
-          <button type="button" onClick={() => void savePreferences(sanitizeWorkSections(null))} className="min-h-11 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-blue-700">استعادة الترتيب الافتراضي</button>
-        </div>
-        {preferenceStatus.pending && <p role="status" className="text-xs text-slate-600">بانتظار تأكيد حفظ تخصيص عملي.</p>}
-        {preferenceStatus.error && <p role="alert" className="text-xs text-rose-800">{preferenceStatus.error}</p>}
-        {ordered.map(section => <div key={section.key} className="flex flex-wrap items-center justify-between gap-2 py-1">
-          <label className="inline-flex items-center gap-2 min-h-11 text-xs text-slate-700"><input type="checkbox" aria-label={`عرض ${section.title}`} checked={section.mandatory || !preferences.hidden.includes(section.key)} disabled={section.mandatory} aria-describedby={section.mandatory ? `work-warning-${section.key}` : undefined} onChange={event => savePreferences({ ...preferences, hidden: event.target.checked ? preferences.hidden.filter(key => key !== section.key) : [...preferences.hidden, section.key] })} />{section.title}</label>
-          {section.mandatory && <span id={`work-warning-${section.key}`} className="text-xs text-amber-800">يتضمن تنبيهات تشغيلية ولا يمكن إخفاؤه الآن</span>}
-          <div className="inline-flex gap-1">
-            <button type="button" aria-label={`تقديم ${section.title}`} title={`تقديم ${section.title}`} disabled={ordered[0]?.key === section.key} onClick={() => move(section.key, -1)} className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-slate-300 disabled:opacity-40"><ArrowUp className="w-4 h-4" /></button>
-            <button type="button" aria-label={`تأخير ${section.title}`} title={`تأخير ${section.title}`} disabled={ordered[ordered.length - 1]?.key === section.key} onClick={() => move(section.key, 1)} className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-slate-300 disabled:opacity-40"><ArrowDown className="w-4 h-4" /></button>
-          </div>
-        </div>)}
-      </div>}
+      <IncomingHandovers currentUser={currentUser} onNavigate={onNavigate} />
       {busy.length > 0 && (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-x-4 gap-y-3">
           {busy.map(({ key, ...card }) => <Card key={key} {...card} />)}
@@ -422,6 +396,8 @@ const MyWorkPanelContent: React.FC<MyWorkPanelProps> = ({ currentUser, newsList,
       )}
       {idle.length > 0 && <NothingWaiting cards={idle} after={busy.length > 0} />}
       {!visibleCards.length && <p className="border-y border-slate-200 py-3 text-sm text-slate-600">اختر الأقسام التي تريد عرضها من «تخصيص عملي».</p>}
+      <WorkSectionPreferencesDrawer open={customizing} onClose={() => setCustomizing(false)} sections={ordered}
+        preferences={preferences} save={savePreferences} status={preferenceStatus} />
     </section>
   );
 };

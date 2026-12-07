@@ -43,6 +43,12 @@ test('المحددات expose scoped progress, records, archive and revision-awa
     await page.getByRole('combobox', { name: 'تجميع السجلات' }).selectOption('station');
     await expect(page.getByRole('heading', { name: 'غزة', exact: true })).toBeVisible();
     await page.getByRole('combobox', { name: 'نوع السجل' }).selectOption('tasks');
+    await page.getByRole('combobox', { name: 'محطة السجل' }).selectOption('gaza');
+    await page.getByLabel('من تاريخ السجل').fill('2026-11-16');
+    await expect(page.getByRole('link', { name: 'تجهيز البث الميداني' })).toHaveCount(0);
+    await page.getByLabel('من تاريخ السجل').fill('2026-11-15');
+    await page.getByLabel('إلى تاريخ السجل').fill('2026-11-15');
+    await expect(page.getByRole('link', { name: 'تجهيز البث الميداني' })).toBeVisible();
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'تنزيل تقرير XLSX' }).click();
     const download = await downloadPromise;

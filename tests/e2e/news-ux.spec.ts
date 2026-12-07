@@ -51,11 +51,29 @@ test('capture newsroom list and editor on desktop and mobile', async ({ browser 
   const { page, close } = await signIn(browser, 'editor@akhbar.tv');
   try {
     await openNav(page, 'الأخبار');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const firstPreview = page.getByRole('button', { name: 'معاينة وسجل التدقيق', exact: true }).first();
+    await firstPreview.click();
+    const preview = page.getByRole('complementary', { name: 'معاينة الخبر' });
+    await expect(preview).toBeVisible();
+    await expect(page.getByRole('table').first()).toBeVisible();
+    await expect(preview).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(preview).toHaveCount(0);
+    await expect(firstPreview).toBeFocused();
     await page.screenshot({ path: 'test-results/news-list-desktop.png' });
     await page.setViewportSize({ width: 390, height: 844 });
     const navigationRail = page.locator('#workspace-navigation');
     await expect(navigationRail).toHaveAttribute('aria-hidden', 'true');
     await expect.poll(async () => (await navigationRail.boundingBox())!.x).toBeGreaterThanOrEqual(390);
+    await expect(page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true })).toBeHidden();
+    const row = page.locator('[data-news-id="nws-5"]');
+    await expect(row).toBeVisible();
+    expect((await page.locator('[data-news-id]').first().boundingBox())!.y).toBeLessThan(640);
+    await row.getByTestId('news-preview-title').click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.screenshot({ path: 'test-results/news-list-mobile.png' });
     await page.locator('[data-news-id="nws-5"]').getByRole('button', { name: 'تحرير الخبر' }).click();
     await expect(page.locator('#news-headline-input')).toBeVisible();
@@ -71,7 +89,7 @@ test('capture newsroom list and editor on desktop and mobile', async ({ browser 
     await page.screenshot({ path: 'test-results/news-editor-desktop.png' });
     const review = page.getByRole('button', { name: 'إرسال للمراجعة والتدقيق', exact: true });
     if (await review.count()) {
-      await review.click();
+      await review.press('Enter');
       const dialog = page.getByRole('dialog', { name: /نقل الخبر إلى/ });
       await expect(dialog).toBeVisible();
       await expect(dialog.getByLabel('ملاحظات المراجعة (اختيارية)')).toBeVisible();

@@ -8,6 +8,7 @@ import { usePresenterPaces } from '../hooks/usePresenterPaces';
 import { presenterKey } from '../shared/presenterTiming';
 import { AR, countLabel } from '../shared/arabicPlural';
 import { stationTimeZone } from '../shared/dates';
+import { stationsOf } from '../shared/stations';
 import { ReadinessPanel } from '../components/bulletins/ReadinessPanel';
 import { ProductionFollowUp } from '../components/common/ProductionFollowUp';
 import { AssignmentForm } from '../components/bulletins/AssignmentForm';
@@ -129,6 +130,10 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
   useEffect(() => setApprovalStepFilter(null), [bulletinId]);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'READY' | 'APPROVED'>('ALL');
   const [editing, setEditing] = useState<Partial<BulletinStory> | null>(null);
+  const [editorFocus, setEditorFocus] = useState<string>();
+  const openReadiness = () => {
+    document.getElementById('bulletin-readiness')?.focus();
+  };
   const openedFocusStory = useRef<string | null>(null);
   const focusedStory = focusStoryId ? all.find(story => story.id === focusStoryId) : undefined;
   useEffect(() => {
@@ -142,7 +147,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
     try {
       if (sessionStorage.getItem('madar-focus-bulletin-readiness') === bulletinId) {
         sessionStorage.removeItem('madar-focus-bulletin-readiness');
-        document.getElementById('bulletin-readiness')?.focus();
+        openReadiness();
         return;
       }
       const requested = sessionStorage.getItem('madar-open-bulletin-story');
@@ -504,7 +509,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
     finally { setSavingFormat(false); }
   };
 
-  const users = apiService.getUsers().filter((u) => u.isActive !== false);
+  const directory = apiService.getUsers();
+  const users = directory.filter(user => user.isActive !== false);
+  const stations = stationsOf(settings);
+  const staffStation = (userId?: string) => stations.find(station => station.id === directory.find(user => user.id === userId)?.stationId)?.name;
+  const editorStation = staffStation(bulletin.editorId);
   const show = bulletinAsShow(bulletin, all, liveId || undefined, settings);
   const delta = timingDelta(timing.overUnder, 10);
 
@@ -524,14 +533,17 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                 {onAir?.status === 'LIVE' && <span className="font-bold px-2 py-0.5 rounded bg-red-600 text-white">على الهواء</span>}
                 {bulletin.status === 'DONE' && <span className="font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">أُذيعت</span>}
                 <span>
-                  المحرر: <strong className="text-slate-700">{bulletin.editorName || '—'}</strong> · التقديم: <strong className="text-slate-700">{bulletin.anchors.join('، ') || '—'}</strong>
+                  المحرر: <strong className="text-slate-700">{bulletin.editorName || '—'}{editorStation && ` · ${editorStation}`}</strong> · التقديم: <strong className="text-slate-700">{bulletin.anchors.join('، ') || '—'}</strong>
                   {bulletin.studioName ? ` · ${bulletin.studioName}` : ''}
                 </span>
               </p>
             </div>
           </div>
         </div>
-        <ReadinessPanel issues={readinessIssues} stories={all} users={users} onOpen={setEditing} airStoryCount={air.length} timingText={`مدة القصص ${mmss(timing.total)} من ${mmss(timing.planned)} · ${delta.text}`} />
+        <button type="button" onClick={openReadiness} className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-blue-700 hover:underline">
+          <ListChecks className="size-4" aria-hidden /> جاهزية النشرة
+          <span className="text-xs font-medium text-slate-700">{!air.length ? 'بانتظار القصص' : canExportAir ? 'لا موانع مسجلة' : 'تحتاج متابعة'}</span>
+        </button>
         <button type="button" aria-expanded={toolsOpen} aria-controls="rundown-tools"
           onClick={() => setToolsOpen(!toolsOpen)}
           className="flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 lg:hidden">
@@ -746,6 +758,12 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
       )}
 
       {/* Rundown */}
+      <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,3fr)_minmax(14rem,1fr)]">
+        <div className="min-w-0 xl:order-2">
+          <ReadinessPanel issues={readinessIssues} stories={all} users={directory} stations={stations}
+            onOpen={(story, issue) => { setEditorFocus(issue.code); setEditing(story); }}
+            airStoryCount={air.length} timingText={`مدة القصص ${mmss(timing.total)} من ${mmss(timing.planned)} · ${delta.text}`} />
+        </div>
       <SortableScope onDrop={dropStory} disabled={!canEdit}>
       <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
         <SizedTable preference="bulletin-rundown" data-detailed-timing={detailedTiming || undefined} className="w-full text-xs xl:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
@@ -839,7 +857,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
                       {s.killed && <span className="text-2xs font-bold text-rose-500">مستبعدة</span>}
                       {changed && <span className="text-2xs font-bold text-blue-700">تحدّث الخبر</span>}
                       {isUnderEmbargo(news) && <span className="text-2xs font-bold text-rose-700">⚠ الخبر محظور حتى {embargoLabel(news!.embargoUntil)}</span>}
-                      {lock && <span className="text-2xs font-bold text-amber-700">يحررها {lock.userName}</span>}
+                      {lock && <span className="text-2xs font-bold text-amber-700">يحررها {lock.userName}{staffStation(lock.userId) && ` · ${staffStation(lock.userId)}`}</span>}
                       {s.clipMediaId && <Film className="w-3 h-3 text-blue-500" aria-label="لقطة" />}
                       {(s.graphics || []).length > 0 && <span className="text-2xs font-semibold text-slate-600" title="شارات الجرافيك">CG×{s.graphics!.length}</span>}
                       {s.newsId && onOpenNews && (
@@ -949,6 +967,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
         </SizedTable>
       </div>
       </SortableScope>
+      </div>
 
       <ProductionFollowUp entityId={bulletin.id} kind="BULLETIN" storyIds={new Set(all.map(story => story.id))} user={currentUser} />
 
@@ -973,8 +992,9 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               }}><Trash2 className="size-4" aria-hidden />حذف القصة</button>}
         </div>
       </Modal>}
-      <StoryEditor bulletin={bulletin} story={editing} currentUser={currentUser} onClose={() => {
+      <StoryEditor bulletin={bulletin} story={editing} focusIssue={editorFocus} currentUser={currentUser} onClose={() => {
         setEditing(null);
+        setEditorFocus(undefined);
         if (focusStoryId && editing?.id === focusStoryId) onClearFocusStory?.();
       }} onSaved={(t) => flash(true, t)} />
 

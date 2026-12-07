@@ -26,6 +26,14 @@ describe('screen ⇄ address mapping', () => {
     expect(isKnownScreen('nope')).toBe(false);
   });
 
+  it('preserves the dashboard queue when opening and closing an item', () => {
+    expect(routeToPath({ nav: 'tasks', workQueue: 'late' })).toBe('/tasks?queue=late');
+    expect(parsePath('/cards/card-1?queue=blocked')).toEqual({ view: 'cards', id: 'card-1', workQueue: 'blocked' });
+    expect(sameScreenAddress('/tasks?queue=late', '/tasks?queue=mine')).toBe(false);
+    expect(parsePath('/tasks?queue=other')).toEqual({ view: 'tasks', id: null });
+    expect(parsePath('/reports?queue=late')).toEqual({ view: 'reports', id: null });
+  });
+
   it('titles the tab by item and screen', () => {
     expect(screenTitle('news-editor', 'عنوان')).toBe('عنوان · محرر الخبر · مدار');
     expect(screenTitle('settings')).toBe('الإعدادات · مدار');

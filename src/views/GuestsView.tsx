@@ -189,7 +189,7 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
             الضيوف
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            الخبراء والمحللون وبيانات تواصلهم وسجل ظهورهم.
+            دليل الضيوف وسجل الظهور والحجوزات المقبلة المتاحة لك.{zone && <> المواعيد بتوقيت <bdi>{zone}</bdi>.</>}
           </p>
         </div>
 

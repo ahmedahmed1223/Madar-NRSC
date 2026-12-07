@@ -8,6 +8,7 @@ const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-co
 for (const width of [390, 1440]) test(`saved filters have a confirmed private lifecycle at ${width}`, async ({ browser }) => {
   const { page, close } = await signIn(browser, 'editor@akhbar.tv', { bypassCSP: true, viewport: { width, height: 900 } });
   await openNav(page, 'الأخبار');
+  if (width < 1024) await page.locator('button[aria-controls="news-advanced-filters"]').click();
   await page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true }).fill('اختبار فلتر');
   await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -29,6 +30,7 @@ for (const width of [390, 1440]) test(`saved filters have a confirmed private li
   await dialog.getByRole('button', { name: 'حفظ', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await page.reload();
+  if (width < 1024) await page.locator('button[aria-controls="news-advanced-filters"]').click();
   await page.getByLabel('الفلاتر المحفوظة', { exact: true }).selectOption({ label: `فلتر خاص ${width}` });
   await expect(page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true })).toHaveValue('اختبار فلتر');
   await page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true }).fill('تعريف محدّث');

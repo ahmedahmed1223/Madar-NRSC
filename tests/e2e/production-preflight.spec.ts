@@ -12,7 +12,7 @@ test('a director reaches the first bulletin blocker on mobile and from air prefl
     const response = await page.request.post('/api/v1/data/sync', {
       headers: { 'X-NRCS-Client': 'web' }, data: { ops: [
         { c: 'bulletins', op: 'upsert', id: bulletinId, d: { ...baseBulletin, id: bulletinId, title: 'نشرة اختبار جاهزية الهاتف', status: 'PLANNING' } },
-        { c: 'bulletinStories', op: 'upsert', id: storyId, d: { ...baseStory, id: storyId, bulletinId, slug: 'القصة المتعطلة للاختبار', status: 'DRAFT', script: '', killed: false, floated: false } },
+        { c: 'bulletinStories', op: 'upsert', id: storyId, d: { ...baseStory, id: storyId, bulletinId, slug: 'القصة المتعطلة للاختبار', type: 'READER', storyKindId: undefined, status: 'DRAFT', script: '', killed: false, floated: false } },
       ] },
     });
     expect((await response.json()).results.map((result: { ok: boolean }) => result.ok)).toEqual([true, true]);
@@ -27,6 +27,7 @@ test('a director reaches the first bulletin blocker on mobile and from air prefl
     await preflight.getByText('تفاصيل الموانع والتنبيهات', { exact: true }).click();
     await openBlocker.click();
     await expect(page.locator('#form-page-root .form-page')).toBeVisible();
+    await expect(page.locator('#story-script')).toBeFocused();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: /أدوات النشرة والبحث/ }).click();
     await page.getByTestId('bulletin-rundown').getByRole('button', { name: 'وضع الهواء', exact: true }).click();

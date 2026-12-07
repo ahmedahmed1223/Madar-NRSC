@@ -79,6 +79,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'ACTIVE' | 'RESOLVED' | 'ARCHIVED'>('ACTIVE');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [stationFilter, setStationFilter] = useState('');
 
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -161,6 +162,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
 
   const filteredStories = stories.filter((story) => {
     if (story.status !== activeTab) return false;
+    if (stationFilter && (stationFilter === 'unassigned:' ? !!story.stationId : story.stationId !== stationFilter)) return false;
     if (selectedCategory !== 'ALL' && story.categoryId !== selectedCategory) return false;
     if (searchQuery.trim()) {
       if (!matchesQuery(searchQuery, story.title, story.description, story.locationName, story.categoryName,
@@ -219,6 +221,13 @@ export const StoriesView: React.FC<StoriesViewProps> = ({
               ))}
             </select>
           )}
+
+          <select aria-label="محطة التغطية" value={stationFilter} onChange={event => setStationFilter(event.target.value)}
+            className="min-h-11 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-xs">
+            <option value="">كل المحطات المتاحة</option>
+            {stationChoices.map(station => <option key={station.id} value={station.id}>{station.name}</option>)}
+            <option value="unassigned:">محطة غير محددة</option>
+          </select>
 
           <div className="relative min-w-0 flex-[1_1_12rem]">
             <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />

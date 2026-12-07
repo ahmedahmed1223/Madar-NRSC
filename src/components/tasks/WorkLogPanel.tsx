@@ -119,8 +119,16 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   }, [dataQuery, isOnline]);
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true); setMessage(''); setError('');
-    try { const result = await action(); setMessage(typeof result === 'string' ? result : success); await refresh(); }
-    catch (err) { setError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.'); }
+    try {
+      const result = await action();
+      setMessage(typeof result === 'string' ? result : success);
+      try {
+        await refresh();
+        setLoadError('');
+      } catch {
+        setLoadError('حُفظ التغيير على الخادم. تعذّر تحديث القائمة.');
+      }
+    } catch (err) { setError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.'); }
     finally { setBusy(false); }
   };
   const configuration = delegated ? recipient?.config : data?.configuration;
@@ -329,14 +337,14 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     {(error || (isOnline && loadError)) && (
       <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-rose-800">
         <span>{error || loadError}</span>
-        {isOnline && !data && (
+        {isOnline && loadError && (
           <button type="button" className={button} onClick={() => { setError(''); setLoadError(''); void refresh().catch(err => setLoadError(err instanceof Error ? err.message : 'تعذّر تحميل سجل العمل.')); }}>
             إعادة المحاولة
           </button>
         )}
       </div>
     )}
-    {!isOnline && <p role="status" className="text-xs text-amber-900">يمكنك متابعة إدخال المسودة المفتوحة. احفظ الدفعة عند عودة الاتصال.</p>}
+    {!isOnline && <p role="status" className="text-xs text-amber-900">يمكنك متابعة المسودة على الجهاز. افتح «سجل العمل دون اتصال» لإدخال إنجاز يُرسل عند عودة الاتصال.</p>}
     {message && <p role="status">{message}</p>}
     {isOnline && !data && !loadError && <p role="status">جارٍ تحميل سجل العمل…</p>}
     {reportOnly || initialEntryId ? records : <WorkLogTabs label="أقسام سجل العمل"

@@ -131,6 +131,8 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
   const status = runStateKnown && run ? runStatus
     : !monitoring ? legacyStatus : onAir.pending ? 'جارٍ التحقق…'
       : manualFallback && statusKnown ? 'عرض يدوي' : !airFresh ? 'القراءة قديمة' : tracked ? 'على الهواء' : live && !linked ? legacyStatus : 'لا يوجد عاجل مرصود';
+  const verification = airFresh ? 'قراءة مؤكّدة من الجسر'
+    : monitoring && checkedAt ? 'آخر حالة معروفة من الجسر' : undefined;
   const sceneUnavailable = !canAir ? 'يتطلب التحكم صلاحية البث.' : run ? 'أوقف الدورة للتحكم في عرض فردي.' : '';
   const fallbackTitle = statusKnown && !run && live && (!tracked || tracked.layer === live.layer)
     ? confirmedTitle || liveTitle : undefined;
@@ -144,8 +146,9 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
             disabled={command.busy || playback.pending || manual.pending || onAir.pending} onClick={() => void refresh()} />
         </div>
       </div>
-      <div role="status" className="space-y-2">
+      <div role="status" aria-label="تأكيد حالة الهواء" className="space-y-2">
         <p className={'text-sm font-semibold ' + (airFresh && tracked && !run ? 'text-red-800' : 'text-slate-800')}>{status}</p>
+        {verification && <p className={'text-xs ' + (airFresh ? 'text-slate-600' : 'text-amber-800')}>{verification}</p>}
         {runStateKnown && run && <dl className="grid gap-2 text-sm sm:grid-cols-2">
           <div className="min-w-0">
             <dt className="font-semibold">الخطوة {run.step + 1} من {run.stepCount}</dt>
@@ -236,9 +239,9 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
       }}>
       {review && <>
         <p className="flex flex-wrap items-center gap-2"><Radio size={16} aria-hidden="true" />
-          {review.plan.itemCount} عاجل · {review.plan.stepCount} خطوة · {review.plan.totalSeconds} ثانية · الطبقة {review.plan.layer}
+          {review.plan.itemCount} عاجل · {review.plan.stepCount} خطوة · {review.plan.totalSeconds} ثانية
         </p>
-        <p className="text-slate-600">نمط الدورة · {modes.find(option => option.id === review.mode)?.label}</p>
+        <p className="text-slate-700">الوجهة · {station.name} · الطبقة {review.plan.layer}<br />نمط الدورة · {modes.find(option => option.id === review.mode)?.label}</p>
         {review.plan.replacesGraphic && <p className="text-amber-800">سيستبدل المشهد القائم {review.plan.graphicName}.</p>}
         {Boolean(review.plan.headlines?.length) && <ol aria-label="ترتيب العواجل في الدور" className="list-inside list-decimal">
           {review.plan.headlines?.map((headline, index) => <li key={index} dir="auto">{headline}</li>)}

@@ -189,7 +189,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
       onStarted={ids => setSelected(current => current.filter(id => !ids.includes(id)))} />
     <CgError error={airCommand.error} />
     <section className={cgPanel + ' @container'}>
-      <CgTitle title="إدارة العواجل" note={board.data && board.data.total + ' في القائمة'}>
+      <CgTitle title="العواجل المحفوظة" note={board.data && board.data.total + ' في القائمة'}>
         <CgIconButton icon={RefreshCw} label="تحديث الجدول" onClick={() => void board.refresh()} />
         {editable && <button type="button" className={cgPrimary} disabled={!!edit || !editFields.length || command.busy || Boolean(board.error)} onClick={event => openEdit(undefined, undefined, event.currentTarget)}>إضافة عاجل</button>}
       </CgTitle>

@@ -134,6 +134,12 @@ test('a remembered employee records an achievement after reopening offline and r
     await page.getByLabel('التغطية الميدانية', { exact: true }).selectOption(topic);
     await page.getByRole('button', { name: 'حفظ الإنجاز على الجهاز' }).click();
     await expect(page.getByText('بانتظار المزامنة', { exact: true })).toBeVisible();
+    const offlineTabs = page.getByRole('combobox', { name: 'أقسام العمل دون اتصال' });
+    await offlineTabs.selectOption('sync');
+    const queue = page.getByRole('region', { name: 'مزامنة الإنجازات' });
+    await expect(queue.getByRole('button', { name: 'مزامنة الإنجازات الآن' })).toBeDisabled();
+    await expect(queue.getByText('بانتظار المزامنة', { exact: true })).toBeVisible();
+    await offlineTabs.selectOption('achievements');
     await page.getByRole('button', { name: 'تسجيل إنجاز', exact: true }).click();
     await page.getByRole('button', { name: 'حفظ الإنجاز على الجهاز' }).click();
     const local = page.getByRole('region', { name: 'الإنجازات على الجهاز' });
@@ -155,8 +161,9 @@ test('a remembered employee records an achievement after reopening offline and r
         if (url.pathname !== '/api/v1/work-log/entries' || method !== 'POST') return originalFetch(input, init);
         const attempt = ++submissions;
         document.body.dataset.workLogSubmissions = String(attempt);
+        if (attempt === 1) return Response.json({ message: 'راجع اختيار التغطية المرتبطة' }, { status: 422 });
         const response = await originalFetch(input, init);
-        if (attempt === 1) {
+        if (attempt === 2) {
           document.body.dataset.firstWorkLogStatus = String(response.status);
           throw new TypeError('Synthetic network interruption after the server saved the entry');
         }
@@ -164,13 +171,22 @@ test('a remembered employee records an achievement after reopening offline and r
       };
     });
     await context.setOffline(false);
+    await expect(page.locator('body')).toHaveAttribute('data-work-log-submissions', '1');
+    await page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
+    await offlineTabs.selectOption('sync');
+    await expect(queue.getByText('يحتاج إلى مراجعة', { exact: true })).toBeVisible();
+    await queue.getByRole('button', { name: 'مراجعة الإنجاز' }).click();
+    await expect(page.getByRole('heading', { name: 'مراجعة الإنجاز' })).toBeFocused();
+    await expect(page.getByLabel('ملخص الإنجاز *', { exact: true })).toHaveValue('إنجاز محفوظ أثناء انقطاع الشبكة');
+    await page.getByRole('button', { name: 'حفظ الإنجاز على الجهاز' }).click();
+    await page.getByRole('button', { name: 'العودة إلى مدار' }).click();
     await expect(page.locator('body')).toHaveAttribute('data-first-work-log-status', '201');
     await expect.poll(async () => {
       const res = await page.request.get('/api/v1/work-log');
       return (await res.json()).entries.filter((row: { values: Record<string, string> }) =>
         Object.values(row.values).includes('إنجاز محفوظ أثناء انقطاع الشبكة')).length;
     }).toBe(1);
-    await expect(page.locator('body')).toHaveAttribute('data-work-log-submissions', '2', { timeout: 25_000 });
+    await expect(page.locator('body')).toHaveAttribute('data-work-log-submissions', '3', { timeout: 25_000 });
     await expect(page.getByRole('status').filter({ hasText: 'أكّد الخادم حفظ 1 من الإنجازات.' })).toBeVisible();
     await page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
     await expect(page.getByRole('button', { name: 'تسجيل إنجاز', exact: true })).toBeVisible();

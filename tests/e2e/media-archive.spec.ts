@@ -73,6 +73,8 @@ test('browses archive materials and attaches a timed reference without leaving t
     await itemPreview.click();
     const closePreview = archive.getByRole('button', { name: 'إغلاق المعاينة' });
     await expect(closePreview).toBeVisible();
+    await expect(archive.getByText('فهرس الأرشيف · متاح للتشغيل', { exact: true })).toBeVisible();
+    await expect(archive.getByRole('button', { name: 'إلحاق بمشروع خاص', exact: true })).toBeVisible();
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -118,7 +120,7 @@ test('browses archive materials and attaches a timed reference without leaving t
     }))).toEqual({ paused: true, atEnd: true });
     await openNav(page, 'الأرشيف');
     await archive.getByRole('button', { name: 'التفاصيل والمعاينة' }).click();
-    await archive.getByRole('button', { name: 'إضافة إلى مشروع مونتاج' }).click();
+    await archive.getByRole('button', { name: 'فتح في مساحة المونتاج' }).click();
     await expect(page).toHaveURL(/\/media-projects\/archive%3Aa{64}%3Aid%3Afixture$/);
     await page.getByRole('button', { name: 'بدء مشروع بهذا المقطع' }).click();
     await expect(page.getByRole('list', { name: 'مقاطع الخط الزمني' })).toContainText(title);

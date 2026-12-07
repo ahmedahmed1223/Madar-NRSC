@@ -215,6 +215,14 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     if (cfCompleteErr) completionBlockers.push(cfCompleteErr);
   }
 
+  const nextAction = isTaskClosed(currentStatus) ? '' :
+    completionBlockers[0] || (canClaim ? 'استلم المهمة لتصبح مسؤولًا عن تنفيذها.' :
+      currentStatus === 'IN_REVIEW' ? 'بانتظار قرار المراجعة.' :
+      currentStatus === 'BLOCKED' ? 'راجع سبب التوقف قبل استئناف التنفيذ.' :
+      currentStatus === 'TODO' ? 'بانتظار بدء التنفيذ.' :
+      allowedNext.includes('IN_REVIEW') ? 'أرسل نتيجة التنفيذ للمراجعة.' :
+      allowedNext.includes('COMPLETED') ? 'سجّل الإكمال بعد تنفيذ المطلوب.' : '');
+
   const runSave = async (patch: Partial<EditorialTask>, successMessage?: string) => {
     setBusy(true);
     setActionError('');
@@ -519,6 +527,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
         {/* Scrollable Workspace Body */}
         <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-5">
+          {nextAction && <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+            <strong className="me-2">الإجراء التالي</strong>{nextAction}
+          </p>}
           <WorkFocusRecordLinks kind="tasks" recordId={task.id} />
           {/* Blocked reason callout */}
           {currentStatus === 'BLOCKED' && task.blockedReason && (
@@ -892,7 +903,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                             disabled={disabled}
                             onClick={() => void handleRemoveDeliverable(d)}
                             aria-label={`حذف ${d.name}`}
-                            className="min-w-10 min-h-10 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                            className="min-w-10 min-h-10 flex items-center justify-center rounded-lg text-slate-600 hover:text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                           >
                             <Trash2 className="w-4 h-4" aria-hidden="true" />
                           </button>
