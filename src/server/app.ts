@@ -765,7 +765,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     const id = req.params.id;
     const current = typeof id === 'string' ? db.getRow('workflowTemplates', id) : null;
     const auth = req.auth!;
-    if (!current || current.d.deletedAt || !mayManageTemplate(auth.user, current.d, auth.can('cards.manage'))) throw new HttpError(404, 'القالب غير موجود');
+    if (!current || current.d.deletedAt || !mayManageTemplate(auth.user, current.d, auth.can)) throw new HttpError(404, 'القالب غير موجود');
     const versions = new Map<number, PublishedWorkflow>();
     for (const record of [current.d, ...db.listHistory('workflowTemplates', current.id).map(entry => entry.data)]) {
       const published = publishedWorkflow(record);

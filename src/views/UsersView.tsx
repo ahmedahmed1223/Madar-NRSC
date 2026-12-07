@@ -888,7 +888,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
         roles={isSuper ? roles : roles.filter((r) => r.roleCode !== 'SUPER_ADMIN')}
         canManageOverrides={canManageRoles && userToEdit?.id !== currentUser.id}
         isOwnAccount={userToEdit?.id === currentUser.id}
-        canEditStation={!userToEdit || (userToEdit.id === currentUser.id ? canEditOwnStation(currentUser.role, can) : canManageRoles)}
+        canEditStation={!userToEdit || (userToEdit.id === currentUser.id ? canEditOwnStation(can) : canManageRoles)}
         canSetPassword={canCreate}
         canReadModulePolicy={can('system.settings')}
       />

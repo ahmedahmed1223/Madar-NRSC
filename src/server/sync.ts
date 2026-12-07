@@ -208,7 +208,7 @@ export class SyncService {
   }
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
-    if (row.c === 'auditLogs' && row.d && auth.user.role !== 'ADMIN' && auth.user.role !== 'SUPER_ADMIN') {
+    if (row.c === 'auditLogs' && row.d && !auth.can('audit.view_all')) {
       if (row.d.userId !== auth.user.id) return { ...row, d: stationAuditProjection(row.d) };
       const { ipAddress: _address, ...d } = row.d;
       return { ...row, d };

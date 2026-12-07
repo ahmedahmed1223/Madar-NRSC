@@ -88,12 +88,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     }) });
   });
   const manage = Router();
-  manage.use(requirePermission('system.settings'), (req, _res, next) => {
-    if (!['ADMIN', 'SUPER_ADMIN'].includes(req.auth!.user.role)) {
-      throw new UploadError(403, 'إدارة حسابات التخزين متاحة لمدير النظام');
-    }
-    next();
-  });
+  manage.use(requirePermission('system.settings'), requirePermission('system.storage_destinations_manage'));
   const allowedStations = (req: Request) => {
     const settings = db.getRow('settings', 'singleton')?.d;
     const stations = stationsOf(settings);

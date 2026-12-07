@@ -43,6 +43,13 @@ it('keeps separate track permissions, publishes immutable versions and restores 
   const shared = { ...draft, id: 'shared-template', track: 'shared', publishRequested: true };
   expect((await save(editor, 'workflowTemplates', shared.id, shared)).ok).toBe(false);
   expect((await save(admin, 'workflowTemplates', shared.id, shared)).ok).toBe(true);
+  const sharedGrant = 'cards.manage_shared_templates';
+  const sharedV1 = fixture.db.getRow('workflowTemplates', shared.id)!;
+  role('usr-2', { news: 'MANAGER', programmes: 'PREPARER' }, { customPermissions: [sharedGrant] });
+  const sharedV2 = await save(editor, 'workflowTemplates', shared.id, { ...sharedV1.d, name: 'قالب مشترك محدّث', publishRequested: true }, sharedV1.v);
+  expect(sharedV2.row.d.published).toMatchObject({ version: 2, byId: 'usr-2' });
+  role('usr-2', { news: 'MANAGER', programmes: 'PREPARER' }, { customPermissions: [] });
+  expect((await save(editor, 'workflowTemplates', shared.id, { ...sharedV2.row.d, publishRequested: true }, sharedV2.row.v)).ok).toBe(false);
 
   const invalid = { ...draft, publishRequested: true,
     steps: [{ id: 'approve', type: 'approve', complexity: 1, rule: { kind: 'ASK' } }] };

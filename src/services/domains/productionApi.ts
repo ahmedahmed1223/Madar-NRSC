@@ -758,7 +758,7 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const idx = all.findIndex((t) => t.id === template.id);
     const before = idx === -1 ? null : all[idx];
     const me = deps.getCurrentUser();
-    const error = templateChangeError(before, template, mayManageTemplate(me, before || template, RbacService.hasPermission(me, 'cards.manage')));
+    const error = templateChangeError(before, template, mayManageTemplate(me, before || template, permission => RbacService.hasPermission(me, permission)));
     if (error) throw new Error(error);
     const saved = { ...template, name: template.name.trim(), updatedAt: new Date().toISOString() };
     if (idx === -1) setStored(COLLECTIONS.workflowTemplates.storageKey, [saved, ...all]);

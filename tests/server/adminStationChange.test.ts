@@ -94,3 +94,16 @@ it('keeps station-filtered material under its original policy even when the admi
   expect(result.body.results[0].code).toBe('FORBIDDEN');
   expect(result.body.results[0].message).toContain('إتاحة الوحدات');
 });
+
+
+it('requires the explicit self-station grant even for an administrator', async () => {
+  const { account, change, db } = await setup('director@akhbar.tv', 'beirut', true);
+  const setOverrides = (customPermissions: string[]) =>
+    db.writeRow('users', account.id, { ...account.d, customPermissions }, account.p, null);
+  setOverrides(['!users.change_own_station']);
+  const refused = await change({ stationId: 'istanbul' }).expect(200);
+  expect(refused.body.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  setOverrides([]);
+  const accepted = await change({ stationId: 'istanbul' }).expect(200);
+  expect(accepted.body.results[0]).toMatchObject({ ok: true });
+});

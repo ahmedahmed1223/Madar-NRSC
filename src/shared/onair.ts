@@ -27,10 +27,8 @@ export interface OnAirState {
   log: OnAirLogEntry[];
 }
 
-/** Directors and the control room run the show; managers with onair.control may too. */
-export function canControlOnAir(user: { departmentId?: string; department?: string } | null | undefined, can: (p: string) => boolean): boolean {
-  if (!user) return false;
-  return can('onair.control') || ['direction', 'control'].includes(departmentIdOf(user));
+export function canControlOnAir(user: { id: string } | null | undefined, can: (p: string) => boolean): boolean {
+  return !!user && can('onair.control');
 }
 
 const playable = (rundown: any[]) => (rundown || []).filter((s) => s && s.id);

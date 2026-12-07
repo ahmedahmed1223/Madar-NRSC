@@ -166,7 +166,7 @@ test('a role opens only the screens of its job', async ({ browser }) => {
     // The administrator can find the montage role in the permissions workspace.
     await admin.page.goto('/users');
     await admin.page.getByRole('tab', { name: 'مساحة الصلاحيات', exact: true }).click();
-    await admin.page.getByRole('combobox', { name: 'اختر دور', exact: true }).selectOption({ label: 'موظف مونتاج' });
+    await admin.page.getByRole('combobox', { name: 'اختر دور', exact: true }).selectOption('role-montage');
     await expect(admin.page.getByRole('button', { name: 'تعديل بيانات الدور', exact: true })).toBeVisible();
     const roles = (await (await admin.page.request.get('/api/v1/data')).json()).collections.roles;
     const montage = roles.find((r: any) => r.d.roleCode === 'MONTAGE');

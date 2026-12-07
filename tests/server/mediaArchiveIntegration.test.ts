@@ -178,6 +178,16 @@ it('saves a signing key from settings without exposing it and connects without a
     await admin.get(base + '/capabilities').expect(200, { enabled: false });
     await editor.get(endpoint).expect(403);
     await editor.put(endpoint).set(browser).send(save).expect(403);
+    const operator = server.db.getRow('users', 'usr-2')!;
+    const grant = (codes: string[]) => server.db.writeRow('users', operator.id, { ...operator.d, customPermissions: codes }, operator.p, null);
+    grant(['system.settings']);
+    await editor.get(endpoint).expect(403);
+    await editor.get('/api/v1/storage/destinations/configuration').expect(403);
+    grant(['system.settings', 'system.archive_manage', 'system.storage_destinations_manage']);
+    await editor.get(endpoint).expect(200);
+    await editor.get('/api/v1/storage/destinations/configuration').expect(200);
+    grant(['system.settings']);
+    await editor.get(endpoint).expect(403);
     await admin.put(endpoint).send(save).expect(403);
     await insecureAdmin.put(endpoint).set(browser).send(save).expect(409, { code: 'ARCHIVE_ENCRYPTION_REQUIRED' });
     await admin.put(endpoint).set(browser).send({ ...save, origin: remote.baseUrl + '/other' })

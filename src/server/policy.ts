@@ -278,7 +278,7 @@ const usersPolicy: Policy = (input) => {
   const privilegedChanges = PRIVILEGED_USER_FIELDS.filter((field) => changed(before, after, field));
   if (targetId === self && privilegedChanges.length) {
     if (privilegedChanges.length !== 1 || privilegedChanges[0] !== 'stationId') return 'لا يمكنك تعديل دورك أو صلاحياتك أو حالة حسابك بنفسك';
-    if (!canEditOwnStation(auth.user.role, auth.can)) return 'تغيير محطة حسابك يتطلب مسؤولاً مخوّلاً';
+    if (!canEditOwnStation(auth.can)) return 'تغيير محطة حسابك يتطلب مسؤولاً مخوّلاً';
     const error = ownStationChangeError(before, after.stationId, settings, findUserRole(auth.user, auth.roles)?.id, auth.can);
     if (error) return error;
     const recordError = inferredStationPolicyChangeError(before, after, settings, list);
@@ -999,7 +999,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
   bulletinFormats: (input) => require('bulletins.manage')(input) || (input.after && !input.after.deletedAt ? formatError(input.after, input.list?.('settings')[0]) : null),
   onAir: ({ auth, kind, before, after, list }) => {
     if (!canControlOnAir(auth.user, auth.can)) return 'تشغيل وضع الهواء للمخرج والكنترول فقط';
-    if (kind === 'delete') return auth.can('onair.control') ? null : DENIED;
+    if (kind === 'delete') return auth.can('onair.delete_records') ? null : DENIED;
     if (!['LIVE', 'ENDED'].includes(after?.status)) return 'حالة البث غير صالحة';
     const episode = findShow(String(after?.episodeId), (c) => list?.(c) || []);
     if (!episode || after?.id !== episode.id) return 'الحلقة أو النشرة غير موجودة';
@@ -1047,7 +1047,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
       }
       return null;
     }
-    if (kind === 'delete') return auth.can('onair.control') ? null : DENIED;
+    if (kind === 'delete') return auth.can('onair.delete_records') ? null : DENIED;
     if (!before || !isCueForUser(before, auth.user)) return DENIED;
     // Recipients may only acknowledge (the server records who and when).
     const { acks: _a, ...restBefore } = before || {};
@@ -1317,7 +1317,7 @@ export const POLICIES: Record<CollectionName, Policy> = {
     return null;
   },
   workflowTemplates: ({ auth, kind, before, after, list }) => {
-    const canManage = mayManageTemplate(auth.user, before || after, auth.can('cards.manage'));
+    const canManage = mayManageTemplate(auth.user, before || after, auth.can);
     if (kind === 'delete') return canManage ? null : 'قوالب سير العمل لمسؤولي التكليف في المسار';
     const error = templateChangeError(before, after, canManage);
     if (error || !after.publishRequested) return error;
@@ -1483,7 +1483,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     }
     case 'auditLogs':
       return auth.can('audit.view') &&
-        (auth.user.role === 'ADMIN' || auth.user.role === 'SUPER_ADMIN' ||
+        (auth.can('audit.view_all') ||
           (data?.userId === auth.user.id && data?.severity !== 'SECURITY') || readsStationActivity(auth, data, lookup?.('settings', 'singleton')));
     case 'wires':
       return auth.can('news.view') || auth.can('news.create');
@@ -1498,7 +1498,8 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
       if (!data) return WORKFLOW_TRACKS.some(track => workflowAccess(auth.user, track, legacy).view);
       if (collection === 'productionCards') return cardWorkflowAccess(auth.user, data, legacy).view;
       const scope = templateScope(data);
-      if (!publishedWorkflow(data)) return mayManageTemplate(auth.user, data, legacy.manage);
+      if (mayManageTemplate(auth.user, data, auth.can)) return true;
+      if (!publishedWorkflow(data)) return false;
       return scope === 'shared' ? WORKFLOW_TRACKS.some(track => workflowAccess(auth.user, track, legacy).view)
         : workflowAccess(auth.user, scope, legacy).view;
     }

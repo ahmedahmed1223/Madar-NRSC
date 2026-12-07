@@ -211,3 +211,23 @@ describe('bulletin approval chain', () => {
     expect((await sync(editor, [put('bulletinStories', { ...r.d, status: 'APPROVED' }, r.v)])).body.results[0].ok).toBe(false);
   });
 });
+
+
+it('lets settings revoke or grant former implicit control-room access', async () => {
+  const { app, db, close } = await createTestServer();
+  try {
+    const worker = db.getRow('users', 'usr-3')!;
+    const setProfile = (customPermissions: string[]) =>
+      db.writeRow('users', worker.id, { ...worker.d, departmentId: 'control', customPermissions }, worker.p, null);
+    setProfile(['!tasks.intercom_broadcast']);
+    const employee = await loginAgent(app, worker.d.email);
+    const cue = (id: string) => sync(employee, [put('cues', { id, message: 'تنبيه تجريبي', targetDepartmentIds: ['presenters'] })]);
+    expect((await cue('test-cue-with-department-grant')).body.results[0]).toMatchObject({ ok: true });
+    setProfile(['!tasks.intercom_broadcast', '!onair.control']);
+    expect((await cue('test-cue-after-revocation')).body.results[0]).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    setProfile(['!tasks.intercom_broadcast', 'onair.control']);
+    expect((await cue('test-cue-with-account-grant')).body.results[0]).toMatchObject({ ok: true });
+  } finally {
+    close();
+  }
+});

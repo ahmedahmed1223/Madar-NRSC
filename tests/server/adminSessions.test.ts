@@ -156,5 +156,17 @@ it('shares redacted operational station activity only with the supervisory scope
     }
     expect(projected).not.toContainEqual(expect.objectContaining({ id: 'audit-outside-scope' }));
     expect(projected).not.toContainEqual(expect.objectContaining({ id: 'audit-protected' }));
+    const scopes = async (role: string, permissions: string[]) => {
+      db.writeRow('users', profile.id, { ...profile.d, role, stationId: 'gaza', managedStationIds: ['gaza'], customPermissions: permissions }, profile.p, null);
+      return (await manager.get('/api/v1/data').expect(200)).body.collections.auditLogs;
+    };
+    const revoked = await scopes('GENERAL_MANAGER', ['!audit.view_station']);
+    expect(revoked).not.toContainEqual(expect.objectContaining({ id: 'audit-in-scope' }));
+    const delegated = await scopes('JOURNALIST', ['audit.view', 'audit.view_station']);
+    expect(delegated.find((row: { id: string }) => row.id === 'audit-in-scope')?.d.userId).toBe('');
+    expect(delegated).not.toContainEqual(expect.objectContaining({ id: 'audit-outside-scope' }));
+    expect(delegated).not.toContainEqual(expect.objectContaining({ id: 'audit-protected' }));
+    const full = await scopes('JOURNALIST', ['audit.view', 'audit.view_all']);
+    expect(full.find((row: { id: string }) => row.id === 'audit-protected')?.d.ipAddress).toBe('192.0.2.30');
   } finally { close(); }
 });

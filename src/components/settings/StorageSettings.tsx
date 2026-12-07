@@ -91,7 +91,8 @@ export function StorageSettings() {
   });
   const currentUser = apiService.getCurrentUser();
   const canBrowseDestinations = RbacService.hasPermission(currentUser, 'media.view');
-  const canConfigureDestinations = canBrowseDestinations && ['ADMIN', 'SUPER_ADMIN'].includes(currentUser.role);
+  const canConfigureDestinations = RbacService.hasPermission(currentUser, 'system.storage_destinations_manage');
+  const canConfigureArchive = RbacService.hasPermission(currentUser, 'system.archive_manage');
   const destinationPanel = useRef<HTMLDetailsElement>(null);
   const dropboxAuthorization = useRef<HTMLDetailsElement>(null);
   const [copyFailures, setCopyFailures] = useState<Awaited<ReturnType<typeof storageClient.queue>>['lastErrors']>();
@@ -550,7 +551,7 @@ export function StorageSettings() {
       </fieldset>
 
         </form>
-        {canConfigureDestinations && <MediaArchiveStatus />}
+        {canConfigureArchive && <MediaArchiveStatus />}
       </StorageWorkflowPanel>
       <StorageWorkflowPanel tab="links" active={tab}>
         <ContributorDropLinkSettings />

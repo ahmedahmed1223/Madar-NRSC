@@ -55,7 +55,8 @@ jobs:
           tests/server/taskScheduling.test.ts tests/server/taskAssigneeIndex.test.ts
           tests/server/requestRouting.test.ts tests/server/chat.test.ts tests/server/postgresReadPool.test.ts tests/server/mediaProjects.test.ts
           tests/server/workLog.test.ts tests/server/taskWorkflowAccess.test.ts tests/server/mediaArchiveIntegration.test.ts
-          tests/server/bulletinImport.test.ts
+          tests/server/bulletinImport.test.ts tests/server/adminSessions.test.ts tests/server/departmentPermissions.test.ts
+          tests/server/workflowPublication.test.ts tests/server/bulletins.test.ts
       - name: Build
         run: npm run build
       - name: Bundle and 50-session performance budgets

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS, computeEffectivePermissions, evaluatePermission, resolvePermission } from '../../src/shared/rbac';
-import type { Department } from '../../src/shared/departments';
+import { ADMINISTRATION_DEPARTMENT, departmentsOf, type Department } from '../../src/shared/departments';
+import { seedDatabase } from '../../src/server/seed';
+import { createTestServer } from '../helpers';
 import type { User } from '../../src/types';
 
 const user = { id: 'worker', role: 'VIEWER', isActive: true, departmentId: 'child', customPermissions: [] } as unknown as User;
@@ -64,4 +66,25 @@ describe('department-aware permissions', () => {
     const effective = computeEffectivePermissions(user, roles, departments);
     for (const permission of ALL_PERMISSIONS) expect(effective.includes(permission.code)).toBe(evaluatePermission(user, permission.code, roles, departments));
   });
+});
+
+
+it('adds the general administration department on new and existing installations without duplicates', async () => {
+  const { db, config, close } = await createTestServer();
+  try {
+    const settings = db.getRow('settings', 'singleton')!;
+    expect(departmentsOf(settings.d)).toContainEqual(ADMINISTRATION_DEPARTMENT);
+    const existing = [{ id: 'editing-gaza', name: 'التحرير', stationIds: ['gaza'] }];
+    const restartWith = async (departments: Department[]) => {
+      db.writeRow('settings', settings.id, { ...settings.d, departments }, settings.p, null);
+      db.setMeta('administration_department_default', '0');
+      await seedDatabase(db, config);
+      return db.getRow('settings', 'singleton')?.d.departments;
+    };
+    expect(await restartWith(existing)).toEqual([...existing, ADMINISTRATION_DEPARTMENT]);
+    const custom = [...existing, { id: 'existing-admin', name: 'الادارة العامة' }];
+    expect(await restartWith(custom)).toEqual(custom);
+  } finally {
+    close();
+  }
 });
