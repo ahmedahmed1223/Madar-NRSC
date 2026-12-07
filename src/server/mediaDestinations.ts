@@ -1,7 +1,7 @@
 import { createReadStream, promises as fs } from 'node:fs';
 import { sha256Of } from './uploadIntegrity';
 import { nativeStoragePrefix } from './mediaStorageAccounts';
-import { listNativeDestination, findNativeDestinationEntry, uploadNativeDestination, readNativeDestination, changeNativeDestination } from './nativeMediaDestination';
+import { listNativeDestination, findNativeDestinationEntry, uploadNativeDestination, readNativeDestination, changeNativeDestination, repairNativeDriveRoot } from './nativeMediaDestination';
 import { watchWordHits } from '../shared/notifications';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -15,7 +15,7 @@ import { UploadError, ALLOWED_UPLOAD_TYPES } from './uploads';
 import { managedMediaReference, registerManagedDestination } from './managedMediaDestination';
 import { writeNotification } from './notifications';
 import { stationGroupsOf, stationsOf, stationScope } from '../shared/stations';
-import { ALL_STORAGE_STATIONS, safeFileName, storageDestinationServesStation, type MediaUploadDefaultScope, type StorageDestinationScope } from '../shared/storage';
+import { ALL_STORAGE_STATIONS, safeFileName, storageDestinationServesStation, STORAGE_DESTINATION_PROVIDERS, type StorageDestinationProvider, type MediaUploadDefaultScope, type StorageDestinationScope } from '../shared/storage';
 import { findUserRole } from '../shared/rbac';
 
 const exec = promisify(execFile);
@@ -27,7 +27,7 @@ const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export interface MediaDestination extends StorageDestinationScope {
   id: string;
   label: string;
-  provider: 'dropbox' | 'gdrive' | 'smb';
+  provider: StorageDestinationProvider;
   writable?: boolean;
   remote: string;
   root: string;
@@ -62,7 +62,7 @@ export function configuredMediaDestinations(raw = process.env.MADAR_MEDIA_DESTIN
   return rows.map((value: MediaDestination) => {
     if (!value || typeof value.id !== 'string' || !identifier.test(value.id) || ids.has(value.id) ||
       typeof value.remote !== 'string' || !identifier.test(value.remote) ||
-      !['dropbox', 'gdrive', 'smb'].includes(value.provider) || typeof value.label !== 'string' || !value.label.trim() ||
+      !Object.hasOwn(STORAGE_DESTINATION_PROVIDERS, value.provider) || typeof value.label !== 'string' || !value.label.trim() ||
       value.label.length > 100 || typeof value.stationId !== 'string' || !value.stationId.trim() ||
       (value.writable !== undefined && typeof value.writable !== 'boolean')) throw new Error('Invalid media destination configuration');
     for (const values of [value.excludedStationIds, value.excludedRoleIds]) {
@@ -179,9 +179,9 @@ async function run(args: string[], transfer = false) {
 export async function linkedMediaAccounts() {
   const output = await run(['listremotes', '--long']);
   return output.split(/\r?\n/).flatMap(line => {
-    const match = /^([A-Za-z0-9][A-Za-z0-9_-]{0,63}):\s+(drive|dropbox|smb)(?:\s|$)/.exec(line);
+    const match = /^([A-Za-z0-9][A-Za-z0-9_-]{0,63}):\s+(drive|dropbox|smb|ftp)(?:\s|$)/.exec(line);
     if (!match) return [];
-    const provider: MediaDestination['provider'] = match[2] === 'drive' ? 'gdrive' : match[2] as 'dropbox' | 'smb';
+    const provider: MediaDestination['provider'] = match[2] === 'drive' ? 'gdrive' : match[2] as Exclude<StorageDestinationProvider, 'gdrive'>;
     return [{ remote: match[1], provider }];
   });
 }
@@ -204,42 +204,66 @@ export async function listDestination(d: MediaDestination, folder: string, db?: 
   return [...entries.values()].sort((a, b) => Number(b.folder) - Number(a.folder) || a.name.localeCompare(b.name, 'ar', { numeric: true }));
 }
 
-export async function changeDestination(d: MediaDestination, folder: string, operation: unknown, name: unknown, nextName: unknown, nextFolder: unknown, db?: NewsroomDatabase) {
+const destinationOperations = ['mkdir', 'rename-file', 'rename-folder', 'move-file', 'move-folder',
+  'copy-file', 'copy-folder', 'delete-file', 'delete-folder', 'remove-empty-folder'] as const;
+export type DestinationOperation = typeof destinationOperations[number];
+
+export function isDestinationOperation(value: unknown): value is DestinationOperation {
+  return typeof value === 'string' && destinationOperations.some(action => action === value);
+}
+
+export async function repairDriveDestinationRoot(d: MediaDestination, db: NewsroomDatabase) {
+  if (d.provider !== 'gdrive' || !d.root) throw new UploadError(400, 'حدّد مسار مجلد داخل حساب Google Drive.');
+  if (d.remote.startsWith(nativeStoragePrefix)) return repairNativeDriveRoot(db, d);
+  await run(['mkdir', destinationRemotePath(d, '')]);
+}
+
+export async function changeDestination(d: MediaDestination, folder: string, operation: DestinationOperation,
+  name: unknown, nextName: unknown, nextFolder: unknown, db?: NewsroomDatabase) {
   const entry = entryName(name);
   const native = db && d.remote.startsWith(nativeStoragePrefix) ? db : undefined;
-  const current = native ? [] : await listDestination(d, folder, db);
   const lookup = (directory: string, item: string) => native
     ? findNativeDestinationEntry(native, d, directory, item)
-    : directory === folder ? Promise.resolve(current.find(row => row.name === item))
-      : listDestination(d, directory, db).then(rows => rows.find(row => row.name === item));
+    : listDestination(d, directory, db).then(rows => rows.find(row => row.name === item));
   const existing = await lookup(folder, entry);
-  const source = destinationRemotePath(d, destinationChild(folder, entry));
-  const perform = (args: string[], action: string, targetFolder?: string, targetName?: string) => native && db
-    ? changeNativeDestination(db, d, folder, entry, action, targetFolder, targetName)
-    : run(args, action === 'rename-file' || action === 'move-file');
+  const sourcePath = destinationChild(folder, entry);
+  const source = destinationRemotePath(d, sourcePath);
+  const perform = (args: string[], targetFolder = folder, targetName = entry, transfer = false) => native
+    ? changeNativeDestination(native, d, folder, entry, operation, targetFolder, targetName)
+    : run(args, transfer);
   if (operation === 'mkdir') {
     if (existing) throw new UploadError(409, 'هذا الاسم موجود في المجلد');
-    return perform(['mkdir', source], operation);
+    await perform(['mkdir', source]);
+    return { sourcePath };
   }
   if (!existing) throw new UploadError(404, 'العنصر غير موجود في المجلد');
   if (existing.ambiguous) throw new UploadError(409, 'يوجد أكثر من عنصر بهذا الاسم. ميّز الأسماء في خدمة التخزين أولًا');
-  if (operation === 'remove-empty-folder' && existing.folder) return perform(['rmdir', source], operation);
-  if (existing.folder) throw new UploadError(400, 'اختر ملفًا لتنفيذ هذا الإجراء');
-  if (operation === 'rename-file') {
-    const name = entryName(nextName);
-    if (await lookup(folder, name)) throw new UploadError(409, 'الاسم الجديد موجود في المجلد');
-    return perform(['moveto', source, destinationRemotePath(d, destinationChild(folder, name)), '--immutable'], operation, undefined, name);
+  const expectsFolder = operation.endsWith('-folder');
+  if (existing.folder !== expectsFolder) throw new UploadError(400, expectsFolder ? 'اختر مجلدًا لتنفيذ الإجراء.' : 'اختر ملفًا لتنفيذ الإجراء.');
+  if (operation === 'remove-empty-folder' || operation === 'delete-folder') {
+    if (native && operation === 'remove-empty-folder') throw new UploadError(400, 'استخدم إجراء حذف المجلد في وجهة التخزين.');
+    if (!native && operation === 'delete-folder') throw new UploadError(400, 'تدعم هذه الوجهة حذف المجلدات الفارغة.');
+    await perform(['rmdir', source]);
+    return { sourcePath };
   }
-  if (operation === 'move-file') {
-    const destination = destinationPath(nextFolder);
-    if (destination === folder) throw new UploadError(400, 'اختر مجلداً آخر للنقل');
-    if (await lookup(destination, entry)) {
-      throw new UploadError(409, 'يوجد ملف بالاسم نفسه في المجلد المقصود');
-    }
-    return perform(['moveto', source, destinationRemotePath(d, destinationChild(destination, entry)), '--immutable'], operation, destination);
+  if (operation === 'delete-file') {
+    await perform(['deletefile', source]);
+    return { sourcePath };
   }
-  if (operation === 'delete-file') return perform(['deletefile', source], operation);
-  throw new UploadError(400, 'إجراء المجلد غير صالح');
+  const action = operation.split('-')[0];
+  const destination = action === 'rename' ? folder : destinationPath(nextFolder);
+  const targetName = action === 'rename' || nextName !== undefined ? entryName(nextName) : entry;
+  const targetPath = destinationChild(destination, targetName);
+  if (targetPath === sourcePath || (existing.folder && destinationChild(destination, '').startsWith(sourcePath + '/'))) {
+    throw new UploadError(400, 'اختر مجلدًا آخر أو اسمًا مختلفًا.');
+  }
+  if (await lookup(destination, targetName)) throw new UploadError(409, 'يوجد عنصر بالاسم نفسه في المجلد المقصود');
+  const target = destinationRemotePath(d, targetPath);
+  const args = action === 'copy'
+    ? existing.folder ? ['copy', source, target, '--immutable', '--create-empty-src-dirs'] : ['copyto', source, target, '--immutable']
+    : ['moveto', source, target, '--immutable'];
+  await perform(args, destination, targetName, true);
+  return { sourcePath, targetPath };
 }
 
 export async function uploadToDestination(d: MediaDestination, folder: string, local: string, name: string, db?: NewsroomDatabase) {

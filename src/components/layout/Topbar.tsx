@@ -48,7 +48,7 @@ const contextArticle: Readonly<Record<string, string>> = {
   roster: 'roster', 'my-roster': 'roster', news: 'write-story', stories: 'write-story',
   bulletins: 'bulletins', programs: 'program-management', episodes: 'episodes',
   'on-air': 'on-air', 'monitor-room': 'broadcast-calendar', media: 'media',
-  'media-archive': 'media', 'media-projects': 'media', guests: 'guest-directory',
+  'media-storage': 'media', 'media-archive': 'media', 'media-projects': 'media', guests: 'guest-directory',
   calendar: 'broadcast-calendar', bookings: 'planning', messages: 'messaging',
   alerts: 'alerts', announcements: 'alerts', reports: 'reports-audit',
   settings: 'admin', users: 'roles-permissions',

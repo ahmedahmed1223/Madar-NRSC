@@ -140,7 +140,7 @@ const SCREEN_MODULES = new Map<string, ModuleId>(Object.entries({
   'work-log': 'tasks',
   'work-log-settings': 'tasks',
   'work-log-reports': 'tasks',
-  bulletins: 'bulletins', tasks: 'tasks', requests: 'requests', 'personal-tasks': 'personalTasks', media: 'media', 'media-archive': 'media', 'media-projects': 'media', messages: 'messaging',
+  bulletins: 'bulletins', tasks: 'tasks', requests: 'requests', 'personal-tasks': 'personalTasks', media: 'media', 'media-storage': 'media', 'media-archive': 'media', 'media-projects': 'media', messages: 'messaging',
   diary: 'planning', bookings: 'planning', roster: 'planning', reports: 'reports',
 } satisfies Record<string, ModuleId>));
 

@@ -14,7 +14,8 @@ import { sha256Of } from './uploadIntegrity';
 import { MEDIA_FILE_URL_PREFIX, UploadError } from './uploads';
 import type { User } from '../types';
 
-const key = (id: string) => 'storage.upload.destination.' + id;
+const metadataPrefix = 'storage.upload.destination.';
+const key = (id: string) => metadataPrefix + id;
 export interface MediaDestinationReference {
   id: string;
   folder: string;
@@ -46,6 +47,29 @@ export function registerManagedDestination(db: NewsroomDatabase, record: UploadR
 export function managedMediaReference(db: NewsroomDatabase, record: UploadRecord) {
   const value = record.remotePrimary ? db.getMeta(key(record.id)) : null;
   return value ? JSON.parse(value) as MediaDestinationReference : undefined;
+}
+
+export function managedPaths(db: NewsroomDatabase, destination: MediaDestination, source: string, folder: boolean) {
+  const binding = destinationBinding(destination);
+  return db.listMetadataWithPrefix(metadataPrefix).flatMap(record => {
+    const reference = JSON.parse(record.value) as MediaDestinationReference;
+    if (reference.id !== destination.id || reference.binding !== binding) return [];
+    const path = [reference.folder, reference.name].filter(Boolean).join('/');
+    return (folder ? path.startsWith(source + '/') : path === source) ? [{ ...record, path, reference }] : [];
+  });
+}
+
+export function relocateManagedPaths(db: NewsroomDatabase, destination: MediaDestination,
+  source: string, target: string, folder: boolean) {
+  db.transaction(() => {
+    for (const item of managedPaths(db, destination, source, folder)) {
+      const path = target + item.path.slice(source.length);
+      const segments = path.split('/');
+      const name = segments.pop()!;
+      const moved = { ...item.reference, folder: segments.join('/'), name };
+      db.setMeta(item.key, JSON.stringify(moved));
+    }
+  });
 }
 
 export function mediaDestinationPlace(db: NewsroomDatabase, destination: MediaDestination, folder = '', name = ''): MediaStoragePlace {

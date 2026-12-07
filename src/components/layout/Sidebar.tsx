@@ -124,7 +124,7 @@ export interface SidebarProps {
   };
 }
 
-const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'media-archive', 'media-projects', 'help']);
+const SIMPLE_NAV_ITEMS = new Set(['work-log', 'work-focus', 'my-roster', 'work-calendar', 'tasks', 'personal-tasks', 'messages', 'announcements', 'media-storage', 'media-archive', 'media-projects', 'help']);
 
 const SIDEBAR_BADGE_COLLECTIONS = ['roles', 'settings', 'requests', 'onAir', 'bulletins', 'bulletinStories', 'diary', 'messages', 'chatReads', 'productionCards'] as const;
 
@@ -282,6 +282,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     'studio-screen': { id: 'studio-screen', label: 'شاشة الاستديو', icon: MonitorPlay, badge: null },
     wallboard: { id: 'wallboard', label: 'شاشة غرفة الأخبار', icon: MonitorPlay, badge: null },
     media: { id: 'media', label: 'مكتبة الوسائط', icon: ImageIcon, badge: null },
+    'media-storage': { id: 'media-storage', label: 'مجلدات التخزين', icon: Archive, badge: null },
     'media-archive': { id: 'media-archive', label: 'الأرشيف', icon: Archive, badge: null },
     'media-projects': { id: 'media-projects', label: 'مشاريع المونتاج', icon: Film, badge: null },
     bookings: { id: 'bookings', label: 'حجز الموارد', icon: CalendarRange, badge: null },

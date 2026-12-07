@@ -6,7 +6,8 @@ import { newId } from '../shared/ids';
 import { stationTimeZone } from '../shared/dates';
 import { stationWall } from '../shared/stationTime';
 import { departmentWorkLogStarter, isWorkLogStarterFamily, isWorkLogTitleField, WORK_LOG_NO_REFERENCE, WORK_LOG_NO_REFERENCE_LABEL, WORK_LOG_REFERENCE_KINDS, WORK_LOG_OFFLINE_REFERENCE_LIMIT, type OfflineWorkLogReferences, type OfflineWorkLogReferenceRow, type WorkLogField, type WorkLogReferenceKind, type WorkLogTemplate } from '../shared/workLogTemplates';
-import { DEFAULT_DEPARTMENTS, type Department } from '../shared/departments';
+import { readWorkLogWork } from './departmentWork';
+import { DEFAULT_DEPARTMENTS, departmentMemberStation, type Department } from '../shared/departments';
 import { normalizeWorkLogTags, WORK_LOG_LONG_TEXT_MAX, WORK_LOG_MAX_FIELDS, workLogDateError, workLogDurationValue, workLogEntriesError, workLogFieldVisible, workLogReferenceDepartment, type WorkLogFieldValue } from '../shared/workLogBatch';
 import { workLogEntryTitle } from '../shared/workLogEntryTitle';
 import { filterWorkLogReportEntries, workLogReport, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
@@ -218,10 +219,11 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     settings: ReturnType<typeof settingsForWork>) {
     if (!employee || employee.id === auth.user.id || employee.isActive === false || employee.deletedAt) return null;
     const department = activeDepartment(employee, list);
-    const stationId = employee.stationId;
-    if (!department || !canManageWorkLogScope(auth, { departmentId: department.id, stationId }, list, settings) ||
+    if (!department) return null;
+    const stationId = departmentMemberStation(employee.stationId, department, list);
+    if (!canManageWorkLogScope(auth, { departmentId: department.id, stationId }, list, settings) ||
       !moduleAllowed(auth, 'tasks', stationId) || !moduleAllowedForUser(db, 'tasks', employee.id, stationId)) return null;
-    return { employee, department };
+    return { employee, department, stationId };
   }
   const mayLink = (auth: AuthContext, employeeAuth: AuthContext, collection: CollectionName, record: { deletedAt?: string } | undefined) =>
     !!record && !record.deletedAt && canRead(auth, collection, record, lookup) &&
@@ -604,7 +606,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       const match = recipient(auth, employee as User, list, settings);
       if (!match) continue;
       const { department } = match;
-      const stationName = stationNames.get(employee.stationId);
+      const stationName = match.stationId ? stationNames.get(match.stationId) : undefined;
       if (!matchesQuery(term, employee.fullName, department.name, stationName)) continue;
       rows.push({ id: employee.id, name: employee.fullName, departmentName: department.name, stationName });
       if (rows.length === 30) break;
@@ -774,7 +776,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     res.json({ ...result, totals, days: days.map(({ id, counted }) => ({ id, counted })), cgCount: sorted.filter(item => item.status !== 'pending' && (item.kind === 'cgBulletin' || item.kind === 'cgDaily')).length });
   });
   function reviewable(auth: AuthContext, entry: { employeeId: string; departmentId: string; stationId?: string }, list: Department[]) {
-    return entry.employeeId !== auth.user.id && moduleAllowed(auth, 'tasks', entry.stationId) && canManage(auth, entry, list);
+    const department = list.find(item => item.id === entry.departmentId);
+    const stationId = department ? departmentMemberStation(entry.stationId, department, list) : entry.stationId;
+    return entry.employeeId !== auth.user.id && moduleAllowed(auth, 'tasks', stationId) && canManage(auth, entry, list);
   }
 
   function pendingGraphicsWork() {
@@ -821,6 +825,16 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       departments: eligible.map(department => ({ id: department.id, label: departmentOptionLabel(department, list, stations, []) }))
         .sort((a, b) => a.label.localeCompare(b.label, 'ar')),
     });
+  });
+
+  router.get('/assignments', (req, res) => {
+    if (req.query.view !== 'personal' && req.query.view !== 'team') {
+      res.status(400).json({ error: 'اختر عرض أعمالي أو أعمال الفريق.' }); return;
+    }
+    const data = readWorkLogWork(db, req.auth!, req.query.view === 'team');
+    if (!data) { res.status(403).json({ error: 'لا توجد أعمال فريق في نطاق المتابعة لحسابك.' }); return; }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ data });
   });
 
   router.get('/rows', (req, res) => {
@@ -1133,6 +1147,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     if (!target) { res.status(404).json({ error: 'الموظف غير متاح للتسجيل بالنيابة.' }); return; }
     const { employee, department } = target;
     if (!department) { res.status(400).json({ error: 'قسم الموظف غير صالح.' }); return; }
+    const stationId = departmentMemberStation(employee.stationId, department, list);
     if (offline && offline.departmentId !== department.id) {
       res.status(409).json({ error: 'تغيّر قسم الحساب بعد تجهيز النسخة المحلية. راجع البيانات مع مدير القسم.' }); return;
     }
@@ -1194,14 +1209,14 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         db.writeRow('workLogEntries', entryId, { ...entry, values, ...(focusIds.length && { workFocusIds: focusIds }),
           ...(Object.keys(referenceLabels).length && { referenceLabels }),
           ...(Object.keys(referenceListLabels).length && { referenceListLabels }), id: entryId, batchId, status, workDate,
-          stationId: employee.stationId, departmentId: department.id, employeeId: employee.id,
+          stationId, departmentId: department.id, employeeId: employee.id,
           employeeName: employee.fullName, recordedById: auth.user.id, recordedByName: auth.user.fullName,
           supervisorId: eligibleSupervisor?.id, supervisorName: eligibleSupervisor?.fullName,
           createdAt: new Date().toISOString(), templateSnapshot }, 0, auth.user.id);
       }
       if (pending) {
         const batchLabel = 'بنود بانتظار الاعتماد: ' + pending + ' · ' + workDate;
-        notifyWorkLogReviewers(db, { departmentId: department.id, stationId: employee.stationId,
+        notifyWorkLogReviewers(db, { departmentId: department.id, stationId,
           employeeId: employee.id, employeeName: employee.fullName }, 'إنجازات بانتظار اعتماد القسم', batchLabel);
         if (delegated) notifyWorkLogPending(db, employee.id, batchLabel);
       }

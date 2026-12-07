@@ -16,6 +16,7 @@ import { useFormDraft } from '../../hooks/useFormDraft';
 import { DraftStatus } from '../common/DraftStatus';
 import { WorkLogRecipientPicker, type WorkLogRecipient } from './WorkLogRecipientPicker';
 import { WorkLogEntryEditor } from './WorkLogEntryEditor';
+import { DepartmentWorkPanel } from '../workload/DepartmentWorkPanel';
 import { WorkLogTabs, type WorkLogTab } from './WorkLogTabs';
 import { WorkLogReportResults } from './WorkLogReportResults';
 import { PersonalWorkLogReport } from './PersonalWorkLogReport';
@@ -75,6 +76,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     (!assignedWorkOnly(can) && settings.taskWorkflow?.allowAssigneeCreateOwn === true && can('tasks.view')));
   const [listingDate, setListingDate] = useState(() => stationWall(Date.now(), zone).date);
   const [tab, setTab] = useState<WorkLogTab>('primary');
+  const [showAssignments, setShowAssignments] = useState(false);
   const [data, setData] = useState<Data | null>(null);
   const [delegated, setDelegated] = useState(false);
   const [recipient, setRecipient] = useState<{ employee: WorkLogRecipient; config: Config } | null>(null);
@@ -350,6 +352,12 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     {!isOnline && <p role="status" className="text-xs text-amber-900">يمكنك متابعة المسودة على الجهاز. افتح «سجل العمل دون اتصال» لإدخال إنجاز يُرسل عند عودة الاتصال.</p>}
     {message && <p role="status">{message}</p>}
     {isOnline && !data && !loadError && <p role="status">جارٍ تحميل سجل العمل…</p>}
+    {reportOnly && !initialEntryId && data?.canReport && account && isOnline && <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
+      <button type="button" className={button + ' min-h-11'} aria-expanded={showAssignments}
+        onClick={() => setShowAssignments(previous => !previous)}>{showAssignments ? 'إخفاء أعمال الفريق' : 'عرض مهام وتكليفات الفريق'}</button>
+      {showAssignments && <DepartmentWorkPanel key={account.id} currentUser={account} view="team"
+        onOpen={({ nav, id }) => open('/' + nav + '/' + encodeURIComponent(id))} />}
+    </section>}
     {reportOnly || initialEntryId ? records : <WorkLogTabs label="أقسام سجل العمل"
       active={tab} change={setTab}>
       {tab === 'primary' ? <>
@@ -378,7 +386,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
         </div>
         <div className="flex flex-wrap gap-2">
           {canConfigureWorkLog && <button type="button" className={button} onClick={() => open('/work-log-settings')}>فتح إعدادات سجل العمل</button>}
-          <button type="button" className={button} onClick={() => setTab('history')}>عرض الإنجازات السابقة</button>
+          <button type="button" className={button} onClick={() => { setShowAssignments(false); setTab('history'); }}>عرض الإنجازات السابقة</button>
+          {account && isOnline && <button type="button" className={button} onClick={() => { setShowAssignments(true); setTab('history'); }}>حالة مهامي وتكليفاتي</button>}
         </div>
       </div>
     )}
@@ -428,7 +437,18 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           onClick={() => void discardBatch()}>إلغاء الدفعة</button>}
       </FormSaveBar>
     </form>}
-      </> : tab === 'history' ? records : <PersonalWorkLogReport />}
+      </> : tab === 'history' ? <>
+        {account && isOnline && <div role="group" aria-label="عرض سجل العمل" className="flex flex-wrap gap-2">
+          <button type="button" className={button + ' min-h-11 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800'}
+            aria-pressed={!showAssignments} onClick={() => setShowAssignments(false)}>سجل الإنجازات</button>
+          <button type="button" className={button + ' min-h-11 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800'}
+            aria-pressed={showAssignments} onClick={() => setShowAssignments(true)}>المهام والتكليفات</button>
+        </div>}
+        {showAssignments && account && isOnline
+          ? <DepartmentWorkPanel key={account.id} currentUser={account} view="personal"
+            onOpen={({ nav, id }) => open('/' + nav + '/' + encodeURIComponent(id))} />
+          : records}
+      </> : <PersonalWorkLogReport />}
     </WorkLogTabs>}
     {editing && <WorkLogEntryEditor key={editing.id} entry={editing} manage={reportOnly && editing.canCorrect} onClose={() => setEditing(undefined)}
       onSave={async (values, correction) => {

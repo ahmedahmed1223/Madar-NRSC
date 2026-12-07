@@ -95,7 +95,7 @@ export function sanitizeWorkSections(value: unknown): WorkSectionPreferences {
 
 type ContextStorage = Pick<Storage, 'getItem'> & Partial<Pick<Storage, 'setItem'>>;
 export type QueueFilterValue = string | boolean;
-export type QueueFilterScope = 'cards' | 'tasks' | 'department-work' | 'requests' | 'media';
+export type QueueFilterScope = 'cards' | 'tasks' | 'department-work' | 'work-log-personal' | 'work-log-team' | 'requests' | 'media';
 export const queueFilterKey = (userId: string, scope: QueueFilterScope, field: string) =>
   `nrcs_queue_filters:v1:${encodeURIComponent(userId)}:${scope}:${encodeURIComponent(field)}`;
 

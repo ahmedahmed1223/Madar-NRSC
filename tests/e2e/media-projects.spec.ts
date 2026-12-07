@@ -220,3 +220,43 @@ test('adds a library excerpt to a versioned private project without losing filte
     await expect(tile).toBeFocused();
   } finally { await close(); }
 });
+
+test('recovers a shared project from an older archive response and opens its allowed preview', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const projectId = 'scope-fixture';
+  const title = 'مشروع الأرشيف المشترك';
+  const lockedReason = 'تتوفر معاينة للمقاطع المصرّح بها.';
+  let reads = 0;
+  try {
+    await page.route('**/api/v1/media-archive/project-workspace', route => route.fulfill({
+      json: { href: 'https://archive.example.test/projects', binding: 'c'.repeat(64) },
+    }));
+    await page.route('**/api/v1/media-archive/capabilities', route => route.fulfill({
+      json: { projects: true, projectCreate: false, projectTimeline: true },
+    }));
+    await page.route('**/api/v1/media-archive/projects?binding=*', route => route.fulfill({
+      json: { items: [{ id: projectId, title, description: '' }] },
+    }));
+    await page.route('**/api/v1/media-archive/projects/' + projectId + '?binding=*', route => {
+      expect(route.request().method()).toBe('GET');
+      reads++;
+      if (reads === 1) return route.fulfill({ status: 422, json: { code: 'PROJECT_CLIP_UNAVAILABLE' } });
+      return route.fulfill({ json: {
+        id: projectId, title, description: '', revision: 'rev-preview', editable: false, lockedReason,
+        clips: [{ id: 'clip-scope', mediaId: 'id:allowed', label: 'لقطة متاحة', startMs: 0, endMs: 4000 }],
+      } });
+    });
+    await page.goto('/media-projects');
+    await page.getByRole('button', { name: title, exact: true }).click();
+    const shared = page.getByRole('region', { name: 'مشاريع الأرشيف المشتركة' });
+    await expect(shared.getByRole('alert')).toContainText('مواد لا يستطيع حسابك معاينتها');
+    await expect(shared.getByRole('link', { name: 'فتح هذا المشروع في الأرشيف' }))
+      .toHaveAttribute('href', 'https://archive.example.test/projects/' + projectId);
+    await shared.getByRole('button', { name: 'إعادة المحاولة' }).click();
+    const editor = page.getByRole('form', { name: 'محرر الخط الزمني' });
+    await expect(editor.getByText(lockedReason)).toBeVisible();
+    await expect(editor.getByRole('list', { name: 'مقاطع الخط الزمني' })).toContainText('لقطة متاحة');
+    await expect(editor.getByRole('button', { name: 'حفظ المشروع' })).toHaveCount(0);
+    expect(reads).toBe(2);
+  } finally { await close(); }
+});

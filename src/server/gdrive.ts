@@ -218,15 +218,26 @@ export class DriveClient {
     const found = await this.json(`${this.hosts.api}/files?${this.common}&fields=files(id)&pageSize=1&q=${encodeURIComponent(query)}`);
     let id = found?.files?.[0]?.id as string | undefined;
     if (!id) {
-      const created = await this.json(`${this.hosts.api}/files?supportsAllDrives=true&fields=id`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name, mimeType: FOLDER, parents: [parentId] }),
-      });
-      id = String(created.id);
+      id = await this.createFolder(name, parentId);
     }
     if (useCache) this.folderCache.set(key, id);
     return id;
+  }
+
+  async createFolder(name: string, parentId: string): Promise<string> {
+    const created = await this.json(`${this.hosts.api}/files?supportsAllDrives=true&fields=id`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, mimeType: FOLDER, parents: [parentId] }),
+    });
+    return String(created.id);
+  }
+
+  async copyEntry(id: string, parent: string, name: string) {
+    await this.json(`${this.hosts.api}/files/${encodeURIComponent(id)}/copy?supportsAllDrives=true&fields=id`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ name, parents: [parent] }),
+    });
   }
 
   /** Folder chain such as ['2026', '11-19'] under the root; returns the last folder's id. */

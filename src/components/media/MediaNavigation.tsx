@@ -1,10 +1,11 @@
-import { Archive, CloudUpload, Film, LibraryBig } from 'lucide-react';
+import { Archive, CloudUpload, Film, FolderOpen, LibraryBig } from 'lucide-react';
 import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
 import type { User } from '../../types';
 
 const destinations = [
   { id: 'media', path: '/media', label: 'مكتبة الوسائط', icon: LibraryBig },
+  { id: 'media-storage', path: '/media-storage', label: 'مجلدات التخزين', icon: FolderOpen },
   { id: 'media-archive', path: '/media-archive', label: 'الأرشيف', icon: Archive },
   { id: 'media-projects', path: '/media-projects', label: 'مشاريع المونتاج', icon: Film },
   { id: 'field-uploads', path: '/media/field-uploads', label: 'الرفع', icon: CloudUpload },

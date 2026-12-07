@@ -160,7 +160,9 @@ export interface StorageLocations {
   primary?: MediaStoragePlace;
 }
 
-export const MEDIA_STORAGE_SERVICES = { ...PRIMARY_STORAGE_NAMES, smb: 'SMB', share: 'المجلد المشترك' } as const;
+export const STORAGE_DESTINATION_PROVIDERS = { dropbox: 'Dropbox', gdrive: 'Google Drive', smb: 'SMB', ftp: 'FTP / FTPS' } as const;
+export type StorageDestinationProvider = keyof typeof STORAGE_DESTINATION_PROVIDERS;
+export const MEDIA_STORAGE_SERVICES = { ...PRIMARY_STORAGE_NAMES, ...STORAGE_DESTINATION_PROVIDERS, share: 'المجلد المشترك' } as const;
 
 export interface MediaStoragePlace {
   provider: keyof typeof MEDIA_STORAGE_SERVICES;
@@ -172,7 +174,7 @@ export interface MediaStoragePlace {
 export interface NamedMediaDestination {
   id: string;
   label: string;
-  provider: 'dropbox' | 'gdrive' | 'smb';
+  provider: StorageDestinationProvider;
   account: string;
   root: string;
   binding: string;

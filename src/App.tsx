@@ -66,6 +66,7 @@ import type { OfflineWorkspaceReadiness } from './services/offlineWorkspacePrefe
 import type { MediaProjectDraftSession } from './views/MediaProjectsView';
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
+const MediaStorageView = lazy(() => import('./views/MediaStorageView').then(module => ({ default: module.MediaStorageView })));
 const MediaProjectsView = lazy(() => import('./views/MediaProjectsView').then(module => ({ default: module.MediaProjectsView })));
 const MediaNavigation = lazy(() => import('./components/media/MediaNavigation').then(module => ({ default: module.MediaNavigation })));
 const MediaLibrarySections = lazy(() => import('./components/media/MediaLibrarySections').then(module => ({ default: module.MediaLibrarySections })));
@@ -1277,6 +1278,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onClearFocus={() => setFocusId(null)}
               /></MediaLibrarySections>
             )}
+            {activeNav === 'media-storage' && <div className="space-y-4">
+              <MediaNavigation active="media-storage" user={currentUser} />
+              <MediaStorageView key={currentUser.id} currentUser={currentUser} />
+            </div>}
             {activeNav === 'media-archive' && <div className="space-y-4">
               <MediaNavigation active="media-archive" user={currentUser} />
               <ArchivePage key={currentUser.id} />

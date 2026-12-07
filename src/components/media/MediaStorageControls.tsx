@@ -3,7 +3,7 @@ import { TARGET_NAMES, type CloudProviderId, type CopyTarget, type StorageLocati
 import type { MediaAsset } from '../../types';
 import { storageClient } from '../../services/storageClient';
 
-type SourceFilter = CopyTarget | 'smb' | 'all' | 'local' | 'link';
+type SourceFilter = CopyTarget | 'smb' | 'ftp' | 'all' | 'local' | 'link';
 export type UploadDestination = CloudProviderId | 'default' | 'local';
 
 export function mediaUploadId(asset: Pick<MediaAsset, 'fileUrl' | 'url'>): string | undefined {
@@ -76,6 +76,7 @@ export function MediaSourceFilter({ value, onChange }: { value: SourceFilter; on
         <option value="dropbox">Dropbox</option>
         <option value="gdrive">Google Drive</option>
         <option value="smb">SMB</option>
+        <option value="ftp">FTP / FTPS</option>
         <option value="share">{TARGET_NAMES.share}</option>
         <option value="link">رابط خارجي</option>
       </select>

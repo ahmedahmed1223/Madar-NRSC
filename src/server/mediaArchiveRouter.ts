@@ -208,10 +208,16 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     try {
       const response = await call(req, '/projects/' + encodeURIComponent(parsedId.data), connection, undefined, input?.data);
       if (!response.ok) {
-        await response.body?.cancel();
         const status = response.status;
-        const issues = { 403: 'ARCHIVE_FORBIDDEN', 404: 'PROJECT_NOT_FOUND', 409: 'PROJECT_VERSION_CONFLICT', 422: 'PROJECT_CLIP_UNAVAILABLE' } as const;
-        if (status === 403 || status === 404 || status === 409 || status === 422) return error(res, status, issues[status]);
+        if (status === 422) {
+          const issue = await response.json().catch(() => null);
+          const code = issue?.code;
+          return error(res, 422, code === 'PROJECT_CLIP_UNAVAILABLE' || code === 'DUPLICATE_MEDIA_UNSUPPORTED'
+            ? code : 'PROJECT_TIMELINE_UNSUPPORTED');
+        }
+        await response.body?.cancel();
+        const issues = { 403: 'ARCHIVE_FORBIDDEN', 404: 'PROJECT_NOT_FOUND', 409: 'PROJECT_VERSION_CONFLICT' } as const;
+        if (status === 403 || status === 404 || status === 409) return error(res, status, issues[status]);
         return error(res, 503, 'ARCHIVE_UNAVAILABLE');
       }
       const parsed = sharedMediaTimeline.safeParse(await response.json());

@@ -43,7 +43,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     newsroom: { id: 'news', label: 'الأخبار', Icon: Newspaper, match: ['news', 'news-editor', 'breaking', 'wires', 'monitor-room', 'stories', 'diary'] },
     programs: { id: 'episodes', label: 'الحلقات', Icon: Tv, match: ['episodes', 'episode-workspace', 'programs', 'program-detail', 'calendar', 'guests'] },
     air: { id: 'on-air', label: 'الهواء', Icon: Radio, match: ['on-air', 'studio-screen', 'wallboard', 'bulletins'] },
-    resources: { id: 'media', label: 'الوسائط', Icon: Film, match: ['media', 'media-archive', 'media-projects', 'bookings'] },
+    resources: { id: 'media', label: 'الوسائط', Icon: Film, match: ['media', 'media-storage', 'media-archive', 'media-projects', 'bookings'] },
   };
   const order = sectionOrderFor(currentUser).filter((id) => id in domainItems);
   for (const domain of order) {

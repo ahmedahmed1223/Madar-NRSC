@@ -41,6 +41,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   STORAGE_ACCOUNT_SAVED: 'حفظ حساب تخزين', STORAGE_ACCOUNT_REMOVED: 'فصل حساب تخزين',
   STORAGE_DESTINATION_ADDED: 'إضافة وجهة تخزين', STORAGE_DESTINATION_REMOVED: 'فصل وجهة تخزين',
   STORAGE_FILE_UPLOAD: 'رفع ملف', STORAGE_FILE_DOWNLOAD: 'تنزيل ملف', STORAGE_FILE_IMPORT: 'استيراد ملف إلى المكتبة',
+  STORAGE_ENTRY_COPIED: 'نسخ عنصر تخزين', STORAGE_FOLDER_MOVED: 'نقل مجلد تخزين', STORAGE_FOLDER_RENAMED: 'إعادة تسمية مجلد تخزين',
   STORAGE_FILE_DISCOVERED: 'رصد ملف جديد', STORAGE_FILE_RENAMED: 'إعادة تسمية ملف', STORAGE_FILE_MOVED: 'نقل ملف',
   STORAGE_FILE_DELETED: 'حذف ملف', STORAGE_FOLDER_CREATED: 'إنشاء مجلد', STORAGE_FOLDER_REMOVED: 'إزالة مجلد',
   ARCHIVE_CONNECTION_UPDATED: 'تحديث ربط الأرشيف',

@@ -1,6 +1,6 @@
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Download, FolderInput, FolderOutput, History, Folder, FolderPlus, Pencil, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
+import { Bell, Copy, File, Download, FolderInput, FolderOutput, History, Folder, FolderPlus, Pencil, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { apiFetch } from '../../services/http';
 import { ACCEPTED_UPLOAD_TYPES, discardMediaUpload, uploadDestinationFile, type UploadedFile } from '../../services/mediaUpload';
@@ -14,39 +14,42 @@ import { RbacService } from '../../services/rbacService';
 import { stationsOf, stationGroupsOf, stationScope } from '../../shared/stations';
 import { plannedDestinationPlace, StoragePlaceLine } from './MediaStoragePlace';
 
-interface Destination extends StorageDestinationScope, NamedMediaDestination { canRemoveFolders?: boolean }
+interface Destination extends StorageDestinationScope, NamedMediaDestination { canTrashFolders?: boolean; canRepairRoot?: boolean }
 interface Entry { name: string; folder: boolean; size: number; modifiedAt: string; ambiguous?: boolean }
 interface Recipient { type: 'user' | 'department'; id: string }
 const kinds = { video: 'الفيديو', audio: 'الصوت', image: 'الصور', document: 'الوثائق' };
 type FileKind = keyof typeof kinds;
 interface Listing { entries: Entry[]; watches: { path: string; recipient?: Recipient; kind?: FileKind; keywords?: string[]; includeUpdates?: boolean; catalog?: boolean }[] }
 const endpoint = '/api/v1/storage/destinations';
-const providers = { dropbox: 'Dropbox', gdrive: 'Google Drive', smb: 'SMB' };
-const button = 'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-slate-300 px-2.5 text-sm hover:bg-slate-100 disabled:opacity-50';
-const input = 'min-h-10 min-w-0 rounded-md border border-slate-300 bg-white px-2.5 text-sm';
+import { STORAGE_DESTINATION_PROVIDERS as providers } from '../../shared/storage';
+const button = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-slate-300 px-2.5 text-sm hover:bg-slate-100 disabled:opacity-50';
+const input = 'min-h-11 min-w-0 rounded-md border border-slate-300 bg-white px-2.5 text-sm';
 const pageLength = 20;
 interface Activity { id: string; employee: string; action: string; file: string; at: string }
 const actions: Record<string, string> = {
   STORAGE_FILE_UPLOAD: 'رفع ملف', STORAGE_FILE_DOWNLOAD: 'تنزيل ملف', STORAGE_FILE_IMPORT: 'إضافة إلى المكتبة',
   STORAGE_FILE_RENAMED: 'إعادة تسمية ملف', STORAGE_FILE_MOVED: 'نقل ملف', STORAGE_FILE_DELETED: 'حذف ملف',
-  STORAGE_FILE_DISCOVERED: 'رصد ملف جديد',
+  STORAGE_FILE_DISCOVERED: 'رصد ملف جديد', STORAGE_ENTRY_COPIED: 'نسخ عنصر',
+  STORAGE_FOLDER_MOVED: 'نقل مجلد', STORAGE_FOLDER_RENAMED: 'إعادة تسمية مجلد',
   STORAGE_FOLDER_CREATED: 'إنشاء مجلد', STORAGE_FOLDER_REMOVED: 'حذف مجلد',
 };
 const query = (folder: string) => new URLSearchParams({ folder }).toString();
 const explain = (error: unknown) => error instanceof Error ? error.message : 'تعذر إتمام الإجراء';
 
-export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, userId, onImport, initial }: { onClose: () => void; onConfigure?: () => void; canManage: boolean; isAdmin: boolean; userId: string; initial?: { id: string; folder: string }; onImport?: (file: UploadedFile, provider: Destination['provider']) => void }) {
+export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, userId, onImport, initial, inline = false }: { onClose: () => void; onConfigure?: () => void; canManage: boolean; isAdmin: boolean; userId: string; inline?: boolean; initial?: { id: string; folder: string }; onImport?: (file: UploadedFile, provider: Destination['provider']) => void }) {
   const [destinations, setDestinations] = useState<Destination[]>();
   const [id, setId] = useState('');
   const [folder, setFolder] = useState('');
   const [result, setResult] = useState<Listing>();
   const [search, setSearch] = useState('');
+  const [entryType, setEntryType] = useState('all');
+  const [sort, setSort] = useState('name');
   const [page, setPage] = useState(0);
   const [revision, reload] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const [move, setMove] = useState<{ folder: string; name: string }>();
+  const [move, setMove] = useState<{ folder: string; name: string; isFolder: boolean; action: 'move' | 'copy' }>();
   const [file, setFile] = useState<File>();
   const [percent, setPercent] = useState(0);
   const [activity, setActivity] = useState<Activity[]>();
@@ -103,7 +106,7 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
       await apiFetch(path + target, { method, json });
       setNotice(success);
       refresh();
-      if ('operation' in json && json.operation === 'move-file') setMove(undefined);
+      if ('operation' in json && typeof json.operation === 'string' && /^(move|copy)-/.test(json.operation)) setMove(undefined);
     } catch (error) { setError(explain(error)); }
     finally { setBusy(false); }
   };
@@ -124,7 +127,11 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
     } finally { upload.current = null; setBusy(false); }
   }
 
-  const visible = result?.entries.filter(entry => matchesQuery(search, entry.name)) ?? [];
+  const visible = (result?.entries || []).filter(entry => matchesQuery(search, entry.name) &&
+    (entryType === 'all' || entry.folder === (entryType === 'folder')))
+    .sort((a, b) => Number(b.folder) - Number(a.folder) ||
+      (sort === 'newest' ? b.modifiedAt.localeCompare(a.modifiedAt) : sort === 'size' ? b.size - a.size : 0) ||
+      a.name.localeCompare(b.name, 'ar', { numeric: true }));
   const lastPage = Math.max(0, Math.ceil(visible.length / pageLength) - 1);
   const currentPage = Math.min(page, lastPage);
   const settings = apiService.getSettings();
@@ -145,9 +152,16 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
   const departments = isAdmin && recipientType === 'department' && destination ? departmentsOf(settings)
     .filter(item => !item.archived && (!item.stationIds?.length || item.stationIds.some(id => storageDestinationServesStation(destination, id)))) : [];
 
-  return <Modal isOpen onClose={() => { if (!busy && !file) onClose(); }} maxWidth="4xl" title="مجلدات التخزين المتصلة">
-    <div className="space-y-3">
-      {error && <p role="alert" className="rounded-md bg-red-50 p-2.5 text-sm text-red-800">{error}</p>}
+  const explorer = <div className="min-w-0 space-y-3">
+      {error && <div className="space-y-2">
+        <p role="alert" className="rounded-md bg-red-50 p-2.5 text-sm text-red-800">{error}</p>
+        {!folder && !result && isAdmin && destination?.writable && destination.canRepairRoot &&
+          <button type="button" className={button} disabled={busy} onClick={async () => {
+            if (await confirmDialog({ title: 'إعادة إنشاء مجلد الوجهة', message: 'ينشئ مدار المسار الناقص داخل مجلد حساب Drive الحالي.', confirmLabel: 'إعادة الإنشاء' })) {
+              void command('/repair-root', 'POST', {}, 'مجلد الوجهة جاهز.');
+            }
+          }}>إعادة إنشاء مجلد الوجهة</button>}
+      </div>}
       {notice && <p role="status" className="text-sm font-medium text-slate-700">{notice}</p>}
       {!destinations && !error && <p role="status" className="text-sm">جارٍ قراءة الوجهات…</p>}
       {destinations?.length === 0 && (
@@ -171,15 +185,20 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
           <button type="button" className={button} disabled={busy || !!file || !folder} onClick={() => changeFolder('')}>المجلد الرئيسي</button>
           {folder.split('/').filter(Boolean).map((part, i, all) => <button type="button" className={button} key={i} disabled={busy || !!file || i === all.length - 1} onClick={() => changeFolder(all.slice(0, i + 1).join('/'))}>{part}</button>)}
         </nav>
-        {move && <div className="flex flex-wrap items-center gap-2 rounded-md border border-blue-200 p-2.5 text-sm">
-          <span className="min-w-0 break-all">اختر المجلد الذي تريد نقل «{move.name}» إليه.</span>
-          <button type="button" className={button} disabled={busy || !result || folder === move.folder} onClick={async () => {
-            if (await confirmDialog({ title: 'نقل الملف', message: 'نقل «' + move.name + '» إلى «' + (folder || 'المجلد الرئيسي') + '»؟', confirmLabel: 'نقل' })) {
-              void command('/entry', 'POST', { folder: move.folder, name: move.name, operation: 'move-file', nextFolder: folder }, 'تم نقل الملف');
+        {move && <section className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm" aria-label="اختيار المجلد المقصود">
+          <span className="min-w-0 wrap-anywhere">{move.action === 'copy' ? 'نسخ' : 'نقل'} «{move.name}». اختر المجلد المقصود.</span>
+          <button type="button" className={button + ' bg-white'} disabled={busy || !result || (folder === move.folder && move.action === 'move')} onClick={async () => {
+            const sameFolder = folder === move.folder;
+            const nextName = sameFolder ? (await promptDialog({ title: 'نسخ في المجلد نفسه', label: 'اسم النسخة' }))?.trim() : undefined;
+            if (sameFolder && !nextName) return;
+            const verb = move.action === 'copy' ? 'نسخ' : 'نقل';
+            if (await confirmDialog({ title: verb + ' العنصر', message: verb + ' «' + move.name + '» إلى «' + (folder || 'المجلد الرئيسي') + '»؟', confirmLabel: verb })) {
+              void command('/entry', 'POST', { folder: move.folder, name: move.name, operation: move.action + (move.isFolder ? '-folder' : '-file'), nextFolder: folder, nextName },
+                move.action === 'copy' ? 'تم نسخ العنصر' : 'تم نقل العنصر');
             }
-          }}>نقل إلى هنا</button>
-          <button type="button" className={button} disabled={busy} onClick={() => setMove(undefined)}>إلغاء النقل</button>
-        </div>}
+          }}>{move.action === 'copy' ? 'نسخ إلى هنا' : 'نقل إلى هنا'}</button>
+          <button type="button" className={button + ' bg-white'} disabled={busy} onClick={() => setMove(undefined)}>إلغاء</button>
+        </section>}
         {isAdmin && <button type="button" className={button} disabled={busy} onClick={async () => {
           if (activity) { setActivity(undefined); return; }
           setBusy(true);
@@ -201,8 +220,14 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
         </section>}
         <div className="flex flex-wrap items-center gap-2">
           <input className={input + ' flex-1'} type="search" aria-label="بحث في المجلد" placeholder="بحث في المجلد" value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} />
+          <select className={input} aria-label="نوع العنصر" value={entryType} onChange={event => { setEntryType(event.target.value); setPage(0); }}>
+            <option value="all">كل العناصر</option><option value="folder">المجلدات</option><option value="file">الملفات</option>
+          </select>
+          <select className={input} aria-label="ترتيب عناصر المجلد" value={sort} onChange={event => { setSort(event.target.value); setPage(0); }}>
+            <option value="name">الاسم</option><option value="newest">آخر تعديل</option><option value="size">الأكبر حجمًا</option>
+          </select>
           {destination.writable && <>
-            <button type="button" className={button} disabled={busy || !result} onClick={async () => {
+            <button type="button" className={button} disabled={busy || !result || !!move} onClick={async () => {
               const name = await promptDialog({ title: 'مجلد جديد', label: 'اسم المجلد' });
               if (name?.trim()) void command('/entry', 'POST', { folder, operation: 'mkdir', name: name.trim() }, 'أُنشئ المجلد');
             }}><FolderPlus size={16} aria-hidden /> مجلد جديد</button>
@@ -229,7 +254,10 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
           {visible.slice(currentPage * pageLength, (currentPage + 1) * pageLength).map(entry => <div key={entry.name} className="flex min-w-0 items-center gap-2 py-1.5 text-sm">
             {entry.ambiguous ? <span dir="auto" className="min-w-0 flex-1 break-all">{entry.name} · اسم مكرر في الوجهة</span> : entry.folder
               ? <button type="button" className={button + ' min-w-0 justify-start text-start'} disabled={busy || !!file} onClick={() => changeFolder([folder, entry.name].filter(Boolean).join('/'))}><Folder size={16} className="shrink-0" aria-hidden /><span dir="auto" className="break-all">{entry.name}</span></button>
-              : <span dir="auto" className="min-w-0 flex-1 break-all">{entry.name}</span>}
+              : <span dir="auto" className="flex min-w-0 flex-1 items-center gap-2 wrap-anywhere"><File size={16} aria-hidden className="shrink-0 text-slate-500" />{entry.name}</span>}
+            <span className="hidden shrink-0 text-xs tabular-nums text-slate-600 lg:inline" title="حجم الملف">
+              {!entry.folder && entry.size >= 0 ? new Intl.NumberFormat('ar', { maximumFractionDigits: 1 }).format(entry.size / 1_048_576) + ' م.ب' : ''}
+            </span>
             {!entry.ambiguous && <div className="ms-auto flex max-w-[9rem] shrink-0 flex-wrap justify-end gap-1 sm:max-w-none">
               {!entry.folder && <a className={button} title="تنزيل" aria-label={'تنزيل ' + entry.name} href={path + '/download?' + new URLSearchParams({ folder, name: entry.name })}><Download size={16} aria-hidden /></a>}
               {!entry.folder && onImport && <button type="button" className={button} disabled={busy || !!file} title="إضافة إلى مكتبة الوسائط" aria-label={'إضافة ' + entry.name + ' إلى مكتبة الوسائط'} onClick={async () => {
@@ -241,16 +269,20 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
                 finally { setBusy(false); setNotice(''); }
               }}><FolderInput size={16} aria-hidden /></button>}
               {destination.writable && canManage && <>
-                {!entry.folder && <button type="button" className={button} disabled={busy || !!move} title="إعادة تسمية" aria-label={'إعادة تسمية ' + entry.name} onClick={async () => {
-                  const nextName = await promptDialog({ title: 'إعادة تسمية الملف', label: 'الاسم الجديد', defaultValue: entry.name });
-                  if (nextName?.trim() && nextName.trim() !== entry.name) void command('/entry', 'POST', { folder, operation: 'rename-file', name: entry.name, nextName: nextName.trim() }, 'تم تغيير الاسم');
-                }}><Pencil size={16} aria-hidden /></button>}
-                {!entry.folder && <button type="button" className={button} disabled={busy || !!file || !!move} title="نقل إلى مجلد" aria-label={'نقل ' + entry.name} onClick={() => setMove({ name: entry.name, folder })}><FolderOutput size={16} aria-hidden /></button>}
-                {(!entry.folder || destination.canRemoveFolders !== false) && <button type="button" className={button} disabled={busy || !!move} title={entry.folder ? 'حذف مجلد فارغ' : 'حذف الملف'} aria-label={'حذف ' + entry.name} onClick={async () => {
-                  if (await confirmDialog({ title: 'حذف من وجهة التخزين', message: 'هل تريد حذف «' + entry.name + '» من الوجهة المتصلة؟', confirmLabel: 'حذف', danger: true })) {
-                    void command('/entry', 'POST', { folder, operation: entry.folder ? 'remove-empty-folder' : 'delete-file', name: entry.name }, 'تم الحذف');
+                <button type="button" className={button} disabled={busy || !!file || !!move} title="إعادة تسمية" aria-label={'إعادة تسمية ' + entry.name} onClick={async () => {
+                  const nextName = await promptDialog({ title: 'إعادة تسمية العنصر', label: 'الاسم الجديد', defaultValue: entry.name });
+                  if (nextName?.trim() && nextName.trim() !== entry.name) void command('/entry', 'POST', { folder, operation: entry.folder ? 'rename-folder' : 'rename-file', name: entry.name, nextName: nextName.trim() }, 'تم تغيير الاسم');
+                }}><Pencil size={16} aria-hidden /></button>
+                <button type="button" className={button} disabled={busy || !!file || !!move} title="نقل إلى مجلد" aria-label={'نقل ' + entry.name}
+                  onClick={() => setMove({ name: entry.name, folder, isFolder: entry.folder, action: 'move' })}><FolderOutput size={16} aria-hidden /></button>
+                <button type="button" className={button} disabled={busy || !!file || !!move} title="نسخ إلى مجلد" aria-label={'نسخ ' + entry.name}
+                  onClick={() => setMove({ name: entry.name, folder, isFolder: entry.folder, action: 'copy' })}><Copy size={16} aria-hidden /></button>
+                <button type="button" className={button} disabled={busy || !!file || !!move} title={entry.folder ? (destination.canTrashFolders ? 'حذف المجلد ومحتوياته' : 'حذف مجلد فارغ') : 'حذف الملف'} aria-label={'حذف ' + entry.name} onClick={async () => {
+                  if (await confirmDialog({ title: 'حذف من وجهة التخزين', message: 'هل تريد حذف «' + entry.name + '» من الوجهة المتصلة؟' +
+                    (entry.folder && destination.canTrashFolders ? ' يشمل الحذف كل محتويات المجلد.' : ''), confirmLabel: 'حذف', danger: true })) {
+                    void command('/entry', 'POST', { folder, operation: entry.folder ? (destination.canTrashFolders ? 'delete-folder' : 'remove-empty-folder') : 'delete-file', name: entry.name }, 'تم الحذف');
                   }
-                }}><Trash2 size={16} aria-hidden /></button>}
+                }}><Trash2 size={16} aria-hidden /></button>
               </>}
             </div>}
           </div>)}
@@ -294,7 +326,8 @@ export function MediaDestinations({ onClose, onConfigure, canManage, isAdmin, us
           {watch && <button type="button" className={button} disabled={busy} onClick={() => void command('/watch', 'PUT', { folder, enabled: false }, 'أوقفت متابعة المجلد')}>إيقاف المتابعة</button>}
         </div>}
       </>}
-      <button type="button" className={button} disabled={busy || !!file} onClick={onClose}>إغلاق</button>
-    </div>
-  </Modal>;
+      {!inline && <button type="button" className={button} disabled={busy || !!file} onClick={onClose}>إغلاق</button>}
+    </div>;
+  if (inline) return explorer;
+  return <Modal isOpen onClose={() => { if (!busy && !file) onClose(); }} maxWidth="4xl" title="مجلدات التخزين المتصلة">{explorer}</Modal>;
 }

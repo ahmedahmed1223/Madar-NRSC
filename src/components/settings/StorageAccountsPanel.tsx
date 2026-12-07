@@ -8,7 +8,7 @@ import { dropboxAccountModes, NativeDropboxOptions, type DropboxMembersPage } fr
 
 export interface StorageAccountOption {
   remote: string;
-  provider: 'gdrive' | 'dropbox' | 'smb';
+  provider: import('../../shared/storage').StorageDestinationProvider;
   native?: boolean;
   label?: string;
   accountName?: string;

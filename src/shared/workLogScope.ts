@@ -1,4 +1,4 @@
-import { departmentHead, departmentStationIds, type Department } from './departments';
+import { departmentHead, departmentMemberStation, departmentStationIds, type Department } from './departments';
 import type { WorkLogReportEntry } from './workLogReport';
 import type { User } from '../types';
 import { stationGroupsOf, stationScope, stationsOf, type Station, type StationGroup } from './stations';
@@ -15,15 +15,16 @@ export function canManageWorkLogScope(
   const department = departments.find(item => item.id === scope.departmentId);
   if (!department) return false;
   const stations = departmentStationIds(department, departments);
-  if (stations && (!scope.stationId || !stations.includes(scope.stationId))) return false;
+  const stationId = departmentMemberStation(scope.stationId, department, departments);
+  if (stations && (!stationId || !stations.includes(stationId))) return false;
   if (user.role === 'GENERAL_MANAGER' || user.role === 'MAIN_STATION_MANAGER' || user.role === 'STATION_MANAGER') {
-    if (!scope.stationId) return user.role === 'GENERAL_MANAGER' && !user.stationId &&
+    if (!stationId) return user.role === 'GENERAL_MANAGER' && !user.stationId &&
       !user.managedStationIds?.length && !user.managedGroupIds?.length;
-    return stationScope(stationsOf(settings), user, stationGroupsOf(settings)).has(scope.stationId);
+    return stationScope(stationsOf(settings), user, stationGroupsOf(settings)).has(stationId);
   }
   if (departmentHead(department.id, departments) === user.id) return true;
   return auth.can('workLog.manage') && user.departmentId === department.id &&
-    !!scope.stationId && user.stationId === scope.stationId;
+    !!stationId && departmentMemberStation(user.stationId, department, departments) === stationId;
 }
 
 export function managesWorkLogFamilies(user: User): boolean {

@@ -748,6 +748,18 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
     return result.body.data.id;
   }
   const firstDestination = await destination(first.body.data.remote, 'تحرير');
+  const repairTarget = (await admin.post(route + '/configuration').set(H).send({
+    remote: first.body.data.remote, label: 'مساحة المونتاج', root: 'Desk/Today', stationId: 'main', writable: true, createMissingRoot: true,
+  }).expect(201)).body.data.id;
+  const initialFolder = [...cloud.drive.entries()].find(([, folder]) => folder.name === 'Today')!;
+  cloud.drive.delete(initialFolder[0]);
+  await admin.get(route + '/' + repairTarget).expect(404);
+  await editor.post(route + '/' + repairTarget + '/repair-root').set(H).send({}).expect(403);
+  await admin.post(route + '/' + repairTarget + '/repair-root').set(H).send({}).expect(200);
+  await admin.get(route + '/' + repairTarget).expect(200);
+  const restored = [...cloud.drive.entries()].find(([, folder]) => folder.name === 'Today')!;
+  expect(restored[0]).not.toBe(initialFolder[0]);
+  expect(restored[1].parents).toEqual(initialFolder[1].parents);
   const secondDestination = await destination(second.body.data.remote, 'أرشيف');
   const dropboxDestination = await destination(dropbox.body.data.remote, 'مونتاج', 'native-dropbox');
   const bytes = mp4Fixture('test bytes');

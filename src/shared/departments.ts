@@ -106,6 +106,14 @@ export function departmentStationIds(department: Department, list: readonly Depa
   return scope;
 }
 
+/** A department assigned to one location supplies the missing station of a legacy profile. */
+export function departmentMemberStation(stationId: string | null | undefined, department: Department,
+  departments: readonly Department[]): string | undefined {
+  if (stationId) return stationId;
+  const scope = departmentStationIds(department, departments);
+  return scope?.length === 1 ? scope[0] : undefined;
+}
+
 /** Active departments a colleague of `stationId` can belong to. */
 export function departmentsAtStation(stationId: string | null | undefined, list: readonly Department[] = known): Department[] {
   return list.filter(d => !d.archived && (!stationId || departmentStationIds(d, list)?.includes(stationId) !== false));
@@ -141,7 +149,8 @@ export function departmentWorkScope(headId: string, departments: readonly Depart
       const department = id ? ledById.get(id) : undefined;
       if (!department) return undefined;
       const scope = departmentStationIds(department, departments);
-      if (scope && (!user.stationId || !scope.includes(user.stationId))) return undefined;
+      const stationId = departmentMemberStation(user.stationId, department, departments);
+      if (scope && (!stationId || !scope.includes(stationId))) return undefined;
       return department;
     },
   };
