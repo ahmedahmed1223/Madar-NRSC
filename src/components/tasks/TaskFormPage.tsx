@@ -96,6 +96,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   now,
   onSaveTask,
 }) => {
+  const bridgeManaged = Boolean(editingTask?.cgOrigin);
+  const initialStatus = normalizeTaskStatus(editingTask?.status);
   const defaultAssigneeId = editingTask
     ? taskAssigneeId(editingTask) || ''
     : canCreateOwn
@@ -116,7 +118,9 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [dependsOnTaskIds, setDependsOnTaskIds] = useState<string[]>(() => editingTask?.dependsOnTaskIds || []);
   const [reminderOptions, setReminderOptions] = useState<WorkReminderOptions | undefined>(() => editingTask?.reminderOptions);
   const [assigneeId, setAssigneeId] = useState(defaultAssigneeId);
-  const [status, setStatus] = useState<TaskStatus>(() => (editingTask ? (normalizeTaskStatus(editingTask.status) as TaskStatus) : 'TODO'));
+  const [draftStatus, setStatus] = useState<TaskStatus>(initialStatus);
+  const status = bridgeManaged ? initialStatus : draftStatus;
+  const enteringCompletion = (status === 'IN_REVIEW' || status === 'COMPLETED') && (!editingTask || initialStatus !== status);
   const [blockedReason, setBlockedReason] = useState(() => editingTask?.blockedReason || '');
   const [deliveryNote, setDeliveryNote] = useState(() => editingTask?.deliveryNote || '');
   const [checklist, setChecklist] = useState<TaskChecklistItem[]>(() => (Array.isArray(editingTask?.checklist) ? editingTask.checklist : []));
@@ -230,7 +234,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     ? (effectiveAssigneeId === originalAssignee ? allUsers : assignableUsers).find(u => u.id === effectiveAssigneeId)
     : undefined;
   const deadline = fromLocalInputValue(dueDate);
-  const keepAssignment = !!editingTask && effectiveAssigneeId === (originalAssignee ?? '') &&
+  const keepAssignment = bridgeManaged || !!editingTask && effectiveAssigneeId === (originalAssignee ?? '') &&
     (!!originalAssignee || departmentId === (editingTask.departmentId ?? ''));
   const assigneeError = !assignee && !keepAssignment && !(allowPool && !effectiveAssigneeId) ? 'اختر مسؤولًا نشطًا عن المهمة.' :
     !assignee && !keepAssignment && teamIds && !activeDepartments.some(department => department.id === departmentId) ? 'اختر قسمًا ضمن نطاق إدارتك.' : '';
@@ -316,8 +320,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
         }),
         ...(deadline && (editingTask?.dueDate ? dueDate !== toLocalInputValue(editingTask.dueDate) : true) && { dueDate: deadline }),
         reminderOptions,
-        ...(canAssign ? { recurrence, dependsOnTaskIds } : {}),
-        status,
+        ...(canAssign && !bridgeManaged ? { recurrence, dependsOnTaskIds } : {}),
+        ...(!bridgeManaged && { status }),
         ...(status === 'BLOCKED' && (reason || editingTask?.blockedReason) ? { blockedReason: reason } : {}),
         ...(deliveryNote.trim() ? { deliveryNote: deliveryNote.trim() } : { deliveryNote: undefined }),
         checklist,
@@ -463,12 +467,12 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
 
             {(!guided || step === 1) && <div>
               <label htmlFor="task-assignee-input" className="block text-xs font-bold text-slate-700 mb-1">المسؤول المكلّف</label>
-              {canCreateOwn && !editingTask ? (
+              {bridgeManaged || canCreateOwn && !editingTask ? (
                 <input
                   id="task-assignee-input"
                   type="text"
                   readOnly
-                  value={currentUser.fullName}
+                  value={bridgeManaged ? editingTask?.assigneeName || allUsers.find(user => user.id === originalAssignee)?.fullName || '—' : currentUser.fullName}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold bg-slate-50 text-slate-700"
                 />
               ) : (
@@ -495,7 +499,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           </div>}
 
           {(!guided || step === 1) && <>
-          {canAssign && workflow?.allowSelfClaim && !assigneeId && activeDepartments.length > 0 && (
+          {canAssign && !bridgeManaged && workflow?.allowSelfClaim && !assigneeId && activeDepartments.length > 0 && (
             <div>
               <label htmlFor="task-pool-department" className="block text-xs font-bold text-slate-700 mb-1">القسم المستهدف للاستلام</label>
               <select
@@ -519,6 +523,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
                 onChange={(e) => setPriority(e.target.value as NewsPriority)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white font-bold focus:ring-2 focus:ring-blue-500"
               >
+                {priority === 'MEDIUM' && <option value="MEDIUM">أولوية متوسطة</option>}
+                {priority === 'CRITICAL' && <option value="CRITICAL">أولوية حرجة</option>}
                 <option value="URGENT">🔴 عاجل وفوري</option>
                 <option value="HIGH">🟠 أولوية عالية</option>
                 <option value="NORMAL">🔵 أولوية عادية</option>
@@ -530,6 +536,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               <label htmlFor="task-status-select" className="block text-xs font-bold text-slate-700 mb-1">حالة المعالجة</label>
               <select
                 id="task-status-select"
+                disabled={bridgeManaged}
+                aria-describedby={bridgeManaged ? 'task-cg-status-hint' : undefined}
                 value={status}
                 onChange={(e) => setStatus(e.target.value as TaskStatus)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white font-bold focus:ring-2 focus:ring-blue-500"
@@ -538,6 +546,10 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               </select>
             </div>
           </div>
+
+          {bridgeManaged && <p id="task-cg-status-hint" className="text-sm text-slate-600">
+            يربط الجسر المهمة بالمسؤول والمحطة ويحدّث حالتها عند تأكيد العملية. يظهر اعتماد الإنجاز اليدوي في تفاصيل المهمة.
+          </p>}
 
           {status === 'BLOCKED' && (
             <label className="block space-y-1 text-xs font-bold text-slate-700">
@@ -553,7 +565,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
             </label>
           )}
 
-          {canAssign && <TaskScheduleFields recurrence={recurrence} onRecurrenceChange={setRecurrence} dependsOnTaskIds={dependsOnTaskIds} onDependenciesChange={setDependsOnTaskIds} tasks={apiService.getTasks()} editingId={editingTask?.id} generated={Boolean(editingTask?.recurrenceSourceId)} disabled={saving} />}
+          {canAssign && !bridgeManaged && <TaskScheduleFields recurrence={recurrence} onRecurrenceChange={setRecurrence} dependsOnTaskIds={dependsOnTaskIds} onDependenciesChange={setDependsOnTaskIds} tasks={apiService.getTasks()} editingId={editingTask?.id} generated={Boolean(editingTask?.recurrenceSourceId)} disabled={saving} />}
           </>}
 
           {(!guided || step === 0) && <>
@@ -622,7 +634,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               <div className="text-xs font-bold text-slate-700">حقول مخصصة</div>
               {applicableCustomFields(customFields, categoryId || undefined).map(field => <TaskCustomFieldInput
                 key={field.id} field={field} value={customFieldValues[field.id]}
-                required={(!editingTask && field.requiredOnCreate) || ((status === 'IN_REVIEW' || status === 'COMPLETED') && field.requiredOnComplete)}
+                required={(!editingTask && field.requiredOnCreate) || (enteringCompletion && field.requiredOnComplete)}
                 onChange={value => setCustomFieldValues(previous => ({ ...previous, [field.id]: value }))} />)}
             </div>
           )}
@@ -632,7 +644,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           {(workflow?.requireDeliverableOrNote || deliveryNote || status === 'IN_REVIEW' || status === 'COMPLETED') && (
             <div>
               <label htmlFor="task-delivery-note" className="block text-xs font-bold text-slate-700 mb-1">
-                ملاحظة التسليم {workflow?.requireDeliverableOrNote && (status === 'IN_REVIEW' || status === 'COMPLETED') ? '*' : ''}
+                ملاحظة التسليم {workflow?.requireDeliverableOrNote && enteringCompletion ? '*' : ''}
               </label>
               <textarea
                 id="task-delivery-note"

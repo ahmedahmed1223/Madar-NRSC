@@ -125,7 +125,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     return !!workflow?.allowSelfClaim && !!task.departmentId && scope.led.some((d) => d.id === task.departmentId);
   };
   const canClaimTask = (task: EditorialTask) =>
-    !assignedOnly &&
+    !task.cgOrigin && !assignedOnly &&
     workflow?.allowSelfClaim === true &&
     RbacService.hasPermission(currentUser, 'tasks.view') &&
     !(taskAssigneeId(task)) &&
@@ -138,7 +138,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setActiveTabState(view);
   };
   /** Status buttons and dragging only on tasks this colleague may move (the server refuses the rest). */
-  const canMove = (t: EditorialTask) => canChangeTaskStatus(t, currentUser.id, canManage(t));
+  const canEditExecution = (task: EditorialTask) => canChangeTaskStatus(task, currentUser.id, canManage(task));
+  const canMove = (task: EditorialTask) => !task.cgOrigin && canEditExecution(task);
   const optionsFor = (t: EditorialTask, includeCurrent = false) =>
     taskStatusChoices(t.status, workflow, canManage(t), includeCurrent);
   const [searchQuery, setSearchQuery] = useQueueFilter(currentUser.id, 'tasks', 'query', '');
@@ -819,7 +820,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         customFields={customFields}
         workflow={workflow}
         canManage={selectedTask ? canManage(selectedTask) : false}
-        canEditExecution={selectedTask ? canMove(selectedTask) : false}
+        canEditExecution={selectedTask ? canEditExecution(selectedTask) : false}
         canClaim={selectedTask ? canClaimTask(selectedTask) : false}
         canPromoteToCard={
           !!onOpenLink &&

@@ -471,23 +471,29 @@ const foreignDeliverablesTampered = (before: any, after: any, actorId: string) =
   return false;
 };
 
+/** The same delegated team may update a task and obtain its editing lock. */
+function departmentTaskAccess(auth: AuthContext, settings: SystemSettings | undefined) {
+  const team = auth.departmentTaskMembers?.();
+  if (!team) return undefined;
+  const led = departmentWorkScope(auth.user.id, departmentsOf(settings)).led;
+  return (task: { assigneeId?: string; assignedToId?: string; departmentId?: string } | undefined) => {
+    const assignee = taskAssigneeId(task);
+    if (assignee) return team.has(assignee);
+    return !!settings?.taskWorkflow?.allowSelfClaim && !!task?.departmentId && led.some(desk => desk.id === task.departmentId);
+  };
+}
+
 const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if (after && (after.cgOrigin !== before?.cgOrigin || changed(before, after, 'cgEvidence'))) return 'مصدر مهمة الجرافيك يحدده الجسر';
   if (before?.cgOrigin && after && !isSoftDelete(before, after)
-      && ['status', 'assigneeId', 'departmentId', 'stationId'].some(key => changed(before, after, key))) {
-    return 'تُستكمل مهمة الجرافيك من الجسر أو من مراجعة سجل العمل';
+      && ['status', 'assigneeId', 'departmentId', 'stationId', 'recurrence', 'recurrenceSourceId'].some(key => changed(before, after, key))) {
+    return 'يمكن تعديل بيانات المهمة. تعتمد الحالة والمسؤول على سجل الجسر، ويُعتمد الإنجاز اليدوي من تفاصيل المهمة أو سجل العمل.';
   }
   const settings = list?.('settings')[0];
   const rules = settings?.taskWorkflow;
   const departments = departmentsOf(settings);
-  const team = auth.departmentTaskMembers?.();
-  const ledDepartments = team ? departmentWorkScope(auth.user.id, departments).led : [];
-  const inTeam = (task: any) => {
-    const id = taskAssigneeId(task);
-    if (id) return team?.has(id) === true;
-    return !!rules?.allowSelfClaim && !!task?.departmentId && ledDepartments.some((d) => d.id === task.departmentId);
-  };
-  const canManage = team ? (!before || inTeam(before)) && (kind === 'delete' || inTeam(after)) : auth.can('tasks.create_assign');
+  const inTeam = departmentTaskAccess(auth, settings);
+  const canManage = inTeam ? (!before || inTeam(before)) && (kind === 'delete' || inTeam(after)) : auth.can('tasks.create_assign');
   if (after && kind !== 'delete') {
     if (kind === 'create' && !canManage && (after.recurrence || after.recurrenceSourceId || after.dependsOnTaskIds?.length)) return 'إعداد التكرار ومتطلبات المهام لمسؤولي المهام';
     const scheduleError = taskScheduleError(after);
@@ -605,7 +611,7 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
   }
 
   // Assignees may progress their own active tasks (status, blockedReason, checklist ticking, deliveryNote, deliverables, customFieldValues).
-  if ((auth.can('tasks.view') || team) && kind === 'update' &&
+  if ((auth.can('tasks.view') || inTeam) && kind === 'update' &&
       !before?.deletedAt && !after?.deletedAt &&
       taskAssignedTo(before, auth.user.id) && taskAssignedTo(after, auth.user.id) && !isSoftDelete(before, after)) {
     const editOwnDetails = !isAssignedOnly && auth.can('tasks.view') &&
@@ -1148,12 +1154,13 @@ export const POLICIES: Record<CollectionName, Policy> = {
     return handledChangeError(before, after, auth.user.id);
   },
   offlineAirSessions: () => 'السجل المحلي يستورد عبر المسار المخصص ولا يعدل أو يحذف',
-  editLocks: ({ auth, kind, before, after }) => {
+  editLocks: ({ auth, kind, before, after, list }) => {
     const target = after ?? before;
     if (!target || !isEditLockTarget(target.collection) || target.id !== `${target.collection}:${target.entityId}`) {
       return 'قفل تحرير غير صالح';
     }
-    const noun = target.collection === 'episodes' ? 'الحلقة' : target.collection === 'bulletinStories' ? 'قصة النشرة' : 'الخبر';
+    const noun = target.collection === 'episodes' ? 'الحلقة' : target.collection === 'bulletinStories' ? 'قصة النشرة'
+      : target.collection === 'tasks' ? 'المهمة' : 'الخبر';
     const overridePerm = target.collection === 'episodes' ? 'rundown.lock_override'
       : target.collection === 'bulletinStories' ? 'bulletins.approve' : target.collection === 'bulletins' ? 'bulletins.manage'
       : target.collection === 'tasks' ? 'tasks.create_assign' : 'news.edit_any';
@@ -1165,13 +1172,16 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (heldByOther && (kind === 'delete' || !after?.explicit || !auth.can(overridePerm))) {
       return `${noun} قيد التحرير لدى ${before.userName}`;
     }
+    const task = target.collection === 'tasks' ? list?.('tasks').find(row => row.id === target.entityId && !row.deletedAt) : undefined;
+    const canHoldTeamTask = task && moduleAllowed(auth, 'tasks', task.stationId) &&
+      departmentTaskAccess(auth, list?.('settings')[0])?.(task);
     const canHold =
       target.collection === 'episodes'
         ? any(auth, 'episodes.edit', 'rundown.edit', 'rundown.reorder', 'rundown.presenter_teleprompter')
         : target.collection === 'bulletinStories'
         ? any(auth, 'bulletins.edit', 'bulletins.approve', 'bulletins.manage')
         : target.collection === 'bulletins' ? any(auth, 'bulletins.edit', 'bulletins.manage')
-        : target.collection === 'tasks' ? auth.can('tasks.create_assign')
+        : target.collection === 'tasks' ? auth.can('tasks.create_assign') || canHoldTeamTask
         : any(auth, 'news.create', 'news.edit_any');
     if (kind !== 'delete' && !canHold) return DENIED;
     return null;
