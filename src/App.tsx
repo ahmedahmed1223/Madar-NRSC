@@ -67,6 +67,7 @@ import type { MediaProjectDraftSession } from './views/MediaProjectsView';
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
 const MediaProjectsView = lazy(() => import('./views/MediaProjectsView').then(module => ({ default: module.MediaProjectsView })));
+const MediaNavigation = lazy(() => import('./components/media/MediaNavigation').then(module => ({ default: module.MediaNavigation })));
 const MediaLibrarySections = lazy(() => import('./components/media/MediaLibrarySections').then(module => ({ default: module.MediaLibrarySections })));
 
 interface AppProps {
@@ -1276,9 +1277,15 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onClearFocus={() => setFocusId(null)}
               /></MediaLibrarySections>
             )}
-            {activeNav === 'media-archive' && <ArchivePage key={currentUser.id} />}
-            {activeNav === 'media-projects' && <MediaProjectsView key={currentUser.id} assets={mediaAssets} ownerId={currentUser.id} session={mediaProjectSession}
-              archiveClipAddress={focusId?.startsWith('archive:') ? focusId.slice('archive:'.length) : undefined} />}
+            {activeNav === 'media-archive' && <div className="space-y-4">
+              <MediaNavigation active="media-archive" user={currentUser} />
+              <ArchivePage key={currentUser.id} />
+            </div>}
+            {activeNav === 'media-projects' && <div className="space-y-4">
+              <MediaNavigation active="media-projects" user={currentUser} />
+              <MediaProjectsView key={currentUser.id} assets={mediaAssets} ownerId={currentUser.id} session={mediaProjectSession}
+                archiveClipAddress={focusId?.startsWith('archive:') ? focusId.slice('archive:'.length) : undefined} />
+            </div>}
 
             {activeNav === 'reports' && (
               <ReportsView

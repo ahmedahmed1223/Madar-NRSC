@@ -27,7 +27,10 @@ test('browses archive materials and attaches a timed reference without leaving t
       if (pathname.endsWith('/thumbnail')) return route.fulfill({ status: 404, body: '' });
       if (pathname.endsWith('/stream')) {
         const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
-        if (!range) return route.fulfill({ body: video, contentType: 'video/webm' });
+        if (!range) return route.fulfill({
+          body: route.request().method() === 'HEAD' ? undefined : video, contentType: 'video/webm',
+          headers: { 'Accept-Ranges': 'bytes', 'Content-Length': String(video.length) },
+        });
         const start = Number(range[1]);
         const end = range[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1;
         return route.fulfill({ status: 206, contentType: 'video/webm', body: video.subarray(start, end + 1),
@@ -48,10 +51,10 @@ test('browses archive materials and attaches a timed reference without leaving t
     await page.goto('/media');
     const libraryHeading = page.getByRole('heading', { name: 'مكتبة الوسائط', level: 1 });
     const librarySearch = page.getByRole('searchbox', { name: 'البحث في مكتبة الوسائط' });
-    const switcher = page.getByRole('navigation', { name: 'أقسام مكتبة الوسائط' });
+    const switcher = page.getByRole('navigation', { name: 'مساحات الوسائط' });
     await expect(libraryHeading).toBeVisible();
-    await expect(switcher.getByRole('button', { name: 'الأرشيف', exact: true })).toHaveCount(0);
-    await openNav(page, 'الأرشيف');
+    await expect(switcher.getByRole('link', { name: 'مكتبة الوسائط' })).toHaveAttribute('aria-current', 'page');
+    await switcher.getByRole('link', { name: 'الأرشيف', exact: true }).click();
     await expect(page).toHaveURL(/\/media-archive$/);
     await expect(librarySearch).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'تعذّر الاتصال بالأرشيف' })).toBeVisible();
@@ -75,12 +78,16 @@ test('browses archive materials and attaches a timed reference without leaving t
     await expect(closePreview).toBeVisible();
     await expect(archive.getByText('فهرس الأرشيف · متاح للتشغيل', { exact: true })).toBeVisible();
     await expect(archive.getByRole('button', { name: 'إلحاق بمشروع خاص', exact: true })).toBeVisible();
-    for (const width of [320, 390, 768, 1440]) {
+    for (const width of [320, 390, 768, 1440, 1920, 2560]) {
       await page.setViewportSize({ width, height: 900 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       expect((await closePreview.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      if (width === 390 || width === 1440) {
-        await page.screenshot({ path: testInfo.outputPath('archive-' + width + '.png') });
+      if (width >= 1440) {
+        const sidebar = (await page.locator('#workspace-navigation').boundingBox())!;
+        expect(sidebar.x + sidebar.width).toBeLessThanOrEqual(width + 1);
+      }
+      if ([390, 1440, 1920, 2560].includes(width)) {
+        await page.screenshot({ path: testInfo.outputPath('archive-' + width + '.png'), animations: 'disabled' });
       }
     }
     await closePreview.click();

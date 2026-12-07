@@ -501,7 +501,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             .map(station => ({ id: station.id, label: station.name, value: station.total }))
             .sort((a, b) => b.value - a.value)} />
           <div role="region" tabIndex={0} aria-label="جدول المحطات" className="bg-white border border-slate-200 rounded-xl sm:overflow-x-auto print:overflow-visible">
-            <table role="table" className="max-sm:block w-full sm:min-w-[40rem] print:min-w-0 text-xs">
+            <table role="table" className="workspace-dense-table max-sm:block w-full sm:min-w-[40rem] print:min-w-0 text-xs">
               <thead role="rowgroup" className="max-sm:sr-only">
                 <tr role="row" className="text-slate-600 border-b border-slate-200">
                   <th role="columnheader" scope="col" className="sticky right-0 bg-white p-3 text-start font-bold">المحطة</th>

@@ -315,7 +315,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
         </div>
       )}
       <div className="max-w-full overflow-x-auto">
-      <SizedTable preference="tasks" role="table" className="@max-[54rem]/task-list:block w-full text-start text-xs">
+      <SizedTable preference="tasks" role="table" className="workspace-dense-table @max-[54rem]/task-list:block w-full text-start text-xs">
         <thead role="rowgroup" className="@max-[54rem]/task-list:sr-only">
           <tr role="row" className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
             {canAssign && (

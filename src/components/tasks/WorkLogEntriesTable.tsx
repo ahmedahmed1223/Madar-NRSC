@@ -298,7 +298,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         <Trash2 size={16} aria-hidden /> حذف المحدد{targets.length ? ' (' + targets.length + ')' : ''}
       </button>
     </div>}
-    {pageRows.length > 0 ? <div className="max-w-full overflow-x-auto"><SizedTable preference="work-log" className="w-full table-fixed text-start">
+    {pageRows.length > 0 ? <div className="max-w-full overflow-x-auto"><SizedTable preference="work-log" className="workspace-dense-table w-full table-fixed text-start">
       <caption className="sr-only">سجل الإنجازات والأعمال المنجزة</caption>
       <thead className="border-y border-slate-200 bg-slate-50 text-xs text-slate-700">
         <tr>

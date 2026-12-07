@@ -1,4 +1,4 @@
-type WorkspaceLayout = 'overview' | 'operational' | 'editorial' | 'reading' | 'administration' | 'broadcast';
+type WorkspaceLayout = 'overview' | 'operational' | 'editorial' | 'reading' | 'administration' | 'broadcast' | 'media';
 
 const layouts: Readonly<Partial<Record<string, WorkspaceLayout>>> = {
   dashboard: 'overview',
@@ -16,6 +16,9 @@ const layouts: Readonly<Partial<Record<string, WorkspaceLayout>>> = {
   tests: 'administration',
   breaking: 'broadcast',
   'monitor-room': 'broadcast',
+  media: 'media',
+  'media-archive': 'media',
+  'media-projects': 'media',
   'on-air': 'broadcast',
   'studio-screen': 'broadcast',
   'episode-workspace': 'broadcast',

@@ -766,7 +766,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
         </div>
       <SortableScope onDrop={dropStory} disabled={!canEdit}>
       <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-        <SizedTable preference="bulletin-rundown" data-detailed-timing={detailedTiming || undefined} className="w-full text-xs xl:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
+        <SizedTable preference="bulletin-rundown" data-detailed-timing={detailedTiming || undefined} className="workspace-dense-table w-full text-xs xl:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
           <thead className="bg-slate-50 text-slate-500 text-2xs">
             <tr>
               {showSelection && <th className="w-9 p-0 text-center">

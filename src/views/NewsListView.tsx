@@ -722,7 +722,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </section>
         ) : (
         <div className="overflow-x-auto">
-          <SizedTable preference="news" className="w-full table-fixed text-right text-xs sm:table-auto">
+          <SizedTable preference="news" className="workspace-dense-table w-full table-fixed text-right text-xs sm:table-auto">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="w-13 px-1 text-center sm:w-10 sm:px-3 sm:py-3.5">

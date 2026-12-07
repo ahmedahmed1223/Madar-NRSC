@@ -1,3 +1,4 @@
+import { useQueueFilter } from '../hooks/useQueueFilter';
 import { SelectionCheckbox } from '../components/common/SelectionCheckbox';
 import { MediaDestinations } from '../components/media/MediaDestinations';
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
@@ -27,7 +28,7 @@ import { MediaQuoteDialog } from '../components/media/MediaQuoteDialog';
 import { ExternalLinkPanel } from '../components/common/ExternalLinkPanel';
 import { mediaRightsIssue, type MediaTranscriptSegment } from '../shared/mediaEditorial';
 import { MEDIA_STORAGE_SERVICES, TARGET_NAMES, type StorageLocations, type StorageStatus } from '../shared/storage';
-import { UploadCloud, Image as ImageIcon, Video, Music, FileText, Search, SlidersHorizontal, ChevronDown, Tag, Trash2, Eye, X, Copy, Check, Clock, HardDrive, Download } from 'lucide-react';
+import { UploadCloud, Image as ImageIcon, Video, Music, FileText, Search, SlidersHorizontal, ChevronDown, Tag, Trash2, Eye, X, Copy, Check, Clock, HardDrive, Download, LayoutGrid, List } from 'lucide-react';
 import { MediaAsset, MediaType, User } from '../types';
 
 /** Ask the library endpoint for an attachment. Preview and third-party links retain their original URL. */
@@ -150,6 +151,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const sourceFilter = useMediaStorageFilter(mediaAssets);
   const hasDateOrOrder = Boolean(uploadedFrom || uploadedTo) || order !== 'library';
   const advancedFilterCount = Number(sourceFilter.source !== 'all') + Number(order !== 'library') + Number(Boolean(uploadedFrom || uploadedTo));
+  const [presentation, setPresentation] = useQueueFilter<'grid' | 'list'>(currentUser.id, 'media', 'view', 'grid', ['grid', 'list']);
+  const listView = presentation === 'list';
   const folders = useMediaFolders(currentUser, mediaAssets, canUpload, searchQuery);
   const [destination, setDestination] = useState<UploadDestination>('default');
   const [namedDestination, setNamedDestination] = useState<{ id?: string; folder: string }>({ folder: '' });
@@ -503,7 +506,9 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
 
   return (
     <div className="space-y-4">
-      <div role="group" aria-label="إجراءات مكتبة الوسائط" className="flex min-w-0 flex-wrap items-start gap-2">
+      <header className="workspace-heading">
+        <h1 className="text-xl font-bold text-slate-900">مكتبة الوسائط</h1>
+        <div role="group" aria-label="إجراءات مكتبة الوسائط" className="flex min-w-0 flex-wrap items-center gap-2">
         {canUpload && (
           <button type="button" onClick={() => handleOpenUpload()}
             className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700">
@@ -516,7 +521,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         </button>
         {externalSources.includes('dropbox') && <button type="button" onClick={() => setDropboxOpen(true)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">تصفّح Dropbox</button>}
         {canUpload && <ExternalLinkPanel kind="upload" className="min-w-0" />}
-      </div>
+        </div>
+      </header>
 
       <div role="group" aria-label="تصفية مكتبة الوسائط" className="@container grid min-w-0 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
         <div className="grid min-w-0 gap-3 @4xl:grid-cols-[minmax(0,1fr)_auto] @4xl:items-center">
@@ -594,12 +600,23 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
       <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} selectionBusy={deletingSelection} />
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-        <h2 className="text-lg font-bold text-slate-900">المواد</h2>
-        {filteredAssets.length > 0 && <p className="text-sm text-slate-600">
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <h2 className="text-lg font-bold text-slate-900">المواد</h2>
+          {filteredAssets.length > 0 && <p className="text-sm text-slate-600">
           {assetPage.remaining > 0
             ? 'عرض ' + assetPage.visible.length + ' من ' + filteredAssets.length
             : 'المواد المطابقة' + (hasMoreMedia ? ' المحمّلة' : '') + ': ' + filteredAssets.length}
-        </p>}
+          </p>}
+        </div>
+        <div role="group" aria-label="طريقة عرض المواد" className="flex rounded-lg border border-slate-200 bg-white p-0.5">
+          {([
+            ['grid', 'عرض الصور المصغّرة', LayoutGrid], ['list', 'عرض القائمة', List],
+          ] as const).map(([id, label, Icon]) => <button key={id} type="button" aria-label={label} title={label}
+            aria-pressed={presentation === id} onClick={() => setPresentation(id)}
+            className="grid size-11 place-items-center rounded-md text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:bg-blue-100 aria-pressed:text-blue-900">
+            <Icon size={18} aria-hidden="true" />
+          </button>)}
+        </div>
       </div>
       {folders.selecting && <div role="group" aria-label="إجراءات الوسائط المحددة"
         className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1 sm:static">
@@ -614,7 +631,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         </button>
         {folders.selected.size > selectedForTrash.length && <p className="text-xs text-slate-700">يتاح الحذف الجماعي للمواد المطابقة للفلاتر وغير المرتبطة بسجلات إنتاج.</p>}
       </div>}
-      <div className="grid gap-3 sm:gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr))]">
+      <div aria-label="مواد مكتبة الوسائط" role="region" data-media-view={presentation}
+        className={listView ? 'divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white' : 'grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr))] min-[100rem]:[grid-template-columns:repeat(auto-fill,minmax(12rem,1fr))]'}>
         {assetPage.visible.map((asset) => (
           <article
             key={asset.id}
@@ -625,30 +643,31 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               event.dataTransfer.setData('application/x-madar-media-ids', JSON.stringify(ids));
               event.dataTransfer.effectAllowed = 'move';
             }}
-            className="min-w-0 bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col hover:border-blue-300 transition-colors"
+            className={listView ? 'grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 px-2 py-2 sm:grid-cols-[6rem_minmax(0,1fr)] sm:items-center sm:px-3'
+              : 'flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white hover:border-blue-300'}
           >
-               {folders.selecting && folders.mayMove(asset) && <div className="flex items-center gap-1 border-b border-slate-200 px-2 text-xs font-semibold">
+               {folders.selecting && folders.mayMove(asset) && <div className="col-span-full flex items-center gap-1 border-b border-slate-200 px-2 text-xs font-semibold">
               <SelectionCheckbox label={'تحديد ' + (asset.title || asset.fileName)} checked={folders.selected.has(asset.id)}
                 onChange={() => folders.toggle(asset.id)} disabled={deletingSelection || folders.moving} />
               <span aria-hidden="true">تحديد</span>
             </div>}
             {/* Visual Thumbnail */}
-            <div className="theme-fixed relative aspect-video bg-slate-900 flex items-center justify-center overflow-hidden">
+            <div className={'theme-fixed relative flex aspect-video items-center justify-center overflow-hidden bg-slate-900 ' + (listView ? 'mt-1 rounded-md sm:mt-0' : '')}>
               {asset.mediaType === 'IMAGE' ? (
                 <ThumbImage src={asset.fileUrl || asset.url} alt={asset.title} icon={getMediaIcon('IMAGE')} className="w-full h-full object-cover" />
               ) : asset.mediaType === 'VIDEO' ? (
                 <div className="w-full h-full relative flex items-center justify-center bg-slate-950">
                   <ThumbImage src={(asset as any).thumbnailUrl || (asset as any).posterUrl} alt="" className="w-full h-full object-cover opacity-60" />
-                  <div className="absolute w-11 h-11 rounded-full bg-blue-600/90 text-white flex items-center justify-center">
-                    <Video className="w-5 h-5" />
+                  <div className={'absolute flex items-center justify-center rounded-full bg-blue-600/90 text-white ' + (listView ? 'size-6' : 'size-11')}>
+                    <Video className={listView ? 'size-3.5' : 'size-5'} aria-hidden="true" />
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-col items-center gap-2 text-slate-500 p-4 text-center">
-                  <div className="p-3 bg-slate-800 rounded-2xl text-blue-400">
+                <div className={'flex flex-col items-center text-center text-slate-500 ' + (listView ? 'gap-0 [&_svg]:size-4' : 'gap-2 p-4')}>
+                  <div className={listView ? 'text-blue-400' : 'rounded-2xl bg-slate-800 p-3 text-blue-400'}>
                     {getMediaIcon(asset.mediaType)}
                   </div>
-                  {fileExtension(asset.fileName) && (
+                  {!listView && fileExtension(asset.fileName) && (
                     <span className="text-xs font-mono font-bold text-slate-300" dir="ltr">
                       {fileExtension(asset.fileName)}
                     </span>
@@ -656,28 +675,31 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 </div>
               )}
 
-              <div className="absolute top-2 right-2">
+              {!listView && <div className="absolute start-2 top-2">
                 <Badge variant="default" size="sm">
                   {MEDIA_TYPE_NAMES[asset.mediaType] || 'وثيقة'}
                 </Badge>
-              </div>
+              </div>}
 
-              {asset.durationSeconds && (
+              {!listView && Boolean(asset.durationSeconds) && (
                 <div className="absolute bottom-2 left-2 bg-slate-950/80 text-white text-2xs font-mono px-2 py-0.5 rounded-md flex items-center gap-1 backdrop-blur-xs">
                   <Clock className="w-3 h-3 text-slate-500" />
-                  {Math.floor(asset.durationSeconds / 60)}:
-                  {(asset.durationSeconds % 60).toString().padStart(2, '0')}
+                  {Math.floor((asset.durationSeconds ?? 0) / 60)}:
+                  {((asset.durationSeconds ?? 0) % 60).toString().padStart(2, '0')}
                 </div>
               )}
             </div>
 
             {/* Content info */}
-            <div className="p-4 space-y-2 flex-1 flex flex-col justify-between">
-              <div>
+            <div className={listView ? 'grid min-w-0 gap-1 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3' : 'flex flex-1 flex-col justify-between gap-2 p-3'}>
+              <div className="min-w-0">
                 <h3 className="text-sm font-bold leading-snug">
                   <button
                     type="button"
-                    onClick={() => setPreviewAsset(asset)}
+                    onClick={event => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      setPreviewAsset(asset);
+                    }}
                     aria-label={`معاينة المادة: ${asset.title || asset.fileName}`}
                     title="معاينة المادة"
                     className="w-full min-h-11 flex items-center justify-between gap-2 text-start rounded-lg text-slate-800 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500"
@@ -687,6 +709,10 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                   </button>
                 </h3>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {listView && <span className="text-xs text-slate-700">{MEDIA_TYPE_NAMES[asset.mediaType] || 'وثيقة'}</span>}
+                  {listView && Boolean(asset.durationSeconds) && <bdi className="text-xs tabular-nums text-slate-700">
+                    {Math.floor((asset.durationSeconds ?? 0) / 60)}:{((asset.durationSeconds ?? 0) % 60).toString().padStart(2, '0')}
+                  </bdi>}
                   <MediaStorageBadge location={sourceFilter.location(asset) ?? visibleStorage.location(asset)}
                     external={!mediaUploadId(asset) && /^https?:\/\//i.test(asset.fileUrl || asset.url || '')} />
                   {!(asset.fileUrl || asset.url) ? <span className="text-xs text-slate-600">تفاصيل فقط</span>
@@ -720,7 +746,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 )}
               </div>
 
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+              <div className={'flex min-w-0 items-center justify-between gap-1 text-xs text-slate-600 ' + (listView ? '' : 'border-t border-slate-100 pt-1.5')}>
                 <span className="text-2xs truncate max-w-[120px]" title={asset.uploadedByName}>
                   {asset.uploadedByName || 'النظام'}
                 </span>
@@ -1054,9 +1080,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
           isOpen={true}
           onClose={() => { setPreviewAsset(null); setPreviewFailure(''); }}
           title={`معاينة المادة: ${previewAsset.title || previewAsset.fileName}`}
-          maxWidth="lg"
+          maxWidth="6xl"
         >
-          <div className="space-y-4">
+          <div className="@container">
+          <div className="grid min-w-0 items-start gap-4 @3xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+            <div className="min-w-0 space-y-3 @3xl:sticky @3xl:top-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
               <span>{MEDIA_TYPE_NAMES[previewAsset.mediaType] || previewAsset.mediaType}</span>
               <MediaStorageBadge location={previewLocations?.data ?? sourceFilter.location(previewAsset) ?? visibleStorage.location(previewAsset)}
@@ -1119,6 +1147,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             {canOpenProjects && previewUrl && (previewAsset.mediaType === 'VIDEO' || previewAsset.mediaType === 'AUDIO') &&
               <AddMediaToProject key={'project:' + previewAsset.id} source={{ source: 'library', mediaId: previewAsset.id }} durationSeconds={previewAsset.durationSeconds} />}
 
+            </div>
+            <div className="min-w-0 space-y-3">
             <MediaEditorialPanel key={'editorial:' + previewAsset.id} asset={previewAsset} player={previewPlayer} canEdit={canUpload} canManageRights={canApproveVideo}
               onQuote={canQuote ? segment => setQuote({ asset: previewAsset, segment }) : undefined}
               onSave={async patch => {
@@ -1319,7 +1349,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
               <div className="flex flex-wrap items-center gap-2">
               {(previewAsset.fileUrl || previewAsset.url) && (
                 <a
@@ -1373,6 +1403,8 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                 </button>
               </div>
             </div>
+            </div>
+          </div>
           </div>
         </Modal>
       )}
