@@ -37,6 +37,15 @@ interface Page { items: (Material | Entry)[]; nextCursor: string | null; total?:
 interface Source { id: string; label: string }
 interface Facets { categories: { id: string; label: string }[]; types: string[]; tags: string[] }
 
+function transcriptTimecode(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const milliseconds = ms % 1000;
+  const pair = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(minutes / 60);
+  return `${hours ? pair(hours) + ':' : ''}${pair(minutes % 60)}:${pair(seconds % 60)}${milliseconds ? '.' + String(milliseconds).padStart(3, '0') : ''}`;
+}
+
 function isPlayableArchiveStream(item: ArchiveMedia, title: string): boolean {
   const kind = archiveMediaKind(item, title);
   return kind === 'video' || kind === 'audio';
@@ -146,6 +155,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   const [detailNotice, setDetailNotice] = useState('');
   const [chosen, setChosen] = useState<Chosen | null>(null);
   const [duration, setDuration] = useState<number>();
+  const [previewRequest, setPreviewRequest] = useState(0);
   const [previewRange, setPreviewRange] = useState<Pick<Chosen, 'startMs' | 'endMs'> | null>(null);
   const [detail, setDetail] = useState<Material | null>(null);
   const [start, setStart] = useState('');
@@ -233,7 +243,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   function open(item: Chosen, opener: HTMLButtonElement) {
     previewOpener.current = opener;
     setDetail(null);
-    setChosen(item); setDuration(undefined); setPreviewRange(null); setStart(item.startMs == null ? '' : String(item.startMs / 1000)); setEnd('');
+    setChosen(item); setPreviewRequest(previous => previous + 1); setDuration(undefined); setPreviewRange(null); setStart(item.startMs == null ? '' : String(item.startMs / 1000)); setEnd('');
     requestAnimationFrame(() => preview.current?.focus());
   }
   function openMaterial(item: Material, opener: HTMLButtonElement, startMs: number | null = null) {
@@ -412,13 +422,22 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
           <button type="button" className={button + ' justify-self-end'} aria-expanded={chosen?.id === item.materialId}
             aria-controls={chosen?.id === item.materialId ? previewId : undefined} onClick={event => openMaterial(item, event.currentTarget)}>التفاصيل والمعاينة</button>
         </div>
-        {item.matches?.map((match, i) => <div key={i} className="space-y-1 rounded bg-slate-50 p-2">
-          <p className="text-sm">{match.text}</p>
-          {match.startMs == null ? <span className="text-sm">التوقيت غير متاح</span> :
-            <button type="button" className={button} onClick={event => openMaterial(item, event.currentTarget, match.startMs)}>
-              {item.canPlay ? 'تشغيل من ' + match.startMs / 1000 + ' ث' : 'عرض نتيجة التفريغ'}
-            </button>}
-        </div>)}
+        {item.matches?.map((match, i) => {
+          const start = match.startMs != null && Number.isSafeInteger(match.startMs) && match.startMs >= 0 ? match.startMs : null;
+          const time = start === null ? null : <bdi className="font-mono tabular-nums">{transcriptTimecode(start)}</bdi>;
+          const active = chosen?.id === item.materialId && chosen.startMs === start;
+          return <div key={i} className="space-y-1 rounded bg-slate-50 p-2">
+            <p className="wrap-anywhere text-sm" dir="auto">{match.text}</p>
+            {start === null ? <span className="text-sm text-slate-700">التوقيت غير متاح</span>
+              : item.canPlay && caps.play !== false ? <button type="button" className={button}
+                aria-expanded={active} aria-controls={active ? previewId : undefined}
+                onClick={event => openMaterial(item, event.currentTarget, start)}>معاينة من {time}</button>
+              : <div className="flex flex-wrap items-center gap-x-2 text-sm text-slate-700">
+                <span>موضع النص: {time}</span>
+                <span>التشغيل غير متاح لهذه المادة</span>
+              </div>}
+          </div>;
+        })}
       </li>)}
     </ul>}
     {(history.length > 0 || page?.nextCursor) && <nav className="flex flex-wrap items-center gap-2" aria-label="صفحات نتائج الأرشيف">
@@ -446,7 +465,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
           ? <p className="text-sm text-slate-700">لا تتوفر معاينة لهذه الصورة من مصدر التخزين.</p>
           : <ArchiveImagePreview key={chosen.id} title={chosen.title} src={base + pathFor(chosen) + '/thumbnail'} />
         : chosenCanPlay
-          ? <ClipPlayer key={chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
+          ? <ClipPlayer key={previewRequest + ':' + chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
             item={{ ...chosen, mediaKind: detail?.mediaKind ?? chosen.mediaKind, ...previewRange }} onDuration={setDuration} />
           : <div role="status" className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-800">
             {caps.play === false && <LockKeyhole size={16} className="mt-0.5 shrink-0" aria-hidden="true" />}
