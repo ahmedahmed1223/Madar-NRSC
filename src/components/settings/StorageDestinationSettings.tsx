@@ -7,7 +7,7 @@ import { confirmDialog } from '../../services/dialogs';
 import { ALL_STORAGE_STATIONS, type MediaUploadDefaultScope, type StorageDestinationScope } from '../../shared/storage';
 
 const endpoint = '/api/v1/storage/destinations/configuration';
-const providers = { gdrive: 'Google Drive', dropbox: 'Dropbox', smb: 'SMB' };
+import { STORAGE_DESTINATION_PROVIDERS as providers } from '../../shared/storage';
 type Provider = keyof typeof providers;
 interface Connection { remote: string; provider: Provider }
 interface Station { id: string; name: string }
@@ -72,7 +72,7 @@ export function StorageDestinationSettings({ panelRef }: { panelRef?: Ref<HTMLDe
 }
 
 const emptyDestination = {
-  label: '', remote: '', root: '', stationId: '', writable: false, excludedStationIds: [] as string[], excludedRoleIds: [] as string[],
+  label: '', remote: '', root: '', stationId: '', writable: false, createMissingRoot: false, excludedStationIds: [] as string[], excludedRoleIds: [] as string[],
 };
 
 function DestinationForm() {
@@ -94,6 +94,7 @@ function DestinationForm() {
   const departmentsAt = (stationId: string) => departments.filter(department => department.stationIds.includes(stationId));
   const payload = {
     label: draft.label, remote: draft.remote, root: draft.root, stationId: draft.stationId, writable: draft.writable,
+    createMissingRoot: draft.createMissingRoot && draft.writable && !!draft.root,
     ...(shared && { excludedStationIds: draft.excludedStationIds, excludedRoleIds: draft.excludedRoleIds }),
   };
   const selectedAccount = data?.accounts.find(account => account.remote === draft.remote);
@@ -157,7 +158,7 @@ function DestinationForm() {
           <input required maxLength={100} className={input} disabled={!!busy} value={draft.label} onChange={event => setDraft({ ...draft, label: event.target.value })} />
         </label>
         <label className="grid min-w-0 gap-1 text-sm">حساب التخزين
-          <select required className={input} disabled={!!busy} value={draft.remote} onChange={event => setDraft({ ...draft, remote: event.target.value, root: '' })}>
+          <select required className={input} disabled={!!busy} value={draft.remote} onChange={event => setDraft({ ...draft, remote: event.target.value, root: '', createMissingRoot: false })}>
             <option value="">اختر حسابًا</option>
             {data.accounts.map(account => <option key={account.remote} value={account.remote}>{providers[account.provider]} · {account.label || account.remote}</option>)}
           </select>
@@ -178,6 +179,11 @@ function DestinationForm() {
             onChange={event => setDraft({ ...draft, root: event.target.value })} />
         </label>
       </div>
+      {provider === 'gdrive' && draft.writable && !!draft.root && <label className="flex min-h-11 items-center gap-2 text-sm">
+        <input type="checkbox" checked={draft.createMissingRoot} disabled={!!busy}
+          onChange={event => setDraft({ ...draft, createMissingRoot: event.target.checked })} />
+        إنشاء مجلد الوجهة عند الحفظ إذا كان المسار غير موجود
+      </label>}
       {selectedAccount && <p className="min-w-0 wrap-anywhere text-sm text-slate-700">
         <strong>وجهة التخزين</strong> · {providers[selectedAccount.provider]} · <bdi>{selectedAccount.label || selectedAccount.remote}</bdi>
         {' · '}<bdi dir="auto">{draft.root.trim() || 'جذر الحساب'}</bdi>

@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
-import { pollMediaDestinations } from '../../src/server/mediaDestinations';
+import { destinationBinding, pollMediaDestinations } from '../../src/server/mediaDestinations';
 
 const fixture = vi.hoisted(() => ({
   files: new Map<string, { Name: string; IsDir: boolean; Size: number; ModTime: string }[]>(),
@@ -23,10 +23,10 @@ vi.mock(import('node:child_process'), async original => {
     queueMicrotask(() => {
       if (fixture.unavailable) { done(new Error('transport unavailable'), ''); return; }
       if (args[0] === 'listremotes') {
-        done(null, 'drive-news: drive newsroom\n' + 'drive-archive: drive archive\n' + 'dropbox-a: dropbox\n' + 'private-disk: local\n');
+        done(null, 'drive-news: drive newsroom\n' + 'drive-archive: drive archive\n' + 'dropbox-a: dropbox\n' + 'ftp-office: ftp\n' + 'private-disk: local\n');
         return;
       }
-      if (args[0] === 'copyto') {
+      if (args[0] === 'copyto' && !/^[A-Za-z0-9_-]+:[^\\]/.test(args[1])) {
         const data = readFileSync(args[1]);
         if (fixture.altered) data[data.length - 1] ^= 1;
         fixture.uploaded.set(args[2], data);
@@ -319,5 +319,49 @@ it('recommends scoped upload defaults without expanding access or changing desti
   } finally {
     for (const id of targets) await admin.delete(config + '/' + id).set(headers).expect(200);
     server.db.writeRow('settings', settings.id, settings.d, settings.p, null);
+  }
+});
+
+
+it('exposes FTP destinations and keeps library links intact during file explorer operations', async () => {
+  const original = process.env.MADAR_MEDIA_DESTINATIONS!;
+  const ftp = remote('ftp-office', 'ftp', 'gaza', true);
+  const stationAlias = { ...ftp, id: 'ftp-beirut', stationId: 'beirut' };
+  const folderAlias = { ...ftp, id: 'ftp-nested', stationId: 'beirut', root: 'Newsroom/Folder' };
+  process.env.MADAR_MEDIA_DESTINATIONS = JSON.stringify([...JSON.parse(original), ftp, stationAlias, folderAlias]);
+  const source = 'ftp-office:Newsroom';
+  fixture.files.set(source, [item('clip.mp4'), { ...item('Folder'), IsDir: true }]);
+  fixture.files.set(source + '/Folder', [{ ...item('Nested'), IsDir: true }]);
+  fixture.files.set(source + '/Folder/Nested', []);
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const employee = await loginAgent(server.app, 'media@akhbar.tv');
+  const post = (agent: typeof admin, operation: string, name: string, extra: object = {}) =>
+    agent.post(url + '/ftp-office/entry').set(headers).send({ operation, folder: '', name, ...extra });
+  const key = 'storage.upload.destination.ftp-test-clip';
+  const profile = server.db.getRow('users', 'usr-7')!;
+  server.db.writeRow('users', profile.id, { ...profile.d,
+    customPermissions: ['media.view', 'media.upload', '!media.delete'] }, profile.p, null);
+  try {
+    const configuration = await admin.get(url + '/configuration').expect(200);
+    expect(JSON.stringify(configuration.body)).toContain('ftp-office');
+    expect((await employee.get(url).expect(200)).body.data).toContainEqual(expect.objectContaining({ id: 'ftp-office', provider: 'ftp' }));
+    await post(employee, 'copy-file', 'clip.mp4', { nextFolder: 'Folder' }).expect(403);
+    await post(admin, 'copy-file', 'clip.mp4', { nextFolder: 'Folder' }).expect(200);
+    expect(fixture.transfers.at(-1)?.slice(0, 4)).toEqual(['copyto', source + '/clip.mp4', source + '/Folder/clip.mp4', '--immutable']);
+    await post(admin, 'move-folder', 'Folder', { nextFolder: 'Folder/Nested' }).expect(400);
+    await post(admin, 'delete-folder', 'Folder').expect(400);
+    const reference = { id: 'ftp-office', binding: destinationBinding({ ...ftp, provider: 'ftp' }), folder: '', name: 'clip.mp4' };
+    server.db.setMeta(key, JSON.stringify(reference));
+    await post(admin, 'delete-file', 'clip.mp4').expect(409);
+    await admin.post(url + '/ftp-beirut/entry').set(headers).send({ operation: 'delete-file', folder: '', name: 'clip.mp4' }).expect(409);
+    await admin.post(url + '/ftp-beirut/entry').set(headers).send({ operation: 'rename-file', folder: '', name: 'clip.mp4', nextName: 'new.mp4' }).expect(409);
+    await post(admin, 'move-file', 'clip.mp4', { nextFolder: 'Folder' }).expect(200);
+    expect(JSON.parse(server.db.getMeta(key)!)).toEqual({ ...reference, folder: 'Folder' });
+    await admin.post(url + '/ftp-nested/entry').set(headers).send({ operation: 'delete-file', folder: '', name: 'clip.mp4' }).expect(409);
+    await post(admin, 'rename-folder', 'Folder', { nextName: 'Moved' }).expect(200);
+    expect(JSON.parse(server.db.getMeta(key)!)).toEqual({ ...reference, folder: 'Moved' });
+  } finally {
+    process.env.MADAR_MEDIA_DESTINATIONS = original;
+    server.db.writeRow('users', profile.id, profile.d, profile.p, null);
   }
 });

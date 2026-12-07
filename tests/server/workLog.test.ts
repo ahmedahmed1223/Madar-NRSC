@@ -211,6 +211,14 @@ it('records for a scoped recipient using their template and preserves recorder i
     await lookup(manager, employee.id).expect(403);
     await lookup(administrator, employee.id).expect(404);
     await administrator.post(api + '/entries').set(headers).send(payload).expect(404);
+
+    const legacyId = 'work-log-without-station';
+    const approved = server.db.getRow('workLogEntries', entries[0].id)!;
+    server.db.writeRow('workLogEntries', legacyId, { ...approved.d, id: legacyId, stationId: undefined, status: 'pending' }, 0, null);
+    server.db.writeRow('users', head.id, { ...head.d, departmentId: 'head-desk', stationId: 'beirut' }, head.p, null);
+    server.db.writeRow('users', employee.id, { ...employee.d, departmentId: 'montage-gaza', stationId: undefined }, employee.p, null);
+    await manager.post(api + '/entries/' + legacyId + '/review').set(headers).send({ status: 'approved' }).expect(404);
+    await staff.post(api + '/entries').set(headers).send({ workDate: payload.workDate, entries: payload.entries }).expect(403);
   } finally {
     server.close();
   }

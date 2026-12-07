@@ -23,10 +23,18 @@ const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-
 const field = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900';
 const label = 'grid min-w-0 gap-1 text-sm font-semibold';
 const panel = 'min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4';
-const message = (error: unknown) => error instanceof Error ? error.message : 'تعذّر تنفيذ الطلب.';
+const message = (error: unknown) => {
+  if (error instanceof ApiError) {
+    if (error.code === 'PROJECT_CLIP_UNAVAILABLE') return 'يتضمن المشروع مواد لا يستطيع حسابك معاينتها من الأرشيف. راجع المصدر أو افتح المشروع في الأرشيف.';
+    if (error.code === 'PROJECT_TIMELINE_UNSUPPORTED') return 'يتضمن المشروع توقيتات أو عناصر لا يستطيع مدار عرضها في هذه النسخة من الربط. افتحه في الأرشيف للمراجعة.';
+    if (error.code === 'DUPLICATE_MEDIA_UNSUPPORTED') return 'يدعم الأرشيف ظهور كل مادة مرة واحدة في المشروع المشترك.';
+    if (error.code === 'ARCHIVE_FORBIDDEN') return 'يتطلب فتح المشروع صلاحية القراءة وتشغيل مواده في الأرشيف.';
+  }
+  return error instanceof Error ? error.message : 'تعذّر تنفيذ الطلب.';
+};
 const assetName = (asset: MediaAsset | undefined) => asset?.title || asset?.fileName || 'ملف غير متاح';
 
-interface SharedWorkspace { binding?: string | null; projects?: boolean; projectCreate?: boolean; projectTimeline?: boolean; items: SharedMediaProject[] }
+interface SharedWorkspace { href?: string | null; binding?: string | null; projects?: boolean; projectCreate?: boolean; projectTimeline?: boolean; items: SharedMediaProject[] }
 type Draft = Omit<MediaProject, 'updatedAt'> & { shared?: {
   binding: string; revision: string; description: string; editable: boolean; lockedReason?: string;
 } };
@@ -50,6 +58,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   const [failure, setFailure] = useState('');
   const [shared, setShared] = useState<SharedWorkspace>();
   const [sharedFailure, setSharedFailure] = useState('');
+  const [failedSharedId, setFailedSharedId] = useState<string>();
   const [sharedBusy, setSharedBusy] = useState(false);
   const [newShared, setNewShared] = useState<SharedMediaProject>();
   const [archivePicker, setArchivePicker] = useState(false);
@@ -101,7 +110,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   async function loadShared(signal?: AbortSignal) {
     setSharedFailure('');
     try {
-      const workspace = await apiFetch<{ binding?: string | null }>(archiveApi + '/project-workspace', { signal });
+      const workspace = await apiFetch<{ href?: string | null; binding?: string | null }>(archiveApi + '/project-workspace', { signal });
       if (!workspace.binding) { if (!signal?.aborted) setShared({ ...workspace, items: [] }); return; }
       const caps = await apiFetch<{ projects?: boolean; projectCreate?: boolean; projectTimeline?: boolean }>(archiveApi + '/capabilities', { signal });
       const list = caps.projects ? await apiFetch<{ items: SharedMediaProject[] }>(archiveApi + '/projects?binding=' + workspace.binding, { signal }) : { items: [] };
@@ -332,10 +341,13 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   async function openShared(id: string) {
     const binding = shared?.binding;
     if (!binding || !shared.projectTimeline || busy || sharedBusy || !await canSwitch()) return;
-    setSharedBusy(true); setSharedFailure('');
+    setSharedBusy(true); setSharedFailure(''); setFailedSharedId(undefined);
     try {
       activate(sharedDraft(await apiFetch<SharedMediaTimeline>(sharedPath(id, binding)), binding));
-    } catch (error) { setSharedFailure(message(error)); }
+    } catch (error) {
+      setSharedFailure(message(error));
+      if (error instanceof ApiError && error.status === 422) setFailedSharedId(id);
+    }
     finally { setSharedBusy(false); }
   }
 
@@ -412,7 +424,11 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
             </FormSaveBar>
           </form>}
           {sharedFailure && <p role="alert" className="text-sm text-rose-700">{sharedFailure}</p>}
-          {sharedFailure && <button type="button" className={button} onClick={() => void loadShared()}>إعادة المحاولة</button>}
+          {sharedFailure && <div className="flex flex-wrap gap-2">
+            <button type="button" className={button} onClick={() => void (failedSharedId ? openShared(failedSharedId) : loadShared())}>إعادة المحاولة</button>
+            {failedSharedId && shared?.href && <a className={button} href={shared.href.replace(/\/$/, '') + '/' + encodeURIComponent(failedSharedId)}
+              target="_blank" rel="noopener noreferrer">فتح هذا المشروع في الأرشيف</a>}
+          </div>}
           {!!shared?.items.length && <ul className="space-y-2">{shared.items.filter(item => matchesQuery(projectQuery, item.title)).map(item => <li key={item.id}>
             <button type="button" className={button + ' w-full justify-start text-start wrap-anywhere'}
               aria-pressed={draft?.id === item.id} disabled={busy || sharedBusy || !shared.projectTimeline}
@@ -435,7 +451,11 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
           }
         }}>
         <h2 className="font-bold">{draft.shared ? 'مونتاج مشروع مشترك' : 'مونتاج مشروع خاص'}</h2>
-        {readOnly && <p role="status">{draft.shared?.lockedReason || 'هذا المشروع متاح للمعاينة فقط.'}</p>}
+        {readOnly && <div className="flex flex-wrap items-center gap-2">
+          <p role="status">{draft.shared?.lockedReason || 'هذا المشروع متاح للمعاينة فقط.'}</p>
+          {shared?.href && <a className={button} href={shared.href.replace(/\/$/, '') + '/' + encodeURIComponent(draft.id)}
+            target="_blank" rel="noopener noreferrer">فتح المصدر في الأرشيف</a>}
+        </div>}
         <fieldset disabled={busy || sharedBusy} className="min-w-0 space-y-4">
           <div className="flex min-w-0 flex-wrap items-end gap-2">
           <label className={label + ' flex-[1_1_15rem]'}>{draft.shared ? 'اسم المشروع المشترك' : 'اسم المشروع الخاص'}<input ref={privateTitle} readOnly={readOnly} className={field} required maxLength={200} value={draft.title}

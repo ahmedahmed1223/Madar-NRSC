@@ -205,3 +205,39 @@ test('a mobile admin renames a storage account and configures the archive withou
     await session.close();
   }
 });
+
+
+test('opens the dedicated storage explorer and copies a folder on a phone', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const endpoint = '**/api/v1/storage/destinations';
+  try {
+    await page.route(endpoint, route => route.fulfill({ json: { data: [{
+      id: 'ftp-office', label: 'مجلد المحطة', account: 'ftp-office', provider: 'ftp', root: 'Newsroom', writable: true, stationId: 'gaza',
+    }] } }));
+    await page.route(endpoint + '/ftp-office?**', route => {
+      const folder = new URL(route.request().url()).searchParams.get('folder');
+      const entries = folder ? [] : [
+        { name: 'مواد التصوير', folder: true, size: 0, modifiedAt: '2026-12-01' },
+        { name: 'المونتاج', folder: true, size: 0, modifiedAt: '2026-12-02' },
+        { name: 'لقطة.mp4', folder: false, size: 15_000, modifiedAt: '2026-12-01' },
+      ];
+      return route.fulfill({ json: { data: { entries, watches: [] } } });
+    });
+    await page.route(endpoint + '/ftp-office/entry', route => route.fulfill({ json: { data: true } }));
+    await page.goto('/media-storage');
+    await expect(page.getByRole('heading', { name: 'مجلدات التخزين', exact: true })).toBeVisible();
+    await expect(page.getByLabel('وجهة التخزين')).toContainText('FTP / FTPS');
+    await page.getByLabel('نوع العنصر').selectOption('folder');
+    await expect(page.getByRole('link', { name: 'تنزيل لقطة.mp4' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'نسخ مواد التصوير', exact: true }).click();
+    await page.getByRole('button', { name: 'المونتاج', exact: true }).click();
+    await page.getByRole('button', { name: 'نسخ إلى هنا', exact: true }).click();
+    const request = page.waitForRequest(request => request.url().endsWith('/ftp-office/entry'));
+    await page.getByRole('alertdialog').getByRole('button', { name: 'نسخ', exact: true }).click();
+    expect((await request).postDataJSON()).toMatchObject({ operation: 'copy-folder', name: 'مواد التصوير', nextFolder: 'المونتاج' });
+    await expect(page.getByRole('status').filter({ hasText: 'تم نسخ العنصر' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  } finally {
+    await close();
+  }
+});

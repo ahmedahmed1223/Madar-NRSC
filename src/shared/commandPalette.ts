@@ -71,6 +71,7 @@ export const QUICK_SCREENS: QuickScreen[] = [
   { nav: 'studio-screen', label: 'شاشة الاستديو' },
   { nav: 'wallboard', label: 'شاشة غرفة الأخبار', keywords: 'عرض الجدار wallboard', permission: 'news.view' },
   { nav: 'media', label: 'مكتبة الوسائط', keywords: 'صور فيديو', anyPermission: ['media.view', 'media.upload'] },
+  { nav: 'media-storage', label: 'مجلدات التخزين', keywords: 'مستكشف الملفات وجهات FTP FTPS SMB Drive Dropbox', permission: 'media.view' },
   { nav: 'media-archive', label: 'الأرشيف', keywords: 'أرشيف الوسائط MediaDB Dropbox تفريغ', permission: 'media.view' },
   { nav: 'media-projects', label: 'مشاريع المونتاج', keywords: 'قص فيديو خط زمني مشروع', permission: 'media.view' },
   { nav: 'messages', label: 'المراسلات', keywords: 'رسائل محادثة مجموعات دردشة قنوات' },

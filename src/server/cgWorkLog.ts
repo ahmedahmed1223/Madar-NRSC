@@ -93,6 +93,7 @@ function applyCgWork(db: NewsroomDatabase, actor: User, { stationId, evidence: i
   const urgent = incoming.area === 'urgent' ? incoming.itemId : undefined;
   const tickerPublished = incoming.area === 'ticker' && incoming.published;
   const id = 'task-cg-' + createHash('sha256').update(JSON.stringify([kind, stationId, actor.id, subject])).digest('hex').slice(0, 32);
+  db.serializeEditLock('tasks:' + id);
   const row = db.getRow('tasks', id, true);
   const previous = row?.d as (EditorialTask & { deletedAt?: string }) | undefined;
   if (row?.deleted || previous?.deletedAt || previous?.completedAt) return;

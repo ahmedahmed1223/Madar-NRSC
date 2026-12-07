@@ -1,13 +1,15 @@
 import type { AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
-import { departmentsOf, departmentWorkScope } from '../shared/departments';
+import { departmentMemberStation, departmentsOf, departmentWorkScope, findDepartmentId, type Department } from '../shared/departments';
 import type { DepartmentWork, DepartmentWorkItem, DepartmentWorkMember } from '../shared/departmentWork';
 import { cardState, type ProductionCard } from '../shared/productionCards';
 import { stepLaborMinutes } from '../shared/cardExecutionTiming';
 import { moduleAllowed } from './moduleAccess';
 import { normalizeTaskStatus, taskTiming } from '../shared/taskWorkflow';
 import type { EditorialTask, User } from '../types';
+import { canManageWorkLogScope } from '../shared/workLogScope';
+import { canRead } from './policy';
 
 interface WorkSnapshot {
   rev: number;
@@ -62,18 +64,27 @@ export function readDepartmentWork(db: NewsroomDatabase, auth: AuthContext, now 
   for (const user of snapshot.users) {
     const department = departmentFor(user);
     if (!department) continue;
-    members.set(user.id, { id: user.id, name: user.fullName, departmentName: department.name, stationId: user.stationId });
+    members.set(user.id, { id: user.id, name: user.fullName, departmentName: department.name, stationId: departmentMemberStation(user.stationId, department, departments) });
   }
 
+  return { departments: led.map(department => department.name), members: [...members.values()], items: itemsForMembers(snapshot, auth, members, now) };
+}
+
+type WorkVisibility = (collection: 'tasks' | 'productionCards', record: EditorialTask | ProductionCard) => boolean;
+
+function itemsForMembers(snapshot: WorkSnapshot, auth: AuthContext, members: ReadonlyMap<string, DepartmentWorkMember>,
+  now: number, canSee?: WorkVisibility) {
   const items: DepartmentWorkItem[] = [];
   for (const assigneeId of members.keys()) for (const task of snapshot.tasks.get(assigneeId) || []) {
     if (!moduleAllowed(auth, 'tasks', members.get(assigneeId)?.stationId)) continue;
+    if (canSee && !canSee('tasks', task)) continue;
     const id = task.id;
     items.push({ id, kind: 'task', title: task.title, assigneeId, status: normalizeTaskStatus(task.status), dueAt: task.dueDate,
       activeSeconds: task.execution?.startedAt ? taskTiming(task, now).activeSeconds : null, blockedReason: task.blockedReason, entityId: id });
   }
   const teamCards = moduleAllowed(auth, 'assignments') ? new Set(Array.from(members.keys()).flatMap(id => snapshot.cards.get(id) || [])) : [];
   for (const card of teamCards) {
+    if (canSee && !canSee('productionCards', card)) continue;
     const id = card.id;
     for (const step of card.steps || []) {
       if (!moduleAllowed(auth, 'assignments', step.stationId)) continue;
@@ -87,5 +98,35 @@ export function readDepartmentWork(db: NewsroomDatabase, auth: AuthContext, now 
       items.push({ id, kind: 'card', title: card.title, assigneeId: card.ownerId, status: cardState(card, now), dueAt: card.dueAt || card.airAt, entityId: id });
     }
   }
-  return { departments: led.map(department => department.name), members: [...members.values()], items };
+  return items;
+}
+
+export function readWorkLogWork(db: NewsroomDatabase, auth: AuthContext, team: boolean): DepartmentWork | null {
+  if (team && assignedWorkOnly(auth.can)) return null;
+  const settings = db.getRow('settings', 'singleton')?.d;
+  const departments = departmentsOf(settings);
+  const directory = new Map(departments.map(department => [department.id, department]));
+  const snapshot = departmentWorkSnapshot(db);
+  const members = new Map<string, DepartmentWorkMember>();
+  const employeeDepartments = new Set<string>();
+  for (const user of team ? snapshot.users : [auth.user]) {
+    if (user.isActive === false || user.deletedAt) continue;
+    const id = findDepartmentId(user, departments);
+    const department: Department | undefined = id ? directory.get(id) : undefined;
+    const stationId = department ? departmentMemberStation(user.stationId, department, departments) : user.stationId;
+    if (team && (!department || !canManageWorkLogScope(auth, { departmentId: department.id, stationId }, departments, settings))) continue;
+    members.set(user.id, { id: user.id, name: user.fullName, departmentName: department?.name || '', stationId });
+    if (department) employeeDepartments.add(department.name);
+  }
+  if (team && !members.size) return null;
+  const sources = new Map<string, ReturnType<NewsroomDatabase['getRow']>>();
+  const lookup = (collection: Parameters<NewsroomDatabase['getRow']>[0], id: string) => {
+    if (collection === 'settings' && id === 'singleton') return settings;
+    const key = collection + ':' + id;
+    if (!sources.has(key)) sources.set(key, db.getRow(collection, id));
+    return sources.get(key)?.d;
+  };
+  const items = itemsForMembers(snapshot, auth, members, Date.now(),
+    (collection, record) => canRead(auth, collection, record, lookup));
+  return { members: [...members.values()], departments: [...employeeDepartments], items };
 }

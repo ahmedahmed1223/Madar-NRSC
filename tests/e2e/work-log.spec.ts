@@ -385,3 +385,36 @@ test('missing work log setup points the employee and manager to their next step'
     }
   }
 });
+
+
+test('work log shows assignments and tasks with their actual statuses on a phone', async ({ browser }, testInfo) => {
+  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    await page.route('**/api/v1/work-log/assignments?view=personal', route => route.fulfill({ json: { data: {
+      members: [{ id: 'usr-3', name: 'محرر صحفي', departmentName: 'غرفة التحرير' }],
+      departments: ['غرفة التحرير'],
+      items: [
+        { id: 'log-task', kind: 'task', title: 'متابعة تقرير', status: 'IN_PROGRESS', assigneeId: 'usr-3', entityId: 'log-task' },
+        { id: 'log-card:step', kind: 'step', title: 'تكليف تغطية', detail: 'تسليم اللقطات', status: 'BLOCKED', assigneeId: 'usr-3', entityId: 'log-card' },
+      ],
+    } } }));
+    await page.goto('/work-log');
+    await page.getByRole('tab', { name: 'الإنجازات السابقة', exact: true }).click();
+    await page.getByRole('button', { name: 'المهام والتكليفات', exact: true }).click();
+    const personal = page.getByRole('region', { name: 'مهامي وتكليفاتي' });
+    await expect(personal).toBeVisible();
+    await expect(personal.getByRole('listitem').filter({ hasText: 'متابعة تقرير' })).toContainText(/قيد التنفيذ|جار.? التنفيذ/);
+    await expect(personal.getByRole('listitem').filter({ hasText: 'تكليف تغطية' })).toContainText(/متعطلة|متوقفة|متعطل/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.screenshot({ path: testInfo.outputPath('work-log-assignments-phone.png') });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(personal).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('work-log-assignments-desktop.png') });
+    await personal.getByText('البحث والتصفية', { exact: true }).click();
+    await personal.getByRole('searchbox', { name: 'بحث في مهامي وتكليفاتي' }).fill('تكليف تغطية');
+    await expect(personal.getByRole('listitem')).toHaveCount(1);
+    await expect(personal.getByRole('listitem')).toContainText('تكليف تغطية');
+  } finally {
+    await close();
+  }
+});

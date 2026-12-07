@@ -478,6 +478,13 @@ export class NewsroomDatabase {
 
   hasStoredSecretsEncryption(): boolean { return this.storedSecrets.encrypted; }
 
+  listMetadataWithPrefix(prefix: string): { key: string; value: string }[] {
+    const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+    const rows = this.db.prepare('SELECT key, value FROM meta WHERE key >= ? AND key < ?')
+      .all(prefix, end) as { key: string; value: string }[];
+    return rows.map(row => ({ key: row.key, value: this.storedSecrets.decodeMeta(row.key, row.value) }));
+  }
+
   getMeta(key: string): string | null {
     const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
     return row ? this.storedSecrets.decodeMeta(key, row.value) : null;

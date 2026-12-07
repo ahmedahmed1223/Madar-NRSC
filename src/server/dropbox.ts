@@ -469,6 +469,10 @@ export class DropboxClient {
     await this.call('files/move_v2', { from_path: from, to_path: to, autorename: false });
   }
 
+  async copy(from: string, to: string) {
+    await this.call('files/copy_v2', { from_path: from, to_path: to, autorename: false });
+  }
+
   async deleteEntry(path: string) {
     await this.call('files/delete_v2', { path });
   }

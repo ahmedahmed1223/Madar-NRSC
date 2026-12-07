@@ -242,7 +242,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   const canApproveVideo = RbacService.hasPermission(currentUser, 'news.approve') || RbacService.hasPermission(currentUser, 'media.delete');
   const [tagsInput, setTagsInput] = useState('');
   const [description, setDescription] = useState('');
-  const [uploaded, setUploaded] = useState<(UploadedFile & { source?: ExternalSource | 'smb' }) | null>(null);
+  const [uploaded, setUploaded] = useState<(UploadedFile & { source?: ExternalSource | 'smb' | 'ftp' }) | null>(null);
   const uploadedId = uploaded?.id;
   useEffect(() => {
     if (!uploadedId) return;
@@ -308,7 +308,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
     }
   };
 
-  const handleOpenUpload = (imported?: ImportedFile, source?: ExternalSource | 'smb') => {
+  const handleOpenUpload = (imported?: ImportedFile, source?: ExternalSource | 'smb' | 'ftp') => {
     setTitle('');
     setMediaType('IMAGE');
     setFileUrl('');

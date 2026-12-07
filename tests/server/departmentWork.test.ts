@@ -55,6 +55,17 @@ it('shares only the configured department team’s work summaries and revokes th
   ]));
   expect(new Set(data.body.data.items.map(({ assigneeId }: { assigneeId: string }) => assigneeId))).toEqual(new Set([driver.id]));
   expect(JSON.stringify(data.body.data)).not.toMatch(/عمل داخلي للاستديو|محتوى داخلي غير لازم/);
+  const path = '/api/v1/work-log/assignments';
+  const personal = await worker.get(path).query({ view: 'personal' }).expect(200);
+  expect(personal.body.data.items).toEqual(expect.arrayContaining([
+    expect.objectContaining({ entityId: 'transport-task', status: 'IN_PROGRESS' }),
+    expect.objectContaining({ entityId: 'team-card', kind: 'step', status: 'BLOCKED' }),
+  ]));
+  expect(personal.text).not.toContain('studio-task');
+  const teamView = await head.get(path).query({ view: 'team' }).expect(200);
+  expect(teamView.body.data.items).toContainEqual(expect.objectContaining({ entityId: 'transport-task', status: 'IN_PROGRESS' }));
+  expect(teamView.text).not.toContain('studio-task');
+  await worker.get(path).query({ view: 'team' }).expect(403);
 
   const removeTask = async (agent: typeof head, id: string) => {
     const current = db.getRow('tasks', id)!;
@@ -87,6 +98,10 @@ it('shares only the configured department team’s work summaries and revokes th
   expect(childData.body.data.items.some(({ assigneeId }: { assigneeId: string }) => assigneeId === driver.id)).toBe(false);
   await worker.get('/api/v1/work/department').expect(403);
 
+  db.writeRow('users', driver.id, { ...driver.d, role: 'SUPPORT_SERVICES', departmentId: 'transport', stationId: undefined }, driver.p, null);
+  const legacy = (await head.get('/api/v1/work/department').expect(200)).body.data;
+  expect(legacy.members).toContainEqual(expect.objectContaining({ id: driver.id, stationId }));
+  expect(legacy.items).toEqual(expect.arrayContaining([expect.objectContaining({ assigneeId: driver.id })]));
   db.writeRow('users', driver.id, { ...driver.d, role: 'SUPPORT_SERVICES', departmentId: 'transport', stationId: 'istanbul' }, driver.p, null);
   expect((await head.get('/api/v1/work/department')).body.data.items).toEqual([]);
   db.writeRow('settings', settings.id, { ...settings.d, departments: [{ ...parent, headUserId: childLead.id }, ...departments.slice(1)] }, settings.p, null);

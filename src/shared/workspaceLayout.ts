@@ -17,6 +17,7 @@ const layouts: Readonly<Partial<Record<string, WorkspaceLayout>>> = {
   breaking: 'broadcast',
   'monitor-room': 'broadcast',
   media: 'media',
+  'media-storage': 'media',
   'media-archive': 'media',
   'media-projects': 'media',
   'on-air': 'broadcast',

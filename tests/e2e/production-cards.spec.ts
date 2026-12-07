@@ -173,6 +173,14 @@ test('a chief editor creates a card across stations and the reporter hands it on
   expect(await overflows(reporter.page)).toBe(false);
   await reporter.page.getByRole('button', { name: 'بدء العمل' }).click();
   await expect(reporter.page.getByText('بدأ العمل على المهمة')).toBeVisible();
+  await reporter.page.getByRole('button', { name: 'إعادة إلى الانتظار', exact: true }).click();
+  const waiting = reporter.page.getByRole('dialog', { name: 'إعادة الخطوة إلى قائمة الانتظار' });
+  await waiting.getByLabel('سبب تغيير الحالة').fill('تأجل التصوير إلى وصول الفريق');
+  await waiting.getByRole('button', { name: 'إعادة إلى الانتظار', exact: true }).click();
+  await expect(reporter.page.getByRole('status').filter({ hasText: 'أُعيدت الخطوة إلى قائمة الانتظار' })).toBeVisible();
+  await expect(reporter.page.getByText(/السبب: تأجل التصوير إلى وصول الفريق/)).toBeAttached();
+  await reporter.page.getByRole('button', { name: 'بدء العمل' }).click();
+  await expect(reporter.page.getByText('بدأ العمل على المهمة')).toBeVisible();
   await reporter.page.getByRole('button', { name: 'تم الإنجاز' }).click();
   await reporter.page.getByLabel('ملاحظة التسليم: ما اكتمل وما ينقص؟').fill('رُفعت الشهادة مع صور الموقع. ينقص تأكيد اسم الشاهد.');
   await reporter.page.getByLabel('وقت هذه الجلسة (دقيقة)').fill('95');

@@ -667,8 +667,14 @@ export function cardChangeError(before: ProductionCard | null, after: Production
     if (prev?.reviewerId && prev.status === 'DONE' && step.status === 'DONE' && !same(prev.note, step.note)) return 'أعد الخطوة للتعديل قبل تغيير مخرجاتها المقبولة';
     if (step.receiptConfirmedAt && step.receiptConfirmedAt !== prev?.receiptConfirmedAt &&
       (!prev?.receiptMinutes || prev.assigneeId !== actor.id || step.assigneeId !== actor.id || prev.receiptConfirmedAt || !isStepOpen(prev))) return 'تأكيد الاستلام للمكلّف بهذه المهمة';
-    if (prev && !reviewReturn && step.status !== prev.status && (step.status === 'IN_PROGRESS' || step.status === 'IN_REVIEW' || step.status === 'DONE')) {
-      const blocker = stepStartError(before || after, step);
+    const recipientChanged = step.assigneeId !== prev?.assigneeId;
+    const startingOrCompleting = step.status === 'IN_PROGRESS' || step.status === 'IN_REVIEW' || step.status === 'DONE';
+    if (!reviewReturn && startingOrCompleting && (step.status !== prev?.status || recipientChanged)) {
+      const blocker = stepStartError(before || after, {
+        ...step,
+        status: 'IN_PROGRESS',
+        receiptConfirmedAt: recipientChanged ? undefined : step.receiptConfirmedAt,
+      });
       if (blocker) return blocker;
     }
     if (step.status === 'SKIPPED' && prev?.status !== 'SKIPPED') {
@@ -818,6 +824,9 @@ export function mergeCardChanges(base: ProductionCard, mine: ProductionCard, cur
       steps.push(step);
       continue;
     }
+    const returnToWaiting = (from.status === 'IN_PROGRESS' || from.status === 'BLOCKED') &&
+      sent.status === 'TODO' && sent.assigneeId === from.assigneeId;
+    if (returnToWaiting && (step.assigneeId !== from.assigneeId || step.status !== from.status)) return null;
     const next: any = { ...step };
     for (const key of new Set([...Object.keys(from), ...Object.keys(sent), ...Object.keys(step)])) {
       const result = mergeValue(from[key], sent[key], (step as any)[key]);

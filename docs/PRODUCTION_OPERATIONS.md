@@ -350,6 +350,7 @@ existing installation.
 - **Audit trail.** Only the server writes audit entries (accounts, roles, permission exceptions,
   suspensions, stations, departments, settings, backups and downloads); browsers cannot add rows.
 - **Named media destinations.** Configure station-scoped Dropbox, Google Drive and SMB folders, incoming-file rules, and activity history using [the media destinations guide](MEDIA_DESTINATIONS.md).
+- **FTP / FTPS media destinations.** Configure a named `ftp` remote for the server account in rclone and select it under the media storage destination settings. Use explicit or implicit TLS for remote servers and keep the rclone configuration outside Git. [rclone FTP setup](https://rclone.org/ftp/)
 - **rclone.** Set `RCLONE_CONFIG` to the configuration available to the `node` user. The project image includes the binary.
 
 

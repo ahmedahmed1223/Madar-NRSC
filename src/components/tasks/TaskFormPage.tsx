@@ -6,6 +6,7 @@ import { taskAssigneeId } from '../../shared/assignedWork';
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { FormPage } from '../common/FormPage';
+import { CgWorkStatusControl } from './CgWorkStatusControl';
 import { TaskScheduleFields } from './TaskScheduleFields';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import { BLOCKED_REASON_LIMIT, INITIAL_STATUS_OPTIONS } from './taskUiHelpers';
@@ -127,6 +128,8 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [newChecklistText, setNewChecklistText] = useState('');
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, TaskCustomFieldValue>>(() => editingTask?.customFieldValues || {});
   const [saving, setSaving] = useState(false);
+  const [savingBridgeStatus, setSavingBridgeStatus] = useState(false);
+  const formBusy = saving || savingBridgeStatus;
   const [saveError, setSaveError] = useState('');
   const guided = guidedAssignment && canAssign && !editingTask;
   const [step, setStep] = useState<AssignmentStep>(0);
@@ -247,6 +250,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     customFieldsValueError(customFields, customFieldValues, phase, categoryId || undefined);
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (formBusy) return;
     if (guided && step === 0) {
       const error = templateMode && !appliedTemplate ? 'اختر قالبًا للمهمة أو استخدم الوضع الحر.' :
         !title.trim() ? 'أدخل عنوان المهمة.' : customFieldError('create');
@@ -273,7 +277,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       setSaveError('أدخل سبب توقف المهمة.');
       return;
     }
-    if (!(editingTask ? optionsFor(editingTask, true) : INITIAL_STATUS_OPTIONS).some(option => option.value === status)) {
+    if (!bridgeManaged && !(editingTask ? optionsFor(editingTask, true) : INITIAL_STATUS_OPTIONS).some(option => option.value === status)) {
       setSaveError('الحالة المختارة غير متاحة لهذه المهمة. اختر حالة من القائمة.');
       return;
     }
@@ -370,11 +374,11 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
     <FormPage
       isOpen={isOpen}
       draft={draft}
-      onClose={() => { if (saving) return false; onClose(); }}
+      onClose={() => { if (formBusy) return false; onClose(); }}
       title={guided ? 'معالج التكليف' : editingTask ? 'تعديل المهمة' : canAssign ? 'إسناد مهمة جديدة' : 'مهمة جديدة لنفسي'}
       maxWidth="md"
     >
-      <form onSubmit={handleSubmit} noValidate={guided} aria-busy={saving} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate={guided} aria-busy={formBusy} className="space-y-4">
         {workFocusId && <p className="rounded-lg bg-blue-50 p-2 text-sm text-blue-900">سترتبط المهمة بالمحدد بعد تأكيد حفظها.</p>}
         <EditLeaseNotice lease={lease} />
         {guided && <div className="flex flex-col gap-2">
@@ -385,7 +389,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
           <AssignmentStepHeading step={step} headingRef={stepHeading} />
         </div>}
         {saveError && <p role="alert" className="text-sm font-semibold text-rose-700">{saveError}</p>}
-        <fieldset disabled={saving} className="space-y-4">
+        <fieldset disabled={formBusy} className="space-y-4">
           {guided && step === 0 && <>
             <fieldset className="space-y-2">
               <legend className="mb-1 text-sm font-bold text-slate-700">طريقة إعداد التكليف</legend>
@@ -532,24 +536,22 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               </select>
             </div>
 
-            <div>
-              <label htmlFor="task-status-select" className="block text-xs font-bold text-slate-700 mb-1">حالة المعالجة</label>
-              <select
-                id="task-status-select"
-                disabled={bridgeManaged}
-                aria-describedby={bridgeManaged ? 'task-cg-status-hint' : undefined}
-                value={status}
-                onChange={(e) => setStatus(e.target.value as TaskStatus)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white font-bold focus:ring-2 focus:ring-blue-500"
-              >
-                {(editingTask ? optionsFor(editingTask, true) : INITIAL_STATUS_OPTIONS).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </div>
+            {bridgeManaged && editingTask ? (
+              <div className="col-span-2 lg:col-span-1">
+                <CgWorkStatusControl key={editingTask.id} task={editingTask} user={currentUser} expectedVersion={openedVersion}
+                  disabled={saving || !!queued || draft.dirty || draft.recovered} onSaved={onClose} onBusyChange={setSavingBridgeStatus} />
+                {(draft.dirty || draft.recovered) && <p className="mt-1 text-xs text-slate-600">احفظ تعديلات بيانات المهمة قبل تغيير حالة الإنجاز.</p>}
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="task-status-select" className="block text-xs font-bold text-slate-700 mb-1">حالة المعالجة</label>
+                <select id="task-status-select" value={status} onChange={event => setStatus(event.target.value as TaskStatus)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white font-bold focus:ring-2 focus:ring-blue-500">
+                  {(editingTask ? optionsFor(editingTask, true) : INITIAL_STATUS_OPTIONS).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select>
+              </div>
+            )}
           </div>
-
-          {bridgeManaged && <p id="task-cg-status-hint" className="text-sm text-slate-600">
-            يربط الجسر المهمة بالمسؤول والمحطة ويحدّث حالتها عند تأكيد العملية. يظهر اعتماد الإنجاز اليدوي في تفاصيل المهمة.
-          </p>}
 
           {status === 'BLOCKED' && (
             <label className="block space-y-1 text-xs font-bold text-slate-700">
@@ -710,14 +712,14 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
             ...(dependsOnTaskIds.length ? [{ label: 'التبعيات', value: dependsOnTaskIds.length }] : []),
           ]} />}
         </fieldset>
-        <FormSaveBar draft={draft} saving={saving}
+        <FormSaveBar draft={draft} saving={formBusy}
           status={confirmedSnapshot === snapshot ? 'حُفظت المهمة على الخادم' : undefined}>
-          <button type="button" disabled={saving} onClick={() => void draft.close(onClose)}
+          <button type="button" disabled={formBusy} onClick={() => void draft.close(onClose)}
             className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">{guided ? (draft.dirty && !draft.error ? 'إغلاق مع الاحتفاظ بالمسودة' : 'إغلاق المعالج') : 'إلغاء'}</button>
           {guided && step !== 0 && <button type="button" disabled={saving}
             onClick={() => moveToStep(step === 2 ? 1 : 0)}
             className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">السابق</button>}
-          <button type="submit" disabled={leaseBlocked || saving || queued?.snapshot === snapshot}
+          <button type="submit" disabled={leaseBlocked || formBusy || queued?.snapshot === snapshot}
             className="min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50">
             {guided ? (step === 2 ? 'تأكيد الإسناد' : 'التالي') : 'حفظ المهمة'}
           </button>

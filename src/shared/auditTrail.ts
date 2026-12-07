@@ -41,6 +41,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   STORAGE_ACCOUNT_SAVED: 'حفظ حساب تخزين', STORAGE_ACCOUNT_REMOVED: 'فصل حساب تخزين',
   STORAGE_DESTINATION_ADDED: 'إضافة وجهة تخزين', STORAGE_DESTINATION_REMOVED: 'فصل وجهة تخزين',
   STORAGE_FILE_UPLOAD: 'رفع ملف', STORAGE_FILE_DOWNLOAD: 'تنزيل ملف', STORAGE_FILE_IMPORT: 'استيراد ملف إلى المكتبة',
+  STORAGE_ENTRY_COPIED: 'نسخ عنصر تخزين', STORAGE_FOLDER_MOVED: 'نقل مجلد تخزين', STORAGE_FOLDER_RENAMED: 'إعادة تسمية مجلد تخزين',
   STORAGE_FILE_DISCOVERED: 'رصد ملف جديد', STORAGE_FILE_RENAMED: 'إعادة تسمية ملف', STORAGE_FILE_MOVED: 'نقل ملف',
   STORAGE_FILE_DELETED: 'حذف ملف', STORAGE_FOLDER_CREATED: 'إنشاء مجلد', STORAGE_FOLDER_REMOVED: 'إزالة مجلد',
   ARCHIVE_CONNECTION_UPDATED: 'تحديث ربط الأرشيف',
@@ -50,6 +51,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   TASK_UPDATE: 'تعديل بيانات مهمة',
   WORK_LOG_CREATE: 'توثيق إنجاز',
   WORK_LOG_REVIEW: 'مراجعة إنجاز',
+  CG_WORK_APPROVED: 'اعتماد إنجاز الجرافيك', CG_WORK_REOPENED: 'إعادة إنجاز الجرافيك للمراجعة',
   WORK_LOG_CORRECTED: 'تصحيح إنجاز',
   WORK_LOG_CONFIG: 'تعديل نماذج سجل العمل',
   MONITOR_ROOM_SETTINGS: 'تعديل مصادر غرفة المراقبة',
@@ -74,6 +76,7 @@ export function auditCategory(action: string, entity: string): AuditCategory {
   if (/^(STORAGE_|ARCHIVE_|MEDIA_)/.test(action) || ['MEDIA', 'STORAGE'].includes(target)) return 'storage';
   if (['AUTH', 'USER', 'ROLE', 'DEPARTMENT'].includes(target) ||
       /^(LOGIN|LOGOUT|ACCOUNT_|PASSWORD_|2FA_|TWO_FACTOR_|SESSIONS_|USER_|ROLE_|PERMISSION|SECURITY_)/.test(action)) return 'access';
+  if (action.startsWith('CG_WORK_')) return 'work';
   if (['NEWS', 'BREAKING_NEWS', 'EPISODE', 'PROGRAM', 'GUEST', 'STORY', 'BROADCAST'].includes(target) ||
       /^(CG_|NEWS_|BROADCAST_|BULLETIN|OFFLINE_AIR)/.test(action) || target.startsWith('BULLETIN')) return 'editorial';
   if (['TASK', 'REQUEST', 'PRODUCTION_CARD', 'WORK_LOG', 'DIARY', 'BOOKING', 'RESOURCE'].includes(target) ||

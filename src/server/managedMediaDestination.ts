@@ -14,7 +14,8 @@ import { sha256Of } from './uploadIntegrity';
 import { MEDIA_FILE_URL_PREFIX, UploadError } from './uploads';
 import type { User } from '../types';
 
-const key = (id: string) => 'storage.upload.destination.' + id;
+const metadataPrefix = 'storage.upload.destination.';
+const key = (id: string) => metadataPrefix + id;
 export interface MediaDestinationReference {
   id: string;
   folder: string;
@@ -46,6 +47,45 @@ export function registerManagedDestination(db: NewsroomDatabase, record: UploadR
 export function managedMediaReference(db: NewsroomDatabase, record: UploadRecord) {
   const value = record.remotePrimary ? db.getMeta(key(record.id)) : null;
   return value ? JSON.parse(value) as MediaDestinationReference : undefined;
+}
+
+export function managedPaths(db: NewsroomDatabase, destination: MediaDestination, source: string, folder: boolean) {
+  const bindings = new Map(allMediaDestinations(db)
+    .filter(item => item.provider === destination.provider && item.remote === destination.remote)
+    .map(item => [item.id, { binding: destinationBinding(item), root: item.root }]));
+  const normalize = destination.provider === 'dropbox' || destination.provider === 'smb'
+    ? (path: string) => path.normalize('NFC').toLowerCase()
+    : (path: string) => path;
+  const compareSource = normalize([destination.root, source].filter(Boolean).join('/'));
+  return db.listMetadataWithPrefix(metadataPrefix).flatMap(record => {
+    const reference = JSON.parse(record.value) as MediaDestinationReference;
+    const account = bindings.get(reference.id);
+    if (!account || account.binding !== reference.binding) return [];
+    const path = [reference.folder, reference.name].filter(Boolean).join('/');
+    const fullPath = normalize([account.root, path].filter(Boolean).join('/'));
+    return (folder ? fullPath.startsWith(compareSource + '/') : fullPath === compareSource) ? [{ key: record.key, path, reference }] : [];
+  });
+}
+
+export function managedNamesInFolder(db: NewsroomDatabase, destination: MediaDestination, folder: string) {
+  const binding = destinationBinding(destination);
+  return new Set(db.listMetadataWithPrefix(metadataPrefix).flatMap(({ value }) => {
+    const reference = JSON.parse(value) as MediaDestinationReference;
+    return reference.id === destination.id && reference.binding === binding && reference.folder === folder ? [reference.name] : [];
+  }));
+}
+
+export function relocateManagedPaths(db: NewsroomDatabase, items: ReturnType<typeof managedPaths>, source: string, target: string) {
+  const depth = source.split('/').length;
+  db.transaction(() => {
+    for (const item of items) {
+      const suffix = item.path.split('/').slice(depth);
+      const segments = [...target.split('/'), ...suffix];
+      const name = segments.pop()!;
+      const moved = { ...item.reference, folder: segments.join('/'), name };
+      db.setMeta(item.key, JSON.stringify(moved));
+    }
+  });
 }
 
 export function mediaDestinationPlace(db: NewsroomDatabase, destination: MediaDestination, folder = '', name = ''): MediaStoragePlace {

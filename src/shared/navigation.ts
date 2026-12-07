@@ -20,7 +20,7 @@ export const NAV_SECTIONS: Record<NavSectionId, NavSection> = {
   newsroom: { id: 'newsroom', label: 'غرفة الأخبار', items: ['news', 'wires', 'monitor-room', 'breaking', 'bulletins', 'stories', 'diary'] },
   programs: { id: 'programs', label: 'البرامج', items: ['episodes', 'programs', 'calendar', 'guests'] },
   air: { id: 'air', label: 'الهواء والاستديو', items: ['on-air', 'studio-screen', 'wallboard'] },
-  resources: { id: 'resources', label: 'الوسائط والموارد', items: ['media', 'media-archive', 'media-projects', 'bookings'] },
+  resources: { id: 'resources', label: 'الوسائط والموارد', items: ['media', 'media-storage', 'media-archive', 'media-projects', 'bookings'] },
   admin: { id: 'admin', label: 'المتابعة الإدارية', items: ['work-log-reports', 'workload', 'roster', 'reports', 'audit', 'tests'] },
   archive: { id: 'archive', label: 'الاستعادة', items: ['trash'] },
   system: { id: 'system', label: 'إدارة النظام', items: ['settings', 'work-log-settings', 'users'] },

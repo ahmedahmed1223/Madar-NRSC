@@ -121,7 +121,7 @@ describe('v5.9.0 QA Wave 1 security hardening & missing server route coverage', 
     const list = await admin.get('/api/v1/cg/work-review');
     expect(list.status).toBe(200);
     expect((list.body.rows || []).some((r: any) => r.id === taskId)).toBe(false);
-    const approve = await admin.post(`/api/v1/cg/work-review/${taskId}/approve`).set(H).send({});
+    const approve = await admin.post(`/api/v1/cg/work-review/${taskId}/approve`).set(H).send({ version: 1 });
     expect(approve.status).toBe(404);
   });
 });
