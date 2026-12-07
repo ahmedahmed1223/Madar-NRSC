@@ -15,10 +15,12 @@ interface Props {
   task: EditorialTask;
   user: User;
   disabled?: boolean;
+  expectedVersion?: number;
   onSaved?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }
 
-export function CgWorkStatusControl({ task, user, disabled, onSaved }: Props) {
+export function CgWorkStatusControl({ task, user, disabled, expectedVersion, onSaved, onBusyChange }: Props) {
   const id = useId();
   const [selected, setSelected] = useState<'current' | 'approve' | 'reopen'>('current');
   const [working, setWorking] = useState(false);
@@ -28,17 +30,19 @@ export function CgWorkStatusControl({ task, user, disabled, onSaved }: Props) {
     task, departmentsOf(settings), settings);
   const status = normalizeTaskStatus(task.status);
   const label = TASK_STATUS_OPTIONS.find(option => option.value === status)?.label || status;
+  const visibleVersion = expectedVersion ?? dataStore.confirmedRow('tasks', task.id)?.v;
   const actionLabel = decision === 'approve' ? 'اعتماد الإنجاز' : 'إعادة للمراجعة';
 
   async function applyStatus() {
     if (!decision || selected !== decision || working || disabled) return;
     const row = dataStore.confirmedRow('tasks', task.id);
-    const version = row?.v;
-    if (!version || normalizeTaskStatus(row.d?.status) !== status) {
+    const version = visibleVersion;
+    if (!version || row?.v !== version || normalizeTaskStatus(row.d?.status) !== status) {
       setError('تغيّرت حالة الإنجاز. حدّث المهمة قبل إعادة المحاولة.');
       return;
     }
     setWorking(true);
+    onBusyChange?.(true);
     setError('');
     try {
       if (decision === 'reopen') {
@@ -57,7 +61,7 @@ export function CgWorkStatusControl({ task, user, disabled, onSaved }: Props) {
       onSaved?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذّر تغيير حالة إنجاز الجرافيك.');
-    } finally { setWorking(false); }
+    } finally { setWorking(false); onBusyChange?.(false); }
   }
 
   return <div className="min-w-0 space-y-1.5 text-sm">

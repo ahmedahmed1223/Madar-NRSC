@@ -124,6 +124,7 @@ it('requires distinct confirmed urgents and allows only a scoped manager to appr
       item.userId === actor.id && item.linkUrl === '/work-log');
     expect(reviewNotices()).toEqual([expect.objectContaining({ title: 'إنجازك بانتظار اعتماد القسم' })]);
     const app = express();
+    app.use(express.json());
     for (const user of [manager, employee]) fixture.db.createSession('cg-review-test-' + user.id, user.id, 3600000, undefined, undefined);
     app.use((req, _res, next) => {
       const user = req.get('X-Employee') ? employee : manager;
@@ -135,9 +136,10 @@ it('requires distinct confirmed urgents and allows only a scoped manager to appr
     const list = await client.get('/api/v1/cg/work-review').expect(200);
     expect(list.body.rows).toEqual([expect.objectContaining({ date: '2026-11-30', urgentCount: 2 })]);
     const approval = '/api/v1/cg/work-review/' + list.body.rows[0].id + '/approve';
-    await client.post(approval).set('X-Employee', '1').expect(404);
-    await client.post(approval).expect(200);
-    await client.post(approval).expect(200);
+    const approvalInput = { version: list.body.rows[0].version };
+    await client.post(approval).set('X-Employee', '1').send(approvalInput).expect(404);
+    await client.post(approval).send(approvalInput).expect(200);
+    await client.post(approval).send(approvalInput).expect(409);
     expect(reviewNotices()).toHaveLength(2);
     expect(reviewNotices()).toEqual(expect.arrayContaining([expect.objectContaining({ title: 'اعتُمد إنجازك' })]));
     expect(fixture.db.listCollection('workLogCompletions').find(row => row.d.workDate === '2026-11-30')?.d.reviewStatus).toBe('approved');
@@ -357,8 +359,8 @@ it('lets the department head edit graphics task details and preserves them when 
       assigneeId: employee.id, departmentId: desks[0].id, status: 'IN_REVIEW', cgEvidence: { urgentIds: ['first', 'second'] },
       editHistory: [expect.objectContaining({ fields: ['title', 'description', 'priority'], byId: manager.id })],
     });
-    await operator.post('/api/v1/cg/work-review/' + generated.id + '/approve').set(headers).send({}).expect(404);
-    await head.post('/api/v1/cg/work-review/' + generated.id + '/approve').set(headers).send({}).expect(200);
+    await operator.post('/api/v1/cg/work-review/' + generated.id + '/approve').set(headers).send({ version: updated.v }).expect(404);
+    await head.post('/api/v1/cg/work-review/' + generated.id + '/approve').set(headers).send({ version: updated.v }).expect(200);
     expect(db.listCollection('workLogCompletions').map(row => row.d)).toContainEqual(expect.objectContaining({
       employeeId: employee.id, title: updated.d.title, reviewStatus: 'approved',
     }));
@@ -380,6 +382,8 @@ it('lets the department head edit graphics task details and preserves them when 
       cgEvidence: { urgentIds: ['first', 'second', 'third'] },
     });
     const approval = '/api/v1/cg/work-review/' + generated.id + '/approve';
+    await head.post(approval).set(headers).send({}).expect(400);
+    await head.post(approval).set(headers).send({ version: updated.v }).expect(409);
     await head.post(approval).set(headers).send({ version: reopened.v }).expect(409);
     await head.post(approval).set(headers).send({ version: db.getRow('tasks', generated.id)!.v }).expect(200);
     expect(activeCompletions()).toHaveLength(1);

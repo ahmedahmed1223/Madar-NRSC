@@ -30,7 +30,7 @@ import { CgWorkReview } from './CgWorkReview';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { patchWorkLogValues, workLogEntriesError, workLogFieldVisible, type WorkLogDraftEntry, type WorkLogFieldValue } from '../../shared/workLogBatch';
 import type { WorkLogConfig, WorkLogTemplate } from '../../shared/workLogTemplates';
-import type { CompletedWorkLogItem, PendingCgWorkLogItem } from '../../shared/workLogCompletedWork';
+import type { CompletedWorkLogItem } from '../../shared/workLogCompletedWork';
 import type { WorkLogReportTemplate, WorkLogReviewStatus, workLogReport } from '../../shared/workLogReport';
 
 const input = 'min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
@@ -44,7 +44,7 @@ export type Data = { canReport: boolean; canRecordForOthers?: boolean; configura
   reportEmployees: { employeeId: string; name: string }[];
   reportStations?: { id: string; name: string }[];
   reportTemplates?: WorkLogReportTemplate[];
-  entries: RecordEntry[]; completed: CompletedWorkLogItem[]; pendingCg?: PendingCgWorkLogItem[]; report: ReturnType<typeof workLogReport> };
+  entries: RecordEntry[]; completed: CompletedWorkLogItem[]; report: ReturnType<typeof workLogReport> };
 
 export function request<T>(path = '', body?: unknown, method = 'POST') {
   return apiFetch<T>('/api/v1/work-log' + path, body === undefined ? { cache: 'no-store' } : { method, json: body });
@@ -114,12 +114,12 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     update();
     const unsubscribe = dataStore.subscribe(event => {
       if (event.type !== 'data-changed' || !event.collections.some(collection =>
-        collection === 'notifications' || collection === 'users' || collection === 'settings')) return;
+        collection === 'notifications' || collection === 'users' || collection === 'settings' || (reportOnly && collection === 'tasks'))) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => { setRefreshVersion(value => value + 1); update(); }, 250);
     });
     return () => { active = false; unsubscribe(); window.clearTimeout(timer); };
-  }, [dataQuery, isOnline]);
+  }, [dataQuery, isOnline, reportOnly]);
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true); setMessage(''); setError('');
     try {
@@ -468,7 +468,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     {reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && <div className="flex flex-wrap gap-2">
       <button type="button" className={button} onClick={() => navigateTo.emit('/workload')}>متابعة المهام والتكليفات</button>
     </div>}
-    {reportOnly && data?.canReport && <CgWorkReview key={(data.pendingCg ?? []).map(item => item.id).sort().join('/')} onApproved={refresh} />}
+    {reportOnly && data?.canReport && <CgWorkReview revision={refreshVersion} onApproved={refresh} />}
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
     {reportOnly && !initialEntryId && data?.canReport ? <section className="grid gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="text-base font-bold">تقرير مخصص لسجل العمل</h2>

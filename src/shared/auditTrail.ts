@@ -51,6 +51,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   TASK_UPDATE: 'تعديل بيانات مهمة',
   WORK_LOG_CREATE: 'توثيق إنجاز',
   WORK_LOG_REVIEW: 'مراجعة إنجاز',
+  CG_WORK_APPROVED: 'اعتماد إنجاز الجرافيك', CG_WORK_REOPENED: 'إعادة إنجاز الجرافيك للمراجعة',
   WORK_LOG_CORRECTED: 'تصحيح إنجاز',
   WORK_LOG_CONFIG: 'تعديل نماذج سجل العمل',
   MONITOR_ROOM_SETTINGS: 'تعديل مصادر غرفة المراقبة',
@@ -75,6 +76,7 @@ export function auditCategory(action: string, entity: string): AuditCategory {
   if (/^(STORAGE_|ARCHIVE_|MEDIA_)/.test(action) || ['MEDIA', 'STORAGE'].includes(target)) return 'storage';
   if (['AUTH', 'USER', 'ROLE', 'DEPARTMENT'].includes(target) ||
       /^(LOGIN|LOGOUT|ACCOUNT_|PASSWORD_|2FA_|TWO_FACTOR_|SESSIONS_|USER_|ROLE_|PERMISSION|SECURITY_)/.test(action)) return 'access';
+  if (action.startsWith('CG_WORK_')) return 'work';
   if (['NEWS', 'BREAKING_NEWS', 'EPISODE', 'PROGRAM', 'GUEST', 'STORY', 'BROADCAST'].includes(target) ||
       /^(CG_|NEWS_|BROADCAST_|BULLETIN|OFFLINE_AIR)/.test(action) || target.startsWith('BULLETIN')) return 'editorial';
   if (['TASK', 'REQUEST', 'PRODUCTION_CARD', 'WORK_LOG', 'DIARY', 'BOOKING', 'RESOURCE'].includes(target) ||

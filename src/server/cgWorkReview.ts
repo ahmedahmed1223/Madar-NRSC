@@ -11,6 +11,7 @@ import { departmentMemberStation, departmentsOf } from '../shared/departments';
 import { cgWorkDecision } from '../shared/workLogScope';
 import { completedTaskWorkLog } from '../shared/workLogCompletedWork';
 import { recordWorkLogCompletion, workLogCompletionKey } from './workLogCompletions';
+import { updateWorkReminders } from './workReminders';
 import { moduleAllowed } from './moduleAccess';
 import { notifyWorkLogDecision, notifyWorkLogPending } from './workLogNotices';
 
@@ -25,7 +26,7 @@ function allowedDecision(db: NewsroomDatabase, auth: AuthContext, task: Editoria
 }
 
 type CgReviewInput =
-  | { id: string; action?: 'approve'; version?: number }
+  | { id: string; action?: 'approve'; version: number }
   | { id: string; action: 'reopen'; version: number; reason: string };
 
 export function approveCgWork(db: NewsroomDatabase, auth: AuthContext, input: CgReviewInput, ip?: string) {
@@ -35,11 +36,8 @@ export function approveCgWork(db: NewsroomDatabase, auth: AuthContext, input: Cg
   const task = row?.d as EditorialTask | undefined;
   const decision = task && allowedDecision(db, auth, task);
   if (!row || !task || !decision) throw new BusinessWriteError(404, 'الإنجاز غير متاح للمراجعة ضمن نطاق حسابك.');
-  if (version !== undefined && row.v !== version) throw new BusinessWriteError(409, 'تغيّرت حالة الإنجاز. حدّث المهمة قبل المحاولة.');
-  if (decision !== action) {
-    if (action === 'approve' && version === undefined && task.cgEvidence?.manual) return { ok: true };
-    throw new BusinessWriteError(409, 'لم يعد هذا الإجراء متاحًا للحالة الحالية.');
-  }
+  if (row.v !== version) throw new BusinessWriteError(409, 'تغيّرت حالة الإنجاز. حدّث المهمة قبل المحاولة.');
+  if (decision !== action) throw new BusinessWriteError(409, 'لم يعد هذا الإجراء متاحًا للحالة الحالية.');
   const at = new Date().toISOString();
   const employee = taskAssigneeId(task)!;
   if (input.action === 'reopen') {
@@ -50,6 +48,7 @@ export function approveCgWork(db: NewsroomDatabase, auth: AuthContext, input: Cg
       statusHistory: [...(task.statusHistory ?? []), { status: 'IN_REVIEW', at, byId: auth.user.id, reason: input.reason }],
     };
     db.writeRow('tasks', id, pending, row.p, auth.user.id);
+    updateWorkReminders(db, 'tasks', id, pending);
     if (completion) db.deleteRow('workLogCompletions', workLogCompletionKey(completion), auth.user.id);
     notifyWorkLogPending(db, employee, task.title + ' · ' + input.reason);
     recordAuditEntry(db, auth.user, 'CG_WORK_REOPENED', 'TASK', id, 'INFO', input.reason, ip);
@@ -58,6 +57,7 @@ export function approveCgWork(db: NewsroomDatabase, auth: AuthContext, input: Cg
   const completed: EditorialTask = { ...task, status: 'COMPLETED', completedAt: at,
     statusHistory: [...(task.statusHistory ?? []), { status: 'COMPLETED', at, byId: auth.user.id, reason: 'اعتماد مدير القسم لإنجاز الجرافيك' }] };
   db.writeRow('tasks', id, completed, row.p, auth.user.id);
+  updateWorkReminders(db, 'tasks', id, completed);
   recordWorkLogCompletion(db, 'tasks', completed);
   notifyWorkLogDecision(db, employee, auth.user.id, 'approved', completed.title);
   recordAuditEntry(db, auth.user, 'CG_WORK_APPROVED', 'TASK', id, 'INFO', 'اعتماد إنجاز الجرافيك اليومي', ip);
@@ -69,15 +69,16 @@ const versionSchema = z.number().int().positive();
 export function cgWorkReviewRouter(db: NewsroomDatabase, sync: SyncService): Router {
   const router = Router();
   router.get('/', (req, res) => {
-    const list = db.listCollection('tasks').map(row => row.d as EditorialTask)
-      .filter(task => allowedDecision(db, req.auth!, task) === 'approve')
-      .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '')).slice(0, 100);
-    res.json({ rows: list.map(task => ({ id: task.id, title: task.title, area: task.cgEvidence?.area, employee: task.assigneeName, date: task.cgEvidence?.date,
+    const list = db.listCollection('tasks')
+      .map(row => ({ task: row.d as EditorialTask, version: row.v }))
+      .filter(({ task }) => allowedDecision(db, req.auth!, task) === 'approve')
+      .sort((a, b) => (b.task.createdAt ?? '').localeCompare(a.task.createdAt ?? '')).slice(0, 100);
+    res.json({ rows: list.map(({ task, version }) => ({ id: task.id, version, title: task.title, area: task.cgEvidence?.area, employee: task.assigneeName, date: task.cgEvidence?.date,
       urgentCount: task.cgEvidence?.urgentIds.length, tickerPublished: task.cgEvidence?.tickerPublished, stationId: task.stationId })) });
   });
   router.post('/:id/approve', async (req, res) => {
-    const parsed = z.object({ version: versionSchema.optional() }).safeParse(req.body ?? {});
-    if (!parsed.success) { res.status(400).json({ error: 'نسخة الإنجاز غير صالحة.' }); return; }
+    const parsed = z.object({ version: versionSchema }).safeParse(req.body ?? {});
+    if (!parsed.success) { res.status(400).json({ error: 'حدّث قائمة الإنجازات قبل الاعتماد.' }); return; }
     const result = await sync.runBusiness(req.auth!, { kind: 'cgApprove', input: { id: req.params.id, version: parsed.data.version } }, req.ip);
     res.json(result);
   });

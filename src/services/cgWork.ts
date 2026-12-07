@@ -1,7 +1,7 @@
 import { apiFetch } from './http';
 import { dataStore } from './dataStore';
 
-export async function approveCgWorkTask(taskId: string, version?: number) {
+export async function approveCgWorkTask(taskId: string, version: number) {
   await saveDecision(taskId, 'approve', { version });
 }
 
