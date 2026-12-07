@@ -252,12 +252,14 @@ export function useMediaFolders(user: User, media: MediaAsset[], canUpload: bool
     selectionMoveCount: (targetId: string | null) => movingAssets(pickable, targetId).length,
     folder, path, visible, targets, open, create, rename, removeFolder, mayChangeFolder, validFolderDestinations, moveFolder, movingFolder,
     canUpload, searchEverywhere, setSearchEverywhere,
-    selecting, toggleSelectionMode, selected, toggle, mayMove, moving, move, selectionCount: pickable.length,
+    selecting, toggleSelectionMode, selected, setSelected, toggle, mayMove, moving, move, selectionCount: pickable.length,
     accepts: (asset: MediaAsset) => recursive || ((asset.folderId && byId.has(asset.folderId) ? asset.folderId : null) === (folder?.id ?? null)),
   };
 }
 
-export function MediaFolderBar({ model, clearSearch }: { model: ReturnType<typeof useMediaFolders>; clearSearch: () => void }) {
+export function MediaFolderBar({ model, clearSearch, selectionBusy }: {
+  model: ReturnType<typeof useMediaFolders>; clearSearch: () => void; selectionBusy?: boolean;
+}) {
   const [dialog, setDialog] = useState(false);
   const [destination, setDestination] = useState('');
   const [folderToMove, setFolderToMove] = useState<MediaFolder | null>(null);
@@ -319,7 +321,7 @@ export function MediaFolderBar({ model, clearSearch }: { model: ReturnType<typeo
           {model.canUpload && (
             <>
               <button type="button" className={button} onClick={() => void model.create()}><FolderPlus className="size-4" aria-hidden="true" />مجلد جديد</button>
-              <button type="button" aria-pressed={model.selecting} className={button} onClick={model.toggleSelectionMode}><ListChecks className="size-4" aria-hidden="true" />{model.selecting ? 'إنهاء التحديد' : 'تحديد الملفات'}</button>
+              <button type="button" aria-pressed={model.selecting} className={button} disabled={selectionBusy} onClick={model.toggleSelectionMode}><ListChecks className="size-4" aria-hidden="true" />{model.selecting ? 'إنهاء التحديد' : 'تحديد الملفات'}</button>
             </>
           )}
         </div>
@@ -370,7 +372,7 @@ export function MediaFolderBar({ model, clearSearch }: { model: ReturnType<typeo
       </ul>}
       {model.selecting && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
         <span role="status" className="text-sm font-semibold text-slate-800">{model.selectionCount} محدد</span>
-        <button type="button" className={button} disabled={!model.selectionCount} onClick={() => { setDestination(''); setDialog(true); }}><Move className="size-4" aria-hidden="true" />نقل المحدد</button>
+        <button type="button" className={button} disabled={!model.selectionCount || selectionBusy} onClick={() => { setDestination(''); setDialog(true); }}><Move className="size-4" aria-hidden="true" />نقل المحدد</button>
       </div>}
       <Modal isOpen={dialog} onClose={() => { if (!model.moving) setDialog(false); }} title="نقل ملفات الوسائط">
         <label className="block space-y-1 text-sm font-semibold text-slate-800">

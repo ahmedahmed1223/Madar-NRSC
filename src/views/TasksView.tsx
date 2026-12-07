@@ -71,7 +71,7 @@ interface TasksViewProps {
   currentUser: User;
   /** Resolves false when the server refused the task (the form then stays open). */
   onSaveTask: (task: Partial<EditorialTask>) => boolean | void | Promise<boolean | void>;
-  onDeleteTask: (taskId: string) => void;
+  onDeleteTask: (taskId: string, quiet?: boolean) => Promise<boolean>;
   /** Opens an in-app address (e.g. '/bulletins/<id>') for the record a task was created from. */
   onOpenLink?: (path: string) => void;
   openNewRequest?: boolean;
@@ -758,6 +758,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           onSelectTask={setSelectedTaskId}
           onEditTask={handleOpenEdit}
           onDeleteTask={handleDelete}
+          onRemoveBulkTask={id => onDeleteTask(id, true)}
         />
       )}
 

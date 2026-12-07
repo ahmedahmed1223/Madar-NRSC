@@ -1,3 +1,4 @@
+import { SelectionCheckbox } from '../components/common/SelectionCheckbox';
 import { MediaDestinations } from '../components/media/MediaDestinations';
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { CollectionPager } from '../components/common/CollectionPager';
@@ -54,7 +55,7 @@ interface MediaLibraryViewProps {
   currentUser: User;
   /** Resolves false when the item was not saved (the upload page then stays open with what was typed). */
   onUploadMedia: (asset: Partial<MediaAsset>) => void | boolean | Promise<boolean | void>;
-  onDeleteMedia: (id: string) => void;
+  onDeleteMedia: (id: string, quiet?: boolean) => Promise<boolean>;
   /** Library item to open (from an address such as /media/<id>, e.g. a file attached to an assignment). */
   focusId?: string | null;
   onClearFocus?: () => void;
@@ -439,6 +440,37 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   });
   if (order !== 'library') filteredAssets.sort((a, b) => mediaOrder(order, a, b));
   const assetPage = useIncremental(filteredAssets, 48, `${searchQuery}|${selectedType}|${sourceFilter.source}|${folders.folder?.id ?? ''}|${folders.searchEverywhere}|${uploadedFrom}|${uploadedTo}|${order}`);
+  const [deletingSelection, setDeletingSelection] = useState(false);
+  const visibleSelectable = assetPage.visible.filter(folders.mayMove);
+  const visibleSelected = visibleSelectable.filter(asset => folders.selected.has(asset.id)).length;
+  const selectedForTrash = filteredAssets.filter(asset => folders.selected.has(asset.id) &&
+    !asset.privateMessageMedia && canDeleteAsset(asset) && !usageCount(asset.id));
+  const toggleVisibleSelection = (checked: boolean) => folders.setSelected(previous => {
+    const next = new Set(previous);
+    for (const asset of visibleSelectable) {
+      if (checked) next.add(asset.id);
+      else next.delete(asset.id);
+    }
+    return next;
+  });
+  const trashSelected = async () => {
+    if (deletingSelection || folders.moving || !selectedForTrash.length) return;
+    const targets = selectedForTrash;
+    setDeletingSelection(true);
+    try {
+      if (!await confirmDialog({ title: 'نقل الوسائط المحددة إلى السلة',
+        message: 'نقل ' + targets.length + ' من المواد غير المرتبطة بالأخبار أو النشرات أو الحلقات إلى سلة الوسائط؟',
+        confirmLabel: 'نقل إلى السلة', danger: true, focusCancel: true })) return;
+      const confirmed: string[] = [];
+      for (const asset of targets) {
+        if (await onDeleteMedia(asset.id, true)) confirmed.push(asset.id);
+      }
+      const moved = new Set(confirmed);
+      folders.setSelected(current => new Set([...current].filter(id => !moved.has(id))));
+      notify({ type: confirmed.length === targets.length ? 'success' : 'warning',
+        message: 'تأكّد نقل ' + confirmed.length + ' من أصل ' + targets.length + ' إلى سلة الوسائط.' });
+    } finally { setDeletingSelection(false); }
+  };
   const visibleStorage = useMediaStorageInventory(assetPage.visible, sourceFilter.source === 'all');
   const typeCounts = { ALL: mediaAssets.length, IMAGE: 0, VIDEO: 0, AUDIO: 0, DOCUMENT: 0 };
   for (const asset of mediaAssets) typeCounts[mediaFilterType(asset)]++;
@@ -554,7 +586,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
         {sourceFilter.error && <div className="flex items-center gap-2 text-sm"><p role="alert" className="text-rose-800">{sourceFilter.error}</p><button type="button" onClick={sourceFilter.retry} className="min-h-11 rounded-lg px-2 font-bold text-blue-800">إعادة المحاولة</button></div>}
       </div>
 
-      <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} />
+      <MediaFolderBar model={folders} clearSearch={() => setSearchQuery('')} selectionBusy={deletingSelection} />
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
         <h2 className="text-lg font-bold text-slate-900">المواد</h2>
@@ -564,11 +596,24 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             : 'المواد المطابقة' + (hasMoreMedia ? ' المحمّلة' : '') + ': ' + filteredAssets.length}
         </p>}
       </div>
+      {folders.selecting && <div role="group" aria-label="إجراءات الوسائط المحددة"
+        className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1 sm:static">
+        <SelectionCheckbox label="تحديد المواد المعروضة" showLabel checked={visibleSelected > 0 && visibleSelected === visibleSelectable.length}
+          mixed={visibleSelected > 0 && visibleSelected < visibleSelectable.length} disabled={!visibleSelectable.length || deletingSelection || folders.moving}
+          onChange={toggleVisibleSelection} />
+        {folders.selected.size > 0 && <button type="button" onClick={() => folders.setSelected(new Set())} disabled={deletingSelection || folders.moving}
+          className="min-h-11 rounded-lg px-2 text-sm font-semibold hover:bg-slate-50">إلغاء التحديد</button>}
+        <button type="button" disabled={deletingSelection || folders.moving || !selectedForTrash.length} onClick={() => void trashSelected()}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+          <Trash2 size={16} aria-hidden /> نقل المحدد إلى السلة{selectedForTrash.length ? ' (' + selectedForTrash.length + ')' : ''}
+        </button>
+        {folders.selected.size > selectedForTrash.length && <p className="text-xs text-slate-700">يتاح الحذف الجماعي للمواد المطابقة للفلاتر وغير المرتبطة بسجلات إنتاج.</p>}
+      </div>}
       <div className="grid gap-3 sm:gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr))]">
         {assetPage.visible.map((asset) => (
           <article
             key={asset.id}
-            draggable={folders.mayMove(asset)}
+            draggable={!deletingSelection && folders.mayMove(asset)}
             onDragStart={event => {
               if (!folders.mayMove(asset)) { event.preventDefault(); return; }
               const ids = folders.selected.has(asset.id) ? Array.from(folders.selected) : [asset.id];
@@ -577,7 +622,11 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
             }}
             className="min-w-0 bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col hover:border-blue-300 transition-colors"
           >
-            {folders.selecting && folders.mayMove(asset) && <label className="flex min-h-11 items-center gap-2 border-b border-slate-200 px-3 text-sm font-semibold"><input type="checkbox" checked={folders.selected.has(asset.id)} onChange={() => folders.toggle(asset.id)} aria-label={`تحديد ${asset.title || asset.fileName}`} />تحديد</label>}
+               {folders.selecting && folders.mayMove(asset) && <div className="flex items-center gap-1 border-b border-slate-200 px-2 text-xs font-semibold">
+              <SelectionCheckbox label={'تحديد ' + (asset.title || asset.fileName)} checked={folders.selected.has(asset.id)}
+                onChange={() => folders.toggle(asset.id)} disabled={deletingSelection || folders.moving} />
+              <span aria-hidden="true">تحديد</span>
+            </div>}
             {/* Visual Thumbnail */}
             <div className="theme-fixed relative aspect-video bg-slate-900 flex items-center justify-center overflow-hidden">
               {asset.mediaType === 'IMAGE' ? (

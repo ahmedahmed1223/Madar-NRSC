@@ -1,7 +1,8 @@
+import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { TableColumnFilter } from '../common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { taskAssigneeId } from '../../shared/assignedWork';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Edit2, PanelLeftOpen, Paperclip, Trash2 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { TaskResultsPager, useTaskResultsPage, type TaskPageSize } from './TaskResultsPager';
@@ -55,6 +56,7 @@ interface TaskListTableProps {
   onSelectTask: (taskId: string) => void;
   onEditTask: (task: EditorialTask) => void;
   onDeleteTask: (task: EditorialTask) => void | Promise<void>;
+  onRemoveBulkTask: (id: string) => Promise<boolean>;
 }
 
 export const TaskListTable: React.FC<TaskListTableProps> = ({
@@ -90,12 +92,15 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   onSelectTask,
   onEditTask,
   onDeleteTask,
+  onRemoveBulkTask,
 }) => {
   const [selectedBulkIds, setSelectedBulkIds] = useState<Set<string>>(() => new Set());
   const [bulkStatus, setBulkStatus] = useState<TaskStatus>('IN_PROGRESS');
   const [bulkPriority, setBulkPriority] = useState<NewsPriority>('HIGH');
   const [bulkAssigneeId, setBulkAssigneeId] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  useEffect(() => { setSelectedBulkIds(new Set()); }, [resetKey]);
 
   const followUpRank = (task: EditorialTask) => {
     if (isTaskClosed(task.status)) return 2;
@@ -117,37 +122,46 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   const canLoadMore = !focusId && (searchQuery.trim()
     ? dataStore.collectionSearchHasMore('tasks', searchQuery)
     : dataStore.collectionHasMore('tasks'));
-  const selectableVisibleTasks = canAssign ? visibleListTasks.filter((t) => canManage(t)) : [];
-  const allVisibleSelected = selectableVisibleTasks.length > 0 && selectableVisibleTasks.every((t) => selectedBulkIds.has(t.id));
+  const selectable = (task: EditorialTask) => canAssign && canManage(task) && !pending(task);
+  const selectableVisibleTasks = visibleListTasks.filter(selectable);
+  const selectableLoadedTasks = filteredTasks.filter(selectable);
+  const selectedTargets = selectableLoadedTasks.filter(task => selectedBulkIds.has(task.id));
+  const selectedOnPage = selectableVisibleTasks.filter(task => selectedBulkIds.has(task.id)).length;
 
-  const toggleBulkSelect = (taskId: string) => {
-    setSelectedBulkIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(taskId)) next.delete(taskId);
-      else next.add(taskId);
+  const updateSelection = (ids: string[], checked: boolean) => {
+    setSelectedBulkIds(current => {
+      const next = new Set(current);
+      for (const id of ids) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
       return next;
     });
   };
-  const toggleBulkSelectAll = () => {
-    if (allVisibleSelected) {
+
+  const removeSelected = async () => {
+    if (bulkBusy || !selectedTargets.length) return;
+    const targets = selectedTargets;
+    setBulkBusy(true);
+    try {
+      if (!await confirmDialog({ title: 'حذف المهام المحددة',
+        message: 'نقل ' + targets.length + ' من المهام إلى سلة المهام؟', confirmLabel: 'نقل إلى السلة', danger: true, focusCancel: true })) return;
+      let confirmed = 0;
+      for (const task of targets) {
+        if (await onRemoveBulkTask(task.id)) confirmed++;
+      }
       setSelectedBulkIds(new Set());
-    } else {
-      setSelectedBulkIds(new Set(selectableVisibleTasks.map((t) => t.id)));
-    }
+      notify({ type: confirmed === targets.length ? 'success' : 'warning',
+        message: 'تأكّد نقل ' + confirmed + ' من ' + targets.length + ' إلى سلة المهام.' });
+    } finally { setBulkBusy(false); }
   };
 
   const runBulkUpdate = async (
     label: string,
     buildPatch: (task: EditorialTask) => Partial<EditorialTask> | null,
   ) => {
-    if (!canAssign || bulkBusy || selectedBulkIds.size === 0) return;
-    const targets = filteredTasks.filter(
-      (t) =>
-        !(t as EditorialTask & { deletedAt?: string | null }).deletedAt &&
-        selectedBulkIds.has(t.id) &&
-        canManage(t) &&
-        !pending(t),
-    );
+    if (bulkBusy) return;
+    const targets = selectedTargets;
     if (targets.length === 0) return;
     setBulkBusy(true);
     let updated = 0;
@@ -206,9 +220,21 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
 
   return (
     <div role="region" aria-label="قائمة المهام" className="@container/task-list bg-white border border-slate-200 rounded-lg shadow-2xs">
-      {canAssign && selectedBulkIds.size > 0 && (
+      {canAssign && (selectableVisibleTasks.length > 0 || selectedTargets.length > 0) &&
+        <div role="group" aria-label="تحديد المهام" className="flex flex-wrap items-center gap-1 border-b border-slate-200 px-2 py-1">
+          <SelectionCheckbox label="تحديد صفحة المهام" showLabel disabled={bulkBusy || !selectableVisibleTasks.length}
+            checked={selectedOnPage > 0 && selectedOnPage === selectableVisibleTasks.length}
+            mixed={selectedOnPage > 0 && selectedOnPage < selectableVisibleTasks.length}
+            onChange={checked => updateSelection(selectableVisibleTasks.map(task => task.id), checked)} />
+          {selectableLoadedTasks.length > selectableVisibleTasks.length && <button type="button" disabled={bulkBusy}
+            className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50"
+            onClick={() => setSelectedBulkIds(new Set(selectableLoadedTasks.map(task => task.id)))}>
+            تحديد كل المهام المطابقة المحمّلة ({selectableLoadedTasks.length})
+          </button>}
+        </div>}
+      {selectedTargets.length > 0 && (
         <div role="region" aria-label="إجراءات جماعية للمهام" className="p-3 bg-blue-50/90 border-b border-blue-200 flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-bold text-blue-900">تم تحديد {selectedBulkIds.size} مهمة</span>
+          <span className="font-bold text-blue-900">تم تحديد {selectedTargets.length} مهمة</span>
           <div className="flex flex-wrap items-center gap-1.5">
             <select
               aria-label="حالة جماعية"
@@ -282,6 +308,10 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
           >
             إلغاء التحديد
           </button>
+          <button type="button" disabled={bulkBusy} onClick={() => void removeSelected()}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+            <Trash2 size={16} aria-hidden /> حذف المحدد ({selectedTargets.length})
+          </button>
         </div>
       )}
       <div className="max-w-full overflow-x-auto">
@@ -290,14 +320,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
           <tr role="row" className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
             {canAssign && (
               <th role="columnheader" scope="col" className="py-3 px-3 w-10 text-center">
-                <input
-                  type="checkbox"
-                  aria-label="تحديد جميع المهام الظاهرة"
-                  checked={allVisibleSelected}
-                  disabled={selectableVisibleTasks.length === 0 || bulkBusy}
-                  onChange={toggleBulkSelectAll}
-                  className="size-4 accent-blue-600"
-                />
+                <span className="sr-only">التحديد</span>
               </th>
             )}
             <th role="columnheader" scope="col" className="py-3 px-4" aria-label="عنوان المهمة">عنوان المهمة<TableSizeGrip axis="column" id="title" label="عنوان المهمة" className="lg:@min-[54rem]/task-list:flex" min={160} /></th>
@@ -327,14 +350,8 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             <tr role="row" key={t.id} data-task-id={t.id} tabIndex={-1} className={`@max-[54rem]/task-list:grid @max-[54rem]/task-list:grid-cols-2 @max-[54rem]/task-list:gap-x-3 @max-[54rem]/task-list:gap-y-2.5 @max-[54rem]/task-list:p-3 hover:bg-slate-50/70 ${focusId === t.id || selectedBulkIds.has(t.id) ? 'bg-blue-50' : ''}`}>
               {canAssign && (
                 <td role="cell" className="@min-[54rem]/task-list:px-3 @min-[54rem]/task-list:py-3 text-center">
-                  <input
-                    type="checkbox"
-                    aria-label={`تحديد المهمة: ${t.title}`}
-                    checked={selectedBulkIds.has(t.id)}
-                    disabled={!canManage(t) || bulkBusy}
-                    onChange={() => toggleBulkSelect(t.id)}
-                    className="size-4 accent-blue-600"
-                  />
+                  <SelectionCheckbox label={'تحديد المهمة: ' + t.title} checked={selectedBulkIds.has(t.id)}
+                    disabled={!selectable(t) || bulkBusy} onChange={checked => updateSelection([t.id], checked)} />
                 </td>
               )}
               <td role="cell" className="min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 @min-[54rem]/task-list:py-3 font-bold text-slate-800 wrap-anywhere">

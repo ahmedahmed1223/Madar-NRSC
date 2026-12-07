@@ -1,3 +1,5 @@
+import { SelectionCheckbox } from '../common/SelectionCheckbox';
+import { confirmDialog } from '../../services/dialogs';
 import { TableColumnFilter } from '../common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -61,7 +63,7 @@ function subscribeToWorkLogLayout(update: () => void) {
 }
 
 export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showReviewFilter, date, onDateChange, zone,
-  originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, busy, actions, initialEntryId }: {
+  originalPath, linkedWork, onOpenLink, renderDetails, onEdit, onDelete, onDeleteMany, busy, bulkDisabled, actions, initialEntryId }: {
   employeeId?: string;
   initialEntryId?: string | null;
   groups?: GroupOptions;
@@ -76,7 +78,9 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   renderDetails: (entry: RecordEntry) => ReactNode;
   onEdit: (entry: RecordEntry) => void;
   onDelete: (entry: RecordEntry, title: string) => void;
+  onDeleteMany: (entries: RecordEntry[]) => Promise<void>;
   busy: boolean;
+  bulkDisabled?: boolean;
   actions?: ReactNode;
 }) {
   const [period, setPeriod] = useState<Period>('week');
@@ -129,6 +133,27 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
   const current = !invalidRange && canQuery && result?.request === request ? result : undefined;
   const pageData = !invalidRange && canQuery && result?.filterKey === filterKey ? result?.data : undefined;
   const pageRows = pageData?.items ?? [];
+  const [selection, setSelection] = useState<{ scope: string; keys: string[] }>();
+  const [deleting, setDeleting] = useState(false);
+  const scope = request + '|' + refreshVersion;
+  const selected = selection?.scope === scope ? selection.keys : [];
+  const eligible = current?.data?.items.flatMap(row => row.entry?.canChange && row.entry.version !== undefined ? [row.entry] : []) ?? [];
+  const targets = eligible.filter(entry => selected.includes(entry.id));
+  const select = (keys: string[]) => setSelection(keys.length ? { scope, keys } : undefined);
+  const selectionBusy = busy || bulkDisabled || deleting || !current?.data;
+  const deleteSelected = async () => {
+    if (selectionBusy || !targets.length) return;
+    setDeleting(true);
+    try {
+      if (!await confirmDialog({
+        title: 'حذف الإنجازات المحددة', message: 'حذف ' + targets.length + ' من الإنجازات المسجّلة في هذه الصفحة؟',
+        confirmLabel: 'حذف الإنجازات', danger: true, focusCancel: true,
+      })) return;
+      await onDeleteMany(targets);
+      setSelection(undefined);
+    } finally { setDeleting(false); }
+  };
+
   const pending = result?.data?.pending ?? 0;
   const hasPhotography = result?.data?.hasPhotography ?? photographyOnly;
   const count = new Intl.NumberFormat(appLocale());
@@ -259,6 +284,20 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
       {invalidRange && <p role="alert" className="text-xs font-semibold text-rose-700">يجب أن تسبق البداية نهاية النطاق.</p>}
       </>}
     </header>
+    {!initialEntryId && eligible.length > 0 && <div role="group" aria-label="تحديد إنجازات الصفحة"
+      className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-2 py-1 sm:static">
+      <SelectionCheckbox label="تحديد إنجازات الصفحة" showLabel checked={targets.length === eligible.length}
+        mixed={targets.length > 0 && targets.length < eligible.length} disabled={selectionBusy}
+        onChange={checked => select(checked ? eligible.map(entry => entry.id) : [])} />
+      {targets.length > 0 && <>
+        <span role="status" className="text-xs font-semibold text-slate-700">{targets.length} محدد للحذف</span>
+        <button type="button" className={button} disabled={selectionBusy} onClick={() => select([])}>إلغاء التحديد</button>
+      </>}
+      <button type="button" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+        disabled={selectionBusy || !targets.length} onClick={() => void deleteSelected()}>
+        <Trash2 size={16} aria-hidden /> حذف المحدد{targets.length ? ' (' + targets.length + ')' : ''}
+      </button>
+    </div>}
     {pageRows.length > 0 ? <div className="max-w-full overflow-x-auto"><SizedTable preference="work-log" className="w-full table-fixed text-start">
       <caption className="sr-only">سجل الإنجازات والأعمال المنجزة</caption>
       <thead className="border-y border-slate-200 bg-slate-50 text-xs text-slate-700">
@@ -285,10 +324,15 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         const timestamp = <><time dateTime={row.workDate}>{arabicDate(row.workDate)}</time>
           {activityClock && <span className="block" dir="ltr">{activityClock}</span>}</>;
         return <tbody key={row.key} className="border-b border-slate-200 last:border-b-0">
-          <tr className="align-top">
+          <tr className={'align-top' + (row.entry && selected.includes(row.entry.id) ? ' bg-blue-50/60' : '')}>
             <th scope="row" className="px-3 py-3 text-start font-normal sm:px-5">
               <TableSizeGrip axis="row" id={row.key} label={row.title} />
-              <p dir="auto" className="font-semibold leading-relaxed [overflow-wrap:anywhere]">{row.title}</p>
+              <div className="flex items-center gap-1">
+                {!initialEntryId && row.entry?.canChange && row.entry.version !== undefined && <SelectionCheckbox
+                  label={'تحديد الإنجاز: ' + row.title} checked={selected.includes(row.entry.id)} disabled={selectionBusy}
+                  onChange={checked => select(checked ? [...selected, row.entry!.id] : selected.filter(id => id !== row.entry!.id))} />}
+              <p dir="auto" className="min-w-0 font-semibold leading-relaxed [overflow-wrap:anywhere]">{row.title}</p>
+              </div>
               {row.subtitle && <p dir="auto" className="mt-0.5 text-xs text-slate-600 [overflow-wrap:anywhere]">{row.subtitle}</p>}
               {photo && <p className="mt-1 flex flex-wrap gap-x-2 text-xs text-slate-700">
                 {typeof photo.type === 'string' && <span>{photo.type}</span>}
@@ -312,9 +356,9 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
                   {needsReview ? <ClipboardCheck size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
                 </button>}
                 {row.entry?.canChange && row.entry.version !== undefined && <>
-                  <button type="button" className={iconAction} disabled={busy} aria-label="تعديل الإنجاز" title="تعديل الإنجاز"
+                  <button type="button" className={iconAction} disabled={busy || deleting} aria-label="تعديل الإنجاز" title="تعديل الإنجاز"
                     onClick={() => onEdit(row.entry!)}><Pencil size={17} aria-hidden="true" /></button>
-                  <button type="button" className={iconAction.replace('text-blue-800 hover:bg-blue-50', 'text-rose-700 hover:bg-rose-50')} disabled={busy} aria-label="حذف الإنجاز" title="حذف الإنجاز"
+                  <button type="button" className={iconAction.replace('text-blue-800 hover:bg-blue-50', 'text-rose-700 hover:bg-rose-50')} disabled={busy || deleting} aria-label="حذف الإنجاز" title="حذف الإنجاز"
                     onClick={() => onDelete(row.entry!, row.title)}><Trash2 size={17} aria-hidden="true" /></button>
                 </>}
                 {path && <button type="button" className={iconAction} aria-label={linked?.label ?? 'فتح الأصل'} title={linked?.label ?? 'فتح الأصل'}

@@ -1,3 +1,4 @@
+import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bell, Check, CheckCheck, ChevronLeft, Clock, ListChecks, Settings2, Trash2, X } from 'lucide-react';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
@@ -72,11 +73,12 @@ export function NotificationInbox({
   const canDelete = (notice: AppNotification) => canDeleteNotification(notice, userId) &&
     (!requiresNotificationAcknowledgment(notice) || !dataStore.hasPendingWrite('notifications', notice.id));
   const selectable = visibleNotices.filter(canDelete);
-  const selectedNotices = [...selectable, ...inbox.snoozed.filter(canDelete)].filter(notice => selected.has(notice.id));
+  const selectableSnoozed = inbox.snoozed.filter(canDelete);
+  const selectedNotices = [...selectable, ...selectableSnoozed].filter(notice => selected.has(notice.id));
   const selectedUnread = selectedNotices.filter(notice => !notice.isRead && !requiresNotificationAcknowledgment(notice));
   const selectedToSnooze = selectedNotices.filter(notice => !notice.urgent && !inbox.snoozed.includes(notice));
   const selectedToRestore = selectedNotices.filter(notice => inbox.snoozed.includes(notice));
-  const allShownSelected = selectable.length > 0 && selectable.every(notice => selected.has(notice.id));
+  const selectedShown = selectable.filter(notice => selected.has(notice.id)).length;
 
   const changeSelection = (ids: string[], checked: boolean) => {
     setSelected(previous => {
@@ -98,6 +100,7 @@ export function NotificationInbox({
           : `حذف الإشعارات المحددة من صندوقك؟ العدد ${notices.length}.`,
         confirmLabel: 'حذف',
         danger: true,
+        focusCancel: true,
       })) return;
       list.current?.focus({ preventScroll: true });
       setWorking(true);
@@ -156,11 +159,8 @@ export function NotificationInbox({
   };
 
   const selectionControl = (notice: AppNotification) => managing && canDelete(notice) && (
-    <label className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-slate-100">
-      <input type="checkbox" aria-label={`تحديد الإشعار ${notice.title}`} className="size-4 accent-blue-700"
-        disabled={working} checked={selected.has(notice.id)}
-        onChange={event => changeSelection([notice.id], event.currentTarget.checked)} />
-    </label>
+    <SelectionCheckbox label={'تحديد الإشعار ' + notice.title} disabled={working}
+      checked={selected.has(notice.id)} onChange={checked => changeSelection([notice.id], checked)} />
   );
   const deleteControl = (notice: AppNotification) => managing && canDelete(notice) && (
     <button type="button" aria-label={`حذف الإشعار ${notice.title}`} title="حذف الإشعار"
@@ -217,10 +217,15 @@ export function NotificationInbox({
 
         {managing && <div role="group" aria-label="إجراءات الإشعارات المحددة" className="shrink-0 border-b border-slate-200 px-3 py-1">
           <div className="flex flex-wrap items-center gap-x-2">
-            <button type="button" className={`${actionClass} disabled:opacity-50`} disabled={working || !selectable.length}
-              onClick={() => changeSelection(selectable.map(notice => notice.id), !allShownSelected)}>
-              {allShownSelected ? 'إلغاء تحديد الظاهر' : 'تحديد الظاهر'}
-            </button>
+            <SelectionCheckbox label="تحديد الإشعارات المعروضة" showLabel disabled={working || !selectable.length}
+              checked={selectedShown > 0 && selectedShown === selectable.length} mixed={selectedShown > 0 && selectedShown < selectable.length}
+              onChange={checked => changeSelection(selectable.map(notice => notice.id), checked)} />
+            {selectableSnoozed.length > 0 && <button type="button" className={actionClass} disabled={working}
+              onClick={() => changeSelection(selectableSnoozed.map(notice => notice.id), true)}>
+              تحديد المؤجّلة ({selectableSnoozed.length})
+            </button>}
+            {selectedNotices.length > 0 && <button type="button" className={actionClass} disabled={working}
+              onClick={() => setSelected(new Set())}>إلغاء التحديد</button>}
             <span className="px-1 text-xs font-semibold text-slate-700" aria-live="polite">المحدد: {selectedNotices.length}</span>
           </div>
           <div className="flex flex-wrap items-center gap-x-2">

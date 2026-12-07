@@ -108,6 +108,16 @@ test('an employee records several achievements in one daily batch', async ({ bro
     await page.getByRole('combobox', { name: 'مصدر الإنجاز', exact: true }).selectOption('cg');
     await page.getByRole('button', { name: 'عرض التقرير', exact: true }).click();
     await expect(report.getByText('لا توجد إنجازات تطابق الفترة والمصدر المحددين.')).toBeVisible();
+    await page.getByRole('tab', { name: 'الإنجازات السابقة', exact: true }).click();
+    await expect(listing.getByText('مهمة مكتملة في الجدول', { exact: true })).toBeVisible();
+    await expect(listing.getByRole('checkbox', { name: 'تحديد الإنجاز: مهمة مكتملة في الجدول' })).toHaveCount(0);
+    await listing.getByRole('checkbox', { name: 'تحديد إنجازات الصفحة', exact: true }).check();
+    await listing.getByRole('button', { name: 'حذف المحدد (2)', exact: true }).click();
+    const selectedDeletion = page.getByRole('alertdialog', { name: 'حذف الإنجازات المحددة' });
+    await selectedDeletion.getByRole('button', { name: 'حذف الإنجازات', exact: true }).click();
+    await expect(page.getByText('تأكّد حذف 2 من أصل 2 في سجل العمل.', { exact: true })).toBeVisible();
+    await expect(listing.getByText('الإنجاز التجريبي الأول', { exact: true })).toHaveCount(0);
+    await expect(listing.getByText('مهمة مكتملة في الجدول', { exact: true })).toBeVisible();
   } finally {
     await staff.close();
   }

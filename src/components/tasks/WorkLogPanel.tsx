@@ -289,6 +289,18 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
 
   const reportFields = data?.reportTemplates?.find(template =>
     template.departmentId === reportFilter.departmentId && template.id === reportFilter.templateId)?.fields ?? [];
+  const removeEntry = (entry: RecordEntry) =>
+    request('/entries/' + encodeURIComponent(entry.id), { version: entry.version }, 'DELETE');
+  const removeEntries = (selected: RecordEntry[]) => run(async () => {
+    let confirmed = 0;
+    const errors = new Set<string>();
+    for (const entry of selected) {
+      try { await removeEntry(entry); confirmed++; }
+      catch (error) { errors.add(error instanceof Error ? error.message : 'تعذّر حذف الإنجاز.'); }
+    }
+    if (errors.size) setError([...errors].slice(0, 3).join(' · '));
+    return 'تأكّد حذف ' + confirmed + ' من أصل ' + selected.length + ' في سجل العمل.';
+  }, 'حُذفت الإنجازات المحددة.');
   const records = data && (!reportOnly || data.canReport) && <WorkLogEntriesTable key={reportOnly ? 'reports' : tab} employeeId={beneficiary} refreshVersion={refreshVersion} initialEntryId={initialEntryId}
       groups={reportOnly ? {
         departments: data.reportDepartments.map(department => ({ id: department.departmentId, name: department.name })),
@@ -297,10 +309,10 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       } : undefined}
       showReviewFilter={reportOnly} date={listingDate} onDateChange={setListingDate} zone={zone} originalPath={originalPath}
       onOpenLink={open} linkedWork={linkedWork} renderDetails={renderDetails}
-      busy={busy} onEdit={setEditing} onDelete={(entry, title) => void (async () => {
+      busy={busy} bulkDisabled={!isOnline} onEdit={setEditing} onDeleteMany={removeEntries} onDelete={(entry, title) => void (async () => {
         if (!await confirmDialog({ title: 'حذف الإنجاز', message: 'حذف «' + title + '» من سجل العمل؟',
           confirmLabel: 'حذف الإنجاز', danger: true })) return;
-        await run(() => request('/entries/' + encodeURIComponent(entry.id), { version: entry.version }, 'DELETE'), 'حُذف الإنجاز من سجل العمل.');
+        await run(() => removeEntry(entry), 'حُذف الإنجاز من سجل العمل.');
       })()}
       actions={!reportOnly && canAddTask ? <button type="button" onClick={() => open('/tasks/new')}
         className={button + ' inline-flex min-h-11 items-center gap-2 text-slate-700 hover:bg-slate-50'}>

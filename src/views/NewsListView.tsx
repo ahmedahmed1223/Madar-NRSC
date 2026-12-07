@@ -1,3 +1,4 @@
+import { SelectionCheckbox } from '../components/common/SelectionCheckbox';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
 import { NewsVideosList } from '../components/news/NewsVideosEditor';
@@ -124,13 +125,13 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
   const [bulkResult, setBulkResult] = useState<{ done: number; failures: { id: string; title: string; reason: string }[]; action: 'PUBLISH' | 'APPROVE' | 'ARCHIVE' | 'DELETE' } | null>(null);
   const runBulkAction = async (action: 'PUBLISH' | 'APPROVE' | 'ARCHIVE' | 'DELETE', ids = selectedIds) => {
-    if (bulkSubmitting) return;
+    if (bulkSubmitting || !ids.length) return;
     setBulkSubmitting(true);
     try {
       const labels = { APPROVE: 'اعتماد', PUBLISH: 'نشر', ARCHIVE: 'أرشفة', DELETE: 'حذف' };
       if (!await confirmDialog({ title: `${labels[action]} الأخبار المحددة`,
         message: `تنفيذ ${labels[action]} على ${ids.length} خبر؟ تُنفذ العملية فقط على الأخبار التي تسمح حالتها وصلاحياتك بذلك.`,
-        confirmLabel: labels[action] })) return;
+        confirmLabel: labels[action], danger: action === 'DELETE', focusCancel: action === 'DELETE' })) return;
       const result = await onBulkAction(ids, action);
       setSelectedIds(result.failures.map(f => f.id));
       setBulkResult({ ...result, action });
@@ -310,12 +311,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     setToDate('');
   };
 
-  const handleSelectAll = () => {
-    if (selectedIds.length === pagedNews.length && pagedNews.length > 0) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(pagedNews.map((n) => n.id));
-    }
+  const pageSelection = pagedNews.filter(item => selectedIds.includes(item.id)).length;
+  const togglePageSelection = (checked: boolean) => {
+    const pageIds = new Set(pagedNews.map(item => item.id));
+    setSelectedIds(current => checked ? [...new Set([...current, ...pageIds])] : current.filter(id => !pageIds.has(id)));
   };
 
   const toggleSelectOne = (id: string) => {
@@ -565,8 +564,19 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </div>
         </section>
       )}
-      {selectedIds.length > 0 && (
-          <div className="border border-slate-300 bg-slate-50 px-4 py-3 rounded-lg flex flex-wrap items-center justify-between gap-4 text-xs text-slate-900">
+      {!reviewMode && (pagedNews.length > 0 || selectedIds.length > 0) && (
+        <div role="group" aria-label="تحديد الأخبار" className={'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900'
+          + (selectedIds.length ? ' sticky top-0 z-10 sm:static' : '')}>
+          <div className="flex flex-wrap items-center gap-1">
+            <SelectionCheckbox label="تحديد صفحة الأخبار" showLabel checked={pageSelection > 0 && pageSelection === pagedNews.length}
+              mixed={pageSelection > 0 && pageSelection < pagedNews.length} disabled={bulkSubmitting || !pagedNews.length} onChange={togglePageSelection} />
+            {filteredNews.length > pagedNews.length && <button type="button" disabled={bulkSubmitting}
+              className="min-h-11 rounded-lg px-2 font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50"
+              onClick={() => setSelectedIds(filteredNews.map(item => item.id))}>
+              تحديد كل النتائج المحمّلة ({filteredNews.length})
+            </button>}
+          </div>
+          {!!selectedIds.length && <>
           <div className="flex flex-wrap items-center gap-2">
             <span role="status" aria-live="polite" className="font-bold tabular-nums">{bulkSubmitting ? 'جارٍ تأكيد الإجراء...' : `تم تحديد ${countLabel(selectedIds.length, AR.news)}`}</span>
             <button type="button" disabled={bulkSubmitting} onClick={() => setSelectedIds([])} aria-label="إلغاء تحديد الأخبار"
@@ -621,6 +631,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               </button>
             )}
           </div>
+          </>}
         </div>
       )}
 
@@ -688,20 +699,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="w-13 px-1 text-center sm:w-10 sm:px-3 sm:py-3.5">
-                  <button
-                    type="button"
-                    onClick={handleSelectAll}
-                    role="checkbox"
-                    aria-checked={selectedIds.length === 0 ? false : selectedIds.length === pagedNews.length ? true : 'mixed'}
-                    aria-label="تحديد كل الأخبار المعروضة"
-                    className="min-h-11 min-w-11 inline-flex items-center justify-center text-slate-500 hover:text-slate-800"
-                  >
-                    {selectedIds.length === pagedNews.length && pagedNews.length > 0 ? (
-                      <CheckSquare className="w-4 h-4 text-blue-600" />
-                    ) : (
-                      <Square className="w-4 h-4" />
-                    )}
-                  </button>
+                  <span className="sr-only">التحديد</span>
                 </th>
                 <SortTh className="px-2 sm:min-w-[14rem] sm:px-4 sm:py-3.5 xl:min-w-[16rem]" label="عنوان الخبر والموضوع" sortKey="title" sizeControl={<TableSizeGrip axis="column" id="title" label="عنوان الخبر والموضوع" min={160} />} sort={sort} onSort={toggleSort} />
                 {showColumn('category') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="القسم" sortKey="category" sizeControl={<TableSizeGrip axis="column" id="category" label="القسم" />} sort={sort} onSort={toggleSort} />}

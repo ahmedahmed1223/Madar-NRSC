@@ -670,9 +670,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     return confirmSaved('tasks', saved!.id, quickMove ? undefined : existing ? 'حُفظت المهمة' : `أُسندت المهمة «${saved!.title}»`);
   };
 
-  const handleDeleteTask = (taskId: string) => {
-    if (!attempt('حذف المهمة', () => apiService.deleteTask(taskId, currentUser))) return;
-    void confirmSaved('tasks', taskId, 'نُقلت المهمة إلى سلة المحذوفات');
+  const handleDeleteTask = async (taskId: string, quiet = false) => {
+    if (!attempt('حذف المهمة', () => apiService.deleteTask(taskId, currentUser))) return false;
+    return confirmSaved('tasks', taskId, quiet ? undefined : 'نُقلت المهمة إلى سلة المحذوفات');
   };
 
   // --- STORIES ACTIONS ---
@@ -711,17 +711,14 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     }
   };
 
-  const handleDeleteMedia = (id: string) => {
+  const handleDeleteMedia = async (id: string, quiet = false) => {
     const asset = mediaAssets.find(item => item.id === id);
     if (asset?.privateMessageMedia) {
-      if (attempt('إزالة مرجع المرفق', () => apiService.deleteMediaAsset(id, currentUser))) {
-        void confirmSaved('media', id, 'أُزيل مرجع المرفق');
-      }
-      return;
+      if (!attempt('إزالة مرجع المرفق', () => apiService.deleteMediaAsset(id, currentUser))) return false;
+      return confirmSaved('media', id, 'أُزيل مرجع المرفق');
     }
-    if (attempt('نقل الوسائط إلى سلة المحذوفات', () => apiService.trashMediaAsset(id))) {
-      void confirmSaved('media', id, 'نُقلت المادة إلى سلة المحذوفات');
-    }
+    if (!attempt('نقل الوسائط إلى سلة المحذوفات', () => apiService.trashMediaAsset(id))) return false;
+    return confirmSaved('media', id, quiet ? undefined : 'نُقلت المادة إلى سلة المحذوفات');
   };
 
   // --- SETTINGS ACTIONS ---

@@ -18,7 +18,7 @@ test('creates nested folders, selects media and moves them without changing the 
     await create('ملفات الفجر');
     await folders.getByRole('button', { name: 'المكتبة', exact: true }).click();
     await folders.getByRole('button', { name: 'تحديد الملفات' }).click();
-    const selection = page.getByRole('checkbox', { name: /^تحديد / }).first();
+    const selection = page.getByRole('article').getByRole('checkbox', { name: /^تحديد / }).first();
     const selectionName = await selection.getAttribute('aria-label');
     const originalTitle = selectionName!.replace(/^تحديد /, '');
     const data = await (await page.request.get('/api/v1/data')).json();
@@ -129,4 +129,39 @@ test('browses Dropbox folders and fills a library draft with the selected file',
   } finally {
     await close();
   }
+});
+
+test('selects visible media and sends only the confirmed batch to the media trash', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  try {
+    const { user } = await (await page.request.get('/api/v1/auth/me')).json();
+    const assets = ['دفعة حذف ألف', 'دفعة حذف باء', 'تسجيل محفوظ للمراجعة'];
+    const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: {
+      ops: assets.map((title, index) => {
+        const id = 'media-bulk-test-' + index;
+        return { c: 'media', op: 'upsert', id, d: {
+          id, title, mediaType: 'AUDIO', fileName: id + '.mp3', url: 'https://example.test/' + id + '.mp3',
+          uploadedById: user.id, ownerId: user.id,
+        } };
+      }),
+    } });
+    expect((await response.json()).results.map((item: { ok: boolean }) => item.ok)).toEqual([true, true, true]);
+    await page.goto('/media');
+    await page.getByRole('searchbox', { name: /بحث.*(?:مكتبة|وسائط)/ }).fill('دفعة حذف');
+    await page.getByRole('button', { name: 'تحديد الملفات' }).click();
+    const bar = page.getByRole('group', { name: 'إجراءات الوسائط المحددة' });
+    await bar.getByRole('checkbox', { name: 'تحديد المواد المعروضة' }).check();
+    const trash = bar.getByRole('button', { name: 'نقل المحدد إلى السلة (2)' });
+    await expect(trash).toBeEnabled();
+    await trash.click();
+    const confirm = page.getByRole('alertdialog', { name: 'نقل الوسائط المحددة إلى السلة' });
+    await confirm.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await expect(page.getByText(assets[0], { exact: true })).toBeVisible();
+    await trash.click();
+    await confirm.getByRole('button', { name: 'نقل إلى السلة', exact: true }).click();
+    await expect(page.getByText('تأكّد نقل 2 من أصل 2 إلى سلة الوسائط.')).toBeVisible();
+    await page.getByRole('searchbox', { name: /بحث.*(?:مكتبة|وسائط)/ }).clear();
+    await expect(page.getByText(assets[2], { exact: true })).toBeVisible();
+    await expect(page.getByText(assets[0], { exact: true })).toHaveCount(0);
+  } finally { await close(); }
 });
