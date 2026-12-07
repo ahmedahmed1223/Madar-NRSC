@@ -314,6 +314,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'MEDIUM',
   },
   {
+    code: 'episodes.view',
+    nameAr: 'عرض الحلقات والرانداون',
+    nameEn: 'View Episodes',
+    description: 'قراءة تفاصيل الحلقات وفقراتها ضمن الوحدات والمحطات المتاحة.',
+    category: 'PROGRAMS',
+    categoryNameAr: 'البرامج التلفزيونية والحلقات',
+    riskLevel: 'LOW',
+  },
+  {
     code: 'episodes.edit',
     nameAr: 'تعديل ملف ومحتوى الحلقة',
     nameEn: 'Edit Episode Workspace',
@@ -438,6 +447,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'LOW',
   },
   {
+    code: 'requests.view',
+    nameAr: 'عرض طلبات الأقسام',
+    nameEn: 'View Department Requests',
+    description: 'عرض الطلبات التي تتيحها عضوية القسم والمحطة أو علاقة الحساب بالطلب.',
+    category: 'TASKS',
+    categoryNameAr: 'المهام والتواصل',
+    riskLevel: 'LOW',
+  },
+  {
     code: 'requests.manage',
     nameAr: 'إدارة طلبات كل الأقسام',
     nameEn: 'Manage All Department Requests',
@@ -456,6 +474,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'HIGH',
   },
   {
+    code: 'bulletins.view',
+    nameAr: 'عرض النشرات وقصصها',
+    nameEn: 'View Bulletins',
+    description: 'قراءة النشرات والقصص دون صلاحيات التحرير والاعتماد.',
+    category: 'RUNDOWN',
+    categoryNameAr: 'الرانداون والبث الحي',
+    riskLevel: 'LOW',
+  },
+  {
     code: 'bulletins.edit',
     nameAr: 'كتابة قصص النشرات',
     nameEn: 'Write Bulletin Stories',
@@ -472,6 +499,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     category: 'RUNDOWN',
     categoryNameAr: 'الرانداون والبث الحي',
     riskLevel: 'HIGH',
+  },
+  {
+    code: 'bulletins.import_excel',
+    nameAr: 'استيراد إعداد نشرة من Excel',
+    nameEn: 'Import a Bulletin from Excel',
+    description: 'استيراد ملف إكسل وإنشاء نشرة بفقرات مسودة. توثيق التكليفات أثناء الاستيراد يتطلب صلاحية الإسناد.',
+    category: 'RUNDOWN',
+    categoryNameAr: 'الرانداون والبث الحي',
+    riskLevel: 'MEDIUM',
   },
   {
     code: 'bulletins.manage',

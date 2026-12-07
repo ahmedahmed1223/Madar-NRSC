@@ -42,6 +42,7 @@ import { cardWorkflowAccess, cardWorkflowTrack, workflowAccess } from '../shared
 import { mayManageTemplate, publishedWorkflow, templateScope } from '../shared/workflowPublication';
 import { templateChangeError } from '../shared/workflowTemplates';
 import { screensError } from '../shared/screens';
+import { permissionTargetRestriction } from '../shared/permissionsWorkspace';
 import { canReadMessage, chatReadsError, conversationChangeError, sendError, splitMessageFocus } from '../shared/chat';
 import { stationsOf, stationGroupsOf, stationScope } from '../shared/stations';
 import { mediaFolderInScope } from '../shared/mediaFolders';
@@ -300,13 +301,11 @@ const rolesPolicy: Policy = ({ auth, kind, before, after, list }) => {
     const invalid = permissionListError(after?.permissions, false, true);
     if (invalid) return invalid;
   }
-  const actorIsSuper = auth.user.role === 'SUPER_ADMIN';
-  const role = after ?? before;
-  const codes = [before?.roleCode, after?.roleCode].filter(Boolean);
-  if (!actorIsSuper) {
-    if (codes.some((c) => c === 'SUPER_ADMIN' || c === 'ADMIN')) return 'فقط مدير النظام العام يمكنه تعديل أدوار الإدارة العليا';
-    const ownRole = codes.includes(auth.user.role) || (auth.user.customRoleId && role?.id === auth.user.customRoleId);
-    if (ownRole) return 'لا يمكنك تعديل الدور الذي تحمله';
+  for (const role of [before, after]) {
+    const restriction = permissionTargetRestriction(auth.user, 'role', role);
+    if (restriction) return restriction;
+  }
+  if (auth.user.role !== 'SUPER_ADMIN') {
     const added = ((after?.permissions as string[]) || []).filter((p) => !((before?.permissions as string[]) || []).includes(p));
     const notHeld = added.filter((p) => !auth.can(p));
     if (notHeld.length) return `لا يمكنك منح صلاحيات لا تملكها: ${notHeld.join('، ')}`;
@@ -394,6 +393,10 @@ const bulletinsPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if (!auth.can('bulletins.manage') && after?.editorId !== before?.editorId) return 'تغيير محرر النشرة لمسؤولي النشرات';
   if (!auth.can('bulletins.manage') && JSON.stringify(after?.approvalSteps || null) !== JSON.stringify(before?.approvalSteps || null)) {
     return 'تغيير مسار الاعتماد لمسؤولي النشرات';
+  }
+  if (before?.status !== after?.status) {
+    if (after?.status === 'ON_AIR' && !canControlOnAir(auth.user, auth.can)) return 'تشغيل وضع الهواء للمخرج والكنترول فقط';
+    if (after?.status === 'DONE' && !any(auth, 'bulletins.manage', 'bulletins.approve')) return 'توثيق النشرة المذاعة لمسؤولي النشرات أو اعتمادها';
   }
   return after?.deletedAt ? null : bulletinError(after, list?.('settings')[0]);
 };
@@ -1376,7 +1379,7 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
         const departments = departmentsOf(settings);
         return mayReadDepartmentRequest(data, auth.user, auth.can('requests.manage') || departmentHead(data?.departmentId, departments) === auth.user.id, assignmentScope(auth.user, settings).stations, requestDestinationStation(data, lookup?.('users', data?.requesterId)), departments);
       }
-      return any(auth, 'requests.create', 'requests.manage') && (data?.requesterId === auth.user.id || handlesSupport(data, auth.user));
+      return any(auth, 'requests.view', 'requests.create', 'requests.manage') && (data?.requesterId === auth.user.id || handlesSupport(data, auth.user));
     case 'shiftHandovers':
     case 'handoverReceipts': return false;
     case 'savedNewsFilters':
@@ -1401,11 +1404,11 @@ export function canRead(auth: AuthContext, collection: CollectionName, data: any
     case 'programs':
       return any(auth, 'programs.view', 'programs.manage');
     case 'episodes':
-      return any(auth, 'rundown.view', 'rundown.edit', 'episodes.create', 'episodes.edit') || delegated('episode', data?.id);
+      return any(auth, 'rundown.view', 'rundown.edit', 'episodes.view', 'episodes.create', 'episodes.edit') || delegated('episode', data?.id);
     case 'bulletins':
-      return any(auth, 'rundown.view', 'bulletins.edit', 'bulletins.manage', 'bulletins.approve') || delegated('bulletin', data?.id);
+      return any(auth, 'rundown.view', 'bulletins.view', 'bulletins.edit', 'bulletins.manage', 'bulletins.approve', 'bulletins.import_excel') || delegated('bulletin', data?.id);
     case 'bulletinFormats':
-      return any(auth, 'rundown.view', 'bulletins.edit', 'bulletins.manage', 'bulletins.approve');
+      return any(auth, 'rundown.view', 'bulletins.view', 'bulletins.edit', 'bulletins.manage', 'bulletins.approve');
     case 'bulletinStories':
       return parentVisible('bulletins', data?.bulletinId);
     case 'onAir':

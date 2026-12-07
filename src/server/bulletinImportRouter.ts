@@ -7,6 +7,7 @@ import { BULLETIN_KIND_ID, BULLETIN_STORY_KIND_ID, STORY_TYPES, bulletinError, s
 import { departmentsOf, departmentWorkScope, findDepartmentId } from '../shared/departments';
 import { fromLocalInputValue, stationTimeZone } from '../shared/dates';
 import { newId } from '../shared/ids';
+import { assignedWorkOnly } from '../shared/assignedWork';
 import { assignmentScope } from '../shared/assignmentScope';
 import type { User } from '../types';
 import type { AuthContext } from './auth';
@@ -49,14 +50,15 @@ function importContext(db: NewsroomDatabase, auth: AuthContext) {
   const departments = departmentsOf(settings);
   const scope = departmentWorkScope(auth.user.id, departments);
   const admin = ['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role);
-  const allowed = moduleAllowed(auth, 'bulletins', auth.user.stationId) && auth.can('bulletins.manage') &&
-    (admin || scope.led.length > 0);
+  const allowed = moduleAllowed(auth, 'bulletins', auth.user.stationId) &&
+    auth.can('bulletins.import_excel') && !assignedWorkOnly(auth.can);
+  const tasksEnabled = allowed && moduleAllowed(auth, 'tasks', auth.user.stationId) && auth.can('tasks.create_assign');
+  const canImportAired = auth.can('bulletins.manage') || auth.can('bulletins.approve');
   const eligibility = assignmentScope(auth.user, settings);
   const staff = allowed ? db.listCollection('users').map(row => row.d as User).filter(user =>
-    user.isActive !== false && !user.deletedAt &&
-    (admin || !!scope.departmentFor(user)) && !eligibility.errorFor(user)) : [];
-  const tasksEnabled = moduleAllowed(auth, 'tasks', auth.user.stationId) && auth.can('tasks.create_assign');
-  return { allowed, staff, settings, departments, tasksEnabled };
+    user.id === auth.user.id || ((admin || !!scope.departmentFor(user) || (tasksEnabled && !scope.led.length)) &&
+      !eligibility.errorFor(user))) : [];
+  return { allowed, staff, settings, departments, tasksEnabled, canImportAired };
 }
 
 type ImportPayload = Omit<z.output<typeof importSchema>, 'key'>;
@@ -67,6 +69,9 @@ export function commitBulletinImport(db: NewsroomDatabase, auth: AuthContext, pa
   idempotencyKey: string, ip?: string): ImportResult {
   const scope = importContext(db, auth);
   if (!scope.allowed) throw new BusinessWriteError(403, 'لا تملك صلاحية استيراد إعداد النشرة.');
+  if (payload.bulletinStatus === 'DONE' && !scope.canImportAired) {
+    throw new BusinessWriteError(403, 'يتطلب توثيق نشرة مذاعة صلاحية إدارة النشرات أو اعتمادها. اختر «قيد الإعداد».');
+  }
   if (payload.programmeId) {
     const programme = db.getRow('programs', payload.programmeId)?.d;
     if (!programme || programme.deletedAt || !canRead(auth, 'programs', programme)) {
@@ -96,7 +101,8 @@ export function commitBulletinImport(db: NewsroomDatabase, auth: AuthContext, pa
   const id = newId('bul');
   const bulletin = {
     id, title: payload.title, kind: payload.kind, date: payload.date, startTime: payload.time,
-    plannedSeconds: payload.minutes * 60, editorId: auth.user.id, editorName: auth.user.fullName,
+    plannedSeconds: payload.minutes * 60,
+    ...(scope.canImportAired ? { editorId: auth.user.id, editorName: auth.user.fullName } : {}),
     anchors: [], status: payload.bulletinStatus, createdAt: now, updatedAt: now,
     programmeId: payload.programmeId, stationId: auth.user.stationId,
   };
@@ -204,12 +210,13 @@ export function bulletinImportRouter(db: NewsroomDatabase, sync: SyncService): R
   const router = Router();
   router.get('/options', (req, res) => {
     const scope = importContext(db, req.auth!);
-    if (!scope.allowed) { res.status(403).json({ error: 'الاستيراد متاح لمسؤول النشرات الذي يدير القسم.' }); return; }
+    if (!scope.allowed) { res.status(403).json({ error: 'تحتاج إلى صلاحية «استيراد إعداد نشرة من Excel» وإتاحة وحدة النشرات في محطتك.' }); return; }
     res.json({
       staff: scope.staff.map(({ id, fullName, stationId }) => ({ id, fullName, stationId })),
       programmes: db.listCollection('programs').filter(row => row.d && !row.d.deletedAt && canRead(req.auth!, 'programs', row.d))
         .map(row => ({ id: row.id, title: row.d.title || row.d.name || row.id })),
       tasksEnabled: scope.tasksEnabled,
+      canImportAired: scope.canImportAired,
     });
   });
   router.post('/', async (req, res) => {

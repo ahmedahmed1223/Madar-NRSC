@@ -76,13 +76,6 @@ export class RbacService {
     return { success: true, roles: filtered };
   }
 
-  static resetToDefaults(): RoleDefinition[] {
-    const custom = this.getRoleDefinitions().filter((r) => !r.isSystemRole);
-    const next = [...DEFAULT_ROLE_DEFINITIONS, ...custom];
-    this.saveRoleDefinitions(next);
-    return next;
-  }
-
   /**
    * Evaluates if a given user has permission to perform an action.
    * Handles role inheritance, custom user overrides, and Super Admin bypass.

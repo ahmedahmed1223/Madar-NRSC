@@ -288,18 +288,6 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
     }
   };
 
-  const handleResetDefaults = async () => {
-    if (!canManageRoles) {
-      denyRoles();
-      return;
-    }
-    if ((await confirmDialog('هل تريد استعادة مصفوفة الصلاحيات الافتراضية لكافة الأدوار الأساسية؟'))) {
-      const reset = RbacService.resetToDefaults();
-      setRoles(reset);
-      showToast('تمت استعادة إعدادات الصلاحيات القياسية للمنظومة');
-    }
-  };
-
   // --- EXPORT ROSTER ---
   const handleExportRoster = () => {
     const targetUsers = filteredUsers.length ? filteredUsers : users;
@@ -882,7 +870,6 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
             setIsRoleModalOpen(true);
           }}
           onDeleteRole={handleDeleteRole}
-          onResetDefaults={handleResetDefaults}
         /></div>
       )}
 
@@ -911,6 +898,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ currentUser, sessionsSelec
         onClose={() => setIsRoleModalOpen(false)}
         onSave={handleSaveRole}
         roleToEdit={roleToEdit}
+        canGrantPermission={can}
       />
     </div>
   );

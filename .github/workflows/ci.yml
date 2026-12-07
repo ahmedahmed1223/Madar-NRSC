@@ -44,7 +44,7 @@ jobs:
         env:
           POSTGRES_TEST_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
         run: npm test
-      - name: Recycle bin, station scopes and media uploads on PostgreSQL
+      - name: Storage, station scopes and production workflows on PostgreSQL
         env:
           TEST_DATABASE_ENGINE: postgresql
           POSTGRES_TEST_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
@@ -55,6 +55,7 @@ jobs:
           tests/server/taskScheduling.test.ts tests/server/taskAssigneeIndex.test.ts
           tests/server/requestRouting.test.ts tests/server/chat.test.ts tests/server/postgresReadPool.test.ts tests/server/mediaProjects.test.ts
           tests/server/workLog.test.ts tests/server/taskWorkflowAccess.test.ts tests/server/mediaArchiveIntegration.test.ts
+          tests/server/bulletinImport.test.ts
       - name: Build
         run: npm run build
       - name: Bundle and 50-session performance budgets

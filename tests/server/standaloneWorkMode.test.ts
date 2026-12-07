@@ -632,6 +632,7 @@ describe('standalone low-privilege work mode — Work-First DashboardView & role
     const { renderToStaticMarkup } = await import('react-dom/server');
     const { RoleEditModal } = await import('../../src/components/users/RoleEditModal');
     const createHtml = renderToStaticMarkup(React.createElement(RoleEditModal, {
+      canGrantPermission: () => true,
       isOpen: true,
       onClose: () => undefined,
       onSave: () => undefined,
@@ -642,6 +643,7 @@ describe('standalone low-privilege work mode — Work-First DashboardView & role
     expect(createHtml).toContain('منسق مهام وتكليفات تشغيلي');
 
     const editHtml = renderToStaticMarkup(React.createElement(RoleEditModal, {
+      canGrantPermission: () => true,
       isOpen: true,
       onClose: () => undefined,
       onSave: () => undefined,

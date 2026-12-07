@@ -246,12 +246,12 @@ export class SyncService {
     // With the library disabled, visible() limits this to linked assets the user may read.
     if (collection === 'media') return auth.can('media.view') || auth.can('media.upload');
     if (collection === 'bulletins' || collection === 'bulletinStories') return moduleAllowed(auth, 'bulletins') &&
-      (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('bulletins.edit') || auth.can('bulletins.manage') || auth.can('bulletins.approve') || !!auth.productionAssignments?.().size);
+      (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('bulletins.edit') || auth.can('bulletins.manage') || auth.can('bulletins.approve') || auth.can('bulletins.view') || auth.can('bulletins.import_excel') || !!auth.productionAssignments?.().size);
     // Booking visibility is scoped by the linked resource station in visible().
     if (collection === 'bookings') return moduleAllowed(auth, 'planning');
     if (collection === 'diary') return moduleAllowed(auth, 'planning');
     if (collection === 'episodes') return moduleAllowed(auth, 'programmes') &&
-      (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('episodes.create') || auth.can('episodes.edit') || !!auth.productionAssignments?.().size);
+      (auth.can('rundown.view') || auth.can('rundown.edit') || auth.can('episodes.create') || auth.can('episodes.edit') || auth.can('episodes.view') || !!auth.productionAssignments?.().size);
     return false;
   }
 

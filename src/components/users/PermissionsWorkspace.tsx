@@ -3,12 +3,13 @@ import { AlertTriangle, Check, ChevronDown, LockKeyhole, Minus, RotateCcw, Save,
 import { confirmDialog } from '../../services/dialogs';
 import { dataStore } from '../../services/dataStore';
 import { apiFetch } from '../../services/http';
-import { ALL_PERMISSIONS, departmentGrantAllowed, findUserRole, isRestrictionPermission, PERMISSION_CATEGORIES, permissionDepartments, resolvePermission, type RoleDefinition } from '../../shared/rbac';
+import { ALL_PERMISSIONS, DEFAULT_ROLE_DEFINITIONS, departmentGrantAllowed, findUserRole, isRestrictionPermission, PERMISSION_CATEGORIES, permissionDepartments, resolvePermission, type RoleDefinition } from '../../shared/rbac';
 import { departmentOptionLabel, findDepartmentId } from '../../shared/departments';
 import { stationsOf } from '../../shared/stations';
 import { apiService } from '../../services/api';
 import { permissionTargetRestriction, type PermissionTarget, type PermissionWrite, type PermissionsSnapshot } from '../../shared/permissionsWorkspace';
 import type { User } from '../../types';
+import { matchesQuery } from '../../shared/search';
 
 type EditorState = 'inherit' | 'grant' | 'deny';
 type SnapshotResponse = { success: boolean; data: PermissionsSnapshot };
@@ -23,7 +24,6 @@ interface PermissionsWorkspaceProps {
   onAddNewRole: () => void;
   onEditRole: (role: RoleDefinition) => void;
   onDeleteRole: (roleId: string) => void;
-  onResetDefaults: () => void;
 }
 
 const labels: Record<PermissionTarget, string> = { role: 'دور', department: 'قسم', user: 'مستخدم' };
@@ -93,7 +93,7 @@ function departmentSource(snapshot: PermissionsSnapshot, id: string, code: strin
 }
 
 export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
-  currentUser, canManage, onDirtyChange, onAddNewRole, onEditRole, onDeleteRole, onResetDefaults,
+  currentUser, canManage, onDirtyChange, onAddNewRole, onEditRole, onDeleteRole,
 }) => {
   const [snapshot, setSnapshot] = useState<PermissionsSnapshot | null>(null);
   const [draft, setDraft] = useState<PermissionsSnapshot | null>(null);
@@ -210,7 +210,10 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
   }, [draft]);
   const targetOptions = useMemo(() => {
     if (!draft) return [];
-    if (kind === 'role') return draft.roles.map((item) => ({ id: item.id, label: item.nameAr }));
+    if (kind === 'role') return draft.roles.map((item) => ({
+      id: item.id,
+      label: `${item.nameAr} · ${item.roleCode === 'SUPER_ADMIN' ? 'محمي' : item.isSystemRole ? 'نظامي' : 'مخصص'}`,
+    }));
     if (kind === 'department') return Array.from(departmentLabels, ([id, label]) => ({ id, label }));
     return draft.users.map((item) => ({ id: item.id, label: userLabel(item, draft.roles) }));
   }, [draft, kind, departmentLabels]);
@@ -226,10 +229,10 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
     }
   }, [targetOptions, targetId]);
 
-  const visiblePermissions = useMemo(() => ALL_PERMISSIONS.filter((item) => {
-    const text = `${item.nameAr} ${item.nameEn} ${item.code} ${item.description}`.toLocaleLowerCase();
-    return (!query.trim() || text.includes(query.trim().toLocaleLowerCase())) && (category === 'ALL' || item.category === category);
-  }), [query, category]);
+  const visiblePermissions = useMemo(() => ALL_PERMISSIONS.filter(permission =>
+    (category === 'ALL' || permission.category === category) &&
+    matchesQuery(query, permission.nameAr, permission.nameEn, permission.code, permission.description)
+  ), [query, category]);
 
   const selectedPermission = visiblePermissions.find((item) => item.code === selectedCode) ?? visiblePermissions[0];
   useEffect(() => {
@@ -240,6 +243,15 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
   const selectedRole = draft?.roles.find((item) => item.id === targetId);
   const targetPermissions = draft ? permissionList(draft, kind, targetId) : [];
   const targetRestriction = permissionTargetRestriction(currentUser, kind, selectedRole, selectedUser, apiService.getSettings());
+  const canGrant = (code: string) => !!snapshot && (
+    permissionList(snapshot, kind, targetId).includes(code) ||
+    resolvePermission(currentUser, code, snapshot.roles, snapshot.departments).allowed
+  );
+  const blockedGrant = !!selectedPermission && !canGrant(selectedPermission.code);
+  const roleDefaults = kind === 'role' && selectedRole?.isSystemRole
+    ? DEFAULT_ROLE_DEFINITIONS.find(role => role.roleCode === selectedRole.roleCode)?.permissions
+    : undefined;
+  const canRestoreDefaults = !!roleDefaults && !targetRestriction && roleDefaults.every(canGrant);
   const blockedDepartmentGrant = kind === 'department' && selectedPermission && !departmentGrantAllowed(selectedPermission.code);
   // Scope restrictions are enforced by every source; a denial would only widen access.
   const blockedRestrictionDeny = kind !== 'role' && !!selectedPermission && isRestrictionPermission(selectedPermission.code);
@@ -291,11 +303,8 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
   }, [permissionDeltas]);
   const uniqueAffectedIds = new Set(uniqueAffectedUsers.map((entry) => entry.user.id));
 
-  const changeState = (code: string, nextState: EditorState) => {
-    if (!draft || !snapshot || !targetId || targetRestriction || savingRef.current || loadingRef.current) return;
-    if (kind === 'department' && nextState === 'grant' && !departmentGrantAllowed(code)) return;
-    if (kind !== 'role' && code !== undefined && nextState === 'deny' && isRestrictionPermission(code)) return;
-    const updated = changedSnapshot(draft, kind, targetId, code, nextState);
+  const updateDraft = (updated: PermissionsSnapshot) => {
+    if (!snapshot) return;
     setDraft(updated);
     setReviewOpen(false);
     setSavedMessage('');
@@ -307,6 +316,21 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
     }
     dirtyRef.current = nextDirty;
     onDirtyRef.current?.(nextDirty);
+  };
+
+  const changeState = (code: string, nextState: EditorState) => {
+    if (!draft || !targetId || targetRestriction || savingRef.current || loadingRef.current) return;
+    if (nextState === 'grant' && (!canGrant(code) || (kind === 'department' && !departmentGrantAllowed(code)))) return;
+    if (kind !== 'role' && nextState === 'deny' && isRestrictionPermission(code)) return;
+    updateDraft(changedSnapshot(draft, kind, targetId, code, nextState));
+  };
+
+  const restoreRoleDefaults = () => {
+    if (!draft || !roleDefaults || !canRestoreDefaults || savingRef.current || loadingRef.current) return;
+    updateDraft({
+      ...draft,
+      roles: draft.roles.map(role => role.id === targetId ? { ...role, permissions: [...roleDefaults] } : role),
+    });
   };
 
   const handleKindChange = async (nextKind: PermissionTarget) => {
@@ -430,9 +454,12 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
         </div>
         {kind === 'role' && <div className="flex flex-wrap gap-1.5 sm:ms-auto">
           <button type="button" disabled={saving || loading} onClick={() => void runMetadataAction(onAddNewRole)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">إضافة دور</button>
-          {selectedRole && <button type="button" disabled={saving || loading} onClick={() => void runMetadataAction(() => onEditRole(selectedRole))} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">تعديل بيانات الدور</button>}
-          {selectedRole && !selectedRole.isSystemRole && <button type="button" disabled={saving || loading} onClick={() => void confirmDeleteRole()} className="min-h-11 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-50">حذف الدور</button>}
-          <button type="button" disabled={saving || loading} onClick={() => void runMetadataAction(onResetDefaults)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">استعادة الافتراضي</button>
+          {selectedRole && <button type="button" disabled={saving || loading || !!targetRestriction} onClick={() => void runMetadataAction(() => onEditRole(selectedRole))} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">تعديل بيانات الدور</button>}
+          {selectedRole && !selectedRole.isSystemRole && <button type="button" disabled={saving || loading || !!targetRestriction} onClick={() => void confirmDeleteRole()} className="min-h-11 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-50">حذف الدور</button>}
+          {roleDefaults && <button type="button" disabled={saving || loading || !canRestoreDefaults || sameList(roleDefaults, targetPermissions)}
+            onClick={restoreRoleDefaults} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            استعادة صلاحيات الدور الافتراضية
+          </button>}
         </div>}
       </div>
 
@@ -513,8 +540,9 @@ export const PermissionsWorkspace: React.FC<PermissionsWorkspaceProps> = ({
                 {selectedPermission && <div className="mt-3 space-y-3">
                   <p className="text-xs leading-5 text-slate-700">{selectedPermission.description}</p>
                   <div className="flex flex-wrap items-center gap-2"><span className="text-2xs font-semibold text-slate-600">مستوى الحساسية</span><span className={`rounded-md px-2 py-1 text-2xs font-bold ${selectedPermission.riskLevel === 'CRITICAL' || selectedPermission.riskLevel === 'HIGH' ? 'border border-amber-300 bg-amber-50 text-amber-900' : 'border border-slate-300 bg-slate-100 text-slate-700'}`}>{riskLabels[selectedPermission.riskLevel]}</span><span className="text-2xs text-slate-600">{riskMeaning[selectedPermission.riskLevel]}</span></div>
-                  {kind === 'role' ? <fieldset disabled={!!targetRestriction || saving} className="space-y-2"><legend className="mb-2 text-2xs font-semibold text-slate-600">هل يمنح هذا الدور الصلاحية؟</legend><div className="grid grid-cols-2 gap-2">{(['grant', 'inherit'] as EditorState[]).map((state) => <button key={state} type="button" aria-pressed={editorState === state} onClick={() => changeState(selectedPermission.code, state)} className={`min-h-11 rounded-lg border px-3 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50 ${editorState === state ? 'border-blue-700 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>{state === 'grant' ? 'نعم، يمنح' : 'لا، لا يمنح'}</button>)}</div></fieldset> : <fieldset disabled={!!targetRestriction || saving} className="space-y-2"><legend className="mb-2 text-2xs font-semibold text-slate-600">{kind === 'user' ? 'تجاوز المستخدم' : 'تجاوز القسم'}</legend><div className="grid grid-cols-3 gap-1.5">{(['inherit', 'grant', 'deny'] as EditorState[]).filter((state) => !(blockedDepartmentGrant && state === 'grant') && !(blockedRestrictionDeny && state === 'deny')).map((state) => <button key={state} type="button" aria-pressed={editorState === state} onClick={() => changeState(selectedPermission.code, state)} className={`min-h-11 rounded-lg border px-2 text-2xs font-bold disabled:cursor-not-allowed disabled:opacity-50 ${editorState === state ? state === 'deny' ? 'border-rose-300 bg-rose-50 text-rose-800' : 'border-blue-700 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>{stateLabels[state]}</button>)}</div></fieldset>}
+                  {kind === 'role' ? <fieldset disabled={!!targetRestriction || saving} className="space-y-2"><legend className="mb-2 text-2xs font-semibold text-slate-600">هل يمنح هذا الدور الصلاحية؟</legend><div className="grid grid-cols-2 gap-2">{(['grant', 'inherit'] as EditorState[]).map((state) => <button key={state} type="button" aria-pressed={editorState === state} disabled={state === 'grant' && blockedGrant} onClick={() => changeState(selectedPermission.code, state)} className={`min-h-11 rounded-lg border px-3 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50 ${editorState === state ? 'border-blue-700 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>{state === 'grant' ? 'نعم، يمنح' : 'لا، لا يمنح'}</button>)}</div></fieldset> : <fieldset disabled={!!targetRestriction || saving} className="space-y-2"><legend className="mb-2 text-2xs font-semibold text-slate-600">{kind === 'user' ? 'تجاوز المستخدم' : 'تجاوز القسم'}</legend><div className="grid grid-cols-3 gap-1.5">{(['inherit', 'grant', 'deny'] as EditorState[]).filter((state) => !(blockedDepartmentGrant && state === 'grant') && !(blockedRestrictionDeny && state === 'deny')).map((state) => <button key={state} type="button" aria-pressed={editorState === state} disabled={state === 'grant' && blockedGrant} onClick={() => changeState(selectedPermission.code, state)} className={`min-h-11 rounded-lg border px-2 text-2xs font-bold disabled:cursor-not-allowed disabled:opacity-50 ${editorState === state ? state === 'deny' ? 'border-rose-300 bg-rose-50 text-rose-800' : 'border-blue-700 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>{stateLabels[state]}</button>)}</div></fieldset>}
                   {targetRestriction && <p className="rounded-lg border border-slate-300 bg-slate-100 p-2.5 text-2xs leading-5 text-slate-700">{targetRestriction}</p>}
+                  {blockedGrant && !targetRestriction && !blockedDepartmentGrant && <p className="text-xs text-slate-600">يتطلب منح هذه الصلاحية حسابًا يملكها.</p>}
                   {blockedDepartmentGrant && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-2xs leading-5 text-amber-900">لا يُعرض خيار المنح لهذه الصلاحية على مستوى القسم. يمكن توريثها أو منعها صراحةً فقط.</p>}
                   {blockedRestrictionDeny && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-2xs leading-5 text-amber-900">«{selectedPermission?.nameAr}» قيد يضيّق نطاق العمل ولا يمنح صلاحية؛ لذلك لا يُعرض خيار المنع. يكفي منحه من القسم أو المستخدم ليصبح ساريًا.</p>}
                   {kind === 'department' && <div className="rounded-lg border border-slate-200 bg-slate-50 p-3"><p className="text-2xs font-bold text-slate-700">مصدر إعداد القسم</p><p className="mt-1 break-words text-2xs leading-5 text-slate-700">{selectedDepartmentSource}</p></div>}

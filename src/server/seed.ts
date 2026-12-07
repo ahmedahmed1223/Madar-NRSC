@@ -1,7 +1,8 @@
 import { recoverExpiredFirstPassword, trackFirstTemporaryPassword } from './bootstrapPassword';
 import type { User } from '../types/index';
 import { CollectionName, SINGLETON_ID } from '../shared/collections';
-import { DEFAULT_ROLE_DEFINITIONS } from '../shared/rbac';
+import { assignedWorkOnly } from '../shared/assignedWork';
+import { DEFAULT_ROLE_DEFINITIONS, evaluatePermission } from '../shared/rbac';
 import { newId } from '../shared/ids';
 import {
   INITIAL_ACTIVITY_LOGS,
@@ -26,7 +27,7 @@ import { localDateString } from '../shared/dates';
 import { validZone } from '../shared/dateFormat';
 import type { AppConfig } from './config';
 import type { NewsroomDatabase } from './db';
-import { departmentIdOf, departmentName, departmentsOf } from '../shared/departments';
+import { departmentIdOf, departmentName, departmentsOf, departmentsLedBy } from '../shared/departments';
 import { buildAuthContext, generatePassword, hashPassword, validatePasswordStrength, verifyPassword } from './auth';
 import { browserSetupAvailable, closeBrowserSetup, prepareBrowserSetup } from './loginSetup';
 import { BUILT_IN_TEMPLATES } from '../shared/workflowTemplates';
@@ -134,6 +135,7 @@ export async function seedDatabase(db: NewsroomDatabase, config: AppConfig) {
   ensureSystemRoles(db);
   applyDefaultScreens(db);
   grantNewPermissions(db);
+  preserveBulletinImportAccess(db);
   seedWorkflowTemplates(db);
   if (demoAllowed) {
     await ensureDemoUsers(db, config);
@@ -235,6 +237,10 @@ const NEW_PERMISSION_GRANTS: Record<string, string[]> = {
   'bulletins.edit': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'JOURNALIST', 'PRODUCER', 'REPORTER'],
   'bulletins.approve': ['SUPER_ADMIN', 'ADMIN', 'EDITOR'],
   'bulletins.manage': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'PRODUCER'],
+  'bulletins.import_excel': ['SUPER_ADMIN', 'ADMIN'],
+  'bulletins.view': ['SUPER_ADMIN', 'ADMIN'],
+  'episodes.view': ['SUPER_ADMIN', 'ADMIN'],
+  'requests.view': ['SUPER_ADMIN', 'ADMIN'],
   'diary.manage': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'PRODUCER'],
   'resources.book': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'JOURNALIST', 'PRODUCER', 'REPORTER', 'MEDIA', 'CREW'],
   'resources.manage': ['SUPER_ADMIN', 'ADMIN', 'EDITOR', 'PRODUCER'],
@@ -308,6 +314,25 @@ function grantNewPermissions(db: NewsroomDatabase) {
       db.setMeta(key, '1');
     });
   }
+}
+
+/** Legacy import was available to bulletin managers who headed a department. Preserve their access once. */
+function preserveBulletinImportAccess(db: NewsroomDatabase) {
+  const key = 'bulletin_import_legacy_heads';
+  if (db.getMeta(key) === '1') return;
+  db.transaction(() => {
+    const departments = departmentsOf(db.getRow('settings', SINGLETON_ID)?.d);
+    const roles = db.listCollection('roles').map(row => row.d);
+    for (const row of db.listCollection('users')) {
+      const user = row.d as User;
+      if (['SUPER_ADMIN', 'ADMIN'].includes(user.role) || !departmentsLedBy(user.id, departments).length) continue;
+      const can = (permission: string) => evaluatePermission(user, permission, roles, departments);
+      const own = user.customPermissions ?? [];
+      if (!can('bulletins.manage') || assignedWorkOnly(can) || can('bulletins.import_excel') || own.includes('!bulletins.import_excel')) continue;
+      db.writeRow('users', row.id, { ...user, customPermissions: [...own, 'bulletins.import_excel'] }, row.p, null);
+    }
+    db.setMeta(key, '1');
+  });
 }
 
 /**
