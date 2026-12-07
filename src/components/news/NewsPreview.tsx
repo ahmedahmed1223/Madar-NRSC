@@ -1,5 +1,5 @@
 import { Edit2, X } from 'lucide-react';
-import type { ComponentProps, RefObject } from 'react';
+import { useId, type ComponentProps, type RefObject } from 'react';
 import { Badge } from '../common/Badge';
 import { Modal } from '../common/Modal';
 import { ContextualAssignmentButton } from '../tasks/ContextualAssignmentButton';
@@ -27,6 +27,7 @@ interface Props {
 
 export function NewsPreview({ news, user, statusLabel, statusVariant, activeEditor, editorStation, canEdit, sideBySide,
   panelRef, onClose, onOpen }: Props) {
+  const workflowTitleId = useId();
   const metadata = [news.categoryName, news.editorName || news.authorName].filter(Boolean).join(' · ');
   const closeAndOpen = () => onOpen(news.id);
   const actions = (
@@ -53,21 +54,21 @@ export function NewsPreview({ news, user, statusLabel, statusVariant, activeEdit
       {news.mainImageUrl && <img src={news.mainImageUrl} alt={news.title} loading="lazy" className="aspect-video w-full rounded-lg object-cover" />}
       <NewsVideosList videos={videosOf(news)} />
       <div className="rich-content break-words text-sm text-slate-800" dangerouslySetInnerHTML={{ __html: sanitizeHtml(news.content) }} />
-      <div className="border-t border-slate-200 pt-3">
-        <h4 className="mb-2 text-xs font-bold text-slate-800">سجل سير الموافقات والاعتمادات</h4>
+      <section aria-labelledby={workflowTitleId} className="border-t border-slate-200 pt-3">
+        <h3 id={workflowTitleId} className="mb-2 text-xs font-bold text-slate-800">سجل سير الموافقات والاعتمادات</h3>
         {news.workflowLogs?.length ? (
           <ol className="divide-y divide-slate-200 text-xs">
             {news.workflowLogs.map((log, index) => (
               <li key={log.id} className="space-y-1 break-words py-2">
-                <p className="font-semibold text-slate-800">{log.changedBy.name} · {newsWorkflowLogLabel(log, index)}</p>
-                <p className="text-slate-700">{RbacService.getRoleBadge(log.changedBy.role).labelAr || log.changedBy.role}</p>
+                <p className="font-semibold text-slate-800">{newsWorkflowLogLabel(log, index)}</p>
+                <p className="text-slate-700">{log.changedBy.name} · {RbacService.getRoleBadge(log.changedBy.role).labelAr || log.changedBy.role}</p>
                 {log.comment && log.action !== 'CREATED' && <p className="text-slate-700">{log.comment}</p>}
                 <time className="tabular-nums text-slate-600" dateTime={log.timestamp}>{new Date(log.timestamp).toLocaleString(appLocale(), zoneOptions())}</time>
               </li>
             ))}
           </ol>
         ) : <p className="text-xs text-slate-700">لا توجد إجراءات مسجلة لهذا الخبر.</p>}
-      </div>
+      </section>
     </div>
   );
   if (!sideBySide) return (

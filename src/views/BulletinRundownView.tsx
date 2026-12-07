@@ -758,12 +758,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
       )}
 
       {/* Rundown */}
-      <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,3fr)_minmax(14rem,1fr)]">
-        <div className="min-w-0 xl:order-2">
-          <ReadinessPanel issues={readinessIssues} stories={all} users={directory} stations={stations}
-            onOpen={(story, issue) => { setEditorFocus(issue.code); setEditing(story); }}
-            airStoryCount={air.length} timingText={`مدة القصص ${mmss(timing.total)} من ${mmss(timing.planned)} · ${delta.text}`} />
-        </div>
+      <div className="grid min-w-0 items-start gap-3 2xl:grid-cols-[minmax(0,3fr)_minmax(14rem,1fr)]">
       <SortableScope onDrop={dropStory} disabled={!canEdit}>
       <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
         <SizedTable preference="bulletin-rundown" data-detailed-timing={detailedTiming || undefined} className="workspace-dense-table w-full text-xs xl:min-w-[900px] max-sm:[&_td]:px-1 max-sm:[&_th]:px-1" aria-label="رانداون النشرة">
@@ -967,6 +962,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
         </SizedTable>
       </div>
       </SortableScope>
+        <div className="min-w-0">
+          <ReadinessPanel issues={readinessIssues} stories={all} users={directory} stations={stations}
+            onOpen={(story, issue) => { setEditorFocus(issue.code); setEditing(story); }}
+            airStoryCount={air.length} timingText={`مدة القصص ${mmss(timing.total)} من ${mmss(timing.planned)} · ${delta.text}`} />
+        </div>
       </div>
 
       <ProductionFollowUp entityId={bulletin.id} kind="BULLETIN" storyIds={new Set(all.map(story => story.id))} user={currentUser} />

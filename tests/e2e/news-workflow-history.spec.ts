@@ -23,7 +23,8 @@ async function openTimeline(page: Page, story: NewsItem) {
   await openNav(page, 'الأخبار');
   await page.getByRole('searchbox', { name: 'البحث في الأخبار' }).fill(story.title);
   await page.locator(`[data-news-id="${story.id}"]`).getByRole('button', { name: story.title, exact: true }).click();
-  return page.getByRole('dialog', { name: story.title, exact: true });
+  await expect(page.getByRole('heading', { name: story.title, exact: true })).toBeVisible();
+  return page.getByRole('region', { name: 'سجل سير الموافقات والاعتمادات' });
 }
 
 test('a saved draft, its submission, and a return note appear as separate events', async ({ browser }) => {
