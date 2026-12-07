@@ -229,6 +229,34 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     return act(() => apiService.updateCardStep(card.id, step.id, changes), ok, step.id);
   };
 
+  const returnToWaiting = async (step: CardStep) => {
+    const reason = await promptDialog({
+      title: 'إعادة الخطوة إلى قائمة الانتظار',
+      label: 'سبب تغيير الحالة',
+      confirmLabel: 'إعادة إلى الانتظار',
+      multiline: true,
+      required: true,
+    });
+    if (!reason?.trim()) return;
+    const saved = await act(() => apiService.updateCard(card.id, current => {
+      const currentStep = current.steps.find(item => item.id === step.id);
+      if (current.status !== 'OPEN' || currentStep?.status !== step.status || currentStep.assigneeId !== step.assigneeId) {
+        throw new Error('تغيّرت الخطوة. راجع حالتها ثم أعد المحاولة.');
+      }
+      return {
+        ...current,
+        steps: current.steps.map(item => item.id === step.id
+          ? { ...item, status: 'TODO', blockedReason: undefined, waitingOnId: undefined, waitingOnName: undefined }
+          : item),
+        log: [...(current.log || []), {
+          id: newId('log'), kind: 'NOTE', stepId: step.id,
+          text: `أُعيدت «${step.title || stepTypeName(stepTypes, step.type)}» إلى قائمة الانتظار. السبب: ${reason.trim()}`,
+        }],
+      };
+    }), 'أُعيدت الخطوة إلى قائمة الانتظار', step.id);
+    if (saved) focusStep(step.id);
+  };
+
   const openPanel = (step: CardStep, kind: NonNullable<Panel>['kind']) => {
     setReason('');
     if (kind === 'reviewBack') setReviewDueAt('');
@@ -607,46 +635,68 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                       if (reason?.trim()) setStep(step, { status: 'SKIPPED', skippedReason: reason.trim() }, 'تم تجاوز المهمة الاختيارية');
                     }}>تجاوز المهمة الاختيارية</button>
                   )}
-                  {!!step.timeLog?.length && <details className="border-y border-slate-200 text-xs text-slate-700">
-                    <summary className="min-h-11 py-2.5 cursor-pointer font-semibold text-blue-700">جلسات العمل ({step.timeLog.length})</summary>
-                    <ul className="divide-y divide-slate-200">
-                      {step.timeLog.map(entry => <li key={entry.id} className="flex flex-wrap items-center gap-x-3 py-2">
-                        <strong>{minutesLabel(entry.minutes)}</strong>
-                        {entry.byName && <span>{entry.byName}</span>}
-                        {entry.at && <time dateTime={entry.at}>{when(entry.at)}</time>}
-                      </li>)}
-                    </ul>
-                  </details>}
-                  {step.returnedReason && stepOpen && (
-                    <p className="p-2 rounded-lg bg-violet-50 border border-violet-200 text-violet-900 font-bold">
-                      أعادها {step.returnedByName || 'زميل'}: {step.returnedReason}
-                    </p>
+                  {!panelHere && (may || canReview || offerBack || canReassign || (open && canClaimStep(step, actor))) && (
+                    <div role="group" aria-label={`إجراءات ${step.title || stepTypeName(stepTypes, step.type)}`} className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-slate-700">إجراءات الخطوة</span>
+                      {open && canClaimStep(step, actor) && stepOpen && (
+                        <button type="button" disabled={actionPending} onClick={() => setStep(step, claimCardStep(card, step, actor.id), 'أُسندت إليك المهمة. راجع شروط بدء العمل في هذا الصف.')} className={`${BTN} bg-blue-600 text-white`}>
+                          <UserPlus className="w-3.5 h-3.5" />
+                          استلام المهمة
+                        </button>
+                      )}
+                      {may && step.status === 'TODO' && (
+                        <button type="button" disabled={actionPending || !!workBlocker} aria-describedby={workBlocker ? requirementId : undefined} onClick={() => setStep(step, { status: 'IN_PROGRESS' }, 'بدأ العمل على المهمة')} className={`${BTN} ${start}`}>
+                          <Play className="w-3.5 h-3.5" />
+                          بدء العمل
+                        </button>
+                      )}
+                      {may && (!step.reviewerId || mine) && (step.status === 'TODO' || step.status === 'IN_PROGRESS' || step.status === 'BLOCKED') && (
+                        <button type="button" disabled={actionPending || !!workBlocker} aria-describedby={workBlocker ? requirementId : undefined} onClick={() => openPanel(step, 'done')} className={`${BTN} ${finishStyle}`}>
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {step.reviewerId ? 'إرسال للمراجعة' : 'تم الإنجاز'}
+                        </button>
+                      )}
+                      {canReview && awaitingReview && (
+                        <button type="button" onClick={() => setStep(step, { status: 'DONE' }, 'قُبلت مخرجات الخطوة')} className={`${BTN} bg-emerald-700 text-white`}>قبول المخرجات</button>
+                      )}
+                      {canReview && (
+                        <button type="button" onClick={() => openPanel(step, 'reviewBack')} className={`${BTN} border border-violet-300 text-violet-800`}>إعادة الخطوة للتعديل</button>
+                      )}
+                      {offerBack && (
+                        <button type="button" onClick={() => openPanel(step, 'back')} className={`${BTN} border border-violet-300 text-violet-800`}>
+                          <Undo2 className="w-3.5 h-3.5" />
+                          إعادة إلى خطوة سابقة
+                        </button>
+                      )}
+                      {may && (step.status === 'TODO' || step.status === 'IN_PROGRESS') && (
+                        <button type="button" onClick={() => openPanel(step, 'block')} className={`${BTN} border border-rose-200 text-rose-700`}>متعطلة</button>
+                      )}
+                      {may && step.status === 'BLOCKED' && (
+                        <button type="button" disabled={actionPending || !!workBlocker} aria-describedby={workBlocker ? requirementId : undefined} onClick={() => setStep(step, { status: 'IN_PROGRESS', blockedReason: undefined, waitingOnId: undefined }, 'استؤنف العمل')} className={`${BTN} border border-slate-200 text-slate-700`}>استئناف العمل</button>
+                      )}
+                      {may && (step.status === 'IN_PROGRESS' || step.status === 'BLOCKED') && (
+                        <button type="button" disabled={actionPending} onClick={() => void returnToWaiting(step)} className={`${BTN} border border-slate-200 text-slate-700`}>
+                          <Undo2 aria-hidden="true" className="size-3.5" />
+                          إعادة إلى الانتظار
+                        </button>
+                      )}
+                      {may && step.status === 'DONE' && !step.reviewerId && (
+                        <button type="button" onClick={() => setStep(step, { status: 'IN_PROGRESS' }, 'أُعيد فتح المهمة')} className={`${BTN} border border-slate-200 text-slate-700`}>إعادة فتح</button>
+                      )}
+                      {canReassign && stepOpen && (
+                        <button type="button" onClick={() => openPanel(step, 'reassign')} className={`${BTN} border border-slate-200 text-slate-700`}>
+                          <Users className="w-3.5 h-3.5" />
+                          إعادة الإسناد
+                        </button>
+                      )}
+                      {open && actor.canManage && stepOpen && step.optional === undefined && !step.reviewerId && (
+                        <button type="button" onClick={() => setStep(step, { status: 'SKIPPED', blockedReason: undefined }, 'عُدّت المهمة غير مطلوبة')} className={`${BTN} border border-slate-200 text-slate-600`}>غير مطلوبة</button>
+                      )}
+                      {open && actor.canManage && step.status === 'SKIPPED' && (
+                        <button type="button" onClick={() => setStep(step, { status: 'TODO' }, 'أُعيدت المهمة')} className={`${BTN} border border-slate-200 text-slate-600`}>إعادتها للمطلوب</button>
+                      )}
+                    </div>
                   )}
-                  {step.status === 'BLOCKED' && step.blockedReason && (
-                    <p className="text-rose-700 font-bold">
-                      سبب التعطل: {step.blockedReason}
-                      {step.waitingOnName ? ` — بانتظار ${step.waitingOnName}` : ''}
-                    </p>
-                  )}
-                  {step.note && <p className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 whitespace-pre-line">ملاحظة التسليم: {step.note}</p>}
-                  {step.checklist && step.checklist.length > 0 && (
-                    <fieldset className="space-y-0.5">
-                      <legend className="font-bold text-slate-700 mb-1">قائمة التحقق ({step.checklist.filter((c) => c.done).length}/{step.checklist.length})</legend>
-                      {step.checklist.map((item, i) => (
-                        <label key={i} className="flex items-center gap-2 min-h-11 text-slate-700">
-                          <input
-                            type="checkbox"
-                            className="w-4 h-4"
-                            checked={!!item.done}
-                            disabled={!may || !stepOpen || awaitingReview}
-                            onChange={(e) => setStep(step, { checklist: step.checklist!.map((c, j) => (j === i ? { ...c, done: e.target.checked } : c)) }, e.target.checked ? `تم: ${item.text}` : `أُلغي التأشير: ${item.text}`)}
-                          />
-                          <span className={item.done ? 'line-through text-slate-500' : ''}>{item.text}</span>
-                        </label>
-                      ))}
-                    </fieldset>
-                  )}
-
                   {panelHere === 'done' && (
                     <div className="space-y-2 p-3 rounded-xl border border-emerald-200 bg-emerald-50/60">
                       <div>
@@ -753,61 +803,46 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                     </div>
                   )}
 
-                  {!panelHere && (
-                    <div className="flex flex-wrap gap-2">
-                      {open && canClaimStep(step, actor) && stepOpen && (
-                        <button type="button" disabled={actionPending} onClick={() => setStep(step, claimCardStep(card, step, actor.id), 'أُسندت إليك المهمة. راجع شروط بدء العمل في هذا الصف.')} className={`${BTN} bg-blue-600 text-white`}>
-                          <UserPlus className="w-3.5 h-3.5" />
-                          استلام المهمة
-                        </button>
-                      )}
-                      {may && step.status === 'TODO' && (
-                        <button type="button" disabled={actionPending || !!workBlocker} aria-describedby={workBlocker ? requirementId : undefined} onClick={() => setStep(step, { status: 'IN_PROGRESS' }, 'بدأ العمل على المهمة')} className={`${BTN} ${start}`}>
-                          <Play className="w-3.5 h-3.5" />
-                          بدء العمل
-                        </button>
-                      )}
-                      {may && (!step.reviewerId || mine) && (step.status === 'TODO' || step.status === 'IN_PROGRESS' || step.status === 'BLOCKED') && (
-                        <button type="button" disabled={actionPending || !!workBlocker} aria-describedby={workBlocker ? requirementId : undefined} onClick={() => openPanel(step, 'done')} className={`${BTN} ${finishStyle}`}>
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {step.reviewerId ? 'إرسال للمراجعة' : 'تم الإنجاز'}
-                        </button>
-                      )}
-                      {canReview && awaitingReview && (
-                        <button type="button" onClick={() => setStep(step, { status: 'DONE' }, 'قُبلت مخرجات الخطوة')} className={`${BTN} bg-emerald-700 text-white`}>قبول المخرجات</button>
-                      )}
-                      {canReview && (
-                        <button type="button" onClick={() => openPanel(step, 'reviewBack')} className={`${BTN} border border-violet-300 text-violet-800`}>إعادة الخطوة للتعديل</button>
-                      )}
-                      {offerBack && (
-                        <button type="button" onClick={() => openPanel(step, 'back')} className={`${BTN} border border-violet-300 text-violet-800`}>
-                          <Undo2 className="w-3.5 h-3.5" />
-                          إعادة إلى خطوة سابقة
-                        </button>
-                      )}
-                      {may && (step.status === 'TODO' || step.status === 'IN_PROGRESS') && (
-                        <button type="button" onClick={() => openPanel(step, 'block')} className={`${BTN} border border-rose-200 text-rose-700`}>متعطلة</button>
-                      )}
-                      {may && step.status === 'BLOCKED' && (
-                        <button type="button" disabled={actionPending || !!workBlocker} aria-describedby={workBlocker ? requirementId : undefined} onClick={() => setStep(step, { status: 'IN_PROGRESS', blockedReason: undefined, waitingOnId: undefined }, 'استؤنف العمل')} className={`${BTN} border border-slate-200 text-slate-700`}>استئناف العمل</button>
-                      )}
-                      {may && step.status === 'DONE' && !step.reviewerId && (
-                        <button type="button" onClick={() => setStep(step, { status: 'IN_PROGRESS' }, 'أُعيد فتح المهمة')} className={`${BTN} border border-slate-200 text-slate-700`}>إعادة فتح</button>
-                      )}
-                      {canReassign && stepOpen && (
-                        <button type="button" onClick={() => openPanel(step, 'reassign')} className={`${BTN} border border-slate-200 text-slate-700`}>
-                          <Users className="w-3.5 h-3.5" />
-                          إعادة الإسناد
-                        </button>
-                      )}
-                      {open && actor.canManage && stepOpen && step.optional === undefined && !step.reviewerId && (
-                        <button type="button" onClick={() => setStep(step, { status: 'SKIPPED', blockedReason: undefined }, 'عُدّت المهمة غير مطلوبة')} className={`${BTN} border border-slate-200 text-slate-600`}>غير مطلوبة</button>
-                      )}
-                      {open && actor.canManage && step.status === 'SKIPPED' && (
-                        <button type="button" onClick={() => setStep(step, { status: 'TODO' }, 'أُعيدت المهمة')} className={`${BTN} border border-slate-200 text-slate-600`}>إعادتها للمطلوب</button>
-                      )}
-                    </div>
+                  {!!step.timeLog?.length && <details className="border-y border-slate-200 text-xs text-slate-700">
+                    <summary className="min-h-11 py-2.5 cursor-pointer font-semibold text-blue-700">جلسات العمل ({step.timeLog.length})</summary>
+                    <ul className="divide-y divide-slate-200">
+                      {step.timeLog.map(entry => <li key={entry.id} className="flex flex-wrap items-center gap-x-3 py-2">
+                        <strong>{minutesLabel(entry.minutes)}</strong>
+                        {entry.byName && <span>{entry.byName}</span>}
+                        {entry.at && <time dateTime={entry.at}>{when(entry.at)}</time>}
+                      </li>)}
+                    </ul>
+                  </details>}
+                  {step.returnedReason && stepOpen && (
+                    <p className="p-2 rounded-lg bg-violet-50 border border-violet-200 text-violet-900 font-bold">
+                      أعادها {step.returnedByName || 'زميل'}: {step.returnedReason}
+                    </p>
                   )}
+                  {step.status === 'BLOCKED' && step.blockedReason && (
+                    <p className="text-rose-700 font-bold">
+                      سبب التعطل: {step.blockedReason}
+                      {step.waitingOnName ? ` — بانتظار ${step.waitingOnName}` : ''}
+                    </p>
+                  )}
+                  {step.note && <p className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 whitespace-pre-line">ملاحظة التسليم: {step.note}</p>}
+                  {step.checklist && step.checklist.length > 0 && (
+                    <fieldset className="space-y-0.5">
+                      <legend className="font-bold text-slate-700 mb-1">قائمة التحقق ({step.checklist.filter((c) => c.done).length}/{step.checklist.length})</legend>
+                      {step.checklist.map((item, i) => (
+                        <label key={i} className="flex items-center gap-2 min-h-11 text-slate-700">
+                          <input
+                            type="checkbox"
+                            className="w-4 h-4"
+                            checked={!!item.done}
+                            disabled={!may || !stepOpen || awaitingReview}
+                            onChange={(e) => setStep(step, { checklist: step.checklist!.map((c, j) => (j === i ? { ...c, done: e.target.checked } : c)) }, e.target.checked ? `تم: ${item.text}` : `أُلغي التأشير: ${item.text}`)}
+                          />
+                          <span className={item.done ? 'line-through text-slate-500' : ''}>{item.text}</span>
+                        </label>
+                      ))}
+                    </fieldset>
+                  )}
+
                 </li>
               );
             })}

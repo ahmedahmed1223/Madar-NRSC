@@ -87,12 +87,20 @@ export function readNativeDestination(db: NewsroomDatabase, d: MediaDestination,
   });
 }
 
-export function repairNativeDriveRoot(db: NewsroomDatabase, d: MediaDestination) {
-  return withStorageProvider(async () => {
+const driveRepairs = new WeakMap<NewsroomDatabase, Map<string, Promise<void>>>();
+
+export async function repairNativeDriveRoot(db: NewsroomDatabase, d: MediaDestination) {
+  const pending = driveRepairs.get(db) ?? new Map<string, Promise<void>>();
+  driveRepairs.set(db, pending);
+  const previous = pending.get(d.remote) ?? Promise.resolve();
+  const repair = previous.catch(() => {}).then(() => withStorageProvider(async () => {
     const connection = nativeStorageClient(db, d.remote);
     if (connection.provider !== 'gdrive') throw new UploadError(400, 'استعادة هذا المسار متاحة لوجهات Drive.');
     await driveFolder(connection.client, connection.folderId, d.root, true);
-  });
+  }));
+  pending.set(d.remote, repair);
+  try { await repair; }
+  finally { if (pending.get(d.remote) === repair) pending.delete(d.remote); }
 }
 
 async function copyDriveFolder(client: DriveClient, from: string, parent: string, name: string) {
@@ -134,13 +142,13 @@ export function changeNativeDestination(db: NewsroomDatabase, d: MediaDestinatio
     const connection = nativeStorageClient(db, d.remote);
     const remove = operation.startsWith('delete-');
     const copy = operation.startsWith('copy-');
+    const expectsFolder = operation.endsWith('-folder');
     if (connection.provider === 'dropbox') {
       const path = pathFor(d, folder, name);
       if (operation === 'mkdir') return connection.client.createFolder(path);
-      if (remove) {
-        const entry = await connection.client.metadata(path);
-        return connection.client.deleteEntry(entry.id);
-      }
+      const entry = await connection.client.metadata(path);
+      if (entry.isFolder !== expectsFolder) throw new UploadError(409, 'تغيّر نوع العنصر. حدّث المجلد ثم أعد المحاولة.');
+      if (remove) return connection.client.deleteEntry(entry.id);
       const target = pathFor(d, targetFolder, targetName);
       return copy ? connection.client.copy(path, target) : connection.client.move(path, target);
     }
@@ -149,6 +157,7 @@ export function changeNativeDestination(db: NewsroomDatabase, d: MediaDestinatio
     if (operation === 'mkdir') return client.createFolder(name, parent);
     const entry = await resolveDriveFile(client, parent, name);
     if (!entry) throw new UploadError(404, 'العنصر غير موجود');
+    if (entry.isFolder !== expectsFolder) throw new UploadError(409, 'تغيّر نوع العنصر. حدّث المجلد ثم أعد المحاولة.');
     if (remove) return client.updateEntry(entry.id, { trashed: true });
     const target = targetFolder === folder ? parent : await drivePath(connection, d, targetFolder);
     if (await resolveDriveFile(client, target, targetName)) throw new UploadError(409, 'يوجد عنصر بالاسم نفسه في المجلد المقصود.');

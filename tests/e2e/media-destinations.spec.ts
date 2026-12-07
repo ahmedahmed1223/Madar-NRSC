@@ -208,7 +208,7 @@ test('a mobile admin renames a storage account and configures the archive withou
 
 
 test('opens the dedicated storage explorer and copies a folder on a phone', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const endpoint = '**/api/v1/storage/destinations';
   try {
     await page.route(endpoint, route => route.fulfill({ json: { data: [{

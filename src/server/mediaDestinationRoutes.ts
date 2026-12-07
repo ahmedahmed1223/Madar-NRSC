@@ -14,7 +14,7 @@ import type { AppConfig } from './config';
 import { dropboxDayFolder, mediaUploadPersistence, mimeForName } from './storage';
 import { commitManagedMedia, managedPaths, mediaDestinationPlace, relocateManagedPaths } from './managedMediaDestination';
 import {
-  accessibleDestinations, configuredMediaDestinations, destinationAllowsNewWork, databaseMediaDestinations, linkedMediaAccounts, storeMediaDestinations, changeDestination, isDestinationOperation, repairDriveDestinationRoot, destinationAuditEntity, destinationKinds, destinationBinding, destinationFile, destinationPath, downloadDestination, listDestination, streamDestination,
+  accessibleDestinations, allMediaDestinations, configuredMediaDestinations, destinationAllowsNewWork, databaseMediaDestinations, linkedMediaAccounts, storeMediaDestinations, changeDestination, isDestinationOperation, repairDriveDestinationRoot, destinationAuditEntity, destinationKinds, destinationBinding, destinationFile, destinationPath, downloadDestination, listDestination, streamDestination,
   requireDestination, replaceUploadDefault, updateDestinationWatch, uploadToDestination, watchedFolders, type DestinationKind, type DestinationRecipient, type MediaDestination,
 } from './mediaDestinations';
 
@@ -81,7 +81,8 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
         id: d.id, label: d.label, provider: d.provider, stationId: d.stationId,
         account: mediaDestinationPlace(db, d).account, root: d.root, binding: destinationBinding(d), writable, recommended,
         ...(d.remote.startsWith(nativeStoragePrefix) && { canTrashFolders: true }),
-        ...(d.provider === 'gdrive' && d.root && { canRepairRoot: true }),
+        ...(d.provider === 'gdrive' && d.root && writable && mayManageScope(req, d.stationId) &&
+          auth.can('system.settings') && auth.can('system.storage_destinations_manage') && { canRepairRoot: true }),
         ...(auth.can('system.settings') && d.stationId === ALL_STORAGE_STATIONS && {
           excludedStationIds: d.excludedStationIds, excludedRoleIds: d.excludedRoleIds,
         }),
@@ -216,6 +217,10 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   });
   manage.post('/', async (req, res) => {
     const candidate = await getCandidate(req);
+    const binding = destinationBinding(candidate);
+    if (allMediaDestinations(db).some(item => destinationBinding(item) === binding)) {
+      throw new UploadError(409, 'هذا الحساب والمجلد مربوطان بهذا النطاق بالفعل');
+    }
     if (req.body?.createMissingRoot === true) {
       if (!candidate.writable || candidate.provider !== 'gdrive') throw new UploadError(400, 'يتطلب إنشاء مجلد Drive وجهة تسمح بالكتابة.');
       await repairDriveDestinationRoot(candidate, db);
@@ -230,7 +235,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
         if (!publicStorageAccounts(db).some(account => account.remote === candidate.remote)) throw new UploadError(409, 'حساب التخزين غير متاح');
       }
       storeMediaDestinations(db, rows => {
-        if ([...configuredMediaDestinations(), ...rows].some(item => destinationBinding(item) === destinationBinding(candidate))) {
+        if ([...configuredMediaDestinations(), ...rows].some(item => destinationBinding(item) === binding)) {
           throw new UploadError(409, 'هذا الحساب والمجلد مربوطان بهذا النطاق بالفعل');
         }
         return replaceUploadDefault([...rows, candidate], candidate);
@@ -302,6 +307,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   });
   router.post('/:id/repair-root', requirePermission('system.settings'), requirePermission('system.storage_destinations_manage'), async (req, res) => {
     const destination = requireDestination(db, req.auth!, req.params.id, true);
+    if (!mayManageScope(req, destination.stationId)) throw new UploadError(403, 'نطاق المحطات غير متاح لحسابك');
     await repairDriveDestinationRoot(destination, db);
     audit(req.auth!.user, 'STORAGE_FOLDER_CREATED', destinationAuditEntity, destination.id, 'INFO', destination.root, req.ip);
     res.json({ data: true });
@@ -314,14 +320,18 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     if (operation !== 'mkdir' && !actor.can('media.delete')) throw new UploadError(403, 'صلاحية إدارة ملفات الوجهة مطلوبة');
     const parent = destinationPath(folder);
     const removing = operation.startsWith('delete-') || operation === 'remove-empty-folder';
+    const relocation = operation.startsWith('move-') || operation.startsWith('rename-');
     const isFolder = operation.endsWith('-folder');
-    if (removing && typeof name === 'string' && !name.includes('/') &&
-      managedPaths(db, destination, activityName(parent, name), isFolder).length) {
+    const linked = (removing || relocation) && typeof name === 'string' && !name.includes('/')
+      ? managedPaths(db, destination, activityName(parent, name), isFolder) : [];
+    if (removing && linked.length) {
       throw new UploadError(409, 'الملف أو المجلد مرتبط بمادة في المكتبة. راجع المادة في المكتبة قبل إزالة أصلها.');
     }
+    if (relocation && linked.some(item => item.reference.id !== destination.id)) {
+      throw new UploadError(409, 'توجد مادة في المكتبة مرتبطة بمسار عبر وجهة تخزين أخرى. راجع وجهة المادة في المكتبة.');
+    }
     const { sourcePath, targetPath } = await changeDestination(destination, parent, operation, name, nextName, nextFolder, db);
-    const relocation = operation.startsWith('move-') || operation.startsWith('rename-');
-    if (targetPath && relocation) relocateManagedPaths(db, destination, sourcePath, targetPath, isFolder);
+    if (targetPath && relocation && linked.length) relocateManagedPaths(db, linked, sourcePath, targetPath);
     const action = operation === 'mkdir' ? 'STORAGE_FOLDER_CREATED'
       : removing ? (isFolder ? 'STORAGE_FOLDER_REMOVED' : 'STORAGE_FILE_DELETED')
         : operation.startsWith('copy-') ? 'STORAGE_ENTRY_COPIED'

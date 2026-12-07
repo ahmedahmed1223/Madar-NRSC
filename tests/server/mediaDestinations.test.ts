@@ -326,7 +326,9 @@ it('recommends scoped upload defaults without expanding access or changing desti
 it('exposes FTP destinations and keeps library links intact during file explorer operations', async () => {
   const original = process.env.MADAR_MEDIA_DESTINATIONS!;
   const ftp = remote('ftp-office', 'ftp', 'gaza', true);
-  process.env.MADAR_MEDIA_DESTINATIONS = JSON.stringify([...JSON.parse(original), ftp]);
+  const stationAlias = { ...ftp, id: 'ftp-beirut', stationId: 'beirut' };
+  const folderAlias = { ...ftp, id: 'ftp-nested', stationId: 'beirut', root: 'Newsroom/Folder' };
+  process.env.MADAR_MEDIA_DESTINATIONS = JSON.stringify([...JSON.parse(original), ftp, stationAlias, folderAlias]);
   const source = 'ftp-office:Newsroom';
   fixture.files.set(source, [item('clip.mp4'), { ...item('Folder'), IsDir: true }]);
   fixture.files.set(source + '/Folder', [{ ...item('Nested'), IsDir: true }]);
@@ -351,8 +353,11 @@ it('exposes FTP destinations and keeps library links intact during file explorer
     const reference = { id: 'ftp-office', binding: destinationBinding({ ...ftp, provider: 'ftp' }), folder: '', name: 'clip.mp4' };
     server.db.setMeta(key, JSON.stringify(reference));
     await post(admin, 'delete-file', 'clip.mp4').expect(409);
+    await admin.post(url + '/ftp-beirut/entry').set(headers).send({ operation: 'delete-file', folder: '', name: 'clip.mp4' }).expect(409);
+    await admin.post(url + '/ftp-beirut/entry').set(headers).send({ operation: 'rename-file', folder: '', name: 'clip.mp4', nextName: 'new.mp4' }).expect(409);
     await post(admin, 'move-file', 'clip.mp4', { nextFolder: 'Folder' }).expect(200);
     expect(JSON.parse(server.db.getMeta(key)!)).toEqual({ ...reference, folder: 'Folder' });
+    await admin.post(url + '/ftp-nested/entry').set(headers).send({ operation: 'delete-file', folder: '', name: 'clip.mp4' }).expect(409);
     await post(admin, 'rename-folder', 'Folder', { nextName: 'Moved' }).expect(200);
     expect(JSON.parse(server.db.getMeta(key)!)).toEqual({ ...reference, folder: 'Moved' });
   } finally {

@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { UploadError, ALLOWED_UPLOAD_TYPES } from './uploads';
-import { managedMediaReference, registerManagedDestination } from './managedMediaDestination';
+import { managedNamesInFolder, registerManagedDestination } from './managedMediaDestination';
 import { writeNotification } from './notifications';
 import { stationGroupsOf, stationsOf, stationScope } from '../shared/stations';
 import { ALL_STORAGE_STATIONS, safeFileName, storageDestinationServesStation, STORAGE_DESTINATION_PROVIDERS, type StorageDestinationProvider, type MediaUploadDefaultScope, type StorageDestinationScope } from '../shared/storage';
@@ -383,20 +383,15 @@ export async function pollMediaDestinations(db: NewsroomDatabase) {
           (!same.keywords?.length || watchWordHits(file.name, same.keywords).length);
       });
       if (added.length) {
+        const catalogEnabled = same.catalog && auth.can('system.settings') && auth.can('media.upload') && destinationAllowsNewWork(db, auth, d);
+        const managedNames = catalogEnabled ? managedNamesInFolder(db, d, watch.path) : undefined;
         for (const file of added) {
           const details = destinationChild(watch.path, file.name);
-          if (same.catalog && !previous.has(file.name) && !file.ambiguous && auth.can('system.settings') && auth.can('media.upload') && destinationAllowsNewWork(db, auth, d)) {
+          if (managedNames && !managedNames.has(file.name) && !previous.has(file.name) && !file.ambiguous) {
             const ext = file.name.split('.').pop()?.toLowerCase();
             const mimeType = ext === 'jpeg' ? 'image/jpeg' : Object.entries(ALLOWED_UPLOAD_TYPES).find(([, value]) => value === ext)?.[0];
             const uploadId = 'upl-watch-' + createHash('sha256').update(JSON.stringify([d.id, same.binding, details])).digest('hex').slice(0, 32);
-            // Locally uploaded files carry their existing upload id in the provider filename.
-            const possibleIds = file.name.startsWith('upl-') ? file.name.split('-').slice(0, -1).map((_, index, pieces) => pieces.slice(0, index + 1).join('-')).reverse() : [];
-            const managed = possibleIds.some(id => {
-              const existing = db.getUpload(id);
-              const ref = existing && managedMediaReference(db, existing);
-              return ref?.binding === same.binding && ref.folder === watch.path && ref.name === file.name;
-            });
-            if (mimeType && !managed && !db.getUpload(uploadId)) {
+            if (mimeType && !db.getUpload(uploadId)) {
               const createdAt = new Date().toISOString();
               registerManagedDestination(db, { id: uploadId, storedName: uploadId + '.' + ext, originalName: file.name,
                 sizeBytes: file.size, mimeType, uploadedBy: user.id, createdAt, scope: 'media' },

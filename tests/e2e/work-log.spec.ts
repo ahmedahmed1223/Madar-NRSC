@@ -388,7 +388,7 @@ test('missing work log setup points the employee and manager to their next step'
 
 
 test('work log shows assignments and tasks with their actual statuses on a phone', async ({ browser }, testInfo) => {
-  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     await page.route('**/api/v1/work-log/assignments?view=personal', route => route.fulfill({ json: { data: {
       members: [{ id: 'usr-3', name: 'محرر صحفي', departmentName: 'غرفة التحرير' }],

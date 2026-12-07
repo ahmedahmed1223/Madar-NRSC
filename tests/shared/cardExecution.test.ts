@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardChangeError, type CardActor, type CardContext, type CardStep, type ProductionCard } from '../../src/shared/productionCards';
+import { cardChangeError, mergeCardChanges, type CardActor, type CardContext, type CardStep, type ProductionCard } from '../../src/shared/productionCards';
 import { stampCard } from '../../src/server/cards';
 
 const chief: CardActor = { id: 'manager', canManage: true, canWork: true };
@@ -42,6 +42,9 @@ describe('assignment workflow execution rules', () => {
   it('requires the named assignee to acknowledge and uses a server timestamp', () => {
     const assignment = card([step('reporting', { receiptMinutes: 30, receiptAssignedAt: '2026-11-27T12:00:00Z' })]);
     expect(cardChangeError(assignment, begin(assignment, 'reporting'), reporter, planner)).toContain('تأكيد الاستلام');
+    const completed: ProductionCard = { ...assignment, steps: [{ ...assignment.steps[0], status: 'DONE' }] };
+    expect(cardChangeError(assignment, completed, reporter, planner)).toContain('تأكيد الاستلام');
+    expect(cardChangeError(assignment, completed, chief, planner)).toContain('تأكيد الاستلام');
     const sent = { ...assignment, steps: [{ ...assignment.steps[0], receiptConfirmedAt: '2020-01-01T00:00:00Z' }] };
     expect(cardChangeError(assignment, sent, chief, planner)).toContain('تأكيد الاستلام');
     expect(cardChangeError(assignment, sent, reporter, planner)).toBeNull();
@@ -49,6 +52,19 @@ describe('assignment workflow execution rules', () => {
     const stamped = stampCard(assignment, sent, actor, new Map([[actor.id, actor]]), [], false);
     expect(stamped.steps[0].receiptConfirmedAt).not.toBe(sent.steps[0].receiptConfirmedAt);
     expect(stamped.log?.some(entry => entry.text.includes('تأكد استلام'))).toBe(true);
+    expect(cardChangeError(stamped, { ...stamped, steps: [{ ...stamped.steps[0], status: 'DONE' }] }, reporter, planner)).toBeNull();
+    const reassignedDone: ProductionCard = { ...stamped, steps: [{ ...stamped.steps[0], status: 'DONE', assigneeId: chief.id }] };
+    expect(cardChangeError(stamped, reassignedDone, chief, planner)).toContain('تأكيد الاستلام');
+    expect(cardChangeError(null, completed, chief, planner)).toContain('تأكيد الاستلام');
+  });
+
+  it('does not return a reassigned or already updated assignment step to waiting', () => {
+    const base = card([step('reporting', { status: 'IN_PROGRESS' })]);
+    const waiting = card([step('reporting')]);
+    const reassigned = card([step('reporting', { status: 'IN_PROGRESS', assigneeId: chief.id })]);
+    expect(mergeCardChanges(base, waiting, reassigned)).toBeNull();
+    expect(mergeCardChanges(base, waiting, waiting)).toBeNull();
+    expect(mergeCardChanges(base, waiting, { ...base, title: 'تغطية مع عنوان مختلف' })?.steps[0].status).toBe('TODO');
   });
 
   it('preserves earlier deliveries when a card is cancelled with a reason', () => {

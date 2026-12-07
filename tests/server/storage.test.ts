@@ -755,9 +755,12 @@ it('connects two native Drive accounts and Dropbox, transfers bytes and guards c
   cloud.drive.delete(initialFolder[0]);
   await admin.get(route + '/' + repairTarget).expect(404);
   await editor.post(route + '/' + repairTarget + '/repair-root').set(H).send({}).expect(403);
-  await admin.post(route + '/' + repairTarget + '/repair-root').set(H).send({}).expect(200);
+  await Promise.all(Array.from({ length: 2 }, () =>
+    admin.post(route + '/' + repairTarget + '/repair-root').set(H).send({}).expect(200)));
   await admin.get(route + '/' + repairTarget).expect(200);
-  const restored = [...cloud.drive.entries()].find(([, folder]) => folder.name === 'Today')!;
+  const restoredFolders = [...cloud.drive.entries()].filter(([, folder]) => folder.name === 'Today');
+  expect(restoredFolders).toHaveLength(1);
+  const restored = restoredFolders[0];
   expect(restored[0]).not.toBe(initialFolder[0]);
   expect(restored[1].parents).toEqual(initialFolder[1].parents);
   const secondDestination = await destination(second.body.data.remote, 'أرشيف');
