@@ -20,7 +20,10 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
     await page.route('**/api/v1/media-archive/projects?binding=*', route => route.request().method() === 'POST'
       ? route.fulfill({ status: 201, json: route.request().postDataJSON() }) : route.fulfill({ json: { items: [] } }));
 
-    const sharedClips = [{ id: 'clip-fixture', mediaId: 'id:archive-fixture', label: 'لقطة من الأرشيف', startMs: 0, endMs: 10000 }];
+    const sharedClips = [{ id: 'clip-fixture', mediaId: 'id:archive-fixture', label: 'لقطة من الأرشيف', startMs: 0, endMs: 6000 }];
+    await page.route('**/api/v1/media-archive/materials/*/stream?binding=*', route => route.fulfill({
+      path: 'tests/fixtures/archive-timing.webm', contentType: 'video/webm',
+    }));
     let sharedRevision = 'initial';
     let rejectSave = false;
     await page.route('**/api/v1/media-archive/projects/*?binding=*', route => {
@@ -29,7 +32,7 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
         if (rejectSave) return route.fulfill({ status: 409, json: { code: 'PROJECT_VERSION_CONFLICT' } });
         const input = route.request().postDataJSON();
         expect(input.revision).toBe('initial');
-        expect(input.clips).toEqual([{ ...sharedClips[0], endMs: 8000 }]);
+        expect(input.clips).toEqual([{ ...sharedClips[0], endMs: 5000 }]);
         sharedRevision = 'saved';
         return route.fulfill({ json: { ...input, id, revision: sharedRevision, editable: true } });
       }
@@ -111,15 +114,21 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
     await expect(editor.getByRole('textbox', { name: 'اسم المشروع المشترك' })).toHaveValue('مشروع غرفة الأخبار');
     await expect(page).toHaveURL(/\/media-projects$/);
     expect(page.context().pages()).toHaveLength(1);
+    await seek('2000');
+    await expect(monitor.getByRole('button', { name: 'تعيين نقطة الدخول' })).toBeEnabled();
+    await expect(monitor).toContainText('التقسيم غير متاح في المشروع المشترك حاليًا');
+    await expect(monitor.getByRole('button', { name: 'تقسيم عند المؤشر' })).toHaveCount(0);
+    await expect(clips).toHaveCount(1);
+    await monitor.getByRole('button', { name: 'إيقاف المعاينة' }).click();
     const endTime = editor.getByRole('spinbutton', { name: 'نهاية المقطع 1 بالثواني' });
-    await endTime.fill('8');
+    await endTime.fill('5');
     await editor.getByRole('button', { name: 'حفظ المشروع' }).click();
     await expect(page.getByText('حُفظ المشروع المشترك.', { exact: true })).toBeVisible();
     rejectSave = true;
-    await endTime.fill('7');
+    await endTime.fill('4');
     await editor.getByRole('button', { name: 'حفظ المشروع' }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'تغيّر المشروع لدى زميل' })).toBeVisible();
-    await expect(endTime).toHaveValue('7');
+    await expect(endTime).toHaveValue('4');
   } finally {
     await close();
   }
