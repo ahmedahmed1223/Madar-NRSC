@@ -1,5 +1,7 @@
 import { Archive, Captions, Film, Folder, LockKeyhole, Play, RefreshCcw, X } from 'lucide-react';
 import { apiService } from '../../services/api';
+import { RbacService } from '../../services/rbacService';
+import { AddMediaToProject } from '../media/AddMediaToProject';
 import { confirmDialog } from '../../services/dialogs';
 import { navigateTo } from '../../services/uiEvents';
 import { archiveMediaKind, ArchiveImagePreview, ArchiveThumbnail, type ArchiveMedia } from './ArchiveMediaPreview';
@@ -34,6 +36,18 @@ interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean
 interface Page { items: (Material | Entry)[]; nextCursor: string | null; total?: number; coverage?: string; checkedAt?: string }
 interface Source { id: string; label: string }
 interface Facets { categories: { id: string; label: string }[]; types: string[]; tags: string[] }
+
+function isPlayableArchiveStream(item: ArchiveMedia, title: string): boolean {
+  const kind = archiveMediaKind(item, title);
+  return kind === 'video' || kind === 'audio';
+}
+
+function previewAvailability(item: ArchiveMedia, name: string, canPlay?: boolean): string {
+  const kind = archiveMediaKind(item, name);
+  if (kind === 'image') return item.canThumbnail === false ? 'تفاصيل فقط' : 'معاينة صورة';
+  return canPlay ? 'متاح للتشغيل' : 'تفاصيل فقط';
+}
+
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(base + path, { ...options, headers: { 'X-NRCS-Client': 'web', 'Content-Type': 'application/json' } });
@@ -138,9 +152,15 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   const [end, setEnd] = useState('');
   const preview = useRef<HTMLElement>(null);
   const previewTitle = useId();
+  const previewId = previewTitle + '-panel';
   const previewOpener = useRef<HTMLButtonElement>(null);
   const heading = useId();
   const Title = attach ? 'h2' : 'h1';
+  const canOpenProjects = RbacService.canOpenScreen(apiService.getCurrentUser(), 'media-projects');
+  const chosenKind = chosen ? archiveMediaKind(detail ?? chosen, chosen.title) : undefined;
+  const chosenCanPlay = detail?.canPlay ?? chosen?.canPlay;
+  const sourceLabel = mode === 'storage' ? sources.find(item => item.id === source)?.label || 'مصدر التخزين' : 'فهرس الأرشيف';
+
   const dateInvalid = mode === 'materials' && !!from && !!to && from > to;
   const filtersActive = mode !== 'storage' && (state !== 'all' || (mode === 'materials' && !!(category || tag || type || from || to)));
   const inputHint = mode === 'storage' ? 'اسم ملف أو مجلد' : mode === 'transcripts' ? 'عبارة من التفريغ' : 'عنوان المادة أو وسمها';
@@ -325,11 +345,14 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
       </nav>}
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <h2 className="font-bold text-slate-900">{mode === 'storage' ? 'محتويات التخزين' : 'النتائج'}</h2>
       <p role="status" className="text-sm text-slate-700">
         {pending ? (mode === 'storage' && !query ? 'جارٍ تحميل المجلد…' : 'جارٍ البحث…') :
           page && (mode === 'storage' && storageType !== 'all' ? `عرض ${visibleItems.length} من ${page.items.length} في الصفحة` :
             typeof page.total === 'number' ? `عدد النتائج ${page.total}` : `${page.items.length} عنصرًا في الصفحة`)}
       </p>
+      </div>
       {mode === 'materials' && <label className="flex flex-wrap items-center gap-2 text-sm text-slate-800">عدد النتائج في الصفحة
         <select className={field} value={limit} onChange={event => { first(); setLimit(event.target.value); }}>
           <option value="12">12</option><option value="24">24</option><option value="48">48</option>
@@ -351,70 +374,103 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
       لا توجد عناصر من النوع المحدد في هذه الصفحة.
     </p>}
     {mode === 'transcripts' && query.length < 2 && <p>أدخل حرفين على الأقل للبحث في التفريغ.</p>}
-    <div className={'grid min-w-0 items-start gap-4' + (chosen && !!visibleItems.length ? ' @3xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]' : '')}>
+    <div className={'grid min-w-0 items-start gap-4' + (chosen && !!visibleItems.length ? ' @3xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] @7xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]' : '')}>
+    <div className="min-w-0 space-y-2">
     {!!visibleItems.length && <ul aria-label="نتائج الأرشيف" className="min-w-0 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
-      {visibleItems.map(item => 'kind' in item ? <li key={item.id} className={'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-3 @xl:flex' + (chosen?.id === item.id ? ' bg-blue-50' : '')}>
+      {visibleItems.map(item => 'kind' in item ? <li key={item.id} className={'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-3 py-2 @xl:flex' + (chosen?.id === item.id ? ' bg-blue-50' : '')}>
         {item.kind === 'folder' ? <span className="grid h-12 w-20 shrink-0 place-items-center rounded-md bg-slate-100 text-slate-500"><Folder size={20} aria-hidden="true" /></span> :
           <ArchiveThumbnail key={item.id} src={thumbnailFor(item.material ?? item, item.material?.materialId ?? item.id, !item.material)}
             kind={archiveMediaKind(item.material ?? item, item.name)} />}
         <span className="min-w-0 flex-1 wrap-anywhere font-semibold">{item.name}
           {item.relativePath !== item.name && <small className="block font-normal text-slate-600" dir="auto">{item.relativePath}</small>}
         </span>
-        <span className="text-xs text-slate-600">{item.kind === 'folder' ? 'مجلد' : item.material ? 'مسجّل في الأرشيف' : 'غير مسجّل'}</span>
-        <button type="button" className={button + ' justify-self-end'} onClick={event => {
+        <div className="grid gap-0.5 text-xs text-slate-600">
+          <span>{item.kind === 'folder' ? 'مجلد' : item.material ? 'مسجّل في الأرشيف' : 'غير مسجّل'}</span>
+          {item.kind !== 'folder' && <span>{previewAvailability(item.material ?? item, item.name,
+            item.material?.canPlay ?? Boolean(caps.play && (item.canPlay ?? isPlayableArchiveStream(item, item.name))))}</span>}
+        </div>
+        <button type="button" className={button + ' justify-self-end'}
+          aria-expanded={item.kind === 'folder' ? undefined : chosen?.id === (item.material?.materialId ?? item.id)}
+          aria-controls={chosen?.id === (item.material?.materialId ?? item.id) ? previewId : undefined} onClick={event => {
           if (item.kind === 'folder') browseFolder([...folders, item]);
           else if (item.material) openMaterial(item.material, event.currentTarget);
           else {
             const mediaKind = archiveMediaKind(item, item.name);
-            const playable = mediaKind === 'audio' || mediaKind === 'video';
+            const playable = isPlayableArchiveStream(item, item.name);
             open({ ...item, title: item.name, storage: true, mediaKind,
               canPlay: Boolean(caps.play && (item.canPlay ?? playable)), startMs: null, endMs: null }, event.currentTarget);
           }
         }}>{item.kind === 'folder' ? <><Folder size={15} aria-hidden="true" />فتح المجلد</> : <><Film size={15} aria-hidden="true" />معاينة</>}</button>
-      </li> : <li key={item.materialId} className={'space-y-2 p-3' + (chosen?.id === item.materialId ? ' bg-blue-50' : '')}>
+      </li> : <li key={item.materialId} className={'space-y-2 px-3 py-2' + (chosen?.id === item.materialId ? ' bg-blue-50' : '')}>
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 @xl:flex">
           <ArchiveThumbnail src={thumbnailFor(item, item.materialId)} kind={archiveMediaKind(item, item.title)} />
           <span className="min-w-0 flex-1 wrap-anywhere font-semibold">{item.title}</span>
-          <span className="text-xs text-slate-600">{item.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</span>
-          <button type="button" className={button + ' justify-self-end'} onClick={event => openMaterial(item, event.currentTarget)}>التفاصيل والمعاينة</button>
+          <div className="grid gap-0.5 text-xs text-slate-600">
+            <span>{item.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</span>
+            <span>{previewAvailability(item, item.title, item.canPlay)}</span>
+          </div>
+          <button type="button" className={button + ' justify-self-end'} aria-expanded={chosen?.id === item.materialId}
+            aria-controls={chosen?.id === item.materialId ? previewId : undefined} onClick={event => openMaterial(item, event.currentTarget)}>التفاصيل والمعاينة</button>
         </div>
         {item.matches?.map((match, i) => <div key={i} className="space-y-1 rounded bg-slate-50 p-2">
           <p className="text-sm">{match.text}</p>
           {match.startMs == null ? <span className="text-sm">التوقيت غير متاح</span> :
-            <button type="button" className={button} onClick={event => openMaterial(item, event.currentTarget, match.startMs)}>تشغيل من {match.startMs / 1000} ث</button>}
+            <button type="button" className={button} onClick={event => openMaterial(item, event.currentTarget, match.startMs)}>
+              {item.canPlay ? 'تشغيل من ' + match.startMs / 1000 + ' ث' : 'عرض نتيجة التفريغ'}
+            </button>}
         </div>)}
       </li>)}
     </ul>}
-    {chosen && <section ref={preview} aria-labelledby={previewTitle} tabIndex={-1}
-      className="min-w-0 scroll-mt-4 space-y-3 rounded-xl border border-slate-200 bg-white p-3 focus-visible:outline-2 focus-visible:outline-blue-600 sm:p-4">
+    {(history.length > 0 || page?.nextCursor) && <nav className="flex flex-wrap items-center gap-2" aria-label="صفحات نتائج الأرشيف">
+      {history.length > 0 && <button type="button" className={button} onClick={() => { setCursor(history.at(-1) || ''); setHistory(history.slice(0, -1)); }}>الصفحة السابقة</button>}
+      {(history.length > 0 || page?.nextCursor) && <span className="text-sm text-slate-700">صفحة {history.length + 1}</span>}
+      {page?.nextCursor && <button type="button" className={button} onClick={() => { setHistory([...history, cursor]); setCursor(page.nextCursor || ''); }}>الصفحة التالية</button>}
+    </nav>}
+    </div>
+    {chosen && <section id={previewId} ref={preview} aria-labelledby={previewTitle} tabIndex={-1}
+      className={'min-w-0 scroll-mt-4 space-y-3 rounded-xl border border-slate-200 bg-white p-3 focus-visible:outline-2 focus-visible:outline-blue-600 sm:p-4' +
+        (!attach && visibleItems.length ? ' @3xl:sticky @3xl:top-[calc(var(--workspace-toolbar-height)+0.75rem)] @3xl:max-h-[calc(100dvh-var(--workspace-toolbar-height)-2rem)] @3xl:overflow-y-auto' : '')}>
       <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-2">
-        <h3 id={previewTitle} className="min-w-0 self-center wrap-anywhere font-bold" dir="auto">{chosen.title}</h3>
+        <div className="min-w-0">
+          <h3 id={previewTitle} className="wrap-anywhere font-bold" dir="auto">{chosen.title}</h3>
+          <p className="wrap-anywhere text-xs text-slate-600">{sourceLabel} · {previewAvailability(detail ?? chosen, chosen.title, chosenCanPlay)}</p>
+        </div>
         <button type="button" className={button + ' size-11 shrink-0 p-0'} aria-label="إغلاق المعاينة" title="إغلاق المعاينة" onClick={closePreview}>
           <X size={18} aria-hidden="true" />
         </button>
       </div>
       {detail?.summary && <p className="wrap-anywhere text-sm text-slate-700">{detail.summary}</p>}
       {!chosen.storage && detail && <p className="text-sm">{detail.state === 'archived' ? 'مؤرشفة' : 'نشطة'}</p>}
-      {archiveMediaKind(detail ?? chosen, chosen.title) === 'image'
-        ? chosen.canThumbnail === false
+      {chosenKind === 'image'
+        ? (detail?.canThumbnail ?? chosen.canThumbnail) === false
           ? <p className="text-sm text-slate-700">لا تتوفر معاينة لهذه الصورة من مصدر التخزين.</p>
           : <ArchiveImagePreview key={chosen.id} title={chosen.title} src={base + pathFor(chosen) + '/thumbnail'} />
-        : (detail?.canPlay ?? chosen.canPlay)
+        : chosenCanPlay
           ? <ClipPlayer key={chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
             item={{ ...chosen, mediaKind: detail?.mediaKind ?? chosen.mediaKind, ...previewRange }} onDuration={setDuration} />
           : <div role="status" className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-800">
             {caps.play === false && <LockKeyhole size={16} className="mt-0.5 shrink-0" aria-hidden="true" />}
-            <p>{archiveMediaKind(detail ?? chosen, chosen.title) === 'other'
+            <p>{chosenKind === 'other'
               ? 'لا تتوفر معاينة لهذه الصيغة في الأرشيف.'
               : caps.play === false
                 ? 'حسابك يستطيع تصفّح الأرشيف. تشغيل الفيديو والصوت يتطلب صلاحية من مدير الأرشيف.'
                 : 'مصدر التخزين لا يتيح تشغيل هذا الملف. قد تختلف الصلاحية أو الصيغة من ملف إلى آخر.'}</p>
           </div>}
-      {!attach && chosen.canPlay && !chosen.storage && detail && caps.binding && <button type="button" className={button}
-        onClick={() => navigateTo.emit('/media-projects/' + encoded('archive:' + caps.binding + ':' + chosen.id))}>
-        <Film size={15} aria-hidden="true" />إضافة إلى مشروع مونتاج
-      </button>}
-      {!attach && chosen.canPlay && !chosen.storage && detail && <ArchiveFocusLink key={chosen.id} materialId={chosen.id} />}
+      {!attach && !chosen.storage && detail && (chosen.canPlay || chosenCanPlay && canOpenProjects && caps.binding) && (
+        <div role="group" aria-label="إجراءات مادة الأرشيف" className="flex min-w-0 flex-wrap items-start gap-2 border-t border-slate-200 pt-2 [&>div:has(form)]:basis-full">
+          {canOpenProjects && chosenCanPlay && caps.binding && <>
+            {chosenKind !== 'image' && <AddMediaToProject key={'private-project:' + chosen.id}
+              source={{ source: 'archive', mediaId: chosen.id, label: chosen.title.slice(0, 300), binding: caps.binding }}
+              durationSeconds={duration === undefined && chosen.durationMs !== undefined ? chosen.durationMs / 1000 : duration}
+              startAtMs={chosen.startMs ?? undefined} actionLabel="إلحاق بمشروع خاص" />}
+            <button type="button" className={button}
+              onClick={() => navigateTo.emit('/media-projects/' + encoded('archive:' + caps.binding + ':' + chosen.id))}>
+              <Film size={15} aria-hidden="true" />فتح في مساحة المونتاج
+            </button>
+          </>}
+          {chosen.canPlay && <ArchiveFocusLink key={'focus:' + chosen.id} materialId={chosen.id} />}
+        </div>
+      )}
       {attach && chosen.canPlay && !chosen.storage && <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-1 text-sm">البداية بالثواني<input className={field} type="number" min="0" step=".001" value={start} onChange={e => setStart(e.target.value)} /></label>
         <label className="flex flex-col gap-1 text-sm">النهاية بالثواني<input className={field} type="number" min="0" step=".001" value={end} onChange={e => setEnd(e.target.value)} /></label>
@@ -427,11 +483,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
       {detailNotice && <p role="alert" className="text-sm text-rose-700">{detailNotice}</p>}
     </section>}
     </div>
-    <div className="flex flex-wrap items-center gap-2">
-      {history.length > 0 && <button type="button" className={button} onClick={() => { setCursor(history.at(-1) || ''); setHistory(history.slice(0, -1)); }}>الصفحة السابقة</button>}
-      {(history.length > 0 || page?.nextCursor) && <span className="text-sm text-slate-700">صفحة {history.length + 1}</span>}
-      {page?.nextCursor && <button type="button" className={button} onClick={() => { setHistory([...history, cursor]); setCursor(page.nextCursor || ''); }}>الصفحة التالية</button>}
-    </div>
+
   </section>;
 }
 

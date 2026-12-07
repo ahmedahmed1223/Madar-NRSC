@@ -224,12 +224,9 @@ test('standalone WORK_EXECUTOR completes news-linked task with gates, work/uploa
 
       // Open Tasks view and click the assigned task to open TaskDetailDrawer
       await executor.page.getByRole('button', { name: 'متابعة مهامي المفتوحة' }).click();
-      await expect(executor.page).toHaveURL(/\/tasks$/);
-      // A six-hour deadline can fall tomorrow in the station's timezone.
-      await executor.page.getByRole('button', { name: /^الفلاتر/ }).click();
-      await executor.page.locator('#tasks-period').selectOption('ALL', { timeout: 10_000 });
-      await executor.page.getByRole('button', { name: 'عرض النتائج', exact: true }).click();
-      await executor.page.getByRole('button', { name: 'فتح ' + taskTitle, exact: true }).click();
+      await expect(executor.page).toHaveURL(url => url.pathname === '/tasks' && url.searchParams.get('queue') === 'mine');
+      await expect(executor.page.getByRole('group', { name: 'نطاق قائمة المهام' })).toBeVisible();
+      await executor.page.getByRole('button', { name: 'التفاصيل والتسليم: ' + taskTitle, exact: true }).click({ timeout: 10_000 });
 
       const drawer = executor.page.getByTestId('task-detail-drawer');
       await expect(drawer).toBeVisible();

@@ -1,14 +1,17 @@
 import { expect, test } from '@playwright/test';
 import { openNav, signIn } from './helpers';
 
-test('saves an ordered private rough cut and opens an authorized shared archive project', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+test('saves an ordered private rough cut and opens an authorized shared archive project', async ({ browser }, testInfo) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const media = ['مقدمة التصوير', 'ختام التقرير'].map((title, index) => ({
       c: 'media', id: 'rough-fixture-' + index, op: 'upsert', d: {
         title, fileName: title + '.mp4', url: 'https://media.example.test/rough-' + index + '.mp4',
         mediaType: 'VIDEO', durationSeconds: 20, tags: [],
       },
+    }));
+    await page.route('https://media.example.test/rough-*.mp4', route => route.fulfill({
+      path: 'tests/fixtures/archive-timing.webm', contentType: 'video/webm',
     }));
     const response = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: media } });
     expect((await response.json()).results.every((result: { ok: boolean }) => result.ok)).toBe(true);
@@ -55,6 +58,51 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
     await expect(clips.first()).toContainText('ختام التقرير');
     await expect(page.getByRole('spinbutton', { name: 'نهاية المقطع 2 بالثواني' })).toHaveValue('8');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    const monitor = page.getByRole('region', { name: 'معاينة المونتاج' });
+    const track = page.getByRole('region', { name: 'الخط الزمني', exact: true });
+    await expect(track).toContainText('0:28');
+    const firstEnd = page.getByRole('spinbutton', { name: 'نهاية المقطع 1 بالثواني' });
+    await firstEnd.fill('5');
+    const playhead = track.getByRole('slider', { name: 'موضع التشغيل في الخط الزمني' });
+    const seek = (position: string) => playhead.evaluate((element, value) => {
+      const control = element as HTMLInputElement;
+      const assign = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      assign.call(control, value);
+      control.dispatchEvent(new Event('input', { bubbles: true }));
+    }, position);
+    await seek('2000');
+    await expect(monitor.getByRole('button', { name: 'تقسيم عند المؤشر' })).toBeEnabled();
+    await monitor.getByRole('button', { name: 'تقسيم عند المؤشر' }).click();
+    await expect(clips).toHaveCount(3);
+    await expect(firstEnd).toHaveValue('2');
+    await track.getByRole('button', { name: 'تراجع عن تعديل المقاطع' }).click();
+    await expect(clips).toHaveCount(2);
+    await expect(firstEnd).toHaveValue('5');
+    await track.getByRole('button', { name: 'إعادة تعديل المقاطع' }).click();
+    await expect(clips).toHaveCount(3);
+    await track.getByRole('button', { name: 'تراجع عن تعديل المقاطع' }).click();
+    await expect(clips).toHaveCount(2);
+    await seek('2000');
+    await monitor.getByRole('button', { name: 'تعيين نقطة الدخول' }).click();
+    await expect(page.getByRole('spinbutton', { name: 'بداية المقطع 1 بالثواني' })).toHaveValue('2');
+    await track.getByRole('button', { name: 'تراجع عن تعديل المقاطع' }).click();
+    const source = track.getByRole('button', { name: 'تشغيل المقطع 1 من الخط الزمني' });
+    const destination = track.getByRole('button', { name: 'تشغيل المقطع 2 من الخط الزمني' });
+    const destinationBox = (await destination.boundingBox())!;
+    await source.dragTo(destination, { targetPosition: { x: destinationBox.width - 8, y: destinationBox.height / 2 } });
+    await expect(clips.first()).toContainText('مقدمة التصوير');
+    await track.getByRole('button', { name: 'تراجع عن تعديل المقاطع' }).click();
+    await expect(clips.first()).toContainText('ختام التقرير');
+    for (const width of [390, 1920, 2560]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1080 });
+      await track.getByRole('button', { name: 'تشغيل المقطع 1 من الخط الزمني' }).click();
+      await expect(monitor.getByText('ختام التقرير', { exact: false }).first()).toBeVisible();
+      expect(await page.locator('#app-main').evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(2);
+      await page.screenshot({ path: testInfo.outputPath('montage-' + width + '.png') });
+      await monitor.getByRole('button', { name: 'إيقاف المعاينة' }).click();
+    }
+    await firstEnd.fill('20');
+    await page.setViewportSize({ width: 390, height: 844 });
 
     await page.getByRole('button', { name: 'مشروع مشترك جديد' }).click();
     await page.getByRole('textbox', { name: 'اسم المشروع المشترك' }).fill('مشروع غرفة الأخبار');
@@ -78,7 +126,7 @@ test('saves an ordered private rough cut and opens an authorized shared archive 
 });
 
 test('cancel closes private and shared project creation without saving', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const projects = async () => {
     const response = await page.request.get('/api/v1/media-projects');
     expect(response.ok()).toBe(true);
@@ -114,7 +162,7 @@ test('cancel closes private and shared project creation without saving', async (
     await expect(privateForm).toHaveCount(0);
     expect(await projects()).toEqual(before);
 
-    const shared = page.getByRole('region', { name: 'مشاريع MediaDB' });
+    const shared = page.getByRole('region', { name: 'مشاريع الأرشيف المشتركة' });
     await shared.getByRole('button', { name: 'مشروع مشترك جديد' }).click();
     const sharedTitle = shared.getByRole('textbox', { name: 'اسم المشروع المشترك' });
     await sharedTitle.fill('مشروع مشترك سيُلغى');
@@ -122,5 +170,53 @@ test('cancel closes private and shared project creation without saving', async (
     await confirm.getByRole('button', { name: 'تجاهل التغييرات' }).click();
     await expect(sharedTitle).toHaveCount(0);
     expect(createdOnArchive).toBe(0);
+  } finally { await close(); }
+});
+
+test('adds a library excerpt to a versioned private project without losing filtered results', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const headers = { 'X-NRCS-Client': 'web' };
+  const project = '/api/v1/media-projects/library-excerpt-project';
+  const id = 'library-excerpt-fixture';
+  const title = 'مادة المراجعة الميدانية';
+  try {
+    const saved = await page.request.put(project, { headers, data: { title: 'مونتاج المساء الميداني', version: 0, clips: [] } });
+    expect(saved.ok()).toBe(true);
+    const media = await page.request.post('/api/v1/data/sync', { headers, data: { ops: [{
+      c: 'media', id, op: 'upsert', d: { title, fileName: title + '.mp4',
+        url: 'https://media.example.test/excerpt.mp4', mediaType: 'VIDEO', durationSeconds: 12, tags: ['ميداني'] },
+    }] } });
+    expect((await media.json()).results[0].ok).toBe(true);
+    await page.goto('/media');
+    const views = page.getByRole('group', { name: 'طريقة عرض المواد' });
+    await views.getByRole('button', { name: 'عرض القائمة' }).click();
+    await page.reload();
+    await expect(views.getByRole('button', { name: 'عرض القائمة' })).toHaveAttribute('aria-pressed', 'true');
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const search = page.getByRole('searchbox', { name: /البحث في مكتبة الوسائط/ });
+    await search.fill(title);
+    const tile = page.getByRole('button', { name: 'معاينة المادة: ' + title, exact: true });
+    await tile.click();
+    const preview = page.getByRole('dialog', { name: 'معاينة المادة: ' + title, exact: true });
+    await preview.getByRole('button', { name: 'إضافة إلى مشروع مونتاج', exact: true }).click({ timeout: 4000 });
+    const editor = preview.getByRole('form', { name: 'إضافة مقطع إلى مشروع خاص' });
+    await editor.getByRole('combobox', { name: 'المشروع الخاص' }).selectOption('library-excerpt-project');
+    await editor.getByRole('spinbutton', { name: 'البداية بالثواني' }).fill('2');
+    await editor.getByRole('spinbutton', { name: 'النهاية بالثواني' }).fill('7');
+    const changed = await page.request.put(project, { headers, data: { title: 'مونتاج المساء الميداني', version: 1, clips: [] } });
+    expect(changed.ok()).toBe(true);
+    await editor.getByRole('button', { name: 'إضافة المقطع', exact: true }).click();
+    await expect(editor.getByRole('alert')).toContainText('تغيّر المشروع');
+    await editor.getByRole('button', { name: 'إعادة تحميل المشاريع' }).click();
+    await expect(editor.getByRole('spinbutton', { name: 'النهاية بالثواني' })).toHaveValue('7');
+    await editor.getByRole('button', { name: 'إضافة المقطع', exact: true }).click();
+    await expect(preview.getByRole('status').filter({ hasText: 'أُضيف المقطع إلى «مونتاج المساء الميداني».' })).toBeVisible();
+    const list = await (await page.request.get('/api/v1/media-projects')).json();
+    expect(list.items.find((entry: { id: string }) => entry.id === 'library-excerpt-project')).toMatchObject({
+      version: 3, clips: [{ mediaId: id, source: 'library', startMs: 2000, endMs: 7000 }],
+    });
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveValue(title);
+    await expect(tile).toBeFocused();
   } finally { await close(); }
 });

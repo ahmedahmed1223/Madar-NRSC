@@ -403,7 +403,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {...(isSmallScreen && !isMobileOpen ? { inert: true, 'aria-hidden': true } : {})}
         {...(isSmallScreen && isMobileOpen ? { role: 'dialog', 'aria-modal': true } : {})}
         className={`theme-fixed bg-slate-950 text-slate-300 border-s border-white/5 flex shrink-0 flex-col transition-transform duration-200 ease-out select-none
-          fixed inset-y-0 start-0 z-50 lg:relative lg:z-20
+          fixed inset-y-0 start-0 z-50 lg:relative lg:z-20 lg:transition-none
           ${isMobileOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full lg:translate-x-0'}
           ${isCollapsed ? 'w-16' : 'w-64 sm:w-72 lg:w-56 2xl:w-64'} max-w-[calc(100vw-3rem)]
         `}

@@ -9,7 +9,9 @@ import { CgError, CgFields, CgIconButton, CgPager, CgReorderButtons, CgTitle, cg
 import { CgUrgentPlayback, type CgUrgentLive, type CgUrgentPlaybackState } from './CgUrgentPlayback';
 import { CgUrgentRowTiming, CgUrgentTiming } from './CgUrgentTiming';
 import { verifyManualUrgent } from './cgUrgentTimer';
-import { type CgUrgentAir } from './CgUrgentOnAir';
+import { airReadingIsFresh, type CgUrgentAir } from './CgUrgentOnAir';
+import { CgBulkSelection, cgPartialDeletion, confirmCgDeletion, readCgSelectionPages, updateCgSelection, useCgRowSelection } from './CgBulkSelection';
+import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { CgUrgentManual, type UrgentManualMode } from './CgUrgentManual';
 
 type Edit = { id?: string; revision: number; values: Record<string, string>; enabled: boolean; liveReview?: string };
@@ -53,19 +55,36 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const canReplace = (review: string | undefined) => !review || (knownAir && currentLive?.review === review && !playback.data?.run);
   const aired = (item: CgItem) => (!board.error && item.state === 'on_air') ||
     (!!item.id && knownAir && !playback.data?.run && currentLive?.itemId === item.id);
-  const rows = (board.data?.items ?? []).map((item, index) => ({
-    item, index, rank: item.position ?? (!search ? (board.data?.page ?? 0) * 20 + index + 1 : undefined),
-  })).filter(({ item }) => {
-    if (inlineEdit?.id && item.id === inlineEdit.id) return true;
+  const matchesFilter = (item: CgItem) => {
     if (filter === 'ENABLED') return enabledUrgent(item);
     if (filter === 'DISABLED') return !enabledUrgent(item);
     if (filter === 'LIVE') return aired(item);
     if (filter === 'SELECTED') return !!item.id && selected.includes(item.id);
     return true;
-  });
+  };
+  const rows = (board.data?.items ?? []).map((item, index) => ({
+    item, index, rank: item.position ?? (!search ? (board.data?.page ?? 0) * 20 + index + 1 : undefined),
+  })).filter(({ item }) => (inlineEdit?.id && item.id === inlineEdit.id) || matchesFilter(item));
   if (sort !== 'sequence') rows.sort((a, b) => (sort === 'title-asc' ? 1 : -1) * a.item.title.localeCompare(b.item.title, 'ar') || a.index - b.index);
   const availableIds = rows.flatMap(({ item }) => item.id && enabledUrgent(item) ? [item.id] : []);
   const allVisibleSelected = availableIds.length > 0 && availableIds.every(id => selected.includes(id));
+
+  const revision = board.data?.revision;
+  const deleteScope = revision == null ? undefined : JSON.stringify([revision, search, filter]);
+  const deletion = useCgRowSelection<string>(deleteScope);
+  const uncertainAir = linked && (!airReadingIsFresh(onAir.data) || Boolean(onAir.data?.tracked && !currentLive?.itemId));
+  const deleteDisabled = Boolean(edit || rowTiming || command.busy || airCommand.busy || manualItem || board.error || !knownAir || playback.data?.run || uncertainAir);
+  const deletionKeys = (items: CgItem[]) => items.flatMap(item => item.id && matchesFilter(item) && !aired(item) ? [item.id] : []);
+  const visibleDeletionKeys = deletionKeys(board.data?.items ?? []);
+  const collect = (version: number) => readCgSelectionPages(version, async index => {
+    const snapshot = await apiFetch<CgPage>(bridgePath(station.id, cgPagePath('/urgent', index, search)), { cache: 'no-store' });
+    return { ...snapshot, rows: snapshot.items };
+  }, deletionKeys);
+  const selectAllForDeletion = () => command.run(async () => {
+    if (deleteDisabled || revision == null) return;
+    try { deletion.setSelected(await collect(revision)); }
+    catch (error) { await board.refresh(); throw error; }
+  });
 
   const hide = (target: CgUrgentLive) => airCommand.run(async () => {
     if (!hideable || hideable.review !== target.review || command.busy) return;
@@ -104,40 +123,38 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
     }
   });
   const [deleteNotice, setDeleteNotice] = useState('');
-  const removeSaved = (all: boolean) => command.run(async () => {
-    if (!editable || edit || !knownAir || playback.data?.run) return;
-    const ids = new Set<string>();
-    let revision = board.data!.revision!;
-    let pages = 1;
-    for (let index = 0; index < pages; index++) {
-      const snapshot = await apiFetch<CgPage>(bridgePath(station.id, cgPagePath('/urgent', index)), { cache: 'no-store' });
-      if (snapshot.revision !== revision || snapshot.page !== index) throw new Error('تغيّر الجدول. حدّثه وراجع الاختيار.');
-      pages = snapshot.pageCount;
-      for (const item of snapshot.items) {
-        if (item.id && !aired(item) && (all || selected.includes(item.id))) ids.add(item.id);
-      }
-    }
-    if (!ids.size) { setDeleteNotice('لا توجد عواجل محفوظة قابلة للحذف ضمن الاختيار.'); return; }
-    if (!await confirmDialog({ title: 'حذف العواجل المحفوظة؟', message: 'سيُحذف ' + ids.size + ' من الجدول. العاجل المعروض مستثنى.', confirmLabel: 'تأكيد الحذف', danger: true })) return;
+  const removeSaved = (ids: string[]) => command.run(async () => {
+    if (!editable || deleteDisabled || revision == null || !ids.length) return;
+    const title = 'حذف من العواجل المحفوظة؟';
+    if (!await confirmCgDeletion(title, station.name, ids.length, 'الحذف من جدول العواجل المحفوظة.')) return;
+    setDeleteNotice('');
+    let version = revision;
     let confirmed = 0;
     try {
       for (const id of ids) {
-        const [manualState, playState] = await Promise.all([
+        const [manualState, playState, observed] = await Promise.all([
           apiFetch<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), { cache: 'no-store' }),
           apiFetch<CgUrgentPlaybackState>(bridgePath(station.id, '/urgent/playback'), { cache: 'no-store' }),
+          linked ? apiFetch<CgUrgentAir>(bridgePath(station.id, '/urgent/on-air'), { cache: 'no-store' }) : undefined,
         ]);
-        if (manualState.live?.itemId === id || playState.run) throw new Error('تغيّرت حالة الهواء. راجع الجدول مجددًا.');
-        const result = await cgCommand<{ id: string; revision: number }>(station.id, '/urgent', { action: 'remove', revision, id });
-        if (result.id !== id || !Number.isInteger(result.revision) || result.revision <= revision) throw new Error('لم يؤكد الجسر نسخة الجدول الجديدة.');
-        revision = result.revision;
+        if (manualState.live?.itemId === id || playState.run || linked &&
+          (!airReadingIsFresh(observed) || Boolean(observed?.tracked && !manualState.live?.itemId))) {
+          throw new Error('تغيّرت حالة الهواء. راجع الجدول مجددًا.');
+        }
+        const result = await cgCommand<{ id: string; revision: number }>(station.id, '/urgent', { action: 'remove', revision: version, id });
+        if (result.id !== id || !Number.isInteger(result.revision) || result.revision <= version) throw new Error('لم يؤكد الجسر نسخة الجدول الجديدة.');
+        version = result.revision;
         confirmed++;
         setSelected(previous => previous.filter(item => item !== id));
       }
       setDeleteNotice('تم حذف ' + confirmed + ' من العواجل المحفوظة.');
       setPage(0);
     } catch (error) {
-      throw new Error('تأكّد حذف ' + confirmed + ' من ' + ids.size + '. ' + (error instanceof Error ? error.message : 'حدّث الجدول.'));
-    } finally { await Promise.all([board.refresh(), refreshAir()]); }
+      throw cgPartialDeletion(error, confirmed, ids.length);
+    } finally {
+      deletion.setSelected([]);
+      await Promise.all([board.refresh(), refreshAir()]);
+    }
   });
   const closeEdit = () => {
     setEdit(null);
@@ -172,24 +189,20 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
       onStarted={ids => setSelected(current => current.filter(id => !ids.includes(id)))} />
     <CgError error={airCommand.error} />
     <section className={cgPanel + ' @container'}>
-      <CgTitle title="إدارة العواجل" note={board.data && board.data.total + ' في القائمة'}>
+      <CgTitle title="العواجل المحفوظة" note={board.data && board.data.total + ' في القائمة'}>
         <CgIconButton icon={RefreshCw} label="تحديث الجدول" onClick={() => void board.refresh()} />
         {editable && <button type="button" className={cgPrimary} disabled={!!edit || !editFields.length || command.busy || Boolean(board.error)} onClick={event => openEdit(undefined, undefined, event.currentTarget)}>إضافة عاجل</button>}
       </CgTitle>
-      {editable && boardReady && <div className={cgRow}>
-        <button className={cgButton} disabled={!!edit || command.busy || !selected.length || !knownAir || !!playback.data?.run} onClick={() => void removeSaved(false)}>حذف العواجل المحددة ({selected.length})</button>
-        <button className={cgButton} disabled={!!edit || command.busy || !knownAir || !!playback.data?.run} onClick={() => void removeSaved(true)}>حذف كل العواجل المحفوظة</button>
-      </div>}
       {deleteNotice && <p role="status">{deleteNotice}</p>}
       <div className="grid gap-2 border-y border-slate-200 bg-slate-50 p-2 @4xl:grid-cols-[minmax(0,1fr)_auto] @4xl:items-end">
         <form className="flex min-w-0 gap-2" onSubmit={event => { event.preventDefault(); setSearch(term.trim()); setPage(0); }}>
           <input aria-label="بحث العواجل" type="search" className={cgInput + ' max-w-sm'} placeholder="ابحث عن عنوان أو نص عاجل"
-            maxLength={120} disabled={!!inlineEdit} value={term} onChange={event => setTerm(event.target.value)} />
-          <button className={cgButton} disabled={!!inlineEdit}>بحث</button>
+            maxLength={120} disabled={!!inlineEdit || command.busy} value={term} onChange={event => setTerm(event.target.value)} />
+          <button className={cgButton} disabled={!!inlineEdit || command.busy}>بحث</button>
         </form>
         <div className="grid min-w-0 grid-cols-2 items-end gap-2 @2xl:grid-cols-[minmax(0,11rem)_minmax(0,11rem)_auto]">
           <label className="grid min-w-0 gap-1 text-xs font-semibold">حالة الصف في هذه الصفحة
-            <select className={cgInput} disabled={!!inlineEdit} value={filter} onChange={event => setFilter(event.target.value as StatusFilter)}>
+            <select className={cgInput} disabled={!!inlineEdit || command.busy} value={filter} onChange={event => setFilter(event.target.value as StatusFilter)}>
               {statusFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
@@ -224,6 +237,13 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
         </button>}
         {selected.length > 0 && <button type="button" className={cgButton} disabled={!!inlineEdit} onClick={() => setSelected([])}>مسح التحديد</button>}
       </div>}
+      {editable && (boardReady || deletion.selected.length > 0) && <CgBulkSelection pageKeys={visibleDeletionKeys}
+        selected={deletion.selected} onSelect={deletion.setSelected} disabled={deleteDisabled} busy={command.busy}
+        reason={playback.data?.run ? 'يتاح الحذف بعد انتهاء دورة العواجل.' : !knownAir || uncertainAir ? 'بانتظار التحقق من حالة الهواء.' : undefined}
+        selectAll={board.data && board.data.pageCount > 1 ? {
+          label: filter !== 'ALL' ? 'تحديد كل النتائج المطابقة للحالة' : search ? 'تحديد كل النتائج' : 'تحديد كل العواجل المحفوظة',
+          run: () => void selectAllForDeletion(),
+        } : undefined} onDelete={() => void removeSaved(deletion.selected)} />}
       {(rows.length > 0 || inlineEdit) && <table role="table" aria-label="جدول العواجل" className="block w-full text-start @3xl:table @3xl:table-fixed">
         <thead role="rowgroup" className="sr-only @3xl:not-sr-only @3xl:table-header-group">
           <tr role="row" className="border-b border-slate-200 bg-slate-50 text-xs text-slate-700">
@@ -240,11 +260,12 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
         const total = board.data?.collectionTotal ?? (!search ? board.data?.total : undefined);
         const disabled = command.busy || Boolean(board.error);
         const chosen = !!id && selected.includes(id);
+        const chosenForDeletion = !!id && deletion.selected.includes(id);
         const onAir = aired(item);
         const canHideRow = !!hideable && hideable.itemId === id;
         const selectable = id && availableIds.includes(id);
         return <Fragment key={id ?? index}>
-          <tr role="row" className={'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 border-t border-slate-200 px-2 py-2 @3xl:table-row' + (chosen ? ' bg-blue-50/70' : onAir ? ' bg-red-50/50' : '')}>
+          <tr role="row" className={'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 border-t border-slate-200 px-2 py-2 @3xl:table-row' + (chosen || chosenForDeletion ? ' bg-blue-50/70' : onAir ? ' bg-red-50/50' : '')}>
             <td role="cell" className="flex items-center gap-1 @3xl:table-cell @3xl:p-2 @3xl:align-top">
               <div className="flex items-center gap-1">
                 {id && canEdit && <label className="relative grid size-11 shrink-0 place-items-center sm:pointer-fine:size-6">
@@ -254,6 +275,8 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
                       : current.length < selectionLimit ? [...current, id] : current)} />
                   <span aria-hidden="true" className="pointer-events-none grid size-4 place-items-center rounded-sm border border-slate-400 bg-white text-transparent peer-checked:border-blue-600 peer-checked:bg-blue-600 peer-checked:text-white"><Check size={12} /></span>
                 </label>}
+                {id && editable && <SelectionCheckbox label={'تحديد للحذف: ' + item.title} checked={deletion.selected.includes(id)}
+                  disabled={deleteDisabled || onAir} onChange={checked => deletion.setSelected(updateCgSelection(deletion.selected, [id], checked))} />}
                 {rank !== undefined && <span className="font-mono text-xs tabular-nums text-slate-700" title="ترتيب البث">
                   <span className="sr-only">ترتيب البث </span>{rank}
                 </span>}
@@ -290,12 +313,8 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
               <CgIconButton icon={TimerReset} label="توقيت العاجل" disabled={disabled || !!inlineEdit} onClick={() => {
                 if (board.data?.revision != null) { command.clearError(); setRowTiming({ item, revision: board.data.revision }); }
               }} />
-              <CgIconButton icon={Trash2} label="إزالة العاجل" tone="danger" disabled={disabled || !!inlineEdit} onClick={async () => {
-                const revision = board.data?.revision;
-                if (revision != null && await confirmDialog('إزالة العاجل «' + item.title + '»؟')) {
-                  await write({ action: 'remove', revision, id }, () => setSelected(values => values.filter(value => value !== id)));
-                }
-              }} />
+              <CgIconButton icon={Trash2} label="إزالة العاجل" tone="danger" disabled={deleteDisabled || onAir}
+                onClick={() => void removeSaved([id])} />
             </>}
           </div>}
             </td>

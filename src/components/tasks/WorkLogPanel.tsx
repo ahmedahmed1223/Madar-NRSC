@@ -37,8 +37,8 @@ const initialReportFilter = { from: '', to: '', departmentId: '', templateId: ''
 const button = 'min-h-10 rounded-lg border border-slate-300 px-3 font-bold disabled:opacity-50';
 export type Config = WorkLogConfig;
 type EditableEntry = WorkLogDraftEntry & { key: number };
-export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
-  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; referenceListLabels?: Record<string, Record<string, string>>; supervisorName?: string; note?: string; own: boolean; canReview?: boolean; canChange?: boolean; version?: number };
+export type RecordEntry = WorkLogDraftEntry & { id: string; employeeId: string; employeeName: string; departmentId?: string; workDate: string; createdAt?: string; recordedByName?: string; recordedById?: string;
+  status: WorkLogReviewStatus; templateSnapshot: WorkLogTemplate; referenceLabels?: Record<string, string>; referenceListLabels?: Record<string, Record<string, string>>; supervisorName?: string; note?: string; own: boolean; canReview?: boolean; canChange?: boolean; canCorrect?: boolean; version?: number };
 export type Data = { canReport: boolean; canRecordForOthers?: boolean; configuration: Config | null; manageable: (Config & { name: string })[]; reportDepartments: { departmentId: string; name: string }[];
   reportEmployees: { employeeId: string; name: string }[];
   reportStations?: { id: string; name: string }[];
@@ -111,7 +111,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       .catch(err => { if (active) setLoadError(err.message); });
     update();
     const unsubscribe = dataStore.subscribe(event => {
-      if (event.type !== 'data-changed' || !event.collections.includes('notifications')) return;
+      if (event.type !== 'data-changed' || !event.collections.some(collection =>
+        collection === 'notifications' || collection === 'users' || collection === 'settings')) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => { setRefreshVersion(value => value + 1); update(); }, 250);
     });
@@ -119,8 +120,16 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   }, [dataQuery, isOnline]);
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true); setMessage(''); setError('');
-    try { const result = await action(); setMessage(typeof result === 'string' ? result : success); await refresh(); }
-    catch (err) { setError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.'); }
+    try {
+      const result = await action();
+      setMessage(typeof result === 'string' ? result : success);
+      try {
+        await refresh();
+        setLoadError('');
+      } catch {
+        setLoadError('حُفظ التغيير على الخادم. تعذّر تحديث القائمة.');
+      }
+    } catch (err) { setError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية.'); }
     finally { setBusy(false); }
   };
   const configuration = delegated ? recipient?.config : data?.configuration;
@@ -246,8 +255,10 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   };
   const renderDetails = (entry: RecordEntry) => {
     const reviewDraftKey = entry.id + ':' + (entry.version ?? 0);
+    const recordedDepartment = departmentsOf(settings).find(department => department.id === entry.departmentId);
     return <div className="grid min-w-0 gap-3">
     <p className="font-semibold">{entry.templateSnapshot?.title}</p>
+    {reportOnly && entry.departmentId && <p className="text-sm text-slate-600">القسم المسجّل · {recordedDepartment ? labelDepartment(recordedDepartment) : 'قسم سابق'}</p>}
     <WorkFocusRecordLinks kind="workLogEntries" recordId={entry.id} />
     <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {(entry.templateSnapshot?.fields ?? []).filter(field => workLogFieldVisible(field, entry.values) && (!field.managerOnly || entry.values[field.id] !== undefined)).map(field => {
@@ -289,6 +300,18 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
 
   const reportFields = data?.reportTemplates?.find(template =>
     template.departmentId === reportFilter.departmentId && template.id === reportFilter.templateId)?.fields ?? [];
+  const removeEntry = (entry: RecordEntry) =>
+    request('/entries/' + encodeURIComponent(entry.id), { version: entry.version }, 'DELETE');
+  const removeEntries = (selected: RecordEntry[]) => run(async () => {
+    let confirmed = 0;
+    const errors = new Set<string>();
+    for (const entry of selected) {
+      try { await removeEntry(entry); confirmed++; }
+      catch (error) { errors.add(error instanceof Error ? error.message : 'تعذّر حذف الإنجاز.'); }
+    }
+    if (errors.size) setError([...errors].slice(0, 3).join(' · '));
+    return 'تأكّد حذف ' + confirmed + ' من أصل ' + selected.length + ' في سجل العمل.';
+  }, 'حُذفت الإنجازات المحددة.');
   const records = data && (!reportOnly || data.canReport) && <WorkLogEntriesTable key={reportOnly ? 'reports' : tab} employeeId={beneficiary} refreshVersion={refreshVersion} initialEntryId={initialEntryId}
       groups={reportOnly ? {
         departments: data.reportDepartments.map(department => ({ id: department.departmentId, name: department.name })),
@@ -297,10 +320,10 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       } : undefined}
       showReviewFilter={reportOnly} date={listingDate} onDateChange={setListingDate} zone={zone} originalPath={originalPath}
       onOpenLink={open} linkedWork={linkedWork} renderDetails={renderDetails}
-      busy={busy} onEdit={setEditing} onDelete={(entry, title) => void (async () => {
+      busy={busy} bulkDisabled={!isOnline} onEdit={setEditing} onDeleteMany={removeEntries} onDelete={(entry, title) => void (async () => {
         if (!await confirmDialog({ title: 'حذف الإنجاز', message: 'حذف «' + title + '» من سجل العمل؟',
           confirmLabel: 'حذف الإنجاز', danger: true })) return;
-        await run(() => request('/entries/' + encodeURIComponent(entry.id), { version: entry.version }, 'DELETE'), 'حُذف الإنجاز من سجل العمل.');
+        await run(() => removeEntry(entry), 'حُذف الإنجاز من سجل العمل.');
       })()}
       actions={!reportOnly && canAddTask ? <button type="button" onClick={() => open('/tasks/new')}
         className={button + ' inline-flex min-h-11 items-center gap-2 text-slate-700 hover:bg-slate-50'}>
@@ -317,14 +340,14 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     {(error || (isOnline && loadError)) && (
       <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-rose-800">
         <span>{error || loadError}</span>
-        {isOnline && !data && (
+        {isOnline && loadError && (
           <button type="button" className={button} onClick={() => { setError(''); setLoadError(''); void refresh().catch(err => setLoadError(err instanceof Error ? err.message : 'تعذّر تحميل سجل العمل.')); }}>
             إعادة المحاولة
           </button>
         )}
       </div>
     )}
-    {!isOnline && <p role="status" className="text-xs text-amber-900">يمكنك متابعة إدخال المسودة المفتوحة. احفظ الدفعة عند عودة الاتصال.</p>}
+    {!isOnline && <p role="status" className="text-xs text-amber-900">يمكنك متابعة المسودة على الجهاز. افتح «سجل العمل دون اتصال» لإدخال إنجاز يُرسل عند عودة الاتصال.</p>}
     {message && <p role="status">{message}</p>}
     {isOnline && !data && !loadError && <p role="status">جارٍ تحميل سجل العمل…</p>}
     {reportOnly || initialEntryId ? records : <WorkLogTabs label="أقسام سجل العمل"
@@ -407,12 +430,19 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     </form>}
       </> : tab === 'history' ? records : <PersonalWorkLogReport />}
     </WorkLogTabs>}
-    {editing && <WorkLogEntryEditor key={editing.id} entry={editing} onClose={() => setEditing(undefined)}
-      onSave={async values => {
-        await request('/entries/' + encodeURIComponent(editing.id), { version: editing.version, values }, 'PATCH');
+    {editing && <WorkLogEntryEditor key={editing.id} entry={editing} manage={reportOnly && editing.canCorrect} onClose={() => setEditing(undefined)}
+      onSave={async (values, correction) => {
+        const path = '/entries/' + encodeURIComponent(editing.id);
+        const result = await request<{ pending?: boolean; departmentName?: string }>(path + (correction ? '/correction' : ''),
+          { version: editing.version, values, ...correction }, 'PATCH');
         setEditing(undefined);
         setError('');
-        setMessage(editing.status === 'returned' ? 'حُفظت التعديلات وأُعيد إرسال الإنجاز للاعتماد.' : 'حُفظ تعديل الإنجاز.');
+        if (correction) {
+          setMessage((result.departmentName ? 'حُفظ التصحيح ونُقل الإنجاز إلى ' + result.departmentName + '.' : 'حُفظ تصحيح الإنجاز.') +
+            (result.pending ? ' الإنجاز بانتظار الاعتماد.' : ''));
+        } else {
+          setMessage(editing.status === 'returned' ? 'حُفظت التعديلات وأُعيد إرسال الإنجاز للاعتماد.' : 'حُفظ تعديل الإنجاز.');
+        }
         try { await refresh(); } catch (err) { setError(err instanceof Error ? err.message : 'تعذّر تحديث سجل العمل.'); }
       }} />}
     {reportOnly && data?.canReport && RbacService.canOpenScreen(apiService.getCurrentUser(), 'workload') && <div className="flex flex-wrap gap-2">

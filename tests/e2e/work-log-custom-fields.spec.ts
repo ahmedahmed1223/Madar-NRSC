@@ -13,7 +13,7 @@ test('staff expands a long draft, records tags and searches for a programme by i
     const { user } = await (await staff.page.request.get('/api/v1/auth/me')).json();
     const departmentId = departmentIdOf(user, departmentsOf(settings));
     const template = {
-      id: 'production-notes', title: 'متابعة إنتاج الحلقة', reviewRequired: false,
+      id: 'production-notes', title: 'متابعة إنتاج الحلقة', reviewRequired: false, titleFieldId: 'subject',
       fields: [
         { id: 'summary', label: 'تفاصيل الإنجاز', kind: 'longText', required: true },
         { id: 'subject', label: 'البرنامج', kind: 'reference', referenceKind: 'program', required: true },
@@ -62,7 +62,7 @@ test('staff expands a long draft, records tags and searches for a programme by i
 
     const search = page.getByRole('searchbox', { name: 'البحث عن البرنامج', exact: true });
     await search.fill(programme.title);
-    const reference = page.getByRole('combobox', { name: 'البرنامج *', exact: true });
+    const reference = page.getByRole('region', { name: 'عنوان الإنجاز' }).getByRole('combobox', { name: 'البرنامج *', exact: true });
     await expect(reference.getByRole('option', { name: programme.title })).toHaveCount(1);
     await reference.selectOption(programme.id);
     await expect(page.getByRole('link', { name: /فتح السجل/ })).toHaveAttribute('href', '/programs/' + programme.id);

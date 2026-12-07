@@ -548,6 +548,7 @@ export interface EditorialTask {
   customFieldValues?: Record<string, import('../shared/taskCustomization').TaskCustomFieldValue>;
   execution?: import('../shared/taskWorkflow').TaskExecution;
   statusHistory?: import('../shared/taskWorkflow').TaskStatusRecord[];
+  editHistory?: import('../shared/taskEdits').TaskEditRecord[];
 }
 
 export type MediaType = 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT' | 'PDF';

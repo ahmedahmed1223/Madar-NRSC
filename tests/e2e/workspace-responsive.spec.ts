@@ -52,7 +52,7 @@ test('workspace profiles give each newsroom section usable space at phone and de
     ['/news', 'operational'], ['/news/new', 'editorial'], ['/wires', 'operational'], ['/breaking', 'broadcast'],
     ['/monitor-room', 'broadcast'], ['/bulletins', 'operational'], ['/stories', 'operational'], ['/diary', 'operational'],
     ['/episodes', 'operational'], ['/programs', 'operational'], ['/calendar', 'operational'], ['/guests', 'operational'],
-    ['/on-air', 'broadcast'], ['/studio-screen', 'broadcast'], ['/media', 'operational'], ['/bookings', 'operational'],
+    ['/on-air', 'broadcast'], ['/studio-screen', 'broadcast'], ['/media', 'media'], ['/media-archive', 'media'], ['/media-projects', 'media'], ['/bookings', 'operational'],
     ['/work-log-reports', 'operational'], ['/workload', 'operational'], ['/roster', 'operational'], ['/reports', 'operational'],
     ['/audit', 'operational'], ['/trash', 'operational'], ['/users', 'operational'], ['/settings', 'administration'],
     ['/work-log-settings', 'administration'], ['/help', 'reading'], ['/guide', 'reading'], ['/whats-new', 'reading'],
@@ -84,7 +84,17 @@ test('workspace profiles give each newsroom section usable space at phone and de
     };
     const readingWidth = await measure('/guide');
     const broadcastWidth = await measure('/breaking');
+    const deskWidth = await measure('/news');
     expect(broadcastWidth).toBeGreaterThan(readingWidth + 100);
+    const newsTable = area.getByRole('table').first();
+    const rowPadding = await newsTable.locator('tbody td').first().evaluate(cell =>
+      parseFloat(getComputedStyle(cell).paddingBlockStart) / parseFloat(getComputedStyle(document.documentElement).fontSize));
+    expect(rowPadding).toBeCloseTo(0.5, 2);
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    expect(await measure('/news')).toBeGreaterThan(deskWidth + 200);
+    expect(await measure('/guide')).toBeCloseTo(readingWidth, 0);
+    const mediaWidth = await measure('/media');
+    expect(mediaWidth).toBeGreaterThan(deskWidth + 300);
     expect(session.errors).toEqual([]);
   } finally { await session.close(); }
 });

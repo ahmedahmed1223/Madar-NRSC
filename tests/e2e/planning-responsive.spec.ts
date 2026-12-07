@@ -115,7 +115,35 @@ test('report filters stay selected when the station comparison changes layout, a
       page.getByRole('button', { name: 'تصدير تقرير CSV' }).click(),
     ]);
     expect(download.suggestedFilename()).toContain(`report_week_all_${stationValue!.replace(':', '-')}_`);
+    await station.selectOption('ALL');
+    const chart = page.getByRole('figure', { name: 'عدد الأخبار حسب محطة الكاتب' });
+    await chart.getByRole('button', { name: /^تصفية التقرير حسب / }).first().click();
+    await expect(station).not.toHaveValue('ALL');
+    await expect(week).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('region', { name: 'سجلات تقرير الأخبار' })).toBeFocused();
   } finally {
     await close();
   }
+});
+
+test('broadcast calendar keeps its date when switching from month to a day on mobile', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: phone });
+  try {
+    await page.goto('/calendar');
+    await expect(page.getByRole('heading', { name: 'جدول البث' })).toBeVisible();
+    const modes = page.getByRole('group', { name: 'عرض جدول البث' });
+    await modes.getByRole('button', { name: 'شهري' }).click();
+    const firstDay = page.getByRole('button', { name: /^عرض يوم / }).first();
+    const date = (await firstDay.getAttribute('aria-label'))!.replace('عرض يوم ', '');
+    await firstDay.click();
+    await expect(modes.getByRole('button', { name: 'يومي' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('heading', { name: date, exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(phone.width);
+    await page.getByRole('button', { name: 'اليوم القادم' }).click();
+    await expect(page.getByRole('heading', { name: date, exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: /^الحساب / }).click();
+    await page.getByRole('button', { name: 'مساعدة هذه الشاشة' }).click();
+    await expect(page).toHaveURL(/\/help\/broadcast-calendar$/);
+    await expect(page.getByRole('link', { name: /انتقل إلى إرشادات/ })).toHaveAttribute('href', '#help-article');
+  } finally { await close(); }
 });

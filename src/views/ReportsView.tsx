@@ -14,7 +14,7 @@ import { stepTypesOf } from '../shared/productionCards';
 import { addDaysIso, fromLocalInputValue, localDateString } from '../shared/dates';
 import { basisZone } from '../shared/dateFormat';
 import { when } from '../components/cards/cardUi';
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { apiFetch } from '../services/http';
 import { useLiveData } from '../hooks/useLiveData';
 import { useCompleteCollections, CollectionCompletenessNotice } from '../hooks/useCompleteCollections';
@@ -112,6 +112,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   if (since) params.set('since', since);
   const reportUrl = `/api/v1/reports/news?${params}`;
   const [records, setRecords] = useState<{ status: 'ALL' | 'PUBLISHED'; page: number } | null>(null);
+  const focusReportRecords = useRef(false);
+  const showReportRecords = () => {
+    focusReportRecords.current = true;
+    setRecords({ status: 'ALL', page: 1 });
+  };
   type RecordsPage = { rows: { id: string; title: string | null; summary: string | null; updatedAt: string | null }[]; hasMore: boolean };
   const recordsUrl = records ? `${reportUrl}&records=${records.status}&page=${records.page}` : null;
   const [recordsResult, setRecordsResult] = useState<{ url: string; value?: RecordsPage; error?: string }>();
@@ -348,6 +353,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       </div>
 
+      <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700" aria-label="نطاق التقرير">
+        <strong className="me-2">نطاق تقرير الأخبار</strong>
+        {stationLabel} · {periodLabel} · {categories.find(category => category.id === selectedCategory)?.nameAr || 'كل التصنيفات'}
+      </p>
+
       {currentReport?.error && (
         <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
           {currentReport.error}{' '}
@@ -367,7 +377,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           value={`${newsTotal > 0 ? Math.round((publishedCount / newsTotal) * 100) : 0}%`}
           note={newsTotal > 0 ? <>
             نُشر {publishedCount} من {newsTotal}{' '}
-            <button type="button" className="no-print min-h-11 px-1 font-semibold text-blue-700 hover:underline" onClick={() => setRecords({ status: 'ALL', page: 1 })}>عرض سجلات الفترة</button>
+            <button type="button" className="no-print min-h-11 px-1 font-semibold text-blue-700 hover:underline" onClick={showReportRecords}>عرض سجلات الفترة</button>
           </> : 'لا أخبار في هذه الفترة'}
         />
         <Metric
@@ -397,7 +407,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       <AiringOutcomes accepts={(session, item) => inPeriod(session.startedAt) &&
         (seesAll || !!item.stationId && scope.has(item.stationId)) && inStation(item.stationId) &&
         (selectedCategory === 'ALL' || item.categoryId === selectedCategory)} />
-      {records && <section className="no-print space-y-3 rounded-xl border border-slate-200 bg-white p-4" aria-label="سجلات تقرير الأخبار">
+      {records && <section className="no-print scroll-mt-24 space-y-3 rounded-xl border border-slate-200 bg-white p-4 focus-visible:outline-2 focus-visible:outline-blue-600"
+        aria-label="سجلات تقرير الأخبار" tabIndex={-1} ref={element => {
+          if (!element || !focusReportRecords.current) return;
+          focusReportRecords.current = false;
+          element.scrollIntoView({ block: 'start' });
+          element.focus({ preventScroll: true });
+        }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-slate-900">سجلات تقرير الأخبار</h2>
           <div className="flex flex-wrap gap-1 text-xs">
@@ -477,11 +493,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       {stationBreakdown.length > 0 && (
         <section className="space-y-2">
           <h2 className="text-sm font-bold text-slate-800">حسب المحطة <span className="text-2xs font-normal text-slate-500">({periodLabel})</span></h2>
-          <ReportBarChart title="عدد الأخبار حسب محطة الكاتب" rows={stationBreakdown
+          <ReportBarChart title="عدد الأخبار حسب محطة الكاتب" selectedId={selectedStation}
+            onSelect={id => {
+              setSelectedStation(id === selectedStation ? 'ALL' : id);
+              showReportRecords();
+            }} rows={stationBreakdown
             .map(station => ({ id: station.id, label: station.name, value: station.total }))
             .sort((a, b) => b.value - a.value)} />
           <div role="region" tabIndex={0} aria-label="جدول المحطات" className="bg-white border border-slate-200 rounded-xl sm:overflow-x-auto print:overflow-visible">
-            <table role="table" className="max-sm:block w-full sm:min-w-[40rem] print:min-w-0 text-xs">
+            <table role="table" className="workspace-dense-table max-sm:block w-full sm:min-w-[40rem] print:min-w-0 text-xs">
               <thead role="rowgroup" className="max-sm:sr-only">
                 <tr role="row" className="text-slate-600 border-b border-slate-200">
                   <th role="columnheader" scope="col" className="sticky right-0 bg-white p-3 text-start font-bold">المحطة</th>

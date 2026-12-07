@@ -76,6 +76,13 @@ test('station monitoring saves channels, enforces access and keeps one stream on
     } else {
       expect(manifestRequests).toBe(0);
     }
+    const channelTwo = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'قناة 2', exact: true }) });
+    await expect(channelTwo.getByText('newsroom-fixture.example.com', { exact: true })).toBeVisible();
+    const initialFrame = await channelTwo.locator('iframe').elementHandle();
+    const reconnect = channelTwo.getByRole('button', { name: 'إعادة اتصال قناة 2', exact: true });
+    await reconnect.click();
+    await expect.poll(() => initialFrame?.evaluate(node => node.isConnected)).toBe(false);
+    await expect(reconnect).toBeFocused();
     await page.getByRole('button', { name: 'تشغيل صوت قناة 1' }).click();
     await page.getByRole('button', { name: 'تشغيل صوت قناة 2' }).click();
     await expect(page.getByRole('button', { name: 'تشغيل صوت قناة 1' })).toHaveAttribute('aria-pressed', 'false');

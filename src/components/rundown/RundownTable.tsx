@@ -412,7 +412,7 @@ export const RundownTable: React.FC<RundownTableProps> = ({
       <SortableScope onDrop={dropSegment} disabled={!canEdit}>
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
-          <SizedTable preference="episode-rundown" className="w-full text-right text-xs">
+          <SizedTable preference="episode-rundown" className="workspace-dense-table w-full text-right text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="py-3 px-2.5 w-12 text-center">#</th>

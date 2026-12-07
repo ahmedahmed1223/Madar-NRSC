@@ -4,12 +4,13 @@ import { matchesQuery } from '../shared/search';
 import { bulletinSlot, episodeSlot, findStudioClashes, scheduledBulletinSlot, suggestedStudioStart, type AirSlot, type StudioClash } from '../shared/schedule';
 import { BULLETIN_STATUSES, bulletinKindName } from '../shared/bulletins';
 import { addDaysIso, arabicDate, localDateString, stationTimeZone } from '../shared/dates';
+import { workCalendarDays } from '../shared/workCalendar';
 import { stationName, stationsOf } from '../shared/stations';
 import { episodeStatusInfo } from '../components/episodes/episodeDetails';
 import { apiService } from '../services/api';
 import { useLiveData } from '../hooks/useLiveData';
 import React, { useState, useMemo } from 'react';
-import { ChevronRight, ChevronLeft, Tv, AlertTriangle, CalendarDays, Grid3X3, Search, X, Newspaper } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Tv, AlertTriangle, Search, X, Newspaper } from 'lucide-react';
 import { Episode, Program } from '../types';
 import { Badge } from '../components/common/Badge';
 
@@ -86,29 +87,28 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [selectedProgram, setSelectedProgram] = useState('ALL');
   const [selectedStudio, setSelectedStudio] = useState('ALL');
   const [selectedStation, setSelectedStation] = useState('');
-  const [viewMode, setViewMode] = useState<'WEEK' | 'MONTH' | 'STUDIO'>('WEEK');
-  const [weekOffset, setWeekOffset] = useState(0);
+  const [viewMode, setViewMode] = useState<'DAY' | 'WEEK' | 'MONTH' | 'STUDIO'>('WEEK');
   const [searchQuery, setSearchQuery] = useState('');
   const todayStr = localDateString();
-  const [studioDay, setStudioDay] = useState(todayStr);
-
-  // Generate week dates based on weekOffset
-  const currentWeekDays = useMemo(() => {
-    // The week around today (the station's today under unified time), Saturday first.
-    const base = addDaysIso(todayStr, weekOffset * 7);
-    const [by, bm, bd] = base.split('-').map(Number);
-    const dayOfWeek = new Date(Date.UTC(by, bm - 1, bd)).getUTCDay(); // 0 is Sunday, 6 is Saturday
-    const saturdayIso = addDaysIso(base, -((dayOfWeek + 1) % 7));
-    return ARABIC_DAYS.map((name, i) => {
-      const isoStr = addDaysIso(saturdayIso, i);
-      return { name, date: isoStr, displayDate: arabicDate(isoStr), isToday: isoStr === todayStr };
+  const [anchor, setAnchor] = useState(todayStr);
+  const viewDays = workCalendarDays(anchor, viewMode === 'MONTH' ? 'month' : viewMode === 'DAY' ? 'day' : 'week');
+  const visibleDates = viewMode === 'MONTH' ? viewDays.filter(day => day.startsWith(anchor.slice(0, 7))) : viewDays;
+  const currentWeekDays = viewDays.map(date => ({
+    name: ARABIC_DAYS[(new Date(date + 'T12:00:00Z').getUTCDay() + 1) % 7],
+    date, displayDate: arabicDate(date), isToday: date === todayStr,
+  }));
+  const periodLabel = viewMode === 'DAY' ? 'اليوم' : viewMode === 'MONTH' ? 'الشهر' : 'الأسبوع';
+  const movePeriod = (direction: number) => {
+    if (viewMode !== 'MONTH') {
+      setAnchor(day => addDaysIso(day, direction * (viewMode === 'DAY' ? 1 : 7)));
+      return;
+    }
+    setAnchor(day => {
+      const [year, month] = day.split('-').map(Number);
+      return new Date(Date.UTC(year, month - 1 + direction, 1)).toISOString().slice(0, 10);
     });
-  }, [weekOffset, todayStr]);
-  const weekDates = currentWeekDays.map((d) => d.date);
-  const shownStudioDay = weekDates.includes(studioDay) ? studioDay : weekDates.includes(todayStr) ? todayStr : weekDates[0];
+  };
 
-  // Everything that holds a studio: programme episodes, created bulletins, and the bulletins the
-  // schedule plans for this week that nobody has created yet (from today on).
   const bulletins = apiService.getBulletins();
   const settings = apiService.getSettings();
   const stationTime = stationTimeZone(settings.defaultTimezone);
@@ -117,9 +117,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const episodeStations = new Map(episodes.map(episode => [episode.id, stationByUser.get(episode.producerId || '')]));
   const bulletinStations = new Map(bulletins.map(bulletin => [bulletin.id, stationByUser.get(bulletin.editorId || '')]));
   const stationOfSlot = (slot: AirSlot) => slot.kind === 'episode' ? episodeStations.get(slot.refId) : slot.kind === 'bulletin' ? bulletinStations.get(slot.refId) : undefined;
-  const missingKey = weekDates.filter((d) => d >= todayStr).map((d) => `${d}:${apiService.missingScheduledBulletins(d).map((f) => f.id).join(',')}`).join('|');
+  const missingKey = visibleDates.filter((d) => d >= todayStr).map((d) => `${d}:${apiService.missingScheduledBulletins(d).map((f) => f.id).join(',')}`).join('|');
   const slots: AirSlot[] = useMemo(() => {
-    const scheduled = weekDates
+    const scheduled = visibleDates
       .filter((d) => d >= todayStr)
       .flatMap((d) => apiService.missingScheduledBulletins(d).map((f) => scheduledBulletinSlot(f, d)));
     return [
@@ -134,10 +134,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const clashes = useMemo(() => findStudioClashes(slots), [slots]);
   const conflictIds = useMemo(() => new Set(clashes.flatMap((c) => [c.a.id, c.b.id])), [clashes]);
   const clashesOf = (slot: AirSlot) => clashes.filter((c) => c.a.id === slot.id || c.b.id === slot.id).map((c) => (c.a.id === slot.id ? c.b : c.a));
-  const inWeek = (c: StudioClash) => weekDates.includes(c.a.broadcastDate || '') || weekDates.includes(c.b.broadcastDate || '');
-  const weekClashes = clashes.filter(inWeek);
-  const otherClashes = clashes.length - weekClashes.length;
-  const alternatives = new Map(weekClashes.map(clash => [clash.b.id, suggestedStudioStart(clash.b, slots)]));
+  const inPeriod = (c: StudioClash) => visibleDates.includes(c.a.broadcastDate || '') || visibleDates.includes(c.b.broadcastDate || '');
+  const periodClashes = clashes.filter(inPeriod);
+  const otherClashes = clashes.length - periodClashes.length;
+  const alternatives = new Map(periodClashes.map(clash => [clash.b.id, suggestedStudioStart(clash.b, slots)]));
 
   // Studios list
   const studios = useMemo(() => {
@@ -157,14 +157,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   };
   const filteredSlots = slots.filter(visible).sort(byTime);
 
-  const hasActiveFilters = selectedProgram !== 'ALL' || selectedStudio !== 'ALL' || selectedStation !== '' || searchQuery.trim() !== '' || weekOffset !== 0;
+  const hasActiveFilters = selectedProgram !== 'ALL' || selectedStudio !== 'ALL' || selectedStation !== '' || searchQuery.trim() !== '' || anchor !== todayStr;
 
   const handleResetFilters = () => {
     setSelectedProgram('ALL');
     setSelectedStudio('ALL');
     setSelectedStation('');
     setSearchQuery('');
-    setWeekOffset(0);
+    setAnchor(todayStr);
   };
 
   const linkProps = { onSelectEpisode, onOpenBulletin, onOpenBulletins };
@@ -245,19 +245,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
         {/* View Switchers & Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Navigation Offset */}
+          {/* Period navigation */}
           <div className="flex items-center bg-white border border-slate-200 rounded-xl p-1 shadow-2xs">
-            <button type="button" onClick={() => setWeekOffset((prev) => prev - 1)} className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-600 transition-colors" title="الأسبوع السابق" aria-label="الأسبوع السابق">
+            <button type="button" onClick={() => movePeriod(-1)} className="grid size-11 place-items-center rounded-lg text-slate-700 transition-colors hover:bg-slate-100" title={periodLabel + " السابق"} aria-label={periodLabel + " السابق"}>
               <ChevronRight className="w-4 h-4" />
             </button>
             <button
               type="button"
-              onClick={() => setWeekOffset(0)}
-              className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-colors ${weekOffset === 0 ? 'text-blue-600 bg-blue-50' : 'text-slate-600 hover:bg-slate-50'}`}
+              onClick={() => setAnchor(todayStr)}
+              className={`min-h-11 px-2.5 py-1 text-xs font-bold rounded-lg transition-colors ${anchor === todayStr ? 'text-blue-600 bg-blue-50' : 'text-slate-600 hover:bg-slate-50'}`}
             >
-              الأسبوع الحالي
+              {periodLabel} الحالي
             </button>
-            <button type="button" onClick={() => setWeekOffset((prev) => prev + 1)} className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-600 transition-colors" title="الأسبوع القادم" aria-label="الأسبوع القادم">
+            <button type="button" onClick={() => movePeriod(1)} className="grid size-11 place-items-center rounded-lg text-slate-700 transition-colors hover:bg-slate-100" title={periodLabel + " القادم"} aria-label={periodLabel + " القادم"}>
               <ChevronLeft className="w-4 h-4" />
             </button>
           </div>
@@ -269,26 +269,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             طباعة الجدول
           </button>
 
-          {/* Mode switch */}
-          <div className="flex items-center bg-white border border-slate-200 rounded-xl p-1 shadow-2xs text-xs">
-            <button
-              type="button"
-              onClick={() => setViewMode('WEEK')}
-              aria-pressed={viewMode === 'WEEK'}
-              className={`flex items-center gap-1 px-3 py-1.5 rounded-lg font-bold transition-all ${viewMode === 'WEEK' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-50'}`}
-            >
-              <CalendarDays className="w-3.5 h-3.5" />
-              أسبوعي
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('STUDIO')}
-              aria-pressed={viewMode === 'STUDIO'}
-              className={`flex items-center gap-1 px-3 py-1.5 rounded-lg font-bold transition-all ${viewMode === 'STUDIO' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-50'}`}
-            >
-              <Grid3X3 className="w-3.5 h-3.5" />
-              الاستوديوهات
-            </button>
+          <div role="group" aria-label="عرض جدول البث" className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1 text-xs">
+            {([
+              ['DAY', 'يومي'], ['WEEK', 'أسبوعي'], ['MONTH', 'شهري'], ['STUDIO', 'الاستوديوهات'],
+            ] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={viewMode === mode}
+              onClick={() => setViewMode(mode)}
+              className={'min-h-11 rounded-lg px-2.5 font-bold ' + (viewMode === mode ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100')}>
+              {label}
+            </button>)}
           </div>
 
           {/* Filters & Search */}
@@ -367,16 +355,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       </div>
 
       {/* Studio clashes this week, each with links to both bookings */}
-      {(weekClashes.length > 0 || otherClashes > 0) && (
+      {(periodClashes.length > 0 || otherClashes > 0) && (
         <section role="alert" aria-label="تعارض الاستوديوهات" className="p-3.5 bg-rose-50 border-2 border-rose-300 rounded-xl text-rose-900 text-xs space-y-2">
           <h2 className="flex items-center gap-2 text-sm font-bold">
             <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" aria-hidden="true" />
-            تعارض في الاستوديوهات: {countLabel(weekClashes.length, EP_NOUNS.clash)} هذا الأسبوع
-            {otherClashes > 0 && <span className="font-semibold text-rose-800">(و{countLabel(otherClashes, EP_NOUNS.clash)} في أسابيع أخرى)</span>}
+            تعارض في الاستوديوهات: {countLabel(periodClashes.length, EP_NOUNS.clash)} في الفترة المعروضة
+            {otherClashes > 0 && <span className="font-semibold text-rose-800">(و{countLabel(otherClashes, EP_NOUNS.clash)} في فترات أخرى)</span>}
           </h2>
-          {weekClashes.length > 0 && (
+          {periodClashes.length > 0 && (
             <ul className="space-y-1.5">
-              {weekClashes.map((c) => (
+              {periodClashes.map((c) => (
                 <li key={`${c.a.id}|${c.b.id}`} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 bg-white/70 border border-rose-200 rounded-lg px-2.5 py-1.5">
                   <strong>{c.studioName}</strong>
                   <span>·</span>
@@ -395,6 +383,33 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               ))}
             </ul>
           )}
+        </section>
+      )}
+
+      {(viewMode === 'DAY' || viewMode === 'MONTH') && (
+        <section aria-label="مواعيد الفترة المعروضة" className="space-y-3">
+          <h2 className="text-base font-bold text-slate-900">
+            {viewMode === 'DAY' ? arabicDate(anchor) : `${arabicDate(visibleDates[0])} – ${arabicDate(visibleDates[visibleDates.length - 1])}`}
+          </h2>
+          {viewMode === 'MONTH' && <div className="grid grid-cols-7 gap-1 rounded-xl border border-slate-200 bg-white p-2">
+            {ARABIC_DAYS.map(name => <span key={name} className="truncate text-center text-xs font-semibold text-slate-600" title={name}>{name}</span>)}
+            {viewDays.map(date => date.startsWith(anchor.slice(0, 7)) ? <button key={date} type="button"
+              aria-label={`عرض يوم ${arabicDate(date)}`} aria-current={date === todayStr ? 'date' : undefined}
+              onClick={() => { setAnchor(date); setViewMode('DAY'); }}
+              className={'min-h-11 rounded-lg border border-slate-200 px-1 text-xs tabular-nums hover:border-blue-500 ' + (date === todayStr ? 'bg-blue-50 font-bold text-blue-800' : 'text-slate-700')}>
+              <span>{Number(date.slice(-2))}</span>
+              {filteredSlots.some(slot => slot.broadcastDate === date) && <span className="ms-1 inline-block size-1.5 rounded-full bg-blue-600" aria-hidden="true" />}
+            </button> : <span key={date} aria-hidden="true" />)}
+          </div>}
+          {filteredSlots.filter(slot => visibleDates.includes(slot.broadcastDate || '')).length === 0 ? (
+            <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">لا توجد مواعيد مطابقة في هذه الفترة.</p>
+          ) : visibleDates.map(date => {
+            const entries = filteredSlots.filter(slot => slot.broadcastDate === date);
+            return entries.length > 0 && <div key={date} className="space-y-2">
+              {viewMode === 'MONTH' && <h3 className="text-sm font-bold text-slate-700">{arabicDate(date)}</h3>}
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{entries.map(slot => slotCard(slot, false))}</div>
+            </div>;
+          })}
         </section>
       )}
 
@@ -433,16 +448,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
             <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <Tv className="w-4 h-4 text-blue-600" />
-              تشغيل الاستوديوهات يوم {arabicDate(shownStudioDay)}
+              تشغيل الاستوديوهات يوم {arabicDate(anchor)}
             </h3>
             <div className="flex flex-wrap gap-1" role="group" aria-label="اليوم">
               {currentWeekDays.map((d) => (
                 <button
                   key={d.date}
                   type="button"
-                  aria-pressed={d.date === shownStudioDay}
-                  onClick={() => setStudioDay(d.date)}
-                  className={`px-2.5 py-1 rounded-lg text-2xs font-bold border ${d.date === shownStudioDay ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
+                  aria-pressed={d.date === anchor}
+                  onClick={() => setAnchor(d.date)}
+                  className={`px-2.5 py-1 rounded-lg text-2xs font-bold border ${d.date === anchor ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
                 >
                   {d.isToday ? 'اليوم' : d.name}
                 </button>
@@ -457,7 +472,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               {studios
                 .filter((st) => selectedStudio === 'ALL' || st === selectedStudio)
                 .map((studioName) => {
-                  const studioSlots = filteredSlots.filter((s) => s.studioName === studioName && s.broadcastDate === shownStudioDay);
+                  const studioSlots = filteredSlots.filter((s) => s.studioName === studioName && s.broadcastDate === anchor);
                   const busy = studioSlots.some((s) => conflictIds.has(s.id));
                   const byStation = new Map<string, AirSlot[]>();
                   for (const slot of studioSlots) {

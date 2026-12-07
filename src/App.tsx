@@ -50,7 +50,7 @@ import { NewsroomIntercomDrawer } from './components/common/NewsroomIntercomDraw
 import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
 import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsModal';
 import { isEditingTarget, matchesShortcutKey } from './shared/keyboard';
-import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle } from './services/router';
+import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle, type WorkQueue } from './services/router';
 import { workspaceLayoutFor } from './shared/workspaceLayout';
 import { browserAddress, writeBrowserHistory } from './services/browserHistory';
 import { navigateTo, routeChanged, setupCommand, type SetupCommand } from './services/uiEvents';
@@ -67,6 +67,7 @@ import type { MediaProjectDraftSession } from './views/MediaProjectsView';
 const ArchiveAttachments = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchiveAttachments })));
 const ArchivePage = lazy(() => import('./components/archive/MediaArchive').then(module => ({ default: module.ArchivePage })));
 const MediaProjectsView = lazy(() => import('./views/MediaProjectsView').then(module => ({ default: module.MediaProjectsView })));
+const MediaNavigation = lazy(() => import('./components/media/MediaNavigation').then(module => ({ default: module.MediaNavigation })));
 const MediaLibrarySections = lazy(() => import('./components/media/MediaLibrarySections').then(module => ({ default: module.MediaLibrarySections })));
 
 interface AppProps {
@@ -117,12 +118,16 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   }, []);
   /** Item opened from a notification link (wire, diary entry, booking). */
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [queueRoute, setQueueRoute] = useState<{ view: string; queue: WorkQueue }>();
+  const workQueue = queueRoute?.view === activeNav ? queueRoute.queue : undefined;
+  const clearWorkQueue = () => setQueueRoute(undefined);
   const [createTarget, setCreateTarget] = useState<'programs' | 'episodes' | 'tasks' | 'cards' | null>(null);
   const clearCreateTarget = useCallback(() => setCreateTarget(null), []);
   const openCreate = (target: NonNullable<typeof createTarget>, programId: string | null = null) => {
     if (target === 'episodes') setFilterProgramId(programId);
     if (target === 'programs') setEditProgramId(null);
     setFocusId(null);
+    clearWorkQueue();
     setCreateTarget(target);
     setActiveNav(target);
   };
@@ -416,6 +421,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       confirmPermissionNavigation(() => openLinkRef.current(nav));
       return;
     }
+    setQueueRoute(route.workQueue ? { view, queue: route.workQueue } : undefined);
     setFocusId(view === 'users' ? (userSessionsTarget ? 'sessions' : null) : id);
     if (view === 'requests') setRequestSegmentId(route.requestSegmentId);
     if (view === 'episodes' && !id) setFilterProgramId(route.episodeProgramId || null);
@@ -670,9 +676,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     return confirmSaved('tasks', saved!.id, quickMove ? undefined : existing ? 'حُفظت المهمة' : `أُسندت المهمة «${saved!.title}»`);
   };
 
-  const handleDeleteTask = (taskId: string) => {
-    if (!attempt('حذف المهمة', () => apiService.deleteTask(taskId, currentUser))) return;
-    void confirmSaved('tasks', taskId, 'نُقلت المهمة إلى سلة المحذوفات');
+  const handleDeleteTask = async (taskId: string, quiet = false) => {
+    if (!attempt('حذف المهمة', () => apiService.deleteTask(taskId, currentUser))) return false;
+    return confirmSaved('tasks', taskId, quiet ? undefined : 'نُقلت المهمة إلى سلة المحذوفات');
   };
 
   // --- STORIES ACTIONS ---
@@ -711,17 +717,14 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     }
   };
 
-  const handleDeleteMedia = (id: string) => {
+  const handleDeleteMedia = async (id: string, quiet = false) => {
     const asset = mediaAssets.find(item => item.id === id);
     if (asset?.privateMessageMedia) {
-      if (attempt('إزالة مرجع المرفق', () => apiService.deleteMediaAsset(id, currentUser))) {
-        void confirmSaved('media', id, 'أُزيل مرجع المرفق');
-      }
-      return;
+      if (!attempt('إزالة مرجع المرفق', () => apiService.deleteMediaAsset(id, currentUser))) return false;
+      return confirmSaved('media', id, 'أُزيل مرجع المرفق');
     }
-    if (attempt('نقل الوسائط إلى سلة المحذوفات', () => apiService.trashMediaAsset(id))) {
-      void confirmSaved('media', id, 'نُقلت المادة إلى سلة المحذوفات');
-    }
+    if (!attempt('نقل الوسائط إلى سلة المحذوفات', () => apiService.trashMediaAsset(id))) return false;
+    return confirmSaved('media', id, quiet ? undefined : 'نُقلت المادة إلى سلة المحذوفات');
   };
 
   // --- SETTINGS ACTIONS ---
@@ -796,6 +799,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     bulletinStoryId,
     episodeProgramId: filterProgramId,
     requestSegmentId,
+    workQueue,
     airShowId: activeNav === 'studio-screen' ? studioEpisodeId : onAirShowId,
     focusId,
   });
@@ -949,6 +953,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
           {/* Topbar */}
           <Topbar
             currentUser={currentUser}
+            activeScreen={activeNav}
             onLogout={onLogout}
             onChangePassword={onChangePassword}
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
@@ -1233,7 +1238,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
             {activeNav === 'tasks' && (
               <TasksView
-                focusId={focusId}
+                focusId={focusId} workQueue={workQueue} onClearQueue={clearWorkQueue}
                 onClearFocus={() => setFocusId(null)}
                 tasks={tasks}
                 currentUser={currentUser}
@@ -1272,9 +1277,15 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onClearFocus={() => setFocusId(null)}
               /></MediaLibrarySections>
             )}
-            {activeNav === 'media-archive' && <ArchivePage key={currentUser.id} />}
-            {activeNav === 'media-projects' && <MediaProjectsView key={currentUser.id} assets={mediaAssets} ownerId={currentUser.id} session={mediaProjectSession}
-              archiveClipAddress={focusId?.startsWith('archive:') ? focusId.slice('archive:'.length) : undefined} />}
+            {activeNav === 'media-archive' && <div className="space-y-4">
+              <MediaNavigation active="media-archive" user={currentUser} />
+              <ArchivePage key={currentUser.id} />
+            </div>}
+            {activeNav === 'media-projects' && <div className="space-y-4">
+              <MediaNavigation active="media-projects" user={currentUser} />
+              <MediaProjectsView key={currentUser.id} assets={mediaAssets} ownerId={currentUser.id} session={mediaProjectSession}
+                archiveClipAddress={focusId?.startsWith('archive:') ? focusId.slice('archive:'.length) : undefined} />
+            </div>}
 
             {activeNav === 'reports' && (
               <ReportsView
@@ -1394,7 +1405,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'studio-screen' && <StudioScreenView currentUser={currentUser} selectedShowId={studioEpisodeId} onSelectShow={setStudioEpisodeId} />}
 
             {activeNav === 'help' && (
-              <HelpView currentUser={currentUser} onOpenWhatsNew={() => setActiveNav('whats-new')} onOpenShortcuts={() => setIsKeyboardShortcutsOpen(true)} />
+              <HelpView key={focusId ?? 'index'} articleId={focusId} currentUser={currentUser} onOpenWhatsNew={() => setActiveNav('whats-new')} onOpenShortcuts={() => setIsKeyboardShortcutsOpen(true)} />
             )}
 
             {activeNav === 'guide' && <GuideView currentUser={currentUser} focusId={focusId} onFocus={setFocusId} />}
@@ -1405,7 +1416,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'messages' && <MessagesView currentUser={currentUser} users={allUsers} channel={focusId} onChannel={setFocusId} onOpenLink={openLink} />}
 
             {activeNav === 'cards' && (
-              <ProductionCardsView currentUser={currentUser} users={allUsers} focusId={focusId} onFocus={setFocusId} onOpenNews={handleEditNewsClick} onOpenEpisode={handleSelectEpisode} openNewRequest={createTarget === 'cards'} onOpenNewHandled={clearCreateTarget} />
+              <ProductionCardsView workQueue={workQueue} onClearQueue={clearWorkQueue} currentUser={currentUser} users={allUsers} focusId={focusId} onFocus={setFocusId} onOpenNews={handleEditNewsClick} onOpenEpisode={handleSelectEpisode} openNewRequest={createTarget === 'cards'} onOpenNewHandled={clearCreateTarget} />
             )}
 
             {activeNav === 'workload' && (

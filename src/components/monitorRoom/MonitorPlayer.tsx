@@ -1,5 +1,5 @@
-import { AlertCircle, Circle, LoaderCircle, Play } from 'lucide-react';
-import { stage } from './styles';
+import { AlertCircle, Circle, LoaderCircle, Play, RefreshCw } from 'lucide-react';
+import { action, stage } from './styles';
 import { useEffect, useRef, useState } from 'react';
 import type { MonitorChannel } from '../../shared/monitorRoom';
 
@@ -22,6 +22,7 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState<Status>('loading');
+  const [attempt, setAttempt] = useState(0);
   const sequence = useRef(0);
   const onStatusRef = useRef(onStatus);
   onStatusRef.current = onStatus;
@@ -45,7 +46,7 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
     if (ready) return;
     const timeout = setTimeout(() => setStatus('error'), 12000);
     return () => clearTimeout(timeout);
-  }, [ready]);
+  }, [ready, attempt]);
 
   useEffect(() => {
     if (!ready) return;
@@ -55,11 +56,18 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
     }, '*');
   }, [channel.url, channel.format, muted, ready]);
 
+  function reconnect() {
+    setStatus('loading');
+    setReady(false);
+    setAttempt(current => current + 1);
+  }
+
   const unavailable = status === 'error' || status === 'unsupported';
   const waiting = status === 'loading' || status === 'waiting';
   const Icon = unavailable ? AlertCircle : waiting ? LoaderCircle : status === 'playing' ? Play : Circle;
   return <>
     <iframe
+      key={attempt}
       ref={frame}
       title={'بث ' + channel.name}
       src="/api/v1/monitor-player/"
@@ -70,10 +78,14 @@ export function MonitorPlayer({ channel, muted, onStatus }: {
       allowFullScreen
       className={stage + ' block border-0'}
     />
-    <p role="status" className={'flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold ' +
-      (unavailable ? 'text-rose-800' : status === 'playing' ? 'text-red-700' : 'text-slate-700')}>
-      <Icon size={15} aria-hidden="true" className={waiting ? 'shrink-0 motion-safe:animate-spin' : 'shrink-0'} />
-      {STATUSES[status]}
-    </p>
+    <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+      <p role="status" aria-label={'حالة ' + channel.name} className={'flex min-w-0 items-center gap-2 text-sm font-semibold ' +
+        (unavailable ? 'text-rose-800' : status === 'playing' ? 'text-red-700' : 'text-slate-700')}>
+        <Icon size={15} aria-hidden="true" className={waiting ? 'shrink-0 motion-safe:animate-spin' : 'shrink-0'} />
+        {STATUSES[status]}
+      </p>
+      <button type="button" className={action + ' min-w-11 px-2'} title="إعادة الاتصال" aria-label={'إعادة اتصال ' + channel.name}
+        onClick={reconnect}><RefreshCw size={17} aria-hidden="true" />{unavailable && 'إعادة الاتصال'}</button>
+    </div>
   </>;
 }

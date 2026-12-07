@@ -70,11 +70,16 @@ for (const identityMode of ['linked', 'service'] as const) {
       await page.goto('/breaking');
       const air = page.getByRole('region', { name: 'حالة العواجل على الهواء' });
       await expect(air.getByText('قالب البث', { exact: true })).toBeVisible();
+      const verification = air.getByRole('status', { name: 'تأكيد حالة الهواء' });
+      await expect(verification).toContainText('مؤكّدة من الجسر');
+      await expect(verification.locator('time')).toHaveAttribute('datetime', /^\d{4}-/);
       await expect(air.getByText('نص الجسر الأول', { exact: true })).toBeVisible();
       await page.getByRole('checkbox', { name: 'اختيار اسم محرر في الجدول' }).check();
       await expect(air.getByText('اسم محرر في الجدول')).toHaveCount(0);
       await air.getByRole('button', { name: 'تصحيح النص على الهواء' }).click();
       const text = page.getByRole('dialog', { name: 'تصحيح النص على الهواء' });
+      await expect(text.getByText('الطبقة 7 · قالب البث', { exact: true })).toBeVisible();
+      await expect(text.getByText('نص الجسر الأول', { exact: true })).toBeVisible();
       await expect(text.getByRole('textbox', { name: 'عنوان القالب', exact: true })).toHaveValue('نص الجسر الأول');
       await text.getByRole('textbox', { name: 'عنوان القالب', exact: true }).fill('نص مصحح');
       await text.getByRole('button', { name: 'مراجعة التصحيح' }).click();

@@ -119,6 +119,11 @@ test("a targeted rich announcement reaches its station, tracks open and acknowle
 		await writer.page
 			.getByRole("button", { name: "نشر للجمهور المحدد" })
 			.click();
+		await expect(writer.page.getByText(/سيظهر التعميم للجمهور التالي/)).toContainText(station.name);
+		await writer.page.getByRole("button", { name: "العودة للتحرير" }).click();
+		await expect(writer.page.getByLabel("العنوان")).toHaveValue(title);
+		await writer.page.getByRole("button", { name: "نشر للجمهور المحدد" }).click();
+		await writer.page.getByRole("button", { name: "تأكيد النشر", exact: true }).click();
 		await expect(writer.page.getByText(title, { exact: true })).toBeVisible();
 		await expect(writer.page.getByRole("alertdialog")).toHaveCount(0);
 		await writer.page.screenshot({

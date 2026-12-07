@@ -3,6 +3,7 @@ import { isProductionDuty } from '../shared/productionDuties';
 import { programClassificationError } from '../shared/programClassification';
 import { announcementCanRead } from '../shared/announcements';
 import { mayHandleDepartmentRequest, mayReadDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
+import { mayEditOwnTaskDetails } from '../shared/taskEdits';
 import { taskScheduleError, taskDependencyError } from '../shared/taskScheduling';
 import { canDeleteNotification, isNotificationCategory, NEWS_KEYWORD_NOTICE_PREFIX, prefsError, requiresNotificationAcknowledgment } from '../shared/notifications';
 import { CATEGORY_HAS_CHILDREN, categoryParentError } from '../shared/newsCategories';
@@ -607,10 +608,17 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
   if ((auth.can('tasks.view') || team) && kind === 'update' &&
       !before?.deletedAt && !after?.deletedAt &&
       taskAssignedTo(before, auth.user.id) && taskAssignedTo(after, auth.user.id) && !isSoftDelete(before, after)) {
+    const editOwnDetails = !isAssignedOnly && auth.can('tasks.view') &&
+      mayEditOwnTaskDetails(before, auth.user.id, rules) && normalizeTaskStatus(before.status) === normalizeTaskStatus(after.status);
     if (taskAssigneeId(before) !== taskAssigneeId(after) ||
-        TASK_PROTECTED_FIELDS.some((key) => changed(before, after, key)) ||
+        TASK_PROTECTED_FIELDS.some(key => changed(before, after, key) && !(editOwnDetails && (key === 'title' || key === 'description'))) ||
         checklistStructureChanged(before, after)) {
       return 'تغيير التكليف لمسؤولي المهام';
+    }
+    if (editOwnDetails && (changed(before, after, 'title') || changed(before, after, 'description')) &&
+      (typeof after.title !== 'string' || !after.title.trim() || after.title.length > 240 ||
+        (after.description !== undefined && (typeof after.description !== 'string' || after.description.length > 4000)))) {
+      return 'أدخل عنوانًا صالحًا ووصفًا لا يتجاوز 4000 حرف.';
     }
     if (foreignDeliverablesTampered(before, after, auth.user.id)) {
       return 'لا يمكنك حذف أو تعديل مرفق تسليم أضافه زميل آخر';

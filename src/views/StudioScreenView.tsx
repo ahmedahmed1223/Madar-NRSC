@@ -10,6 +10,7 @@ import { useLiveData } from '../hooks/useLiveData';
 import { formatClock, isCueForUser, liveTiming } from '../shared/onair';
 import { PresenterInstruction, PresenterInstructionSound } from '../components/onair/PresenterInstruction';
 import { arabicDate, stationTimeZone } from '../shared/dates';
+import { appLocale } from '../shared/dateFormat';
 import { StudioClock, StudioSegmentTimer, StudioProgrammeTimers, StudioCueBanner } from '../components/onair/StudioTimers';
 import { AirSourceStatus } from '../components/onair/AirSourceStatus';
 import { useAirConnection } from '../hooks/useAirConnection';
@@ -138,9 +139,12 @@ export const StudioScreenView: React.FC<StudioScreenViewProps> = ({ currentUser,
 
         <div className="flex-1 grid grid-cols-1 xl:grid-cols-3 gap-6 items-stretch">
           {/* The current segment and its time left */}
-          <section aria-label="الفقرة الحالية" className="xl:col-span-2 flex flex-col items-center justify-center text-center gap-4 rounded-3xl border-2 border-slate-700 p-6">
-            <h1 className="no-strap text-4xl sm:text-6xl xl:text-7xl font-bold leading-tight">{seg?.title || (state?.status === 'ENDED' ? 'انتهى البث' : 'بانتظار بدء البث')}</h1>
+          <section aria-label="الفقرة الحالية" className="xl:col-span-2 flex min-w-0 flex-col items-center justify-center text-center gap-4 rounded-3xl border-2 border-slate-700 p-4 sm:p-6">
+            <h1 dir="auto" className="no-strap w-full wrap-anywhere text-3xl sm:text-6xl xl:text-7xl font-bold leading-tight">{seg?.title || (state?.status === 'ENDED' ? 'انتهى البث' : 'بانتظار بدء البث')}</h1>
             <StudioSegmentTimer episode={episode} state={state} zone={stationZone} />
+            {live && state?.segmentStartedAt && <p className="text-sm text-slate-300">بداية الفقرة بتوقيت المحطة <time dateTime={state.segmentStartedAt} dir="auto">
+              {new Date(state.segmentStartedAt).toLocaleTimeString(appLocale(), { timeZone: stationZone, timeStyle: 'medium' })}
+            </time></p>}
             {guests.length > 0 && (
               <p className="text-2xl xl:text-3xl text-slate-100">
                 {guests.map((g) => `${g.guestName}${g.role === 'MAIN' ? '' : ` (${guestRoleName(g.role)})`}`).join('، ')}

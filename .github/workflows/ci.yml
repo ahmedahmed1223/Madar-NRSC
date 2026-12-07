@@ -54,7 +54,7 @@ jobs:
           tests/server/station-bound-planning.test.ts tests/server/stationHierarchy.test.ts
           tests/server/taskScheduling.test.ts tests/server/taskAssigneeIndex.test.ts
           tests/server/requestRouting.test.ts tests/server/chat.test.ts tests/server/postgresReadPool.test.ts tests/server/mediaProjects.test.ts
-          tests/server/workLog.test.ts tests/server/mediaArchiveIntegration.test.ts
+          tests/server/workLog.test.ts tests/server/taskWorkflowAccess.test.ts tests/server/mediaArchiveIntegration.test.ts
       - name: Build
         run: npm run build
       - name: Bundle and 50-session performance budgets
@@ -71,6 +71,12 @@ jobs:
           POSTGRES_SCHEMA: madar_work_log_browser
           POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
         run: node tests/e2e/run-isolated.mjs tests/e2e/work-log-department-review.spec.ts
+      - name: Employee transfer and work-log correction on PostgreSQL
+        env:
+          DATABASE_ENGINE: postgresql
+          POSTGRES_SCHEMA: madar_work_log_correction_browser
+          POSTGRES_URL: postgresql://madar_ci:madar_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_ci
+        run: node tests/e2e/run-isolated.mjs tests/e2e/work-log-correction.spec.ts
       - name: Department hierarchy and direct field-point placement on PostgreSQL
         env:
           DATABASE_ENGINE: postgresql

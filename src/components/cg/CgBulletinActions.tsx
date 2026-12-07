@@ -18,12 +18,12 @@ interface Preview {
 interface ActionReview {
   review: string; name: string; rowCount: number; pendingCount?: number; urgentLayer?: number;
 }
-type Operation = 'clear' | 'delete' | 'queue';
+type Operation = 'delete' | 'queue';
 const bulletinStates: Record<string, string> = {
   playing: 'قيد العرض', scene_unconfirmed: 'العرض غير مؤكّد', fields_blocked: 'تحديث الحقول متوقف', stop_unconfirmed: 'الإيقاف غير مؤكّد',
 };
-const options = { clear: 'إفراغ صفوف الموجز', delete: 'حذف الموجز', queue: 'جدولة بعد العاجل' };
-const paths = { clear: '/bulletins/management', delete: '/bulletins/management', queue: '/bulletins/after-urgent' };
+const options = { delete: 'حذف الموجز', queue: 'جدولة بعد العاجل' };
+const paths = { delete: '/bulletins/management', queue: '/bulletins/after-urgent' };
 
 export function CgBulletinActions({ stationId, bulletin, canAir, canEdit, refresh, onDeleted }: {
   stationId: string; bulletin: Bulletin; canAir: boolean; canEdit: boolean; refresh: () => Promise<boolean>; onDeleted: () => void;
@@ -73,7 +73,7 @@ export function CgBulletinActions({ stationId, bulletin, canAir, canEdit, refres
       {canAir && current.data?.run && <CgIconButton icon={Square} label="إيقاف الموجز" tone="danger"
         disabled={command.busy || Boolean(current.error)} onClick={() => void stop()} />}
       {canAir && current.data?.canQueueAfterUrgent && <button type="button" className={cgButton} disabled={command.busy || Boolean(current.error)} onClick={() => void reviewAction('queue')}>جدولة بعد العاجل</button>}
-      {canEdit && canAir && !bulletin.onAir && (['clear', 'delete'] as const).map(operation => <button key={operation} type="button" className={cgButton + ' text-rose-800'} disabled={command.busy || operation === 'clear' && !bulletin.total} onClick={() => void reviewAction(operation)}>{options[operation]}</button>)}
+      {canEdit && canAir && !bulletin.onAir && <button type="button" className={cgButton + ' text-rose-800'} disabled={command.busy} onClick={() => void reviewAction('delete')}>{options.delete}</button>}
     </div>
     <CgError error={current.error || (!review ? command.error : '')} />
     {previewOpen && <CgBulletinPreview stationId={stationId} bulletin={bulletin} canStart={canAir && Boolean(current.data?.canStart) && !current.error} refresh={readBack} onClose={() => setPreviewOpen(false)} />}

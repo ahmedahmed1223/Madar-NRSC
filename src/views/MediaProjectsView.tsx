@@ -1,14 +1,19 @@
-import { ArrowDown, ArrowUp, Film, Play, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Film, Pause, Play, Plus, Scissors, Square, Trash2, X } from 'lucide-react';
 import { useLayoutEffect, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, apiFetch } from '../services/http';
 import { confirmDialog } from '../services/dialogs';
 import { newId } from '../shared/ids';
 import { MAX_MEDIA_PROJECT_CLIPS, mediaProjectInputSchema, sharedMediaTimelineInput, type MediaProject, type MediaProjectClip, type SharedMediaProject, type SharedMediaTimeline } from '../shared/mediaProjects';
 import { matchesQuery } from '../shared/search';
+import { isEditingTarget, matchesShortcutKey } from '../shared/keyboard';
+import { MontageTimeline } from '../components/media/MontageTimeline';
+import { MontagePreview, type PreviewRequest } from '../components/media/MontagePreview';
+import { clipLength, locateMontageFrame, montageSegments, montageTimecode } from '../components/media/montageTime';
 import type { MediaAsset } from '../types';
 import { confirmUnsavedDiscard, useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { FormSaveBar } from '../components/common/FormSaveBar';
 
+import { loadPrivateMediaProjects, savePrivateMediaProject } from '../components/media/mediaProjectApi';
 import { ArchiveProjectMediaPicker } from '../components/archive/MediaArchive';
 
 const localApi = '/api/v1/media-projects';
@@ -20,11 +25,6 @@ const label = 'grid min-w-0 gap-1 text-sm font-semibold';
 const panel = 'min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4';
 const message = (error: unknown) => error instanceof Error ? error.message : 'تعذّر تنفيذ الطلب.';
 const assetName = (asset: MediaAsset | undefined) => asset?.title || asset?.fileName || 'ملف غير متاح';
-const ms = (clip: MediaProjectClip) => clip.endMs - clip.startMs;
-const timestamp = (value: number) => {
-  const [minutes, remainder] = [Math.floor(value / 60_000), value % 60_000];
-  return `${minutes}:${(remainder / 1000).toFixed(3).replace(/\.?0+$/, '').padStart(2, '0')}`;
-};
 
 interface SharedWorkspace { binding?: string | null; projects?: boolean; projectCreate?: boolean; projectTimeline?: boolean; items: SharedMediaProject[] }
 type Draft = Omit<MediaProject, 'updatedAt'> & { shared?: {
@@ -54,14 +54,19 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   const [newShared, setNewShared] = useState<SharedMediaProject>();
   const [archivePicker, setArchivePicker] = useState(false);
   const [filter, setFilter] = useState('');
+  const [sourcesOpen, setSourcesOpen] = useState(!draft?.clips.length);
   const [mediaId, setMediaId] = useState('');
-  const [playing, setPlaying] = useState<number>();
-  const [playAll, setPlayAll] = useState(false);
+  const [preview, setPreview] = useState<PreviewRequest>();
+  const [sourcePosition, setSourcePosition] = useState<number>();
+  const [transportPlaying, setTransportPlaying] = useState(false);
+  const [history, setHistory] = useState<{ before: MediaProjectClip[][]; after: MediaProjectClip[][] }>({ before: [], after: [] });
   const [incoming, setIncoming] = useState<Extract<MediaProjectClip, { source: 'archive' }>>();
   const [incomingError, setIncomingError] = useState('');
   const privateCreate = useRef<HTMLButtonElement>(null);
   const sharedCreate = useRef<HTMLButtonElement>(null);
   const privateTitle = useRef<HTMLInputElement>(null);
+  const previewPanel = useRef<HTMLElement>(null);
+  const workstation = useRef<HTMLDivElement>(null);
   const playable = assets.filter(asset => !asset.deletedAt && ['VIDEO', 'AUDIO'].includes(asset.mediaType) && !!(asset.fileUrl || asset.url));
   const assetFor = (id: string) => playable.find(asset => asset.id === id);
   const clipAsset = (clip: MediaProjectClip): MediaAsset | undefined => {
@@ -71,20 +76,25 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
       mediaType: /\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(clip.label) ? 'AUDIO' : 'VIDEO',
       url: archiveApi + '/materials/' + encodeURIComponent(clip.mediaId) + '/stream?binding=' + clip.binding };
   };
-  const selected = playing === undefined ? undefined : draft?.clips[playing];
+  const segments = montageSegments(draft?.clips ?? []);
+  const playing = preview ? segments.findIndex(({ clip }) => clip.id === preview.id) : -1;
+  const focusedSegment = segments[playing];
+  const selected = focusedSegment?.clip;
   const selectedAsset = selected && clipAsset(selected);
+  const rawPosition = sourcePosition ?? preview?.sourceMs ?? 0;
+  const position = focusedSegment ? Math.max(focusedSegment.start, Math.min(focusedSegment.end,
+    focusedSegment.start + rawPosition - focusedSegment.clip.startMs)) : 0;
   const incomingDuplicate = !!draft?.shared && draft.clips.some(clip => clip.mediaId === incoming?.mediaId);
   const readOnly = draft?.shared?.editable === false;
   const draftDirty = !!draft && baseline !== JSON.stringify(draft);
   const sharedDirty = !!(newShared?.title.trim() || newShared?.description.trim());
   useUnsavedChangesGuard(draftDirty || sharedDirty);
   useLayoutEffect(() => { session.current = { ownerId, draft, baseline }; }, [ownerId, draft, baseline, session]);
-  const timelineDuration = draft?.clips.reduce((total, clip) => total + Math.max(0, ms(clip)), 0) ?? 0;
 
   async function loadLocal(signal?: AbortSignal) {
     setFailure('');
     try {
-      const data = await apiFetch<{ items: MediaProject[] }>(localApi, { signal, cache: 'no-store' });
+      const data = await loadPrivateMediaProjects(signal);
       if (!signal?.aborted) setItems(data.items);
     } catch (error) { if (!signal?.aborted) setFailure(message(error)); }
   }
@@ -137,8 +147,9 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
   }
 
   function activate(next: Draft) {
-    setPlaying(undefined); setArchivePicker(false);
+    setPreview(undefined); setSourcePosition(undefined); setHistory({ before: [], after: [] }); setArchivePicker(false);
     setDraft(next); setBaseline(JSON.stringify(next));
+    setSourcesOpen(!next.clips.length);
     setFailure(''); setNotice('');
     setFilter(''); setMediaId('');
     requestAnimationFrame(() => privateTitle.current?.focus());
@@ -150,7 +161,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
       confirmLabel: 'تجاهل التغييرات',
       cancelLabel: 'البقاء',
     })) return;
-    setDraft(undefined); setBaseline(''); setPlaying(undefined);
+    setDraft(undefined); setBaseline(''); setPreview(undefined); setSourcePosition(undefined);
     setFilter(''); setMediaId(''); setFailure(''); setNotice('');
     requestAnimationFrame(() => (draft?.shared ? sharedCreate : privateCreate).current?.focus());
   }
@@ -174,7 +185,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     if (!input.success) { setFailure('أدخل عنوانًا وتأكد أن وقت نهاية كل مقطع بعد بدايته.'); return; }
     setBusy(true); setFailure(''); setNotice('');
     try {
-      const saved = await apiFetch<MediaProject>(localApi + '/' + encodeURIComponent(draft.id), { method: 'PUT', json: input.data });
+      const saved = await savePrivateMediaProject(draft.id, input.data);
       const next = { id: saved.id, title: saved.title, clips: saved.clips, version: saved.version };
       setDraft(next); setBaseline(JSON.stringify(next));
       setItems(current => [saved, ...current.filter(item => item.id !== saved.id)]);
@@ -221,14 +232,39 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     try {
       await apiFetch(localApi + '/' + encodeURIComponent(draft.id) + '?version=' + draft.version, { method: 'DELETE' });
       setItems(current => current.filter(item => item.id !== draft.id));
-      setDraft(undefined); setBaseline(''); setPlaying(undefined); setNotice('حُذف المشروع.');
+      setDraft(undefined); setBaseline(''); setPreview(undefined); setSourcePosition(undefined); setNotice('حُذف المشروع.');
     } catch (error) { setFailure(message(error)); }
     finally { setBusy(false); }
   }
+  function applyClips(next: MediaProjectClip[]) {
+    if (!draft || readOnly) return;
+    const current = preview && next.find(clip => clip.id === preview.id);
+    setDraft({ ...draft, clips: next });
+    if (current && clipLength(current)) {
+      const sourceMs = Math.min(current.endMs - 1, Math.max(current.startMs, rawPosition));
+      setPreview({ id: current.id, sourceMs, autoplay: false });
+      setSourcePosition(sourceMs);
+    } else {
+      setPreview(undefined);
+      setSourcePosition(undefined);
+    }
+  }
   function changeClips(next: MediaProjectClip[]) {
     if (!draft || readOnly) return;
-    setPlaying(undefined);
-    setDraft({ ...draft, clips: next });
+    setHistory(previous => ({ before: [...previous.before.slice(-39), draft.clips], after: [] }));
+    applyClips(next);
+  }
+  function undo() {
+    const previous = history.before.at(-1);
+    if (!draft || !previous || readOnly) return;
+    setHistory({ before: history.before.slice(0, -1), after: [...history.after, draft.clips] });
+    applyClips(previous);
+  }
+  function redo() {
+    const next = history.after.at(-1);
+    if (!draft || !next || readOnly) return;
+    setHistory({ before: [...history.before, draft.clips], after: history.after.slice(0, -1) });
+    applyClips(next);
   }
   function reorder(index: number, change: number) {
     if (!draft) return;
@@ -238,6 +274,27 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     [clips[index], clips[other]] = [clips[other], clips[index]];
     changeClips(clips);
   }
+  function dragClip(id: string, target: string, after: boolean) {
+    const moved = draft?.clips.find(clip => clip.id === id);
+    if (!draft || readOnly || !moved || id === target) return;
+    const clips = draft.clips.filter(clip => clip.id !== id);
+    const index = clips.findIndex(clip => clip.id === target);
+    if (index < 0) return;
+    clips.splice(index + Number(after), 0, moved);
+    if (clips.some((clip, at) => clip !== draft.clips[at])) changeClips(clips);
+  }
+  const mark = sourcePosition === undefined ? undefined : Math.round(sourcePosition);
+  const insideCut = !!(selected && mark !== undefined && mark > selected.startMs && mark < selected.endMs);
+  function trimAtMonitor(kind: 'in' | 'out' | 'split') {
+    if (!draft || !selected || !insideCut || mark === undefined || readOnly) return;
+    if (kind === 'split' && draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS) return;
+    changeClips(draft.clips.flatMap(clip => {
+      if (clip.id !== selected.id) return [clip];
+      if (kind === 'in') return [{ ...clip, startMs: mark }];
+      if (kind === 'out') return [{ ...clip, endMs: mark }];
+      return [{ ...clip, endMs: mark }, { ...clip, id: newId('clip'), startMs: mark }];
+    }));
+  }
   function addMedia() {
     const asset = assetFor(mediaId);
     if (!draft || !asset || draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS) return;
@@ -245,9 +302,32 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
     changeClips([...draft.clips, { id: newId('clip'), source: 'library', mediaId: asset.id, startMs: 0, endMs }]);
     setMediaId('');
   }
+  const canPreview = (clip: MediaProjectClip) => Boolean(clipAsset(clip) && clipLength(clip));
+  const clipTitle = (clip: MediaProjectClip) => clip.source === 'archive' ? clip.label : assetName(clipAsset(clip));
+  function startPreview(index: number, sequence = false) {
+    const clip = draft?.clips[index];
+    if (!clip || !canPreview(clip)) return;
+    setSourcePosition(undefined);
+    setTransportPlaying(false);
+    setPreview({ id: clip.id, sourceMs: clip.startMs, autoplay: true, sequence });
+    requestAnimationFrame(() => {
+      const target = window.matchMedia('(width < 64rem)').matches ? previewPanel.current : workstation.current;
+      target?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+  function seekPreview(at: number) {
+    const point = locateMontageFrame(segments, at);
+    if (!point) return;
+    setSourcePosition(point.sourceMs);
+    setTransportPlaying(false);
+    setPreview({ ...point, autoplay: false });
+  }
   function finishClip() {
-    if (playAll && playing !== undefined && draft && playing + 1 < draft.clips.length) setPlaying(playing + 1);
-    else setPlaying(undefined);
+    const next = segments[playing + 1];
+    if (preview?.sequence && next && canPreview(next.clip)) {
+      setSourcePosition(undefined);
+      setPreview({ id: next.clip.id, sourceMs: next.clip.startMs, autoplay: true, sequence: true });
+    }
   }
   async function openShared(id: string) {
     const binding = shared?.binding;
@@ -294,20 +374,27 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
         }}>بدء مشروع بهذا المقطع</button>}
       </div>
     </div>}
-    <div className="grid items-start gap-4 xl:grid-cols-[minmax(16rem,1fr)_minmax(0,3fr)]">
-      <div className="min-w-0 space-y-4">
+    <div className={'grid items-start gap-4 ' + (draft ? 'xl:grid-cols-[minmax(13rem,19rem)_minmax(0,1fr)]' : '')}>
+      <div className={'min-w-0 space-y-3 ' + (draft ? '' : 'md:grid md:grid-cols-2 md:items-start md:gap-4 md:space-y-0')}>
+        <div className="min-w-0 space-y-2 md:col-span-2">
         <label className={label}>البحث في المشاريع الخاصة والمشتركة<input className={field} type="search" value={projectQuery} onChange={event => setProjectQuery(event.target.value)} /></label>
         {projectQuery && ![...items, ...(shared?.items ?? [])].some(item => matchesQuery(projectQuery, item.title)) && <p role="status">لا يوجد مشروع مطابق.</p>}
+        </div>
         <section aria-labelledby="private-projects" className={panel}>
-          <h2 id="private-projects" className="font-bold">مشاريعي الخاصة</h2>
-          <button type="button" className={button} onClick={() => void loadLocal()}>تحديث القائمة</button>
+          <header className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="private-projects" className="font-bold">مشاريعي الخاصة</h2>
+            <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50" onClick={() => void loadLocal()}>تحديث القائمة</button>
+          </header>
           {items.length ? <ul className="space-y-2">{items.filter(item => matchesQuery(projectQuery, item.title)).map(item => <li key={item.id}>
             <button type="button" className={button + ' w-full justify-start text-start wrap-anywhere'} aria-pressed={draft?.id === item.id}
-              onClick={() => void edit({ id: item.id, title: item.title, clips: item.clips, version: item.version })}>{item.title}</button>
+              aria-label={item.title} aria-describedby={`private-clip-count-${item.id}`} onClick={() => void edit({ id: item.id, title: item.title, clips: item.clips, version: item.version })}>
+              <span className="min-w-0 flex-1 wrap-anywhere">{item.title}</span>
+              <span id={`private-clip-count-${item.id}`} className="shrink-0 text-xs text-slate-600"><bdi>{item.clips.length}</bdi> مقطع</span>
+            </button>
           </li>)}</ul> : <p className="text-sm text-slate-600">لا توجد مشاريع خاصة محفوظة.</p>}
         </section>
         <section aria-labelledby="archive-projects" className={panel}>
-          <h2 id="archive-projects" className="font-bold">مشاريع MediaDB</h2>
+          <h2 id="archive-projects" className="font-bold">مشاريع الأرشيف المشتركة</h2>
           {shared?.projectCreate && shared.projectTimeline && !newShared && <button ref={sharedCreate} type="button" className={button}
             onClick={() => setNewShared({ id: crypto.randomUUID(), title: '', description: '' })}>مشروع مشترك جديد</button>}
           {newShared && <form className="space-y-2" onSubmit={createShared} aria-busy={sharedBusy}>
@@ -336,21 +423,36 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
           {shared && !shared.projectCreate && <p className="text-sm text-slate-600">يتطلب إنشاء مشروع مشترك صلاحية المشاريع في MediaDB.</p>}
         </section>
       </div>
-      {draft && <form className={panel} aria-label="محرر الخط الزمني" aria-busy={busy} onSubmit={save}>
+      {draft && <form className={panel + ' @container/montage-editor'} aria-label="محرر الخط الزمني" aria-busy={busy} onSubmit={save}
+        onKeyDown={event => {
+          if (readOnly || busy || sharedBusy || event.defaultPrevented || event.nativeEvent.isComposing || isEditingTarget(event.target)) return;
+          if ((event.ctrlKey || event.metaKey) && !event.altKey && matchesShortcutKey(event, 'z')) {
+            event.preventDefault();
+            if (event.shiftKey) redo(); else undo();
+          } else if (!event.ctrlKey && !event.metaKey && !event.altKey && insideCut) {
+            const key = matchesShortcutKey(event, 'i') ? 'in' : matchesShortcutKey(event, 'o') ? 'out' : undefined;
+            if (key) { event.preventDefault(); trimAtMonitor(key); }
+          }
+        }}>
         <h2 className="font-bold">{draft.shared ? 'مونتاج مشروع مشترك' : 'مونتاج مشروع خاص'}</h2>
         {readOnly && <p role="status">{draft.shared?.lockedReason || 'هذا المشروع متاح للمعاينة فقط.'}</p>}
         <fieldset disabled={busy || sharedBusy} className="min-w-0 space-y-4">
-          <label className={label}>{draft.shared ? 'اسم المشروع المشترك' : 'اسم المشروع الخاص'}<input ref={privateTitle} readOnly={readOnly} className={field} required maxLength={200} value={draft.title}
+          <div className="flex min-w-0 flex-wrap items-end gap-2">
+          <label className={label + ' flex-[1_1_15rem]'}>{draft.shared ? 'اسم المشروع المشترك' : 'اسم المشروع الخاص'}<input ref={privateTitle} readOnly={readOnly} className={field} required maxLength={200} value={draft.title}
             onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
-          {draft.shared && <label className={label}>وصف المشروع<textarea className={field} readOnly={readOnly} maxLength={2000}
-            value={draft.shared.description} onChange={event => {
-              if (draft.shared) setDraft({ ...draft, shared: { ...draft.shared, description: event.target.value } });
-            }} /></label>}
           {shared?.binding && !readOnly && <button type="button" className={button}
             disabled={draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS} onClick={() => setArchivePicker(true)}>
             <Plus size={16} aria-hidden="true" />إضافة مقطع من الأرشيف
           </button>}
-          {!draft.shared && <div className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
+          </div>
+          {draft.shared && <label className={label}>وصف المشروع<textarea className={field} readOnly={readOnly} maxLength={2000}
+            value={draft.shared.description} onChange={event => {
+              if (draft.shared) setDraft({ ...draft, shared: { ...draft.shared, description: event.target.value } });
+            }} /></label>}
+          {!draft.shared && <details open={sourcesOpen} onToggle={event => setSourcesOpen(event.currentTarget.open)}
+            className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2">
+            <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-semibold text-slate-800">مصادر المشروع</summary>
+            <div className="grid min-w-0 items-end gap-2 border-t border-slate-200 py-2 @lg/montage-editor:grid-cols-[1fr_1fr_auto]">
             <label className={label}>البحث في ملفات المكتبة<input className={field} type="search" value={filter} onChange={event => setFilter(event.target.value)} /></label>
             <label className={label}>ملف الوسائط<select className={field} value={mediaId} onChange={event => setMediaId(event.target.value)}>
               <option value="">اختر ملف فيديو أو صوت</option>
@@ -358,31 +460,61 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
                 <option key={asset.id} value={asset.id}>{assetName(asset)}</option>)}
             </select></label>
             <button type="button" className={button} disabled={!mediaId || draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS} onClick={addMedia}>إضافة مقطع</button>
-          </div>}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-bold">الخط الزمني</h2>
-            <p className="text-sm text-slate-700">المدة الإجمالية <bdi>{timestamp(timelineDuration)}</bdi></p>
-            <button type="button" className={button} disabled={!draft.clips.length || draft.clips.some(clip => !clipAsset(clip) || ms(clip) <= 0)}
-              onClick={() => { setPlayAll(true); setPlaying(0); }}><Play size={15} aria-hidden="true" />معاينة التسلسل</button>
-          </div>
-          {!!draft.clips.length && <div className="flex min-w-0 gap-0.5 overflow-hidden rounded-lg bg-slate-100 p-1" aria-hidden="true">
-            {draft.clips.map((clip, index) => <div key={clip.id} className={'h-6 min-w-0 overflow-hidden rounded px-1 text-xs leading-6 ' +
-              (playing === index ? 'bg-blue-700 text-white' : 'bg-blue-100 text-blue-900')}
-              style={{ flex: Math.max(1, ms(clip)) + ' 1 0%' }}><bdi>{index + 1}</bdi></div>)}
-          </div>}
-          {selectedAsset && selected && playing !== undefined && <PreviewClip key={selected.id} asset={selectedAsset} clip={selected} onEnd={finishClip} />}
-          {!draft.clips.length && <p className="text-sm text-slate-600">{readOnly ? 'لا توجد مقاطع في الخط الزمني.' : draft.shared ? 'أضف أول مقطع من الأرشيف.' : 'أضف أول مقطع من المكتبة أو الأرشيف.'}</p>}
-          <ol className="space-y-2" aria-label="مقاطع الخط الزمني">{draft.clips.map((clip, index) => {
+            </div>
+          </details>}
+          <div className="grid min-w-0 items-start gap-3 @4xl/montage-editor:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+            <div ref={workstation} className="min-w-0 space-y-2 scroll-mb-20 @4xl/montage-editor:sticky @4xl/montage-editor:top-[calc(var(--workspace-toolbar-height)+0.75rem)]">
+            <section ref={previewPanel} aria-label="معاينة المونتاج"
+              className="min-w-0 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold">المعاينة</h3>
+                {preview && selected && <div className="flex flex-wrap gap-1.5">
+                  <button type="button" className={button} disabled={sourcePosition === undefined}
+                    onClick={() => setPreview({ ...preview, sourceMs: rawPosition >= selected.endMs ? selected.startMs : rawPosition, autoplay: !transportPlaying })}>
+                    {transportPlaying ? <><Pause size={14} aria-hidden="true" />إيقاف مؤقت</> : <><Play size={14} aria-hidden="true" />تشغيل المعاينة</>}
+                  </button>
+                  <button type="button" className={button} onClick={() => { setPreview(undefined); setSourcePosition(undefined); setTransportPlaying(false); }}>
+                    <Square size={13} aria-hidden="true" />إيقاف المعاينة
+                  </button>
+                </div>}
+              </div>
+              {selectedAsset && selected && preview ? <>
+                <div className="flex min-w-0 flex-wrap justify-between gap-1">
+                  <p className="wrap-anywhere text-sm font-semibold">{assetName(selectedAsset)} · <bdi>{playing + 1}/{draft.clips.length}</bdi></p>
+                  <p className="text-xs text-slate-700">موضع المصدر <bdi className="tabular-nums">{montageTimecode(rawPosition)}</bdi></p>
+                </div>
+                <MontagePreview key={selected.id} asset={selectedAsset} clip={selected} request={preview} onFrame={setSourcePosition} onTransport={setTransportPlaying} onEnd={finishClip} />
+                {!readOnly && <div className="flex flex-wrap gap-1.5" role="group" aria-label="القص من المعاينة">
+                  <button type="button" className={button} disabled={!insideCut} onClick={() => trimAtMonitor('in')} aria-keyshortcuts="I">تعيين نقطة الدخول</button>
+                  <button type="button" className={button} disabled={!insideCut} onClick={() => trimAtMonitor('out')} aria-keyshortcuts="O">تعيين نقطة الخروج</button>
+                  <button type="button" className={button} disabled={!insideCut || draft.clips.length >= MAX_MEDIA_PROJECT_CLIPS} onClick={() => trimAtMonitor('split')}>
+                    <Scissors size={15} aria-hidden="true" />تقسيم عند المؤشر
+                  </button>
+                </div>}
+              </> : <p className="text-sm text-slate-700">{draft.clips.length ? 'اختر مقطعًا أو شغّل التسلسل.' :
+                readOnly ? 'لا توجد مقاطع في الخط الزمني.' : draft.shared ? 'أضف أول مقطع من الأرشيف.' : 'أضف أول مقطع من المكتبة أو الأرشيف.'}</p>}
+            </section>
+          <MontageTimeline segments={segments} position={position} activeId={preview?.id} readOnly={readOnly}
+            canUndo={history.before.length > 0} canRedo={history.after.length > 0}
+            titleFor={clipTitle} canPreview={canPreview} onSeek={seekPreview} onPlayClip={startPreview}
+            onPlaySequence={() => startPreview(0, true)} onMove={dragClip} onUndo={undo} onRedo={redo} />
+            </div>
+          <ol className="min-w-0 divide-y divide-slate-200 rounded-lg border border-slate-200 empty:hidden @4xl/montage-editor:max-h-[min(47dvh,34rem)] @4xl/montage-editor:overflow-y-auto @4xl/montage-editor:overscroll-contain" aria-label="مقاطع الخط الزمني">{draft.clips.map((clip, index) => {
             const asset = clipAsset(clip);
             const change = (key: 'startMs' | 'endMs', value: string) =>
               changeClips(draft.clips.map(item => item === clip ? { ...item, [key]: Math.round(Number(value) * 1000) } : item));
-            return <li key={clip.id} className="space-y-2 rounded-lg border border-slate-200 p-2">
+            return <li key={clip.id} className={'space-y-2 p-2' + (playing === index ? ' bg-blue-50' : '')}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="min-w-0 wrap-anywhere font-semibold">{clip.source === 'archive' ? clip.label : assetName(asset)}
-                  {clip.source === 'archive' && <small className="block text-xs font-normal text-slate-600">MediaDB</small>}</span>
+                <div className="flex min-w-0 items-start gap-2 text-sm">
+                  <bdi className="shrink-0 rounded bg-blue-100 px-1.5 font-semibold tabular-nums text-blue-900">{index + 1}</bdi>
+                  <div className="min-w-0 wrap-anywhere">
+                    <strong>{clip.source === 'archive' ? clip.label : assetName(asset)}</strong>
+                    <small className="block text-xs text-slate-700">{clip.source === 'archive' ? 'الأرشيف' : 'المكتبة'} · <bdi>{clipLength(clip) > 0 ? montageTimecode(clipLength(clip)) : 'راجع مدة القص'}</bdi></small>
+                  </div>
+                </div>
                 <div className="flex flex-wrap gap-1">
-                  <button type="button" className={button} aria-label={'معاينة المقطع ' + (index + 1)} disabled={!asset || ms(clip) <= 0}
-                    onClick={() => { setPlayAll(false); setPlaying(index); }}><Play size={15} aria-hidden="true" /></button>
+                  <button type="button" className={button} aria-label={'معاينة المقطع ' + (index + 1)} disabled={!canPreview(clip)}
+                    onClick={() => startPreview(index)}><Play size={15} aria-hidden="true" /></button>
                   <button type="button" className={button} aria-label={'تقديم المقطع ' + (index + 1)} disabled={readOnly || !index} onClick={() => reorder(index, -1)}><ArrowUp size={15} aria-hidden="true" /></button>
                   <button type="button" className={button} aria-label={'تأخير المقطع ' + (index + 1)} disabled={readOnly || index === draft.clips.length - 1} onClick={() => reorder(index, 1)}><ArrowDown size={15} aria-hidden="true" /></button>
                   <button type="button" className={button} aria-label={'إزالة المقطع ' + (index + 1)} disabled={readOnly} onClick={() => changeClips(draft.clips.filter(item => item !== clip))}><Trash2 size={15} aria-hidden="true" /></button>
@@ -394,6 +526,7 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
               </div>
             </li>;
           })}</ol>
+          </div>
         </fieldset>
         <FormSaveBar saving={busy} status={draftDirty ? 'تعديلات بانتظار الحفظ' : undefined}>
           {!readOnly && <button className={primary} disabled={busy || sharedBusy}>حفظ المشروع</button>}
@@ -410,27 +543,5 @@ export function MediaProjectsView({ assets, archiveClipAddress, ownerId, session
       changeClips([...draft.clips, { id: newId('clip'), source: 'archive', mediaId: clip.id,
         label: clip.title.slice(0, 300), binding: clip.binding, startMs: clip.startMs, endMs: clip.endMs }]);
     }} />}
-  </div>;
-}
-
-function PreviewClip({ asset, clip, onEnd }: { asset: MediaAsset; clip: MediaProjectClip; onEnd: () => void }) {
-  const [error, setError] = useState('');
-  const Element = asset.mediaType === 'AUDIO' ? 'audio' : 'video';
-  return <div className="space-y-2">
-    <Element controls playsInline className="max-h-[45vh] w-full rounded-lg bg-black" aria-label={assetName(asset)}
-      src={asset.fileUrl || asset.url} preload="metadata" onError={() => setError('تعذّر تشغيل هذا الملف.')}
-      onLoadedMetadata={event => {
-        const media = event.currentTarget;
-        if (Number.isFinite(media.duration) && (clip.startMs >= media.duration * 1000 || clip.endMs > media.duration * 1000 + 1)) {
-          setError('راجع توقيت القص، فهو خارج مدة الملف.');
-          return;
-        }
-        media.currentTime = clip.startMs / 1000;
-        void media.play().catch(() => {});
-      }}
-      onPlay={event => { if (error) event.currentTarget.pause(); }}
-      onTimeUpdate={event => { if (event.currentTarget.currentTime >= clip.endMs / 1000) { event.currentTarget.pause(); onEnd(); } }}
-      onEnded={onEnd} />
-    {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
   </div>;
 }

@@ -6,6 +6,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { notify } from '../../services/notify';
 import {
   BellRing,
+  CircleHelp,
   Search,
   Bell,
   Plus,
@@ -41,7 +42,20 @@ import { useNotificationSnoozes } from '../../hooks/useNotificationSnoozes';
 
 const EMPTY_NOTIFICATIONS: AppNotification[] = [];
 
+const contextArticle: Readonly<Record<string, string>> = {
+  tasks: 'tasks', cards: 'production-cards', requests: 'requests', 'work-log': 'my-work',
+  'work-log-settings': 'admin', 'work-log-reports': 'reports-audit', 'work-calendar': 'planning',
+  roster: 'roster', 'my-roster': 'roster', news: 'write-story', stories: 'write-story',
+  bulletins: 'bulletins', programs: 'program-management', episodes: 'episodes',
+  'on-air': 'on-air', 'monitor-room': 'broadcast-calendar', media: 'media',
+  'media-archive': 'media', 'media-projects': 'media', guests: 'guest-directory',
+  calendar: 'broadcast-calendar', bookings: 'planning', messages: 'messaging',
+  alerts: 'alerts', announcements: 'alerts', reports: 'reports-audit',
+  settings: 'admin', users: 'roles-permissions',
+};
+
 interface TopbarProps {
+  activeScreen?: string;
   currentUser: User;
   onLogout?: () => void;
   onChangePassword?: () => void;
@@ -64,6 +78,7 @@ interface TopbarProps {
 
 export const Topbar: React.FC<TopbarProps> = ({
   currentUser,
+  activeScreen,
   onLogout = () => {},
   onChangePassword = () => {},
   onOpenSearch,
@@ -461,6 +476,15 @@ export const Topbar: React.FC<TopbarProps> = ({
                   </span>
                 </div>
                 <div className="py-1 space-y-0.5">
+                  {activeScreen && contextArticle[activeScreen] && RbacService.canOpenScreen(currentUser, 'help') && (
+                    <button type="button" className="workspace-popover-item" onClick={() => {
+                      setIsUserMenuOpen(false);
+                      onNavigate?.('/help/' + contextArticle[activeScreen]);
+                    }}>
+                      <CircleHelp className="size-4 text-slate-500" aria-hidden="true" />
+                      <span>مساعدة هذه الشاشة</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {

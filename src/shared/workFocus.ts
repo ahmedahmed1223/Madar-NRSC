@@ -64,6 +64,20 @@ export type WorkFocusDetail = {
 
 type WorkFocusTotals = { linked: number; completed: number; overdue: number; approved: number };
 
+export function workFocusLinkTotals(links: WorkFocusLink[], today: string, now = Date.now()): WorkFocusTotals {
+  let completed = 0, approved = 0, overdue = 0;
+  for (const link of links) {
+    const status = link.status?.toUpperCase() || '';
+    const done = ['COMPLETED', 'DONE', 'CLOSED', 'PUBLISHED', 'BROADCASTED'].includes(status) ||
+      link.kind === 'workLogEntries' && (status === 'APPROVED' || status === 'RECORDED');
+    if (done) completed++;
+    if (status === 'APPROVED') approved++;
+    if (!done && !['ARCHIVED', 'CANCELLED', 'CANCELED', 'REJECTED'].includes(status) && link.dueAt &&
+      (link.dueAt.length === 10 ? link.dueAt < today : Date.parse(link.dueAt) < now)) overdue++;
+  }
+  return { linked: links.length, completed, approved, overdue };
+}
+
 export type WorkFocusList = {
   items: WorkFocus[];
   canManage: boolean;

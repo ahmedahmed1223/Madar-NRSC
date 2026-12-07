@@ -1,3 +1,4 @@
+import { WORK_QUEUE_LABELS, type WorkQueue } from '../services/router';
 import { stationTimeZone } from '../shared/dates';
 import { taskAssigneeId, taskAssigneeName } from '../shared/assignedWork';
 import { statusLabel } from '../shared/labels';
@@ -65,13 +66,15 @@ const viewLabels = {
 const priorityOptions = [['URGENT', 'عاجل'], ['HIGH', 'عالية'], ['NORMAL', 'عادية'], ['LOW', 'منخفضة']] as const;
 
 interface TasksViewProps {
+  workQueue?: WorkQueue;
+  onClearQueue?: () => void;
   focusId?: string | null;
   onClearFocus?: () => void;
   tasks: EditorialTask[];
   currentUser: User;
   /** Resolves false when the server refused the task (the form then stays open). */
   onSaveTask: (task: Partial<EditorialTask>) => boolean | void | Promise<boolean | void>;
-  onDeleteTask: (taskId: string) => void;
+  onDeleteTask: (taskId: string, quiet?: boolean) => Promise<boolean>;
   /** Opens an in-app address (e.g. '/bulletins/<id>') for the record a task was created from. */
   onOpenLink?: (path: string) => void;
   openNewRequest?: boolean;
@@ -79,6 +82,7 @@ interface TasksViewProps {
 }
 
 export const TasksView: React.FC<TasksViewProps> = ({
+  workQueue, onClearQueue,
   focusId,
   onClearFocus,
   tasks = [],
@@ -128,7 +132,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     (!task.departmentId || task.departmentId === actorDeptId) &&
     (!task.stationId || !currentUser.stationId || task.stationId === currentUser.stationId);
   const [savedTab, setActiveTabState] = useQueueFilter<TaskView>(currentUser.id, 'tasks', 'view', DEFAULT_TASK_VIEW, TASK_VIEWS);
-  const activeTab = focusId ? 'LIST' : savedTab;
+  const activeTab = focusId || workQueue ? 'LIST' : savedTab;
   const setActiveTab = (view: TaskView) => {
     if (focusId) onClearFocus?.();
     setActiveTabState(view);
@@ -397,6 +401,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const filteredTasks = (tasks || []).map((t) => ({ ...t, status: normalizeTaskStatus(t.status) as TaskStatus })).filter((t) => {
     if ((t as EditorialTask & { deletedAt?: string }).deletedAt) return false;
     if (focusedTask) return t.id === focusedTask.id;
+    if (workQueue) {
+      if (isTaskClosed(t.status) || ((assignedOnly || workQueue === 'mine') && !isMyTask(t, currentUser.id))) return false;
+      return workQueue === 'late' ? taskOverdueMs(t, now) > 0 : workQueue !== 'blocked' || t.status === 'BLOCKED';
+    }
     if (selectedStatus !== 'ALL' && t.status !== selectedStatus) return false;
     if ((assignedOnly || mineOnly) && !isMyTask(t, currentUser.id)) return false;
     if (!dueInPeriod(t)) return false;
@@ -435,7 +443,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       RbacService.canUseModule(currentUser, 'personalTasks') &&
       RbacService.canOpenScreen(currentUser, 'personal-tasks'),
   };
-  const resetKey = JSON.stringify([currentUser.id, focusId, searchQuery, activeStatus, priorityFilter, categoryFilter, assigneeFilter,
+  const resetKey = JSON.stringify([currentUser.id, focusId, workQueue, searchQuery, activeStatus, priorityFilter, categoryFilter, assigneeFilter,
     overdueOnly, period, mineOnly, assignedOnly, periodFrom, periodTo, sort]);
   const unifiedFilter = (item: UnifiedWorkItem) =>
     (activeStatus === 'ALL' || item.status === activeStatus) &&
@@ -564,7 +572,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             المهام
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            {assignedOnly ? 'تابع المهام المسندة إليك وحدّث حالتها أثناء العمل.' : 'راجع المهام المسندة إليك والتكليفات والطلبات في العرض الموحّد، أو اعرض قائمة المهام ضمن صلاحياتك.'}
+            {assignedOnly ? 'تابع المهام المسندة إليك وحدّث حالتها أثناء العمل.' : 'المهمة إجراء محدد له مسؤول وموعد. يجمع العرض الموحّد أيضًا التكليفات والطلبات التي تخصّك.'}
           </p>
         </div>
 
@@ -592,13 +600,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
       <div role="group" aria-label="طريقة العرض" className="grid min-w-0 grid-cols-4 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:inline-grid">
         {TASK_VIEWS.map(view => {
           const { label, accessible, icon: Icon } = viewLabels[view];
-          return <button key={view} type="button" aria-label={accessible} aria-pressed={activeTab === view} onClick={() => setActiveTab(view)}
+          return <button key={view} type="button" aria-label={accessible} aria-pressed={activeTab === view} onClick={() => { onClearQueue?.(); setActiveTab(view); }}
             className={'flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-md px-1.5 text-center text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 sm:gap-2 sm:px-3 sm:text-sm ' +
               (activeTab === view ? 'bg-white text-blue-800' : 'text-slate-700 hover:bg-slate-50')}>
             <Icon size={15} aria-hidden="true" className="hidden shrink-0 min-[390px]:block" />{label}
           </button>;
         })}
       </div>
+      {workQueue ? <div role="group" aria-label="نطاق قائمة المهام" className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm">
+        <strong>{WORK_QUEUE_LABELS[workQueue]}</strong><span className="text-xs text-slate-600">{filteredTasks.length} مهمة</span>
+        <button type="button" className="min-h-11 px-2 font-semibold text-blue-800" onClick={onClearQueue}>العودة إلى عرضي المحفوظ</button>
+      </div> :
       <TaskFilterToolbar searchQuery={searchQuery} onSearch={setSearchQuery} unified={unified} sort={sort} onSort={setSort} chips={chips} onReset={clearFilters}>
         <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-status-filter">الحالة
@@ -650,7 +662,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             setOverdueOnly(definition.overdueOnly);
             if (!assignedOnly) setMineOnly(definition.mineOnly);
           }} />}
-      </TaskFilterToolbar>
+      </TaskFilterToolbar>}
       {!unified && <dl aria-label="مؤشرات المهام" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[
           { label: 'النتائج المطابقة', value: taskCounts.visible },
@@ -734,11 +746,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
           resetKey={resetKey}
           pageSize={pageSize}
           onPageSize={setPageSize}
-          searchQuery={searchQuery}
-          selectedStatus={selectedStatus}
-          onStatusChange={setSelectedStatus}
-          period={period}
-          mineOnly={mineOnly}
+          searchQuery={workQueue ? '' : searchQuery}
+          selectedStatus={workQueue === 'blocked' ? 'BLOCKED' : workQueue ? 'ALL' : selectedStatus}
+          onStatusChange={status => { onClearQueue?.(); setSelectedStatus(status); }}
+          period={workQueue ? 'ALL' : period}
+          mineOnly={workQueue ? workQueue === 'mine' : mineOnly}
           assignedOnly={assignedOnly}
           canAssign={canAssign}
           assignableUsers={assignableUsers}
@@ -758,6 +770,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           onSelectTask={setSelectedTaskId}
           onEditTask={handleOpenEdit}
           onDeleteTask={handleDelete}
+          onRemoveBulkTask={id => onDeleteTask(id, true)}
         />
       )}
 

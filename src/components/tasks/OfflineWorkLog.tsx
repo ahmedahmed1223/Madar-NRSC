@@ -3,6 +3,7 @@ import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useModalFocus } from '../../hooks/useModalFocus';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { stationWall } from '../../shared/stationTime';
+import { workLogEntryTitle } from '../../shared/workLogEntryTitle';
 import { patchWorkLogValues, workLogDateError, workLogEntriesError, workLogFieldVisible } from '../../shared/workLogBatch';
 import {
   discardOfflineAchievement, hasVaultSession, listOfflineAchievements, offlineWorkLogProtection, prepareOfflineWorkLog, saveOfflineAchievement,
@@ -51,19 +52,25 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [syncAttempt, setSyncAttempt] = useState(0);
   const inFlight = useRef(false);
   const screenRef = useRef<HTMLElement>(null);
+  const formTitle = useRef<HTMLHeadingElement>(null);
   const panelVisible = useRef(visible);
   panelVisible.current = visible;
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [tab, setTab] = useState<OfflinePersonalTab>(initialTab);
   const [pendingPersonal, setPendingPersonal] = useState(0);
-  const needsSync = items.some(item => item.ready && !item.error);
+  const waiting = items.filter(item => item.ready && !item.error).length;
+  const review = items.filter(item => item.error).length;
+  const syncCount = pendingPersonal + waiting + review;
+  const needsSync = waiting > 0;
   const configuration = vault?.profile.configuration;
   useUnsavedChangesGuard(changed);
 
   useEffect(() => { onReadiness(readiness); }, [readiness, onReadiness]);
+  useEffect(() => { if (draft?.id) formTitle.current?.focus(); }, [draft?.id]);
 
   useEffect(() => {
     if (visible) setTab(initialTab);
@@ -181,7 +188,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
           : error instanceof Error ? error.message : 'تعذرت المزامنة.');
       } finally {
         inFlight.current = false;
-        if (!stopped) setSyncing(false);
+        setSyncing(false);
       }
     };
     const timer = window.setInterval(sync, 15_000);
@@ -194,7 +201,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
       document.removeEventListener('visibilitychange', sync);
       window.removeEventListener('pageshow', sync);
     };
-  }, [canVerify, needsSync, vault]);
+  }, [canVerify, needsSync, vault, syncAttempt]);
 
   const open = async (event: FormEvent) => {
     event.preventDefault();
@@ -321,6 +328,33 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
 
   useModalFocus(visible, screenRef, { close: () => void leave(close), initialFocus: () => screenRef.current });
 
+  const queueRows = <ul className="grid gap-2">
+    {items.map(item => {
+      const model = configuration?.templates.find(template => template.id === item.templateId);
+      const title = model ? workLogEntryTitle({ templateSnapshot: model, values: item.values }) : 'إنجاز محلي';
+      const state = item.error ? 'يحتاج إلى مراجعة' : item.ready ? 'بانتظار المزامنة' : 'مسودة محلية';
+      return <li key={item.id} className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm">
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-1">
+          <h3 className="min-w-0 font-bold [overflow-wrap:anywhere]">{title}</h3>
+          <time dateTime={item.workDate} dir="ltr" className="text-xs text-slate-600">{item.workDate}</time>
+        </div>
+        <p className={item.error ? 'font-semibold text-rose-800' : 'text-slate-700'}>{state}</p>
+        {item.error && <p className="text-rose-800 [overflow-wrap:anywhere]">{item.error}</p>}
+        {(!item.ready || item.error) && <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={busy || syncing || !configuration?.templates.length} className={secondary} onClick={() => {
+            setTab('achievements');
+            setDraft(item);
+            setChanged(false);
+            setStatus('');
+            setError('');
+          }}>مراجعة الإنجاز</button>
+          <button type="button" disabled={busy || syncing} className={secondary}
+            onClick={() => void discard(item)}>حذف مسودة من الجهاز</button>
+        </div>}
+      </li>;
+    })}
+  </ul>;
+
   return <section ref={screenRef} tabIndex={-1} dir="rtl" role={visible ? 'dialog' : undefined} aria-modal={visible || undefined} aria-labelledby="offline-workspace-title" className="h-dvh overflow-y-auto bg-slate-50 text-slate-900">
     <div data-offline-workspace-content className="mx-auto grid min-w-0 max-w-2xl gap-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -374,28 +408,32 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
       {vault && <FilterTabs<OfflinePersonalTab> active={tab} onChange={value => void leave(() => {
         if (value !== tab) setDraft(undefined);
         setTab(value);
-      })} label="أقسام العمل دون اتصال" tabs={tabs.map(item => item.id === 'sync' && pendingPersonal ? {
-        ...item, label: `المزامنة (${pendingPersonal})`,
+      })} label="أقسام العمل دون اتصال" tabs={tabs.map(item => item.id === 'sync' && syncCount ? {
+        ...item, count: syncCount,
       } : item)} />}
+      {vault && tab === 'sync' && <section aria-label="مزامنة الإنجازات" className="grid gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="font-bold">مزامنة الإنجازات</h2>
+            <p className="text-sm text-slate-700">{waiting} بانتظار الإرسال · {review} تحتاج إلى مراجعة · {items.length - waiting - review} مسودات</p>
+          </div>
+          {needsSync && <button type="button" disabled={!canVerify || busy || syncing} className={secondary}
+            onClick={() => setSyncAttempt(attempt => attempt + 1)}>مزامنة الإنجازات الآن</button>}
+        </div>
+        {needsSync && !canVerify && <p className="text-sm text-slate-600">{isOnline ? 'سجّل الدخول إلى حسابك لتأكيد الحفظ على الخادم.' : 'تُرسل الإنجازات الجاهزة عند عودة الاتصال.'}</p>}
+        {items.length > 0 ? queueRows : <p className="text-sm text-slate-600">لا توجد إنجازات محلية تنتظر الإرسال أو المراجعة.</p>}
+      </section>}
       {vault && <FormPageScope rootId={offlineFormRoot}><OfflinePersonalPanel
         vault={vault} tab={tab} visible={visible} canSync={canVerify} isOnline={isOnline} onPending={setPendingPersonal}
         onReadiness={setSnapshotReadiness}
         onOpenNotes={() => void leave(() => { setDraft(undefined); setTab('notes'); })} /></FormPageScope>}
       {vault && tab === 'achievements' && !configuration?.templates.length && <p className="text-sm text-slate-600">لا توجد نماذج سجل عمل مهيأة لهذا الحساب.</p>}
-      {vault && tab === 'achievements' && configuration?.templates.length && !draft ? <>
-        <button type="button" className={primary} onClick={begin}>تسجيل إنجاز</button>
+      {vault && tab === 'achievements' && !draft ? <>
+        {!!configuration?.templates.length && <button type="button" className={primary} onClick={begin}>تسجيل إنجاز</button>}
         <section aria-label="الإنجازات على الجهاز" className="grid gap-2">
           <h2 className="font-bold">الإنجازات على الجهاز ({items.length})</h2>
           {!items.length && <p className="text-sm text-slate-600">لا توجد إنجازات تنتظر الحفظ على الخادم.</p>}
-          {items.map(item => <article key={item.id} className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm">
-            <h3 className="font-bold">{configuration.templates.find(template => template.id === item.templateId)?.title || 'إنجاز محلي'} · {item.workDate}</h3>
-            <p>{item.error || (item.ready ? 'بانتظار المزامنة' : 'مسودة محلية')}</p>
-            {(!item.ready || item.error) && <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={busy || syncing} className={secondary} onClick={() => setDraft(item)}>مراجعة الإنجاز</button>
-              <button type="button" disabled={busy || syncing} className={secondary}
-                onClick={() => void discard(item)}>حذف مسودة من الجهاز</button>
-            </div>}
-          </article>)}
+          {items.length > 0 && queueRows}
         </section>
         <div className="flex flex-wrap gap-2">
           {!vault.device && <button className={secondary} type="button" disabled={busy || syncing}
@@ -405,6 +443,8 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
         </div>
       </> : null}
       {vault && tab === 'achievements' && draft && configuration && <form noValidate onSubmit={save} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 ref={formTitle} tabIndex={-1} className="text-base font-bold">{draft.error ? 'مراجعة الإنجاز' : 'تسجيل إنجاز'}</h2>
+        {draft.error && <p className="text-sm text-rose-800">{draft.error}</p>}
         <label className="grid gap-1 text-sm font-bold">تاريخ العمل
           <input className={input} type="date" value={draft.workDate} onChange={event => {
             setChanged(true); setDraft({ ...draft, workDate: event.target.value });
@@ -423,7 +463,7 @@ export function OfflineWorkLog({ currentUserId, canVerifyOnline, visible, close,
           onChange={(fieldId, value) => {
             setChanged(true); setDraft({ ...draft, values: patchWorkLogValues(template, draft.values, fieldId, value) });
           }} />}
-        <FormSaveBar>
+        <FormSaveBar status={busy ? 'جارٍ الحفظ على هذا الجهاز…' : changed ? 'تغييرات غير محفوظة على الجهاز' : undefined}>
           <button className={secondary} type="button" disabled={busy} onClick={() => void leave(() => setDraft(undefined))}>إلغاء الإدخال</button>
           <button className={primary} type="submit" disabled={busy || syncing}>حفظ الإنجاز على الجهاز</button>
         </FormSaveBar>

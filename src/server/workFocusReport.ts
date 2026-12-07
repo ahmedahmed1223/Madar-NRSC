@@ -1,9 +1,10 @@
+import { workFocusLinkTotals } from '../shared/workFocus';
 import { addDaysIso, stationTimeZone } from '../shared/dates';
 import { matchesQuery } from '../shared/search';
 import { stationWall } from '../shared/stationTime';
 import type { WorkFocus, WorkFocusLink, WorkFocusUsageReport, WorkFocusReportFilters } from '../shared/workFocus';
 import type { NewsroomDatabase } from './db';
-import { linksForFocus, linkTotals, recordReader, targetKey, type FocusTarget } from './workFocusRecords';
+import { linksForFocus, recordReader, targetKey, type FocusTarget } from './workFocusRecords';
 import type { FocusScope } from './workFocusScope';
 
 export function summarizeWorkFocusUsage(
@@ -47,7 +48,7 @@ export function summarizeWorkFocusUsage(
     for (const link of links) unique.set(targetKey(link), link);
     rows.push({
       id: focus.id, title: focus.title, parentTitle, category: focus.category?.name, state: focus.state,
-      startsOn: focus.startsOn, endsOn: focus.endsOn, ...linkTotals(links, to),
+      startsOn: focus.startsOn, endsOn: focus.endsOn, ...workFocusLinkTotals(links, to),
     });
   }
   rows.sort((a, b) => b.linked - a.linked || a.title.localeCompare(b.title, 'ar'));
@@ -62,7 +63,7 @@ export function summarizeWorkFocusUsage(
   };
   return {
     from, to, rows,
-    totals: { ...linkTotals(links, to), focuses: rows.length, used: rows.filter(item => item.linked > 0).length },
+    totals: { ...workFocusLinkTotals(links, to), focuses: rows.length, used: rows.filter(item => item.linked > 0).length },
     byKind: bucket(link => link.kind),
     byStation: bucket(link => link.stationId ?? ''),
     byDepartment: bucket(link => link.departmentId ?? ''),

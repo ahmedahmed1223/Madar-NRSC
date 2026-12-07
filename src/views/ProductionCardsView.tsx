@@ -1,3 +1,4 @@
+import { WORK_QUEUE_LABELS, type WorkQueue } from '../services/router';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQueueFilter } from '../hooks/useQueueFilter';
 import { stationFilterMatcher, stationGroupsOf } from '../shared/managerToday';
@@ -57,6 +58,8 @@ import { assignedWorkOnly } from '../shared/assignedWork';
 import { CARD_WORK_PERIODS, matchesCardWorkPeriod, type CardWorkPeriod } from '../shared/cardWorkPeriod';
 
 interface ProductionCardsViewProps {
+  workQueue?: WorkQueue;
+  onClearQueue?: () => void;
   openNewRequest?: boolean;
   onOpenNewHandled?: () => void;
   currentUser: User;
@@ -79,7 +82,7 @@ const isWithinPeriod = (period: CardWorkPeriod, today: string, dates: (string | 
  * Assignments («التكليفات», stored as production cards) shared between stations: my steps, the
  * board for today, every assignment, the workflow templates they are created from, and reports.
  */
-export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ currentUser, users, focusId, onFocus, onOpenNews, onOpenEpisode, openNewRequest, onOpenNewHandled }) => {
+export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ workQueue, onClearQueue, currentUser, users, focusId, onFocus, onOpenNews, onOpenEpisode, openNewRequest, onOpenNewHandled }) => {
   const assignedOnly = assignedWorkOnly(permission => RbacService.hasPermission(currentUser, permission));
   const canManage = apiService.cardActor(undefined, false).canManage;
   const canCreate = canManage && RbacService.acceptsNewAssignments(currentUser);
@@ -93,7 +96,8 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
   const stations = stationsOf(settings);
   const stepTypes = stepTypesOf(settings);
   const stationGroups = useMemo(() => stationGroupsOf(settings), [settings]);
-  const [tab, setTab] = useQueueFilter<Tab>(currentUser.id, 'cards', 'tab', assignedOnly ? 'ALL' : canManage ? 'TODAY' : 'MINE', ['MINE', 'ALL', ...(!assignedOnly ? ['TODAY', 'TEMPLATES'] : []), ...(canManage ? ['REPORTS'] : [])]);
+  const [savedTab, setTab] = useQueueFilter<Tab>(currentUser.id, 'cards', 'tab', assignedOnly ? 'ALL' : canManage ? 'TODAY' : 'MINE', ['MINE', 'ALL', ...(!assignedOnly ? ['TODAY', 'TEMPLATES'] : []), ...(canManage ? ['REPORTS'] : [])]);
+  const tab = workQueue ? 'ALL' : savedTab;
   const [period, setPeriod] = useQueueFilter<CardWorkPeriod>(currentUser.id, 'cards', 'period', assignedOnly ? 'TODAY' : 'ALL', CARD_WORK_PERIODS.map(item => item.id));
   const [periodFrom, setPeriodFrom] = useQueueFilter(currentUser.id, 'cards', 'periodFrom', '');
   const [periodTo, setPeriodTo] = useQueueFilter(currentUser.id, 'cards', 'periodTo', '');
@@ -225,6 +229,12 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
       const index = OPEN_STATES.indexOf(cardState(card, now));
       return index < 0 ? OPEN_STATES.length : index;
     };
+    if (workQueue) return cards.filter(card => {
+      if (card.status !== 'OPEN') return false;
+      if (workQueue === 'mine') return card.ownerId === currentUser.id || card.steps.some(step => isStepOpen(step) && step.assigneeId === currentUser.id);
+      if (workQueue === 'open') return true;
+      return cardStates(card, now).includes(workQueue === 'late' ? 'LATE' : 'BLOCKED');
+    }).sort((a, b) => priority(a) - priority(b));
     return cards
       .filter(card => stateFilter === 'ALL' || (stateFilter === 'OPEN' ? card.status === 'OPEN' : cardStates(card, now).includes(stateFilter)))
       .filter(card => kind === 'ALL' || card.kind === kind)
@@ -236,8 +246,8 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
       .sort((a, b) => compareCardOrder(sort, a.card, b.card, a.due, b.due) || a.priority - b.priority
         || (b.card.updatedAt || '').localeCompare(a.card.updatedAt || ''))
       .map(({ card }) => card);
-  }, [cards, stateFilter, kind, canManage, unassignedOnly, period, periodFrom, periodTo, today, assignedOnly, currentUser.id, station, inStation, query, sort, now]);
-  const page = useIncremental(filtered, 40, `${stateFilter}|${kind}|${station}|${period}|${query}|${unassignedOnly}|${sort}|${periodFrom}|${periodTo}`);
+  }, [cards, workQueue, stateFilter, kind, canManage, unassignedOnly, period, periodFrom, periodTo, today, assignedOnly, currentUser.id, station, inStation, query, sort, now]);
+  const page = useIncremental(filtered, 40, `${workQueue}|${stateFilter}|${kind}|${station}|${period}|${query}|${unassignedOnly}|${sort}|${periodFrom}|${periodTo}`);
 
   const openTarget = (card: ProductionCard) => {
     const path = cardTargetPath(card);
@@ -401,7 +411,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
             <ClipboardList className="w-5 h-5 text-blue-600" />
             التكليفات
           </h1>
-          <p className="text-xs text-slate-500 mt-1">{assignedOnly ? 'افتح تكليفاتك لمعرفة المطلوب ومواعيد التسليم وتحديث خطواتك.' : 'تابع التكليفات المشتركة بين المحطات والأقسام ومواعيد التسليم والبث.'}</p>
+          <p className="text-xs text-slate-500 mt-1">{assignedOnly ? 'افتح تكليفاتك لمعرفة المطلوب ومواعيد التسليم وتحديث خطواتك.' : 'التكليف يجمع خطوات متعددة لإنجاز مادة واحدة وتسليمها بين الأقسام والمحطات.'}</p>
         </div>
         {canManage && (
           <div className="flex flex-wrap gap-2 self-start">
@@ -447,7 +457,7 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
       <FilterTabs<Tab>
         label="التكليفات"
         active={tab}
-        onChange={setTab}
+        onChange={value => { onClearQueue?.(); setTab(value); }}
         tabs={[
           // The count matches the rows shown: my steps and the ones offered to me.
           { id: 'MINE', label: 'مهامي', count: mySteps.length, tone: 'blue' },
@@ -619,7 +629,10 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
 
       {tab === 'ALL' && (
         <section className="space-y-3" aria-label="كل التكليفات">
-          <div role="group" aria-label="تصفية التكليفات" className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
+          {workQueue ? <div role="group" aria-label="نطاق قائمة التكليفات" className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm">
+            <strong>{WORK_QUEUE_LABELS[workQueue]}</strong><span className="text-xs text-slate-600">{filtered.length} تكليف</span>
+            <button type="button" className="min-h-11 px-2 font-semibold text-blue-800" onClick={onClearQueue}>العودة إلى عرضي المحفوظ</button>
+          </div> : <div role="group" aria-label="تصفية التكليفات" className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
             <input type="search" aria-label="بحث في التكليفات" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث بالعنوان أو الشخص…" className={`${SELECT} col-span-full w-full sm:w-56`} />
             <select aria-label="الحالة" value={stateFilter} onChange={(e) => setStateFilter(e.target.value as 'ALL' | 'OPEN' | CardState)} className={SELECT}>
               <option value="OPEN">كل الجارية</option>
@@ -658,11 +671,11 @@ export const ProductionCardsView: React.FC<ProductionCardsViewProps> = ({ curren
             }} className="col-span-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">
               إعادة ضبط الفلاتر
             </button>
-          </div>
+          </div>}
           {filtered.length === 0 && empty(cards.length === 0 ? 'لا تكليفات بعد. يبدأ التكليف من «تكليف من قالب» ويرافق المادة حتى البث.' : 'لا تكليفات تطابق التصفية.')}
           <ul className="space-y-2">{page.visible.map((card) => cardRow(card))}</ul>
           <ShowMore remaining={page.remaining} onMore={page.showMore} noun="تكليف" />
-          <CollectionPager collection="productionCards" query={query} noun="التكليفات" />
+          <CollectionPager collection="productionCards" query={workQueue ? undefined : query} noun="التكليفات" />
         </section>
       )}
 

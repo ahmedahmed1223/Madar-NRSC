@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { useFormDraft } from "../../hooks/useFormDraft";
 import { announcementsApi } from "../../services/announcements";
 import { apiService } from "../../services/api";
+import { confirmDialog } from "../../services/dialogs";
 import { notify } from "../../services/notify";
 import type { AnnouncementAudience } from "../../shared/announcements";
 import { fromLocalInputValue } from "../../shared/dates";
@@ -124,6 +125,17 @@ export function AnnouncementComposer({
 		setSaving(true);
 		setError("");
 		try {
+			const audience = value.audience.kind === "all"
+				? "جميع مستخدمي مدار"
+				: targets.filter(target => value.audience.ids.includes(target.id)).map(target => target.name).join("، ");
+			const confirmed = await confirmDialog({
+				title: "تأكيد نشر التعميم",
+				message: `سيظهر التعميم للجمهور التالي: ${audience}. يتضمن طلب تأكيد الاطلاع.`,
+				confirmLabel: "تأكيد النشر",
+				cancelLabel: "العودة للتحرير",
+				focusCancel: true,
+			});
+			if (!confirmed) return;
 			await announcementsApi.publish({
 				title: value.title,
 				body: plainBody,

@@ -104,13 +104,6 @@ export function createTasksApi(deps: ApiDomainDeps) {
 					assigneeName: nextAssigneeName,
 				};
 				setStored(STORAGE_KEYS.TASKS, all);
-				deps.logActivity(
-					"تحديث مهمة",
-					"TASK",
-					task.id,
-					all[idx].title,
-					`تحديث حالة المهمة إلى: ${all[idx].status}`,
-				);
 				return all[idx];
 			}
 		}

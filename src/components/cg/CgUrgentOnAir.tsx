@@ -196,6 +196,8 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
   }, [elapsed, refresh]);
 
   const visibleFields = !activeRun ? airFields.filter(field => field.lastKnownValue?.trim()) : [];
+  const reviewTitle = visibleFields.find(field => field.name.toLowerCase() === 'title')?.lastKnownValue
+    || visibleFields[0]?.lastKnownValue || fallbackTitle;
   return <div className="space-y-2">
     {visibleFields.length > 0 ? <dl aria-label="نص العاجل المعروض" className="space-y-1">
       {visibleFields.map(field => <div key={field.name}>
@@ -241,6 +243,10 @@ export function CgUrgentOnAir({ stationId, scene, fresh, now, canEdit, canAir, a
         setReview(undefined);
       }}>
       <div className="space-y-3 text-sm">
+        {reviewTitle && <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+          <p className="text-xs text-slate-600">{visibleFields.length ? 'آخر نص أبلغ عنه الجسر' : fallbackLabel || 'العاجل المستهدف'}</p>
+          <p dir="auto" className="wrap-anywhere font-semibold">{reviewTitle}</p>
+        </div>}
         {operation.busy && <p role="status">جارٍ التحقق من المشهد…</p>}
         {action === 'text' && !!fields.length && <form className="space-y-3" onSubmit={event => { event.preventDefault(); previewText(); }}>
           <p>تظهر القيم الأخيرة المعروفة للجسر. سيُرسل الجسر الحقول التي تغيّرها فقط.</p>

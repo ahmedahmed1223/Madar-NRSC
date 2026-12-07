@@ -1,3 +1,4 @@
+import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bell, Check, CheckCheck, ChevronLeft, Clock, ListChecks, Settings2, Trash2, X } from 'lucide-react';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
@@ -60,23 +61,32 @@ export function NotificationInbox({
   const list = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
   const [managing, setManaging] = useState(false);
+  const [onlyUnacknowledged, setOnlyUnacknowledged] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [working, setWorking] = useState(false);
   const operationInProgress = useRef(false);
-  useEffect(() => setSelected(new Set()), [userId, selectionScope]);
+  useEffect(() => setSelected(new Set()), [userId, selectionScope, onlyUnacknowledged]);
   const sectionId = onClose ? 'notification-inbox' : 'notification-history';
   const titleId = sectionId + '-title';
-  const visibleNotices = inbox.groups.flatMap(group => group.items);
+  const needsAttention = (notice: AppNotification) =>
+    !notice.isRead && notice.userId === userId && requiresNotificationAcknowledgment(notice);
+  const unacknowledged = inbox.groups.flatMap(group => group.items).filter(needsAttention).length;
+  const visibleGroups = onlyUnacknowledged
+    ? inbox.groups.map(group => ({ ...group, items: group.items.filter(needsAttention) })).filter(group => group.items.length)
+    : inbox.groups;
+  const snoozed = onlyUnacknowledged ? inbox.snoozed.filter(needsAttention) : inbox.snoozed;
+  const visibleNotices = visibleGroups.flatMap(group => group.items);
   const hasUnread = visibleNotices.some(notice => !notice.isRead && notice.userId === userId && !requiresNotificationAcknowledgment(notice));
   const hasUnacknowledged = visibleNotices.some(notice => !notice.isRead && notice.userId === userId && requiresNotificationAcknowledgment(notice));
   const canDelete = (notice: AppNotification) => canDeleteNotification(notice, userId) &&
     (!requiresNotificationAcknowledgment(notice) || !dataStore.hasPendingWrite('notifications', notice.id));
   const selectable = visibleNotices.filter(canDelete);
-  const selectedNotices = [...selectable, ...inbox.snoozed.filter(canDelete)].filter(notice => selected.has(notice.id));
+  const selectableSnoozed = snoozed.filter(canDelete);
+  const selectedNotices = [...selectable, ...selectableSnoozed].filter(notice => selected.has(notice.id));
   const selectedUnread = selectedNotices.filter(notice => !notice.isRead && !requiresNotificationAcknowledgment(notice));
   const selectedToSnooze = selectedNotices.filter(notice => !notice.urgent && !inbox.snoozed.includes(notice));
   const selectedToRestore = selectedNotices.filter(notice => inbox.snoozed.includes(notice));
-  const allShownSelected = selectable.length > 0 && selectable.every(notice => selected.has(notice.id));
+  const selectedShown = selectable.filter(notice => selected.has(notice.id)).length;
 
   const changeSelection = (ids: string[], checked: boolean) => {
     setSelected(previous => {
@@ -98,6 +108,7 @@ export function NotificationInbox({
           : `حذف الإشعارات المحددة من صندوقك؟ العدد ${notices.length}.`,
         confirmLabel: 'حذف',
         danger: true,
+        focusCancel: true,
       })) return;
       list.current?.focus({ preventScroll: true });
       setWorking(true);
@@ -156,11 +167,8 @@ export function NotificationInbox({
   };
 
   const selectionControl = (notice: AppNotification) => managing && canDelete(notice) && (
-    <label className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-slate-100">
-      <input type="checkbox" aria-label={`تحديد الإشعار ${notice.title}`} className="size-4 accent-blue-700"
-        disabled={working} checked={selected.has(notice.id)}
-        onChange={event => changeSelection([notice.id], event.currentTarget.checked)} />
-    </label>
+    <SelectionCheckbox label={'تحديد الإشعار ' + notice.title} disabled={working}
+      checked={selected.has(notice.id)} onChange={checked => changeSelection([notice.id], checked)} />
   );
   const deleteControl = (notice: AppNotification) => managing && canDelete(notice) && (
     <button type="button" aria-label={`حذف الإشعار ${notice.title}`} title="حذف الإشعار"
@@ -214,13 +222,26 @@ export function NotificationInbox({
           )}
         </header>
         {filters}
+        {(unacknowledged > 0 || onlyUnacknowledged) && (
+          <div className="flex shrink-0 flex-wrap gap-1 border-b border-slate-200 px-3">
+            <button type="button" aria-pressed={onlyUnacknowledged} disabled={working} className={actionClass}
+              onClick={() => { setSelected(new Set()); setOnlyUnacknowledged(value => !value); }}>
+              {onlyUnacknowledged ? 'عرض كل الإشعارات' : `بانتظار تأكيد الاطلاع (${unacknowledged})`}
+            </button>
+          </div>
+        )}
 
         {managing && <div role="group" aria-label="إجراءات الإشعارات المحددة" className="shrink-0 border-b border-slate-200 px-3 py-1">
           <div className="flex flex-wrap items-center gap-x-2">
-            <button type="button" className={`${actionClass} disabled:opacity-50`} disabled={working || !selectable.length}
-              onClick={() => changeSelection(selectable.map(notice => notice.id), !allShownSelected)}>
-              {allShownSelected ? 'إلغاء تحديد الظاهر' : 'تحديد الظاهر'}
-            </button>
+            <SelectionCheckbox label="تحديد الإشعارات المعروضة" showLabel disabled={working || !selectable.length}
+              checked={selectedShown > 0 && selectedShown === selectable.length} mixed={selectedShown > 0 && selectedShown < selectable.length}
+              onChange={checked => changeSelection(selectable.map(notice => notice.id), checked)} />
+            {selectableSnoozed.length > 0 && <button type="button" className={actionClass} disabled={working}
+              onClick={() => changeSelection(selectableSnoozed.map(notice => notice.id), true)}>
+              تحديد المؤجّلة ({selectableSnoozed.length})
+            </button>}
+            {selectedNotices.length > 0 && <button type="button" className={actionClass} disabled={working}
+              onClick={() => setSelected(new Set())}>إلغاء التحديد</button>}
             <span className="px-1 text-xs font-semibold text-slate-700" aria-live="polite">المحدد: {selectedNotices.length}</span>
           </div>
           <div className="flex flex-wrap items-center gap-x-2">
@@ -248,8 +269,10 @@ export function NotificationInbox({
 
         <div ref={list} tabIndex={onClose ? -1 : 0} role={onClose ? undefined : 'region'} aria-label="قائمة الإشعارات"
           className={`min-h-11 ${onClose ? 'max-h-96' : 'max-h-[min(32rem,60dvh)]'} overflow-y-auto overscroll-contain divide-y divide-slate-100`}>
-          {inbox.groups.length === 0 && inbox.snoozed.length === 0 && <p role="status" className="px-3 py-6 text-center text-sm text-slate-600">{emptyMessage || 'لا توجد إشعارات معروضة حالياً'}</p>}
-          {inbox.groups.map(({ id, items }) => (
+          {visibleGroups.length === 0 && snoozed.length === 0 && <p role="status" className="px-3 py-6 text-center text-sm text-slate-600">
+            {onlyUnacknowledged ? 'لا توجد إشعارات بانتظار تأكيد الاطلاع.' : emptyMessage || 'لا توجد إشعارات معروضة حالياً'}
+          </p>}
+          {visibleGroups.map(({ id, items }) => (
             <div key={id}>
               <h3 className={`px-4 py-2 text-xs font-bold ${id === 'urgent' ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-700'}`}>
                 {id === 'urgent' ? 'إشعارات عاجلة' : id === 'other' ? 'إشعارات أخرى' : categoryName(id)}
@@ -309,10 +332,10 @@ export function NotificationInbox({
               </ul>
             </div>
           ))}
-          {inbox.snoozed.length > 0 && <details className="bg-slate-50">
-            <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-slate-700">المؤجلة ({inbox.snoozed.length})</summary>
+          {snoozed.length > 0 && <details className="bg-slate-50">
+            <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-slate-700">المؤجلة ({snoozed.length})</summary>
             <ul className="divide-y divide-slate-100">
-              {inbox.snoozed.map((notice) => (
+              {snoozed.map((notice) => (
                 <li key={notice.id} className="flex items-center justify-between gap-2 px-4 py-1 text-xs text-slate-700">
                   {selectionControl(notice)}
                   <span className="min-w-0 flex-1 break-words">

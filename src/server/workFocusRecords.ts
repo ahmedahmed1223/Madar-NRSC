@@ -101,20 +101,6 @@ export function recordReader(db: NewsroomDatabase, auth: AuthContext, scope: Foc
     return { data, canChange, view };
   };
 }
-export const linkTotals = (links: WorkFocusLink[], today: string) => {
-  let completed = 0, approved = 0, overdue = 0;
-  for (const link of links) {
-    const status = link.status?.toUpperCase() || '';
-    const done = ['COMPLETED', 'DONE', 'CLOSED', 'PUBLISHED', 'BROADCASTED'].includes(status) ||
-      link.kind === 'workLogEntries' && (status === 'APPROVED' || status === 'RECORDED');
-    if (done) completed++;
-    if (status === 'APPROVED') approved++;
-    if (!done && !['ARCHIVED', 'CANCELLED', 'CANCELED', 'REJECTED'].includes(status) && link.dueAt &&
-      (link.dueAt.length === 10 ? link.dueAt < today : Date.parse(link.dueAt) < Date.now())) overdue++;
-  }
-  return { linked: links.length, completed, approved, overdue };
-};
-
 /** Match the visible direct, custom field, and inherited links once per record. */
 export function linksForFocus(db: NewsroomDatabase, reader: ReturnType<typeof recordReader>, focus: WorkFocus, direct: FocusTarget[]) {
   const visible = new Set<string>();

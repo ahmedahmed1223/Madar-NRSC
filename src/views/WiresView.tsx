@@ -1,7 +1,7 @@
 import { AR, countLabel } from '../shared/arabicPlural';
 import { isHandledBy, MONITOR_MEDIA } from '../shared/wires';
 import { addManualObservation, addWireToCard, deleteManualObservation, sendWireToColleague, toggleWireHandled } from '../services/newsReview';
-import { toLocalInputValue, fromLocalInputValue } from '../shared/dates';
+import { toLocalInputValue, fromLocalInputValue, localDateString, addDaysIso } from '../shared/dates';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { matchesQuery } from '../shared/search';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -49,6 +49,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
   const can = (p: string) => RbacService.hasPermission(currentUser, p);
   const [query, setQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
+  const [period, setPeriod] = useState<'ALL' | 'TODAY' | 'WEEK'>('ALL');
   const [limit, setLimit] = useState(PAGE);
   const [status, setStatus] = useState<WireStatusInfo | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -94,12 +95,21 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
     return map;
   }, [newsList]);
 
+  const today = localDateString(new Date(now));
+  const startDate = period === 'TODAY' ? today : period === 'WEEK' ? addDaysIso(today, -6) : '';
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return [...wires]
       .filter((w) => sourceFilter === 'ALL' || w.sourceId === sourceFilter)
       .filter((w) => !q || matchesQuery(q, w.title, w.summary, w.sourceName))
       .filter((w) => !w.deletedAt)
+      .filter(w => {
+        if (!startDate) return true;
+        const published = Date.parse(w.publishedAt);
+        if (!Number.isFinite(published)) return false;
+        const date = localDateString(new Date(published));
+        return date >= startDate && date <= today;
+      })
       .filter((w) =>
         only === 'ALL'
           ? true
@@ -112,7 +122,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
           : !isHandledBy(w, currentUser.id)
       )
       .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
-  }, [wires, query, sourceFilter, only, watchWords, currentUser.id]);
+  }, [wires, query, sourceFilter, only, watchWords, currentUser.id, startDate, today]);
   const todoCount = useMemo(() => wires.filter((w) => !w.deletedAt && !isHandledBy(w, currentUser.id)).length, [wires, currentUser.id]);
   const colleagues = useMemo(() => apiService.getUsers().filter((u) => u.id !== currentUser.id && u.isActive !== false).sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar')), [currentUser.id]);
   const canWorkWithCards = RbacService.canUseModule(currentUser, 'assignments') && (can('cards.work') || can('cards.manage'));
@@ -432,12 +442,19 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
             aria-label="تصفية حسب الوكالة"
             className="min-h-11 sm:min-h-0 px-3 py-2 border border-slate-300 rounded-xl text-xs bg-white"
           >
-            <option value="ALL">كل الوكالات ({wires.length})</option>
+            <option value="ALL">كل المصادر</option>
             {sourceNames.map(([id, name]) => (
               <option key={id} value={id}>
                 {name}
               </option>
             ))}
+          </select>
+          <select aria-label="فترة رصد المصادر" value={period}
+            onChange={event => { setPeriod(event.target.value as typeof period); setLimit(PAGE); }}
+            className="min-h-11 max-w-full rounded-xl border border-slate-300 bg-white px-3 text-xs">
+            <option value="ALL">كل الفترات</option>
+            <option value="TODAY">اليوم</option>
+            <option value="WEEK">آخر 7 أيام</option>
           </select>
           {canManageSources && sourceFilter !== 'ALL' && sourceById.has(sourceFilter) && (
             <button
@@ -490,7 +507,7 @@ export const WiresView: React.FC<WiresViewProps> = ({ wires, sources, newsList, 
       <div className="space-y-2">
         {(feedSources.length > 0 || wires.length > 0) && filtered.length === 0 && (
           <p className="text-xs text-slate-500 text-center py-8">
-            {wires.length === 0 ? 'لم تصل مواد بعد. ستظهر هنا فور جلبها من الخلاصات.' : only === 'TODO' ? 'تابعت كل المواد المعروضة.' : 'لا توجد مواد مطابقة للبحث.'}
+            {wires.length === 0 ? 'لم تصل مواد بعد. ستظهر هنا فور جلبها من الخلاصات.' : only === 'TODO' ? 'تابعت كل المواد المعروضة.' : 'لا توجد مواد تطابق عوامل التصفية.'}
           </p>
         )}
         {filtered.slice(0, limit).map((w) => {

@@ -370,6 +370,14 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           const linkedEpisode = link?.episodeId && ENTITY_ID_PATTERN.test(link.episodeId) ? episodesById.get(link.episodeId) : undefined;
           const canOpenEpisode = linkedEpisode && (link?.kind !== 'segment' || linkedEpisode.rundown?.some(segment => segment.id === link.segmentId));
           const resultMedia = !pendingWrite && r.resultMediaId ? mediaById.get(r.resultMediaId) : undefined;
+          const nextAction = pendingWrite ? 'بانتظار استلام الخادم للتغيير' :
+            isRequestClosed(r.status) ? '' :
+            r.status === 'OPEN' ? 'استلام الطلب' :
+            r.proposedDueAt ? 'البتّ في الموعد البديل' :
+            isMediaDeliveryRequest(r.type) && resultMedia ? 'متابعة تسليم المادة' :
+            r.status === 'ACCEPTED' ? 'تنفيذ المطلوب وتسليم النتيجة' : '';
+          const nextOwner = r.status === 'OPEN' ? r.addressedToName || departmentName(r.departmentId, departments) :
+            r.proposedDueAt ? r.requesterName : r.assigneeName || departmentName(r.departmentId, departments);
           return (
             <article key={r.id} className={`bg-white border rounded-2xl p-4 space-y-2 ${r.priority === 'URGENT' && !isRequestClosed(r.status) ? 'border-red-300' : 'border-slate-200'}`}>
               <div className="flex flex-wrap items-center gap-2 text-2xs">
@@ -381,6 +389,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                 <span className="text-slate-500 ms-auto">{when(r.createdAt)}</span>
               </div>
               <h2 className="text-sm font-bold text-slate-900 break-words">{r.title}</h2>
+              {nextAction && <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                <strong className="me-2">الإجراء التالي</strong>{nextAction}{!pendingWrite && nextOwner && <> · <bdi>{nextOwner}</bdi></>}
+              </p>}
               <MessageOriginLabel origin={r.messageOrigin} />
               {r.details && <p className="text-xs text-slate-600 whitespace-pre-line break-words">{r.details}</p>}
               {!!r.sourceMediaIds?.length && <div className="space-y-1.5">
@@ -407,7 +418,6 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                   {r.requesterDepartmentId ? ` (${departmentName(r.requesterDepartmentId, departments)})` : ''}
                 </span>
                 {r.stationId && <span>محطة التنفيذ: {stationName(stations, r.stationId)}</span>}
-                {r.status === 'OPEN' && !pendingWrite && !track && <span>لدى قسم {departmentName(r.departmentId, departments)} · بانتظار الاستلام</span>}
                 {track && (sourceCard ? <button type="button" className="min-h-11 font-semibold text-blue-700" onClick={() => navigateTo.emit(`/cards/${encodeURIComponent(sourceCard.id)}`)}>التكليف الأصلي · {sourceCard.title}</button> : <span>التكليف الأصلي خارج نطاق حسابك</span>)}
                 {r.addressedToName && !r.assigneeName && <span className="font-bold text-violet-700">موجّه إلى: {r.addressedToName}</span>}
                 {r.assigneeName && !pendingWrite && <span>{r.status === 'OPEN' ? 'آخر مستلم' : 'تولّى الطلب'}: {r.assigneeName}</span>}

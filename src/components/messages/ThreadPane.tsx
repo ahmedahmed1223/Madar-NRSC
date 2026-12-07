@@ -295,6 +295,8 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
     ? new Intl.DateTimeFormat(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' }).format(lastSeen)
     : undefined;
 
+  const memberNames = group?.memberIds.map(id => userById.get(id)?.fullName).filter(Boolean).join('، ');
+  const threadType = { dm: 'محادثة مباشرة', group: 'مجموعة', channel: 'قناة' }[thread.kind];
   let lastDay = '';
   return (
     <section
@@ -315,15 +317,16 @@ export const ThreadPane: React.FC<ThreadPaneProps> = ({ thread, group, currentUs
           <ArrowRight className="w-4 h-4" />
         </button>
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-bold text-slate-900 truncate">{thread.name}</h2>
+          <h2 className="truncate text-sm font-bold text-slate-900" title={thread.name}>{thread.name}</h2>
           {thread.kind === 'dm' && presence ? <p className="flex min-w-0 items-center gap-1.5 text-xs">
             {presence.online
               ? <><span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-emerald-500" /><span className="text-slate-800">متصل الآن</span></>
               : <span className="truncate text-slate-600" title={lastSeenLabel ? 'آخر ظهور ' + lastSeenLabel : undefined}>
                 غير متصل{lastSeenLabel && <> · آخر ظهور <time dateTime={presence.lastSeenAt}>{lastSeenLabel}</time></>}
               </span>}
-          </p> : <p className="text-xs text-slate-600 truncate">
-            {group ? group.memberIds.map((id) => userById.get(id)?.fullName).filter(Boolean).join('، ') : thread.kind === 'dm' ? thread.hint || 'رسالة مباشرة' : thread.channel === 'general' ? 'قناة لكل المحطات' : thread.hint}
+          </p> : <p className="truncate text-xs text-slate-600" title={memberNames || thread.hint}>
+            {group ? <>{threadType} · <bdi>{group.memberIds.length}</bdi> أعضاء</>
+              : thread.channel === 'general' ? 'قناة لكل المحطات' : [threadType, thread.hint].filter(Boolean).join(' · ')}
           </p>}
         </div>
         <button type="button" className={ICON_BTN} aria-label="البحث في المحادثة" title="البحث والمحتوى المشترك" aria-keyshortcuts="Control+F Meta+F" aria-expanded={showSearch} onClick={() => setShowSearch(true)}><Search className="size-4" aria-hidden="true" /></button>

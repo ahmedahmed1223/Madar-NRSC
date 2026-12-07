@@ -37,8 +37,15 @@ for (const width of [390, 1440]) {
   test(`personal sections can be arranged and hidden (${width}px)`, async ({ browser }) => {
     const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width, height: 900 } });
     const panel = page.getByTestId('my-work');
-    await panel.getByRole('button', { name: 'تخصيص عملي' }).click();
-    await panel.getByRole('button', { name: 'استعادة الترتيب الافتراضي' }).click();
+    const openPreferences = panel.getByRole('button', { name: 'تخصيص عملي' });
+    await openPreferences.click();
+    const preferencesDrawer = page.getByRole('dialog', { name: 'تخصيص عملي' });
+    await expect(preferencesDrawer).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(preferencesDrawer).toBeHidden();
+    await expect(openPreferences).toBeFocused();
+    await openPreferences.click();
+    await preferencesDrawer.getByRole('button', { name: 'استعادة الترتيب الافتراضي' }).click();
     await expect(panel.getByRole('checkbox', { name: 'عرض أخباري قيد العمل' })).toBeChecked();
     await panel.getByRole('checkbox', { name: 'عرض أخباري قيد العمل' }).uncheck();
     await expect(panel.getByTestId('my-news')).toHaveCount(0);
@@ -63,14 +70,20 @@ test('assigned task opens its exact focused list and missing targets recover neu
   const { page, close } = await signIn(browser, 'editor@akhbar.tv');
   const data = await (await page.request.get('/api/v1/data')).json();
   const userId = data.collections.users.find((row: any) => row.d.email === 'editor@akhbar.tv').id;
-  const created = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'tasks', op: 'upsert', id: 'daily-focus-task', d: { id: 'daily-focus-task', title: 'Daily focused task', description: '', status: 'TODO', priority: 'NORMAL', assigneeId: userId, dueDate: '' } }] } });
+  const created = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c: 'tasks', op: 'upsert', id: 'daily-focus-task', d: { id: 'daily-focus-task', title: 'Daily focused task', description: '', status: 'TODO', priority: 'NORMAL', assigneeId: userId, dueDate: new Date(Date.now() - 86_400_000).toISOString() } }] } });
   expect((await created.json()).results[0].ok).toBe(true);
   await page.reload();
-  await page.getByTestId('my-tasks').getByRole('button', { name: 'Daily focused task', exact: true }).click();
+  await page.getByTestId('my-tasks').getByRole('button', { name: /^Daily focused task/ }).click();
   await expect(page).toHaveURL(/\/tasks\/daily-focus-task$/);
   await expect(page.getByRole('button', { name: 'عرض كل المهام' })).toBeVisible();
   await page.goto('/tasks/missing-target');
   await expect(page.getByText('العنصر المطلوب غير متاح؛ يمكنك متابعة العمل من القائمة.')).toBeVisible();
+  await page.goto('/');
+  const overview = page.getByRole('region', { name: 'نظرة على العمل' });
+  await overview.getByRole('button', { name: /^متأخرة/ }).click();
+  await overview.getByRole('button', { name: 'عرض سجلات المؤشر' }).click();
+  await expect(page).toHaveURL(/\/tasks\?queue=late$/);
+  await expect(page.getByText('Daily focused task', { exact: true }).first()).toBeVisible();
   await close();
 });
 
@@ -113,6 +126,7 @@ test('operational readiness warnings remain visible despite a hidden-section pre
   await page.getByTestId('my-work').getByRole('button', { name: 'تخصيص عملي' }).click();
   await expect(page.getByRole('checkbox', { name: 'عرض الحلقات القادمة وجاهزيتها' })).toBeDisabled();
   await expect(page.getByText('يتضمن تنبيهات تشغيلية ولا يمكن إخفاؤه الآن').first()).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.getByTestId('my-episodes').getByRole('button', { name: /Work readiness warning/ }).click();
   await expect(page).toHaveURL(/\/episodes\/work-warning-episode$/);
   await close();

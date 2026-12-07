@@ -54,6 +54,18 @@ test('the task desk defaults to Unified, combines filters and pages locally load
     await expect(list.getByText('اختبار صفحات المهام 52', { exact: true })).toBeVisible();
     await page.setViewportSize({ width: 320, height: 820 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    const deleteScope = list.getByRole('group', { name: 'تحديد المهام', exact: true });
+    await deleteScope.getByRole('checkbox', { name: 'تحديد صفحة المهام' }).check();
+    await list.getByRole('button', { name: 'حذف المحدد (1)', exact: true }).click();
+    const removal = page.getByRole('alertdialog', { name: 'حذف المهام المحددة' });
+    await removal.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await expect(list.getByText('اختبار صفحات المهام 52', { exact: true })).toBeVisible();
+    await list.getByRole('button', { name: 'حذف المحدد (1)', exact: true }).click();
+    await removal.getByRole('button', { name: 'نقل إلى السلة', exact: true }).click();
+    await expect(page.getByText('تأكّد نقل 1 من 1 إلى سلة المهام.', { exact: true })).toBeVisible();
+    const records = await (await page.request.get('/api/v1/data')).json();
+    expect(records.collections.tasks.some((item: { id: string }) => item.id === 'desk-paging-51')).toBe(true);
+    expect(records.collections.tasks.some((item: { id: string }) => item.id === 'desk-paging-52')).toBe(false);
     expect(errors).toEqual([]);
   } finally {
     await close();

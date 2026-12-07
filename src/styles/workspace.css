@@ -19,7 +19,7 @@
 
   .workspace-content {
     padding-inline: var(--workspace-gutter);
-    padding-block-start: clamp(0.875rem, 1.35vw, 1.75rem);
+    padding-block-start: var(--workspace-inset, clamp(0.875rem, 1.35vw, 1.75rem));
     min-inline-size: 0;
   }
 
@@ -45,6 +45,35 @@
 
   .workspace-content[data-layout='broadcast'] {
     --workspace-measure: 112rem;
+  }
+
+  .workspace-content[data-layout='media'] {
+    --workspace-measure: 112rem;
+  }
+
+  @media (min-width: 80rem) {
+    .app-shell {
+      --workspace-gutter: clamp(1rem, 1.3vw, 2rem);
+      --workspace-inset: 1rem;
+    }
+
+    .workspace-content[data-layout='operational'] {
+      --workspace-measure: 110rem;
+    }
+  }
+
+  @media (min-width: 100rem) {
+    .workspace-content[data-layout='operational'] {
+      --workspace-measure: 135rem;
+    }
+
+    .workspace-content[data-layout='media'] {
+      --workspace-measure: 146rem;
+    }
+
+    .workspace-content[data-layout='broadcast'] {
+      --workspace-measure: 128rem;
+    }
   }
 
   .workspace-heading {
@@ -211,4 +240,13 @@
 /* Extra timing columns are available on compact workstations by request. */
 [data-detailed-timing='true'] .rundown-timing-column {
   display: table-cell;
+}
+
+/* Primary work lists get more rows on a desktop without changing font scale or mobile targets. */
+@layer utilities {
+  @media (min-width: 80rem) and (pointer: fine) {
+    .workspace-dense-table:is(table) > :is(thead, tbody) > tr > :is(th, td):not([colspan]) {
+      padding-block: 0.5rem;
+    }
+  }
 }

@@ -15,17 +15,18 @@ const STEP_FORMS = { one: 'خطوة واحدة', two: 'خطوتان', few: 'خط
 
 interface HelpViewProps {
   currentUser: User;
+  articleId?: string | null;
   onOpenWhatsNew: () => void;
   onOpenShortcuts: () => void;
 }
 
 /** Task-based guides, with the ones for the user's department first. */
-export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew, onOpenShortcuts }) => {
+export const HelpView: React.FC<HelpViewProps> = ({ currentUser, articleId, onOpenWhatsNew, onOpenShortcuts }) => {
   const departments = departmentsOf(apiService.getSettings());
   const myDept = departmentIdOf(currentUser, departments);
   const [query, setQuery] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
-  const [activeId, setActiveId] = useState<string>(HELP_ARTICLES[0].id);
+  const [activeId, setActiveId] = useState<string>(articleId ?? HELP_ARTICLES[0].id);
 
   // Arabic-aware search over the whole guide; with a query the best match comes first.
   const articles = useMemo(() => {
@@ -59,6 +60,10 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew,
           </button>
         </div>
       </div>
+
+      {articleId && active?.id === articleId && <a href="#help-article" className="inline-flex min-h-11 items-center text-sm font-bold text-blue-800 underline">
+        انتقل إلى إرشادات {active.title}
+      </a>}
 
       <a
         href="/guide"
@@ -155,7 +160,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ currentUser, onOpenWhatsNew,
             ))}
           </nav>
           {active && (
-            <article className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 space-y-5">
+            <article id="help-article" className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-5 space-y-5">
               <header className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">{active.title}</h2>

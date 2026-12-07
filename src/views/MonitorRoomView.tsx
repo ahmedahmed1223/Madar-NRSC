@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ExternalLink, FilePlus2, Grid2X2, Maximize2, Pause, Play, RefreshCw, Rss, Settings2, Tv, Volume2, VolumeX } from 'lucide-react';
+import { ExternalLink, FilePlus2, Grid2X2, Maximize2, Pause, Play, Rss, Settings2, Tv, Volume2, VolumeX } from 'lucide-react';
 import { MonitorPlayer } from '../components/monitorRoom/MonitorPlayer';
 import { MonitorRoomSettings } from '../components/monitorRoom/MonitorRoomSettings';
 import { action, control, primary, stage, surface } from '../components/monitorRoom/styles';
 import { apiFetch } from '../services/http';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
-import { MONITOR_SLOTS, monitorChannelIds, type MonitorConfig, type MonitorLayout, type MonitorStation } from '../shared/monitorRoom';
+import { MONITOR_SLOTS, monitorChannelIds, monitorSourceUrl, type MonitorConfig, type MonitorLayout, type MonitorStation } from '../shared/monitorRoom';
 import { matchesQuery } from '../shared/search';
 import type { NewsSource, User, WireItem } from '../types';
 
@@ -52,7 +52,6 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
   const [focus, setFocus] = useState('');
   const [sound, setSound] = useState('');
   const [enabled, setEnabled] = useState<Record<string, boolean>>({});
-  const [reload, setReload] = useState<Record<string, number>>({});
   const [connectedAt, setConnectedAt] = useState<Record<string, string>>({});
   const [feed, setFeed] = useState('');
   const [query, setQuery] = useState('');
@@ -144,9 +143,13 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
         {shown.map(id => {
           const channel = channels.find(item => item.id === id)!;
           const playable = channel.format !== 'external';
+          const host = monitorSourceUrl(channel.url)?.hostname;
           return <article key={id} className={surface + ' min-w-0 overflow-hidden'}>
             <header className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1">
-              <h3 className="min-w-0 flex-1 basis-24 font-semibold [overflow-wrap:anywhere]">{channel.name}</h3>
+              <div className="min-w-0 flex-1 basis-32">
+                <h3 className="font-semibold [overflow-wrap:anywhere]">{channel.name}</h3>
+                {host && <bdi dir="ltr" className="block text-start text-xs text-slate-600 [overflow-wrap:anywhere]">{host}</bdi>}
+              </div>
               <div className="flex shrink-0 gap-1">
                 {playable && <button type="button" className={(isPlaying(id) ? action : primary) + ' min-w-11 px-2'}
                   onClick={() => togglePlay(id)} aria-label={(isPlaying(id) ? 'إيقاف ' : 'تشغيل ') + channel.name}
@@ -158,20 +161,19 @@ function MonitorWorkspace({ station, user, wires, sources, canCreateNews, onConv
                   onClick={() => { setFocus(id); setSound(''); }}><Maximize2 size={16} aria-hidden="true" /></button>}
               </div>
             </header>
-            {playable && (isPlaying(id) ? <MonitorPlayer key={id + ':' + (reload[id] ?? 0)} channel={channel} muted={sound !== id}
+            {playable ? (isPlaying(id) ? <MonitorPlayer key={id} channel={channel} muted={sound !== id}
               onStatus={playing => { if (playing) setConnectedAt(previous => ({ ...previous, [id]: new Date().toISOString() })); }} />
-              : <div className={stage + ' grid place-items-center text-sm'}><div className="grid justify-items-center gap-2 text-slate-200"><Pause size={20} aria-hidden="true" />البث متوقف</div></div>)}
+              : <div className={stage + ' grid place-items-center text-sm'}><div className="grid justify-items-center gap-2 text-slate-200"><Pause size={20} aria-hidden="true" />البث متوقف</div></div>)
+              : <p className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">البث متاح من صفحة المصدر.</p>}
             <div className="flex flex-wrap items-center gap-2 px-3 pb-3 pt-2">
               {playable && <>
                 <button type="button" className={action} aria-pressed={sound === id} disabled={!isPlaying(id)}
                   aria-label={(sound === id ? 'كتم صوت ' : 'تشغيل صوت ') + channel.name}
                   title={sound === id ? 'كتم الصوت' : 'تشغيل الصوت'}
                   onClick={() => setSound(sound === id ? '' : id)}>{sound === id ? <Volume2 size={17} /> : <VolumeX size={17} />}</button>
-                <button type="button" className={action} disabled={!isPlaying(id)} title="إعادة الاتصال" aria-label={'إعادة اتصال ' + channel.name}
-                  onClick={() => setReload(previous => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }))}><RefreshCw size={17} /></button>
               </>}
               <a className={action} target="_blank" rel="noreferrer" href={channel.url}><ExternalLink size={17} /> فتح المصدر</a>
-              {connectedAt[id] && <span className="basis-full text-xs text-slate-600">آخر اتصال ناجح {clock(connectedAt[id])}</span>}
+              {connectedAt[id] && <span className="basis-full text-xs text-slate-600">آخر اتصال ناجح <time dateTime={connectedAt[id]}>{clock(connectedAt[id])}</time></span>}
             </div>
           </article>;
         })}

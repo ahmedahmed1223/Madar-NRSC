@@ -4,7 +4,7 @@ import { ApiError, apiFetch } from '../services/http';
 import { arabicDate, localDateString } from '../shared/dates';
 import { statusLabel } from '../shared/labels';
 import { matchesQuery } from '../shared/search';
-import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_RECORD_LABELS, type WorkFocus, type WorkFocusDetail, type WorkFocusDraft, type WorkFocusLink, type WorkFocusList } from '../shared/workFocus';
+import { WORK_FOCUS_RECORD_KINDS, WORK_FOCUS_RECORD_LABELS, workFocusLinkTotals, type WorkFocus, type WorkFocusDetail, type WorkFocusDraft, type WorkFocusLink, type WorkFocusList } from '../shared/workFocus';
 import { ArchiveAttachments } from '../components/archive/MediaArchive';
 import { WorkFocusCategories } from '../components/workFocus/WorkFocusCategories';
 import { WorkFocusForm } from '../components/workFocus/WorkFocusForm';
@@ -307,11 +307,20 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
   const [group, setGroup] = useState<Group>('kind');
   const [kind, setKind] = useState('');
   const [query, setQuery] = useState('');
+  const [station, setStation] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
-  const { linked, completed, approved, overdue } = detail.totals;
+  const invalidDates = !!(from && to && from > to);
+  const matching = detail.links.filter(link => {
+    const date = rowDate(link);
+    return !invalidDates && (!kind || link.kind === kind) && (!station || link.stationId === station) &&
+      matchesQuery(query, link.title) && (!(from || to) || !!date && (!from || date >= from) && (!to || date <= to));
+  });
+  const totals = workFocusLinkTotals(matching, localDateString());
+  const { linked, completed, approved, overdue } = totals;
   const progress = linked > 0 ? Math.min(100, Math.round(completed / linked * 100)) : 0;
-  const matching = detail.links.filter(link => (!kind || link.kind === kind) && matchesQuery(query, link.title));
   const groupKey = (link: WorkFocusLink): string => {
     if (group === 'kind') return WORK_FOCUS_RECORD_LABELS[link.kind];
     if (group === 'date') return rowDate(link) || 'بدون تاريخ';
@@ -329,13 +338,13 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
   return <section aria-labelledby="focus-report-title" className={panel + ' space-y-4'}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h2 id="focus-report-title" className="text-lg font-bold">التقدم والسجلات المرتبطة</h2>
-        <p className="text-sm text-slate-600">يشمل التقرير السجلات المتاحة لك ضمن هذا المحدد.</p></div>
-      <button type="button" disabled={exporting} className={button} onClick={async () => {
+        <p className="text-sm text-slate-600">تتبع المؤشرات وملف Excel المحطة والنوع والتواريخ المختارة.</p></div>
+      <button type="button" disabled={exporting || invalidDates} className={button} onClick={async () => {
         setExporting(true);
         setExportError('');
         try {
           const { exportWorkFocus } = await import('../services/workFocusExport');
-          await exportWorkFocus(item, detail.totals, matching.map(link => [
+          await exportWorkFocus(item, totals, matching.map(link => [
             WORK_FOCUS_RECORD_LABELS[link.kind], link.title, recordStatus(link), rowDate(link),
             scopeName(link.departmentId, catalog.departments), scopeName(link.stationId, catalog.stations),
           ]));
@@ -361,7 +370,15 @@ function FocusReport({ detail, catalog, item, navigate }: { detail: WorkFocusDet
         {(Object.keys(groups) as Group[]).map(key => <option value={key} key={key}>{groups[key]}</option>)}
       </select></label>
     </div>
-    {rowsByGroup.size === 0 && <p className="text-sm text-slate-600">لا توجد سجلات مطابقة.</p>}
+    <div className="grid gap-3 sm:grid-cols-3">
+      <label className="space-y-1 text-sm"><span>محطة السجل</span><select className={field} value={station} onChange={event => setStation(event.target.value)}>
+        <option value="">كل المحطات المتاحة</option>{catalog.stations.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+      </select></label>
+      <label className="space-y-1 text-sm"><span>من تاريخ السجل</span><input className={field} type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
+      <label className="space-y-1 text-sm"><span>إلى تاريخ السجل</span><input className={field} type="date" value={to} onChange={event => setTo(event.target.value)} /></label>
+    </div>
+    {invalidDates ? <p role="alert" className="text-sm text-rose-800">اختر تاريخ نهاية يوافق تاريخ البداية أو يليه.</p> :
+      rowsByGroup.size === 0 && <p className="text-sm text-slate-600">لا توجد سجلات مطابقة.</p>}
     {[...rowsByGroup.entries()].sort(([a], [b]) => group === 'date' ? b.localeCompare(a) : a.localeCompare(b, 'ar')).map(([label, links]) =>
       <div key={label} className="rounded-xl border border-slate-200">
         <div className="flex items-center gap-2 bg-slate-50 px-3 py-2">

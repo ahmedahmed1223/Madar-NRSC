@@ -6,6 +6,8 @@ import { normalizeArabic } from '../../shared/search';
 import { bridgePath, cgCommand, cgPagePath, type CgPage, type CgPanelProps, useCgCommand, useCgQuery } from './cgApi';
 import { CgEditorForm, CgError, CgIconButton, CgPager, CgReorderButtons, CgTextField, CgTitle, cgAir, cgButton, cgInput, cgPanel, cgPrimary, cgRemove, cgRow } from './CgControls';
 import { CgTickerTools } from './CgTickerTools';
+import { CgBulkSelection, cgPartialDeletion, confirmCgDeletion, updateCgSelection, useCgRowSelection } from './CgBulkSelection';
+import { SelectionCheckbox } from '../common/SelectionCheckbox';
 
 export interface Draft {
   items: string[]; revision: string; canManage: boolean; canRemove: boolean; canClear: boolean;
@@ -40,8 +42,7 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
   const command = useCgCommand();
   const data = ticker.data;
   const draft = data?.draft;
-  const [selection, setSelection] = useState<{ revision: string; indices: number[] }>();
-  const indices = draft && selection?.revision === draft.revision ? selection.indices : [];
+
   const [deleteNotice, setDeleteNotice] = useState('');
   const lockDeadline = Date.parse(data?.lock?.expiresAt ?? '');
   const deadlineText = Number.isFinite(lockDeadline)
@@ -49,11 +50,14 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
   const manageable = Boolean(canEdit && draft && draft.canManage !== false);
   const editable = Boolean(canEdit && draft && (draft.canManage !== false || !draft.scheduledAt));
   const draftNeedle = normalizeArabic(draftSearch).trim();
+  const selection = useCgRowSelection<number>(draft ? JSON.stringify([draft.revision, draftNeedle]) : undefined);
+  const indices = selection.selected;
   const draftRows = (draft?.items ?? []).map((item, index) => ({ item, index }))
     .filter(({ item }) => normalizeArabic(item).includes(draftNeedle));
   if (reverseDraft) draftRows.reverse();
   const draftPageCount = Math.max(1, Math.ceil(draftRows.length / draftPageSize));
   const visibleDraftPage = Math.min(draftPage, draftPageCount - 1);
+  const pageRows = draftRows.slice(visibleDraftPage * draftPageSize, (visibleDraftPage + 1) * draftPageSize);
   const actionsDisabled = command.busy || Boolean(ticker.error || edit || move);
   const destination = move && move.position !== '' ? Number(move.position) - 1 : -1;
   const canMove = !!move && !!draft && manageable && !ticker.error && draft.revision === move.revision &&
@@ -65,11 +69,14 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
       done?.();
     } finally { await ticker.refresh(); }
   });
-  const removeDraftItems = (all: boolean) => command.run(async () => {
+  const removeDraftItems = (wholeDraft = false) => command.run(async () => {
+    const all = wholeDraft || Boolean(draft?.canClear && indices.length === draft.items.length);
     if (!draft || !manageable || draft.scheduledAt || actionsDisabled || (all ? !draft.canClear : !draft.canRemove)) return;
     const targets = [...indices].sort((a, b) => b - a);
     const count = all ? draft.items.length : targets.length;
-    if (!count || !await confirmDialog({ title: 'حذف أخبار من مسودة الشريط؟', message: 'سيُحذف ' + count + ' من أخبار المسودة. يبقى الشريط المنشور على الهواء كما هو.', confirmLabel: 'تأكيد الحذف', danger: true })) return;
+    if (!count || !await confirmCgDeletion('حذف أخبار من مسودة الشريط؟', station.name, count,
+      draft.sharedDraftKey ? 'المسودة المشتركة.' : 'المسودة الخاصة.')) return;
+    setDeleteNotice('');
     let confirmed = 0;
     try {
       if (all) {
@@ -86,8 +93,8 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
       }
       setDeleteNotice('تم حذف ' + confirmed + ' من أخبار المسودة.');
     } catch (error) {
-      throw new Error('تأكّد حذف ' + confirmed + ' من ' + count + '. ' + (error instanceof Error ? error.message : 'راجع المسودة المحدّثة.'));
-    } finally { setSelection(undefined); await ticker.refresh(); }
+      throw cgPartialDeletion(error, confirmed, count);
+    } finally { selection.setSelected([]); await ticker.refresh(); }
   });
   const publish = (action: 'publish' | 'append' | 'replace') => command.run(async () => {
     if (!review || !canAir || draft?.revision !== review.revision) return;
@@ -166,10 +173,6 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
       {draft && <>
         {edit && edit.index === undefined && editor}
         {draft.items.length === 0 && <p className="text-sm text-slate-600">المسودة خالية من الأخبار.</p>}
-        {manageable && !draft.scheduledAt && draft.items.length > 0 && <div className={cgRow}>
-          {draft.canRemove && <button className={cgRemove} disabled={actionsDisabled || !indices.length} onClick={() => void removeDraftItems(false)}>حذف المحدد ({indices.length})</button>}
-          {draft.canClear && <button className={cgRemove} disabled={actionsDisabled} onClick={() => void removeDraftItems(true)}>حذف كل أخبار المسودة ({draft.items.length})</button>}
-        </div>}
         {deleteNotice && <p role="status">{deleteNotice}</p>}
         {(draft.items.length > 0 || draftSearch) && <div className={cgRow}>
           <input className={cgInput + ' min-w-0 flex-1'} type="search" aria-label="بحث في مسودة الشريط" placeholder="بحث في المسودة" value={draftSearch} disabled={actionsDisabled}
@@ -180,18 +183,26 @@ export function CgTicker({ station, canEdit, canAir, onConnection }: CgPanelProp
           </select>
         </div>}
         {draftNeedle && !draftRows.length && <p role="status" className="text-sm text-slate-600">لا توجد أخبار تطابق البحث.</p>}
-        <ol className="divide-y divide-slate-200">{draftRows.slice(visibleDraftPage * draftPageSize, (visibleDraftPage + 1) * draftPageSize).map(({ item, index }) => <li key={draft.rowKeys?.[index] ?? index} className="grid min-w-0 items-center gap-1.5 py-2 lg:grid-cols-[minmax(0,1fr)_auto]">
+        {manageable && !draft.scheduledAt && draft.items.length > 0 && <>
+          {draft.canRemove ? <CgBulkSelection pageKeys={pageRows.map(row => row.index)} selected={indices} onSelect={selection.setSelected}
+            disabled={actionsDisabled} busy={command.busy}
+            selectAll={draftPageCount > 1 ? {
+              label: draftNeedle ? 'تحديد كل النتائج (' + draftRows.length + ')' : 'تحديد كل أخبار المسودة',
+              run: () => selection.setSelected(draftRows.map(row => row.index)),
+            } : undefined} onDelete={() => void removeDraftItems()} />
+            : draft.canClear && <button type="button" className={cgRemove} disabled={actionsDisabled} onClick={() => void removeDraftItems(true)}>
+              حذف كل أخبار المسودة ({draft.items.length})
+            </button>}
+        </>}
+        <ol className="divide-y divide-slate-200">{pageRows.map(({ item, index }) => <li key={draft.rowKeys?.[index] ?? index} className="grid min-w-0 items-center gap-1.5 py-2 lg:grid-cols-[minmax(0,1fr)_auto]">
           <p className="min-w-0 flex-1 break-words"><span className="me-2 font-mono text-xs">{index + 1}</span><bdi>{item}</bdi></p>
           {(editable || manageable) && <div className={cgRow} role="group" aria-label={'إجراءات الخبر ' + (index + 1)}>
             {editable && <CgIconButton icon={Pencil} label={'تعديل الخبر ' + (index + 1)} tooltip="تعديل الخبر"
               disabled={actionsDisabled || Boolean(draft.sharedDraftKey && !draft.rowKeys?.[index])} aria-expanded={edit?.index === index}
               onClick={() => { command.clearError(); setEdit({ text: item, revision: draft.revision, index, review: draft.rowKeys?.[index] ?? draft.sharedDraftKey }); }} />}
             {manageable && <>
-              {draft.canRemove && !draft.scheduledAt && <label className="inline-flex min-h-11 items-center gap-1 text-sm">
-                <input type="checkbox" aria-label={'تحديد خبر المسودة ' + (index + 1)} disabled={actionsDisabled}
-                  checked={indices.includes(index)} onChange={event => setSelection({ revision: draft.revision,
-                    indices: event.target.checked ? [...indices, index] : indices.filter(value => value !== index) })} />تحديد
-              </label>}
+              {draft.canRemove && !draft.scheduledAt && <SelectionCheckbox label={'تحديد خبر المسودة ' + (index + 1)} disabled={actionsDisabled}
+                checked={indices.includes(index)} onChange={checked => selection.setSelected(updateCgSelection(indices, [index], checked))} />}
             <CgReorderButtons label={'الخبر ' + (index + 1)} canUp={index > 0} canDown={index + 1 < draft.items.length} disabled={actionsDisabled}
               onMove={action => void perform({ action, index, revision: draft.revision })} />
             <CgIconButton icon={ListOrdered} label="نقل إلى موضع" disabled={actionsDisabled || draft.items.length < 2}

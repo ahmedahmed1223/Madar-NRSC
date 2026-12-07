@@ -1,12 +1,10 @@
+import { SelectionCheckbox } from '../components/common/SelectionCheckbox';
 import { TableColumnFilter } from '../components/common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../components/common/SizedTable';
-import { NewsVideosList } from '../components/news/NewsVideosEditor';
-import { ContextualAssignmentButton } from '../components/tasks/ContextualAssignmentButton';
 import { SavedNewsFilters } from '../components/news/SavedNewsFilters';
 import { NewsListFilterControls, newsPriorityFilterOptions } from '../components/news/NewsListFilterControls';
 import { selectReviewDeadlines, submittedForReview, reviewDeadlineLabel, reviewBroadcastVisibility } from '../shared/reviewDeadlines';
 import { useLiveData } from '../hooks/useLiveData';
-import { videosOf } from '../shared/newsVideos';
 import { appLocale, zoneOptions } from '../shared/dateFormat';
 import { notify } from '../services/notify';
 import { useNewsListPreferences } from '../hooks/useNewsListPreferences';
@@ -26,9 +24,11 @@ import { AR, countLabel } from '../shared/arabicPlural';
 import { SortTh, sortList, usePersistentSort } from '../components/common/SortHeader';
 import { ExportMenu, docContext } from '../components/common/ExportMenu';
 import { newsListDoc } from '../services/documents/builders';
-import { NEWS_STATUS_LABELS, newsWorkflowLogLabel } from '../shared/newsWorkflow';
+import { NEWS_STATUS_LABELS } from '../shared/newsWorkflow';
+import { stationName, stationsOf } from '../shared/stations';
+import { NewsPreview } from '../components/news/NewsPreview';
 import { NewsArchiveModal } from '../components/news/NewsArchiveModal';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Plus, Search, Flame, CheckCircle, Clock, Eye, Edit2, Trash2, Archive, Send, CheckSquare, Square, Radio, X, Lock, RotateCcw, Undo2, BookOpen } from 'lucide-react';
 import { NewsItem, NewsStatus, NewsPriority, User, Category, NewsSource } from '../types';
 import { Badge } from '../components/common/Badge';
@@ -40,7 +40,6 @@ import { RbacService } from '../services/rbacService';
 import { dataStore } from '../services/dataStore';
 import { transitionDenial, isBreakingLive, isQualityPassed, activeReviewClaim } from '../shared/newsWorkflow';
 import { isLockActive, EditLock } from '../shared/collections';
-import { sanitizeHtml } from '../utils/sanitizeHtml';
 
 interface NewsListViewProps {
   newsList: NewsItem[];
@@ -69,6 +68,15 @@ const newsSortValue = (n: NewsItem, key: NewsSortKey): unknown =>
 
 const findNewsRow = (scroller: HTMLElement, id: string) =>
   scroller.querySelector<HTMLElement>(`[data-news-id="${CSS.escape(id)}"]`);
+
+const desktopPreviewQuery = '(min-width: 80rem)';
+const isDesktopPreview = () => window.matchMedia(desktopPreviewQuery).matches;
+const subscribePreviewWidth = (onChange: () => void) => {
+  const query = window.matchMedia(desktopPreviewQuery);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+};
+const noDesktopPreview = () => false;
 
 const RESULT_FORMS = { one: 'نتيجة واحدة', two: 'نتيجتان', few: 'نتائج', many: 'نتيجة' };
 
@@ -124,13 +132,13 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
   const [bulkResult, setBulkResult] = useState<{ done: number; failures: { id: string; title: string; reason: string }[]; action: 'PUBLISH' | 'APPROVE' | 'ARCHIVE' | 'DELETE' } | null>(null);
   const runBulkAction = async (action: 'PUBLISH' | 'APPROVE' | 'ARCHIVE' | 'DELETE', ids = selectedIds) => {
-    if (bulkSubmitting) return;
+    if (bulkSubmitting || !ids.length) return;
     setBulkSubmitting(true);
     try {
       const labels = { APPROVE: 'اعتماد', PUBLISH: 'نشر', ARCHIVE: 'أرشفة', DELETE: 'حذف' };
       if (!await confirmDialog({ title: `${labels[action]} الأخبار المحددة`,
         message: `تنفيذ ${labels[action]} على ${ids.length} خبر؟ تُنفذ العملية فقط على الأخبار التي تسمح حالتها وصلاحياتك بذلك.`,
-        confirmLabel: labels[action] })) return;
+        confirmLabel: labels[action], danger: action === 'DELETE', focusCancel: action === 'DELETE' })) return;
       const result = await onBulkAction(ids, action);
       setSelectedIds(result.failures.map(f => f.id));
       setBulkResult({ ...result, action });
@@ -138,7 +146,23 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
       setBulkSubmitting(false);
     }
   };
-  const [previewNews, setPreviewNews] = useState<NewsItem | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewNews = previewId ? newsList.find(item => item.id === previewId && !item.deletedAt) : undefined;
+  const desktopPreview = useSyncExternalStore(subscribePreviewWidth, isDesktopPreview, noDesktopPreview);
+  const splitPreview = desktopPreview && !!previewNews;
+  const previewPanelRef = useRef<HTMLElement>(null);
+  const previewTrigger = useRef<HTMLButtonElement | null>(null);
+  const showPreview = (news: NewsItem, trigger: HTMLButtonElement) => {
+    previewTrigger.current = trigger;
+    setPreviewId(news.id);
+  };
+  const closePreview = () => {
+    setPreviewId(null);
+    if (desktopPreview) requestAnimationFrame(() => previewTrigger.current?.focus({ preventScroll: true }));
+  };
+  useEffect(() => {
+    if (splitPreview) previewPanelRef.current?.focus({ preventScroll: true });
+  }, [splitPreview, previewId]);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Status Change with Comment Modal
@@ -310,12 +334,10 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
     setToDate('');
   };
 
-  const handleSelectAll = () => {
-    if (selectedIds.length === pagedNews.length && pagedNews.length > 0) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(pagedNews.map((n) => n.id));
-    }
+  const pageSelection = pagedNews.filter(item => selectedIds.includes(item.id)).length;
+  const togglePageSelection = (checked: boolean) => {
+    const pageIds = new Set(pagedNews.map(item => item.id));
+    setSelectedIds(current => checked ? [...new Set([...current, ...pageIds])] : current.filter(id => !pageIds.has(id)));
   };
 
   const toggleSelectOne = (id: string) => {
@@ -368,14 +390,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div className="space-y-2 sm:space-y-4">
       {/* Top Header */}
       <div className="workspace-heading">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">
             {initialTab === 'BREAKING' ? 'العاجل' : 'الأخبار'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+          <p className="mt-1 hidden text-sm text-slate-700 sm:block">
             {initialTab === 'BREAKING'
               ? 'الأخبار العاجلة المفعّلة على شريط البث، وما يُحضَّر منها'
               : 'إدارة وصياغة وتدقيق المواد الصحفية وسير عمل الاعتماد والنشر'}
@@ -383,14 +405,6 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setIsArchiveOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all whitespace-nowrap"
-          >
-            <Archive className="w-4 h-4" />
-            الأرشيف القديم
-          </button>
           {can('news.create') && <button
             type="button"
             data-tour="news-create"
@@ -439,7 +453,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
 
       {/* Filter Toolbar */}
-      <div className="py-3 border-y border-slate-200 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-slate-200 py-1.5 sm:py-2">
         {/* Search */}
         <div
           ref={searchBoxRef}
@@ -530,6 +544,21 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           {selectedSource !== 'ALL' && !sources.some(source => source.id === selectedSource) && <button type="button" aria-label="إزالة المصدر غير المتاح" onClick={() => setSelectedSource('ALL')} className="min-h-11 inline-flex items-center gap-2 px-3 border border-amber-300 rounded-lg text-xs text-amber-800"><X className="w-4 h-4" />المصدر المحفوظ غير متاح</button>}
           {authorId !== 'ALL' && !newsList.some(item => item.authorId === authorId) && <button type="button" aria-label="إزالة الكاتب غير المتاح" onClick={() => setAuthorId('ALL')} className="min-h-11 inline-flex items-center gap-2 px-3 border border-amber-300 rounded-lg text-xs text-amber-800"><X className="w-4 h-4" />الكاتب المحفوظ غير متاح</button>}
           {correction && filteredNews.length > 0 && <DidYouMean suggestion={correction} onPick={applySearch} className="px-2" />}
+
+        </div>
+      </div>
+
+      <div className={filtersExpanded ? 'flex min-w-0 flex-wrap items-center gap-2' : 'hidden min-w-0 flex-wrap items-center gap-2 lg:flex'}>
+        <SavedNewsFilters key={currentUser.id} userId={currentUser.id}
+        definition={{ activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate }}
+        onApply={filter => {
+          setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab); setSearchQuery(filter.searchQuery);
+          setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
+          setSelectedSource(filter.selectedSource || 'ALL'); setSelectedPriority(filter.selectedPriority);
+          setOnlyMine(filter.onlyMine); setAuthorId(filter.authorId);
+          setFromDate(filter.fromDate); setToDate(filter.toDate);
+          setPage(0); setSelectedIds([]); anchorRef.current = undefined;
+        }} />
           <ExportMenu
             items={[
               {
@@ -540,19 +569,15 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               },
             ]}
           />
-        </div>
+          <button
+            type="button"
+            onClick={() => setIsArchiveOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all whitespace-nowrap"
+          >
+            <Archive className="w-4 h-4" />
+            الأرشيف القديم
+          </button>
       </div>
-
-      <SavedNewsFilters key={currentUser.id} userId={currentUser.id}
-        definition={{ activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate }}
-        onApply={filter => {
-          setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab); setSearchQuery(filter.searchQuery);
-          setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
-          setSelectedSource(filter.selectedSource || 'ALL'); setSelectedPriority(filter.selectedPriority);
-          setOnlyMine(filter.onlyMine); setAuthorId(filter.authorId);
-          setFromDate(filter.fromDate); setToDate(filter.toDate);
-          setPage(0); setSelectedIds([]); anchorRef.current = undefined;
-        }} />
 
       {/* Bulk Action Bar (when selected) */}
       {bulkResult && (
@@ -565,8 +590,19 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </div>
         </section>
       )}
-      {selectedIds.length > 0 && (
-          <div className="border border-slate-300 bg-slate-50 px-4 py-3 rounded-lg flex flex-wrap items-center justify-between gap-4 text-xs text-slate-900">
+      {!reviewMode && (pagedNews.length > 0 || selectedIds.length > 0) && (
+        <div role="group" aria-label="تحديد الأخبار" className={'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900'
+          + (selectedIds.length ? ' sticky top-0 z-10 sm:static' : '')}>
+          <div className="flex flex-wrap items-center gap-1">
+            <SelectionCheckbox label="تحديد صفحة الأخبار" showLabel checked={pageSelection > 0 && pageSelection === pagedNews.length}
+              mixed={pageSelection > 0 && pageSelection < pagedNews.length} disabled={bulkSubmitting || !pagedNews.length} onChange={togglePageSelection} />
+            {filteredNews.length > pagedNews.length && <button type="button" disabled={bulkSubmitting}
+              className="min-h-11 rounded-lg px-2 font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50"
+              onClick={() => setSelectedIds(filteredNews.map(item => item.id))}>
+              تحديد كل النتائج المحمّلة ({filteredNews.length})
+            </button>}
+          </div>
+          {!!selectedIds.length && <>
           <div className="flex flex-wrap items-center gap-2">
             <span role="status" aria-live="polite" className="font-bold tabular-nums">{bulkSubmitting ? 'جارٍ تأكيد الإجراء...' : `تم تحديد ${countLabel(selectedIds.length, AR.news)}`}</span>
             <button type="button" disabled={bulkSubmitting} onClick={() => setSelectedIds([])} aria-label="إلغاء تحديد الأخبار"
@@ -621,11 +657,13 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
               </button>
             )}
           </div>
+          </>}
         </div>
       )}
 
       {/* News Table */}
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+      <div className={splitPreview ? 'grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(19rem,32%)]' : undefined}>
+      <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
         {reviewMode ? (
           <section aria-label="طابور مراجعة الأخبار" className="p-3 sm:p-4 space-y-1">
             <h2 className="text-sm font-bold text-slate-800">طابور المراجعة: {countLabel(reviewQueue.length, { ...AR.news, zero: 'لا أخبار' })}</h2>
@@ -673,7 +711,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       <span className="text-xs text-slate-600 tabular-nums" title={new Date(submitted).toLocaleString(appLocale(), zoneOptions())}>
                         بانتظار المراجعة منذ {minutes < 60 ? countLabel(minutes, { ...AR.minute, zero: 'أقل من دقيقة' }) : countLabel(Math.floor(minutes / 60), AR.hour)}
                       </span>
-                      <button type="button" onClick={() => setPreviewNews(item)} className="min-h-11 min-w-11 flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg" title="معاينة وسجل التدقيق" aria-label="معاينة وسجل التدقيق">
+                      <button type="button" onClick={event => showPreview(item, event.currentTarget)} className="min-h-11 min-w-11 flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg" title="معاينة وسجل التدقيق" aria-label="معاينة وسجل التدقيق">
                         <Eye className="w-4 h-4" />
                       </button>
                     </li>
@@ -684,34 +722,21 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           </section>
         ) : (
         <div className="overflow-x-auto">
-          <SizedTable preference="news" className="w-full table-fixed text-right text-xs sm:table-auto">
+          <SizedTable preference="news" className="workspace-dense-table w-full table-fixed text-right text-xs sm:table-auto">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold">
                 <th className="w-13 px-1 text-center sm:w-10 sm:px-3 sm:py-3.5">
-                  <button
-                    type="button"
-                    onClick={handleSelectAll}
-                    role="checkbox"
-                    aria-checked={selectedIds.length === 0 ? false : selectedIds.length === pagedNews.length ? true : 'mixed'}
-                    aria-label="تحديد كل الأخبار المعروضة"
-                    className="min-h-11 min-w-11 inline-flex items-center justify-center text-slate-500 hover:text-slate-800"
-                  >
-                    {selectedIds.length === pagedNews.length && pagedNews.length > 0 ? (
-                      <CheckSquare className="w-4 h-4 text-blue-600" />
-                    ) : (
-                      <Square className="w-4 h-4" />
-                    )}
-                  </button>
+                  <span className="sr-only">التحديد</span>
                 </th>
-                <SortTh className="px-2 sm:min-w-[14rem] sm:px-4 sm:py-3.5 xl:min-w-[16rem]" label="عنوان الخبر والموضوع" sortKey="title" sizeControl={<TableSizeGrip axis="column" id="title" label="عنوان الخبر والموضوع" min={160} />} sort={sort} onSort={toggleSort} />
-                {showColumn('category') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="القسم" sortKey="category" sizeControl={<TableSizeGrip axis="column" id="category" label="القسم" />} sort={sort} onSort={toggleSort} />}
-                {showColumn('priority') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="الأولوية" sortKey="priority" sizeControl={<>
+                <SortTh className={splitPreview ? 'px-2 sm:py-3.5' : 'px-2 sm:min-w-[14rem] sm:px-4 sm:py-3.5 xl:min-w-[16rem]'} label="عنوان الخبر والموضوع" sortKey="title" sizeControl={<TableSizeGrip axis="column" id="title" label="عنوان الخبر والموضوع" min={160} />} sort={sort} onSort={toggleSort} />
+                {!splitPreview && showColumn('category') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="القسم" sortKey="category" sizeControl={<TableSizeGrip axis="column" id="category" label="القسم" />} sort={sort} onSort={toggleSort} />}
+                {!splitPreview && showColumn('priority') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="الأولوية" sortKey="priority" sizeControl={<>
                     <TableColumnFilter label="أولوية الخبر" value={selectedPriority} allLabel="جميع الأولويات" options={newsPriorityFilterOptions} onChange={setSelectedPriority} />
                     <TableSizeGrip axis="column" id="priority" label="الأولوية" min={108} />
                   </>} sort={sort} onSort={toggleSort} defaultDir="desc" />}
-                {showColumn('author') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="المصدر / المحرر" sortKey="author" sizeControl={<TableSizeGrip axis="column" id="author" label="المصدر / المحرر" />} sort={sort} onSort={toggleSort} />}
+                {!splitPreview && showColumn('author') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="المصدر / المحرر" sortKey="author" sizeControl={<TableSizeGrip axis="column" id="author" label="المصدر / المحرر" />} sort={sort} onSort={toggleSort} />}
                 <SortTh className="py-3.5 px-3 whitespace-nowrap hidden sm:table-cell" label="الحالة" sortKey="status" sizeControl={<TableSizeGrip axis="column" id="status" label="الحالة" />} sort={sort} onSort={toggleSort} />
-                {showColumn('updatedAt') && <SortTh className="py-3.5 px-3 whitespace-nowrap text-center hidden md:table-cell" label="آخر تحديث" sortKey="updatedAt" sizeControl={<TableSizeGrip axis="column" id="updatedAt" label="آخر تحديث" />} sort={sort} onSort={toggleSort} defaultDir="desc" />}
+                {!splitPreview && showColumn('updatedAt') && <SortTh className="py-3.5 px-3 whitespace-nowrap text-center hidden md:table-cell" label="آخر تحديث" sortKey="updatedAt" sizeControl={<TableSizeGrip axis="column" id="updatedAt" label="آخر تحديث" />} sort={sort} onSort={toggleSort} defaultDir="desc" />}
                 <th className="sticky end-0 z-[1] w-13 bg-slate-50 px-1 text-center sm:w-24 sm:px-3 sm:py-3.5 xl:static xl:w-auto xl:bg-transparent" aria-label="إجراءات">إجراءات<TableSizeGrip axis="column" id="actions" label="إجراءات" min={120} /></th>
               </tr>
             </thead>
@@ -741,7 +766,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       key={item.id}
                       data-news-id={item.id}
                       className={`hover:bg-slate-50/80 transition-colors ${
-                        isSelected ? 'bg-blue-50/40' : ''
+                        isSelected || previewId === item.id ? 'bg-blue-50/70' : ''
                       }`}
                     >
                       {/* Select */}
@@ -778,7 +803,9 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                           )}
                           <div className="min-w-0 max-w-full">
                             <button type="button"
-                              onClick={() => setPreviewNews(item)}
+                              onClick={event => showPreview(item, event.currentTarget)}
+                              aria-expanded={previewId === item.id}
+                              data-testid="news-preview-title"
                               className="block min-h-11 text-right text-base leading-snug font-bold wrap-anywhere text-slate-800 hover:text-blue-600 sm:min-h-0 sm:text-xs"
                             >
                               <Highlight text={item.title} query={searchQuery} />
@@ -788,14 +815,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                             </span>
                             {/* Below 1280px (tablets, laptops with the sidebar) the category, priority, author and time columns fold in here. */}
                             <Badge variant={sInfo.variant} size="sm" className="mt-1 sm:hidden">{sInfo.label}</Badge>
-                            <span className="mt-1 hidden flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-slate-500 sm:flex xl:hidden">
+                            <span className={splitPreview ? "mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-700" : "mt-1 hidden flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-slate-700 sm:flex xl:hidden"}>
                               {showColumn('category') && <span className="font-semibold text-slate-600">{item.categoryName}</span>}
                               {showColumn('priority') && <Badge variant={pInfo.variant} size="sm">
                                 {pInfo.label}
                               </Badge>}
                               {showColumn('author') && item.authorName && <span>{item.authorName}</span>}
                               {showColumn('updatedAt') && item.updatedAt && (
-                                <span className="md:hidden tabular-nums">
+                                <span className={splitPreview ? "tabular-nums" : "md:hidden tabular-nums"}>
                                   {new Date(item.updatedAt).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                                 </span>
                               )}
@@ -817,7 +844,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       </td>
 
                       {/* Category */}
-                      {showColumn('category') && <td className="py-3.5 px-3 hidden xl:table-cell">
+                      {!splitPreview && showColumn('category') && <td className="py-3.5 px-3 hidden xl:table-cell">
                         {(() => {
                           const catObj = (categories || []).find(
                             (c) => c.nameAr === item.categoryName || c.id === item.categoryId
@@ -843,14 +870,14 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       </td>}
 
                       {/* Priority */}
-                      {showColumn('priority') && <td className="py-3.5 px-3 hidden xl:table-cell">
+                      {!splitPreview && showColumn('priority') && <td className="py-3.5 px-3 hidden xl:table-cell">
                         <Badge variant={pInfo.variant} size="sm">
                           {pInfo.label}
                         </Badge>
                       </td>}
 
                       {/* Source / Author */}
-                      {showColumn('author') && <td className="py-3.5 px-3 hidden xl:table-cell">
+                      {!splitPreview && showColumn('author') && <td className="py-3.5 px-3 hidden xl:table-cell">
                         <div className="text-2xs">
                           <span className="text-slate-800 font-semibold block">{item.sourceName}</span>
                           <span className="text-slate-500 block">{item.authorName}</span>
@@ -865,7 +892,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                       </td>
 
                       {/* Last update */}
-                      {showColumn('updatedAt') && <td className="py-3.5 px-3 text-center text-2xs text-slate-500 whitespace-nowrap tabular-nums hidden md:table-cell" title={item.updatedAt ? new Date(item.updatedAt).toLocaleString(appLocale(), zoneOptions()) : ''}>
+                      {!splitPreview && showColumn('updatedAt') && <td className="py-3.5 px-3 text-center text-2xs text-slate-500 whitespace-nowrap tabular-nums hidden md:table-cell" title={item.updatedAt ? new Date(item.updatedAt).toLocaleString(appLocale(), zoneOptions()) : ''}>
                         {item.updatedAt ? new Date(item.updatedAt).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}
                       </td>}
 
@@ -875,7 +902,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                           {/* Quick Preview (on phones the title itself opens it) */}
                           <button
                             type="button"
-                            onClick={() => setPreviewNews(item)}
+                            onClick={event => showPreview(item, event.currentTarget)}
                             className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 hidden sm:inline-flex items-center justify-center rounded-lg transition-colors text-slate-600 hover:text-slate-900 hover:bg-slate-100"
                             title="معاينة وسجل التدقيق"
                             aria-label="معاينة وسجل التدقيق"
@@ -1012,114 +1039,19 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
         )}
       </div>
 
-      {/* Preview News & Workflow History Modal */}
-      <Modal
-        isOpen={!!previewNews}
-        onClose={() => setPreviewNews(null)}
-        title={previewNews?.title || 'معاينة الخبر'}
-        subtitle={`القسم: ${previewNews?.categoryName} | المحرر: ${previewNews?.authorName}`}
-        maxWidth="4xl"
-      >
-        {previewNews && (
-          <div className="space-y-6">
-            {/* Header badges */}
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 rounded-xl">
-              <div className="flex items-center gap-2">
-                <Badge variant={statusBadgeInfo[previewNews.status]?.variant} size="md">
-                  الحالة: {statusBadgeInfo[previewNews.status]?.label}
-                </Badge>
-                {previewNews.isBreaking && (
-                  <Badge variant="danger" size="md" dot>
-                    عاجل
-                  </Badge>
-                )}
-                <span className="text-xs text-slate-500">
-                  المصدر: <strong>{previewNews.sourceName}</strong>
-                </span>
-              </div>
-              <div className="text-xs text-slate-500 font-mono">
-                تاريخ الإنشاء: {new Date(previewNews.createdAt).toLocaleString(appLocale(), zoneOptions())}
-              </div>
-            </div>
-
-            {/* Main image if exists */}
-            {previewNews.mainImageUrl && (
-              <img
-                src={previewNews.mainImageUrl}
-                alt={previewNews.title}
-                className="w-full h-64 object-cover rounded-xl shadow-xs"
-              />
-            )}
-
-            <NewsVideosList videos={videosOf(previewNews)} />
-
-            {/* Summary */}
-            {previewNews.summary && (
-              <div className="p-4 bg-blue-50/50 rounded-lg text-sm text-blue-900 font-medium">
-                {previewNews.summary}
-              </div>
-            )}
-
-            {/* Body */}
-            <div
-              className="rich-content text-slate-800 text-sm"
-              dangerouslySetInnerHTML={{ __html: sanitizeHtml(previewNews.content) }}
-            />
-
-            {/* Workflow Timeline / Audit History */}
-            <div className="border-t border-slate-200 pt-5">
-              <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">
-                سجل سير الموافقات والاعتمادات
-              </h4>
-              <div className="space-y-2.5">
-                {previewNews.workflowLogs?.map((log, index) => (
-                  <div
-                    key={log.id}
-                    className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 flex items-start justify-between text-xs"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2 font-bold text-slate-800">
-                        <span>{log.changedBy.name}</span>
-                        <span className="text-2xs text-blue-600">({RbacService.getRoleBadge(log.changedBy.role).labelAr || log.changedBy.role})</span>
-                        <span className="text-slate-500 text-2xs">
-                          {newsWorkflowLogLabel(log, index)}
-                        </span>
-                      </div>
-                      {log.comment && log.action !== 'CREATED' && <p className="text-slate-600 mt-1">{log.comment}</p>}
-                    </div>
-                    <span className="text-2xs text-slate-500 font-mono">
-                      {new Date(log.timestamp).toLocaleString(appLocale(), zoneOptions())}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4">
-              <ContextualAssignmentButton user={currentUser} kind="NEWS" id={previewNews.id} onNavigate={() => setPreviewNews(null)} />
-              <button
-                type="button"
-                onClick={() => setPreviewNews(null)}
-                className="min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold"
-              >
-                إغلاق
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const targetId = previewNews.id;
-                  setPreviewNews(null);
-                  onEditNews(targetId);
-                }}
-                className="min-h-11 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
-              >
-                <Edit2 className="w-4 h-4" aria-hidden="true" />
-                فتح في المحرر
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      {previewNews && (() => {
+        const editorLock = lockByNewsId.get(previewNews.id);
+        const editorId = editorLock?.userId ?? previewNews.editorId ?? previewNews.authorId;
+        const editor = apiService.getUsers().find(person => person.id === editorId);
+        const editorLocation = editor?.stationId ? stationName(stationsOf(apiService.getSettings()), editor.stationId) : undefined;
+        return <NewsPreview key={previewNews.id} news={previewNews} user={currentUser}
+          statusLabel={statusBadgeInfo[previewNews.status]?.label ?? previewNews.status} statusVariant={statusBadgeInfo[previewNews.status]?.variant}
+          activeEditor={editorLock?.userName} editorStation={editorLocation}
+          canEdit={canEditNewsContent(can, currentUser.id, previewNews) && (!editorLock || editorLock.userId === currentUser.id)}
+          sideBySide={splitPreview} panelRef={previewPanelRef} onClose={closePreview}
+          onOpen={id => { setPreviewId(null); onEditNews(id); }} />;
+      })()}
+      </div>
 
       {/* Status Change with Comment Modal */}
       <Modal
