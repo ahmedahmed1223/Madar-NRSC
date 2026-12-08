@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, EyeOff, Pencil, Play, RefreshCw, Timer, TimerReset, Trash2 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { CgUrgentEditor } from './CgUrgentEditor';
@@ -22,7 +22,7 @@ const statusFilters = [
 type StatusFilter = (typeof statusFilters)[number][0];
 type RowSort = 'sequence' | 'title-asc' | 'title-desc';
 const enabledUrgent = (item: CgItem) => item.enabled !== false && item.state !== 'disabled';
-const states: Record<string, string> = { on_air: 'على الهواء', disabled: 'معطّل', selected: 'محدّد', ready: 'جاهز', saved: 'محفوظ' };
+const states: Record<string, string> = { on_air: 'على الهواء', disabled: 'معطّل', selected: 'محدّد في الجسر', ready: 'جاهز', saved: 'محفوظ' };
 
 export function CgUrgents({ station, canEdit, canAir, onConnection, linked = false }: CgPanelProps & { linked?: boolean }) {
   const [page, setPage] = useState(0);
@@ -34,12 +34,23 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
   const editTrigger = useRef<HTMLButtonElement>(null);
   const inlineEdit = edit && !edit.liveReview ? edit : undefined;
   const [rowTiming, setRowTiming] = useState<{ item: CgItem; revision: number } | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [storedSelection, setSelected] = useState<string[]>([]);
   const [manualItem, setManualItem] = useState<{ item: CgItem; mode: UrgentManualMode; liveReview?: string } | null>(null);
   const manual = useCgQuery<{ live?: CgUrgentLive }>(bridgePath(station.id, '/urgent/manual'), 3000, linked ? undefined : onConnection);
   const onAir = useCgQuery<CgUrgentAir>(bridgePath(station.id, '/urgent/on-air'), 2500, linked ? onConnection : undefined);
   const playback = useCgQuery<CgUrgentPlaybackState>(bridgePath(station.id, '/urgent/playback'), 4000);
   const board = useCgQuery<CgPage>(bridgePath(station.id, cgPagePath('/urgent', page, search)), edit || rowTiming ? 0 : 5000);
+  // Only remove IDs whose row is known to be disabled. Search and pagination
+  // can hide valid selections and must never silently drop those IDs.
+  const confirmedDisabled = useMemo(() => new Set(board.error ? [] : board.data?.items.flatMap(item =>
+    item.id && !enabledUrgent(item) ? [item.id] : []) ?? []), [board.data, board.error]);
+  const selected = storedSelection.filter(id => !confirmedDisabled.has(id));
+  useEffect(() => {
+    if (confirmedDisabled.size) {
+      setSelected(previous => previous.some(id => confirmedDisabled.has(id))
+        ? previous.filter(id => !confirmedDisabled.has(id)) : previous);
+    }
+  }, [confirmedDisabled]);
   const command = useCgCommand();
   const airCommand = useCgCommand();
   const editable = canEdit && board.data?.revision != null;
@@ -265,7 +276,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
         const canHideRow = !!hideable && hideable.itemId === id;
         const selectable = id && availableIds.includes(id);
         return <Fragment key={id ?? index}>
-          <tr role="row" className={'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 border-t border-slate-200 px-2 py-2 @3xl:table-row' + (chosen || chosenForDeletion ? ' bg-blue-50/70' : onAir ? ' bg-red-50/50' : '')}>
+          <tr role="row" className={'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 border-t border-slate-200 px-2 py-2 @3xl:table-row' + (onAir ? ' bg-red-50/50' : chosen ? ' bg-blue-50/70' : chosenForDeletion ? ' bg-amber-50/70' : '')}>
             <td role="cell" className="flex items-center gap-1 @3xl:table-cell @3xl:p-2 @3xl:align-top">
               <div className="flex items-center gap-1">
                 {id && canEdit && <label className="relative grid size-11 shrink-0 place-items-center sm:pointer-fine:size-6">
@@ -293,6 +304,7 @@ export function CgUrgents({ station, canEdit, canAir, onConnection, linked = fal
                 {onAir ? 'على الهواء' : item.state === 'on_air' ? 'بانتظار التحقق' : states[item.state] ?? item.state}
               </span>
               {chosen && <span className="mt-1 block text-xs font-semibold text-blue-800">محدّد للدورة</span>}
+              {chosenForDeletion && <span className="mt-1 block text-xs font-semibold text-amber-800">محدّد للحذف</span>}
             </td>
             <td role="cell" className="col-span-2 min-w-0 @3xl:table-cell @3xl:p-2 @3xl:align-top">
           {id && <div role="group" aria-label={'إجراءات ' + item.title} className="flex min-w-0 flex-wrap items-center gap-1">

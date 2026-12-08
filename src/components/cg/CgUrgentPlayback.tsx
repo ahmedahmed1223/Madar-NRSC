@@ -86,6 +86,12 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
   const startStatusKnown = statusKnown && (!monitoring || airFresh);
   const phaseIdentity = JSON.stringify([liveIdentity(live), tracked ? trackedSceneKey(tracked) : '']);
   const canPreview = canEdit && boardReady && startStatusKnown && !run && !command.busy && !hiding;
+  const selectionHelp = !canEdit ? 'تحتاج مراجعة التشغيل إلى صلاحية التحرير في هذه المحطة.'
+    : !boardReady ? 'حدّث جدول العواجل قبل المراجعة.'
+      : !statusKnown ? 'تحقّق من حالة العرض والدورة قبل المراجعة.'
+        : monitoring && !airFresh ? 'حدّث حالة العرض من الجسر قبل المراجعة.'
+          : !selected.length ? 'اختر العواجل للدورة من خانات الاختيار. تحديد الجسر أو تحديد الحذف لا يختارها للدورة.'
+            : 'راجع ترتيب العرض في المعاينة قبل تأكيد البث.';
   const validReview = review && !run && startStatusKnown && mode === review.mode && phaseIdentity === review.liveIdentity
     && (!review.ids.length || JSON.stringify(selected) === JSON.stringify(review.ids));
   useEffect(() => {
@@ -211,12 +217,12 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           disabled={!canPreview} onClick={() => void reviewRun([])}>
           <Play size={16} aria-hidden="true" />مراجعة تشغيل الكل
         </button>
-        <button type="button" className={selected.length ? cgPrimary : cgButton} disabled={!canPreview || !selected.length}
+        <button type="button" className={selected.length ? cgPrimary : cgButton} aria-describedby="cg-urgent-selection-help" disabled={!canPreview || !selected.length}
           onClick={() => void reviewRun([...selected])}>
           مراجعة تشغيل المحدد{selected.length ? ' (' + selected.length + ')' : ''}
         </button>
       </div>
-      <p className="text-xs text-slate-600 lg:col-span-2">راجع ترتيب العرض في المعاينة قبل تأكيد البث.</p>
+      <p id="cg-urgent-selection-help" className="text-xs text-slate-600 lg:col-span-2">{selectionHelp}</p>
     </div>}
     <CgReview title={review?.ids.length ? 'مراجعة تشغيل المحدد' : 'مراجعة تشغيل الكل'} open={Boolean(validReview)}
       onClose={() => setReview(null)} busy={command.busy} disabled={!canAir || !startStatusKnown || Boolean(run)}
