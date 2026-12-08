@@ -84,6 +84,35 @@ describe('partial review and revision', () => {
     expect(server.db.listCollection('workLogCompletions').some(item => item.d.source.id === id)).toBe(false);
   });
 
+  it('retains partial versions and attributes one achievement only after the named reviewer accepts the final output', async () => {
+    const id = 'partial-to-approved-final';
+    expect(await seed(id, 'usr-10')).toMatchObject({ ok: true });
+    expect(await append(worker, id, partial('first-version', 'النسخة الأولى'))).toMatchObject({ ok: true });
+    expect(await append(reviewer, id, decision('first-return', 'first-version', 'RETURNED'))).toMatchObject({ ok: true });
+    expect(await append(worker, id, partial('second-version', 'النسخة الثانية', 'first-version'))).toMatchObject({ ok: true });
+    expect(await append(reviewer, id, decision('second-reviewed', 'second-version', 'REVIEWED'))).toMatchObject({ ok: true });
+    const preFinal = row(id);
+    const steps = (card: any, status: string, note?: string) => card.steps.map((step: any) =>
+      step.id === 'copy' ? { ...step, status, ...(note ? { note } : {}) } : step);
+    const achievements = () => server.db.listCollection('workLogCompletions').filter(item => item.d.source.id === id && item.d.stepId === 'copy');
+    expect(await save(worker, id, { ...preFinal.d, steps: steps(preFinal.d, 'DONE') }, preFinal.v)).toMatchObject({ ok: false });
+    expect(achievements()).toHaveLength(0);
+    const final = { id: 'official-final', kind: 'NOTE', stepId: 'copy', delivery: 'FINAL', text: 'النسخة النهائية' };
+    expect(await save(worker, id, { ...preFinal.d, steps: steps(preFinal.d, 'IN_REVIEW', final.text), log: [...preFinal.d.log, final] },
+      preFinal.v)).toMatchObject({ ok: true });
+    const awaiting = row(id);
+    expect(await save(editor, id, { ...awaiting.d, steps: steps(awaiting.d, 'DONE') }, awaiting.v)).toMatchObject({ ok: false });
+    expect(achievements()).toHaveLength(0);
+    expect(await save(reviewer, id, { ...awaiting.d, steps: steps(awaiting.d, 'DONE') }, awaiting.v)).toMatchObject({ ok: true });
+    const approved = row(id);
+    expect(approved.d.steps[0]).toMatchObject({ status: 'DONE', doneById: 'usr-10' });
+    for (const entry of preFinal.d.log) expect(approved.d.log.find((candidate: any) => candidate.id === entry.id)).toEqual(entry);
+    expect(approved.d.log.find((entry: any) => entry.id === final.id)).toMatchObject({ ...final, byId: 'usr-3' });
+    expect(achievements().map(item => item.d)).toEqual([expect.objectContaining({
+      employeeId: 'usr-3', reviewStatus: 'approved', source: { kind: 'productionCard', id }, stepId: 'copy',
+    })]);
+  });
+
   it('uses the current governing manager only if no named reviewer, and rejects stale dispositional authority', async () => {
     const id = 'governed-partial-review';
     expect(await seed(id)).toMatchObject({ ok: true });

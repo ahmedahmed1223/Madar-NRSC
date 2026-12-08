@@ -25,7 +25,7 @@ it('counts a confirmed task and its linked same-day manual record once without h
       id, employeeId: employee.id, departmentId: dept, stationId: 'gaza', workDate, createdAt, status, source,
       templateId: 'daily', templateSnapshot: { title, fields: [] }, values: {},
     }, 0, employee.id);
-    insert('confirmed-link', day, 'approved', { kind: 'task', id: taskId }, 'تسليم مؤكد - نسخة يدوية');
+    insert('confirmed-link', day, 'pending', { kind: 'task', id: taskId }, 'تسليم مؤكد - نسخة يدوية');
     insert('pending-link', day, 'pending', { kind: 'task', id: taskId });
     insert('independent', day, 'approved', undefined, 'independent', new Date(Date.parse(at) - 4 * 60_000).toISOString());
     insert('cross-date-link', addDaysIso(day, -1), 'approved', { kind: 'task', id: taskId });
@@ -33,6 +33,21 @@ it('counts a confirmed task and its linked same-day manual record once without h
     const staff = await loginAgent(app, employee.d.email);
     const supervisor = await loginAgent(app, admin.d.email);
     const api = '/api/v1/work-log';
+    const filters = { from: day, to: day };
+    const trueSource = { kind: 'task', id: taskId };
+    const before = db.getRow('workLogEntries', 'confirmed-link')!;
+    const completionBefore = db.getRow('tasks', taskId)!;
+    expect((await staff.get(api + '/mine').query(filters).expect(200)).body.totals)
+      .toMatchObject({ total: 4, counted: 2, pending: 2, approved: 1 });
+    const review = api + '/entries/confirmed-link/review';
+    await staff.post(review).set('X-NRCS-Client', 'web').send({ status: 'approved' }).expect(404);
+    await supervisor.post(review).set('X-NRCS-Client', 'web').send({ status: 'approved' }).expect(200);
+    await supervisor.post(review).set('X-NRCS-Client', 'web').send({ status: 'approved' }).expect(409);
+    const after = db.getRow('workLogEntries', 'confirmed-link')!;
+    expect(after.d).toMatchObject({ status: 'approved', source: trueSource, employeeId: employee.id,
+      stationId: before.d.stationId, departmentId: before.d.departmentId, workDate: before.d.workDate });
+    expect(after.v).toBe(before.v + 1);
+    expect(db.getRow('tasks', taskId)).toEqual(completionBefore);
     const mine = (await staff.get(api + '/mine').query({ from: day, to: day }).expect(200)).body;
     expect(mine.items.map((item: { id: string }) => item.id).sort()).toEqual([
       'confirmed-link', 'independent', 'pending-link', 'task:' + taskId,

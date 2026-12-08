@@ -70,6 +70,9 @@ for (const width of [390, 1440]) test(`offers and explicitly accepts a single ha
     recipient = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width, height: 900 } });
     const namedPanel = await open(recipient);
     await expect(namedPanel.getByRole('button', { name: 'اقبل المسؤولية', exact: true })).toBeVisible();
+    const taskSummary = recipient.page.getByRole('listitem')
+      .filter({ has: recipient.page.getByRole('button', { name: taskTitle, exact: true }) });
+    await expect(taskSummary.getByText('لم يبدأ', { exact: true })).toBeVisible();
     const siblingOffers = await sibling.get('/api/v1/shift-handovers/' + id + '/transfer-offers');
     expect((await siblingOffers.json()).data.offers).toEqual([]);
     await namedPanel.getByRole('button', { name: 'اقبل المسؤولية', exact: true }).evaluate(button => button.scrollIntoView({ block: 'center' }));

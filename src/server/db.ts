@@ -1050,6 +1050,15 @@ export class NewsroomDatabase {
       (SELECT version FROM task_blocked_ledger ORDER BY version DESC LIMIT 1 OFFSET 1023)`).run();
   }
 
+  /** Exact internal transition read; the transaction caller owns authorization. */
+  getTaskBlockedTransition(eventId: number) {
+    const row = this.db.prepare(
+      'SELECT version, task_id, task_version, station_id, actor_id, occurred_at FROM task_blocked_ledger WHERE version = ?',
+    ).get(eventId) as { version: number; task_id: string; task_version: number; station_id: string; actor_id: string; occurred_at: string } | undefined;
+    return row ? { eventId: Number(row.version), taskId: row.task_id, taskVersion: Number(row.task_version),
+      stationId: row.station_id, actorId: row.actor_id, occurredAt: row.occurred_at } : null;
+  }
+
   /** Insert or replace a row, bumping its version. Caller handles concurrency checks. */
   writeRow(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
     this.referenceRows.delete(collection);
