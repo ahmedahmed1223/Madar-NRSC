@@ -542,6 +542,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ rows: db.listCollection('savedNewsFilters').filter(row => row.d?.ownerId === req.auth!.user.id) });
   });
   app.use('/api/v1/shift-handovers', shiftHandoverRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  // Capability discovery is inert even when answers are disabled.
+  app.get('/api/v1/workspace-assistant', requireAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, available: config.workspaceAssistantEnabled });
+  });
   if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync));
 
   app.get('/api/v1/air-offline/packet/:showId', requireAuth, (req: ApiRequest, res) => {
