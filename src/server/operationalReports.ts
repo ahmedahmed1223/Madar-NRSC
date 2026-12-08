@@ -137,6 +137,7 @@ export function operationalTaskReport(
 	db: NewsroomDatabase,
 	project: (row: EntityRow) => EditorialTask | null,
 	{ station, from, to }: TaskOperationalFilter,
+	aggregateAllowed = false,
 ) {
 	const configuredZone = stationTimeZone(
 		db.getRow("settings", "singleton")?.d.defaultTimezone,
@@ -165,6 +166,10 @@ export function operationalTaskReport(
 			from,
 			to,
 			complete: true,
+			historicalScope: {
+				aggregateAllowed,
+				registeredTimeZone: !!configuredZone,
+			},
 		}),
 	};
 }

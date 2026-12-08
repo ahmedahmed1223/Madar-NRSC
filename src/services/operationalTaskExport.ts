@@ -1,3 +1,8 @@
+import {
+	TASK_HISTORY_NOTE,
+	TASK_HISTORY_TITLE,
+	taskHistoricalCompletionRows,
+} from "../shared/taskHistoricalCompletion";
 import { TASK_STATUS_LABELS } from "../shared/labels";
 import { type DocSpec, fileNameOf } from "./documents/model";
 import type { TaskReportData } from "./operationalTaskReport";
@@ -178,7 +183,22 @@ function sections(
 				? "لا توجد مدة موثقة تُحتسب لهذه الفترة."
 				: undefined,
 	};
-	return [period, stages, ...ageSection, exceptions, measurements];
+	const history: ReportSection[] = report.historicalCompletion
+		? [
+				{
+					heading: TASK_HISTORY_TITLE,
+					head: ["البيان", "القيمة"],
+					note: TASK_HISTORY_NOTE,
+					rows: taskHistoricalCompletionRows(report.historicalCompletion).map(
+						([label, value]) => [
+							label,
+							typeof value === "number" ? number(value) : value,
+						],
+					),
+				},
+			]
+		: [];
+	return [period, stages, ...history, ...ageSection, exceptions, measurements];
 }
 
 /** Existing CSV writer quotes and adds BOM. Also neutralize formulas hidden behind spacing,

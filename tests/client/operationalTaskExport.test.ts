@@ -70,6 +70,46 @@ const withQueueAges = (asOf = report.report.asOf) => ({
 });
 
 describe("exact-scope task report export", () => {
+	it("keeps the same historical denominator and refuses stale exports when aggregate eligibility changes", () => {
+		const data: TaskReportData = {
+			...report,
+			report: {
+				...report.report,
+				sourceComplete: true,
+				historicalCompletion: {
+					kind: "observed",
+					unit: "verified-completions-per-observed-calendar-day",
+					from: "2026-12-01",
+					to: "2026-12-07",
+					calendarDays: 7,
+					observedDays: 3,
+					daysWithoutVerifiedCompletions: 4,
+					verifiedCompletions: 10,
+					rate: 3.3,
+				},
+			},
+		};
+		const csv = toCsv(taskExportRows(data, "غزة"));
+		const print = renderHtml(taskExportDocument(data, "غزة"));
+		expect(csv).toContain('"الأيام ذات إتمام موثّق (المقام)","3"');
+		expect(csv).toContain('"الأيام بلا إتمام موثّق (لا تدخل في المتوسط)","4"');
+		expect(csv).toContain('"متوسط الإتمامات في يوم ذي إتمام موثّق","3.3"');
+		expect(print).toContain("لا يقيس الطاقة الاستيعابية");
+		expect(print).toContain("متوسط الإتمامات في يوم ذي إتمام موثّق");
+		expect(
+			sameTaskExportScope(data, {
+				...data,
+				report: {
+					...data.report,
+					historicalCompletion: {
+						kind: "unknown",
+						reason: "aggregate-scope-required",
+					},
+				},
+			}),
+		).toBe(false);
+	});
+
 	it("includes the visible queue ages in production CSV and print HTML without identifiers", () => {
 		const data = withQueueAges();
 		const csv = toCsv(taskExportRows(data, "غزة"));

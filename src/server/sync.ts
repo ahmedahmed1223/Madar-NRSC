@@ -566,7 +566,13 @@ export class SyncService {
     }
     return {
       kind: 'report' as const,
-      data: operationalTaskReport(this.db, row => this.visible(auth, row) ? this.readableRow(auth, row).d : null, filters),
+      data: operationalTaskReport(
+        this.db,
+        row => this.visible(auth, row) ? this.readableRow(auth, row).d : null,
+        filters,
+        // Department workload visibility uses a narrower cohort than task read visibility.
+        !assignedWorkOnly(auth.can) && auth.can('workload.view_all'),
+      ),
     };
   }
 
