@@ -71,11 +71,24 @@ it('refuses linked drafts, active foreign locks and elapsed reversal windows wit
   expect((await undo(author, locked.id, locked.current.v, locked.previous.v)).status).toBe(409);
 
   const expired = await seed(author);
-  const now = Date.now();
+  const history = server.db.listHistory('news', expired.id);
+  expect(history).toHaveLength(1);
+  const [source] = history;
+  expect(source.version).toBe(expired.previous.v);
+  const backdated = new Date(Date.now() - 11 * 60_000);
+  // Persist only the historical fixture time. The PostgreSQL business worker
+  // has its own clock, and the request must run with real time in both engines.
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(now + 11 * 60_000);
-  try { expect((await undo(author, expired.id, expired.current.v, expired.previous.v)).status).toBe(409); }
-  finally { vi.useRealTimers(); }
+  try {
+    vi.setSystemTime(backdated);
+    server.db.recordHistory('news', expired.id, source.version, source.data, source.changedBy, source.changedByName);
+  } finally { vi.useRealTimers(); }
+  const agedHistory = [{ ...source, changedAt: backdated.toISOString() }];
+  expect(server.db.listHistory('news', expired.id)).toEqual(agedHistory);
+  expect(Date.now() - Date.parse(agedHistory[0].changedAt)).toBeGreaterThan(10 * 60_000);
+  expect((await undo(author, expired.id, expired.current.v, expired.previous.v)).status).toBe(409);
+  expect(server.db.getRow('news', expired.id)).toEqual(expired.current);
+  expect(server.db.listHistory('news', expired.id)).toEqual(agedHistory);
   for (const fixture of [linked, locked, expired]) {
     expect(server.db.getRow('news', fixture.id)!.v).toBe(fixture.current.v);
     expect(audits(fixture.id)).toHaveLength(0);

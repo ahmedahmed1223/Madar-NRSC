@@ -5,6 +5,7 @@ import { dataStore } from '../../services/dataStore';
 import { NewsItem, Program, Episode, Guest, User } from '../../types';
 import { statusLabel } from '../../shared/labels';
 import { useLiveData } from '../../hooks/useLiveData';
+import { useTypedTaskSearch } from '../../hooks/useTypedTaskSearch';
 import { useRecentTaskAccess } from '../../hooks/useRecentTaskAccess';
 import { RbacService } from '../../services/rbacService';
 import { clearRecent, loadRecent, recentScopeKey } from '../../services/recentItems';
@@ -72,6 +73,7 @@ const KIND_LOOK: Record<RecentKind, { icon: React.ElementType; label: string }> 
   card: { icon: ClipboardList, label: 'تكليف' },
 };
 const RESULT_GROUPS = ['الأخبار', 'النشرات', 'التكليفات', 'البرامج', 'الحلقات', 'الضيوف', 'المهام', 'ملاحظاتي', 'مهامي الشخصية', 'الوسائط', 'مجلدات الوسائط'];
+const EMPTY_SEARCH_HISTORY: string[] = [];
 const RESULT_FORMS = { one: 'نتيجة واحدة', two: 'نتيجتان', few: 'نتائج', many: 'نتيجة' };
 
 /**
@@ -115,7 +117,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [isOpen, recentKey, recentDatabaseId, userId]);
-  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [searchHistory, setSearchHistory] = useState<{ owner: string; terms: string[] } | null>(null);
   const [shortcuts, setShortcuts] = useState<{ owner: string; ids: string[] }>({ owner: '', ids: [] });
   const [shortcutNotice, setShortcutNotice] = useState('');
   const [showShortcutManager, setShowShortcutManager] = useState(false);
@@ -128,6 +130,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   }, [isOpen, userId]);
   const hasQuery = !!searchTerm.trim();
+  const historyScope = recentDatabaseId ? `global-v2:${JSON.stringify(recentDatabaseId)}` : null;
+  const historyOwner = historyScope ? JSON.stringify([userId, historyScope]) : '';
+  const recentSearches = searchHistory?.owner === historyOwner ? searchHistory.terms : EMPTY_SEARCH_HISTORY;
+  const typedTasks = useTypedTaskSearch(
+    isOpen && query.trim() === searchTerm.trim() && !!currentUser && RbacService.canOpenScreen(currentUser, 'tasks'),
+    searchTerm.trim(), userId, recentDatabaseId,
+  );
   const recentTasks = useRecentTaskAccess(isOpen && !hasQuery && !query.trim(), recent, recentKey, userId, recentDatabaseId);
   // The newsroom's own words, for suggestions and «هل تقصد»; built once per data change, on first use.
   const vocabulary = useMemo(
@@ -141,7 +150,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void Promise.allSettled(
-        (['episodes', 'guests', 'tasks'] as const).map(collection =>
+        (['episodes', 'guests'] as const).map(collection =>
           dataStore.searchCollection(collection, searchTerm, controller.signal)
         )
       );
@@ -155,7 +164,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     setQuery('');
     setActive(0);
     setGroupFilter('');
-    setRecentSearches(loadRecentSearches(userId, 'global'));
     const t = setTimeout(() => inputRef.current?.focus(), 30);
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !document.querySelector('[role=alertdialog]')) { event.preventDefault(); onClose(); }
@@ -168,6 +176,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    // Unprovenanced legacy free-text history may contain formerly allowed task titles.
+    setSearchHistory(isOpen && historyScope ? { owner: historyOwner, terms: loadRecentSearches(userId, historyScope) } : null);
+  }, [isOpen, userId, historyScope, historyOwner]);
+
   const results: Result[] = useMemo(() => {
     const openLink = onOpenLink || (() => {});
     const openers: Record<RecentKind, (id: string) => void> = {
@@ -175,7 +188,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       bulletin: (id) => openLink(`/bulletins/${encodeURIComponent(id)}`), card: (id) => openLink(`/cards/${encodeURIComponent(id)}`),
     };
     const pick = (kind: RecentKind, id: string) => () => {
-      if (userId && searchTerm.trim()) rememberSearch(userId, 'global', searchTerm);
+      if (kind !== 'task' && userId && historyScope && searchTerm.trim()) rememberSearch(userId, historyScope, searchTerm);
       openers[kind](id);
       onClose();
     };
@@ -233,7 +246,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       return [...screens.filter(result => result.group === SHORTCUT_GROUP), ...recentResults, ...actions, ...screens.filter(result => result.group !== SHORTCUT_GROUP)];
     }
 
-    const r = ApiService.globalSearch(searchTerm);
+    const r = ApiService.globalSearch(searchTerm, { includeTasks: false });
     const canScreen = (nav: string) => !!onOpenLink && (!currentUser || RbacService.canOpenScreen(currentUser, nav));
     const bulletins = canScreen('bulletins') ? r.bulletins : [];
     const cards = canScreen('cards') ? r.cards : [];
@@ -253,12 +266,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       ...(canOpen('programs') ? r.programs : []).map((p) => ({ key: `p-${p.id}`, group: 'البرامج', icon: Tv, title: p.name, meta: [p.presenterName && `تقديم: ${p.presenterName}`, p.producerName && `إنتاج: ${p.producerName}`].filter(Boolean).join(' · '), open: pick('program', p.id) })),
       ...(canOpen('episodes') ? r.episodes : []).map((e) => ({ key: `e-${e.id}`, group: 'الحلقات', icon: Video, title: e.title, meta: `${e.programName} · حلقة ${e.episodeNumber} · ${e.broadcastDate || ''}`, badge: statusLabel(e.status, 'episode'), open: pick('episode', e.id) })),
       ...(canOpen('guests') ? r.guests : []).map((g) => ({ key: `g-${g.id}`, group: 'الضيوف', icon: Users, title: g.fullName, meta: [g.jobTitle, g.organization].filter(Boolean).join(' — '), open: pick('guest', g.id) })),
-      ...(canOpen('tasks') ? r.tasks : []).map((t) => ({ key: `t-${t.id}`, group: 'المهام', icon: CheckSquare, title: t.title, meta: t.assigneeName || t.assignedToName ? `المسند إليه: ${t.assigneeName || t.assignedToName}` : 'غير مسندة', badge: statusLabel(t.status, 'task'), open: pick('task', t.id) })),
+      ...typedTasks.hits.map(t => ({ key: `t-${t.id}`, group: 'المهام', icon: CheckSquare, title: t.title,
+        meta: t.assignee ? `المسند إليه: ${t.assignee}` : 'غير مسندة', badge: statusLabel(t.status, 'task'),
+        open: () => typedTasks.open(t, pick('task', t.id)),
+      })),
       ...extra,
       ...actions,
       ...screens,
     ];
-  }, [searchTerm, dataVersion, recent, recentKey, recentDatabaseId, recentTasks, shortcuts, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
+  }, [searchTerm, dataVersion, recent, recentKey, recentDatabaseId, recentTasks, typedTasks, historyScope, shortcuts, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
 
   const recordCount = results.filter((r) => !r.screenNav && RESULT_GROUPS.includes(r.group)).length;
   // «هل تقصد»: only when the records found are few, and only when the correction finds more.
@@ -266,8 +282,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     if (!vocabulary || !hasQuery || recordCount > FEW_RESULTS) return null;
     const fixed = didYouMean(searchTerm, vocabulary);
     if (!fixed) return null;
-    const r = ApiService.globalSearch(fixed);
-    const found = r.news.length + r.programs.length + r.episodes.length + r.guests.length + r.tasks.length + r.bulletins.length + r.cards.length;
+    const r = ApiService.globalSearch(fixed, { includeTasks: false });
+    const found = r.news.length + r.programs.length + r.episodes.length + r.guests.length + r.bulletins.length + r.cards.length;
     return found > recordCount ? fixed : null;
   }, [vocabulary, hasQuery, recordCount, searchTerm]);
   const hints: SearchHint[] = useMemo(() => {
@@ -393,7 +409,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               hints={hints}
               onPick={pickQuery}
               inputRef={inputRef}
-              onClearRecent={!hasQuery ? () => { clearRecentSearches(userId, 'global'); setRecentSearches([]); inputRef.current?.focus(); } : undefined}
+              onClearRecent={!hasQuery ? () => { if (historyScope) clearRecentSearches(userId, historyScope); setSearchHistory(null); inputRef.current?.focus(); } : undefined}
             />
           </div>
         )}
@@ -407,7 +423,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             <p className="p-8 text-center text-slate-500 text-xs">اكتب كلمة للبحث في المنظومة الإخبارية كلها</p>
           ) : visibleResults.length === 0 ? (
             <div className="p-8 text-center text-slate-500 text-sm" role="status">
-              لا نتائج لـ«{query.trim()}»
+              {typedTasks.pending ? 'جارٍ التحقق من نتائج المهام…' : `لا نتائج لـ«${query.trim()}»`}
               <DidYouMean suggestion={correction} onPick={pickQuery} className="mt-2" />
               {groupFilter && <button type="button" onClick={() => { setGroupFilter(''); inputRef.current?.focus(); }} className="block mx-auto mt-3 min-h-11 text-blue-600 font-semibold">البحث في كل الأنواع</button>}
             </div>

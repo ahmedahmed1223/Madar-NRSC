@@ -1,3 +1,4 @@
+import { sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import {
   APPEND_ONLY_COLLECTIONS,
   COLLECTIONS,
@@ -439,8 +440,29 @@ export class DataStore {
     }
     return rows;
   }
+  /** Typed launcher results are ephemeral, with no insertion into generic task caches. */
+  async searchTasksForLauncher(userId: string, query: string, signal: AbortSignal): Promise<TaskLauncherHit[]> {
+    const dbId = this.workspaceDatabase(userId);
+    if (!dbId || !this.connectivity.isOnline() || signal.aborted || query.length < 2 ||
+        query.length > TASK_LAUNCHER_QUERY_LENGTH || query !== query.trim()) return [];
+    const lifecycle = this.lifecycle;
+    const result = await this.request<{ success: boolean; scope?: SyncScope; query?: string; hits?: TaskLauncherHit[] }>(
+      '/api/v1/data/task-launcher-search', { method: 'POST', json: { scope: { userId, dbId }, query }, signal, cache: 'no-store' },
+    );
+    if (!result?.success || signal.aborted || !this.isCurrent(lifecycle, userId) || !this.connectivity.isOnline() ||
+        this.workspaceDatabase(userId) !== dbId || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
+        result.query !== query || !Array.isArray(result.hits) || result.hits.length > TASK_LAUNCHER_LIMIT) return [];
+    return result.hits.filter(hit => hit && typeof hit.id === 'string' && ENTITY_ID_PATTERN.test(hit.id) &&
+      typeof hit.title === 'string' && !!hit.title.trim() && typeof hit.status === 'string' && typeof hit.assignee === 'string')
+      .map(({ id, title, status, assignee }) => ({ id, title, status, assignee }));
+  }
+
   /** Read the exact task under the current authorized session, without hydrating or retaining it in the list cache. */
   async readTaskNotificationReference(userId: string, id: string, signal: AbortSignal): Promise<EditorialTask | null> {
+    return (await this.readScopedTaskReference(userId, id, signal))?.d ?? null;
+  }
+
+  private async readScopedTaskReference(userId: string, id: string, signal: AbortSignal): Promise<EntityRow | null> {
     const dbId = this.workspaceDatabase(userId);
     if (!dbId || signal.aborted || !ENTITY_ID_PATTERN.test(id)) return null;
     const lifecycle = this.lifecycle;
@@ -450,7 +472,22 @@ export class DataStore {
     if (signal.aborted || !this.isCurrent(lifecycle, userId) || this.workspaceDatabase(userId) !== dbId ||
         result?.scope?.userId !== userId || result.scope.dbId !== dbId) return null;
     const row = result.success && Array.isArray(result.rows) && result.rows.find(entry => entry.c === 'tasks' && entry.id === id && !entry.deleted);
-    return row && row.d?.id === id && !row.d.deletedAt ? row.d : null;
+    return row && row.d?.id === id && !row.d.deletedAt ? row : null;
+  }
+
+  /** Only the successfully selected, just reauthorized task may hydrate the details route. */
+  async openTypedLauncherTask(userId: string, hit: TaskLauncherHit, signal: AbortSignal, current: () => boolean, onOpen: () => void): Promise<boolean> {
+    const row = await this.readScopedTaskReference(userId, hit.id, signal);
+    const fresh = row && taskLauncherHit(row.d);
+    const prior = this.meta.get('tasks')?.get(hit.id);
+    if (!row || !fresh || signal.aborted || !current() || !sameTaskLauncherHit(fresh, hit) ||
+        !this.allowsLocalRecord('tasks', hit.id, row.d) || this.hasPendingWrite('tasks', hit.id) ||
+        prior && prior.v > row.v) return false;
+    const touched = this.mergeCollectionRows([row]);
+    if (!this.meta.get('tasks')?.has(hit.id)) return false;
+    onOpen();
+    if (touched.length) this.emit({ type: 'data-changed', collections: touched, remote: true });
+    return true;
   }
 
   /** Open an episode linked from a request without paging other episodes or persisting a snapshot. */

@@ -1,3 +1,4 @@
+import { TASK_LAUNCHER_LIMIT, taskLauncherHit, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
 import { stationAuditProjection } from './stationAudit';
@@ -535,6 +536,19 @@ export class SyncService {
     if (!this.canPageCollection(auth, collection)) return null;
     if (cursor !== null && !isValidCollectionPageCursor(cursor)) return null;
     return this.readCollectionPage(auth, collection, cursor, limit, query);
+  }
+
+  /** Only task metadata already authorized for this actor may match or be returned. */
+  searchTaskLauncher(auth: AuthContext, query: string): TaskLauncherHit[] | null {
+    if (!this.canPageCollection(auth, 'tasks')) return null;
+    const hits: TaskLauncherHit[] = [];
+    for (const row of this.db.listCollection('tasks')) {
+      if (!row.d || row.deleted || row.d.deletedAt || !this.visible(auth, row)) continue;
+      const hit = taskLauncherHit(this.readableRow(auth, row).d);
+      if (hit && matchesQuery(query, hit.title, hit.assignee)) hits.push(hit);
+      if (hits.length >= TASK_LAUNCHER_LIMIT) break;
+    }
+    return hits;
   }
 
   operationalSummary(auth: AuthContext, filters: { days: string; category: string; department: string }) {

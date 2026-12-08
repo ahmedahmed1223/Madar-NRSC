@@ -1017,7 +1017,7 @@ export class ApiService {
    * Unified search (Ctrl+K): every record type, Arabic-normalised and stem aware, best match first
    * (title matches above body matches, newest first on equal relevance).
    */
-  static globalSearch(query: string): GlobalSearchResult {
+  static globalSearch(query: string, options: { includeTasks?: boolean } = {}): GlobalSearchResult {
     if (!query.trim()) {
       return { news: [], programs: [], episodes: [], guests: [], tasks: [], bulletins: [], cards: [] };
     }
@@ -1031,7 +1031,7 @@ export class ApiService {
       programs: ranked(GLOBAL_INDEX.programs, this.getPrograms() as Array<Program & { createdAt?: string }>),
       episodes: ranked(GLOBAL_INDEX.episodes, this.getEpisodes() as Array<Episode & { createdAt?: string }>),
       guests: ranked(GLOBAL_INDEX.guests, this.getGuests() as Array<Guest & { createdAt?: string }>),
-      tasks: ranked(GLOBAL_INDEX.tasks, this.getTasks() as Array<EditorialTask & { createdAt?: string }>),
+      tasks: options.includeTasks === false ? [] : ranked(GLOBAL_INDEX.tasks, this.getTasks() as Array<EditorialTask & { createdAt?: string }>),
       bulletins: ranked(GLOBAL_INDEX.bulletins, this.getBulletins()),
       cards: ranked(GLOBAL_INDEX.cards, this.getCards()),
     };
@@ -1045,7 +1045,6 @@ export class ApiService {
     this.getPrograms().forEach((p) => push(p.name, p.presenterName, p.producerName));
     this.getEpisodes().forEach((e) => push(e.title, e.programName));
     this.getGuests().forEach((g) => push(g.fullName, g.organization, g.jobTitle, g.specialty));
-    this.getTasks().forEach((t) => push(t.title));
     this.getBulletins().forEach((b) => push(b.title));
     this.getCards().forEach((c) => push(c.title, c.ownerName));
     return out;

@@ -765,6 +765,16 @@
       "id": "offline-existing-task-edit-exact-replay",
       "workingStatus": "staging",
       "acceptanceEvidence": null
+    },
+    {
+      "id": "G03-typed-task-search-authorization",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "G03-typed-task-search-P0-load",
+      "workingStatus": "open",
+      "acceptanceEvidence": null
     }
   ],
   "requiredCaseGroups": [

@@ -1,3 +1,4 @@
+import { TASK_LAUNCHER_QUERY_LENGTH } from "../shared/taskLauncherSearch";
 import { Router, type RequestHandler } from "express";
 import { isOperationalTaskDateRange } from "../shared/operationalTaskMetrics";
 import { requireAuth } from "./auth";
@@ -11,7 +12,7 @@ import {
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
 export function dataReadRouter(
 	databaseId: string | (() => string),
-	sync: Pick<SyncService, "bootstrap" | "prepareBootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "operationalTaskSummary" | "workloadSummary" | "personalWorkspace">,
+	sync: Pick<SyncService, "bootstrap" | "prepareBootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "operationalTaskSummary" | "workloadSummary" | "personalWorkspace" | "searchTaskLauncher">,
 	error: (status: number, message: string) => Error,
 	refreshAuthentication?: RequestHandler,
 	checkPasswordChange?: RequestHandler,
@@ -72,6 +73,18 @@ export function dataReadRouter(
 	router.get("/episode-summaries", requireAuth, (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		res.json({ success: true, data: sync.episodeSummaries(req.auth!) });
+	});
+	router.post("/task-launcher-search", requireAuth, (req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		const scope = { userId: req.auth!.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
+		if (req.body?.scope?.userId !== scope.userId || req.body?.scope?.dbId !== scope.dbId)
+			throw error(409, "سياق البحث غير متاح");
+		const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+		if (query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH)
+			throw error(400, "عبارة البحث غير صالحة");
+		const hits = sync.searchTaskLauncher(req.auth!, query);
+		if (!hits) throw error(403, "سياق البحث غير متاح");
+		res.json({ success: true, scope, query, hits });
 	});
 	router.post("/references", requireAuth, (req, res) => {
 		const collection = req.body?.collection;
