@@ -1,0 +1,157 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { expect, it, vi } from 'vitest';
+import { currentBusinessActor } from '../../src/server/auth';
+import { NewsroomDatabase } from '../../src/server/db';
+import { SyncService } from '../../src/server/sync';
+import { createTaskAutomationInternalWorker } from '../../src/server/taskAutomationInternalWorker';
+import { createTestServer, loginAgent } from '../helpers';
+
+const web = { 'X-NRCS-Client': 'web' };
+const scope = 'gaza';
+const effect = 'TASK_AUTOMATION_ESCALATION_AUDIT';
+const pointerPrefix = 'task_rule_internal_drain:v1:';
+const receipts = (db: NewsroomDatabase) => db.listCollection('auditLogs').filter(row => row.d.actionType === effect);
+
+async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof createTestServer>>['app'], reopen: () => NewsroomDatabase) {
+  const operator = db.getRow('users', 'usr-1')!;
+  db.writeRow('users', operator.id, { ...operator.d, stationId: scope }, operator.p, null);
+  const session = await loginAgent(app, operator.d.email);
+  const draftId = randomUUID();
+  await session.post('/api/v1/task-rule-drafts/' + draftId + '/versions').set(web).send({
+    requestId: randomUUID(), expectedRevision: 0,
+    rule: { event: 'task.blocked', conditions: [], actions: ['department_escalation'] },
+  }).expect(200);
+  const appSession = db.listSessions(new Date().toISOString()).find(s => s.userId === operator.id)!;
+  const actor = { userId: operator.id, sessionId: appSession.id };
+  const approved = {
+    approvalId: randomUUID(), dbId: db.dbId, actorId: actor.userId, stationId: scope, draftId,
+    ruleVersion: 1, expiresAt: new Date(Date.now() + 60_000).toISOString(), mode: 'internal-audit',
+  };
+  let workspacePresent = true;
+  const config = {
+    independentEpoch: randomUUID(), proofKey: randomBytes(32).toString('hex'),
+    expectedGeneration: db.generation, expectedDirectory: db.dataDir, isCurrentWorkspace: () => workspacePresent,
+    readApproval: () => approved,
+  };
+  const writer = createTaskAutomationInternalWorker(db, config);
+  expect(createTaskAutomationInternalWorker(db).drainOne(actor)).toEqual({ code: 'DISABLED' });
+  const source = new SyncService(db, db.dataDir, 0, undefined, true);
+  const auth = () => currentBusinessActor(db, actor, true)!;
+  const transition = (status: 'TODO' | 'BLOCKED', baseV: number) => source.applyBusinessOperation(auth(), {
+    c: 'tasks', id: 'a06-source-task', op: 'upsert', baseV, requestId: randomBytes(16).toString('hex'),
+    d: { id: 'a06-source-task', title: 'لا يُنسخ النص', stationId: scope, status, priority: 'NORMAL', departmentId: 'newsroom',
+      ...(status === 'BLOCKED' ? { blockedReason: 'سبب خاص' } : {}) },
+  });
+  const created = db.transaction(() => transition('TODO', 0));
+  if (!created.ok) throw Error('Fixture task unavailable');
+  const revision = db.currentRev();
+  const stage = () => {
+    const task = transition('BLOCKED', created.row.v);
+    if (!task.ok) throw Error('Fixture transition unavailable');
+    const eventId = revision + 1;
+    expect(db.getTaskBlockedTransition(eventId)).toMatchObject({ taskId: task.row.id, taskVersion: task.row.v });
+    return writer.stage(actor, { eventId, draftId, ruleVersion: 1 });
+  };
+  expect(() => db.transaction(() => {
+    expect(stage()).toMatchObject({ state: 'pending' });
+    throw Error('synthetic source rollback');
+  })).toThrow('synthetic source rollback');
+  expect(db.getTaskBlockedTransition(revision + 1)).toBeNull();
+  expect(db.listMetadataWithPrefix(pointerPrefix)).toEqual([]);
+  expect(receipts(db)).toEqual([]);
+  expect(db.transaction(stage)).toMatchObject({ state: 'pending' });
+  expect(receipts(db)).toEqual([]);
+  const notifications = db.listCollection('notifications');
+  const restarted = reopen();
+  try {
+    const drained = createTaskAutomationInternalWorker(restarted, config);
+    expect(createTaskAutomationInternalWorker(restarted, { ...config, expectedGeneration: restarted.generation + 1 }).drainOne(actor)).toEqual({ code: 'DISABLED' });
+    expect(createTaskAutomationInternalWorker(restarted, { ...config, expectedDirectory: restarted.dataDir + '-clone' }).drainOne(actor)).toEqual({ code: 'DISABLED' });
+    const wrongEpoch = createTaskAutomationInternalWorker(restarted, { ...config, independentEpoch: randomUUID() });
+    expect(wrongEpoch.drainOne(actor)).not.toHaveProperty('receiptId');
+    expect(drained.drainOne({ ...actor, userId: 'usr-2' })).toEqual({ code: 'UNAVAILABLE' });
+    workspacePresent = false;
+    expect(drained.drainOne(actor)).toEqual({ code: 'DISABLED' });
+    workspacePresent = true;
+    const settings = restarted.getRow('settings', 'singleton')!;
+    restarted.writeRow('settings', settings.id, { ...settings.d, moduleAccess: { tasks: { mode: 'disabled' } } }, settings.p, null);
+    expect(drained.drainOne(actor)).toEqual({ code: 'UNAVAILABLE' });
+    expect(receipts(restarted)).toEqual([]);
+    restarted.writeRow('settings', settings.id, settings.d, settings.p, null);
+    const [manifest] = restarted.listMetadataWithPrefix(pointerPrefix);
+    restarted.setMeta(manifest.key, JSON.stringify({ body: '[]', mac: '0'.repeat(64) }));
+    expect(drained.drainOne(actor)).toEqual({ code: 'UNAVAILABLE' });
+    expect(receipts(restarted)).toEqual([]);
+    restarted.setMeta(manifest.key, manifest.value);
+    const set = restarted.setMeta.bind(restarted);
+    const lostAck = vi.spyOn(restarted, 'setMeta').mockImplementation((key, value) => {
+      set(key, value);
+      if (key.startsWith(pointerPrefix)) throw Error('synthetic queue ack loss');
+    });
+    try { expect(drained.drainOne(actor)).toEqual({ code: 'UNAVAILABLE' }); }
+    finally { lostAck.mockRestore(); }
+    expect(receipts(restarted)).toHaveLength(1);
+    expect(drained.drainOne(actor)).toMatchObject({ state: 'recorded', receiptId: receipts(restarted)[0].id });
+    expect(drained.drainOne(actor)).toEqual({ state: 'idle' });
+    expect(receipts(restarted)).toHaveLength(1);
+    expect(restarted.listCollection('notifications')).toEqual(notifications);
+    expect(JSON.stringify(receipts(restarted))).not.toContain('سبب خاص');
+  } finally { restarted.close(); }
+}
+
+it('drains only authenticated, scoped durable work after a real SQLite reopen and lost acknowledgement', async () => {
+  const server = await createTestServer({ DATABASE_ENGINE: 'sqlite', EXPERIMENTAL_TASK_BLOCKED_LEDGER: 'true' });
+  try { await verify(server.db, server.app, () => { server.db.close(); return new NewsroomDatabase(server.dir); }); }
+  finally { server.close(); }
+});
+
+it.skipIf(!process.env.MADAR_A06_OWNED_ROOT)('drains a committed, attested queue after reopening an owned PostgreSQL 19 writer', async () => {
+  const { readFile, realpath, stat } = await import('node:fs/promises');
+  const { basename, join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { PostgresDatabase } = await import('../../src/server/postgres/driver');
+  const { initializePostgresSchema } = await import('../../src/server/postgres/schema');
+  const { NewsroomDatabase } = await import('../../src/server/db');
+  const { loadConfig } = await import('../../src/server/config');
+  const { seedDatabase } = await import('../../src/server/seed');
+  const { createApp } = await import('../../src/server/app');
+  const root = process.env.MADAR_A06_OWNED_ROOT!;
+  const secretFile = join(root, 'secret');
+  if (!/^a06pg\.[a-zA-Z0-9]{6}$/.test(basename(root)) || await realpath(root) !== root ||
+    await realpath(tmpdir()) !== root || ((await stat(root)).mode & 0o077) ||
+    await realpath(secretFile) !== secretFile || ((await stat(secretFile)).mode & 0o077) ||
+    Object.keys(process.env).some(key => key.startsWith('PG') || key === 'POSTGRES_TEST_URL' || key === 'POSTGRES_URL'))
+    throw new Error('Owned A06 fixture not attested');
+  const password = (await readFile(secretFile, 'utf8')).trim();
+  if (!/^[a-f0-9]{64}$/.test(password)) throw new Error('Expected ephemeral fixture credential');
+  const url = 'postgresql://a06_witness:' + password + '@127.0.0.1:56604/postgres?sslmode=disable';
+  const schema = 'madar_test_' + randomBytes(6).toString('hex');
+  const identity = randomUUID();
+  const proof = new PostgresDatabase(url, { schema });
+  try {
+    const witness = proof.query<{db: string; actor: string; ip: string; port: number; dir: string; version: number}>(`
+      SELECT current_database() AS db, current_user AS actor, inet_server_addr()::text AS ip,
+        inet_server_port() AS port, current_setting('data_directory') AS dir,
+        current_setting('server_version_num')::int AS version`).rows[0];
+    if (!witness || witness.db !== 'postgres' || witness.actor !== 'a06_witness' || witness.ip !== '127.0.0.1/32' ||
+      witness.port !== 56604 || witness.dir !== join(root, 'db') || witness.version < 190000 || witness.version >= 200000)
+      throw new Error('Wrong physical A06 database');
+    // DDL uses the exact already witnessed driver connection. The next connection's
+    // inspected startupIdentity branch checks this nonce before its own schema initialization.
+    initializePostgresSchema(proof);
+    proof.query("INSERT INTO meta (key,value) VALUES ('db_id',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [identity]);
+  } finally { proof.close(); }
+  const dir = join(root, 'madar-native');
+  const config = loadConfig({ NODE_ENV: 'test', DATA_DIR: dir, DATABASE_ENGINE: 'postgresql',
+    POSTGRES_URL: url, POSTGRES_SCHEMA: schema, SEED_DEMO_DATA: 'true', DEMO_USER_PASSWORD: 'Madar@Demo2026',
+    EXPERIMENTAL_TASK_BLOCKED_LEDGER: 'true', BACKUP_INTERVAL_HOURS: '0', COOKIE_SECURE: 'false' });
+  const db = new NewsroomDatabase(dir, { engine: 'postgresql', schema }, url, identity, config.database.storedSecrets);
+  try {
+      await seedDatabase(db, config);
+      const { app } = createApp(db, config);
+      await verify(db, app, () => {
+        db.close();
+        return new NewsroomDatabase(dir, { engine: 'postgresql', schema }, url, identity, config.database.storedSecrets);
+      });
+  } finally { db.close(); }
+});

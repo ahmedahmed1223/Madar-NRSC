@@ -11,7 +11,7 @@ async function mockProviders(page: Page) {
 }
 
 test('the newsroom previews a proofreading result with the chosen provider before applying it', async ({ browser }) => {
-  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 900 } });
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
   try {
     await mockProviders(page);
     let input: Record<string, unknown> | undefined;
@@ -31,10 +31,14 @@ test('the newsroom previews a proofreading result with the chosen provider befor
     await dialog.getByRole('button', { name: 'التدقيق الأسلوبي' }).click();
     const local = dialog.getByRole('checkbox', { name: 'إبقاء المحتوى الحساس على هذا الجهاز' });
     await local.check();
-    await dialog.getByRole('button', { name: 'توليد المقترحات' }).click();
+    await expect(dialog.getByLabel('مزوّد الذكاء الاصطناعي')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'فحص النص محليًا', exact: true }).click();
+    await expect(dialog.getByRole('region', { name: 'تصحيحات التدقيق المحلي', exact: true })).toBeVisible();
     await expect(dialog.getByText('الناتج محلي ويعتمد على النص الموجود.')).toBeVisible();
     expect(input).toBeUndefined();
+    await expect(body).toHaveText(source);
     await local.uncheck();
+    await expect(dialog.getByLabel('مزوّد الذكاء الاصطناعي')).toHaveValue('openai');
     await dialog.getByLabel('توجيه تحريري اختياري').fill('صحّح الترقيم');
     await dialog.getByRole('button', { name: 'توليد المقترحات' }).click();
     await expect(dialog.locator('.rich-content').getByText('صياغة محررة للمراجعة')).toBeVisible();
