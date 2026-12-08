@@ -154,9 +154,8 @@ it(
 	() => exercise(),
 	30_000,
 );
-const nativeRequested =
-	process.env.TEST_DATABASE_ENGINE === "postgresql" ||
-	!!process.env.POSTGRES_TEST_URL;
+// This test provisions an isolated database and role; generic PostgreSQL suites do not opt in.
+const nativeRequested = process.env.MADAR_AQ_TRAINING_PG_FIXTURE === "1";
 it.skipIf(!nativeRequested)(
 	"runs the same executable using a dedicated unprivileged native PostgreSQL training role",
 	async () => {

@@ -46,6 +46,7 @@ jobs:
           npm test -- tests/server/postgresProductionRehearsal.test.ts
       - name: Full suite with real PostgreSQL fixtures
         env:
+          MADAR_AQ_TRAINING_PG_FIXTURE: '1'
           TEST_DATABASE_ENGINE: postgresql
           POSTGRES_TEST_URL: postgresql://madar_compatibility:madar_compatibility@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_compatibility
         run: npm test
