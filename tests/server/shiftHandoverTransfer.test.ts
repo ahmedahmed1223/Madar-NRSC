@@ -3,6 +3,8 @@ import { expect, it, vi } from 'vitest';
 import webpush from 'web-push';
 import { deliverPending } from '../../src/server/delivery';
 import { sendDueWorkReminders, updateWorkReminders } from '../../src/server/workReminders';
+import { createApp } from '../../src/server/app';
+import { NewsroomDatabase } from '../../src/server/db';
 import { createTestServer, loginAgent } from '../helpers';
 
 const path = '/api/v1/shift-handovers/t08-publication/transfer-offers';
@@ -222,4 +224,64 @@ it('caps active discovery entries per participant, then prunes expired entries o
     expect(JSON.parse(f.db.getMeta(indexKey)!)).toEqual([{ id: offer.id, expiresAt: offer.expiresAt }]);
     expect((await f.recipient.get(path).expect(200)).body.data.offers).toHaveLength(1);
   } finally { vi.unstubAllEnvs(); f.close(); }
+});
+
+it('persists explicit consent across a real reopen without copying old reminders or accepting revoked eligibility', async () => {
+  vi.stubEnv('MADAR_HANDOVER_TASK_TRANSFER', '1');
+  const f = await fixture();
+  let reopened: NewsroomDatabase | undefined;
+  try {
+    const old = f.db.getRow('tasks', 't08-selected')!;
+    const dueDate = new Date(Date.now() - 45 * 60_000).toISOString();
+    const prior = f.db.transaction(() => {
+      const saved = f.db.writeRow('tasks', old.id, { ...old.d, dueDate, reminderOptions: { overdue: true, leadMinutes: 0 } }, old.p, null);
+      updateWorkReminders(f.db, 'tasks', old.id, saved.d);
+      return saved;
+    });
+    const reminders = (db: NewsroomDatabase) => db.dueWorkReminders(new Date(Date.now() + 86_400_000).toISOString()).filter(job => job.entityId === old.id);
+    const jobs = reminders(f.db);
+    expect(jobs.length).toBeGreaterThan(0);
+    expect(new Set(jobs.map(job => job.userId))).toEqual(new Set(['usr-3']));
+    const offer = (await f.offer(f.request({ expectedTaskVersion: prior.v })).expect(201)).body.data;
+    await f.recipient.get(path + '/' + offer.id).expect(200);
+    const key = 'handover-task-transfer.v1.' + offer.id;
+    const currentRecipient = f.db.getRow('users', 'usr-6')!;
+    f.db.writeRow('users', currentRecipient.id, { ...currentRecipient.d, customPermissions: ['!tasks.view'] }, currentRecipient.p, null);
+    const denied = await f.accept(offer.id).expect(404);
+    expect(denied.body).not.toHaveProperty('data');
+    expect(f.db.getRow('tasks', old.id)).toEqual(prior);
+    expect(reminders(f.db)).toEqual(jobs);
+    expect(JSON.parse(f.db.getMeta(key)!)).not.toHaveProperty('receipt');
+    f.db.writeRow('users', currentRecipient.id, currentRecipient.d, currentRecipient.p, null);
+
+    const accepted = (await f.accept(offer.id).expect(200)).body.data;
+    expect(accepted).toMatchObject({ acceptedByUserId: 'usr-6', taskId: old.id, taskVersion: prior.v + 1, priorReminderSettingsCleared: true });
+    expect(reminders(f.db)).toEqual([]);
+    const sameInstallation = f.db.dbId, schema = f.db.postgresSchema, engine = f.db.engine;
+    f.db.close();
+    reopened = new NewsroomDatabase(f.dir, engine === 'postgresql' ? { engine, schema } : undefined,
+      f.config.database.postgresUrl, undefined, f.config.database.storedSecrets);
+    expect(reopened.engine).toBe(engine);
+    expect(reopened.postgresSchema).toBe(schema);
+    expect(reopened.dbId).toBe(sameInstallation);
+    expect(JSON.parse(reopened.getMeta(key)!)).toMatchObject({ receipt: accepted });
+    const { app } = createApp(reopened, f.config);
+    const recipient = await loginAgent(app, 'reporter@akhbar.tv');
+    const formerOwner = await loginAgent(app, 'journalist@akhbar.tv');
+    const post = (actor: typeof recipient) => actor.post(path + '/' + offer.id + '/accept').set(client).send({});
+    await post(formerOwner).expect(404);
+    const both = await Promise.all([post(recipient).expect(200), post(recipient).expect(200)]);
+    expect(both.map(response => response.body.data)).toEqual([accepted, accepted]);
+    expect(reopened.getRow('tasks', old.id)).toMatchObject({ v: prior.v + 1, d: { assigneeId: 'usr-6', dueDate } });
+    expect(reopened.getRow('tasks', old.id)?.d.reminderOptions).toBeUndefined();
+    expect(reminders(reopened)).toEqual([]);
+    expect(sendDueWorkReminders(reopened, new Date(Date.now() + 86_400_000))).toBe(0);
+    for (const actionType of ['HANDOVER_TASK_TRANSFER_ACCEPTED', 'TASK_UPDATE']) {
+      expect(reopened.listCollection('auditLogs').filter(row => row.d.actionType === actionType && row.d.targetId === old.id)).toHaveLength(1);
+    }
+  } finally {
+    reopened?.close();
+    vi.unstubAllEnvs();
+    f.close();
+  }
 });

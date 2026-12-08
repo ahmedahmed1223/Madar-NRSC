@@ -1,3 +1,4 @@
+import { BOOKING_CONFLICT_MESSAGE } from '../shared/planning';
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { sanitizeChatInbox } from '../shared/chatInbox';
 import { chatReadsError, discardUnchangedLegacyChatReads } from '../shared/chat';
@@ -28,7 +29,7 @@ import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { supportTrack } from '../shared/trackSupport';
 import { findShow } from '../shared/bulletins';
-import { alertForNewsKeywords, localStamp } from './notifications';
+import { alertForNewsKeywords } from './notifications';
 import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
 import { messageActionOrigin } from '../shared/messageActions';
@@ -584,7 +585,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (resource.isActive === false && (!before || before.resourceId !== after.resourceId)) throw new SyncReject('INVALID', `${resource.name} خارج الخدمة حالياً`);
           const clash = context.db.listBookingConflicts(after)[0]?.d;
           if (clash) {
-            throw new SyncReject('INVALID', `${resource.name} محجوز في هذا الوقت: «${clash.title}» (${localStamp(clash.start)}–${localStamp(clash.end, false)}) باسم ${clash.bookedByName || 'زميل'}`);
+            throw new SyncReject('INVALID', BOOKING_CONFLICT_MESSAGE);
           }
         }
         if (collection === 'diary' && !after.deletedAt && (after.assigneeIds || []).length) {

@@ -1,3 +1,4 @@
+import { taskHistoricalCompletion } from "./taskHistoricalCompletion";
 import type { EditorialTask } from "../types";
 import { ENTITY_ID_PATTERN } from "./collections";
 import { stationTimeZone } from "./dates";
@@ -150,7 +151,10 @@ function percentiles(samples: number[]) {
 	};
 }
 
-export { instant as parseRecordedTaskInstant, percentiles as taskSamplePercentiles };
+export {
+	instant as parseRecordedTaskInstant,
+	percentiles as taskSamplePercentiles,
+};
 
 /**
  * Task-only summary. Supply one canonical, already-authorized and server-confirmed snapshot
@@ -165,6 +169,10 @@ export function summarizeOperationalTasks(
 		from: string;
 		to: string;
 		complete: boolean;
+		historicalScope?: {
+			aggregateAllowed: boolean;
+			registeredTimeZone: boolean;
+		};
 	},
 ) {
 	const asOf = instant(options.asOf);
@@ -183,6 +191,7 @@ export function summarizeOperationalTasks(
 	const exceptions: TaskException[] = [];
 	const samples: NonNullable<ReturnType<typeof timing>>[] = [];
 	const seen = new Set<string>();
+	const dailyCompletions = new Map<string, number>();
 
 	for (const task of tasks) {
 		if (
@@ -198,7 +207,11 @@ export function summarizeOperationalTasks(
 			const sample = timing(task, asOf);
 			if (sample) {
 				const day = stationWall(sample.end, zone).date;
-				if (options.from <= day && day <= options.to) samples.push(sample);
+				if (options.from <= day && day <= options.to) {
+					samples.push(sample);
+					if (options.historicalScope)
+						dailyCompletions.set(day, (dailyCompletions.get(day) ?? 0) + 1);
+				}
 			}
 			continue;
 		}
@@ -252,6 +265,17 @@ export function summarizeOperationalTasks(
 			total: exceptions.length,
 			rows: exceptions.slice(0, QUEUE_LIMIT),
 		},
+		...(options.historicalScope
+			? {
+					historicalCompletion: taskHistoricalCompletion(dailyCompletions, {
+						...options.historicalScope,
+						from: options.from,
+						to: options.to,
+						sourceComplete: options.complete,
+						stationDay,
+					}),
+				}
+			: {}),
 		completedTiming: {
 			from: options.from,
 			to: options.to,

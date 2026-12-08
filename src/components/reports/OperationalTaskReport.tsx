@@ -1,3 +1,8 @@
+import {
+	TASK_HISTORY_NOTE,
+	TASK_HISTORY_TITLE,
+	taskHistoricalCompletionRows,
+} from "../../shared/taskHistoricalCompletion";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { downloadCsv } from "../../services/csvExport";
 import { exportDocument } from "../../services/documents/exportDoc";
@@ -312,7 +317,8 @@ function TaskReportResults({
 	const timing = report.completedTiming;
 	const warning = taskReportWarning(report, threshold);
 	const overLimit = new Set(warning?.overdueIds);
-	const format = (value: string) => formatTaskReportDate(value, report.timeZone);
+	const format = (value: string) =>
+		formatTaskReportDate(value, report.timeZone);
 	return (
 		<div className="space-y-4 border-t border-slate-200 pt-3">
 			<div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
@@ -350,6 +356,29 @@ function TaskReportResults({
 					))}
 				</dl>
 			</div>
+			{report.historicalCompletion && (
+				<section className="space-y-1 text-sm" aria-label={TASK_HISTORY_TITLE}>
+					<h3 className="font-bold text-slate-900">{TASK_HISTORY_TITLE}</h3>
+					<p className="max-w-prose text-xs text-slate-600">
+						{TASK_HISTORY_NOTE}
+					</p>
+					<dl className="space-y-1">
+						{taskHistoricalCompletionRows(report.historicalCompletion).map(
+							([label, value]) => (
+								<div key={label} className="flex flex-wrap gap-x-2">
+									<dt className="text-slate-700">{label}:</dt>
+									<dd
+										className="font-semibold tabular-nums"
+										dir={typeof value === "number" ? "ltr" : undefined}
+									>
+										{typeof value === "number" ? count.format(value) : value}
+									</dd>
+								</div>
+							),
+						)}
+					</dl>
+				</section>
+			)}
 			{queueAges?.asOf === report.asOf && (
 				<OperationalTaskQueueAges ages={queueAges} />
 			)}

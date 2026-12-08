@@ -101,6 +101,11 @@ export function shiftDay(day: string, delta: number): string {
 
 // ---------- resources & bookings ----------
 
+export const BOOKING_CONFLICT_MESSAGE = 'المورد محجوز في هذا الوقت';
+export type BookingSuggestion =
+  | { kind: 'suggested'; stationId: string; resourceId: string; timeZone: string; start: string; end: string }
+  | { kind: 'unknown' | 'noConflict' | 'noWindow' };
+
 export const RESOURCE_KINDS = [
   { id: 'STUDIO', name: 'استوديو' },
   { id: 'CAMERA', name: 'كاميرا' },
@@ -163,7 +168,7 @@ export const MAX_BOOKING_HOURS = 24 * 7;
 
 // A booking stores an instant, not unqualified wall-clock text: SQLite and PostgreSQL
 // do not interpret a timezone-free value the same way in their overlap queries.
-function explicitBookingInstant(value: unknown): boolean {
+export function explicitBookingInstant(value: unknown): boolean {
   if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/.test(value)) return false;
   const day = value.slice(0, 10);
   const midnight = new Date(day + 'T00:00:00Z');
