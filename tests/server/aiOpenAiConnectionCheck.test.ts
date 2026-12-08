@@ -36,6 +36,7 @@ it('requires an active authenticated administrator, trusted POST and an empty bo
   try {
     expect([401, 403]).toContain((await temporary.post(endpoint).set(headers).send({})).status);
   } finally { enabled.db.writeRow('users', liveUser.id, liveUser.d, liveUser.p, null); }
+  expect((await editor.get('/api/v1/admin/runtime')).status).toBe(403);
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -48,6 +49,10 @@ it('fails closed by default and distinguishes a missing configured key without c
     const server = await createTestServer(env);
     try {
       const operator = await loginAgent(server.app, 'admin@akhbar.tv');
+      const runtime = await operator.get('/api/v1/admin/runtime');
+      expect(runtime.body.data.openAiConnectionCheck).toBe(state === 'unavailable' ? 'available' : state);
+      expect(runtime.headers['cache-control']).toBe('no-store');
+      expect(runtime.text).not.toMatch(/synthetic-key|fixture-model|invalid\.example/);
       const result = await operator.post(endpoint).set(headers).send({});
       expect(result.status).toBe(200);
       expect(result.body).toEqual({ success: true, check: { provider: 'openai', capability: 'model-lookup', state } });
@@ -60,6 +65,9 @@ it('checks only the configured model at an immutable HTTPS destination and redac
   const fetch = vi.fn(async (_target: string, _init: RequestInit) =>
     Response.json({ object: 'model', id: model, internal: 'unsafe-provider-diagnostic' }));
   vi.stubGlobal('fetch', fetch);
+  const runtime = await admin.get('/api/v1/admin/runtime');
+  expect(runtime.body.data.openAiConnectionCheck).toBe('available');
+  expect(fetch).not.toHaveBeenCalled();
   const result = await admin.post(endpoint).set(headers).send({});
   expect(result.status).toBe(200);
   expect(result.headers['cache-control']).toBe('no-store');
