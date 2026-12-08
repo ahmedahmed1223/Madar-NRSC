@@ -15,5 +15,6 @@ trap '"$PG19_BIN/pg_ctl" -D "$D/db" -m fast stop >/dev/null' EXIT
 echo "Local synthetic evidence: $D"
 spec=tests/server/g03AssignedDomain.test.ts
 if [[ "${1:-}" == "--http" && $# -eq 1 ]]; then spec=tests/server/g03HttpRehearsal.test.ts
-elif [[ $# -ne 0 ]]; then echo "Usage: bash tools/rehearse-g03-domain.sh [--http]" >&2; exit 2; fi
+elif [[ "${1:-}" == "--mixed" && $# -eq 1 ]]; then spec=tests/server/g03MixedBenchmark.test.ts
+elif [[ $# -ne 0 ]]; then echo "Usage: bash tools/rehearse-g03-domain.sh [--http|--mixed]" >&2; exit 2; fi
 MADAR_G03_DOMAIN_URL=postgresql://agent@127.0.0.1:56549/postgres node_modules/.bin/vitest run --maxWorkers 1 --silent=false "$spec" | tee "$D/proof.log"

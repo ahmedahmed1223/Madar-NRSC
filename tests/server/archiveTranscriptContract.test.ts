@@ -19,6 +19,7 @@ it('keeps signed Arabic transcript citations exact and read-only, and honors rev
   const upstream = express();
   const calls: Array<{ subject: string; method: string; path: string; query: unknown }> = [];
   let allowed = true;
+  let outage = false;
   upstream.use((req, res, next) => {
     const [header, payload, signature] = (req.get('Authorization') ?? '').replace(/^Bearer /, '').split('.');
     if (!signature || !verify('RSA-SHA256', Buffer.from(header + '.' + payload), publicKey, Buffer.from(signature, 'base64url'))) {
@@ -32,13 +33,19 @@ it('keeps signed Arabic transcript citations exact and read-only, and honors rev
     }
     calls.push({ subject: claims.sub, method: req.method, path: req.path, query: req.query });
     if (!allowed || claims.sub !== authorized) {
-      res.status(403).json({ code: 'ARCHIVE_FORBIDDEN' });
+      res.status(403).json(req.path.endsWith('/transcripts')
+        ? { code: 'ARCHIVE_FORBIDDEN', details: hidden, items: [material] }
+        : { code: 'ARCHIVE_FORBIDDEN' });
       return;
     }
     next();
   });
   upstream.get('/internal/v1/archive/transcripts', (req, res) => {
     // Simulate trusted provider-side filtering and quote evidence, not a real search engine.
+    if (outage) {
+      res.status(500).json({ code: 'INTERNAL_ERROR', details: hidden, items: [material] });
+      return;
+    }
     res.json({ items: req.query.q === q ? [material] : [], nextCursor: null });
   });
   upstream.get('/internal/v1/archive/materials/id:arabic-fixture/stream', (_req, res) => {
@@ -68,6 +75,9 @@ it('keeps signed Arabic transcript citations exact and read-only, and honors rev
     await editor.get(path + '/transcripts').query({ q: hidden }).expect(200, { items: [], nextCursor: null });
     const stream = path + '/materials/' + encodeURIComponent(material.materialId) + '/stream';
     await editor.get(stream).set('Range', 'bytes=0-3').expect(206);
+    outage = true;
+    await editor.get(path + '/transcripts').query({ q })
+      .expect('Cache-Control', 'private, no-store').expect(503, { code: 'ARCHIVE_UNAVAILABLE' });
     allowed = false;
     await editor.get(path + '/transcripts').query({ q }).expect(403, { code: 'ARCHIVE_FORBIDDEN' });
     await editor.get(stream).set('Range', 'bytes=0-3').expect(403, { code: 'ARCHIVE_FORBIDDEN' });

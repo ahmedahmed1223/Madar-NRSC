@@ -12,7 +12,7 @@ const effect = 'TASK_AUTOMATION_ESCALATION_AUDIT';
 const pointerPrefix = 'task_rule_internal_drain:v1:';
 const receipts = (db: NewsroomDatabase) => db.listCollection('auditLogs').filter(row => row.d.actionType === effect);
 
-async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof createTestServer>>['app'], reopen: () => NewsroomDatabase) {
+async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof createTestServer>>['app'], reopen: (current: NewsroomDatabase) => NewsroomDatabase) {
   const operator = db.getRow('users', 'usr-1')!;
   db.writeRow('users', operator.id, { ...operator.d, stationId: scope }, operator.p, null);
   const session = await loginAgent(app, operator.d.email);
@@ -23,6 +23,10 @@ async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof creat
   }).expect(200);
   const appSession = db.listSessions(new Date().toISOString()).find(s => s.userId === operator.id)!;
   const actor = { userId: operator.id, sessionId: appSession.id };
+  await loginAgent(app, operator.d.email);
+  const alternateSession = db.listSessions(new Date().toISOString())
+    .find(s => s.userId === operator.id && s.id !== appSession.id)!;
+  const alternateActor = { ...actor, sessionId: alternateSession.id };
   const approved = {
     approvalId: randomUUID(), dbId: db.dbId, actorId: actor.userId, stationId: scope, draftId,
     ruleVersion: 1, expiresAt: new Date(Date.now() + 60_000).toISOString(), mode: 'internal-audit',
@@ -62,7 +66,7 @@ async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof creat
   expect(db.transaction(stage)).toMatchObject({ state: 'pending' });
   expect(receipts(db)).toEqual([]);
   const notifications = db.listCollection('notifications');
-  const restarted = reopen();
+  let restarted = reopen(db);
   try {
     const drained = createTaskAutomationInternalWorker(restarted, config);
     expect(createTaskAutomationInternalWorker(restarted, { ...config, expectedGeneration: restarted.generation + 1 }).drainOne(actor)).toEqual({ code: 'DISABLED' });
@@ -90,22 +94,44 @@ async function verify(db: NewsroomDatabase, app: Awaited<ReturnType<typeof creat
     });
     try { expect(drained.drainOne(actor)).toEqual({ code: 'UNAVAILABLE' }); }
     finally { lostAck.mockRestore(); }
-    expect(receipts(restarted)).toHaveLength(1);
-    expect(drained.drainOne(actor)).toMatchObject({ state: 'recorded', receiptId: receipts(restarted)[0].id });
-    expect(drained.drainOne(actor)).toEqual({ state: 'idle' });
-    expect(receipts(restarted)).toHaveLength(1);
+    const committedAudits = receipts(restarted);
+    expect(committedAudits).toHaveLength(1);
+    const committedJournal = restarted.listMetadataWithPrefix('task_rule_source_dispatch:v1:');
+    expect(committedJournal).toHaveLength(2);
+    expect(restarted.listMetadataWithPrefix(pointerPrefix)).toEqual([manifest]);
+    restarted.deleteSession(actor.sessionId);
+
+    // Reopen again after the effect commits but before its queue pointer can be acknowledged.
+    // A new worker must use durable evidence and the current session, not in-memory state.
+    restarted = reopen(restarted);
+    const recovered = createTaskAutomationInternalWorker(restarted, config);
+    const assertUnchanged = () => {
+      expect(restarted.listMetadataWithPrefix(pointerPrefix)).toEqual([manifest]);
+      expect(restarted.listMetadataWithPrefix('task_rule_source_dispatch:v1:')).toEqual(committedJournal);
+      expect(receipts(restarted)).toEqual(committedAudits);
+      expect(restarted.listCollection('notifications')).toEqual(notifications);
+    };
+    assertUnchanged();
+    expect(restarted.getSession(actor.sessionId)).toBeNull();
+    expect(recovered.drainOne(actor)).toEqual({ code: 'UNAVAILABLE' });
+    assertUnchanged();
+
+    expect(recovered.drainOne(alternateActor)).toMatchObject({ state: 'recorded', receiptId: committedAudits[0].id });
+    expect(recovered.drainOne(alternateActor)).toEqual({ state: 'idle' });
+    expect(restarted.listMetadataWithPrefix('task_rule_source_dispatch:v1:')).toEqual(committedJournal);
+    expect(receipts(restarted)).toEqual(committedAudits);
     expect(restarted.listCollection('notifications')).toEqual(notifications);
-    expect(JSON.stringify(receipts(restarted))).not.toContain('سبب خاص');
+    expect(JSON.stringify(committedAudits)).not.toContain('سبب خاص');
   } finally { restarted.close(); }
 }
 
-it('drains only authenticated, scoped durable work after a real SQLite reopen and lost acknowledgement', async () => {
+it('drains only authenticated, scoped durable work across SQLite writer reopens, lost acknowledgement, and session revocation', async () => {
   const server = await createTestServer({ DATABASE_ENGINE: 'sqlite', EXPERIMENTAL_TASK_BLOCKED_LEDGER: 'true' });
-  try { await verify(server.db, server.app, () => { server.db.close(); return new NewsroomDatabase(server.dir); }); }
+  try { await verify(server.db, server.app, current => { current.close(); return new NewsroomDatabase(server.dir); }); }
   finally { server.close(); }
 });
 
-it.skipIf(!process.env.MADAR_A06_OWNED_ROOT)('drains a committed, attested queue after reopening an owned PostgreSQL 19 writer', async () => {
+it.skipIf(!process.env.MADAR_A06_OWNED_ROOT)('recovers an attested receipt across owned PostgreSQL 19 writer reopens and session revocation', async () => {
   const { readFile, realpath, stat } = await import('node:fs/promises');
   const { basename, join } = await import('node:path');
   const { tmpdir } = await import('node:os');
@@ -149,8 +175,8 @@ it.skipIf(!process.env.MADAR_A06_OWNED_ROOT)('drains a committed, attested queue
   try {
       await seedDatabase(db, config);
       const { app } = createApp(db, config);
-      await verify(db, app, () => {
-        db.close();
+      await verify(db, app, current => {
+        current.close();
         return new NewsroomDatabase(dir, { engine: 'postgresql', schema }, url, identity, config.database.storedSecrets);
       });
   } finally { db.close(); }

@@ -30,7 +30,7 @@ type Audit = (actor: NonNullable<Request['auth']>['user'], action: string, type:
 
 type Connection = ReturnType<typeof readArchiveConnection>;
 type MediaAction = 'stream' | 'thumbnail';
-type ProxyOptions = { media?: MediaAction; missingStatus?: number; adapt?: (body: unknown) => unknown };
+type ProxyOptions = { media?: MediaAction; missingStatus?: number; adapt?: (body: unknown) => unknown; redactUpstreamErrors?: boolean };
 
 function copyHeaders(result: globalThis.Response, res: Response, names: string[]) {
   for (const name of names) {
@@ -130,7 +130,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   }
 
   function proxy(pathFor: (req: Request, connection: Connection) => string | null,
-    { media, missingStatus = 400, adapt }: ProxyOptions = {}) {
+    { media, missingStatus = 400, adapt, redactUpstreamErrors = false }: ProxyOptions = {}) {
     return async (req: Request, res: Response) => {
       const connection = readArchiveConnection(db);
       const path = pathFor(req, connection);
@@ -141,6 +141,12 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       res.once('close', () => abort.abort());
       try {
         const result = await call(req, path, connection, abort.signal, undefined, media);
+        if (!result.ok && redactUpstreamErrors) {
+          // Search errors must never carry restricted hits or provider diagnostics.
+          await result.body?.cancel();
+          if (result.status === 401 || result.status === 403) return error(res, 403, 'ARCHIVE_FORBIDDEN');
+          return error(res, 503, 'ARCHIVE_UNAVAILABLE');
+        }
         copyHeaders(result, res, ['X-Request-Id']);
         if (!media) {
           const body: unknown = await result.json();
@@ -287,7 +293,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   router.get('/projects/:id', projectTimeline);
   router.put('/projects/:id', projectTimeline);
   router.get('/facets', proxy(req => '/facets' + query(req, filters, true), { adapt: archiveMediaFacets }));
-  router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'], true), { adapt: archiveMediaPage }));
+  router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'], true), { adapt: archiveMediaPage, redactUpstreamErrors: true }));
   router.get('/storage/sources', proxy(() => '/storage/sources'));
   router.get('/storage/:source/entries', proxy(req => idLike(req.params.source)
     ? '/storage/' + encodeURIComponent(req.params.source) + '/entries' + query(req, ['q', 'folder', 'cursor', 'deep'], req.query.deep !== '1')

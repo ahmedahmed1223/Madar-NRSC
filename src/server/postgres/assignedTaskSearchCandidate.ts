@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { buildAuthContext, type AuthContext } from '../auth';
 import { canRead } from '../policy';
 import { assignedWorkOnly } from '../../shared/assignedWork';
@@ -19,6 +20,18 @@ const owner=`(CASE WHEN ${falsy('assigneeId')} THEN
  WHEN jsonb_typeof(data::jsonb->'assigneeId')='string' THEN data::jsonb->>'assigneeId' END) COLLATE "C"`;
 const live=`collection='tasks' AND deleted=0 AND ${falsy('deletedAt')}`;
 export const assignedTaskSearchIndexName='idx_g03_assigned_task_seek';
+// Reviewed PostgreSQL 19 deparse. An unfamiliar definition is not an indexed
+// answer: fail closed rather than falling back to a broad scan under this name.
+const postgres19IndexDefinitionSha256='6575d7110d5ae906f150bf02adafa59f7696733ff60de24961089a18d5bbe6d0';
+export function assignedTaskSearchIndexFingerprint(definition:string, qualifiedRelation:string):string {
+  const prefix=`CREATE INDEX ${assignedTaskSearchIndexName} ON ${qualifiedRelation} USING `;
+  // pg_get_indexdef may qualify the owning relation depending on search_path.
+  // Strip only that one exact qualification, never expression/predicate text.
+  const normalized=definition.startsWith(prefix)
+    ? `CREATE INDEX ${assignedTaskSearchIndexName} ON entities USING `+definition.slice(prefix.length)
+    : definition;
+  return createHash('sha256').update(normalized).digest('hex');
+}
 const indexDDL=`CREATE INDEX ${assignedTaskSearchIndexName} ON entities ((${owner}),position,id) WHERE ${live}`;
 /** The caller must own an isolated schema/search_path. Never called at startup.
  * CONCURRENTLY belongs outside a transaction; expose separate inspect/drop instructions, not IF NOT EXISTS.
@@ -61,9 +74,13 @@ async function principal(s:AsyncReadSession,b:Binding):Promise<AuthContext|null>
 async function readOnce(s:AsyncReadSession,b:Binding,query:string):Promise<Result> {
   const auth=await principal(s,b);
   if(!auth)return unsupported;
-  const [flag]=await s.all<{ready:boolean}>(`SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class n ON n.oid=i.indexrelid
-    WHERE i.indrelid='entities'::regclass AND n.relname=? AND i.indisready AND i.indisvalid AND i.indislive) AS ready`,assignedTaskSearchIndexName);
-  if(!flag?.ready)return unavailable;
+  const [index]=await s.all<{definition:string; qualified_relation:string}>(`SELECT pg_get_indexdef(i.indexrelid) AS definition,
+    format('%I.%I', ns.nspname, t.relname) AS qualified_relation
+    FROM pg_index i JOIN pg_class n ON n.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid
+    JOIN pg_namespace ns ON ns.oid=t.relnamespace
+    WHERE i.indrelid='entities'::regclass AND n.relname=? AND i.indisready AND i.indisvalid AND i.indislive
+      AND current_setting('server_version_num')::integer / 10000 = 19`,assignedTaskSearchIndexName);
+  if(!index||assignedTaskSearchIndexFingerprint(index.definition,index.qualified_relation)!==postgres19IndexDefinitionSha256)return unavailable;
   let seek:Row|undefined;
   const hits:TaskLauncherHit[]=[];
   for(let n=0;n<=ROW_BUDGET;){

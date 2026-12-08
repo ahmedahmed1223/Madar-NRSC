@@ -43,6 +43,16 @@ it.skipIf(privateKeys.every(key=>process.env[key]===undefined))('native import/r
     ] as const)await pg.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at)
       VALUES('tasks',$1,$2,12,10001,$3,'fixture','fixture')`,[id,raw(id,data),deleted]);
     expect(await searchAssignedTasksCandidate(pool,binding(),'متابعة الخبر')).toEqual({kind:'unavailable'});
+    // A valid same-name index is not certification of its keys or predicate.
+    await pg.query(`CREATE INDEX idx_g03_assigned_task_seek ON entities(position,id) WHERE collection='tasks'`);
+    let divergentPageReads=0;
+    const observed:Pick<PostgresReadPool,'read'>={read:(run,ms)=>pool.read(session=>run({
+      all: (sql,...params)=>{ if(sql.startsWith('SELECT id,position,'))divergentPageReads++; return session.all(sql,...params); },
+      checkpoint: session.checkpoint,
+    }),ms)};
+    expect(await searchAssignedTasksCandidate(observed,binding(),'متابعة الخبر')).toEqual({kind:'unavailable'});
+    expect(divergentPageReads).toBe(0);
+    await pg.query('DROP INDEX idx_g03_assigned_task_seek');
     await pg.query(assignedTaskSearchCandidateDDL(true));
     const definition=(await pg.query(`SELECT pg_get_indexdef(i.indexrelid) AS def,
       pg_get_indexdef(i.indexrelid,2,false) AS pos,pg_get_indexdef(i.indexrelid,3,false) AS id,
