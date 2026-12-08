@@ -51,6 +51,8 @@ import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
 import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsModal';
 import { isEditingTarget, matchesShortcutKey } from './shared/keyboard';
 import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle, type WorkQueue } from './services/router';
+import { MAX_NEWS_WORKSPACE_DRAFTS, readNewsWorkspace, writeNewsWorkspace, type NewsDraftRef } from './services/newsWorkspace';
+import { newId } from './shared/ids';
 import { workspaceLayoutFor } from './shared/workspaceLayout';
 import { browserAddress, writeBrowserHistory } from './services/browserHistory';
 import { navigateTo, routeChanged, setupCommand, type SetupCommand } from './services/uiEvents';
@@ -194,6 +196,27 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [reviewQueueIds, setReviewQueueIds] = useState<string[]>([]);
   const [newsReturnDesk, setNewsReturnDesk] = useState<'news' | 'breaking' | 'wires' | 'monitor-room'>('news');
   const [newBreaking, setNewBreaking] = useState(false);
+  const [workspaceDraftId, setWorkspaceDraftId] = useState<string>();
+  const [, refreshWorkspaceDrafts] = useState(0);
+  const draftDatabase = dataStore.workspaceDatabase(currentUser.id);
+  const canUseNewsWorkspace = RbacService.canOpenScreen(currentUser, 'news-editor') &&
+    RbacService.hasPermission(currentUser, 'news.create');
+  const getWorkspaceDrafts = () => {
+    if (!canUseNewsWorkspace) return [];
+    try { return readNewsWorkspace(window.sessionStorage, draftDatabase, currentUser.id); } catch { return []; }
+  };
+  const workspaceDrafts = getWorkspaceDrafts();
+  const workspaceDraftAllowed = !workspaceDraftId || workspaceDrafts.some(draft => draft.id === workspaceDraftId);
+  const saveWorkspaceDrafts = (next: NewsDraftRef[]) => {
+    let saved = false;
+    try { saved = writeNewsWorkspace(window.sessionStorage, draftDatabase, currentUser.id, next); } catch { /* storage unavailable */ }
+    if (saved) refreshWorkspaceDrafts(i => i + 1);
+    return saved;
+  };
+  const forgetWorkspaceDraft = (id: string) => saveWorkspaceDrafts(getWorkspaceDrafts().filter(draft => draft.id !== id));
+  const editorOwnerRef = useRef('');
+  const savingWorkspaceDrafts = useRef(new Set<string>());
+  const [, refreshWorkspaceSaving] = useState(0);
   const [requestSegmentId, setRequestSegmentId] = useState<string | undefined>();
   useEffect(() => {
     if (activeNav !== 'requests') setRequestSegmentId(undefined);
@@ -320,22 +343,45 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     return !!(await dataStore.awaitWrite('news', newsId, 1)).queued;
   };
 
-  const handleSaveNews = async (newsData: Partial<NewsItem> & { expectedUpdatedAt?: string }, opts: { stay?: boolean } = {}): Promise<NewsItem | null> => {
+  type NewsSaveResult = { state: 'saved'; item: NewsItem } | { state: 'queued' } | { state: 'failed' };
+  const persistNews = async (newsData: Partial<NewsItem> & { expectedUpdatedAt?: string }): Promise<NewsSaveResult> => {
     try {
       const saved = apiService.saveNews(newsData, currentUser);
-      // Offline the write waits on this device; the editor says so once (no «تعذر الحفظ»).
-      if (await queuedOffline(saved.id)) return null;
-      // «تم الحفظ» only once the server has stored it (the sync layer reports refusals).
-      if (!await confirmSaved('news', saved.id, `تم حفظ الخبر: «${saved.title?.slice(0, 40)}»`)) return null;
-      setSelectedNewsItem(saved);
-      return saved;
+      // Only the immediate receipt for this exact record counts as queued.
+      if (await queuedOffline(saved.id)) return { state: 'queued' };
+      if (!await confirmSaved('news', saved.id, `تم حفظ الخبر: «${saved.title?.slice(0, 40)}»`)) return { state: 'failed' };
+      return { state: 'saved', item: saved };
     } catch (err: any) {
       addToast({
         type: 'error',
         title: 'خطأ في الحفظ',
         message: err.message || 'حدث خطأ أثناء حفظ الخبر',
       });
-      return null;
+      return { state: 'failed' };
+    }
+  };
+  const handleSaveNews = async (newsData: Partial<NewsItem> & { expectedUpdatedAt?: string }): Promise<NewsItem | null> => {
+    const owner = editorOwnerRef.current;
+    const result = await persistNews(newsData);
+    if (result.state !== 'saved') return null;
+    if (editorOwnerRef.current === owner) setSelectedNewsItem(result.item);
+    return result.item;
+  };
+  const handleWorkspaceSave = async (newsData: Partial<NewsItem> & { expectedUpdatedAt?: string }): Promise<NewsSaveResult> => {
+    if (!workspaceDraftId || !workspaceDraftAllowed || savingWorkspaceDrafts.current.has(workspaceDraftId)) return { state: 'failed' };
+    savingWorkspaceDrafts.current.add(workspaceDraftId);
+    refreshWorkspaceSaving(i => i + 1);
+    try {
+      // A retry after a lost or slow acknowledgement must address the same news record.
+      const id = `nws-${workspaceDraftId}`;
+      if (dataStore.hasPendingWrite('news', id)) {
+        addToast({ type: 'warning', title: 'لم يؤكد الخادم الحفظ بعد', message: 'تعديلاتك باقية في المسودة. انتظر تأكيد المحاولة السابقة ثم أعد الحفظ.' });
+        return { state: 'failed' };
+      }
+      return await persistNews({ ...newsData, id });
+    } finally {
+      savingWorkspaceDrafts.current.delete(workspaceDraftId);
+      refreshWorkspaceSaving(i => i + 1);
     }
   };
 
@@ -430,7 +476,16 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     if (view === 'studio-screen') setStudioEpisodeId(id);
     if (view === 'episodes' && id) handleSelectEpisode(id, route.episodeSegmentId);
     else if (view === 'bulletins') openBulletin(id, route.bulletinStoryId);
-    else if (view === 'news' && id === 'new') openNewStory(!!route.newsBreaking);
+    else if (view === 'news' && id === 'new') {
+      const draft = route.newsDraftId ? getWorkspaceDrafts().find(item => item.id === route.newsDraftId) : undefined;
+      if (route.newsDraftId && !draft) {
+        setActiveNav('news');
+        addToast({ type: 'warning', title: 'هذه المسودة ليست مفتوحة هنا', message: 'افتح مسوداتك من شاشة الأخبار في تبويب المتصفح الذي أنشأتها فيه.' });
+      } else if (draft && savingWorkspaceDrafts.current.has(draft.id)) {
+        setActiveNav('news');
+        addToast({ type: 'info', title: 'جارٍ حفظ المسودة', message: 'انتظر تأكيد الحفظ ثم افتحها من قائمة الأخبار.' });
+      } else openNewStory(draft?.breaking ?? !!route.newsBreaking, draft?.id);
+    }
     else if (view === 'news' && id) handleEditNewsClick(id);
     else if (view === 'programs' && id) handleSelectProgram(id);
     else setActiveNav(isKnownScreen(view) ? view : 'dashboard');
@@ -473,6 +528,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   }, []);
 
   const handleConvertWire = (wire: WireItem) => {
+    setWorkspaceDraftId(undefined);
     setNewBreaking(false);
     setNewsReturnDesk(activeNav === 'monitor-room' ? 'monitor-room' : 'wires');
     const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -491,7 +547,9 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     setActiveNav('news-editor');
   };
 
-  const openNewStory = (breaking: boolean) => {
+  const openNewStory = (breaking: boolean, draftId?: string) => {
+    setWorkspaceDraftId(draftId);
+    setReviewQueueIds([]);
     setNewBreaking(breaking);
     setNewsReturnDesk(activeNav === 'breaking' ? 'breaking' : 'news');
     setNewsSeed(null);
@@ -499,7 +557,23 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     setSelectedNewsItem(null);
     setActiveNav('news-editor');
   };
-  const handleCreateNewNewsClick = () => openNewStory(false);
+  const createWorkspaceDraft = (breaking: boolean) => {
+    if (!canUseNewsWorkspace || !draftDatabase) { openNewStory(breaking); return; }
+    const refs = getWorkspaceDrafts();
+    const slot = Array.from({ length: MAX_NEWS_WORKSPACE_DRAFTS }, (_, i) => i + 1)
+      .find(number => !refs.some(ref => ref.slot === number));
+    if (slot === undefined) {
+      addToast({ type: 'warning', title: 'تبويبات المسودات ممتلئة', message: 'احفظ إحدى المسودات أو ألغِ إنشاءها قبل فتح مسودة أخرى.' });
+      return;
+    }
+    const draft = { id: newId('draft'), breaking, slot };
+    if (!saveWorkspaceDrafts([...refs, draft])) {
+      addToast({ type: 'warning', title: 'تعذّر فتح تبويب مستقل', message: 'لم يسمح المتصفح بحفظ مرجع المسودة. لم تتغير مسوداتك المفتوحة.' });
+      return;
+    }
+    openNewStory(breaking, draft.id);
+  };
+  const handleCreateNewNewsClick = () => createWorkspaceDraft(false);
   const shortcuts = useRef({ toggleLiveLock: handleToggleLiveLock, createNews: handleCreateNewNewsClick });
   shortcuts.current = { toggleLiveLock: handleToggleLiveLock, createNews: handleCreateNewNewsClick };
 
@@ -552,6 +626,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       addToast({ type: 'warning', title: 'الخبر غير متاح', message: 'ربما حُذف الخبر أو لا تملك صلاحية الوصول إليه' });
       return;
     }
+    setWorkspaceDraftId(undefined);
     setNewNewsStoryId(null);
     setNewsSeed(null);
     setSelectedNewsItem(found);
@@ -559,6 +634,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   };
 
   const handleCreateNewsForStory = (storyId: string) => {
+    setWorkspaceDraftId(undefined);
     setNewBreaking(false);
     setNewsReturnDesk('news');
     setNewsSeed(null);
@@ -793,6 +869,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     nav: activeNav,
     newsId: selectedNewsItem?.id,
     newsBreaking: newBreaking,
+    newsDraftId: workspaceDraftAllowed ? workspaceDraftId : undefined,
     episodeId: selectedEpisodeId,
     episodeSegmentId,
     programId: selectedProgramId,
@@ -804,6 +881,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     airShowId: activeNav === 'studio-screen' ? studioEpisodeId : onAirShowId,
     focusId,
   });
+  const editorKey = editorNewsItem?.id || workspaceDraftId ||
+    `new-${newBreaking}-${newNewsStoryId || ''}-${newsSeed?.wireId || ''}-${newsSeed?.diaryId || ''}`;
+  const editorOwner = JSON.stringify([currentUser.id, draftDatabase, activeNav, editorKey]);
+  editorOwnerRef.current = editorOwner;
   const routePathRef = useRef(routePath);
   routePathRef.current = routePath;
   const [notesToolbarSlot, setNotesToolbarSlot] = useState<HTMLDivElement | null>(null);
@@ -894,6 +975,11 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
 
   if (activeNav === 'wallboard' && screenAllowed) {
     return <ViewErrorBoundary key={activeNav}><Suspense fallback={<p role="status">جارٍ تحميل شاشة غرفة الأخبار…</p>}><WallboardView /></Suspense></ViewErrorBoundary>;
+  }
+
+  let hasLegacyNewsDraft = false;
+  if (canUseNewsWorkspace) {
+    try { hasLegacyNewsDraft = Boolean(window.localStorage.getItem(`nrcs_draft_${currentUser.id}_new`)); } catch { /* unavailable */ }
   }
 
   const renderNewsDesk = (initialTab: 'ALL' | 'BREAKING') => currentUser && (
@@ -997,6 +1083,28 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
             {screenAllowed && (<>
             <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
+            {canUseNewsWorkspace && draftDatabase && (activeNav === 'news' || activeNav === 'breaking' ||
+              (activeNav === 'news-editor' && !reviewQueueIds.length && !newsSeed)) &&
+              (workspaceDrafts.length > 0 || hasLegacyNewsDraft) && (
+              <nav aria-label="مسودات الأخبار المفتوحة" className="mb-3 flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-2">
+                {workspaceDrafts.map(draft => {
+                  const active = activeNav === 'news-editor' && draft.id === workspaceDraftId;
+                  return <button key={draft.id} type="button" aria-current={active ? 'true' : undefined} disabled={!active && savingWorkspaceDrafts.current.has(draft.id)}
+                    onClick={() => { if (!active) openNewStory(draft.breaking, draft.id); }}
+                    className={`min-h-11 rounded-lg border px-3 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-blue-600 ${active ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+                    {draft.breaking ? 'عاجل' : 'مسودة'} {draft.slot}
+                  </button>;
+                })}
+                {hasLegacyNewsDraft && <button type="button" onClick={() => openNewStory(false)}
+                  className="min-h-11 rounded-lg px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600">
+                  استعادة المسودة السابقة
+                </button>}
+                <button type="button" onClick={() => createWorkspaceDraft(activeNav === 'breaking' || (activeNav === 'news-editor' && newBreaking))}
+                  className="min-h-11 rounded-lg px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600">
+                  مسودة جديدة
+                </button>
+              </nav>
+            )}
             {['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
               <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-3">
                 <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel[offlineReadiness]}</span>
@@ -1100,6 +1208,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 newsList={newsList}
                 focusId={focusId}
                 onCreateNews={(seed) => {
+                  setWorkspaceDraftId(undefined);
                   setNewBreaking(false);
                   setSelectedNewsItem(null);
                   setNewNewsStoryId(null);
@@ -1116,9 +1225,21 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'alerts' && <NotificationSettingsView currentUser={currentUser} />}
 
             {activeNav === 'news-editor' && editorNewsItem && <ArchiveAttachments key={'news-archive:' + editorNewsItem.id} type="news" recordId={editorNewsItem.id} />}
-            {activeNav === 'news-editor' && (
+            {activeNav === 'news-editor' && !workspaceDraftAllowed && <p role="status" className="text-sm text-slate-700">هذه المسودة غير متاحة في الحساب أو قاعدة البيانات الحالية.</p>}
+            {activeNav === 'news-editor' && workspaceDraftAllowed && (
               <NewsEditorView
-                key={editorNewsItem?.id || `new-${newBreaking}-${newNewsStoryId || ''}-${newsSeed?.wireId || ''}-${newsSeed?.diaryId || ''}`}
+                key={JSON.stringify([currentUser.id, editorKey])}
+                workspaceDraftId={workspaceDraftId}
+                onWorkspaceSave={workspaceDraftId ? handleWorkspaceSave : undefined}
+                onWorkspaceCommit={(saved, { stay }) => {
+                  if (!workspaceDraftId) return;
+                  forgetWorkspaceDraft(workspaceDraftId);
+                  if (editorOwnerRef.current === editorOwner) {
+                    setWorkspaceDraftId(undefined);
+                    setSelectedNewsItem(saved);
+                    if (!stay) setActiveNav(newsReturnDesk);
+                  }
+                }}
                 initialBreaking={newBreaking}
                 newsItem={editorNewsItem}
                 seed={editorNewsItem ? undefined : newsSeed || undefined}
@@ -1129,7 +1250,10 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 sources={sources}
                 onSave={handleSaveNews}
                 onUpdateStatus={handleUpdateNewsStatus}
-                onCancel={() => setActiveNav(newsReturnDesk)}
+                onCancel={() => {
+                  if (workspaceDraftId) forgetWorkspaceDraft(workspaceDraftId);
+                  if (editorOwnerRef.current === editorOwner) setActiveNav(newsReturnDesk);
+                }}
                 nextReviewId={nextReviewId}
                 reviewing={reviewQueueIds.includes(editorNewsItem?.id || '')}
                 onNextReview={id => handleEditNewsClick(id, true)}

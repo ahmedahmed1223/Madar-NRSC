@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useUnsavedChangesGuard } from './useUnsavedChangesGuard';
 
 interface NewsDraftPersistenceOptions {
@@ -15,33 +15,59 @@ export function useNewsDraftPersistence({ draftKey, fields, baseline, baseUpdate
   const [draftStorageFailed, setDraftStorageFailed] = useState(false);
   const serializedFields = JSON.stringify(fields);
   const fieldsRef = useRef<() => Record<string, unknown>>(() => fields);
-  fieldsRef.current = () => fields;
   const isDirty = serializedFields !== baseline.current;
   const renderBaseline = baseline.current;
-  const persistRef = useRef<() => void>(() => {});
+  const persistRef = useRef<(key: string, report: boolean) => void>(() => {});
+  const cleared = useRef<{ key: string; snapshot: string } | undefined>(undefined);
 
-  persistRef.current = () => {
-    // A callback from before the server story loaded must not persist its blank form as a draft.
-    if (!baseline.current || baseline.current !== renderBaseline || !isDirty || !canPersist) return;
-    try {
-      const savedAt = new Date();
-      localStorage.setItem(draftKey, JSON.stringify({ ...fields, savedAt: savedAt.toISOString(), baseUpdatedAt }));
-      setDraftStorageFailed(false);
-      setDraftSavedMinute(Math.floor(savedAt.getTime() / 60_000));
-    } catch {
-      setDraftStorageFailed(true);
-    }
-  };
+  // An editor switching keys during a commit must flush its previous, committed snapshot, not
+  // fields from the next route's render. The key effect below cleans up before this one is updated.
+  useLayoutEffect(() => {
+    fieldsRef.current = () => fields;
+    if (cleared.current?.key === draftKey && cleared.current.snapshot !== serializedFields) cleared.current = undefined;
+    persistRef.current = (key, report) => {
+      // A callback from before the server story loaded must not persist its blank form as a draft.
+      if (key !== draftKey || !baseline.current || baseline.current !== renderBaseline || !isDirty || !canPersist) return;
+      if (cleared.current?.key === key && cleared.current.snapshot === serializedFields) return;
+      try {
+        const savedAt = new Date();
+        localStorage.setItem(draftKey, JSON.stringify({ ...fields, savedAt: savedAt.toISOString(), baseUpdatedAt }));
+        if (report) {
+          setDraftStorageFailed(false);
+          setDraftSavedMinute(Math.floor(savedAt.getTime() / 60_000));
+        }
+      } catch {
+        if (report) setDraftStorageFailed(true);
+      }
+    };
+  });
 
-  useUnsavedChangesGuard(isDirty, { onBeforeUnload: () => persistRef.current() });
+  // In-app navigation (including tab changes and history) does not send beforeunload.
+  useLayoutEffect(() => () => persistRef.current(draftKey, false), [draftKey]);
+  useUnsavedChangesGuard(isDirty, { onBeforeUnload: () => persistRef.current(draftKey, true) });
   useEffect(() => {
-    const timer = window.setTimeout(() => persistRef.current(), 400);
+    const timer = window.setTimeout(() => persistRef.current(draftKey, true), 400);
     return () => window.clearTimeout(timer);
   }, [serializedFields, draftKey, baseUpdatedAt, canPersist]);
 
-  const clearDraft = () => {
-    try { localStorage.removeItem(draftKey); } catch { /* storage may be unavailable */ }
+  const clearDraft = (expectedSnapshot?: string) => {
+    cleared.current = { key: draftKey, snapshot: expectedSnapshot ?? JSON.stringify(fieldsRef.current()) };
+    try {
+      if (expectedSnapshot !== undefined) {
+        // An old in-flight save must not clear a newer edit written after this editor was left.
+        const raw = localStorage.getItem(draftKey);
+        if (raw) {
+          const { savedAt: _saved, baseUpdatedAt: _base, ...storedFields } = JSON.parse(raw);
+          if (JSON.stringify(storedFields) !== expectedSnapshot) return false;
+        }
+      }
+      localStorage.removeItem(draftKey);
+      return true;
+    } catch {
+      // Storage may be unavailable, or the snapshot may be corrupt; never remove a different draft.
+      return false;
+    }
   };
 
-  return { isDirty, draftSavedMinute, draftStorageFailed, clearDraft, persistNow: () => persistRef.current(), fieldsRef };
+  return { isDirty, draftSavedMinute, draftStorageFailed, clearDraft, persistNow: () => persistRef.current(draftKey, true), fieldsRef };
 }

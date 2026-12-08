@@ -346,6 +346,11 @@ export class DataStore {
     return { pending: this.pendingCount(), online: this.online, browserOnline: this.connectivity.isOnline(), retryAt: this.retryAt };
   }
 
+  /** Identifies the hydrated database for local workspace references; never guesses a database. */
+  workspaceDatabase(userId: string): string | null {
+    return this.ready && !this.dbSwitched && this.userId === userId ? this.dbId : null;
+  }
+
   /** Versions may be compared with an offline packet only while all source records are synchronized. */
   synchronizedVersions(userId: string, sources: { collection: CollectionName; id: string }[], check: { collection: CollectionName; id: string }) {
     if (!this.ready || !this.dbId || this.userId !== userId || !this.online || !this.connectivity.isOnline() || this.dbSwitched) return null;
