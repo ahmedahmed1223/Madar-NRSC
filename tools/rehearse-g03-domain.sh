@@ -13,4 +13,7 @@ export MADAR_G03_OWNER_NONCE="$(cat "$D/.owner")" MADAR_G03_CLUSTER_DIR="$D/db"
 "$PG19_BIN/pg_ctl" -D "$D/db" -l "$D/pg.log" -o "-k '' -h 127.0.0.1 -p 56549" start
 trap '"$PG19_BIN/pg_ctl" -D "$D/db" -m fast stop >/dev/null' EXIT
 echo "Local synthetic evidence: $D"
-MADAR_G03_DOMAIN_URL=postgresql://agent@127.0.0.1:56549/postgres node_modules/.bin/vitest run --silent=false tests/server/g03AssignedDomain.test.ts | tee "$D/proof.log"
+spec=tests/server/g03AssignedDomain.test.ts
+if [[ "${1:-}" == "--http" && $# -eq 1 ]]; then spec=tests/server/g03HttpRehearsal.test.ts
+elif [[ $# -ne 0 ]]; then echo "Usage: bash tools/rehearse-g03-domain.sh [--http]" >&2; exit 2; fi
+MADAR_G03_DOMAIN_URL=postgresql://agent@127.0.0.1:56549/postgres node_modules/.bin/vitest run --maxWorkers 1 --silent=false "$spec" | tee "$D/proof.log"
