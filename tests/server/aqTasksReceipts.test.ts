@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'vitest';
 import { PATH } from '../../src/server/aqTasksPhase1';
 import { type AqReceiptStore, receiveAqBatch } from '../../src/server/aqTasksReceipts';
@@ -20,11 +23,12 @@ function request(number: number, items: unknown[] = [item], time = timestamp) {
   return { method: 'POST', target: PATH, body, keyId: policy.keyId, timestamp: time,
     signature: sign(null, Buffer.from(signed), privateKey).toString('base64url') };
 }
-function fixture() {
-  const db = new Database(':memory:');
-  db.exec(`CREATE TABLE receipts (connection TEXT, id TEXT, value TEXT, PRIMARY KEY(connection,id));
-    CREATE TABLE achievements (connection TEXT, id TEXT, digest TEXT, employee TEXT, PRIMARY KEY(connection,id));
-    CREATE TABLE links (connection TEXT, id INTEGER, employee TEXT, PRIMARY KEY(connection,id));`);
+function fixture(path = ':memory:') {
+  const db = new Database(path);
+  db.exec(`CREATE TABLE IF NOT EXISTS receipts (connection TEXT, id TEXT, value TEXT, PRIMARY KEY(connection,id));
+    CREATE TABLE IF NOT EXISTS achievements (connection TEXT, id TEXT, digest TEXT, employee TEXT, PRIMARY KEY(connection,id));
+    CREATE TABLE IF NOT EXISTS links (connection TEXT, id INTEGER, employee TEXT, PRIMARY KEY(connection,id));
+    CREATE TABLE IF NOT EXISTS pending (connection TEXT, id TEXT, aqUserId INTEGER, PRIMARY KEY(connection,id));`);
   let opened = 0;
   let breakReceipt = false;
   const store: AqReceiptStore = {
@@ -42,6 +46,13 @@ function fixture() {
         insertItem: (achievement, fingerprint, employee) => {
           db.prepare('INSERT INTO achievements VALUES(?,?,?,?)').run(connection, achievement.itemId, fingerprint, employee);
         },
+        getPendingEmployee: id => (db.prepare('SELECT aqUserId FROM pending WHERE connection=? AND id=?').get(connection, id) as {aqUserId: number} | undefined)?.aqUserId,
+        insertPending: (id, employeeId) => {
+          db.prepare('INSERT INTO pending VALUES(?,?,?)').run(connection, id, employeeId);
+        },
+        clearPending: id => {
+          db.prepare('DELETE FROM pending WHERE connection=? AND id=?').run(connection, id);
+        },
         insertReceipt: (id, record) => {
           if (breakReceipt) throw new Error('receipt store unavailable');
           db.prepare('INSERT INTO receipts VALUES(?,?,?)').run(connection, id, JSON.stringify(record));
@@ -51,8 +62,8 @@ function fixture() {
   };
   return {
     store, db, breakReceipt: () => { breakReceipt = true; },
-    link: (connection = policy.connectionId) => db.prepare('INSERT INTO links VALUES(?,?,?)').run(connection, 57, 'employee-1'),
-    rows: (table: 'achievements' | 'receipts') => db.prepare(`SELECT id FROM ${table}`).all(), opened: () => opened,
+    link: (connection = policy.connectionId, id = 57) => db.prepare('INSERT INTO links VALUES(?,?,?)').run(connection, id, 'employee-' + id),
+    rows: (table: 'achievements' | 'receipts' | 'pending') => db.prepare(`SELECT id FROM ${table}`).all(), opened: () => opened,
   };
 }
 test('an acknowledged or lost-response retry returns the original receipt; a changed batch ID payload conflicts', () => {
@@ -84,7 +95,47 @@ test('a failed receipt rolls back inserted achievements; invalid signatures neve
   assert.throws(() => receiveAqBatch({...request(1), signature: ''}, policy, f.store, now), {code: 'unauthorized'});
   assert.equal(f.opened(), 0);
   f.breakReceipt();
-  assert.throws(() => receiveAqBatch(request(1), policy, f.store, now), /receipt store unavailable/);
+  assert.throws(() => receiveAqBatch(request(1, [item, {...item, itemId: 'aqi_montage_task_pending', employee: {aqUserId: 64}}]), policy, f.store, now), /receipt store unavailable/);
+  assert.equal(f.rows('pending').length, 0);
   assert.equal(f.rows('receipts').length, 0);
   assert.equal(f.rows('achievements').length, 0);
 });
+
+test('waiting-for-link survives database reopen and replay; only B is credited after mapping and a fresh batch', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'aq-reconcile-'));
+  const path = join(tmp, 'work.sqlite');
+  const b = {...item, itemId: 'aqi_montage_task_b', employee: {aqUserId: 64}};
+  const f = fixture(path);
+  try {
+    f.link();
+    const first = receiveAqBatch(request(1, [item, b]), policy, f.store, now);
+    assert.deepEqual(f.rows('pending'), [{id: b.itemId}]);
+    assert.deepEqual(f.rows('achievements'), [{id: item.itemId}]);
+    f.db.close();
+
+    const reopened = fixture(path);
+    try {
+      assert.deepEqual(receiveAqBatch(request(1, [item, b]), policy, reopened.store, now), first);
+      assert.deepEqual(fixturePending(reopened.db), [{id: b.itemId, aqUserId: 64}]);
+      const stillPending = receiveAqBatch(request(2, [b]), policy, reopened.store, now);
+      assert.equal(stillPending.rejected[0].code, 'unknown_employee');
+      assert.deepEqual(reopened.rows('pending'), [{id: b.itemId}]);
+      const reassigned = receiveAqBatch(request(4, [{...b, employee: {aqUserId: 57}}]), policy, reopened.store, now);
+      assert.equal(reassigned.rejected[0].code, 'item_conflict');
+      assert.deepEqual(fixturePending(reopened.db), [{id: b.itemId, aqUserId: 64}]);
+      reopened.link(policy.connectionId, 64);
+      const credited = receiveAqBatch(request(3, [b]), policy, reopened.store, now);
+      assert.equal(credited.accepted, 1);
+      assert.deepEqual(reopened.rows('pending'), []);
+      assert.deepEqual(reopened.rows('achievements').map(row => (row as {id: string}).id).sort(), [b.itemId, item.itemId]);
+      assert.deepEqual(receiveAqBatch(request(1, [item, b]), policy, reopened.store, now), first);
+      assert.deepEqual(reopened.rows('pending'), []);
+    } finally { reopened.db.close(); }
+  } finally {
+    if (f.db.open) f.db.close();
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+function fixturePending(db: Database.Database) {
+  return db.prepare('SELECT id, aqUserId FROM pending').all();
+}
