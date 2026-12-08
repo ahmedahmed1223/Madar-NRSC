@@ -10,6 +10,7 @@ import {
   SyncOp,
   SyncOpResult,
   collectionForStorageKey,
+  lockIdFor,
 } from '../shared/collections';
 import { ApiError, apiFetch } from './http';
 import type { EditorialTask, TaskStatus } from '../types';
@@ -1429,7 +1430,18 @@ export class DataStore {
       if (!this.isCurrent(lifecycle, userId)) return;
       this.checkDb(res.dbId);
       if (res.reset || res.rev !== this.rev) {
-        this.invalidateRequestEpisodeReference();
+        const pin = this.requestEpisodePin;
+        const lock = res.changes?.[0];
+        // The workspace creates its own lease on open (and renews it). Keep the
+        // verified episode only for that one proven revision, not just because
+        // the visible rows happen to be locks: a filtered batch can hide an
+        // episode/scope change. A mismatched access token makes the server reset.
+        const ownLeaseOnly = !!(pin && access && res.dbId === this.dbId && !this.dbSwitched &&
+          !res.reset && res.rev === this.rev + 1 && res.changes?.length === 1 &&
+          lock?.c === 'editLocks' && lock.id === lockIdFor('episodes', pin) && !lock.deleted &&
+          lock.d?.collection === 'episodes' && lock.d?.entityId === pin && lock.d?.userId === userId &&
+          !lock.d?.revokedAt);
+        if (!ownLeaseOnly) this.invalidateRequestEpisodeReference();
         this.emit({ type: 'server-revision' });
       }
       this.setOnline(true);

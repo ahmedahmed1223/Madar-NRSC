@@ -85,8 +85,23 @@ for (const width of [1440, 390]) {
         await expect(page.locator('[aria-label="غير متصل بالخادم"]')).toBeVisible();
         expect(await page.evaluate(() => navigator.onLine)).toBe(true);
       }
+      const observedLock = viewOnly ? null : page.waitForResponse(async response => {
+        const url = new URL(response.url());
+        if (!url.pathname.endsWith('/data/changes') || !response.ok()) return false;
+        const state = await response.json();
+        return !state.reset && state.rev === Number(url.searchParams.get('since')) + 1 &&
+          state.changes?.length === 1 && state.changes[0].c === 'editLocks' &&
+          state.changes[0].id === 'episodes:' + target!.id && state.changes[0].d?.userId === 'usr-1';
+      });
       await trigger.click();
       await expect(page).toHaveURL(new RegExp('/episodes/' + target!.id + '$'));
+      if (observedLock) {
+        await observedLock;
+        // A lock hydrated into this open workspace shows the post-pull render, not
+        // the transient title that can briefly appear before the lock revision.
+        await expect(page.getByText(target!.title, { exact: true }).first()).toBeVisible();
+        await expect(page.getByText('هذه الحلقة لم تعد متاحة (ربما حُذفت).', { exact: true })).toHaveCount(0);
+      }
       await expect(page.getByText(target!.title, { exact: true }).first()).toBeVisible();
       expect(writes).toEqual([]);
       if (width === 1440) {
@@ -101,6 +116,25 @@ for (const width of [1440, 390]) {
         await page.unroute(background);
         await page.context().setOffline(false);
         await expect(page.locator('[aria-label="متصل بالخادم"]')).toBeVisible();
+        await trigger.click();
+        await expect(page).toHaveURL(new RegExp('/episodes/' + target!.id + '$'));
+        await expect(page.getByText(target!.title, { exact: true }).first()).toBeVisible();
+        const producerNow = (await read()).users.find((row: { id: string }) => row.id === producer.id);
+        await add([{ c: 'users', id: producer.id, op: 'upsert', baseV: producerNow.v,
+          d: { ...producerNow.d, customPermissions: [
+            '!programs.view', '!rundown.view', '!episodes.view', '!episodes.create', '!episodes.edit',
+            '!rundown.edit', '!rundown.reorder', '!rundown.presenter_teleprompter',
+          ] },
+        }]);
+        await expect(page.getByText(target!.title, { exact: true })).toHaveCount(0);
+        await page.goto('/requests/' + requestId);
+        await expect(row).toBeVisible();
+        await expect(row.getByText('الحلقة المرتبطة غير متاحة.', { exact: true })).toBeVisible();
+        await expect(trigger).toHaveCount(0);
+        const revoked = (await read()).users.find((row: { id: string }) => row.id === producer.id);
+        await add([{ c: 'users', id: producer.id, op: 'upsert', baseV: revoked.v, d: producerNow.d }]);
+        await page.reload();
+        await expect(trigger).toBeVisible();
         await trigger.click();
         await expect(page).toHaveURL(new RegExp('/episodes/' + target!.id + '$'));
         await expect(page.getByText(target!.title, { exact: true }).first()).toBeVisible();
