@@ -13,11 +13,14 @@ const request = {method:'POST',target:PATH,body:raw,keyId,timestamp:now,signatur
 const policy = {keyId,publicKey:key,enabled:true};
 const time = Date.parse(now);
 const parsed = () => parseBatch(raw);
-test('agreed partner raw vector passes transport and envelope, both source links are permitted', () => {
+test('agreed partner raw vector passes transport and envelope; outdated montage-link semantics are rejected without changing the signed vector', () => {
   assert.equal(raw.length,723);
   assert.equal(authenticateBatch(request,policy,time),'a7bd510ee84afcee33eba4894d6597d35e0f4bfcaaf447a8360e04f32c4e7f18');
   assert.equal(parsed().items.length,2);
-  assert.ok(parsed().items.every(item=>parseItem(item,origin)));
+  assert.equal(parseItem(parsed().items[0], origin), null);
+  assert.ok(parseItem(parsed().items[1], origin));
+  const modern = { ...(parsed().items[0] as object), link: origin + '/?open=ep:912' };
+  assert.ok(parseItem(modern, origin));
 });
 test('rejects changed bytes, method, path/query, headers, old and future timestamps, disabled or mismatched key',()=>{
   for(const change of [{body:Buffer.from(raw.toString().replace('2520','2521'))},{method:'GET'},{target:PATH+'?'},{target:PATH+'/'},{timestamp:'2026-12-08T12:15:01Z'},{signature:signature+'='},{keyId:'another'},{keyId:[keyId,keyId]}]) {
@@ -43,12 +46,13 @@ test('rejects invalid envelope ID, invalid UTF-8, array limits and unauthorized 
     assert.throws(()=>parseBatch(Buffer.from(JSON.stringify(bad))));
   }
   assert.throws(()=>parseBatch(Buffer.concat([raw.subarray(0,-1),Buffer.from([255,125])])));
+  assert.throws(() => parseBatch(Buffer.from(raw.toString().replace('"itemId":', '"itemId":"aqi_valid", "item\\u0049d":'))), { code: 'invalid_batch' });
 });
 test('projects only allowed fields and enforces exact origin, link type, numeric metrics and enumerated role',()=>{
-  const item=JSON.parse(raw.toString()).items[0];
+  const item={...JSON.parse(raw.toString()).items[0], link: origin + '/?open=ep:912'};
   for(const bad of [{...item,phone:'test'},{...item,link:origin+'.invalid/?open=task:1'},{...item,link:origin+'/?open=task:1&token=x'},{...item,link:'javascript:void(0)'},{...item,link:origin+'/?open=task:1#hash'},{...item,link:origin+'/?open=ops:5:2026-02-30'},{...item,metrics:{...item.metrics,guestName:'test'}},{...item,employee:{aqUserId:57,name:'test'}},{...item,metrics:{...item.metrics,plannedSec:-1}}]){
     assert.equal(parseItem(bad,origin),null);
   }
-  assert.equal(parseItem({...item,kind:'crew_on_air',itemId:'aqi_crew_on_air_demo',metrics:{airSec:1,role:'engineer'}},origin)?.metrics.role,'engineer');
+  assert.equal(parseItem({...item,kind:'crew_on_air',itemId:'aqi_crew_on_air_demo',metrics:{airSec:1,role:'engineer'}},origin),null);
   assert.equal(parseItem({...item,kind:'crew_on_air',itemId:'aqi_crew_on_air_demo',metrics:{airSec:1,role:'admin'}},origin),null);
 });

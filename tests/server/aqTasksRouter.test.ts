@@ -24,7 +24,7 @@ test('raw training endpoint preserves signed bytes, blocks duplicate headers and
       ingestCount++;
       expect(incoming.body).toEqual(body);
       authenticateBatch(incoming, policy);
-      return {batchId: 'fixture', accepted: 1, duplicate: 0, rejected: []};
+      return {batchId: 'fixture', accepted: 1, duplicates: 0, rejected: []};
     },
   }));
   const server = app.listen(0, '127.0.0.1');

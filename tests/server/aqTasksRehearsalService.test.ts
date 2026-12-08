@@ -109,7 +109,7 @@ async function exercise(postgresUrl?: string) {
 					employee: { aqUserId: 57 },
 					department: { aqId: 9 },
 					title: "مادة تدريب",
-					link: origin + "/?open=task:89",
+					link: origin + "/?open=ep:89",
 					metrics: { plannedSec: 0, actualSec: 8, delaySec: 2 },
 				},
 			],
@@ -138,7 +138,7 @@ async function exercise(postgresUrl?: string) {
 		const valid = await send(address, "training-a");
 		expect(valid.status).toBe(200);
 		const saved = await valid.json();
-		expect(saved).toMatchObject({ accepted: 1, duplicate: 0 });
+		expect(saved).toMatchObject({ accepted: 1, duplicates: 0 });
 		await stop(child);
 		child = launch("--training-only");
 		const replay = await send(await ready(child), "training-a");
