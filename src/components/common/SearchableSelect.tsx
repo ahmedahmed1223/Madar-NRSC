@@ -1,0 +1,58 @@
+import { useId, useState, type ComponentProps } from 'react';
+import { matchesQuery } from '../../shared/search';
+
+export type SearchableSelectOption = {
+  value: string;
+  label: string;
+  keywords?: string;
+  fixed?: boolean;
+  disabled?: boolean;
+};
+
+type SearchableSelectProps = Omit<ComponentProps<'select'>, 'children' | 'value' | 'onChange' | 'label'> & {
+  value: string;
+  onChange: (value: string) => void;
+  label: string;
+  options: readonly SearchableSelectOption[];
+};
+
+export function filterSelectOptions(options: readonly SearchableSelectOption[], input: string, value: string) {
+  const query = input.trim();
+  if (!query) return { options, hasMatchingChoice: true };
+  const matches = options.filter(option => !option.fixed && !option.disabled && matchesQuery(query, option.label, option.keywords));
+  const visible = new Set(matches.map(option => option.value));
+  return {
+    options: options.filter(option => option.fixed || option.value === value || visible.has(option.value)),
+    hasMatchingChoice: matches.length > 0,
+  };
+}
+
+/** Filter only the choices supplied by the caller, keeping a native select as the form control. */
+export function SearchableSelect({ options, label, value, onChange, disabled, id, className, ...props }: SearchableSelectProps) {
+  const [query, setQuery] = useState('');
+  const generatedId = useId();
+  const selectedId = id ?? generatedId;
+  const { options: visible, hasMatchingChoice } = filterSelectOptions(options, disabled ? '' : query, value);
+
+  return <div className="min-w-0 space-y-1.5">
+    {!disabled && <input
+      type="search"
+      aria-label={`بحث: ${label}`}
+      aria-controls={selectedId}
+      placeholder="ابحث في الخيارات"
+      autoComplete="off"
+      value={query}
+      onChange={event => setQuery(event.target.value)}
+      onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault(); }}
+      className="min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600"
+    />}
+    <select id={selectedId} {...props} disabled={disabled} className={`min-h-11 min-w-0 max-w-full ${className ?? ''}`}
+      value={value} onChange={event => {
+        setQuery('');
+        onChange(event.target.value);
+      }}>
+      {visible.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+    </select>
+    {!disabled && !hasMatchingChoice && <p role="status" className="text-xs text-slate-600">لا توجد خيارات مطابقة.</p>}
+  </div>;
+}

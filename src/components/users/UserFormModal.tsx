@@ -1,4 +1,5 @@
 import { FormPage } from '../common/FormPage';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { countLabel } from '../../shared/arabicPlural';
 import { Avatar } from '../common/Avatar';
 import React, { useState, useEffect } from 'react';
@@ -20,7 +21,7 @@ import { PermissionOverridesSection } from './PermissionOverridesSection';
 import { WorkflowAccessFields } from './WorkflowAccessFields';
 import { sameOverrides } from '../../services/permissionOverrides';
 import { workflowScopeError, type WorkflowDelegations, type WorkflowRoles } from '../../shared/workflowTracks';
-import { User as UserIcon, Mail, Phone, Shield, Briefcase, Building, MapPin, KeyRound, Check, Copy, RefreshCw } from 'lucide-react';
+import { User as UserIcon, Mail, Phone, Briefcase, KeyRound, Check, Copy, RefreshCw } from 'lucide-react';
 import { PasswordFeedback, PasswordVisibilityButton, usePasswordRules } from '../auth/PasswordFields';
 import { copyTextToClipboard } from '../../services/clipboard';
 
@@ -438,21 +439,14 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             <label htmlFor="user-form-modal-field-7" className="block text-xs font-bold text-slate-700 mb-1.5">
               الدور والصلاحية <span className="text-red-500">*</span>
             </label>
-            <div className="relative">
-              <Shield className="w-4 h-4 text-slate-500 absolute right-3 top-3" />
-              <select id="user-form-modal-field-7"
-                value={roleId}
-                disabled={!canEditMembership}
-                onChange={(e) => setRoleId(e.target.value)}
-                className="w-full text-xs pr-9 pl-3 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 font-bold text-slate-800"
-              >
-                {roles.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.nameAr}{r.isSystemRole ? '' : ' (دور مخصص)'}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <SearchableSelect id="user-form-modal-field-7" label="الدور والصلاحية"
+              key={userToEdit?.id ?? 'new-role'}
+              value={roleId}
+              disabled={!canEditMembership}
+              onChange={setRoleId}
+              options={roles.map(r => ({ value: r.id, label: r.nameAr + (r.isSystemRole ? '' : ' (دور مخصص)') }))}
+              className="w-full text-xs px-3 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 font-bold text-slate-800"
+            />
           </div>
 
           <div>
@@ -481,24 +475,22 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             <label htmlFor="user-form-modal-field-9" className="block text-xs font-bold text-slate-700 mb-1.5">
               القسم
             </label>
-            <div className="relative">
-              <Building className="w-4 h-4 text-slate-500 absolute right-3 top-3" />
-              <select id="user-form-modal-field-9" name="departmentId"
-                value={departmentId}
-                disabled={!canEditMembership}
-                onChange={(e) => setDepartmentId(e.target.value)}
-                aria-invalid={!!errors.departmentId}
-                aria-describedby={errors.departmentId ? 'user-department-error' : undefined}
-                className="w-full text-xs pr-9 pl-3 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500"
-              >
-                <option value="">اختر القسم</option>
-                {departmentOptions.map((dept) => (
-                  <option key={dept.id} value={dept.id}>
-                    {departmentOptionLabel(dept, allDepartments(), stations, staff)}{dept.archived ? ' (مؤرشف)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <SearchableSelect id="user-form-modal-field-9" name="departmentId" label="القسم"
+              key={JSON.stringify([userToEdit?.id, stationId])}
+              value={departmentId}
+              disabled={!canEditMembership}
+              onChange={setDepartmentId}
+              aria-invalid={!!errors.departmentId}
+              aria-describedby={errors.departmentId ? 'user-department-error' : undefined}
+              options={[
+                { value: '', label: 'اختر القسم', fixed: true },
+                ...departmentOptions.map(dept => ({
+                  value: dept.id,
+                  label: departmentOptionLabel(dept, departments, stations, staff) + (dept.archived ? ' (مؤرشف)' : ''),
+                })),
+              ]}
+              className="w-full text-xs px-3 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500"
+            />
             {errors.departmentId && <p id="user-department-error" className="mt-1 text-xs text-red-700">{errors.departmentId}</p>}
           </div>
 
@@ -506,25 +498,20 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             <label htmlFor="user-form-modal-station" className="block text-xs font-bold text-slate-700 mb-1.5">
               المحطة
             </label>
-            <div className="relative">
-              <MapPin className="w-4 h-4 text-slate-500 absolute right-3 top-3" />
-              <select id="user-form-modal-station" name="stationId"
-                value={stationId}
-                disabled={saving || !canEditStation}
-                aria-invalid={!!errors.stationId}
-                aria-describedby="user-form-station-hint"
-                onChange={(e) => changeStation(e.target.value)}
-                className="w-full text-xs pr-9 pl-3 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500"
-              >
-                <option value="">بدون محطة (إدارة مركزية)</option>
-                {stationId && !stations.some((s) => s.id === stationId) && <option value={stationId}>محطة محذوفة</option>}
-                {stations.map((station) => (
-                  <option key={station.id} value={station.id}>
-                    {station.name}{station.isMain ? ' (الرئيسية)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <SearchableSelect id="user-form-modal-station" name="stationId" label="المحطة"
+              key={userToEdit?.id ?? 'new-station'}
+              value={stationId}
+              disabled={saving || !canEditStation}
+              aria-invalid={!!errors.stationId}
+              aria-describedby="user-form-station-hint"
+              onChange={changeStation}
+              options={[
+                { value: '', label: 'بدون محطة (إدارة مركزية)', fixed: true },
+                ...(stationId && !stations.some(station => station.id === stationId) ? [{ value: stationId, label: 'محطة محذوفة' }] : []),
+                ...stations.map(station => ({ value: station.id, label: station.name + (station.isMain ? ' (الرئيسية)' : '') })),
+              ]}
+              className="w-full text-xs px-3 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500"
+            />
             <p id="user-form-station-hint" role={errors.stationId ? 'alert' : undefined} className={`text-2xs mt-1 ${errors.stationId ? 'font-semibold text-rose-700' : 'text-slate-600'}`}>
               {errors.stationId || (!canEditStation ? 'يغيّر تعيين المحطة مسؤول مخوّل.' : isOwnAccount ? 'يمكنك اختيار محطة ضمن نطاق صلاحياتك الحالي.' : 'تُنسب إليها أعمال الحساب في التكليفات.')}
             </p>

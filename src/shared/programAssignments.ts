@@ -1,7 +1,12 @@
 import type { Program, User } from '../types';
+import { isPresenterAccount } from './onair';
 import { departmentIdOf } from './departments';
 
 export type ProgramAssignment = 'LATER' | 'NONE' | 'ASSIGNED';
+
+export function isProgramPresenterAccount(user: User): boolean {
+  return user.isActive !== false && !user.deletedAt && isPresenterAccount(user);
+}
 
 export function isProgramProducerAccount(user: User): boolean {
   return user.isActive !== false && !user.deletedAt &&

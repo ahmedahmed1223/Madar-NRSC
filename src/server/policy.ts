@@ -1,6 +1,6 @@
 import { readsStationActivity } from './stationAudit';
 import { isProductionDuty } from '../shared/productionDuties';
-import { isProgramProducerAccount, programAssignmentsError } from '../shared/programAssignments';
+import { isProgramPresenterAccount, isProgramProducerAccount, programAssignmentsError } from '../shared/programAssignments';
 import { programClassificationError } from '../shared/programClassification';
 import { announcementCanRead } from '../shared/announcements';
 import { mayHandleDepartmentRequest, mayReadDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
@@ -895,9 +895,26 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (denied || !after) return denied;
     const invalid = programClassificationError(after) || programAssignmentsError(after);
     if (invalid) return invalid;
+    const settings = list?.('settings')[0];
+    const lookup = (collection: CollectionName, id: string) => collection === 'settings' && id === 'singleton'
+      ? settings : list?.(collection).find(row => row.id === id);
+    const has = (value: unknown) => value !== undefined && value !== null && value !== '';
+    if ((after.presenterAssignment === 'ASSIGNED' || has(after.presenterName) || has(after.presenterId)) &&
+        (!before || before.presenterName !== after.presenterName || (before.presenterId || '') !== (after.presenterId || ''))) {
+      const user = lookup('users', after.presenterId);
+      if (!user || !isProgramPresenterAccount(user) || !canRead(auth, 'users', user, lookup) ||
+          !stationBindingVisible(auth, user.stationId, settings) || user.fullName !== after.presenterName) {
+        return 'اختر مذيعًا نشطًا من الموظفين المتاحين.';
+      }
+    }
+    if (has(after.studioName) && before?.studioName !== after.studioName &&
+        !list?.('resources').some(resource => resource.name === after.studioName && resource.kind === 'STUDIO' &&
+          resource.isActive !== false && !resource.deletedAt && canRead(auth, 'resources', resource, lookup))) {
+      return 'اختر استديو نشطًا من الموارد المتاحة.';
+    }
     if (after.producerAssignment !== 'ASSIGNED' ||
       (before && (before.producerId || '') === (after.producerId || '') && before.producerName === after.producerName)) return null;
-    const producer = list?.('users').find(user => user.id === after.producerId);
+    const producer = lookup('users', after.producerId);
     return producer && isProgramProducerAccount(producer) && canRead(auth, 'users', producer) && producer.fullName === after.producerName
       ? null : 'اختر منتجًا نشطًا من الحسابات المتاحة.';
   },
