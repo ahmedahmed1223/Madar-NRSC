@@ -3,18 +3,41 @@ import { NewsroomDatabase } from '../../src/server/db';
 import { executeScheduledWrites } from '../../src/server/scheduledBusinessWrites';
 import { createTestServer, loginAgent } from '../helpers';
 
-it('escalates only new opted-in unacknowledged urgent assignments once to the current scoped lead', async () => {
-  const server = await createTestServer();
-  const clock = new Date('2026-10-11T20:58:00.000Z'); // Gaza: 23:58; next evaluation crosses midnight.
-  vi.useFakeTimers({ toFake: ['Date'], now: clock });
+it('keeps an actual urgent assignment unqueued when escalation is not configured', async () => {
   vi.stubEnv('MADAR_RECEIPT_ESCALATION', '');
+  const server = await createTestServer();
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const assignee = server.db.getRow('users', 'usr-3')!;
+    server.db.writeRow('users', assignee.id, { ...assignee.d, stationId: 'gaza', departmentId: 'newsroom' }, assignee.p, null);
+    const result = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
+      c: 'tasks', op: 'upsert', id: 'default-off-task', d: { id: 'default-off-task', title: 'default-off-task',
+        status: 'TODO', assigneeId: 'usr-3', priority: 'CRITICAL', departmentId: 'newsroom', stationId: 'gaza' },
+    }] }).expect(200);
+    expect(result.body.results[0].ok, result.body.results[0].message).toBe(true);
+    expect(server.db.listCollection('notifications').some(row => row.d.linkUrl === '/tasks/default-off-task')).toBe(true);
+    expect(server.db.getMeta('receipt-escalation-queue.v1')).toBeFalsy();
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 6 * 60_000 });
+    executeScheduledWrites(server.db, { job: 'workReminders' });
+    expect(server.db.listCollection('notifications').filter(row => row.d.inAppOnly)).toEqual([]);
+  } finally { vi.useRealTimers(); server.close(); vi.unstubAllEnvs(); }
+});
+
+it('escalates only opted-in unacknowledged urgent assignments once to the current scoped lead', async () => {
+  const station = 'gaza';
+  const departmentId = 'newsroom';
+  // PostgreSQL dispatch authenticates inside a native worker with a real wall clock
+  // and the startup environment, not this Vitest worker's later timer/env state.
+  vi.stubEnv('MADAR_RECEIPT_ESCALATION', JSON.stringify([{ kind: 'assignment', stationId: station, departmentId, graceMinutes: 5 }]));
+  const server = await createTestServer();
+  const postgres = server.db.engine === 'postgresql';
+  const clock = postgres ? Date.now() : Date.parse('2026-10-11T20:58:00.000Z'); // Gaza: 23:58 and crosses midnight.
+  if (!postgres) vi.useFakeTimers({ toFake: ['Date'], now: clock });
   try {
     const admin = await loginAgent(server.app, 'admin@akhbar.tv');
     const worker = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const station = 'gaza';
-    const departmentId = 'newsroom';
     const settings = server.db.getRow('settings', 'singleton')!;
-    server.db.writeRow('settings', settings.id, { ...settings.d, defaultTimezone: 'Asia/Gaza' }, settings.p, null);
+    server.db.writeRow('settings', settings.id, { ...settings.d, defaultTimezone: postgres ? 'UTC' : 'Asia/Gaza' }, settings.p, null);
     for (const [id, stationId] of [['usr-1', 'beirut'], ['usr-2', station], ['usr-3', station]]) {
       const user = server.db.getRow('users', id)!;
       server.db.writeRow('users', id, { ...user.d, stationId, departmentId }, user.p, null);
@@ -23,21 +46,23 @@ it('escalates only new opted-in unacknowledged urgent assignments once to the cu
       const result = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
         c: 'tasks', op: 'upsert', id, d: { id, title: id, status: 'TODO', assigneeId: 'usr-3', priority: 'CRITICAL', departmentId, stationId: station },
       }] }).expect(200);
-      expect(result.body.results[0]).toMatchObject({ ok: true });
+      expect(result.body.results[0].ok, result.body.results[0].message).toBe(true);
       const notice = server.db.listCollection('notifications').find(row => row.d.linkUrl === `/tasks/${id}` && row.d.userId === 'usr-3');
       expect(notice).toBeDefined();
       return notice!.id;
     };
-    await task('old-urgent-no-backlog');
-    vi.stubEnv('MADAR_RECEIPT_ESCALATION', JSON.stringify([{ kind: 'assignment', stationId: station, departmentId, graceMinutes: 5 }]));
     const acknowledged = await task('new-urgent-acknowledged');
     await worker.post(`/api/v1/notifications/${acknowledged}/acknowledge`).set('X-NRCS-Client', 'web').send({}).expect(200);
     await task('new-urgent-reassigned');
     const moved = server.db.getRow('tasks', 'new-urgent-reassigned')!;
     server.db.writeRow('tasks', moved.id, { ...moved.d, assigneeId: 'usr-2' }, moved.p, null);
     await task('new-urgent-awaiting-receipt');
+    const evaluation = postgres ? Date.now() + 6 * 60_000 : clock + 5 * 60_000;
+    const from = new Date(evaluation - 30 * 60_000).toISOString();
+    const until = new Date(evaluation + 30 * 60_000).toISOString();
     const roster = (id: string, userId: string) => server.db.writeRow('roster', id, {
-      id, departmentId, userId, date: '2026-10-11', shift: 'NIGHT', isLead: true, startTime: '22:00', endTime: '06:00',
+      id, departmentId, userId, date: postgres ? from.slice(0, 10) : '2026-10-11', shift: 'NIGHT', isLead: true,
+      startTime: postgres ? from.slice(11, 16) : '22:00', endTime: postgres ? until.slice(11, 16) : '06:00',
     }, 0, null);
     roster('outside-station-lead', 'usr-1');
     const run = () => executeScheduledWrites(server.db, { job: 'workReminders' });
@@ -45,12 +70,11 @@ it('escalates only new opted-in unacknowledged urgent assignments once to the cu
     run();
     expect(notices()).toEqual([]);
     roster('new-on-duty-lead', 'usr-2');
-    vi.setSystemTime(new Date(clock.getTime() + 5 * 60_000));
+    vi.useFakeTimers({ toFake: ['Date'], now: evaluation });
     run();
     expect(notices()).toMatchObject([{ d: { userId: 'usr-2', linkUrl: '/tasks/new-urgent-awaiting-receipt', inAppOnly: true } }]);
     run();
     expect(notices()).toHaveLength(1);
-    const postgres = server.db.engine === 'postgresql';
     const { postgresSchema, postgresUrl, storedSecrets } = server.config.database;
     server.db.close();
     const reopened = new NewsroomDatabase(server.dir,

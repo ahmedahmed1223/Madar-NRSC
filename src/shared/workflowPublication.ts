@@ -40,7 +40,10 @@ export function assignmentTemplate(template: WorkflowTemplate): WorkflowTemplate
 export function stampWorkflowPublication(before: WorkflowTemplate | null, after: WorkflowTemplate, actor: Pick<User, 'id'>, now: string): WorkflowTemplate {
   const { publishRequested, published: _clientSnapshot, ...fields } = after;
   const previous = before ? publishedWorkflow(before) : undefined;
-  if (!after.drafting && !before?.drafting && !publishRequested) return fields;
+  // Legacy clients can still create an initial v1, or change metadata such as
+  // archive state. They cannot rewrite existing v1 content without publishing.
+  if (!after.drafting && !before?.drafting && !publishRequested &&
+      (!before || (!before.published && JSON.stringify(previous) === JSON.stringify(draftSnapshot(after, 1))))) return fields;
   const published = publishRequested ? { ...draftSnapshot(after, (previous?.version ?? 0) + 1), at: now, byId: actor.id } : previous;
   return { ...fields, track: before ? templateScope(before) : templateScope(after), drafting: true, published };
 }

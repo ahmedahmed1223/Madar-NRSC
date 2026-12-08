@@ -3,6 +3,8 @@ import { downloadCsv } from "../../services/csvExport";
 import { exportDocument } from "../../services/documents/exportDoc";
 import { ApiError } from "../../services/http";
 import {
+	formatTaskReportDate,
+	formatTaskReportDuration,
 	sameTaskExportScope,
 	taskExceptionLabels,
 	taskExportDocument,
@@ -34,23 +36,6 @@ const field =
 const button =
 	"min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60";
 const count = new Intl.NumberFormat("ar");
-function renderDate(value: string, zone: string) {
-	return new Intl.DateTimeFormat("ar", {
-		calendar: "gregory",
-		timeZone: zone,
-		dateStyle: "medium",
-		timeStyle: "short",
-	}).format(new Date(value));
-}
-
-function duration(seconds: number | null) {
-	if (seconds === null) return "غير متاح";
-	return seconds === 0
-		? "٠ ثانية"
-		: seconds < 60
-			? `${new Intl.NumberFormat("ar", { maximumFractionDigits: 1 }).format(seconds)} ثانية`
-			: `${new Intl.NumberFormat("ar", { maximumFractionDigits: 1 }).format(seconds / 60)} دقيقة`;
-}
 
 export function OperationalTaskReport({
 	stations,
@@ -326,7 +311,7 @@ function TaskReportResults({
 	const timing = report.completedTiming;
 	const warning = taskReportWarning(report, threshold);
 	const overLimit = new Set(warning?.overdueIds);
-	const format = (value: string) => renderDate(value, report.timeZone);
+	const format = (value: string) => formatTaskReportDate(value, report.timeZone);
 	return (
 		<div className="space-y-4 border-t border-slate-200 pt-3">
 			<div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
@@ -443,6 +428,9 @@ function TaskReportResults({
 									{row.title}
 								</a>
 								<div className="flex flex-wrap items-center gap-1.5 text-xs">
+									<span className="text-slate-700">
+										الحالة: <strong>{TASK_STATUS_LABELS[row.stage]}</strong>
+									</span>
 									{row.flags.map((flag) => (
 										<span
 											key={flag}
@@ -531,10 +519,10 @@ function TaskReportResults({
 											{label}
 										</th>
 										<td className="p-2 text-slate-700">
-											{duration(values.p50)}
+											{formatTaskReportDuration(values.p50)}
 										</td>
 										<td className="p-2 text-slate-700">
-											{duration(values.p95)}
+											{formatTaskReportDuration(values.p95)}
 										</td>
 									</tr>
 								))}

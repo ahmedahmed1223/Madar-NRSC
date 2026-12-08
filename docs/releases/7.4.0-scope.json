@@ -635,6 +635,26 @@
       "id": "W14-G08-representative-sweep",
       "workingStatus": "staging",
       "acceptanceEvidence": null
+    },
+    {
+      "id": "T01-count-provenance-prefilter",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T07-legacy-publication-and-cycle-validation",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "C05-role-scoped-task-export-parity",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "W03-notification-peek-snapshot-and-identity",
+      "workingStatus": "blocked",
+      "acceptanceEvidence": null
     }
   ],
   "requiredCaseGroups": [

@@ -127,7 +127,15 @@ export function templateError(t: WorkflowTemplate): string | null {
       if (step.checklist.some((item) => typeof item !== 'string' || !item.trim() || item.length > 200)) return 'بند قائمة التحقق مطلوب وبحد أقصى 200 حرف';
     }
   }
-  return stepExecutionRulesError(t.steps);
+  // In the template preview/editor, an omitted dependency list keeps legacy sequence
+  // order; an explicit [] makes the step independent. Validate that same graph,
+  // without rewriting any draft or changing the execution rules of existing cards.
+  const graphSteps = t.steps.some(step => step.dependencies !== undefined)
+    ? t.steps.map((step, index) => step.dependencies !== undefined ? step : {
+      ...step, dependencies: t.steps.slice(0, index).map(previous => ({ stepId: previous.id, threshold: 'DONE' as const })),
+    })
+    : t.steps;
+  return stepExecutionRulesError(graphSteps);
 }
 
 /** Who may change templates: supervisors who create assignments. */
@@ -136,6 +144,14 @@ export function templateChangeError(before: WorkflowTemplate | null, after: Work
   if (before && templateScope(before) !== templateScope(after)) return 'لا يمكن تغيير مسار قالب محفوظ';
   if (after?.deletedAt) return null;
   if (!before && after.builtIn) return 'القوالب الجاهزة تأتي مع المنصة';
+  if (before && !before.archived && after.archived === true &&
+      (after.publishRequested === undefined || after.publishRequested === false)) {
+    // Let supervisors retire pre-validation templates, but never edit or republish
+    // a cyclic graph through an archive request. updatedAt is server-stamped.
+    const ignored = new Set(['archived', 'updatedAt', 'publishRequested']);
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)] as (keyof WorkflowTemplate)[]);
+    if ([...keys].every(key => ignored.has(key) || JSON.stringify(before[key]) === JSON.stringify(after[key]))) return null;
+  }
   return templateError(after);
 }
 

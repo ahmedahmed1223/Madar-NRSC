@@ -78,6 +78,22 @@ describe("exact-scope task report export", () => {
 		expect(output).not.toContain("/tasks/a");
 	});
 
+	it("keeps distinct Arabic row states when the exception badge is the same", () => {
+		const data = structuredClone(report);
+		const overdue = { ...data.report.exceptions.rows[0], flags: ["overdue" as const] };
+		data.report.exceptions.rows = [
+			{ ...overdue, title: "مهمة أولى", stage: "TODO" },
+			{ ...overdue, title: "مهمة ثانية", stage: "IN_PROGRESS" },
+		];
+		const csv = toCsv(taskExportRows(data, "غزة"));
+		const html = renderHtml(taskExportDocument(data, "غزة"));
+		expect(csv).toContain('"مهمة أولى","مطلوبة","متأخرة"');
+		expect(csv).toContain('"مهمة ثانية","قيد التنفيذ","متأخرة"');
+		expect(html).toMatch(/مهمة أولى<\/td><td[^>]*>مطلوبة<\/td><td[^>]*>متأخرة/);
+		expect(html).toMatch(/مهمة ثانية<\/td><td[^>]*>قيد التنفيذ<\/td><td[^>]*>متأخرة/);
+		expect(csv).not.toContain("IN_PROGRESS");
+	});
+
 	it("authorizes only the still-equal projection, ignoring the clock tick but never scope or changed rows", () => {
 		const fresh = structuredClone(report);
 		fresh.report.asOf = "2026-12-08T07:01:00Z";
