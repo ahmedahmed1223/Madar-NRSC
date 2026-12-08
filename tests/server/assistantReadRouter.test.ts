@@ -9,10 +9,16 @@ const withWeb = (
 ) => agent.post(endpoint).set("X-NRCS-Client", "web").send(body);
 const askTasks = { question: "مهامي اليوم" };
 
-it("has no endpoint by default even for a signed-in employee", async () => {
+it("advertises disabled without opening the answer endpoint by default", async () => {
 	const { app, close } = await createTestServer();
 	try {
+		await request(app).get(endpoint).expect(401);
 		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const availability = await editor
+			.get(endpoint)
+			.expect(200)
+			.expect("Cache-Control", "no-store");
+		expect(availability.body).toEqual({ success: true, available: false });
 		await withWeb(editor, askTasks).expect(404);
 	} finally {
 		close();
