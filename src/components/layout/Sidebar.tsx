@@ -9,6 +9,7 @@ import { dataStore } from '../../services/dataStore';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import React, { useEffect, useRef, useState } from 'react';
+import { SimpleMenuEditor } from './SimpleMenuEditor';
 import { NAV_SECTIONS, defaultFolded, sectionOfScreen, sectionOrderFor, type NavSectionId } from '../../shared/navigation';
 
 interface NavItem {
@@ -339,6 +340,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     catch { return 'professional'; }
   })();
   function changeNavigationMode(mode: NavigationMode) {
+    setEditorKey(null);
     setNavigationChoices(current => ({ ...current, [navigationModeKey]: mode }));
     try { localStorage.setItem(navigationModeKey, mode); } catch { /* Applies in this app session. */ }
   }
@@ -351,14 +353,48 @@ export const Sidebar: React.FC<SidebarProps> = ({
     entries: NAV_SECTIONS[id].items.map((item) => ITEMS[item]).filter(Boolean),
   }));
 
-  const navButton = (item: NavItem) => {
-    const Icon = item.icon;
-    const isActive =
+  const shortcutKey = navigationModeKey + ':shortcuts-v1';
+  const customizeTrigger = useRef<HTMLButtonElement>(null);
+  const [editorKey, setEditorKey] = useState<string | null>(null);
+  const [shortcutChoices, setShortcutChoices] = useState<Record<string, string[] | null>>({});
+  const [shortcutNoticeKey, setShortcutNoticeKey] = useState<string | null>(null);
+  useEffect(() => {
+    if ((isSmallScreen && !isMobileOpen) || isCollapsed) setEditorKey(null);
+  }, [isSmallScreen, isMobileOpen, isCollapsed]);
+  const available = navGroups.flatMap(group => group.entries).filter(item => canSeeNav(item.id));
+  const allowed = new Map(available.map(item => [item.id, item]));
+  const defaultShortcuts = available.filter(item => SIMPLE_NAV_ITEMS.has(item.id)).map(item => item.id);
+  const storedShortcuts = Object.hasOwn(shortcutChoices, shortcutKey) ? shortcutChoices[shortcutKey] : (() => {
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(shortcutKey) ?? 'null');
+      return Array.isArray(raw) ? [...new Set(raw.filter((id): id is string => typeof id === 'string'))] : null;
+    } catch { return null; }
+  })();
+  const shortcutIds = storedShortcuts?.filter(id => allowed.has(id)) ?? null;
+  const editingShortcuts = !!currentUser && simpleNavigation && !isCollapsed && editorKey === shortcutKey;
+  const closeShortcuts = () => {
+    setEditorKey(null);
+    requestAnimationFrame(() => customizeTrigger.current?.focus());
+  };
+  function saveShortcuts(items: string[] | null) {
+    setShortcutChoices(current => ({ ...current, [shortcutKey]: items }));
+    try {
+      if (items === null) localStorage.removeItem(shortcutKey);
+      else localStorage.setItem(shortcutKey, JSON.stringify(items));
+      setShortcutNoticeKey(null);
+    } catch { setShortcutNoticeKey(shortcutKey); }
+    closeShortcuts();
+  }
+  const isCurrentItem = (item: NavItem) =>
       activeIdentifier === item.id ||
       (item.id === 'news' && ['news_list', 'news_create', 'news_edit', 'news-editor'].includes(activeIdentifier)) ||
       (item.id === 'episodes' && activeIdentifier === 'episode-workspace') ||
       (item.id === 'programs' && ['program-detail', 'program_detail'].includes(activeIdentifier)) ||
       (item.id === 'settings' && ['database', 'alerts', 'work-log-settings'].includes(activeIdentifier));
+  const currentUnpinned = shortcutIds && available.find(item => !shortcutIds.includes(item.id) && isCurrentItem(item));
+  const navButton = (item: NavItem) => {
+    const Icon = item.icon;
+    const isActive = isCurrentItem(item);
     return (
       <button
         key={item.id}
@@ -461,13 +497,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {mode === 'simple' ? 'مبسّط' : 'احترافي'}
         </button>)}
       </div>}
-      {!isCollapsed && simpleNavigation && <p className="px-3 pt-2 text-xs leading-5 text-slate-300">
-        اختر «احترافي» لإظهار بقية أقسامك.
-      </p>}
+      {!isCollapsed && simpleNavigation && !editingShortcuts && <div className="px-3 pt-2 text-xs leading-5 text-slate-300">
+        {currentUser && <button ref={customizeTrigger} type="button" onClick={() => setEditorKey(shortcutKey)}
+          className="min-h-11 w-full rounded-md border border-slate-700 px-2 text-start text-xs font-semibold text-white hover:bg-slate-800 lg:pointer-fine:min-h-9">
+          تخصيص القائمة المبسّطة
+        </button>}
+        {shortcutNoticeKey === shortcutKey && <p role="status">تُطبَّق التغييرات الآن، لكن حفظها على هذا الجهاز غير متاح.</p>}
+      </div>}
       {/* Navigation List */}
       <nav className="flex-1 overflow-y-auto overscroll-contain py-2 px-2 space-y-0.5" aria-label="التنقل">
+        {editingShortcuts ? <SimpleMenuEditor key={shortcutKey} options={available} defaults={defaultShortcuts}
+          initial={shortcutIds} save={saveShortcuts} cancel={closeShortcuts} /> : <>
         {canSeeNav('dashboard') && navButton(ITEMS.dashboard)}
-        {navGroups.map((group) => {
+        {simpleNavigation && shortcutIds !== null ? <>
+          <div role="group" aria-label="اختصاراتي" className="space-y-0.5">
+            {!isCollapsed && <p className="px-2 pt-2 text-xs font-semibold text-slate-300">اختصاراتي</p>}
+            {shortcutIds.map(id => navButton(allowed.get(id)!))}
+            {!shortcutIds.length && !isCollapsed && <p className="px-2 py-2 text-xs text-slate-300">أضف الصفحات التي تستخدمها من «تخصيص القائمة».</p>}
+          </div>
+          {currentUnpinned && <div role="group" aria-label="الصفحة الحالية" className="border-t border-slate-800 pt-1">{navButton(currentUnpinned)}</div>}
+        </> : navGroups.map((group) => {
           const items = group.entries.filter((item) => canSeeNav(item.id) && (!simpleNavigation || SIMPLE_NAV_ITEMS.has(item.id) || item.id === activeIdentifier));
           if (!items.length) return null;
           // The section of the open screen never hides it.
@@ -503,6 +552,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           );
         })}
+        </>}
       </nav>
 
       {/* Footer: organisation, build version and live connection state */}
