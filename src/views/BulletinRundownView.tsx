@@ -10,6 +10,7 @@ import { AR, countLabel } from '../shared/arabicPlural';
 import { stationTimeZone } from '../shared/dates';
 import { stationsOf } from '../shared/stations';
 import { ReadinessPanel } from '../components/bulletins/ReadinessPanel';
+import { WorkspaceAssistant } from '../components/workspace/WorkspaceAssistant';
 import { ProductionFollowUp } from '../components/common/ProductionFollowUp';
 import { AssignmentForm } from '../components/bulletins/AssignmentForm';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
@@ -50,6 +51,7 @@ import {
 } from 'lucide-react';
 import type { NewsItem, RundownSegment, User } from '../types';
 import { apiService } from '../services/api';
+import { navigateTo } from '../services/uiEvents';
 import { ProductionNameField } from '../components/common/ProductionNameField';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
@@ -249,6 +251,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
     }
     onEditOpened?.();
   }, [bulletin, canManage, editOnOpen, onEditOpened]);
+
+  const hasBulletin = Boolean(bulletin);
+  useEffect(() => {
+    if (hasBulletin && window.location.hash === '#bulletin-readiness') openReadiness();
+  }, [hasBulletin, bulletinId]);
 
   if (!bulletin || !timing) {
     return (
@@ -544,6 +551,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
           <ListChecks className="size-4" aria-hidden /> جاهزية النشرة
           <span className="text-xs font-medium text-slate-700">{!air.length ? 'بانتظار القصص' : canExportAir ? 'لا موانع مسجلة' : 'تحتاج متابعة'}</span>
         </button>
+        <WorkspaceAssistant key={currentUser.id + ':' + bulletin.id} bulletinId={bulletin.id}
+          showTaskSuggestion={false} onNavigate={(path) => {
+            if (path === `/bulletins/${encodeURIComponent(bulletin.id)}#bulletin-readiness`) openReadiness();
+            else navigateTo.emit(path);
+          }} />
         <button type="button" aria-expanded={toolsOpen} aria-controls="rundown-tools"
           onClick={() => setToolsOpen(!toolsOpen)}
           className="flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 lg:hidden">

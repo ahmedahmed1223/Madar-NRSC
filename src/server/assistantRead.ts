@@ -11,13 +11,14 @@ import { isTaskClosed, normalizeTaskStatus } from "../shared/taskWorkflow";
 import type { EditorialTask } from "../types";
 import { previewAssistantAchievement } from "./assistantAchievementPreview";
 import { answerAssistantGuide, assistantGuideQuery } from "./assistantGuide";
+import { answerBulletinReadiness } from "./assistantBulletinReadiness";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
 import { moduleAllowed } from "./moduleAccess";
 import { handoverTarget, handoverVisible } from "./shiftHandovers";
 import type { SyncService } from "./sync";
 
-type ReadIntent = "my-tasks-today" | "handover-summary";
+type ReadIntent = "my-tasks-today" | "handover-summary" | "bulletin-readiness";
 const PAGE_SIZE = 100;
 const MAX_PAGES = 5;
 const MAX_FACTS = 30;
@@ -39,6 +40,9 @@ function intentFor(
 			return "my-tasks-today";
 		case "لخص تسليم الوردية":
 			return "handover-summary";
+		case "ما الذي ينقص هذه النشرة":
+		case "افحص جاهزية النشرة":
+			return "bulletin-readiness";
 		case "جهز مسودة إنجاز":
 			return "achievement-draft";
 	}
@@ -187,13 +191,17 @@ function handover(db: NewsroomDatabase, auth: AuthContext, id: unknown) {
  */
 export function answerMadarAssistant(
 	db: NewsroomDatabase,
-	sync: Pick<SyncService, "collectionPage">,
+	sync: Pick<
+		SyncService,
+		"collectionPage" | "collectionContext" | "collectionReferences"
+	>,
 	auth: AuthContext,
 	input: {
 		question: unknown;
 		handoverId?: unknown;
 		taskId?: unknown;
 		templateId?: unknown;
+		bulletinId?: unknown;
 	},
 	now = Date.now(),
 ) {
@@ -202,6 +210,8 @@ export function answerMadarAssistant(
 			return todayTasks(db, sync, auth, now);
 		case "handover-summary":
 			return handover(db, auth, input.handoverId);
+		case "bulletin-readiness":
+			return answerBulletinReadiness(db, sync, auth, input.bulletinId, now);
 		case "achievement-draft":
 			return previewAssistantAchievement(
 				db,

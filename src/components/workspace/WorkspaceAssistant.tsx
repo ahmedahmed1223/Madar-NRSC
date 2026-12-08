@@ -8,11 +8,13 @@ import {
 	workspaceAssistantAvailable,
 	workspaceAssistantFailure,
 } from "../../services/workspaceAssistant";
+import { durationWords } from "../../shared/bulletinReadiness";
 import { formatDay } from "../../shared/dateFormat";
 import { shiftName } from "../../shared/roster";
 
 const name = "مساعد مساحة العمل";
 const taskQuestion = "مهامي اليوم";
+const bulletinQuestion = "ما الذي ينقص هذه النشرة؟";
 const handoverQuestion = "لخّص تسليم الوردية";
 const achievementQuestion = "جهّز مسودة إنجاز";
 const messages: Record<WorkspaceAssistantFailure, string> = {
@@ -202,12 +204,75 @@ function Facts({
 						: "لا يوجد إكمال مؤكّد قابل للربط لهذه المهمة. لم يُسجّل أي إنجاز."}
 				</p>
 			);
+		case "bulletin-readiness":
+			return (
+				<div className="min-w-0 space-y-3 text-sm text-slate-700">
+					<h3 className="text-base font-bold text-slate-900">جاهزية النشرة</h3>
+					<p>
+						تعرض النتيجة الفقرات المحفوظة ومصادرها المتاحة لحسابك فقط. للمراجعة
+						فقط، ولا يُعدّ اعتمادًا للبث.
+					</p>
+					<dl className="grid gap-2 border-y border-slate-200 py-2 sm:grid-cols-2">
+						<div>
+							<dt className="font-semibold">التقدير الأساسي للفقرات المتاحة</dt>
+							<dd className="tabular-nums">
+								{durationWords(answer.timing.estimatedSeconds)}
+							</dd>
+						</div>
+						<div>
+							<dt className="font-semibold">المدة المخططة للنشرة</dt>
+							<dd className="tabular-nums">
+								{durationWords(answer.timing.plannedSeconds)}
+							</dd>
+						</div>
+					</dl>
+					{answer.issues.length ? (
+						<ul
+							className="divide-y divide-slate-200"
+							aria-label="ملاحظات الفقرات المتاحة"
+						>
+							{answer.issues.map((issue) => (
+								<li
+									key={`${issue.severity}:${issue.code}:${issue.message}`}
+									className="flex flex-wrap items-baseline gap-x-2 py-2"
+								>
+									<span
+										className={
+											issue.severity === "blocker"
+												? "font-semibold text-rose-700"
+												: "font-semibold text-amber-800"
+										}
+									>
+										{issue.severity === "blocker" ? "مانع" : "تنبيه"}
+									</span>
+									<span className="break-words">{issue.message}</span>
+									{issue.count > 1 && (
+										<span className="tabular-nums">({issue.count})</span>
+									)}
+								</li>
+							))}
+						</ul>
+					) : (
+						<p>
+							{answer.visibleStoryCount
+								? "لم تظهر نواقص في الفقرات والمصادر المتاحة."
+								: "لا توجد فقرات مدرجة ومتاحة لحسابك."}
+						</p>
+					)}
+					{link(
+						answer.source.path,
+						`فتح لوحة الجاهزية: ${answer.source.title}`,
+					)}
+				</div>
+			);
 		case "context-required":
 			return (
 				<p className="text-sm text-slate-700">
 					{answer.intent === "achievement-draft"
 						? "افتح مهمة مكتملة ومسندة إليك أولًا لإعداد معاينة الإنجاز."
-						: "افتح تسليم وردية منشورًا أولًا، ثم اطلب ملخصه من داخل التسليم."}
+						: answer.intent === "bulletin-readiness"
+							? "افتح النشرة أولًا واطلب فحص الجاهزية من داخلها."
+							: "افتح تسليم وردية منشورًا أولًا، ثم اطلب ملخصه من داخل التسليم."}
 				</p>
 			);
 		case "guide-results":
@@ -245,11 +310,13 @@ function Facts({
 /** Render only with confirmed server capability. Context IDs must come from authorized loaded rows. */
 export function WorkspaceAssistant({
 	handoverId,
+	bulletinId,
 	taskId,
 	showTaskSuggestion = true,
 	onNavigate,
 }: {
 	handoverId?: string;
+	bulletinId?: string;
 	taskId?: string;
 	showTaskSuggestion?: boolean;
 	onNavigate: (path: string) => void;
@@ -311,7 +378,7 @@ export function WorkspaceAssistant({
 		try {
 			const result = await askWorkspaceAssistant(
 				trimmed,
-				{ handoverId, taskId, templateId },
+				{ handoverId, bulletinId, taskId, templateId },
 				controller.signal,
 			);
 			if (!controller.signal.aborted) setAnswer(result);
@@ -331,9 +398,11 @@ export function WorkspaceAssistant({
 	if (!available && !open) return null;
 	const suggested = handoverId
 		? handoverQuestion
-		: taskId
-			? achievementQuestion
-			: taskQuestion;
+		: bulletinId
+			? bulletinQuestion
+			: taskId
+				? achievementQuestion
+				: taskQuestion;
 	return (
 		<div className="min-w-0 pb-3">
 			<button
@@ -402,7 +471,7 @@ export function WorkspaceAssistant({
 								</div>
 							</form>
 							<div className="flex flex-wrap gap-2">
-								{(handoverId || taskId || showTaskSuggestion) && (
+								{(handoverId || bulletinId || taskId || showTaskSuggestion) && (
 									<button
 										type="button"
 										className={secondary}

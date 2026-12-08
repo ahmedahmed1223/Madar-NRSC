@@ -30,7 +30,12 @@ export async function workspaceAssistantAvailable(signal: AbortSignal) {
 
 export async function askWorkspaceAssistant(
 	question: string,
-	context: { handoverId?: string; taskId?: string; templateId?: string },
+	context: {
+		handoverId?: string;
+		bulletinId?: string;
+		taskId?: string;
+		templateId?: string;
+	},
 	signal: AbortSignal,
 ) {
 	const response = await apiFetch<{ data: WorkspaceAnswer }>(endpoint, {

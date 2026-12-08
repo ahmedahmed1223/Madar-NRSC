@@ -10,6 +10,7 @@ import type { SyncService } from "./sync";
 const requestSchema = z.strictObject({
 	question: z.string().max(160).trim().min(1),
 	handoverId: z.string().regex(ENTITY_ID_PATTERN).optional(),
+	bulletinId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	taskId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	templateId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 });
@@ -17,7 +18,10 @@ const requestSchema = z.strictObject({
 /** Mounted under the app’s canonical session, CSRF and password guards when enabled. */
 export function assistantReadRouter(
 	db: NewsroomDatabase,
-	sync: Pick<SyncService, "collectionPage">,
+	sync: Pick<
+		SyncService,
+		"collectionPage" | "collectionContext" | "collectionReferences"
+	>,
 ) {
 	const router = Router();
 	const limit = createRateLimiter({

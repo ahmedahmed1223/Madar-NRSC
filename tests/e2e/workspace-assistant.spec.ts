@@ -261,3 +261,106 @@ test("only a loaded published handover supplies the contextual question", async 
 		await close();
 	}
 });
+
+for (const width of [390, 1440])
+	test(`rundown assistant opens the scoped readiness source at ${width}px`, async ({
+		browser,
+	}) => {
+		const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+			serviceWorkers: "block",
+			bypassCSP: true,
+		});
+		const path = "/bulletins/bul-demo-main";
+		const question = "ما الذي ينقص هذه النشرة؟";
+		try {
+			await page.setViewportSize({ width, height: 844 });
+			await page.evaluate(
+				(theme) => localStorage.setItem("nrcs-theme", theme),
+				width === 390 ? "dark" : "light",
+			);
+			if (process.env.WORKSPACE_ASSISTANT_ENABLED !== "true") {
+				await page.route(assistant, (route) => {
+					if (route.request().method() === "GET")
+						return route.fulfill({ json: { success: true, available: true } });
+					return route.fulfill({
+						json: {
+							success: true,
+							data: {
+								kind: "bulletin-readiness",
+								source: {
+									path: path + "#bulletin-readiness",
+									title: "نشرة الاختبار",
+								},
+								timing: { estimatedSeconds: 300, plannedSeconds: 360 },
+								visibleStoryCount: 4,
+								issues: [
+									{
+										code: "APPROVAL",
+										severity: "blocker",
+										message: "لم يكتمل اعتماد القصة",
+										count: 1,
+									},
+								],
+							},
+						},
+					});
+				});
+			}
+			await page.goto(path);
+			const toggle = page.getByRole("button", { name, exact: true });
+			await toggle.click({ timeout: 5000 });
+			const box = page.getByRole("region", { name });
+			await expect(box.getByLabel("سؤالك")).toBeFocused();
+			const response = page.waitForResponse(
+				(resp) =>
+					resp.url().endsWith("/workspace-assistant") &&
+					resp.request().method() === "POST",
+			);
+			await box.getByRole("button", { name: question, exact: true }).click();
+			const answered = await response;
+			expect(answered.ok()).toBe(true);
+			expect(answered.request().postDataJSON()).toEqual({
+				question,
+				bulletinId: "bul-demo-main",
+			});
+			await expect(
+				box.getByRole("heading", { name: "جاهزية النشرة" }),
+			).toBeVisible();
+			await expect(
+				box.getByText("التقدير الأساسي للفقرات المتاحة"),
+			).toBeVisible();
+			await expect(
+				box.getByText("للمراجعة فقط، ولا يُعدّ اعتمادًا للبث."),
+			).toBeVisible();
+			await expect(
+				box.getByText(/مانع|تنبيه|لم تظهر نواقص|لا توجد فقرات/).first(),
+			).toBeVisible();
+			await page.addScriptTag({ content: axe });
+			expect(
+				await box.evaluate(async (element) =>
+					(
+						await (window as any).axe.run(element, {
+							runOnly: ["wcag2a", "wcag2aa"],
+						})
+					).violations.map((violation: { id: string }) => violation.id),
+				),
+			).toEqual([]);
+			expect(
+				await box.evaluate(
+					(element) => element.scrollWidth <= element.clientWidth,
+				),
+			).toBe(true);
+			const source = box.getByRole("link", { name: /فتح لوحة الجاهزية/ });
+			await expect(source).toHaveAttribute(
+				"href",
+				path + "#bulletin-readiness",
+			);
+			await source.focus();
+			await page.keyboard.press("Enter");
+			await expect(
+				page.getByRole("region", { name: "جاهزية النشرة" }),
+			).toBeFocused();
+		} finally {
+			await close();
+		}
+	});
