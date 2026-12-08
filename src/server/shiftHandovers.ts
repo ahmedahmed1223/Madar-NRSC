@@ -9,7 +9,7 @@ import type { EntityRow } from '../shared/collections';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { departmentsOf, isDepartmentId } from '../shared/departments';
 import { handoverDraftError, handoverPlainText, shiftHandoverPath, type HandoverDraftInput, type HandoverReference, type HandoverRow, type ShiftHandover } from '../shared/shiftHandovers';
-import { canRead } from './policy';
+import { canRead, stationBindingVisible } from './policy';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { handoverTaskWork, handoverWork } from '../shared/handoverWork';
 import { stepTypesOf } from '../shared/productionCards';
@@ -45,17 +45,30 @@ export function handoverTarget(db: NewsroomDatabase, auth: AuthContext, referenc
 }
 export function projectHandover(db: NewsroomDatabase, auth: AuthContext, row: EntityRow, receiptsByPublication?: Map<string, any[]>): HandoverRow {
   const { references, lastRemindedAt: _private, ...record } = row.d as ShiftHandover;
-  const receipts = record.state === 'PUBLISHED'
+  const settings = db.getRow('settings', 'singleton')?.d;
+  const currentRecipients = record.state === 'PUBLISHED' ? handoverRosterMembers(db, row.d) : [];
+  // Roster assignment grants access to this handover, not to unrelated station identities.
+  // Filter only what is shown: acknowledgments and incoming membership remain independent.
+  const visibleParticipant = (id: string) => {
+    if (id === auth.user.id || auth.can('system.settings')) return true;
+    const participant = db.getRow('users', id)?.d;
+    return !!participant && !participant.deletedAt && canRead(auth, 'users', participant) &&
+      stationBindingVisible(auth, participant.stationId, settings);
+  };
+  const storedReceipts = record.state === 'PUBLISHED'
     ? (receiptsByPublication ? (receiptsByPublication.get(row.id) || []) : db.listCollection('handoverReceipts').map(r => r.d).filter(r => r.publicationId === row.id))
     : [];
-  const recipients = record.state === 'PUBLISHED' ? handoverRosterMembers(db, row.d).map(id => db.getRow('users', id)?.d).filter(u => u && u.isActive && !u.deletedAt).map(u => ({ userId: u.id, userName: u.fullName, received: receipts.some(r => r.userId === u.id) })) : [];
+  const receipts = storedReceipts.filter(receipt => visibleParticipant(receipt.userId));
+  const recipients = currentRecipients.filter(visibleParticipant)
+    .map(id => db.getRow('users', id)?.d).filter(u => u && u.isActive && !u.deletedAt)
+    .map(u => ({ userId: u.id, userName: u.fullName, received: storedReceipts.some(r => r.userId === u.id) }));
   return { ...row, d: { ...record, references: references.map(ref => {
     const target = handoverTarget(db, auth, ref);
     return target ? { ...ref, available: true as const, title: String(target.title || target.slug || target.name || 'مرجع'),
       ...(ref.collection === 'productionCards' ? { work: handoverWork(target, stepTypesOf(db.getRow('settings', 'singleton')?.d)) }
         : ref.collection === 'tasks' ? { work: handoverTaskWork(target) } : {}) } : { available: false as const };
   }) }, receipts, recipients,
-    canAcknowledge: record.state === 'PUBLISHED' && record.authorId !== auth.user.id && handoverRosterMembers(db, row.d).includes(auth.user.id),
+    canAcknowledge: record.state === 'PUBLISHED' && record.authorId !== auth.user.id && currentRecipients.includes(auth.user.id),
     canPublish: record.state === 'DRAFT' && record.authorId === auth.user.id && auth.can('handover.publish') && (canSource(db, auth, row.d) || !!record.supersedesId && auth.can('handover.manage')),
     canRemind: record.state === 'PUBLISHED' && auth.can('handover.manage'),
     lastReminderAt: auth.can('handover.manage') ? row.d.lastRemindedAt : undefined,
