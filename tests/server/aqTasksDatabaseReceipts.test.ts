@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { PATH } from '../../src/server/aqTasksPhase1';
 import { createAqDatabaseReceiptStore } from '../../src/server/aqTasksDatabaseReceipts';
 import { receiveAqBatch } from '../../src/server/aqTasksReceipts';
 import { NewsroomDatabase } from '../../src/server/db';
+import { PostgresDatabase } from '../../src/server/postgres/driver';
 
 const time = '2026-12-08T12:15:00Z';
 const now = Date.parse(time);
@@ -30,10 +31,13 @@ function dbFixture() {
   let db = new NewsroomDatabase(dir);
   const reset = () => { db.close(); db = new NewsroomDatabase(dir); return db; };
   const finish = () => { db.close(); rmSync(dir, { force: true, recursive: true }); };
+  seedScope(db);
+  return { db, dir, reset, finish };
+}
+function seedScope(db: NewsroomDatabase) {
   db.writeRow('settings', 'singleton', { stations: [{ id: 'ist-fixture', name: 'إسطنبول تدريب' } , { id: 'elsewhere', name: 'جهة أخرى' }] }, 0, null);
   db.writeRow('users', 'employee-a', { id: 'employee-a', fullName: 'ألف', isActive: true, stationId: 'ist-fixture' }, 0, null);
   db.writeRow('users', 'employee-b', { id: 'employee-b', fullName: 'باء', isActive: true, stationId: 'elsewhere' }, 0, null);
-  return { db, dir, reset, finish };
 }
 const make = (db: NewsroomDatabase, confirmed: ReadonlyMap<number, string>, connectionId: string = policy.connectionId) =>
   createAqDatabaseReceiptStore(db, { connectionId, stationId: 'ist-fixture', resolveConfirmedEmployee: id => confirmed.get(id) });
@@ -167,3 +171,68 @@ it('serializes the same batch across two independent SQLite writer connections',
     fixture.finish();
   }
 });
+
+const postgresUrl = process.env.POSTGRES_TEST_URL;
+// The existing Database compatibility workflow supplies its isolated Postgres service URL.
+it.skipIf(!postgresUrl)('persists the AQ connection lock and receipt on native PostgreSQL, rolling back a failed first commit', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'madar-aq-native-pg-'));
+  const schema = 'qa_aq_store_' + randomBytes(6).toString('hex');
+  const target = { engine: 'postgresql', schema } as const;
+  const digest = (id: string) => createHash('sha256').update(id).digest('hex');
+  const namespace = 'aq-tasks.phase1.' + digest(policy.connectionId);
+  const lock = namespace + '.lock';
+  const storedItem = namespace + '.item.' + digest(item.itemId);
+  const pending = { ...item, itemId: 'aqi_montage_task_native_pending', employee: { aqUserId: 999 }, title: 'مادة معلّقة' };
+  const storedPending = namespace + '.pending.' + digest(pending.itemId);
+  const storedReceipt = namespace + '.receipt.' + digest(batchId(7));
+  const mappings = new Map([[57, 'employee-a'], [999, 'employee-b']]);
+  const incoming = request(7, [item, pending]);
+  let db: NewsroomDatabase | undefined;
+  try {
+    const existing = db = new NewsroomDatabase(dir, target, postgresUrl!);
+    expect(existing.engine).toBe('postgresql');
+    seedScope(existing);
+    const beforeSample = existing.currentRev();
+    const originalSet = existing.setMeta.bind(existing);
+    existing.setMeta = (key, value) => {
+      if (key === storedReceipt) throw new Error('fixture stops before native receipt write');
+      originalSet(key, value);
+    };
+    expect(() => receiveAqBatch(incoming, policy, make(existing, mappings), now))
+      .toThrow('fixture stops before native receipt write');
+    // All four exact keys, including the initial lock insertion, roll back together.
+    expect([lock, storedItem, storedPending, storedReceipt].map(key => existing.getMeta(key))).toEqual([null, null, null, null]);
+    existing.setMeta = originalSet;
+    const accepted = receiveAqBatch(incoming, policy, make(existing, mappings), now);
+    expect(accepted).toMatchObject({ accepted: 1, duplicate: 0, rejected: [{ index: 1, code: 'unknown_employee' }] });
+    expect(existing.getMeta(lock)).toBe('ist-fixture');
+    const itemRow = existing.getMeta(storedItem);
+    const receiptRow = existing.getMeta(storedReceipt);
+    expect(itemRow).toBeTruthy();
+    expect(receiptRow).toBeTruthy();
+    expect(JSON.parse(itemRow!)).toMatchObject({ employeeId: 'employee-a', stationId: 'ist-fixture' });
+    expect(existing.getMeta(storedPending)).toBe('{"aqUserId":999}');
+    expect(existing.currentRev()).toBe(beforeSample);
+    const dbId = existing.dbId;
+    existing.close();
+    db = undefined;
+
+    const restarted = db = new NewsroomDatabase(dir, target, postgresUrl!, dbId);
+    expect(restarted.engine).toBe('postgresql');
+    expect(restarted.getMeta(lock)).toBe('ist-fixture');
+    const rebound = createAqDatabaseReceiptStore(restarted, { connectionId: policy.connectionId, stationId: 'elsewhere',
+      resolveConfirmedEmployee: id => mappings.get(id) });
+    expect(() => receiveAqBatch(incoming, policy, rebound, now)).toThrow('aq_invalid_storage_scope');
+    expect(receiveAqBatch(incoming, policy, make(restarted, mappings), now)).toEqual(accepted);
+    expect(restarted.getMeta(storedItem)).toBe(itemRow);
+    expect(restarted.getMeta(storedReceipt)).toBe(receiptRow);
+    expect(restarted.currentRev()).toBe(beforeSample);
+  } finally {
+    db?.close();
+    try {
+      const cleanup = new PostgresDatabase(postgresUrl!, { schema, acquireAppLock: false });
+      try { cleanup.query('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE'); }
+      finally { cleanup.close(); }
+    } finally { rmSync(dir, { force: true, recursive: true }); }
+  }
+}, 30_000);
