@@ -1,4 +1,5 @@
 import { Router, type RequestHandler } from "express";
+import { isOperationalTaskDateRange } from "../shared/operationalTaskMetrics";
 import { requireAuth } from "./auth";
 import { requireModule } from "./moduleAccess";
 import { isValidCollectionPageCursor, type SyncService } from "./sync";
@@ -10,7 +11,7 @@ import {
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
 export function dataReadRouter(
 	databaseId: string | (() => string),
-	sync: Pick<SyncService, "bootstrap" | "prepareBootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "workloadSummary" | "personalWorkspace">,
+	sync: Pick<SyncService, "bootstrap" | "prepareBootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "operationalTaskSummary" | "workloadSummary" | "personalWorkspace">,
 	error: (status: number, message: string) => Error,
 	refreshAuthentication?: RequestHandler,
 	checkPasswordChange?: RequestHandler,
@@ -49,6 +50,18 @@ export function dataReadRouter(
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, data: sync.operationalSummary(req.auth!, { days, category, department }) });
   });
+	router.get("/operational-task-summary", requireAuth, requireModule("reports"), (req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		const { station, from, to, ...other } = req.query;
+		if (Object.keys(other).length || typeof station !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(station) ||
+			typeof from !== "string" || typeof to !== "string" || !isOperationalTaskDateRange(from, to)) {
+			throw error(400, "حدد محطة وفترة صالحة لتقرير المهام");
+		}
+		const result = sync.operationalTaskSummary(req.auth!, { station, from, to });
+		if (result.kind === "denied") throw error(403, "لا تملك صلاحية قراءة المهام");
+		if (result.kind === "unavailable") throw error(404, "التقرير غير متاح لهذه المحطة");
+		res.json({ success: true, data: result.data });
+	});
 	router.get("/workload-summary", requireAuth, requireModule("reports"), (req, res) => {
 		const auth = req.auth!;
 		if (!auth.can("workload.view") && !auth.can("workload.view_department") && !auth.can("workload.view_all"))

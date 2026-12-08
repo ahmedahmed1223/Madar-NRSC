@@ -1,12 +1,15 @@
+import { taskAssigneeId } from "../shared/assignedWork";
+import type { EntityRow } from "../shared/collections";
+import { stationTimeZone } from "../shared/dates";
+import { departmentsOf, findDepartmentId } from "../shared/departments";
+import {
+	type OperationalWorkRow,
+	summarizeOperationalWork,
+} from "../shared/operationalReports";
+import { summarizeOperationalTasks } from "../shared/operationalTaskMetrics";
+import type { EditorialTask } from "../types";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
-import type { EntityRow } from "../shared/collections";
-import { departmentsOf, findDepartmentId } from "../shared/departments";
-import { taskAssigneeId } from "../shared/assignedWork";
-import {
-	summarizeOperationalWork,
-	type OperationalWorkRow,
-} from "../shared/operationalReports";
 
 export function operationalReport(
 	db: NewsroomDatabase,
@@ -77,5 +80,45 @@ export function operationalReport(
 		],
 		categoryIds: [...new Set(rows.map((row) => row.category))],
 		complete: true as const,
+	};
+}
+
+export interface TaskOperationalFilter {
+	station: string;
+	from: string;
+	to: string;
+}
+
+/** Task-only projection for a station already selected and authorized by SyncService. */
+export function operationalTaskReport(
+	db: NewsroomDatabase,
+	project: (row: EntityRow) => EditorialTask | null,
+	{ station, from, to }: TaskOperationalFilter,
+) {
+	const configuredZone = stationTimeZone(
+		db.getRow("settings", "singleton")?.d.defaultTimezone,
+	);
+	const tasks = db.listCollection("tasks").flatMap((row) => {
+		// No inferred station from current assignee: transfers must not reattribute older work.
+		if (row.deleted || row.d?.stationId !== station || row.d.deletedAt)
+			return [];
+		const task = project(row);
+		return task ? [{ ...task, id: row.id }] : [];
+	});
+	return {
+		scope: {
+			stationId: station,
+			attribution: "explicit-task-station-only" as const,
+			timeZoneSource: configuredZone
+				? ("system" as const)
+				: ("utc-fallback" as const),
+		},
+		report: summarizeOperationalTasks(tasks, {
+			asOf: new Date().toISOString(),
+			timeZone: configuredZone || "UTC",
+			from,
+			to,
+			complete: true,
+		}),
 	};
 }

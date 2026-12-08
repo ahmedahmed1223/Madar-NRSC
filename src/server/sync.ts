@@ -7,7 +7,7 @@ import { BusinessWriteError, sessionChanged, type AccountCredentials, type Busin
 import { executeBusiness, type Operations } from './postgres/businessOperations';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 export { MAX_ENTITY_BYTES } from './syncMutation';
-import { operationalReport } from './operationalReports';
+import { operationalReport, operationalTaskReport, type TaskOperationalFilter } from './operationalReports';
 import { collectWork } from '../shared/workload';
 import { taskCategoriesOf } from '../shared/taskCustomization';
 
@@ -533,6 +533,21 @@ export class SyncService {
 
   operationalSummary(auth: AuthContext, filters: { days: string; category: string; department: string }) {
     return operationalReport(this.db, auth, row => this.visible(auth, row), filters);
+  }
+
+  operationalTaskSummary(auth: AuthContext, filters: TaskOperationalFilter) {
+    if (!this.canPageCollection(auth, 'tasks')) return { kind: 'denied' as const };
+    const settings = this.lookup('settings', SINGLETON_ID);
+    const station = filters.station;
+    if (!stationsOf(settings).some(item => item.id === station) ||
+      !stationBindingVisible(auth, station, settings) ||
+      !moduleAllowed(auth, 'reports', station) || !moduleAllowed(auth, 'tasks', station)) {
+      return { kind: 'unavailable' as const };
+    }
+    return {
+      kind: 'report' as const,
+      data: operationalTaskReport(this.db, row => this.visible(auth, row) ? this.readableRow(auth, row).d : null, filters),
+    };
   }
 
   /** Complete workload rows, including archived news, projected through the same read ACL as bootstrap and scoped to workload permissions. */
