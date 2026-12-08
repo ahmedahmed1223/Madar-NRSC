@@ -58,3 +58,65 @@ describe("optional prolonged-blockage warning", () => {
 		});
 	});
 });
+
+it("distinguishes complete empty scope from absent or insufficient observed timing", () => {
+	expect(taskReportWarning(sample([]), "30")).toMatchObject({
+		assessment: "no-blocked",
+		knownBlocked: 0,
+	});
+	expect(taskReportWarning(sample([], 20), "30")).toMatchObject({
+		assessment: "insufficient",
+		knownBlocked: 0,
+		unknownBlocked: 0,
+		coverageLimited: true,
+	});
+	expect(
+		taskReportWarning(
+			sample([row("untimed", null), row("other", at, "IN_REVIEW")]),
+			"30",
+		),
+	).toMatchObject({
+		assessment: "insufficient",
+		knownBlocked: 0,
+		unknownBlocked: 1,
+		overdueIds: [],
+	});
+	expect(
+		taskReportWarning(
+			{ ...sample([row("untimed", at)]), asOf: "not-a-time" },
+			"30",
+		),
+	).toMatchObject({
+		assessment: "insufficient",
+		knownBlocked: 0,
+		unknownBlocked: 1,
+		overdueIds: [],
+	});
+});
+
+it("counts only measured rows and exposes missing or capped data without extrapolating", () => {
+	const partial = sample(
+		[
+			row("recent", "2026-12-08T09:45:00Z"),
+			row("legacy", null),
+			row("invalid-calendar", "2026-02-30T23:00:00Z"),
+			row("future", "2026-12-08T10:01:00Z"),
+		],
+		6,
+	);
+	expect(taskReportWarning(partial, "30")).toMatchObject({
+		assessment: "below-threshold",
+		knownBlocked: 1,
+		unknownBlocked: 3,
+		overdueIds: [],
+		coverageLimited: true,
+	});
+	partial.exceptions.rows.push(row("measured", "2026-12-08T09:30:00Z"));
+	expect(taskReportWarning(partial, "30")).toMatchObject({
+		assessment: "reached",
+		knownBlocked: 2,
+		unknownBlocked: 3,
+		overdueIds: ["measured"],
+		coverageLimited: true,
+	});
+});

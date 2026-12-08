@@ -414,9 +414,14 @@ function TaskReportResults({
 				{warning && (
 					<div role="status" className="mt-2 space-y-1 text-xs text-slate-700">
 						<p className="font-semibold">
-							{warning.overdueIds.length > 0
-								? `بلغ الحدّ وفق آخر تحديث: ${count.format(warning.overdueIds.length)} من المهام المعروضة.`
-								: "لم تبلغ أيّ مهمة معروضة ذات توقيت موثّق الحدَّ المحدّد."}
+							{warning.assessment === "reached" &&
+								`بلغت الحدّ ${count.format(warning.overdueIds.length)} من أصل ${count.format(warning.knownBlocked)} مهام متوقفة ذات مدة موثّقة.`}
+							{warning.assessment === "below-threshold" &&
+								`لم تبلغ الحدّ أيّ من المهام المتوقفة ذات المدة الموثّقة (${count.format(warning.knownBlocked)}).`}
+							{warning.assessment === "no-blocked" &&
+								"لا توجد مهام متوقفة ضمن نطاق التقرير."}
+							{warning.assessment === "insufficient" &&
+								"بيانات غير كافية لتقييم حدّ التعطّل."}
 						</p>
 						{warning.unknownBlocked > 0 && (
 							<p>
@@ -431,7 +436,7 @@ function TaskReportResults({
 					</div>
 				)}
 				<p className="mt-1 text-xs text-slate-600">
-					تمييز للشاشة فقط، دون إشعارات أو تقييم للأشخاص.
+					قياس عند تحديث التقرير، وليس توقعًا. لا يرسل إشعارات ولا يقيّم الأشخاص.
 				</p>
 				{report.exceptions.rows.length === 0 ? (
 					<p className="mt-1 text-sm text-slate-600">

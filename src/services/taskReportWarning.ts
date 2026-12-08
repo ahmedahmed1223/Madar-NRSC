@@ -14,6 +14,14 @@ function signedInstant(value: string | null): number {
 		)
 	)
 		return NaN;
+	const day = value.slice(0, 10);
+	const midnight = Date.parse(day);
+	if (
+		!Number.isFinite(midnight) ||
+		new Date(midnight).toISOString().slice(0, 10) !== day ||
+		Number(value.slice(11, 13)) > 23
+	)
+		return NaN;
 	return Date.parse(value);
 }
 
@@ -27,21 +35,37 @@ export function taskReportWarning(
 ) {
 	if (!Object.hasOwn(blockageThresholds, choice)) return null;
 	const asOf = signedInstant(report.asOf);
-	if (!Number.isFinite(asOf)) return null;
+
 	const elapsedMin = Number(choice);
 	const overdueIds: string[] = [];
+	const coverageLimited =
+		!report.sourceComplete ||
+		report.exceptions.total !== report.exceptions.rows.length;
+	let knownBlocked = 0;
 	let unknownBlocked = 0;
 	for (const row of report.exceptions.rows) {
 		if (row.stage !== "BLOCKED" || !row.flags.includes("blocked")) continue;
 		const entered = signedInstant(row.stageEnteredAt);
-		if (!Number.isFinite(entered) || entered > asOf) unknownBlocked++;
-		else if (asOf - entered >= elapsedMin * 60_000) overdueIds.push(row.taskId);
+		if (!Number.isFinite(asOf) || !Number.isFinite(entered) || entered > asOf)
+			unknownBlocked++;
+		else {
+			knownBlocked++;
+			if (asOf - entered >= elapsedMin * 60_000) overdueIds.push(row.taskId);
+		}
 	}
+	const assessment =
+		overdueIds.length > 0
+			? "reached"
+			: knownBlocked > 0
+				? "below-threshold"
+				: unknownBlocked > 0 || coverageLimited || !Number.isFinite(asOf)
+					? "insufficient"
+					: "no-blocked";
 	return {
+		assessment,
 		overdueIds,
+		knownBlocked,
 		unknownBlocked,
-		coverageLimited:
-			!report.sourceComplete ||
-			report.exceptions.total > report.exceptions.rows.length,
+		coverageLimited,
 	};
 }
