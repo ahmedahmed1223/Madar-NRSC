@@ -1,3 +1,4 @@
+import { programRoleSuggestedName } from '../shared/programAssignments';
 import { ShowMore, useIncremental } from '../components/common/ShowMore';
 import { AR, countLabel } from '../shared/arabicPlural';
 import { EP_NOUNS } from '../shared/episodeNouns';
@@ -101,8 +102,8 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
       ...(prog
         ? {
             studioName: prog.studioName || '',
-            presenterName: prog.presenterName || currentUser.fullName,
-            producerName: prog.producerName || currentUser.fullName,
+            presenterName: programRoleSuggestedName(prog.presenterName, prog.presenterAssignment, currentUser.fullName),
+            producerName: programRoleSuggestedName(prog.producerName, prog.producerAssignment, currentUser.fullName),
             durationMinutes: prog.durationMinutes || 50,
             ...(/^\d{2}:\d{2}$/.test(prog.broadcastTime || '') ? { startTime: prog.broadcastTime } : {}),
           }
@@ -155,8 +156,11 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
     if (saving) return;
     const selProg = programs.find((p) => p.id === programId);
     const { title, episodeNumber, seasonNumber, broadcastDate, startTime, durationMinutes, presenterName, producerName, studioName, directorName, description } = details;
+    const savedPresenter = selProg?.presenterAssignment ? presenterName.trim() : presenterName || selProg?.presenterName;
+    const savedProducer = selProg?.producerAssignment ? producerName.trim() : producerName || selProg?.producerName;
+    const savedStudio = selProg?.studioAssignment ? studioName.trim() : studioName || selProg?.studioName;
     const clashes = studioConflictsFor(
-      { id: '__new__', studioName: studioName || selProg?.studioName, broadcastDate, startTime, endTime, durationMinutes: Number(durationMinutes) || 50 },
+      { id: '__new__', studioName: savedStudio, broadcastDate, startTime, endTime, durationMinutes: Number(durationMinutes) || 50 },
       [...episodes, ...bulletinSlotsAround(broadcastDate)]
     );
     if (
@@ -177,7 +181,7 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
         : startMode === 'COPY' && previousEpisodes.find((e) => e.id === copyFromId)
         ? templateFromEpisode(previousEpisodes.find((e) => e.id === copyFromId))
         : null;
-    const structure = source ? structureFromTemplate(source, id, newId, presenterName || selProg?.presenterName) : { topics: [], rundown: [] };
+    const structure = source ? structureFromTemplate(source, id, newId, savedPresenter) : { topics: [], rundown: [] };
 
     setSaving(true);
     try {
@@ -192,9 +196,9 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
       startTime,
       endTime,
       durationMinutes: Number(durationMinutes) || 50,
-      presenterName: presenterName || selProg?.presenterName,
-      producerName: producerName || selProg?.producerName,
-      studioName: studioName || selProg?.studioName,
+      presenterName: savedPresenter,
+      producerName: savedProducer,
+      studioName: savedStudio,
       directorName,
       description,
       status: 'PLANNING',

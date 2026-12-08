@@ -1,3 +1,5 @@
+import { isProgramProducerAccount, programAssignmentLabel, type ProgramAssignment } from '../shared/programAssignments';
+import { stationsOf } from '../shared/stations';
 import { PROGRAM_CADENCES, type ProgramCadence } from '../shared/programClassification';
 import { minutesLabel } from '../shared/durations';
 import { confirmDialog } from '../services/dialogs';
@@ -36,6 +38,7 @@ interface ProgramsViewProps {
 
 
 
+const choiceClass = 'w-full min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-800 focus-visible:outline-blue-600';
 const DURATION_PRESETS = [30, 45, 50, 60, 90];
 
 export const ProgramsView: React.FC<ProgramsViewProps> = ({
@@ -59,7 +62,7 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   const [layout, setLayout] = useState<'list' | 'cards'>('list');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProgram, setEditingProgram] = useState<Program | null>(null);
-  useLiveData(['episodes', 'settings'], 60_000);
+  useLiveData(['episodes', 'settings', 'users', 'resources', 'programTypes'], 60_000);
   const episodeSummaryState = useEpisodeSummaries();
 
   // Form states
@@ -69,8 +72,12 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   const [typeId, setTypeId] = useState(programTypes[0]?.id || '');
   const [broadcastCadence, setBroadcastCadence] = useState<ProgramCadence | ''>('');
   const [isExclusive, setIsExclusive] = useState(false);
-  const [presenterName, setPresenterName] = useState(currentUser.fullName);
-  const [producerName, setProducerName] = useState(currentUser.fullName);
+  const [presenterName, setPresenterName] = useState('');
+  const [presenterAssignment, setPresenterAssignment] = useState<ProgramAssignment>('LATER');
+  const [producerName, setProducerName] = useState('');
+  const [producerId, setProducerId] = useState('');
+  const [producerAssignment, setProducerAssignment] = useState<ProgramAssignment>('LATER');
+  const [studioAssignment, setStudioAssignment] = useState<ProgramAssignment>('LATER');
   const [broadcastDays, setBroadcastDays] = useState<string[]>(['الأحد']);
   const [broadcastTime, setBroadcastTime] = useState('20:00');
   const [durationMinutes, setDurationMinutes] = useState(50);
@@ -81,11 +88,19 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
   const [notes, setNotes] = useState('');
   const [teamMembers, setTeamMembers] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const directory = apiService.getUsers();
+  const stations = stationsOf(apiService.getSettings());
+  const producers = directory.filter(isProgramProducerAccount).sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
+  const studios = [...new Set(apiService.getResources(false).filter(resource => resource.kind === 'STUDIO' && resource.isActive !== false).map(resource => resource.name))]
+    .sort((a, b) => a.localeCompare(b, 'ar'));
   const draft = useFormDraft(`program:${currentUser.id}:${editingProgram?.id || 'new'}`, isModalOpen,
-    { name, shortName, description, typeId, broadcastCadence, isExclusive, presenterName, producerName, broadcastDays,
+    { name, shortName, description, typeId, broadcastCadence, isExclusive, presenterName, presenterAssignment, producerName, producerId, producerAssignment, studioAssignment, broadcastDays,
       broadcastTime, durationMinutes, channelName, studioName, coverImageUrl, status, notes, teamMembers }, value => {
       setName(value.name); setShortName(value.shortName); setDescription(value.description);
-      setTypeId(value.typeId); setBroadcastCadence(value.broadcastCadence || ''); setIsExclusive(!!value.isExclusive); setPresenterName(value.presenterName); setProducerName(value.producerName);
+      setTypeId(value.typeId); setBroadcastCadence(value.broadcastCadence || ''); setIsExclusive(!!value.isExclusive); setPresenterName(value.presenterName || ''); setProducerName(value.producerName || ''); setProducerId(value.producerId || '');
+      setPresenterAssignment(value.presenterAssignment || (value.presenterName ? 'ASSIGNED' : 'LATER'));
+      setProducerAssignment(value.producerAssignment || (value.producerName ? 'ASSIGNED' : 'LATER'));
+      setStudioAssignment(value.studioAssignment || (value.studioName ? 'ASSIGNED' : 'LATER'));
       setBroadcastDays(value.broadcastDays); setBroadcastTime(value.broadcastTime);
       setDurationMinutes(value.durationMinutes); setChannelName(value.channelName);
       setStudioName(value.studioName); setCoverImageUrl(value.coverImageUrl);
@@ -103,13 +118,17 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
     setTypeId(programTypes[0]?.id || '');
     setBroadcastCadence('');
     setIsExclusive(false);
-    setPresenterName(currentUser.fullName);
-    setProducerName(currentUser.fullName);
+    setPresenterName('');
+    setPresenterAssignment('LATER');
+    setProducerName('');
+    setProducerId('');
+    setProducerAssignment('LATER');
+    setStudioAssignment('LATER');
     setBroadcastDays(['الأحد']);
     setBroadcastTime('20:00');
     setDurationMinutes(50);
     setChannelName(apiService.getSettings().primaryChannelName || 'القناة الإخبارية الأولى');
-    setStudioName('استوديو الأخبار الرئيسي (A1)');
+    setStudioName('');
     setCoverImageUrl('');
     setStatus('ACTIVE');
     setNotes('');
@@ -125,8 +144,12 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
     setTypeId(prog.typeId);
     setBroadcastCadence(prog.broadcastCadence || '');
     setIsExclusive(!!prog.isExclusive);
-    setPresenterName(prog.presenterName);
-    setProducerName(prog.producerName);
+    setPresenterName(prog.presenterName || '');
+    setPresenterAssignment(prog.presenterAssignment || (prog.presenterName ? 'ASSIGNED' : 'LATER'));
+    setProducerName(prog.producerName || '');
+    setProducerId(prog.producerId || '');
+    setProducerAssignment(prog.producerAssignment || (prog.producerName ? 'ASSIGNED' : 'LATER'));
+    setStudioAssignment(prog.studioAssignment || (prog.studioName ? 'ASSIGNED' : 'LATER'));
     setBroadcastDays(prog.broadcastDays);
     setBroadcastTime(prog.broadcastTime);
     setDurationMinutes(prog.durationMinutes);
@@ -182,7 +205,14 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
       isExclusive,
       typeName: typeObj?.nameAr || typeObj?.name || 'نشرة إخبارية',
       presenterName,
+      presenterId: presenterName === editingProgram?.presenterName ? editingProgram?.presenterId
+        : directory.filter(user => user.isActive !== false && !user.deletedAt && user.fullName === presenterName).map(user => user.id)
+          .filter((_, __, matches) => matches.length === 1)[0] || '',
+      presenterAssignment,
       producerName,
+      producerId,
+      producerAssignment,
+      studioAssignment,
       broadcastDays,
       broadcastTime,
       durationMinutes: Number(durationMinutes) || 50,
@@ -399,15 +429,15 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
                 <div className="space-y-2 pt-3 border-t border-slate-100 text-xs text-slate-600">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">المقدم:</span>
-                    <strong className="text-slate-800">{prog.presenterName}</strong>
+                    <strong className="text-slate-800">{programAssignmentLabel(prog.presenterName, prog.presenterAssignment, 'بلا مذيع')}</strong>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">المنتج المنفذ:</span>
-                    <strong className="text-slate-800">{prog.producerName}</strong>
+                    <strong className="text-slate-800">{programAssignmentLabel(prog.producerName, prog.producerAssignment, 'بلا منتج')}</strong>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">الاستوديو:</span>
-                    <span className="text-slate-700">{prog.studioName}</span>
+                    <span className="text-slate-700">{programAssignmentLabel(prog.studioName, prog.studioAssignment, 'بلا استديو')}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">أيام البث:</span>
@@ -508,7 +538,14 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
               />
             </div>
             <div>
-              <label htmlFor="program-type-select" className="block text-xs font-bold text-slate-700 mb-1">نوع وتصنيف البرنامج</label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="program-type-select" className="block text-xs font-bold text-slate-700 mb-1">نوع وتصنيف البرنامج</label>
+                {RbacService.hasPermission(currentUser, 'system.settings') && RbacService.canUseModule(currentUser, 'programmes') &&
+                  <a href="/settings/programme-types" target="_blank" rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center text-xs font-semibold text-blue-700 hover:underline">
+                    إدارة أنواع البرامج (تبويب جديد)
+                  </a>}
+              </div>
               <select
                 id="program-type-select"
                 value={typeId}
@@ -560,25 +597,37 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="program-presenter-input" className="block text-xs font-bold text-slate-700 mb-1">مقدم البرنامج الرئيسي</label>
-                <ProductionNameField kind="PRESENTER" label="مقدم البرنامج الرئيسي"
-                id="program-presenter-input"
-                type="text"
-                value={presenterName}
-                  onChange={setPresenterName}
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-              />
+            <div className="space-y-2">
+              <label htmlFor="program-presenter-assignment" className="block text-xs font-bold text-slate-700">مقدم البرنامج الرئيسي</label>
+              <select id="program-presenter-assignment" className={choiceClass} value={presenterAssignment}
+                onChange={e => setPresenterAssignment(e.target.value as ProgramAssignment)}>
+                <option value="LATER">يُحدّد لاحقًا</option>
+                <option value="NONE">بلا مذيع</option>
+                <option value="ASSIGNED">تعيين مذيع</option>
+              </select>
+              {presenterAssignment === 'ASSIGNED' && <ProductionNameField kind="PRESENTER" label="اسم مقدم البرنامج"
+                id="program-presenter-input" value={presenterName} onChange={setPresenterName} className={choiceClass} required />}
             </div>
             <div>
-              <label htmlFor="program-producer-input" className="block text-xs font-bold text-slate-700 mb-1">المنتج المنفذ</label>
-              <input
-                id="program-producer-input"
-                type="text"
-                value={producerName}
-                onChange={(e) => setProducerName(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-              />
+              <label htmlFor="program-producer-input" className="block text-xs font-bold text-slate-700 mb-2">المنتج المنفذ</label>
+              <select id="program-producer-input" className={choiceClass}
+                value={producerAssignment === 'ASSIGNED'
+                  ? (producers.some(user => user.id === producerId && user.fullName === producerName) ? 'user:' + producerId : 'legacy')
+                  : producerAssignment}
+                onChange={e => {
+                  const value = e.target.value;
+                  if (value === 'LATER' || value === 'NONE') { setProducerAssignment(value); setProducerName(''); setProducerId(''); return; }
+                  const selected = producers.find(user => 'user:' + user.id === value);
+                  if (selected) { setProducerAssignment('ASSIGNED'); setProducerName(selected.fullName); setProducerId(selected.id); }
+                }}>
+                <option value="LATER">يُحدّد لاحقًا</option>
+                <option value="NONE">بلا منتج</option>
+                {producerAssignment === 'ASSIGNED' && producerName && !producers.some(user => user.id === producerId && user.fullName === producerName)
+                  && <option value="legacy">{producerName} (الاسم المحفوظ)</option>}
+                {producers.map(user => <option key={user.id} value={'user:' + user.id}>
+                  {[user.fullName, stations.find(station => station.id === user.stationId)?.name].filter(Boolean).join(' · ')}
+                </option>)}
+              </select>
             </div>
           </div>
 
@@ -673,13 +722,17 @@ export const ProgramsView: React.FC<ProgramsViewProps> = ({
             </div>
             <div>
               <label htmlFor="program-studio-input" className="block text-xs font-bold text-slate-700 mb-1">الاستوديو</label>
-                <ProductionNameField kind="STUDIO" label="الاستوديو"
-                id="program-studio-input"
-                type="text"
-                value={studioName}
-                  onChange={setStudioName}
-                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-              />
+              <select id="program-studio-input" className={choiceClass} value={studioAssignment === 'ASSIGNED' ? 'studio:' + studioName : studioAssignment}
+                onChange={e => {
+                  const value = e.target.value;
+                  if (value === 'LATER' || value === 'NONE') { setStudioAssignment(value); setStudioName(''); }
+                  else { setStudioAssignment('ASSIGNED'); setStudioName(value.slice('studio:'.length)); }
+                }}>
+                <option value="LATER">يُحدّد لاحقًا</option>
+                <option value="NONE">بلا استديو</option>
+                {studioAssignment === 'ASSIGNED' && studioName && !studios.includes(studioName) && <option value={'studio:' + studioName}>{studioName} (الاستديو المحفوظ)</option>}
+                {studios.map(name => <option key={name} value={'studio:' + name}>{name}</option>)}
+              </select>
             </div>
           </div>
 

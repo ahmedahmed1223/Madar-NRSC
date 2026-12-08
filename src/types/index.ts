@@ -309,6 +309,9 @@ export interface Program {
   /** Editorial classification. Actual transmission dates use episodes and the broadcast schedule. */
   broadcastCadence?: import('../shared/programClassification').ProgramCadence;
   isExclusive?: boolean;
+  presenterAssignment?: import('../shared/programAssignments').ProgramAssignment;
+  producerAssignment?: import('../shared/programAssignments').ProgramAssignment;
+  studioAssignment?: import('../shared/programAssignments').ProgramAssignment;
   presenterId: string;
   presenterName?: string;
   producerId: string;

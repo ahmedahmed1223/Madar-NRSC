@@ -1,5 +1,6 @@
 import { readsStationActivity } from './stationAudit';
 import { isProductionDuty } from '../shared/productionDuties';
+import { isProgramProducerAccount, programAssignmentsError } from '../shared/programAssignments';
 import { programClassificationError } from '../shared/programClassification';
 import { announcementCanRead } from '../shared/announcements';
 import { mayHandleDepartmentRequest, mayReadDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
@@ -888,7 +889,18 @@ export const POLICIES: Record<CollectionName, Policy> = {
   news: newsPolicy,
   newsCorrections: () => 'سجل التصحيحات يكتب من الخادم فقط ولا يمكن تعديله أو حذفه',
   stories: storiesPolicy,
-  programs: input => require('programs.manage')(input) || (input.after ? programClassificationError(input.after) : null),
+  programs: input => {
+    const { before, after, auth, list } = input;
+    const denied = require('programs.manage')(input);
+    if (denied || !after) return denied;
+    const invalid = programClassificationError(after) || programAssignmentsError(after);
+    if (invalid) return invalid;
+    if (after.producerAssignment !== 'ASSIGNED' ||
+      (before && (before.producerId || '') === (after.producerId || '') && before.producerName === after.producerName)) return null;
+    const producer = list?.('users').find(user => user.id === after.producerId);
+    return producer && isProgramProducerAccount(producer) && canRead(auth, 'users', producer) && producer.fullName === after.producerName
+      ? null : 'اختر منتجًا نشطًا من الحسابات المتاحة.';
+  },
   episodes: episodesPolicy,
   guests: ({ auth, kind, before, after }) => {
     if (!auth.can('guests.manage')) return DENIED;
