@@ -84,4 +84,30 @@ describe('AI copilot API', () => {
     expect(Number(exhausted.headers['retry-after'])).toBeGreaterThan(0);
     expect(fetch).toHaveBeenCalledOnce();
   });
+
+  it('does not reset unreadable quota before contacting the provider', async () => {
+    const key = 'ai_daily_request_budget';
+    const original = server.db.getMeta(key);
+    const fetch = vi.fn(async () => Response.json({ status: 'completed', output: [
+      { type: 'message', content: [{ type: 'output_text', text: '{"suggestions":[]}' }] },
+    ] }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      for (const invalid of ['{', JSON.stringify({ day: '9999-01-01', counts: {} }),
+        JSON.stringify({ day: new Date().toISOString().slice(0, 10), counts: { 'unverified-usage': -1 } })]) {
+        server.db.setMeta(key, invalid);
+        const response = await producer.post(copilot).set(headers).send({ mode: 'QUESTIONS', content: 'سؤال تجريبي' });
+        expect(response.status).toBe(503);
+        expect(response.body.code).toBe('AI_BUDGET_UNVERIFIED');
+        expect(response.headers['retry-after']).toBeUndefined();
+        expect(fetch).not.toHaveBeenCalled();
+        expect(server.db.getMeta(key)).toBe(invalid);
+        const status = await producer.get('/api/v1/ai/status');
+        expect(status.status).toBe(200);
+        expect(status.body.budget).toMatchObject({ remaining: 0, blocked: 'unverified-ledger' });
+      }
+    } finally {
+      if (original !== null) server.db.setMeta(key, original);
+    }
+  });
 });

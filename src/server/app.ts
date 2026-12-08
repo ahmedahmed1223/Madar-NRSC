@@ -1100,6 +1100,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
         const auth = req.auth!;
         const { allowed, budget } = aiBudget.take(auth.user.id, aiRole(auth));
         if (!allowed) {
+          if (budget.blocked === 'unverified-ledger') {
+            throw new HttpError(503, 'تعذّر التحقق من رصيد المساعد. راجع مسؤول النظام.', 'AI_BUDGET_UNVERIFIED');
+          }
           res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(budget.resetsAt) - Date.now()) / 1000))));
           throw new HttpError(429, 'بلغت الحد اليومي لطلبات المساعد. حاول بعد موعد تجديد الرصيد.', 'AI_DAILY_BUDGET');
         }

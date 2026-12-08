@@ -22,6 +22,20 @@ describe('AI request budget', () => {
     expect(reloaded.status('reporter-1', 'PRODUCER', Date.parse('2026-11-22T00:00:00Z')).remaining).toBe(1);
   });
 
+  it('does not reserve when quota storage reading fails', () => {
+    const config = loadConfig({ NODE_ENV: 'test', AI_DAILY_REQUESTS: '3' });
+    let saved = 0;
+    const budget = createAiBudget({
+      getMeta: () => { throw Error('private storage diagnostic'); },
+      setMeta: () => { saved++; },
+      transaction: <T>(work: () => T) => work(),
+    }, config.aiUsage);
+    const result = budget.take('producer', 'PRODUCER', Date.parse('2026-11-21T20:00:00Z'));
+    expect(result).toMatchObject({ allowed: false, budget: { remaining: 0, blocked: 'unverified-ledger' } });
+    expect(JSON.stringify(result)).not.toContain('private storage diagnostic');
+    expect(saved).toBe(0);
+  });
+
   it('rejects a malformed override without exposing its input', () => {
     expect(() => loadConfig({ NODE_ENV: 'test', AI_DAILY_REQUESTS_BY_ROLE: '{"PRODUCER":-1}' })).toThrow(/AI_DAILY_REQUESTS_BY_ROLE/);
   });
