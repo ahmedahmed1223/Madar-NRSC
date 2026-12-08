@@ -6,7 +6,9 @@ import { User, UserRole } from '../../types';
 import { DEPARTMENTS, allDepartments, departmentIdOf, departmentName, departmentOptionLabel, departmentsAtStation, departmentsLedBy } from '../../shared/departments';
 import { assignedWorkOnly } from '../../shared/assignedWork';
 import { ownStationChangeError } from '../../shared/ownStationChange';
-import { previewModuleAccess } from '../../shared/permissionsWorkspace';
+import { previewModuleAccess, type PermissionWrite, type PermissionsSnapshot } from '../../shared/permissionsWorkspace';
+import { ApiError, apiFetch } from '../../services/http';
+import { notify } from '../../services/notify';
 import { temporaryPassword, validatePasswordStrength, webRandom } from '../../shared/passwords';
 import { stationGroupsOf } from '../../shared/stations';
 import { RoleDefinition } from '../../services/rbacService';
@@ -165,8 +167,56 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
     const values = new FormData(form);
     const submittedPassword = String(values.get('initialPassword') ?? '');
     const submittedConfirmation = String(values.get('passwordConfirmation') ?? '');
-    const newErrors: Record<string, string> = {};
+    const overridesChanged = canManageOverrides && !sameOverrides(customPermissions, userToEdit?.customPermissions);
+    const profileChanged = !userToEdit || [
+      [fullName.trim(), userToEdit.fullName?.trim() || ''],
+      [fullNameEn.trim(), userToEdit.fullNameEn?.trim() || ''],
+      [email.trim().toLowerCase(), userToEdit.email?.trim().toLowerCase() || ''],
+      [phone.trim(), userToEdit.phone?.trim() || ''],
+      [jobTitle.trim(), userToEdit.jobTitle?.trim() || ''],
+      [staffId.trim(), userToEdit.staffId?.trim() || ''],
+      [bio.trim(), userToEdit.bio?.trim() || ''],
+      [avatarUrl, userToEdit.avatarUrl || '/avatar.svg'],
+      [isActive, userToEdit.isActive !== false],
+      [roleId, roleIdOf(userToEdit)],
+      [departmentId, departmentIdOf(userToEdit)],
+      [stationId, userToEdit.stationId || ''],
+      [JSON.stringify(workflowRoles), JSON.stringify(userToEdit.workflowRoles ?? null)],
+      [JSON.stringify(workflowDelegations), JSON.stringify(userToEdit.workflowDelegations || {})],
+    ].some(([input, saved]) => input !== saved) || !sameOverrides(managedStationIds, userToEdit.managedStationIds) ||
+      !sameOverrides(managedGroupIds, userToEdit.managedGroupIds) || !!(submittedPassword || submittedConfirmation);
 
+    if (userToEdit && overridesChanged && !profileChanged) {
+      // Exception-only edits use the existing roles gate and never rewrite legacy profile fields.
+      type SnapshotResponse = { success: boolean; data: PermissionsSnapshot };
+      const endpoint = '/api/v1/admin/permissions';
+      setErrors({});
+      setSaving(true);
+      try {
+        const current = await apiFetch<SnapshotResponse>(endpoint, { cache: 'no-store' });
+        const target = current?.data?.users.find(user => user.id === userToEdit.id);
+        if (!current?.data || !target) throw new Error('لم يعد الحساب متاحًا لتعديل الصلاحيات.');
+        const stale = !sameOverrides(target.customPermissions, userToEdit.customPermissions) ||
+          target.role !== userToEdit.role || target.customRoleId !== userToEdit.customRoleId ||
+          target.stationId !== userToEdit.stationId || target.departmentId !== userToEdit.departmentId ||
+          (target.isActive !== false) !== (userToEdit.isActive !== false) ||
+          !sameOverrides(target.managedStationIds, userToEdit.managedStationIds) ||
+          !sameOverrides(target.managedGroupIds, userToEdit.managedGroupIds);
+        if (stale) throw new ApiError(409, 'تغيّر الحساب أو استثناءاته أثناء التحرير. أعد فتح الحساب وراجع تعديلاتك.');
+        const write: PermissionWrite = { version: current.data.version, kind: 'user', id: target.id, permissions: customPermissions };
+        const saved = await apiFetch<SnapshotResponse>(endpoint, { method: 'PUT', json: write });
+        if (!saved?.success) throw new Error('تعذر تأكيد حفظ استثناءات الصلاحيات.');
+        notify({ type: 'success', message: 'تم حفظ استثناءات الصلاحيات لهذا المستخدم.' });
+        onClose();
+      } catch (error) {
+        setErrors({ overrides: error instanceof Error ? error.message : 'تعذر حفظ الاستثناءات. بقيت تعديلاتك دون حفظ.' });
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    const newErrors: Record<string, string> = {};
     if (!fullName.trim()) newErrors.fullName = 'الاسم الكامل بالعربية مطلوب';
     if (!email.trim()) {
       newErrors.email = 'البريد الإلكتروني مطلوب';
@@ -195,12 +245,11 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
       const control = form.elements.namedItem(Object.keys(newErrors)[0]);
-      if (control instanceof HTMLInputElement) control.focus();
+      if (control instanceof HTMLElement) control.focus();
       return;
     }
 
-    // Exceptions are sent only when they changed, so a profile edit never touches privileged fields.
-    const overridesChanged = canManageOverrides && !sameOverrides(customPermissions, userToEdit?.customPermissions);
+    // Combined account changes still use the normal profile authorization and validation.
     setSaving(true);
     let saved: void | boolean;
     try {
@@ -249,7 +298,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             </label>
             <div className="relative">
               <UserIcon className="w-4 h-4 text-slate-500 absolute right-3 top-3" />
-              <input id="user-form-modal-field-2"
+              <input id="user-form-modal-field-2" name="fullName"
                 type="text"
                 value={fullName}
                 onChange={(e) => {
@@ -286,7 +335,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             </label>
             <div className="relative">
               <Mail className="w-4 h-4 text-slate-500 absolute right-3 top-3" />
-              <input id="user-form-modal-field-4"
+              <input id="user-form-modal-field-4" name="email"
                 type="email"
                 value={email}
                 onChange={(e) => {
@@ -412,7 +461,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             </label>
             <div className="relative">
               <Briefcase className="w-4 h-4 text-slate-500 absolute right-3 top-3" />
-              <input id="user-form-modal-field-8"
+              <input id="user-form-modal-field-8" name="jobTitle"
                 type="text"
                 value={jobTitle}
                 onChange={(e) => {
@@ -434,12 +483,12 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             </label>
             <div className="relative">
               <Building className="w-4 h-4 text-slate-500 absolute right-3 top-3" />
-              <select id="user-form-modal-field-9"
+              <select id="user-form-modal-field-9" name="departmentId"
                 value={departmentId}
                 disabled={!canEditMembership}
                 onChange={(e) => setDepartmentId(e.target.value)}
-                aria-invalid={!!errors.departmentId && !departmentId}
-                aria-describedby={errors.departmentId && !departmentId ? 'user-department-error' : undefined}
+                aria-invalid={!!errors.departmentId}
+                aria-describedby={errors.departmentId ? 'user-department-error' : undefined}
                 className="w-full text-xs pr-9 pl-3 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500"
               >
                 <option value="">اختر القسم</option>
@@ -450,7 +499,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                 ))}
               </select>
             </div>
-            {errors.departmentId && !departmentId && <p id="user-department-error" className="mt-1 text-xs text-red-700">{errors.departmentId}</p>}
+            {errors.departmentId && <p id="user-department-error" className="mt-1 text-xs text-red-700">{errors.departmentId}</p>}
           </div>
 
           <div>
@@ -459,7 +508,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             </label>
             <div className="relative">
               <MapPin className="w-4 h-4 text-slate-500 absolute right-3 top-3" />
-              <select id="user-form-modal-station"
+              <select id="user-form-modal-station" name="stationId"
                 value={stationId}
                 disabled={saving || !canEditStation}
                 aria-invalid={!!errors.stationId}
@@ -619,6 +668,8 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             decisionFor={code => resolvePermission(subject, code, roles, departments)}
           />
         )}
+
+        {errors.overrides && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">{errors.overrides}</p>}
 
         {/* Actions */}
         <div className="flex items-center gap-3 pt-3 border-t border-slate-200">
