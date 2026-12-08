@@ -429,6 +429,24 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'MEDIUM',
   },
   {
+    code: 'workLog.view_child_approved',
+    nameAr: 'عرض إنجازات الأقسام الفرعية المباشرة',
+    nameEn: 'View Direct Child Department Achievements',
+    description: 'رئيس القسم المباشر يعرض الإنجازات المعتمدة للأقسام التابعة في محطته فقط',
+    category: 'TASKS',
+    categoryNameAr: 'المهام التحريرية',
+    riskLevel: 'MEDIUM',
+  },
+  {
+    code: 'workLog.approve_child',
+    nameAr: 'اعتماد إنجازات الأقسام الفرعية المباشرة',
+    nameEn: 'Approve Direct Child Department Achievements',
+    description: 'يتيح الاعتماد المعلل لرئيس القسم المباشر عند منحه صلاحية العرض أيضا؛ لا يتيح الإرجاع أو التعديل',
+    category: 'TASKS',
+    categoryNameAr: 'المهام التحريرية',
+    riskLevel: 'HIGH',
+  },
+  {
     code: 'tasks.create_assign',
     nameAr: 'إنشاء وتعيين مهام للآخرين',
     nameEn: 'Create & Assign Tasks',
@@ -825,7 +843,7 @@ export const DEFAULT_ROLE_DEFINITIONS: RoleDefinition[] = [
     badgeBg: 'bg-purple-50 text-purple-700 border-purple-200',
     badgeText: 'مدير الأخبار',
     isSystemRole: true,
-    permissions: ALL_PERMISSIONS.filter((p) => !['system.database_manage', 'cards.manage_shared_templates'].includes(p.code)).map((p) => p.code),
+    permissions: ALL_PERMISSIONS.filter((p) => !['system.database_manage', 'cards.manage_shared_templates', 'workLog.view_child_approved', 'workLog.approve_child'].includes(p.code)).map((p) => p.code),
   },
   {
     id: 'role-editor',

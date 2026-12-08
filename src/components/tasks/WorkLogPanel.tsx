@@ -19,6 +19,8 @@ import { WorkLogEntryEditor } from './WorkLogEntryEditor';
 import { DepartmentWorkPanel } from '../workload/DepartmentWorkPanel';
 import { WorkLogTabs, type WorkLogTab } from './WorkLogTabs';
 import { WorkLogReportResults } from './WorkLogReportResults';
+import { ChildAchievementsPanel } from './ChildAchievementsPanel';
+import { useLiveData } from '../../hooks/useLiveData';
 import { PersonalWorkLogReport } from './PersonalWorkLogReport';
 import { apiFetch } from '../../services/http';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
@@ -65,6 +67,7 @@ function keepReportChoices(previous: Data | null, next: Data, query: string): Da
 }
 
 export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = false, initialEntryId }: { onClose?: () => void; onOpenLink?: (path: string) => void; onOpenOffline?: () => void; reportOnly?: boolean; initialEntryId?: string | null }) {
+  useLiveData(['users', 'roles', 'settings']);
   const account = apiService.getCurrentUser();
   const settings = apiService.getSettings();
   const labelDepartment = createDepartmentLabeler();
@@ -339,6 +342,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {initialEntryId && <button type="button" className={button} onClick={() => navigateTo.emit(reportOnly ? '/work-log-reports' : '/work-log')}>عرض كل الإنجازات</button>}
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
     </header>
+    {!initialEntryId && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
+      canApprove={can('workLog.approve_child')} online={isOnline} />}
     {(error || (isOnline && loadError)) && (
       <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-rose-800">
         <span>{error || loadError}</span>

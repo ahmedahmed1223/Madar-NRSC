@@ -1,0 +1,179 @@
+import { expect, it } from 'vitest';
+import { createTestServer, loginAgent } from '../helpers';
+import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
+
+const api = '/api/v1/work-log';
+const headers = { 'X-NRCS-Client': 'web' };
+const viewFlag = 'workLog.view_child_approved';
+const approveFlag = 'workLog.approve_child';
+
+async function fixture(flags: string[]) {
+  const server = await createTestServer();
+  const { db, app } = server;
+  const settings = db.getRow('settings', 'singleton')!;
+  const parent = db.getRow('users', 'usr-3')!;
+  const childHead = db.getRow('users', 'usr-4')!;
+  const staff = db.getRow('users', 'usr-5')!;
+  const departments = [
+    { id: 'parent', name: 'الإنتاج', headUserId: parent.id, stationIds: ['gaza', 'beirut'] },
+    { id: 'child', name: 'المونتاج', parentId: 'parent', headUserId: childHead.id, stationIds: ['gaza','beirut'] },
+    { id: 'deep', name: 'الأعمق', parentId: 'child', headUserId: childHead.id },
+    { id: 'sibling', name: 'مستقل', headUserId: childHead.id },
+    { id: 'archived', name: 'مؤرشف', parentId: 'parent', archived: true, headUserId: childHead.id },
+  ];
+  const saveDepartments = (value = departments) => db.writeRow('settings', 'singleton', { ...settings.d, departments: value }, settings.p, null);
+  saveDepartments();
+  const update = (user: typeof parent, departmentId: string, customPermissions = user.d.customPermissions ?? []) =>
+    db.writeRow('users', user.id, { ...user.d, departmentId, stationId: 'gaza', customPermissions }, user.p, null);
+  const changeFlags = (value: string[]) => update(parent, 'parent', value);
+  changeFlags(flags);
+  update(childHead, 'child');
+  update(staff, 'child');
+  const manager = await loginAgent(app, parent.d.email);
+  const reviewer = await loginAgent(app, childHead.d.email);
+  const template = { id: 'montage-template', title: 'النموذج', reviewRequired: true,
+    titleFieldId: 'summary', fields: [{ id: 'summary', kind: 'text', label: 'العنوان' }] };
+  const entry = (key: string, status = 'pending', scope = {}) =>
+    db.writeRow('workLogEntries', key, {
+      id: key, employeeId: staff.id, employeeName: staff.d.fullName, departmentId: 'child', stationId: 'gaza',
+      templateId: template.id, templateSnapshot: template, workDate: '2026-12-08', status,
+      values: { summary: 'عنوان ظاهر', managerMemo: 'سرّ لا يظهر' }, source: { kind: 'news', id: 'hidden-news' },
+      note: 'ملاحظة داخلية', createdAt: new Date().toISOString(), ...scope,
+    }, 0, null);
+  return { ...server, db, parent, staff, departments, saveDepartments, changeFlags, entry, template, manager, reviewer };
+}
+
+it('does not enable direct-child work-log access on normal default roles', () => {
+  for (const role of DEFAULT_ROLE_DEFINITIONS.filter(role => role.roleCode !== 'SUPER_ADMIN'))
+    expect(role.permissions).not.toEqual(expect.arrayContaining([expect.stringMatching(/^workLog\.(view_child_approved|approve_child)$/)]));
+});
+
+it('returns only minimal authorized approved entries unless both privileges are present; keeps regular reports isolated', async () => {
+  const f = await fixture([]);
+  try {
+    const get = () => f.manager.get(api + '/child-achievements?page=1');
+    await get().expect(403);
+    f.changeFlags([approveFlag]);
+    await get().expect(403);
+    const visible = f.entry('child-visible', 'approved');
+    f.entry('child-pending');
+    f.entry('child-returned', 'returned');
+    f.entry('child-recorded', 'recorded');
+    f.entry('wrong-station', 'approved', { stationId: 'beirut' });
+    f.entry('no-station', 'approved', { stationId: null });
+    f.entry('deeper-child', 'approved', { departmentId: 'deep' });
+    f.entry('sibling-item', 'approved', { departmentId: 'sibling' });
+    f.entry('child-own', 'approved', { employeeId: f.parent.id });
+    f.entry('archived-item', 'approved', { departmentId: 'archived' });
+    f.entry('deleted-item', 'approved', { deletedAt: '2026-12-01' });
+    f.changeFlags([viewFlag]);
+    const body = (await get().expect(200)).body;
+    expect(body).toEqual({ items: [{ id: visible.id, version: visible.v, employeeName: f.staff.d.fullName,
+      departmentName: 'المونتاج', workDate: '2026-12-08', title: 'عنوان ظاهر', status: 'approved', canApprove: false }],
+      pagination: { page: 1, pageSize: 25, total: 1, totalPages: 1 } });
+    const report = await f.manager.get(api + '?includeRows=1').expect(200);
+    expect(JSON.stringify(report.body)).not.toContain(visible.id);
+    await f.manager.get(api + '/entries/' + visible.id + '/correction').expect(404);
+    // The child remains unavailable to both configurable exports and ordinary review/configuration.
+    await f.manager.post(api + '/report/excel').set(headers).send({
+      filters: { departmentId: 'child', templateId: f.template.id }, fields: ['summary'],
+    }).expect(400);
+    await f.manager.get(api + '/configuration/directory?departmentId=child').expect(403);
+    f.changeFlags([viewFlag, approveFlag]);
+    const both = (await get().expect(200)).body;
+    expect(both.items.map((item: { id: string }) => item.id)).toEqual(['child-pending', 'child-visible']);
+    expect(both.items[0].canApprove).toBe(true);
+    f.saveDepartments(f.departments.map(d => d.id === 'child' ? { ...d, parentId: 'sibling' } : d));
+    expect((await get().expect(200)).body.items).toEqual([]);
+  } finally { f.close(); }
+});
+
+it('rechecks scope and version when delegating approval, preserves required review values and never allows editing or returning', async () => {
+  const f = await fixture([viewFlag, approveFlag]);
+  try {
+    const review = (r: ReturnType<typeof f.entry>, data: object) =>
+      f.manager.post(api + '/entries/' + r.id + '/review').set(headers).send(data);
+    const row = f.entry('approval-child');
+    const request = { status: 'approved', note: 'استوفى شروط الإنجاز', version: row.v };
+    await review(row, { status: 'approved', version: row.v }).expect(400);
+    await review(row, { status: 'approved', note: 'سبب بلا نسخة' }).expect(400);
+    await review(row, { ...request, version: row.v + 1 }).expect(409);
+    await review(row, { ...request, status: 'returned' }).expect(403);
+    await review(row, { ...request, values: { managerMemo: 'محاولة تعديل' } }).expect(403);
+    const required = f.entry('required-review-field', 'pending', { templateSnapshot: { ...f.template,
+      fields: [...f.template.fields, { id: 'rating', kind: 'text', label: 'تقييم مطلوب', managerOnly: true, required: true }] } });
+    await review(required, { ...request, version: required.v }).expect(400);
+    f.changeFlags([viewFlag]);
+    await review(row, request).expect(404);
+    f.changeFlags([viewFlag, approveFlag]);
+    const beforeNotices = f.db.listCollection('notifications').length;
+    const concurrent = await Promise.all([review(row, request), review(row, request)]);
+    expect(concurrent.map(r => r.status).sort()).toEqual([200, 409]);
+    expect(f.db.getRow('workLogEntries', row.id)?.d).toMatchObject({
+      reviewedBy: f.parent.id, note: request.note, status: 'approved', values: { managerMemo: 'سرّ لا يظهر' },
+    });
+    const audit = f.db.listCollection('auditLogs').filter(({ d }) => d.actionType === 'WORK_LOG_REVIEW' && d.targetId === row.id);
+    expect(audit).toHaveLength(1);
+    expect(audit[0].d.userId).toBe(f.parent.id);
+    expect(audit[0].d.details).toContain('اعتماد من رئيس القسم الرئيسي بالنيابة');
+    expect(audit[0].d.details).toContain(request.note);
+    expect(f.db.listCollection('notifications')).toHaveLength(beforeNotices + 1);
+    expect((await f.manager.get(api + '/child-achievements').expect(200)).body.items[0]).toMatchObject({ id: row.id, canApprove: false });
+    const normal = f.entry('normal-child-review');
+    await f.reviewer.post(api + '/entries/' + normal.id + '/review').set(headers).send({ status: 'approved' }).expect(200);
+  } finally { f.close(); }
+});
+
+it('limits both paths to explicit active parent and canonical station, and leaves inherited review intact', async () => {
+  const f = await fixture([viewFlag, approveFlag]);
+  try {
+    const list = () => f.manager.get(api + '/child-achievements');
+    const review = (id: string, version: number) =>
+      f.manager.post(api + '/entries/' + id + '/review').set(headers).send({ status: 'approved', version, note: 'السبب' });
+    const normal = f.entry('scope-normal');
+    const activeHead = f.db.getRow('users', f.departments[1].headUserId!)!;
+    f.db.writeRow('users', activeHead.id, { ...activeHead.d, isActive: false }, activeHead.p, null);
+    // A configured but unavailable child head must not block authorized fallback.
+    expect((await list().expect(200)).body.items[0].id).toBe(normal.id);
+    for (const scope of [
+      { stationId: 'beirut' }, { stationId: undefined }, { departmentId: 'deep' },
+      { departmentId: 'sibling' }, { employeeId: f.parent.id }, { departmentId: 'archived' },
+      { deletedAt: '2026-12-01' }, { employeeId: 'missing-user' },
+    ]) {
+      const row = f.entry('outside-' + f.db.currentRev(), 'pending', scope);
+      await review(row.id, row.v).expect(404);
+    }
+    for (const status of ['recorded', 'returned']) {
+      const inaccessible = f.entry('not-reviewable-' + status, status);
+      await review(inaccessible.id, inaccessible.v).expect(404);
+    }
+    const invalidDate = f.entry('fake-date', 'pending', { workDate: '2026-15-11' });
+    await review(invalidDate.id, invalidDate.v).expect(404);
+    const reference = f.entry('reference-title', 'approved', {
+      templateSnapshot: { ...f.template, fields: [{ id: 'summary', kind: 'reference', label: 'مصدر' }] },
+      referenceLabels: { summary: 'مصدر لا يظهر' },
+    });
+    const entries = (await list().expect(200)).body.items;
+    expect(entries.find((item: { id: string }) => item.id === reference.id).title).toBe(f.template.title);
+    expect(JSON.stringify(entries)).not.toContain('مصدر لا يظهر');
+
+    // A deny at the station's Tasks module cannot be overridden by a work-log grant.
+    const stored = f.db.getRow('settings', 'singleton')!;
+    f.db.writeRow('settings', 'singleton', { ...stored.d, moduleAccess: { tasks: {
+      mode: 'everyone', scopes: [{ stationId: 'gaza', mode: 'disabled' }],
+    } } }, stored.p, null);
+    await list().expect(403);
+    await review(normal.id, normal.v).expect(403);
+
+    // Revoking explicit parent leadership kills delegated reads and decision authority.
+    f.saveDepartments(f.departments.map(d => d.id === 'parent' ? { ...d, headUserId: activeHead.id } : d));
+    expect((await list().expect(200)).body.items).toEqual([]);
+    await review(normal.id, normal.v).expect(404);
+
+    // A child without a separately configured head still inherits ordinary review, not this endpoint.
+    f.saveDepartments(f.departments.map(d => d.id === 'child' ? { ...d, headUserId: undefined } : d));
+    f.changeFlags([]);
+    await list().expect(403);
+    await f.manager.post(api + '/entries/' + normal.id + '/review').set(headers).send({ status: 'approved' }).expect(200);
+  } finally { f.close(); }
+});
