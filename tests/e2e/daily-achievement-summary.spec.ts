@@ -121,3 +121,71 @@ test('compact landscape keeps primary recording actionable before the optional p
     await expect(panel.getByRole('textbox', { name: 'نص الملخص المقترح' })).toBeVisible();
   } finally { await close(); }
 });
+
+test('a supervisor correction invalidates a rendered personal suggestion without recording the stale decision', async ({ browser }) => {
+  const employee = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const supervisor = await signIn(browser, 'admin@akhbar.tv');
+  const { page } = employee;
+  const title = 'إنجاز قبل تصحيح المشرف';
+  const replacement = 'إنجاز بعد تصحيح المشرف';
+  const endpoint = '/api/v1/work-log/daily-summary';
+  const headers = { 'X-NRCS-Client': 'web' };
+  const snapshot = async () => {
+    const response = await supervisor.page.request.get('/api/v1/data');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).collections;
+  };
+  const audits = (data: { auditLogs: { id: string; d: { actionType: string } }[] }) =>
+    data.auditLogs.filter(row => row.d.actionType?.startsWith('WORK_LOG_SUMMARY_'));
+  try {
+    const own = await record(page, await stationDay(page), title);
+    const source = own.entry;
+    const readEntry = async () => {
+      const response = await page.request.get('/api/v1/work-log/rows?' + new URLSearchParams({ view: 'personal', entryId: source.id }));
+      expect(response.ok()).toBe(true);
+      const { items } = await response.json();
+      expect(items).toHaveLength(1);
+      return items[0].entry;
+    };
+    await page.goto('/work-log');
+    const panel = page.getByRole('region', { name: 'اقتراح ملخص إنجاز اليوم' });
+    const editor = panel.getByRole('textbox', { name: 'نص الملخص المقترح' });
+    const generate = panel.getByRole('button', { name: 'اقتراح ملخص اليوم' });
+    await generate.click();
+    await expect(editor).toHaveValue(new RegExp(title));
+    const before = await snapshot();
+    const correction = await supervisor.page.request.patch('/api/v1/work-log/entries/' + source.id + '/correction', {
+      headers, data: { version: source.version, values: { result: replacement }, reason: 'اختبار تصحيح مصدر الملخص' },
+    });
+    expect(correction.status(), await correction.text()).toBe(200);
+    const corrected = await readEntry();
+    expect(corrected.values.result).toBe(replacement);
+    expect(corrected.version).toBe(source.version + 1);
+
+    const decision = () => page.waitForResponse(response => new URL(response.url()).pathname === endpoint && response.request().method() === 'POST');
+    const accept = panel.getByRole('button', { name: 'استخدام الملخص ونسخه' });
+    const stale = decision();
+    await accept.click();
+    expect((await stale).status()).toBe(409);
+    await expect(panel.getByRole('alert')).toContainText('تغيّرت مصادره');
+    await expect(panel.getByRole('status')).toHaveCount(0);
+    expect(audits(await snapshot())).toEqual(audits(before));
+    await panel.getByRole('button', { name: 'إغلاق المسودة دون توثيق' }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(generate).toBeFocused();
+    await generate.click();
+    await expect(editor).toHaveValue(new RegExp(replacement));
+    expect(await editor.inputValue()).not.toContain(title);
+    const fresh = decision();
+    await accept.click();
+    const response = await fresh;
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toEqual({ recorded: true, repeated: false });
+    const after = await snapshot();
+    expect(await readEntry()).toEqual(corrected);
+    expect(audits(after)).toHaveLength(audits(before).length + 1);
+    expect(JSON.stringify(audits(after))).not.toContain(replacement);
+    await supervisor.page.reload();
+    expect(audits(await snapshot())).toEqual(audits(after));
+  } finally { await employee.close(); await supervisor.close(); }
+});

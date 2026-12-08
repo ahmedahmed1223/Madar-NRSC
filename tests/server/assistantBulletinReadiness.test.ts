@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createTestServer, loginAgent } from "../helpers";
 
 const endpoint = "/api/v1/workspace-assistant";
@@ -267,5 +267,65 @@ it("does not infer missing video, review or rights from an unreadable media refe
 		);
 	} finally {
 		close();
+	}
+});
+
+it("keeps authenticated readiness questions separate from operational commands", async () => {
+	const server = await createTestServer({
+		DATABASE_ENGINE: "sqlite",
+		WORKSPACE_ASSISTANT_ENABLED: "true",
+		WIRE_POLL_MINUTES: "0",
+		NOTIFY_DELIVERY_SECONDS: "0",
+		STORAGE_SYNC_SECONDS: "0",
+		BACKUP_INTERVAL_HOURS: "0",
+	});
+	const { app, db } = server;
+	const outside = vi.fn(() => {
+		throw new Error("Readiness must never call a connector or provider");
+	});
+	vi.stubGlobal("fetch", outside);
+	try {
+		const admin = await loginAgent(app, "admin@akhbar.tv");
+		const ask = (text: string) =>
+			admin
+				.post(endpoint)
+				.set({
+					...headers,
+					"X-NRCS-Assistant-Actor": "usr-1",
+					"X-NRCS-Assistant-Database": db.dbId,
+				})
+				.send({ question: text, bulletinId: "bul-demo-main" })
+				.expect(200)
+				.expect("Cache-Control", "no-store");
+		const rev = db.currentRev();
+		const snapshot = () => [
+			db.listCollection("bulletins"),
+			db.listCollection("bulletinStories"),
+			db.listCollection("auditLogs"),
+			db.listCollection("notifications"),
+		];
+		const before = snapshot();
+
+		const readiness = await ask(question);
+		expect(readiness.body.data).toMatchObject({
+			kind: "bulletin-readiness",
+			source: { path: "/bulletins/bul-demo-main#bulletin-readiness" },
+			timing: { estimatedSeconds: expect.any(Number) },
+		});
+		for (const input of [
+			"ما حالة شاشة الاستوديو الآن؟",
+			"افحص جاهزية النشرة ثم ابثها",
+			"ما الذي ينقص هذه النشرة؟ ثم غيّر ترتيبها",
+		]) {
+			const response = await ask(input);
+			expect(response.body.data).toEqual({ kind: "unsupported" });
+		}
+		expect((await ask(question)).body).toEqual(readiness.body);
+		expect(snapshot()).toEqual(before);
+		expect(db.currentRev()).toBe(rev);
+		expect(outside).not.toHaveBeenCalled();
+	} finally {
+		vi.unstubAllGlobals();
+		server.close();
 	}
 });
