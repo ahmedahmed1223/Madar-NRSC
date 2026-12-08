@@ -645,6 +645,7 @@ export interface AuditLog {
   details: string;
   ipAddress?: string;
   stationId?: string;
+  cgHistory?: import('../shared/cgHistory').CgHistoryStamp;
   timestamp?: string;
   createdAt?: string;
 }

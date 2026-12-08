@@ -566,6 +566,21 @@ export class NewsroomDatabase {
     return rows.map(this.decodeEntityRow);
   }
 
+  listCgHistory(filter: { stationId: string; actor: string | null; stationActivity: number;
+    category: string | null; from: string | null; to: string | null; limit: number; offset: number }) {
+    const category = this.engine === 'postgresql' ? "(data::json -> 'cgHistory' ->> 'category')" : "json_extract(data, '$.cgHistory.category')";
+    const rows = this.db.prepare(`SELECT * FROM entities
+      WHERE collection = 'auditLogs' AND deleted = 0 AND json_extract(data, '$.actionType') = 'CG_COMMAND'
+      AND json_extract(data, '$.stationId') = @stationId AND ${category} IS NOT NULL
+      AND (CAST(@actor AS TEXT) IS NULL OR json_extract(data, '$.userId') = @actor
+        OR (@stationActivity = 1 AND json_extract(data, '$.severity') <> 'SECURITY'))
+      AND (CAST(@category AS TEXT) IS NULL OR ${category} = @category)
+      AND (CAST(@from AS TEXT) IS NULL OR json_extract(data, '$.timestamp') >= @from)
+      AND (CAST(@to AS TEXT) IS NULL OR json_extract(data, '$.timestamp') <= @to)
+      ORDER BY json_extract(data, '$.timestamp') DESC, id DESC LIMIT @limit OFFSET @offset`).all(filter) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
   listSessionAudit(userIds: readonly string[], limit: number, offset: number) {
     if (!userIds.length) return { items: [], total: 0 };
     const ids = this.engine === 'postgresql'

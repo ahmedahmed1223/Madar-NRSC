@@ -29,3 +29,42 @@ it('delivers a push payload as an Arabic notification and waits for the browser'
   expect(waitUntil).toHaveBeenCalledWith(showNotification.mock.results[0].value);
   await showNotification.mock.results[0].value;
 });
+
+it('updates only the tagged group without ringing again, and opens its exact conversation', async () => {
+  const callbacks = new Map<string, (event: unknown) => void>();
+  const tray = new Map<string, { data: { url: string } }>();
+  const showNotification = vi.fn(async (_title, options) => { tray.set(options.tag, options); });
+  const openWindow = vi.fn(async () => undefined);
+  runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), {
+    URL,
+    self: {
+      addEventListener: (name: string, listener: (event: unknown) => void) => callbacks.set(name, listener),
+      location: { origin: 'https://madar.example.com' },
+      registration: { showNotification },
+      clients: { matchAll: async () => [], openWindow },
+    },
+  });
+  const path = '/?open=' + encodeURIComponent('/messages/grp%3Ateam');
+  const send = async (payload: unknown) => {
+    const promises: Promise<unknown>[] = [];
+    callbacks.get('push')?.({ data: { json: () => payload }, waitUntil: (p: Promise<unknown>) => promises.push(p) });
+    await Promise.all(promises);
+  };
+  const group = { tag: 'madar-group-example', grouped: true, title: 'رسالة في مدار', url: path };
+  await send(group);
+  await send(group);
+  await send({ tag: 'urgent-extra', urgent: true, title: 'تنبيه عاجل', url: path });
+  expect(tray.size).toBe(2);
+  expect(showNotification.mock.calls.slice(0, 2).map(([, options]) => options.renotify)).toEqual([false, false]);
+  expect(showNotification.mock.calls[2][1]).toMatchObject({ requireInteraction: true, renotify: true });
+
+  const close = vi.fn();
+  const promises: Promise<unknown>[] = [];
+  callbacks.get('notificationclick')?.({
+    notification: { ...tray.get(group.tag), close },
+    waitUntil: (p: Promise<unknown>) => promises.push(p),
+  });
+  await Promise.all(promises);
+  expect(close).toHaveBeenCalledOnce();
+  expect(openWindow).toHaveBeenCalledWith('https://madar.example.com' + path);
+});

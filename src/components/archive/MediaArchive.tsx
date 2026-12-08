@@ -5,8 +5,9 @@ import { AddMediaToProject } from '../media/AddMediaToProject';
 import { confirmDialog } from '../../services/dialogs';
 import { navigateTo } from '../../services/uiEvents';
 import { archiveMediaKind, ArchiveImagePreview, ArchiveThumbnail, type ArchiveMedia } from './ArchiveMediaPreview';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArchiveFocusLink } from './ArchiveFocusLink';
+import { ArchiveAchievements } from './ArchiveAchievements';
 import { ArchiveSearch } from './ArchiveSearch';
 import { archiveSearchRequest, archiveSearchSample, mergeArchiveSearchSample, type ArchiveSearchMode } from './archiveSearchSupport';
 
@@ -32,7 +33,7 @@ interface Material extends ArchiveMedia {
 interface Entry extends ArchiveMedia { id: string; kind: string; name: string; relativePath: string; material: Material | null; canPlay?: boolean }
 interface Chosen extends ArchiveMedia { durationMs?: number; id: string; title: string; storage?: boolean; canPlay: boolean; startMs: number | null; endMs: number | null; streamPath?: string }
 interface Attachment { id: string; startMs: number | null; endMs: number | null; removable?: boolean }
-interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean; binding?: string }
+interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean; binding?: string; archiveAchievements?: boolean }
 interface Page { items: (Material | Entry)[]; nextCursor: string | null; total?: number; coverage?: string; checkedAt?: string }
 interface Source { id: string; label: string }
 interface Facets { categories: { id: string; label: string }[]; types: string[]; tags: string[] }
@@ -116,7 +117,7 @@ function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds:
   </div>;
 }
 
-function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) => Promise<void> }) {
+function Browser({ caps, attach, overview }: { caps: Capability; attach?: (item: Chosen) => Promise<void>; overview?: ReactNode }) {
   const [mode, setMode] = useState<ArchiveSearchMode>('materials');
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
@@ -275,6 +276,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
         <p className="mt-1 text-sm text-slate-700">ابحث في مواد MediaDB أو تصفّح مصادر التخزين المتاحة لحسابك.</p>
       </div>
     </header>
+    {overview}
     <div className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
       <div role="group" className="flex flex-wrap gap-2" aria-label="نطاق البحث">
         {([['materials', 'مواد الأرشيف'], ...(caps.storage ? [['storage', 'ملفات التخزين']] : []), ...(caps.transcript ? [['transcripts', 'داخل التفريغ']] : [])] as [ArchiveSearchMode, string][]).map(([id, label]) =>
@@ -506,9 +508,36 @@ function useArchive() {
   return { caps, notice, retry: () => { setNotice(''); setRetry(value => value + 1); } };
 }
 
+function AchievementPreview({ id, binding, onClose }: { id: string; binding: string; onClose: () => void }) {
+  const [material, setMaterial] = useState<Material | null>(null);
+  const [notice, setNotice] = useState('');
+  const basePath = '/materials/' + encoded(id);
+  const bound = '?' + new URLSearchParams({ binding });
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Material>(basePath + bound, { signal: controller.signal }).then(value => {
+      if (controller.signal.aborted) return;
+      if (!value || value.materialId !== id) throw new Error('تعذّر التحقق من بيانات المادة.');
+      setMaterial(value);
+    }).catch(error => { if (!controller.signal.aborted) setNotice(message(error)); });
+    return () => controller.abort();
+  }, [basePath, bound, id]);
+  return <section aria-label="معاينة مادة من سجل الإنجاز" className="space-y-2 rounded border border-slate-200 p-2">
+    <button type="button" className={button} onClick={onClose}>إغلاق معاينة الإنجاز</button>
+    {notice ? <p role="alert">{notice}</p> : !material ? <p role="status">جارٍ تجهيز المعاينة…</p>
+      : material.canPlay && isPlayableArchiveStream(material, material.title) ? <ClipPlayer
+        item={{ ...material, id, startMs: null, endMs: null, streamPath: basePath + '/stream' + bound }} />
+      : <p>لا يتوفر تشغيل لهذه المادة.</p>}
+  </section>;
+}
+
 export function ArchivePage() {
   const { caps, notice, retry } = useArchive();
-  if (caps?.enabled) return <Browser caps={caps} />;
+  if (caps?.enabled) return <Browser caps={caps} overview={
+    <ArchiveAchievements key={apiService.getCurrentUser().id + ':' + caps.binding} supported={caps.archiveAchievements === true}
+      renderPreview={caps.play && caps.binding ? (row, onClose) => <AchievementPreview key={row.materialId}
+        id={row.materialId} binding={caps.binding!} onClose={onClose} /> : undefined} />
+  } />;
   return <div className="space-y-3">
     <h1 className="text-xl font-bold text-slate-900">أرشيف الوسائط</h1>
     {notice ? <section role="alert" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">

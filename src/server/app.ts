@@ -256,10 +256,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     targetId: string,
     severity: string,
     details: string,
-    ip?: string
+    ip?: string,
+    cgHistory?: import('../shared/cgHistory').CgHistoryStamp
   ) => {
     const detail = actionType.startsWith('DB_') && currentCorrelationId() ? `${details} · رقم التتبع: ${currentCorrelationId()}` : details;
-    recordAuditEntry(db, actor, actionType, targetEntity, targetId, severity, detail, ip);
+    recordAuditEntry(db, actor, actionType, targetEntity, targetId, severity, detail, ip, cgHistory);
     db.afterCommit(() => changeBus.emit('rev', db.currentRev()));
   };
 

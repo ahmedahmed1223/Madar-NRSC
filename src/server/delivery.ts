@@ -5,6 +5,13 @@
  */
 import webpush from 'web-push';
 import { Agent } from 'node:https';
+import { createHash } from 'node:crypto';
+import { parseChannel } from '../shared/chat';
+import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
+import { departmentsOf } from '../shared/departments';
+import type { User } from '../types';
+import { buildAuthContext } from './auth';
+import { canRead } from './policy';
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { NewsroomDatabase } from './db';
 import type { AppConfig } from './config';
@@ -149,6 +156,48 @@ export function stationMinutes(db: NewsroomDatabase, now = Date.now()): number {
   return local.getHours() * 60 + local.getMinutes();
 }
 
+/** Only an exact, currently accessible conversation or task may replace another device alert. */
+function pushGroupLabel(
+  db: NewsroomDatabase,
+  user: User,
+  n: { linkUrl?: string; category?: string; urgent?: boolean; senderId?: string; priority?: string },
+): string | undefined {
+  if (n.urgent || /^(urgent|critical|high)$/i.test(n.priority || '') || !n.linkUrl) return undefined;
+  const match = /^\/(messages|tasks)\/([^/?#]+)$/.exec(n.linkUrl);
+  if (!match) return undefined;
+  let id: string;
+  try { id = decodeURIComponent(match[2]); } catch { return undefined; }
+  if (id === '.' || id === '..' || (match[2] !== id && match[2] !== encodeURIComponent(id))) return undefined;
+
+  if (match[1] === 'messages' && (n.category === 'message' || n.category === 'channel-message')) {
+    const channel = parseChannel(id, departmentsOf(db.getRow('settings', 'singleton')?.d));
+    if (!channel || !n.senderId || n.senderId === user.id) return undefined;
+    if (channel.kind === 'dm' && n.category === 'message') {
+      return channel.userIds.includes(user.id) && channel.userIds.includes(n.senderId) ? 'رسالة في مدار' : undefined;
+    }
+    if (channel.kind === 'group' && n.category === 'message') {
+      const group = db.getRow('conversations', channel.id)?.d;
+      return group && !group.deletedAt && Array.isArray(group.memberIds) && group.memberIds.includes(user.id) &&
+        group.memberIds.includes(n.senderId) ? 'رسالة في مدار' : undefined;
+    }
+    if (channel.kind !== 'dm' && channel.kind !== 'group' && n.category === 'channel-message') {
+      const seen = db.getRow('chatReads', user.id)?.d?.seen;
+      if (seen && Object.hasOwn(seen, id) && canRead(buildAuthContext(db, user, 'push-delivery'), 'messages', { channel: id })) {
+        return 'رسالة في مدار';
+      }
+    }
+  }
+  if (match[1] === 'tasks' && ENTITY_ID_PATTERN.test(id) &&
+      (n.category === 'assignment' || n.category === 'assignment-reminder' || n.category === 'mention')) {
+    const task = db.getRow('tasks', id)?.d;
+    if (!task || task.deletedAt || !/^(normal|medium|low)$/i.test(task.priority || '')) return undefined;
+    if (canRead(buildAuthContext(db, user, 'push-delivery'), 'tasks', task, (collection: CollectionName, key) => db.getRow(collection, key)?.d)) {
+      return 'تحديث مهمة في مدار';
+    }
+  }
+  return undefined;
+}
+
 /** One delivery pass; concurrent calls share the run. */
 export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Date.now()): Promise<DeliveryStats> {
   if (running) return running;
@@ -184,11 +233,14 @@ export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Da
         }
         const failed: string[] = [];
         if (wantsDelivery(prefs, n.category, 'push') && db.listPushSubscriptions(n.userId).length) {
+          const group = pushGroupLabel(db, user, n);
           const sent = await sendPush(db, config, n.userId, {
-            title: n.title,
-            body: n.message,
+            title: group || n.title,
+            // Group display is not the inbox: do not expose an excerpt or claim an unread count.
+            body: group ? 'افتح مدار للاطلاع على التفاصيل.' : n.message,
             url: openUrl(config, n.linkUrl).replace(/^https?:\/\/[^/]+/, ''),
-            tag: n.id,
+            tag: group ? 'madar-group-' + createHash('sha256').update(JSON.stringify([n.userId, n.linkUrl])).digest('hex') : n.id,
+            ...(group ? { grouped: true } : {}),
             urgent: !!n.urgent,
           }).catch(() => 0);
           stats.push += sent;

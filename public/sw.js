@@ -246,7 +246,8 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(title, {
       body: data.body || '',
       tag: data.tag || undefined,
-      renotify: !!data.tag,
+      // The first alert can notify; replacements must not ring again.
+      renotify: !!data.tag && (data.grouped !== true || !!data.urgent),
       requireInteraction: !!data.urgent,
       vibrate: data.urgent ? [200, 100, 200, 100, 300] : [150, 50, 150],
       actions: [{ action: 'open', title: 'فتح في مدار' }],

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import webpush from 'web-push';
 import http from 'http';
 import https from 'https';
 import fs from 'fs';
@@ -73,6 +74,67 @@ describe('notification delivery', () => {
 
     // Nothing is sent twice.
     expect((await deliverPending(server.db, server.config)).push).toBe(0);
+  });
+
+  it('groups ordinary messages by exact authorized conversation and recipient without changing bell rows', async () => {
+    const push = vi.spyOn(webpush, 'sendNotification').mockResolvedValue({ statusCode: 201, headers: {}, body: '' });
+    server.db.savePushSubscription('usr-1', { endpoint: 'https://fcm.googleapis.com/push/other', ...browserKeys() }, 'test');
+    const group = { id: 'delivery-test', name: 'Private group name', memberIds: ['usr-1', 'usr-6'] };
+    server.db.writeRow('conversations', group.id, group, 0, null);
+    try {
+      const add = (userId: string, linkUrl: string, urgent = false) => writeNotification(server.db, {
+        userId, senderId: userId === 'usr-1' ? 'usr-6' : 'usr-1', title: 'Private group name',
+        message: 'Private message', linkUrl, urgent, category: 'message',
+      });
+      const path = '/messages/grp%3Adelivery-test';
+      const first = add('usr-6', path);
+      expect((await deliverPending(server.db, server.config)).push).toBe(1);
+      const ids = [first, add('usr-6', path), add('usr-1', path),
+        add('usr-6', '/messages/dm%3Ausr-1%3Ausr-6'), add('usr-6', path, true),
+        add('usr-6', path + '/entry/item'), add('usr-6', '/messages/dm%3Ausr-1%3Ausr-2')];
+      expect((await deliverPending(server.db, server.config)).push).toBe(ids.length - 1);
+      const payloads = push.mock.calls.map(call => JSON.parse(call[1] as string));
+      expect(payloads[0]).toMatchObject({ grouped: true, url: '/?open=' + encodeURIComponent(path) });
+      expect(payloads[0].tag).toBe(payloads[1].tag);
+      expect(payloads[2].tag).not.toBe(payloads[0].tag);
+      expect(payloads[3].tag).not.toBe(payloads[0].tag);
+      expect(payloads[3].grouped).toBe(true);
+      expect(JSON.stringify(payloads[0])).not.toMatch(/Private/);
+      expect(payloads[4]).toMatchObject({ tag: ids[4], urgent: true });
+      expect(payloads[5].tag).toBe(ids[5]);
+      expect(payloads[6].tag).toBe(ids[6]);
+      for (const id of ids) expect(server.db.getRow('notifications', id)?.d).toMatchObject({ isRead: false, message: 'Private message' });
+    } finally {
+      push.mockRestore();
+      server.db.deletePushSubscription('https://fcm.googleapis.com/push/other', 'usr-1');
+    }
+  });
+
+  it('groups only authorized ordinary task notices for exactly the same task', async () => {
+    const push = vi.spyOn(webpush, 'sendNotification').mockResolvedValue({ statusCode: 201, headers: {}, body: '' });
+    try {
+      for (const [id, priority] of [['push-task-one', 'MEDIUM'], ['push-task-two', 'LOW'], ['push-task-high', 'HIGH']]) {
+        server.db.writeRow('tasks', id, { id, assigneeId: 'usr-1', creatorId: 'usr-1', priority }, 0, null);
+      }
+      server.db.savePushSubscription('usr-1', { endpoint: 'https://fcm.googleapis.com/push/other', ...browserKeys() }, 'test');
+      const add = (id: string, urgent = false) => writeNotification(server.db, {
+        userId: 'usr-1', senderId: 'usr-6', title: 'Private task title', message: 'Private task update',
+        linkUrl: '/tasks/' + id, urgent, category: 'assignment',
+      });
+      const ids = [add('push-task-one'), add('push-task-one'), add('push-task-two'),
+        add('push-task-high'), add('push-task-one', true), add('push-task-one?queue=review'), add('missing-task')];
+      expect((await deliverPending(server.db, server.config)).push).toBe(ids.length);
+      const payloads = push.mock.calls.map(call => JSON.parse(call[1] as string));
+      expect(payloads[0]).toMatchObject({ grouped: true, url: '/?open=%2Ftasks%2Fpush-task-one' });
+      expect(payloads[0].tag).toBe(payloads[1].tag);
+      expect(payloads[2].tag).not.toBe(payloads[0].tag);
+      expect(payloads[2].grouped).toBe(true);
+      for (let i = 3; i < ids.length; i++) expect(payloads[i].tag).toBe(ids[i]);
+      expect(JSON.stringify(payloads[0])).not.toMatch(/Private/);
+    } finally {
+      push.mockRestore();
+      server.db.deletePushSubscription('https://fcm.googleapis.com/push/other', 'usr-1');
+    }
   });
 
   it('respects quiet hours except for urgent items, and drops dead subscriptions', async () => {
