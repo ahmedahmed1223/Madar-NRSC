@@ -16,6 +16,10 @@ import type { EditorialTask } from "../types";
 import { previewAssistantAchievement } from "./assistantAchievementPreview";
 import { answerAssistantGuide, assistantGuideQuery } from "./assistantGuide";
 import { answerBulletinReadiness } from "./assistantBulletinReadiness";
+import {
+	answerEditorialDrafts,
+	type EditorialDraftIntent,
+} from "./assistantEditorialDrafts";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
 import { moduleAllowed } from "./moduleAccess";
@@ -29,7 +33,7 @@ const MAX_FACTS = 30;
 
 function intentFor(
 	question: unknown,
-): ReadIntent | "achievement-draft" | undefined {
+): ReadIntent | EditorialDraftIntent | "achievement-draft" | undefined {
 	if (typeof question !== "string" || question.length > 160) return;
 	const command = question
 		.normalize("NFC")
@@ -47,6 +51,10 @@ function intentFor(
 		case "ما الذي ينقص هذه النشرة":
 		case "افحص جاهزية النشرة":
 			return "bulletin-readiness";
+		case "لخص مسودة الخبر":
+			return "editorial-draft-summary";
+		case "قارن مسودتي خبر":
+			return "editorial-draft-comparison";
 		case "جهز مسودة إنجاز":
 			return "achievement-draft";
 	}
@@ -223,16 +231,28 @@ export function answerMadarAssistant(
 		taskId?: unknown;
 		templateId?: unknown;
 		bulletinId?: unknown;
+		newsId?: unknown;
+		compareNewsId?: unknown;
 	},
 	now = Date.now(),
 ) {
-	switch (intentFor(input.question)) {
+	const intent = intentFor(input.question);
+	switch (intent) {
 		case "my-tasks-today":
 			return todayTasks(db, sync, auth, now);
 		case "handover-summary":
 			return handover(db, auth, input.handoverId);
 		case "bulletin-readiness":
 			return answerBulletinReadiness(db, sync, auth, input.bulletinId, now);
+		case "editorial-draft-summary":
+		case "editorial-draft-comparison":
+			return answerEditorialDrafts(
+				db,
+				auth,
+				intent,
+				input.newsId,
+				input.compareNewsId,
+			);
 		case "achievement-draft":
 			return previewAssistantAchievement(
 				db,

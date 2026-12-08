@@ -11,6 +11,8 @@ const requestSchema = z.strictObject({
 	question: z.string().max(160).trim().min(1),
 	handoverId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	bulletinId: z.string().regex(ENTITY_ID_PATTERN).optional(),
+	newsId: z.string().regex(ENTITY_ID_PATTERN).optional(),
+	compareNewsId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	taskId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 	templateId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 });
