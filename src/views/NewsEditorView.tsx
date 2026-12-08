@@ -1589,6 +1589,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           onClose={() => setIsHistoryOpen(false)}
           newsId={newsItem.id}
           canRestore={canEditContent}
+          hasUnsavedChanges={isDirty}
           current={{ title, summary, content, status: newsItem.status, updatedAt: newsItem.updatedAt, updatedByName: undefined }}
           onRestore={(data) => {
             // Loaded as unsaved changes on top of the current version.

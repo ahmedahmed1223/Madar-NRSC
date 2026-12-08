@@ -586,7 +586,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   // Keyboard shortcuts (Ctrl+K, ?, Ctrl+Alt+L, Ctrl+Alt+N)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.repeat || e.isComposing || document.querySelector('[role=dialog], [role=alertdialog]') || document.body.classList.contains('form-page-open') || isEditingTarget(e.target)) return;
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.getModifierState('AltGraph') || document.querySelector('[role=dialog], [role=alertdialog]') || document.body.classList.contains('form-page-open') || isEditingTarget(e.target)) return;
       // Command Palette (Ctrl+K or Cmd+K)
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && matchesShortcutKey(e, 'k')) {
         e.preventDefault();
@@ -595,10 +595,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       }
 
       // Help / Keyboard shortcuts reference (?)
-      const targetTag = (e.target as HTMLElement)?.tagName?.toUpperCase();
-      const isInputting = targetTag === 'INPUT' || targetTag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable;
-
-      if (e.key === '?' && !isInputting) {
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setIsKeyboardShortcutsOpen((prev) => !prev);
         return;

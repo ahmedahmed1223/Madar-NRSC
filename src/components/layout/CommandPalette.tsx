@@ -12,7 +12,7 @@ import { clearRecent, loadRecent, recentScopeKey } from '../../services/recentIt
 import { currentRecentTitle } from '../../services/recentRecordAccess';
 import { matchScreens, QUICK_SCREENS, SHORTCUT_LIMIT, type RecentEntry, type RecentKind, visibleRecent } from '../../shared/commandPalette';
 import { NAV_SECTIONS, sectionOfScreen, sectionOrderFor } from '../../shared/navigation';
-import { loadCommandShortcuts, saveCommandShortcuts } from '../../services/commandShortcuts';
+import { commandShortcutScopeKey, loadCommandShortcuts, saveCommandShortcuts } from '../../services/commandShortcuts';
 import { matchesQuery } from '../../shared/search';
 import { buildVocabulary, completeQuery, didYouMean, matchingRecentSearches, FEW_RESULTS } from '../../shared/arabicSearch';
 import { bulletinKindName, BULLETIN_STATUSES } from '../../shared/bulletins';
@@ -118,17 +118,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return () => window.removeEventListener('storage', onStorage);
   }, [isOpen, recentKey, recentDatabaseId, userId]);
   const [searchHistory, setSearchHistory] = useState<{ owner: string; terms: string[] } | null>(null);
-  const [shortcuts, setShortcuts] = useState<{ owner: string; ids: string[] }>({ owner: '', ids: [] });
+  const shortcutKey = commandShortcutScopeKey({ userId, databaseId: recentDatabaseId });
+  const [shortcuts, setShortcuts] = useState<{ owner: string | null; ids: string[] }>({ owner: null, ids: [] });
   const [shortcutNotice, setShortcutNotice] = useState('');
   const [showShortcutManager, setShowShortcutManager] = useState(false);
   const [managedNav, setManagedNav] = useState('');
   useEffect(() => {
-    if (isOpen) {
-      setShortcuts({ owner: userId, ids: userId ? loadCommandShortcuts(userId) : [] });
-      setShortcutNotice('');
-      setShowShortcutManager(false);
-    }
-  }, [isOpen, userId]);
+    if (!isOpen) return;
+    setShortcuts({ owner: shortcutKey, ids: loadCommandShortcuts({ userId, databaseId: recentDatabaseId }) });
+    setShortcutNotice('');
+    setShowShortcutManager(false);
+    if (!shortcutKey) return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea !== localStorage || (event.key !== shortcutKey && event.key !== null)) return;
+      setShortcuts({ owner: shortcutKey, ids: loadCommandShortcuts({ userId, databaseId: recentDatabaseId }) });
+      setActive(0);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [isOpen, shortcutKey, userId, recentDatabaseId]);
   const hasQuery = !!searchTerm.trim();
   const historyScope = recentDatabaseId ? `global-v2:${JSON.stringify(recentDatabaseId)}` : null;
   const historyOwner = historyScope ? JSON.stringify([userId, historyScope]) : '';
@@ -209,7 +217,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
     const allowedScreens = onNavigate ? matchScreens(searchTerm, can).filter((screen) => canOpen(screen.nav)) : [];
     const screenById = new Map(allowedScreens.map(screen => [screen.nav, screen]));
-    const shortcutIds = shortcuts.owner === userId && !searchTerm.trim() ? shortcuts.ids : [];
+    const shortcutIds = shortcutKey && shortcuts.owner === shortcutKey && !searchTerm.trim() ? shortcuts.ids : [];
     const screens: Result[] = [];
     const addScreen = (nav: string, group: string, icon: React.ElementType = ArrowUpLeft) => {
       const screen = screenById.get(nav);
@@ -274,7 +282,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       ...actions,
       ...screens,
     ];
-  }, [searchTerm, dataVersion, recent, recentKey, recentDatabaseId, recentTasks, typedTasks, historyScope, shortcuts, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
+  }, [searchTerm, dataVersion, recent, recentKey, recentDatabaseId, recentTasks, typedTasks, historyScope, shortcuts, shortcutKey, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
 
   const recordCount = results.filter((r) => !r.screenNav && RESULT_GROUPS.includes(r.group)).length;
   // «هل تقصد»: only when the records found are few, and only when the correction finds more.
@@ -303,25 +311,34 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const pinOptions = showShortcutManager && currentUser ? matchScreens('', permission => RbacService.hasPermission(currentUser, permission))
     .filter(screen => RbacService.canOpenScreen(currentUser, screen.nav)) : [];
   const managedScreen = pinOptions.find(screen => screen.nav === managedNav) || pinOptions[0];
-  const shortcutIds = shortcuts.owner === userId ? shortcuts.ids : [];
+  const shortcutIds = shortcutKey && shortcuts.owner === shortcutKey ? shortcuts.ids : [];
   const pinned = !!managedScreen && shortcutIds.includes(managedScreen.nav);
+  const persistShortcuts = (ids: string[], notice: string) => {
+    if (!shortcutKey || !saveCommandShortcuts({ userId, databaseId: recentDatabaseId }, ids)) {
+      setShortcutNotice('تعذّر حفظ الاختصارات في هذا المتصفح.');
+      return false;
+    }
+    setShortcuts({ owner: shortcutKey, ids });
+    setShortcutNotice(notice);
+    setActive(0);
+    return true;
+  };
   const toggleShortcut = () => {
-    if (!managedScreen || !userId || !currentUser || !RbacService.canOpenScreen(currentUser, managedScreen.nav)) return;
+    if (!managedScreen || !shortcutKey || !currentUser || !RbacService.canOpenScreen(currentUser, managedScreen.nav)) return;
     const nav = managedScreen.nav;
-    // Never display or count shortcuts the current role cannot open.
-    const allowedIds = shortcutIds.filter(id => RbacService.canOpenScreen(currentUser, id));
-    if (!pinned && allowedIds.length >= SHORTCUT_LIMIT) {
+    // Recheck the current device data: another tab could have edited the set.
+    const allowedIds = loadCommandShortcuts({ userId, databaseId: recentDatabaseId })
+      .filter(id => RbacService.canOpenScreen(currentUser, id));
+    const pinnedNow = allowedIds.includes(nav);
+    if (!pinnedNow && allowedIds.length >= SHORTCUT_LIMIT) {
       setShortcutNotice(`يمكن تثبيت ${SHORTCUT_LIMIT} شاشات. أزل تثبيت إحدى الشاشات أولًا.`);
       return;
     }
-    const ids = pinned ? allowedIds.filter(id => id !== nav) : [...allowedIds, nav];
-    if (!saveCommandShortcuts(userId, ids)) {
-      setShortcutNotice('تعذّر حفظ التثبيت في هذا المتصفح.');
-      return;
-    }
-    setShortcuts({ owner: userId, ids });
-    setShortcutNotice(pinned ? `أُزيل تثبيت «${managedScreen.label}».` : `ثُبّتت «${managedScreen.label}».`);
-    setActive(0);
+    const ids = pinnedNow ? allowedIds.filter(id => id !== nav) : [...allowedIds, nav];
+    persistShortcuts(ids, pinnedNow ? `أُزيل تثبيت «${managedScreen.label}».` : `ثُبّتت «${managedScreen.label}».`);
+  };
+  const restoreDefaultShortcuts = () => {
+    if (persistShortcuts([], 'استُعيدت اختصارات البحث الافتراضية.')) inputRef.current?.focus({ preventScroll: true });
   };
   useEffect(() => { setActive(0); setLimit(40); }, [query, dataVersion, groupFilter]);
   useEffect(() => {
@@ -481,7 +498,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             عرض المزيد من النتائج ({filteredResults.length - visibleResults.length})
           </button>
         )}
-        {userId && onNavigate && (
+        {shortcutKey && onNavigate && (
           <div className="px-2 border-t border-slate-100">
             <button type="button" aria-expanded={showShortcutManager} aria-controls="cmdk-shortcuts" className="min-h-11 px-2 rounded-md text-sm text-start font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600" onClick={() => {
               if (!showShortcutManager) setManagedNav(selectedScreen?.screenNav || shortcutIds[0] || '');
@@ -500,6 +517,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   {pinned ? `إزالة تثبيت «${managedScreen.label}»` : `تثبيت «${managedScreen.label}»`}
                 </button>
               </div>}
+              <button type="button" onClick={restoreDefaultShortcuts} disabled={!shortcutIds.length}
+                className="ms-2 mt-1 min-h-11 rounded-md px-2 text-start text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:text-slate-500 disabled:hover:bg-transparent">
+                استعادة اختصاراتي الافتراضية
+              </button>
             </div>
           </div>
         )}
