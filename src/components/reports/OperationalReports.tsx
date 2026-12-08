@@ -8,6 +8,9 @@ import { departmentsOf } from "../../shared/departments";
 import { taskCategoriesOf } from "../../shared/taskCustomization";
 import { stepTypesOf } from "../../shared/productionCards";
 import { summarizeOperationalWork } from "../../shared/operationalReports";
+import { stationTimeZone } from "../../shared/dates";
+import { stationGroupsOf, stationScope, stationsOf } from "../../shared/stations";
+import { OperationalTaskReport } from "./OperationalTaskReport";
 import { ReportBarChart } from "./ReportBarChart";
 
 type Filters = { days: string; category: string; department: string };
@@ -88,6 +91,10 @@ export function OperationalReports() {
 		return () => controller.abort();
 	}, [query, revision]);
 	if (!canTasks && !canCards) return null;
+	const stations = stationsOf(settings);
+	const scope = stationScope(stations, user, stationGroupsOf(settings));
+	const taskStations = RbacService.hasPermission(user, "system.settings") ? stations
+		: stations.filter(station => scope.has(station.id));
 	const currentReport = report?.query === query ? report : undefined;
 	const summary = currentReport?.summary || summarizeOperationalWork([]);
 
@@ -110,8 +117,10 @@ export function OperationalReports() {
 			setError("تعذر حفظ التقرير على هذا الجهاز");
 		}
 	};
-	return (
-		<section
+	return [
+		canTasks && <OperationalTaskReport key="tasks" stations={taskStations} preferredStation={user.stationId}
+			timeZone={stationTimeZone(settings.defaultTimezone) || "UTC"} revision={revision} />,
+		<section key="mixed"
 			aria-label="تقارير إنجاز العمل"
 			className="space-y-4 rounded-xl border border-slate-200 bg-white p-4"
 		>
@@ -298,6 +307,6 @@ export function OperationalReports() {
 					{error}
 				</p>
 			)}
-		</section>
-	);
+		</section>,
+	];
 }

@@ -1,0 +1,104 @@
+import { expect, test } from "@playwright/test";
+import { signIn } from "./helpers";
+
+test("shows exact-station task exceptions and no fabricated durations on mobile or desktop", async ({
+	browser,
+}, testInfo) => {
+	const { page, errors, close } = await signIn(browser, "admin@akhbar.tv", {
+		viewport: { width: 390, height: 844 },
+	});
+	try {
+		const rows = [
+			{
+				station: "gaza",
+				id: "ops-gaza-review",
+				title: "استكمال تقرير المحطة الأولى",
+			},
+			{
+				station: "beirut",
+				id: "ops-beirut-review",
+				title: "استكمال تقرير المحطة الثانية",
+			},
+		];
+		const response = await page.request.post("/api/v1/data/sync", {
+			headers: { "X-NRCS-Client": "web" },
+			data: {
+				ops: rows.map((row) => ({
+					c: "tasks",
+					op: "upsert",
+					id: row.id,
+					d: {
+						id: row.id,
+						title: row.title,
+						stationId: row.station,
+						status: "TODO",
+						priority: "NORMAL",
+						dueDate: "2024-01-02",
+					},
+				})),
+			},
+		});
+		expect(response.ok()).toBe(true);
+		expect(
+			(await response.json()).results.map((item: { ok: boolean }) => item.ok),
+		).toEqual([true, true]);
+		await page.goto("/reports");
+		const panel = page.getByRole("region", { name: "تشغيل المهام حسب المحطة" });
+		const station = panel.getByRole("combobox", { name: "محطة تقرير المهام" });
+		await expect(station).toBeVisible();
+		await station.selectOption("gaza");
+		await panel.getByLabel("من تاريخ", { exact: true }).fill("2024-01-01");
+		await panel.getByLabel("إلى تاريخ", { exact: true }).fill("2024-01-31");
+		const submit = panel.getByRole("button", { name: "عرض تقرير المهام" });
+		await submit.focus();
+		await expect(submit).toBeFocused();
+		await submit.press("Enter");
+		await expect(
+			panel.getByRole("link", { name: rows[0].title }),
+		).toBeVisible();
+		await expect(panel.getByRole("link", { name: rows[1].title })).toHaveCount(
+			0,
+		);
+		await expect(
+			panel.getByText("لا توجد مدة موثقة تُحتسب لهذه الفترة."),
+		).toBeVisible();
+		await expect(panel.getByText("٠ ثانية", { exact: true })).toHaveCount(0);
+		await expect(panel.getByText("آخر تحديث:", { exact: false })).toBeVisible();
+		expect(
+			await panel.evaluate((node) => node.scrollWidth <= node.clientWidth),
+		).toBe(true);
+		await panel.screenshot({
+			path: testInfo.outputPath("task-report-mobile.png"),
+		});
+
+		await station.selectOption("beirut");
+		await expect(panel.getByRole("link", { name: rows[0].title })).toHaveCount(
+			0,
+		);
+		await submit.click();
+		await expect(
+			panel.getByRole("link", { name: rows[1].title }),
+		).toBeVisible();
+		await expect(panel.getByRole("link", { name: rows[0].title })).toHaveCount(
+			0,
+		);
+		await expect(
+			panel.getByRole("region", { name: "تقارير إنجاز العمل" }),
+		).toHaveCount(0);
+		await expect(
+			page.getByRole("region", { name: "تقارير إنجاز العمل" }),
+		).toBeVisible();
+		await page.setViewportSize({ width: 1440, height: 900 });
+		expect(
+			await panel.evaluate((node) => node.scrollWidth <= node.clientWidth),
+		).toBe(true);
+		await panel.screenshot({
+			path: testInfo.outputPath("task-report-desktop.png"),
+		});
+		await panel.getByRole("link", { name: rows[1].title }).click();
+		await expect(page).toHaveURL(/\/tasks\/ops-beirut-review$/);
+		expect(errors).toEqual([]);
+	} finally {
+		await close();
+	}
+});
