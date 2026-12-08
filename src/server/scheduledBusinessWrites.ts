@@ -3,6 +3,7 @@ import type { NewsroomDatabase } from './db';
 import { sendDuePersonalTaskReminders } from './personalTaskReminders';
 import type { ScheduledWork } from './postgres/businessCommands';
 import { runRetention } from './retention';
+import { sendDueReceiptEscalations } from './receiptEscalation';
 import { createScheduledBulletins, publishDueScheduledNews } from './scheduler';
 import { changeBus } from './sync';
 import { SYNC_RECEIPT_PREFIX } from './syncReceipts';
@@ -16,10 +17,14 @@ export function executeScheduledWrites(db: NewsroomDatabase, request: ScheduledW
     case 'publishNews': publishDueScheduledNews(db); break;
     case 'bulletins': createScheduledBulletins(db); break;
     case 'bulletinMedia': approveDueBulletinMedia(db); break;
-    case 'workReminders':
+    case 'workReminders': {
       runTaskScheduling(db, db.dataDir);
       sendDueWorkReminders(db);
+      const beforeEscalation = db.currentRev();
+      sendDueReceiptEscalations(db);
+      if (db.engine === 'sqlite' && db.currentRev() !== beforeEscalation) changeBus.emit('rev', db.currentRev());
       break;
+    }
     case 'personalReminders': sendDuePersonalTaskReminders(db); break;
     case 'housekeeping': {
       const day = 24 * 60 * 60 * 1000;

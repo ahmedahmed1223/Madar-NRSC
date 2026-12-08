@@ -29,6 +29,7 @@ import { RbacService } from '../../services/rbacService';
 import { navigateTo } from '../../services/uiEvents';
 import { dataStore } from '../../services/dataStore';
 import { CgWorkReview } from './CgWorkReview';
+import { DailyAchievementSummary } from './DailyAchievementSummary';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { patchWorkLogValues, workLogEntriesError, workLogFieldVisible, type WorkLogDraftEntry, type WorkLogFieldValue } from '../../shared/workLogBatch';
 import type { WorkLogConfig, WorkLogTemplate } from '../../shared/workLogTemplates';
@@ -382,6 +383,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {delegated && <WorkLogRecipientPicker selected={recipient?.employee ?? null} disabled={busy || switching}
         onSelect={employee => void changeBeneficiary(employee)} />}
     </section>}
+    {!delegated && account && isOnline && data && <DailyAchievementSummary key={account.id} />}
     {!reportOnly && !delegated && data && !configuration && (
       <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
         <div className="space-y-1">

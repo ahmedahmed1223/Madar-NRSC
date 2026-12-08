@@ -44,6 +44,7 @@ import { moduleAllowed, moduleAllowsRecord } from './moduleAccess';
 import { isTaskTrashCollection, isTrashCollection } from '../shared/trash';
 import { canRestoreTrashRecord, trashScope } from './trash';
 import { SyncReject, isPlainObject, stampRequest, stampOnAir, stampBulletinStory, stampCue, stamp, stampMessage, stampTaskContextSnapshot, stampCardContextSnapshot } from './syncStampers';
+import { enrollReceiptEscalation } from './receiptEscalation';
 import { notifyUser, cardPeopleContext, settleCardNotifications, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
 
 const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions', 'rosterPlans']);
@@ -670,7 +671,12 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           const urgent = ['URGENT', 'CRITICAL'].includes(after.priority);
           const raisedUrgency = Boolean(before && urgent && !['URGENT', 'CRITICAL'].includes(before.priority));
           if (raisedUrgency && assignee && !['DONE', 'COMPLETED', 'CANCELLED'].includes(nextStatus)) recipients.add(assignee);
-          for (const uid of recipients) if (uid !== auth.user.id) notifyUser(context.db, uid, assigned ? 'مهمة تحريرية جديدة مسندة إليك' : `تحديث التكليف: ${after.title}`, `${after.title} — ${after.status}`, `/tasks/${after.id}`, 'assignment', uid === assignee && urgent && Boolean(assigned || raisedUrgency), auth.user.id);
+          for (const uid of recipients) {
+            if (uid === auth.user.id) continue;
+            const urgentAssignment = uid === assignee && urgent && Boolean(assigned || raisedUrgency);
+            const noticeId = notifyUser(context.db, uid, assigned ? 'مهمة تحريرية جديدة مسندة إليك' : `تحديث التكليف: ${after.title}`, `${after.title} — ${after.status}`, `/tasks/${after.id}`, 'assignment', urgentAssignment, auth.user.id);
+            if (urgentAssignment && noticeId) enrollReceiptEscalation(context.db, 'assignment', row, uid, noticeId);
+          }
         }
         if (collection === 'comments' && !before && !after.deletedAt) notifyComment(context.db, after, auth);
         if (collection === 'messages' && !before) notifyMessage(context.db, after);

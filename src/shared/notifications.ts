@@ -24,6 +24,7 @@ export const NOTIFICATION_CATEGORIES = [
 
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number]['id'];
 export const NEWS_KEYWORD_NOTICE_PREFIX = 'notif-news-keyword-';
+export const RECEIPT_ESCALATION_NOTICE_PREFIX = 'receipt-escalation-';
 export const NOTIFICATION_CATEGORY_IDS = NOTIFICATION_CATEGORIES.map((c) => c.id) as NotificationCategory[];
 export const isNotificationCategory = (v: unknown): v is NotificationCategory => NOTIFICATION_CATEGORY_IDS.includes(v as NotificationCategory);
 export const categoryName = (id: string | undefined) => NOTIFICATION_CATEGORIES.find((c) => c.id === id)?.name || 'تنبيه';

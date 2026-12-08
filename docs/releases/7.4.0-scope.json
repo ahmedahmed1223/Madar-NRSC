@@ -603,7 +603,7 @@
     },
     {
       "id": "web-push-safe-badge-and-navigation",
-      "workingStatus": "open",
+      "workingStatus": "staging",
       "acceptanceEvidence": null
     },
     {
@@ -613,12 +613,27 @@
     },
     {
       "id": "notification-escalation",
-      "workingStatus": "open",
+      "workingStatus": "staging",
       "acceptanceEvidence": null
     },
     {
       "id": "bridge-user-authorization-rehearsal",
       "workingStatus": "open",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T02-private-daily-summary-audit",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "W06-editor-field-form-safety",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "W14-G08-representative-sweep",
+      "workingStatus": "staging",
       "acceptanceEvidence": null
     }
   ],

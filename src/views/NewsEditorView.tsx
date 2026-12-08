@@ -23,6 +23,7 @@ import { apiService } from '../services/api';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNewsDraftPersistence } from '../hooks/useNewsDraftPersistence';
 import { newsDraftKey } from '../shared/newsDraftKey';
+import { stationName, stationsOf } from '../shared/stations';
 import { NewsVideo, primaryVideoUrl, videosError, videosOf } from '../shared/newsVideos';
 import {
   Save,
@@ -127,7 +128,13 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const lock = useNewsEditLock(newsItem?.id, editableStory);
   const lockHolder = lock.holder || lock.readerSees;
   const lockedByOther = lock.status === 'locked' || !!lock.readerSees;
-  const [fieldBreaking, setFieldBreaking] = useState(() => !newsItem && !!initialBreaking && canRequestBreaking(can));
+  const startsInFieldForm = !newsItem && !!initialBreaking && canRequestBreaking(can);
+  const [fieldBreaking, setFieldBreaking] = useState(startsInFieldForm);
+  const [fieldLine, setFieldLine] = useState('');
+  const isFieldForm = fieldBreaking && !newsItem && canRequestBreaking(can);
+  const initialLocation = startsInFieldForm
+    ? stationName(stationsOf(apiService.getSettings()), currentUser.stationId) || ''
+    : 'المقر الرئيسي';
   const [title, setTitle] = useState('');
   const [shortTitle, setShortTitle] = useState('');
   const [summary, setSummary] = useState('');
@@ -137,7 +144,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [categoryId, setCategoryId] = useState('');
   const [sourceId, setSourceId] = useState('');
   const [priority, setPriority] = useState<NewsPriority>(apiService.getSettings().defaultNewsPriority || 'NORMAL');
-  const [locationName, setLocationName] = useState('المقر الرئيسي');
+  const [locationName, setLocationName] = useState(initialLocation);
   const [eventDate, setEventDate] = useState(() => toLocalInputValue());
   const [mainImageUrl, setMainImageUrl] = useState('');
   const [videos, setVideos] = useState<NewsVideo[]>([]);
@@ -185,7 +192,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
 
   // Drafts are per user so colleagues sharing a workstation never see each other's unsaved text.
-  const draftKey = newsDraftKey(currentUser.id, newsItem?.id, workspaceDraftId);
+  const standaloneFieldDraft = startsInFieldForm && !workspaceDraftId;
+  const standbyDraftDatabase = standaloneFieldDraft ? dataStore.workspaceDatabase(currentUser.id) : null;
+  const supportsLocalDraft = !standaloneFieldDraft || !!standbyDraftDatabase;
+  const draftKey = newsDraftKey(currentUser.id, newsItem?.id,
+    standaloneFieldDraft ? 'standalone-field-breaking:' + (standbyDraftDatabase || '') : workspaceDraftId);
 
   const handleApplyAiChanges = (data: {
     title?: string;
@@ -227,13 +238,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     embargoUntil,
     embargoNote,
     tagInput,
+    fieldBreaking,
+    fieldLine,
   });
   const { isDirty, draftSavedMinute, draftStorageFailed, clearDraft: clearPersistedDraft, persistNow: persistDraft, fieldsRef: formFieldsRef } = useNewsDraftPersistence({
     draftKey,
     fields: formFields(),
     baseline: loadedSnapshotRef,
     baseUpdatedAt,
-    canPersist: editableStory && !lockedByOther && !hasEmergencyDraft,
+    canPersist: supportsLocalDraft && (editableStory || isFieldForm) && !lockedByOther && !hasEmergencyDraft,
   });
 
   const clearDraft = (expectedSnapshot?: string) => {
@@ -261,6 +274,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
   // Offer a local draft only if it was based on the server version now loaded and holds different text.
   const checkForDraft = (serverUpdatedAt: string | undefined) => {
+    if (!supportsLocalDraft) return;
     try {
       const raw = localStorage.getItem(draftKey);
       if (!raw) return;
@@ -272,10 +286,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       if (!differs) {
         // The server already holds this text (e.g. sent after the connection came back): nothing to recover.
         if (newsItem?.id) localStorage.removeItem(draftKey);
-      } else if (workspaceDraftId && !newsItem?.id) {
-        // The parent validated ownership and create permission for this exact tab reference.
-        // Do not adopt content from any other scoped draft or the old catch-all slot.
-        if (editableStory) restoreDraftFields(draft);
+      } else if ((workspaceDraftId || standaloneFieldDraft) && !newsItem?.id) {
+        // Both paths are account scoped: the exact workspace tab or the dedicated quick-form entry.
+        // Neither adopts text from the legacy catch-all slot.
+        if (editableStory || (!newsItem && startsInFieldForm)) restoreDraftFields(draft);
       } else if (sameBase) {
         setHasEmergencyDraft(true);
       } else {
@@ -309,6 +323,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     if (parsed.embargoUntil !== undefined) setEmbargoUntil(parsed.embargoUntil);
     if (parsed.embargoNote !== undefined) setEmbargoNote(parsed.embargoNote);
     if (parsed.tagInput !== undefined) setTagInput(parsed.tagInput);
+    if (!newsItem && canRequestBreaking(can)) {
+      if (typeof parsed.fieldBreaking === 'boolean' && (editableStory || parsed.fieldBreaking)) setFieldBreaking(parsed.fieldBreaking);
+      if (typeof parsed.fieldLine === 'string') setFieldLine(parsed.fieldLine.slice(0, 400));
+    }
   };
 
   const handleRestoreEmergencyDraft = async () => {
@@ -374,6 +392,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       embargoUntil: item.embargoUntil ? toLocalInputValue(item.embargoUntil) : '',
       embargoNote: item.embargoNote || '',
       tagInput: '',
+      fieldBreaking: false,
+      fieldLine: '',
     };
     setTitle(fields.title);
     setShortTitle(fields.shortTitle);
@@ -395,6 +415,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setEmbargoUntil(fields.embargoUntil);
     setEmbargoNote(fields.embargoNote);
     setTagInput('');
+    setFieldBreaking(false);
+    setFieldLine('');
     loadedSnapshotRef.current = JSON.stringify(fields);
     setBaseUpdatedAt(item.updatedAt);
   };
@@ -413,7 +435,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         categoryId: categories[0]?.id || '',
         sourceId: sources[0]?.id || '',
         priority: apiService.getSettings().defaultNewsPriority || 'NORMAL' as NewsPriority,
-        locationName: 'المقر الرئيسي',
+        locationName: initialLocation,
         eventDate: toLocalInputValue(),
         mainImageUrl: '',
         videos: [],
@@ -425,6 +447,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         embargoUntil: '',
         embargoNote: '',
         tagInput: '',
+        fieldBreaking: startsInFieldForm,
+        fieldLine: '',
       };
       setEmbargoUntil('');
       setEmbargoNote('');
@@ -553,9 +577,16 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     });
     observer.observe(bar);
     return () => { observer.disconnect(); document.documentElement.style.removeProperty('--editor-actions-height'); };
-  }, []);
+  }, [isFieldForm]);
   const savingRef = useRef(false);
   const saveContent = async (stay: boolean, extra: Partial<NewsItem> = {}, quiet = false): Promise<NewsItem | null> => {
+    if (savingRef.current) return null;
+    if (!newsItem && fieldLine.trim() && !await confirmDialog({
+      title: 'حفظ الخبر في المحرر الكامل',
+      message: 'سطر العاجل خاص بالنموذج الميداني ولن يُحفظ مع هذا الخبر. يمكنك الرجوع إلى النموذج قبل المتابعة.',
+      confirmLabel: 'حفظ دون سطر العاجل',
+      cancelLabel: 'متابعة التحرير',
+    })) return null;
     if (savingRef.current) return null;
     const packageProblem = digitalPackageError(extra.digitalPackage || digitalDraft);
     if (packageProblem) {
@@ -653,9 +684,16 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const shortcutRef = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcutRef.current = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.repeat || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || showCommentModal || document.body.classList.contains('form-page-open') || document.querySelector('[role=dialog], [role=alertdialog]')) return;
-    if (e.key === 's' || e.key === 'S' || e.code === 'KeyS') {
+    if (!e.shiftKey && (e.key === 's' || e.key === 'S' || e.code === 'KeyS')) {
       e.preventDefault();
-      if (canEditContent && lock.status !== 'acquiring') saveContent(true);
+      if (isFieldForm) {
+        persistDraft();
+        return;
+      }
+      if (canEditContent && lock.status !== 'acquiring') void saveContent(true);
+    } else if (isFieldForm) {
+      if (e.key === 'Enter') e.preventDefault();
+      return; // The compact form never issues review or approval commands from the hidden full editor.
     } else if (e.key === 'Enter' && e.shiftKey && reviewMode && transitions.includes('NEEDS_REVISION')) {
       // Ctrl+Shift+Enter: return to the writer with a reason.
       e.preventDefault();
@@ -842,16 +880,29 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const transitionClass = (t: NewsStatus) =>
     t === primaryTransition ? PRIMARY_BUTTON : t === 'REJECTED' ? 'bg-white hover:bg-red-50 text-red-700 border border-red-200' : QUIET_BUTTON;
 
-  if (fieldBreaking && !newsItem) {
+  if (isFieldForm) {
+    const fullOnly = { ...formFields(), title: '', locationName: '', mediaIds: [], fieldBreaking: false, fieldLine: '' };
+    const baseline = { ...JSON.parse(loadedSnapshotRef.current || '{}'), title: '', locationName: '', mediaIds: [], fieldBreaking: false, fieldLine: '' };
     return (
       <FieldBreakingForm
         currentUser={currentUser}
-        onCancel={onCancel}
-        onOpenFullEditor={() => {
+        title={title}
+        onTitleChange={value => { setTitle(value); if (contentError?.field === 'title') setContentError(null); }}
+        locationName={locationName}
+        onLocationChange={setLocationName}
+        line={fieldLine}
+        onLineChange={setFieldLine}
+        mediaIds={mediaIds}
+        onMediaChange={setMediaIds}
+        dirty={isDirty}
+        draftStored={(!supportsLocalDraft || draftStorageFailed) ? 'failed' : draftSavedMinute !== null && isDirty ? 'saved' : undefined}
+        hasFullOnlyChanges={!!loadedSnapshotRef.current && JSON.stringify(fullOnly) !== JSON.stringify(baseline)}
+        onCancel={() => { clearDraft(); onCancel(); }}
+        onOpenFullEditor={editableStory ? () => {
           setFieldBreaking(false);
-          // Whoever may put it on air starts the full form already flagged as breaking.
-          if (can('news.breaking_push')) setIsBreaking(true);
-        }}
+          // An original urgent entry still opens flagged for a properly authorized user.
+          if (initialBreaking && can('news.breaking_push')) setIsBreaking(true);
+        } : undefined}
       />
     );
   }
@@ -1244,6 +1295,16 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       </details>}
 
       {newsItem?.id && <div className="max-w-lg"><WorkFocusRecordLinks kind="news" recordId={newsItem.id} /></div>}
+
+      {!newsItem && canEditContent && !saving && canRequestBreaking(can) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <button type="button" onClick={() => setFieldBreaking(true)}
+            className="min-h-11 rounded-lg border border-rose-200 px-3 text-sm font-semibold text-rose-800 focus-visible:outline-2 focus-visible:outline-rose-700">
+            نموذج العاجل الميداني
+          </button>
+          <p className="text-xs text-slate-600">ينتقل العنوان والمكان والمرفقات بين النموذجين. يبقى نصّ كل نموذج في مسودته.</p>
+        </div>
+      )}
 
       {/* Broadcast Timing & Production Tools Banner (in review mode the text comes first) */}
       {!reviewMode && (

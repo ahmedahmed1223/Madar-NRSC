@@ -298,7 +298,7 @@ async function deliverQuietPushDigests(db: NewsroomDatabase, config: AppConfig, 
     if (!allowed || !noticeIds.length || !db.listPushSubscriptions(userId).length) continue;
     const eligible = noticeIds.filter(id => {
       const n = db.getRow('notifications', id)?.d;
-      if (!n || n.userId !== userId || n.isRead || n.urgent || !wantsDelivery(prefs, n.category, 'push')) return false;
+      if (!n || n.userId !== userId || n.isRead || n.urgent || n.inAppOnly === true || !wantsDelivery(prefs, n.category, 'push')) return false;
       const module = moduleForLink(n.linkUrl);
       return (!module || moduleAllowedForUser(db, module, userId)) && quietDigestTargetAllowed(db, user, n);
     });
@@ -333,7 +333,7 @@ export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Da
         const n = row.d;
         // Only brand-new, unread notifications addressed to one person.
         const created = n ? Date.parse(n.createdAt) : NaN;
-        if (!n || row.v !== 1 || n.isRead || !n.userId || n.userId === 'all' || !Number.isFinite(created) || now - created >= MAX_AGE_MS) {
+        if (!n || row.v !== 1 || n.isRead || n.inAppOnly === true || !n.userId || n.userId === 'all' || !Number.isFinite(created) || now - created >= MAX_AGE_MS) {
           stats.skipped++;
           continue;
         }

@@ -35,6 +35,8 @@ import { WORK_LOG_FOCUS_PERIODS, workLogCreationMatches, workLogFocusDates, work
 import type { WorkFocus } from '../shared/workFocus';
 import { workLogCompletionKey } from './workLogCompletions';
 import { notifyWorkLogDecision, notifyWorkLogPending, notifyWorkLogReviewers } from './workLogNotices';
+import { dailyAchievementFacts, type DailyAchievementRow } from '../shared/dailyAchievementSummary';
+import { registerDailyAchievementAudit } from './dailyAchievementAudit';
 import { writeNotification } from './notifications';
 
 const sourceCollections = {
@@ -607,6 +609,37 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     }
     next();
   });
+  registerDailyAchievementAudit(router, db, (auth, now) => {
+    const list = departments();
+    const timeZone = zone();
+    const day = stationWall(now, timeZone).date;
+    const own = (item: { employeeId: string; departmentId?: string; stationId?: string }) =>
+      item.employeeId === auth.user.id && moduleAllowed(auth, 'tasks', entryStation(item, list));
+    const findFocus = makeWorkFocusLookup(db);
+    type Candidate = DailyAchievementRow & { activityAt?: string; sourceVersion: number };
+    const rows: Candidate[] = [
+      ...db.listCollection('workLogEntries').flatMap(({ d, v }) => {
+        if (!own(d) || d.workDate !== day || !['approved', 'recorded'].includes(d.status)) return [];
+        const entry = redactReferenceFields(auth, d, list, findFocus);
+        return [{ key: 'entry:' + entry.id, title: workLogEntryTitle(entry), employeeId: entry.employeeId,
+          workDate: day, kind: 'manual' as const, status: entry.status, entry, activityAt: entry.createdAt, sourceVersion: v }];
+      }),
+      ...completions(auth, own).flatMap(completion => {
+        if (completionDate(completion, timeZone) !== day) return [];
+        const { kind, id } = completion.source;
+        const sourceVersion = kind === 'productionCard' ? db.getRow('productionCards', id)?.v : db.getRow('tasks', id)?.v;
+        return [{ key: completion.id, title: completion.title, employeeId: completion.employeeId, workDate: day,
+          kind: kind === 'cgDaily' || kind === 'cgBulletin' || kind === 'task' ? kind : 'productionCard' as const,
+          status: completion.reviewStatus ?? 'completed', completion, activityAt: completion.completedAt, sourceVersion: sourceVersion ?? 0 }];
+      }),
+    ].sort((a, b) => compareWorkLogRows('recent', a, b) || a.key.localeCompare(b.key));
+    const max = 200;
+    const limited = rows.slice(0, max);
+    return {
+      day, facts: dailyAchievementFacts(limited, auth.user.id, day), partial: rows.length > max,
+      provenance: limited.map(({ key, sourceVersion }) => [key, sourceVersion]),
+    };
+  }, changed);
   type ChildEntryScope = Pick<Parameters<typeof directChildWorkLogDepartment>[1], 'departmentId' | 'stationId' | 'employeeId'> & { deletedAt?: string };
   function sharedChildDepartment(auth: AuthContext, entry: ChildEntryScope, list: Department[], settings: SystemSettings) {
     if (entry.deletedAt || !moduleAllowed(auth, 'tasks', entry.stationId)) return;

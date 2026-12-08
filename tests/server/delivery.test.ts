@@ -76,6 +76,24 @@ describe('notification delivery', () => {
     expect((await deliverPending(server.db, server.config)).push).toBe(0);
   });
 
+  it('never delivers in-app-only escalations externally even when the supervisor enables that category', async () => {
+    const push = vi.spyOn(webpush, 'sendNotification');
+    const current = server.db.getRow('notificationPrefs', 'usr-6');
+    try {
+      server.db.writeRow('notificationPrefs', 'usr-6', {
+        id: 'usr-6', userId: 'usr-6', channels: { system: { email: true, push: true } }, watchWords: [], flashAlerts: false,
+      }, 0, null);
+      const id = writeNotification(server.db, { userId: 'usr-6', title: 'ESCALATION-IN-APP', message: '', category: 'system', inAppOnly: true });
+      expect(await deliverPending(server.db, server.config)).toEqual({ push: 0, email: 0, skipped: 1 });
+      expect(push).not.toHaveBeenCalled();
+      expect(server.db.getRow('notifications', id)?.d).toMatchObject({ isRead: false, inAppOnly: true });
+    } finally {
+      if (current) server.db.writeRow('notificationPrefs', current.id, current.d, current.p, null);
+      else server.db.deleteRow('notificationPrefs', 'usr-6', null);
+      push.mockRestore();
+    }
+  });
+
   it('groups ordinary messages by exact authorized conversation and recipient without changing bell rows', async () => {
     const push = vi.spyOn(webpush, 'sendNotification').mockResolvedValue({ statusCode: 201, headers: {}, body: '' });
     server.db.savePushSubscription('usr-1', { endpoint: 'https://fcm.googleapis.com/push/other', ...browserKeys() }, 'test');

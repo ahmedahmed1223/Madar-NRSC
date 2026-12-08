@@ -16,6 +16,7 @@ export interface NewNotification {
   category: NotificationCategory;
   /** Urgent items ignore quiet hours for e-mail/push. */
   urgent?: boolean;
+  inAppOnly?: boolean;
   type?: string;
   senderId?: string;
 }
@@ -35,6 +36,7 @@ export function writeNotification(db: NewsroomDatabase, n: NewNotification, opti
       type: n.type || (n.category === 'wire' ? 'BREAKING_NEWS' : n.category === 'assignment' ? 'TASK_ASSIGNED' : 'SYSTEM'),
       category: n.category,
       urgent: n.urgent || undefined,
+      inAppOnly: n.inAppOnly || undefined,
       linkUrl: n.linkUrl,
       isRead: false,
       createdAt: options?.createdAt ?? new Date().toISOString(),

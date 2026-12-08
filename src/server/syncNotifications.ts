@@ -35,10 +35,10 @@ export function notifyUser(
   category: NotificationCategory = 'assignment',
   urgent = false,
   senderId?: string
-): void {
+) {
   const module = moduleForLink(linkUrl);
   if (module && !moduleAllowedForUser(db, module, userId)) return;
-  writeNotification(db, { userId, title, message, linkUrl, category, urgent, type: 'TASK', senderId });
+  return writeNotification(db, { userId, title, message, linkUrl, category, urgent, type: 'TASK', senderId });
 }
 
 /** Colleagues as card notices need them: station, role, department and what they may do on cards. */

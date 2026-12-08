@@ -1,20 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ArrowRight, Flame, MapPin, Send, FileText } from 'lucide-react';
 import type { NewsItem, User } from '../../types';
 import { AttachmentsPanel } from '../media/AttachmentsPanel';
-import { apiService } from '../../services/api';
 import { dataStore, QUEUED_MESSAGE } from '../../services/dataStore';
 import { confirmDialog } from '../../services/dialogs';
 import { notify } from '../../services/notify';
 import { sendFieldBreaking } from '../../services/newsReview';
-import { stationName, stationsOf } from '../../shared/stations';
 
 interface FieldBreakingFormProps {
   currentUser: User;
   onCancel: () => void;
-  /** Switches to the full story editor (keeps nothing typed here). */
-  onOpenFullEditor: () => void;
-  onSent?: (item: NewsItem) => void;
+  onOpenFullEditor?: () => void;
+  title: string;
+  onTitleChange: (value: string) => void;
+  locationName: string;
+  onLocationChange: (value: string) => void;
+  line: string;
+  onLineChange: (value: string) => void;
+  mediaIds: string[];
+  onMediaChange: (value: string[]) => void;
+  dirty: boolean;
+  draftStored?: 'saved' | 'failed';
+  hasFullOnlyChanges: boolean;
 }
 
 /**
@@ -22,21 +29,35 @@ interface FieldBreakingFormProps {
  * optional photo. It goes to review as urgent and alerts whoever may put it on air; the
  * decision to air it stays with them.
  */
-export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({ currentUser, onCancel, onOpenFullEditor, onSent }) => {
-  const station = useMemo(() => stationName(stationsOf(apiService.getSettings() as any), currentUser.stationId) || '', [currentUser.stationId]);
-  const [title, setTitle] = useState('');
-  const [locationName, setLocationName] = useState(station);
-  const [line, setLine] = useState('');
-  const [mediaIds, setMediaIds] = useState<string[]>([]);
+export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({
+  currentUser, onCancel, onOpenFullEditor, title, onTitleChange, locationName, onLocationChange, line,
+  onLineChange, mediaIds, onMediaChange, dirty, draftStored, hasFullOnlyChanges,
+}) => {
   const [sending, setSending] = useState(false);
+  const submitting = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [validated, setValidated] = useState(false);
+  const titleField = useRef<HTMLInputElement>(null);
+  const lineField = useRef<HTMLTextAreaElement>(null);
+  const invalidTitle = validated && (title.trim().length < 5 || title.length > 200);
+  const invalidLine = validated && (!line.trim() || line.length > 400);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (sending) return;
+    if (submitting.current) return;
     setError(null);
-    setSending(true);
+    setValidated(true);
+    if (title.trim().length < 5 || title.length > 200) { titleField.current?.focus(); return; }
+    if (!line.trim() || line.length > 400) { lineField.current?.focus(); return; }
+    submitting.current = true;
     try {
+      if (hasFullOnlyChanges && !await confirmDialog({
+        title: 'إرسال نموذج العاجل فقط',
+        message: 'لن تُرسل حقول المحرر الكامل. بعد الإرسال تُغلق هذه المسودة. ارجع إلى المحرر الكامل إذا أردت حفظ نسخته.',
+        confirmLabel: 'إرسال العاجل فقط',
+        cancelLabel: 'متابعة التحرير',
+      })) return;
+      setSending(true);
       const item = sendFieldBreaking({ title, locationName, line, mediaIds });
       const outcome = await dataStore.awaitWrite('news', item.id);
       if (outcome.ok) notify({ type: 'success', title: 'أُرسل العاجل إلى الديسك', message: 'وصل التنبيه إلى من يقرر بثه؛ ستصلك النتيجة.' });
@@ -46,31 +67,29 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({ currentUse
         setError(outcome.message || 'رفض الخادم الإرسال');
         return;
       }
-      onSent?.(item);
       onCancel();
     } catch (err: any) {
       setError(err?.message || 'تعذر إرسال العاجل');
     } finally {
+      submitting.current = false;
       setSending(false);
     }
   };
 
-  async function leave(fullEditor = false) {
+  async function leave() {
     if (sending) return;
-    const dirty = !!(title.trim() || line.trim() || locationName !== station || mediaIds.length);
     if (dirty && !await confirmDialog({
-      title: fullEditor ? 'الانتقال إلى المحرر الكامل' : 'إلغاء إنشاء العاجل',
-      message: 'ستُفقد البيانات التي أدخلتها في نموذج العاجل.',
-      confirmLabel: fullEditor ? 'فتح المحرر الكامل' : 'إلغاء الإنشاء', cancelLabel: 'متابعة التحرير', danger: true,
+      title: 'إلغاء إنشاء العاجل',
+      message: 'ستُفقد البيانات غير المحفوظة في هذه المسودة.',
+      confirmLabel: 'إلغاء الإنشاء', cancelLabel: 'متابعة التحرير', danger: true,
     })) return;
-    if (fullEditor) onOpenFullEditor();
-    else onCancel();
+    onCancel();
   }
 
   const field = 'w-full px-3.5 py-3 bg-white border border-slate-300 rounded-xl text-base text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-red-500';
 
   return (
-    <form onSubmit={submit} className="max-w-xl mx-auto space-y-4" aria-labelledby="field-breaking-title">
+    <form onSubmit={submit} noValidate className="max-w-xl mx-auto space-y-4" aria-labelledby="field-breaking-title">
       <div className="flex items-center gap-2">
         <button type="button" disabled={sending} onClick={() => void leave()} title="العودة لقائمة الأخبار" aria-label="العودة لقائمة الأخبار" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-50">
           <ArrowRight className="w-5 h-5" />
@@ -82,42 +101,47 @@ export const FieldBreakingForm: React.FC<FieldBreakingFormProps> = ({ currentUse
       </div>
       <p className="text-sm text-slate-600">يصل إلى الديسك ورئيس التحرير فوراً للمراجعة؛ قرار بثه على شريط العاجل لهم.</p>
 
+      {draftStored === 'saved' && <p role="status" className="text-xs text-slate-600">حُفظت مسودة على هذا الجهاز فقط، ولم تُرسل.</p>}
+      {draftStored === 'failed' && <p role="alert" className="text-sm text-rose-700">تعذر حفظ المسودة على هذا الجهاز. لا تغلق الصفحة قبل إرسالها أو نسخ النص.</p>}
+
       {error && (
         <p role="alert" className="text-sm font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
           {error}
         </p>
       )}
 
-      <label className="block text-sm font-bold text-slate-700">
-        العنوان
-        <input value={title} onChange={(e) => setTitle(e.target.value)} required minLength={5} maxLength={200} autoFocus enterKeyHint="next" className={`${field} mt-1 font-bold`} placeholder="ما الذي حدث؟" />
-      </label>
+      <div className="text-sm font-bold text-slate-700">
+        <label htmlFor="field-breaking-headline">العنوان</label>
+        <input id="field-breaking-headline" ref={titleField} value={title} onChange={(e) => onTitleChange(e.target.value)} required minLength={5} maxLength={200} autoFocus enterKeyHint="next" aria-invalid={invalidTitle} aria-describedby={invalidTitle ? 'field-breaking-headline-error' : undefined} className={`${field} mt-1 font-bold`} placeholder="ما الذي حدث؟" />
+        {invalidTitle && <span id="field-breaking-headline-error" className="mt-1 block text-sm text-rose-700">أدخل عنوانًا من 5 إلى 200 حرف.</span>}
+      </div>
 
       <label className="block text-sm font-bold text-slate-700">
         <span className="inline-flex items-center gap-1">
           <MapPin className="w-4 h-4 text-slate-500" /> المكان
         </span>
-        <input value={locationName} onChange={(e) => setLocationName(e.target.value)} maxLength={120} enterKeyHint="next" className={`${field} mt-1`} placeholder="المدينة أو الحي" />
+        <input value={locationName} onChange={(e) => onLocationChange(e.target.value)} maxLength={120} enterKeyHint="next" className={`${field} mt-1`} placeholder="المدينة أو الحي" />
       </label>
 
-      <label className="block text-sm font-bold text-slate-700">
-        سطر واحد
-        <textarea value={line} onChange={(e) => setLine(e.target.value)} required rows={2} maxLength={400} className={`${field} mt-1`} placeholder="من، ماذا، متى — بجملة واحدة" />
-      </label>
+      <div className="text-sm font-bold text-slate-700">
+        <label htmlFor="field-breaking-line">سطر واحد</label>
+        <textarea id="field-breaking-line" ref={lineField} value={line} onChange={(e) => onLineChange(e.target.value)} required rows={2} maxLength={400} aria-invalid={invalidLine} aria-describedby={invalidLine ? 'field-breaking-line-error' : undefined} className={`${field} mt-1`} placeholder="من، ماذا، متى — بجملة واحدة" />
+        {invalidLine && <span id="field-breaking-line-error" className="mt-1 block text-sm text-rose-700">أدخل سطرًا موجزًا عن الحدث.</span>}
+      </div>
 
       <div className="rounded-xl border border-slate-200 p-3">
-        <AttachmentsPanel mediaIds={mediaIds} onChange={setMediaIds} currentUser={currentUser} title="وسائط (اختيارية)" directUpload readOnly={sending} />
+        <AttachmentsPanel mediaIds={mediaIds} onChange={onMediaChange} currentUser={currentUser} title="وسائط (اختيارية)" directUpload readOnly={sending} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        <button type="submit" disabled={sending || title.trim().length < 5 || !line.trim()} className="min-h-12 flex-1 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-base font-bold disabled:opacity-50">
+        <button type="submit" disabled={sending} className="min-h-12 flex-1 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-base font-bold disabled:opacity-50">
           <Send className="w-5 h-5" />
           {sending ? 'جارٍ الإرسال...' : 'إرسال العاجل للمراجعة'}
         </button>
-        <button type="button" disabled={sending} onClick={() => void leave(true)} className="min-h-12 inline-flex items-center gap-1.5 px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+        {onOpenFullEditor && <button type="button" disabled={sending} onClick={onOpenFullEditor} className="min-h-12 inline-flex items-center gap-1.5 px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
           <FileText className="w-4 h-4" />
           المحرر الكامل
-        </button>
+        </button>}
         <button type="button" disabled={sending} onClick={() => void leave()}
           className="min-h-12 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50">
           إلغاء إنشاء العاجل

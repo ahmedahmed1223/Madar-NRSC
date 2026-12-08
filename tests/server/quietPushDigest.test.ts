@@ -58,8 +58,12 @@ it('persists an opt-in overnight digest, keeping urgent/default behavior and rev
     db.writeRow('conversations', group.id, { ...group, memberIds: ['usr-1'] }, 0, null);
     db.writeRow('notificationPrefs', 'usr-6', { ...prefs('usr-6', 'digest'), channels: { news: { push: false } } }, 0, null);
 
-    // Separate SQLite handle proves the references and cursor survived serialization, not just an in-memory timer.
-    reopened = new NewsroomDatabase(server.dir, undefined, undefined, undefined, config.database.storedSecrets);
+    // Reopen the same durable store and schema in both engine jobs; no stale in-memory queue may be used.
+    const postgres = db.engine === 'postgresql';
+    const { postgresSchema, postgresUrl, storedSecrets } = config.database;
+    db.close();
+    reopened = new NewsroomDatabase(server.dir,
+      postgres ? { engine: 'postgresql', schema: postgresSchema } : undefined, postgresUrl, undefined, storedSecrets);
     expect(await deliverPending(reopened, config, wake - 1000)).toMatchObject({ push: 0 });
     expect(await deliverPending(reopened, config, wake)).toMatchObject({ push: 2 });
     const released = new Map(push.mock.calls.slice(1).map(call => [call[0].endpoint.split('/').at(-1), JSON.parse(String(call[1]))]));
@@ -128,6 +132,32 @@ it('holds through both occurrences of a repeated local hour and releases once af
     expect(await deliverPending(db, config, outside)).toMatchObject({ push: 1 });
     expect(await deliverPending(db, config, outside + 1000)).toMatchObject({ push: 0 });
     expect(push.mock.calls).toHaveLength(1);
+  } finally {
+    push.mockRestore();
+    server.close();
+  }
+});
+
+it('never sends or counts an in-app-only escalation in a later quiet-hours digest', async () => {
+  const server = await createTestServer();
+  const { db, config } = server;
+  const push = vi.spyOn(webpush, 'sendNotification').mockResolvedValue({ statusCode: 201, headers: {}, body: '' });
+  try {
+    const userId = 'usr-6';
+    const now = Date.parse('2026-12-09T08:00:00Z');
+    await deliverPending(db, config, now);
+    db.writeRow('notificationPrefs', userId, { ...defaultPrefs(userId), quietPushMode: 'digest' }, 0, null);
+    db.savePushSubscription(userId, { endpoint: 'https://fcm.googleapis.com/push/escalation-no-outbound', p256dh: 'key', auth: 'auth' }, 'test');
+    const nid = 'internal-escalation-no-delivery';
+    writeNotification(db, { userId, category: 'diary', title: 'In-app hint', message: 'In-app only', inAppOnly: true },
+      { id: nid, createdAt: new Date(now - 1_000).toISOString() });
+    expect(await deliverPending(db, config, now)).toMatchObject({ push: 0, email: 0 });
+    // Even a persisted older reference cannot escape the current record's in-app scope.
+    db.deferQuietPush(userId, nid, new Date(now + 5_000).toISOString());
+    expect(await deliverPending(db, config, now + 1_000)).toMatchObject({ push: 0, email: 0 });
+    expect(db.pendingQuietPushUsers(new Date(now + 1_000).toISOString())).toEqual([]);
+    expect(push).not.toHaveBeenCalled();
+    expect(db.getRow('notifications', nid)?.d.inAppOnly).toBe(true);
   } finally {
     push.mockRestore();
     server.close();

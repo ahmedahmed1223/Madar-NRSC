@@ -4,6 +4,7 @@ import type { AuthContext } from './auth';
 import { requireAuth, buildAuthContext } from './auth';
 import { projectDatabaseRoster } from './rosterProjection';
 import { writeNotification } from './notifications';
+import { enrollReceiptEscalation } from './receiptEscalation';
 import type { NewsroomDatabase } from './db';
 import type { EntityRow } from '../shared/collections';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
@@ -183,7 +184,7 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
     checkManualRecipient(db, auth, row.d);
     const now = new Date().toISOString();
     const published = db.writeRow('shiftHandovers', row.id, { ...row.d, state: 'PUBLISHED', publishedAt: now, updatedAt: now }, row.p, auth.user.id);
-    alertHandoverRecipients(db, published.d, 'publication', Date.now());
+    alertHandoverRecipients(db, published.d, 'publication', Date.now(), published);
     return { row: projectHandover(db, auth, published) };
   }, true));
   router.post('/:id/acknowledge', endpoint((auth, req) => {
@@ -209,7 +210,7 @@ export function shiftHandoverRouter(db: NewsroomDatabase, emitRevision: () => vo
   return router;
 }
 
-function alertHandoverRecipients(db: NewsroomDatabase, record: ShiftHandover, kind: string, now: number): number {
+function alertHandoverRecipients(db: NewsroomDatabase, record: ShiftHandover, kind: string, now: number, publication?: EntityRow): number {
   const acknowledged = new Set(db.listCollection('handoverReceipts').filter(r => r.d.publicationId === record.id).map(r => r.d.userId));
   let sent = 0;
   for (const id of handoverRosterMembers(db, record)) {
@@ -220,6 +221,7 @@ function alertHandoverRecipients(db: NewsroomDatabase, record: ShiftHandover, ki
     const notificationId = `handover-${createHash('sha256').update(JSON.stringify([record.id, id, kind])).digest('hex')}`;
     if (db.getRow('notifications', notificationId, true)) continue;
     writeNotification(db, { userId: id, title: kind === 'publication' ? 'تسليم وردية جديد' : 'تذكير باستلام الوردية', message: 'يوجد تسليم منشور لورديتك ينتظر الاستلام الصريح.', category: 'assignment', linkUrl: shiftHandoverPath(record.id) }, { id: notificationId, createdAt: new Date(now).toISOString() });
+    if (publication) enrollReceiptEscalation(db, 'handover', publication, id, notificationId, now);
     sent++;
   }
   return sent;
