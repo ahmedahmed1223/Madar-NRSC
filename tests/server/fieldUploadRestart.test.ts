@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import express from 'express';
 import { expect, it, vi } from 'vitest';
@@ -9,22 +9,25 @@ import { uploadsDir } from '../../src/server/uploads';
 import { createTestServer, loginAgent } from '../helpers';
 import { sizedMp4Fixture } from '../uploadFixtures';
 
+const engine = process.env.TEST_DATABASE_ENGINE === 'postgresql' ? 'postgresql' : 'sqlite';
 const collection = '/api/v1/media/resumable';
 const client = { 'X-NRCS-Client': 'web' };
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 
-it('resumes only committed field-upload bytes after a lost response and an actual SQLite reopen', async () => {
+it(`resumes only committed field-upload bytes after a lost response and an actual ${engine} reopen`, async () => {
   const noExternalFetch = vi.fn(() => { throw new Error('External I/O is disabled in this fixture'); });
   vi.stubGlobal('fetch', noExternalFetch);
   let initial: Awaited<ReturnType<typeof createTestServer>> | undefined;
   let reopened: NewsroomDatabase | undefined;
+  let isolated: Awaited<ReturnType<typeof createTestServer>> | undefined;
   try {
     initial = await createTestServer({
-      DATABASE_ENGINE: 'sqlite',
+      DATABASE_ENGINE: engine,
       WIRE_POLL_MINUTES: '0',
       NOTIFY_DELIVERY_SECONDS: '0',
       STORAGE_SYNC_SECONDS: '0',
     });
+    expect(initial.db.engine).toBe(engine);
     const wrapper = express();
     let lostChunkResponse = false;
     wrapper.use((req, res, next) => {
@@ -61,8 +64,17 @@ it('resumes only committed field-upload bytes after a lost response and an actua
     expect(lostChunkResponse).toBe(true);
     expect(initial.db.getUpload(id)).toBeNull();
 
+    const schema = initial.db.postgresSchema;
     initial.db.close();
-    reopened = new NewsroomDatabase(initial.dir, undefined, undefined, undefined, initial.config.database.storedSecrets);
+    reopened = new NewsroomDatabase(
+      initial.dir,
+      engine === 'postgresql' ? { engine, schema } : undefined,
+      initial.config.database.postgresUrl,
+      undefined,
+      initial.config.database.storedSecrets,
+    );
+    expect(reopened.engine).toBe(engine);
+    expect(reopened.postgresSchema).toBe(schema);
     expect(reopened.dbId).toBe(dbId);
     const { app } = createApp(reopened, initial.config);
     const owner = await loginAgent(app, 'producer@akhbar.tv');
@@ -73,6 +85,28 @@ it('resumes only committed field-upload bytes after a lost response and an actua
     const denied = await other.get(target).set({ ...headers, 'X-Madar-Upload-Owner': otherId }).expect(404);
     expect(denied.body).not.toHaveProperty('data');
     await owner.get(target).set({ ...headers, 'X-Madar-Upload-Database': 'different-installation' }).expect(409);
+
+    if (engine === 'postgresql') {
+      // Same seeded employee, independent PostgreSQL schema, database identity and storage.
+      isolated = await createTestServer({
+        DATABASE_ENGINE: engine,
+        WIRE_POLL_MINUTES: '0',
+        NOTIFY_DELIVERY_SECONDS: '0',
+        STORAGE_SYNC_SECONDS: '0',
+      });
+      const isolatedOwner = await loginAgent(isolated.app, 'producer@akhbar.tv');
+      expect((await isolatedOwner.get('/api/v1/auth/me').expect(200)).body.user.id).toBe(accountId);
+      expect(isolated.db.postgresSchema).not.toBe(schema);
+      expect(isolated.db.dbId).not.toBe(dbId);
+      const staleScope = await isolatedOwner.get(target).set(headers).expect(409);
+      expect(staleScope.body).not.toHaveProperty('data');
+      const isolatedScope = { ...headers, 'X-Madar-Upload-Database': isolated.db.dbId };
+      const unknownStage = await isolatedOwner.get(target).set(isolatedScope).expect(404);
+      expect(unknownStage.body).not.toHaveProperty('data');
+      const deniedComplete = await isolatedOwner.post(target + '/complete').set(isolatedScope).expect(404);
+      expect(deniedComplete.body).not.toHaveProperty('data');
+      expect(isolated.db.getUpload(id)).toBeNull();
+    }
 
     const progress = (await owner.get(target).set(headers).expect(200)).body.data;
     expect(progress).toMatchObject({ id, offset: chunkBytes, chunkBytes });
@@ -99,6 +133,7 @@ it('resumes only committed field-upload bytes after a lost response and an actua
     expect(reopened.listCollection('auditLogs').filter(row => row.d.actionType === 'STORAGE_FILE_UPLOAD' && row.d.targetId === id)).toHaveLength(1);
     expect(noExternalFetch).not.toHaveBeenCalled();
   } finally {
+    isolated?.close();
     reopened?.close();
     initial?.close();
     vi.unstubAllGlobals();
