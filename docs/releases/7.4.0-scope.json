@@ -780,35 +780,1011 @@
   "requiredCaseGroups": [
     {
       "id": "G01-G08",
-      "acceptanceEvidence": null
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "G01",
+          "requirements": [
+            {
+              "id": "page-save-lost-reply-one-durable-effect",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "engines": [
+                "sqlite",
+                "postgresql"
+              ]
+            },
+            {
+              "id": "session-expiry-local-draft-recovery",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G02",
+          "requirements": [
+            {
+              "id": "two-editors-stale-task-news-and-bulletin",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G03",
+          "requirements": [
+            {
+              "id": "scope-revoke-open-read-write-export-sse",
+              "pointers": [
+                "local-log"
+              ]
+            },
+            {
+              "id": "scope-and-account-switch-purges-visible-drafts-previews",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G04",
+          "requirements": [
+            {
+              "id": "sensitive-target-effect-permission-reason-no-replay",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G05",
+          "requirements": [
+            {
+              "id": "postgres-worker-queue-outage-one-durable-effect",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ]
+            },
+            {
+              "id": "synthetic-backup-migration-and-rollback",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "sqlite",
+                "postgresql"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G06",
+          "requirements": [
+            {
+              "id": "paired-training-two-accounts-no-title-text-segment-or-count-leak",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "mashhad-training"
+              ]
+            },
+            {
+              "id": "paired-training-revocation-between-preview-and-save-no-air",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "mashhad-training"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G07",
+          "requirements": [
+            {
+              "id": "paired-training-legacy-trim-prevent-unsavable-shared-split",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "mashhad-training"
+              ]
+            },
+            {
+              "id": "paired-training-private-split-and-capability-report",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "mashhad-training"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G08",
+          "requirements": [
+            {
+              "id": "news-only-programmes-only-both-and-disabled-direct-routes",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "W01-W14",
-      "acceptanceEvidence": null
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "W01",
+          "requirements": [
+            {
+              "id": "two-stories-task-search-tab-reuse-and-unsaved-close",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W02",
+          "requirements": [
+            {
+              "id": "archive-side-panel-keyboard-and-collapsed-draft-filter",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "devices": [
+                "browser-1366x768",
+                "browser-390x844"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W03",
+          "requirements": [
+            {
+              "id": "notification-stays-in-list-and-revoked-preview-hides-name",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W04",
+          "requirements": [
+            {
+              "id": "reopen-authorized-tabs-conflicting-drafts-and-no-old-air-command",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W05",
+          "requirements": [
+            {
+              "id": "two-saved-views-per-news-and-task-columns-density-filters",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            },
+            {
+              "id": "shared-saved-view-does-not-extend-acl",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W06",
+          "requirements": [
+            {
+              "id": "type-change-common-fields-and-inline-validation",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            },
+            {
+              "id": "ctrl-s-saves-stays-and-respects-context-permissions",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "devices": [
+                "browser-keyboard"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W07",
+          "requirements": [
+            {
+              "id": "ten-mixed-items-preview-before-and-per-item-outcomes",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            },
+            {
+              "id": "bulk-lost-ack-replay-no-duplicate",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W08",
+          "requirements": [
+            {
+              "id": "editor-preparer-focus-resume-help-and-critical-alert",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR",
+                "PREPARER"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W09",
+          "requirements": [
+            {
+              "id": "context-drawer-reference-output-attachment-separate-access",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            },
+            {
+              "id": "context-navigation-returns-to-filter-and-scroll",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W10",
+          "requirements": [
+            {
+              "id": "recents-list-search-notification-not-last-edit",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W11",
+          "requirements": [
+            {
+              "id": "arabic-search-through-later-pages-no-unauthorized-command",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W12",
+          "requirements": [
+            {
+              "id": "personal-pin-shortcut-conflict-default-and-browser-writing",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-keyboard"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W13",
+          "criteriaStatus": "unresolved",
+          "draftRequirements": [
+            {
+              "id": "reversible-draft-title-compensation-permission-and-revision",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "engines": [
+                "postgresql"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            },
+            {
+              "id": "explicitly-approved-reversible-action-catalog",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W14",
+          "requirements": [
+            {
+              "id": "all-layouts-rtl-theme-grid-on-priority-screens",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-1280x720",
+                "browser-1366x768",
+                "browser-1440x900",
+                "browser-1920x1080",
+                "browser-768x1024",
+                "browser-390x844",
+                "browser-360x800"
+              ]
+            },
+            {
+              "id": "zoom-keyboard-touch-reduced-motion-critical-controls",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-keyboard",
+                "browser-touch-emulated"
+              ]
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "T01-T09",
-      "acceptanceEvidence": null
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "T01",
+          "requirements": [
+            {
+              "id": "task-step-and-synthetic-cg-reconcile-single-worklog-count",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ]
+            },
+            {
+              "id": "return-and-correction-current-state-with-history",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T02",
+          "requirements": [
+            {
+              "id": "daily-summary-authorized-edit-reject-no-implicit-approval",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T03",
+          "requirements": [
+            {
+              "id": "server-timeline-receipt-block-output-return-approval",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T04",
+          "requirements": [
+            {
+              "id": "separate-work-wait-block-deadline-known-event-sample",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T05",
+          "requirements": [
+            {
+              "id": "staff-candidate-scope-skill-shift-and-save-time-recheck",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T06",
+          "requirements": [
+            {
+              "id": "partial-delivery-review-return-immutable-revision-and-final",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-390x844"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T07",
+          "requirements": [
+            {
+              "id": "template-sequential-parallel-cycle-and-immutable-open-work",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T08",
+          "requirements": [
+            {
+              "id": "transfer-explicit-consent-shift-change-and-unaccepted-owner",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T09",
+          "requirements": [
+            {
+              "id": "stable-task-news-episode-archive-graphics-references",
+              "pointers": [
+                "local-log"
+              ]
+            },
+            {
+              "id": "linked-asset-deletion-or-revocation-hides-source-identity",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "A01-A06",
-      "acceptanceEvidence": null
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "A01",
+          "requirements": [
+            {
+              "id": "typed-rules-unknown-actions-invalid-conditions-and-chain-bound",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "A02",
+          "requirements": [
+            {
+              "id": "authorized-dry-run-match-expected-effect-and-no-write",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "A03",
+          "requirements": [
+            {
+              "id": "production-shaped-event-rule-action-trace-and-sanitized-error",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "A04",
+          "requirements": [
+            {
+              "id": "scoped-deadline-escalation-close-and-timezone-retry",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "A05",
+          "requirements": [
+            {
+              "id": "pinned-rule-version-disable-pending-and-expired-no-effect",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "A06",
+          "requirements": [
+            {
+              "id": "source-commit-event-publication-break-and-atomic-retry",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ]
+            },
+            {
+              "id": "effect-before-job-ack-worker-restart-and-revoked-retry",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ]
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "C01-C06",
-      "acceptanceEvidence": null
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "C01",
+          "requirements": [
+            {
+              "id": "department-exceptions-drilldown-and-revoked-scope",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "C02",
+          "requirements": [
+            {
+              "id": "output-stage-count-once-and-separate-work-kinds",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "C03",
+          "requirements": [
+            {
+              "id": "synthetic-equal-and-skewed-workload-station-period-filter",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "C04",
+          "requirements": [
+            {
+              "id": "p50-p95-wait-busy-and-missing-sample-reconciliation",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "C05",
+          "requirements": [
+            {
+              "id": "pdf-and-csv-match-scoped-filtered-values",
+              "pointers": [
+                "artifact"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "C06",
+          "criteriaStatus": "unresolved",
+          "draftRequirements": [
+            {
+              "id": "warning-sample-sufficiency-and-forecast-label",
+              "pointers": [
+                "local-log"
+              ]
+            },
+            {
+              "id": "approved-warning-threshold-and-data-contract",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "I01-I09",
-      "acceptanceEvidence": null
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "I01",
+          "requirements": [
+            {
+              "id": "today-tasks-review-needed-source-link-time-and-scope",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I02",
+          "requirements": [
+            {
+              "id": "task-overdue-block-explanation-and-assignment-proposal",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I03",
+          "requirements": [
+            {
+              "id": "editorial-revision-compare-style-headline-template-and-source",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I04",
+          "requirements": [
+            {
+              "id": "programme-plan-questions-permitted-guest-knowledge",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "PRODUCER"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I05",
+          "requirements": [
+            {
+              "id": "bulletin-missing-readiness-duration-and-no-rundown-write",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I06",
+          "requirements": [
+            {
+              "id": "worklog-source-anchored-draft-review-deny-other-employee",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I07",
+          "requirements": [
+            {
+              "id": "mashhad-text-semantic-time-preview-reference-and-revocation",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "mashhad-training"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I08",
+          "requirements": [
+            {
+              "id": "management-metric-period-source-and-cross-department-refusal",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I09",
+          "requirements": [
+            {
+              "id": "settings-guide-answer-and-secret-role-refusal",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "F01-F06",
-      "acceptanceEvidence": null
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "F01",
+          "requirements": [
+            {
+              "id": "reporter-mobile-task-output-and-note-simulation",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "REPORTER"
+              ],
+              "devices": [
+                "browser-360x800"
+              ]
+            },
+            {
+              "id": "reporter-small-phone-task-output-and-note",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "REPORTER"
+              ],
+              "devices": [
+                "physical-small-phone"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "F02",
+          "requirements": [
+            {
+              "id": "software-network-and-ack-cut-resume-confirmed-chunk-isolation",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "sqlite",
+                "postgresql"
+              ]
+            },
+            {
+              "id": "physical-phone-large-file-offline-form-and-low-storage",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "REPORTER"
+              ],
+              "devices": [
+                "physical-small-phone"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "F03",
+          "requirements": [
+            {
+              "id": "booking-roster-conflict-legal-alternative-and-two-client-race",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "F04",
+          "requirements": [
+            {
+              "id": "scoped-intake-ticket-expired-reused-and-forbidden-file",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "F05",
+          "requirements": [
+            {
+              "id": "authorized-connector-diagnostics-history-and-safe-recovery",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "F06",
+          "requirements": [
+            {
+              "id": "signed-versioned-api-webhook-dedup-forgery-and-approval",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "Academy",
-      "acceptanceEvidence": null
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "Academy",
+          "requirements": [
+            {
+              "id": "training-roles-real-candidate-journey-no-live-connections",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ],
+              "partners": [
+                "academy-training"
+              ]
+            },
+            {
+              "id": "training-backup-upgrade-rollback-and-operator-review",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "academy-training"
+              ]
+            }
+          ]
+        }
+      ]
     }
   ]
 }
