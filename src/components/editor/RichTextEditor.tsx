@@ -13,6 +13,8 @@ interface RichTextEditorProps {
   label?: string;
   inputLabel?: string;
   sourceLabel?: string;
+  /** Current inline validation message owned by the form, when present. */
+  errorDescriptionId?: string;
   minHeight?: string;
   /** Shows the text without allowing changes (e.g. while a colleague holds the story). */
   readOnly?: boolean;
@@ -62,6 +64,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   label = 'نص الخبر',
   inputLabel = 'محتوى الخبر',
   sourceLabel = 'شيفرة HTML لمحتوى الخبر',
+  errorDescriptionId,
   minHeight = '320px',
   readOnly = false,
   readTimeLead,
@@ -356,6 +359,8 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
             onChange={(e) => onChange(e.target.value)}
             style={{ minHeight }}
             aria-label={sourceLabel}
+            aria-invalid={errorDescriptionId ? true : undefined}
+            aria-describedby={errorDescriptionId}
             className="w-full bg-transparent border-0 focus:ring-0 focus:outline-hidden resize-y text-slate-800 text-sm leading-relaxed font-mono"
             dir="ltr"
           />
@@ -366,6 +371,8 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
             role="textbox"
             aria-multiline="true"
             aria-label={inputLabel}
+            aria-invalid={errorDescriptionId ? true : undefined}
+            aria-describedby={errorDescriptionId}
             aria-readonly={readOnly}
             contentEditable={!readOnly}
             tabIndex={readOnly ? -1 : 0}

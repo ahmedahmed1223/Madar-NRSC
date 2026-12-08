@@ -1404,6 +1404,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 if (contentError?.field === 'content') setContentError(null);
               }}
               readOnly={!canEditContent}
+              errorDescriptionId={contentError?.field === 'content' ? 'news-content-error' : undefined}
               readTimeLead={summary}
               onProofSuggestion={ro && canPostReview ? (sg) => setReviewSeed({ quote: sg.excerpt, note: sg.note, key: Date.now() }) : undefined}
               minHeight={reviewMode ? '240px' : '400px'}

@@ -54,7 +54,7 @@ import { PERSONAL_NOTE_BODY_LIMIT, PERSONAL_NOTE_TITLE_LIMIT } from '../shared/p
 import { isTaskClosed, normalizeTaskStatus, taskTransitionError } from '../shared/taskWorkflow';
 import { customFieldsValueError, taskChecklistError, taskCustomFieldsOf } from '../shared/taskCustomization';
 import { deliverablesError } from '../shared/workContext';
-import { isEditLockTarget } from '../shared/collections';
+import { ENTITY_ID_PATTERN, isEditLockTarget } from '../shared/collections';
 import { assignedWorkOnly, cardAssignedTo, taskAssignedTo, taskAssigneeId } from '../shared/assignedWork';
 import { assignmentScope } from '../shared/assignmentScope';
 import { workReminderError, workReminderInstant } from '../shared/workReminders';
@@ -1275,6 +1275,10 @@ export const POLICIES: Record<CollectionName, Policy> = {
     const access = cardWorkflowAccess(auth.user, before || after, legacyAccess, !!before);
     if (!access.view) return 'هذا التكليف خارج مسار حسابك';
     const canManage = access.canManage;
+    if (!before && after?.templateVersion !== undefined && (typeof after.templateId !== 'string' ||
+        !ENTITY_ID_PATTERN.test(after.templateId) || after.templateId === '.' || after.templateId === '..')) {
+      return 'اختر قالبًا صالحًا عند تحديد إصدار التكليف';
+    }
     if (!before && after?.templateId) {
       const template = list?.('workflowTemplates').find(item => item.id === after.templateId);
       if (template?.drafting || after.templateVersion !== undefined) {
@@ -1341,10 +1345,14 @@ export const POLICIES: Record<CollectionName, Policy> = {
         after.steps.some((step: { stationId?: string }) => auth.moduleAllowsNewWork?.('assignments', step.stationId) === false))) {
       return 'التكليفات في وضع إنهاء الأعمال القائمة، ويمكن متابعة العمل المسند حالياً';
     }
-    const recipients = new Map<string, Set<typeof track>>();
-    const recipientOf = (id: string, targetTrack: typeof track) => {
-      const tracks = recipients.get(id) ?? new Set<typeof track>();
-      tracks.add(targetTrack);
+    const now = new Date();
+    // Match the template picker's appointment. A temporary track grant may be
+    // valid now yet expire before the work it is being used to assign.
+    const appointment = after.templateId ? workReminderInstant(after.airAt || after.dueAt) : NaN;
+    const recipients = new Map<string, Map<typeof track, boolean>>();
+    const recipientOf = (id: string, targetTrack: typeof track, throughAppointment = false) => {
+      const tracks = recipients.get(id) ?? new Map<typeof track, boolean>();
+      tracks.set(targetTrack, throughAppointment || tracks.get(targetTrack) === true);
       recipients.set(id, tracks);
     };
     if (after.ownerId && after.ownerId !== before?.ownerId) recipientOf(after.ownerId, track);
@@ -1356,7 +1364,13 @@ export const POLICIES: Record<CollectionName, Policy> = {
       if (assignmentChanged && targetTrack !== track && (!canManage || !workflowAccess(auth.user, targetTrack, legacyAccess, !!before).canManage)) {
         return 'الإسناد المباشر بين المسارين يتطلب صلاحية الإسناد فيهما؛ استخدم طلب المساندة';
       }
-      if (step.assigneeId && assignmentChanged) recipientOf(step.assigneeId, targetTrack);
+      if (step.assigneeId && assignmentChanged) {
+        if (after.templateId && [after.airAt, after.dueAt].some(value =>
+            value != null && value !== '' && !Number.isFinite(workReminderInstant(value)))) {
+          return 'حدّد موعد التكليف بصيغة تتضمن المنطقة الزمنية.';
+        }
+        recipientOf(step.assigneeId, targetTrack, appointment > now.getTime());
+      }
       const poolChanged = !step.assigneeId && (prior?.assigneeId || step.stationId !== prior?.stationId || step.departmentId !== prior?.departmentId);
       if (poolChanged && step.stationId && !scope.stations.has(step.stationId)) {
         return 'محطة التكليف خارج نطاق المحطات التي تديرها أو ترتبط بها';
@@ -1374,9 +1388,13 @@ export const POLICIES: Record<CollectionName, Policy> = {
       const recipient = users.find(u => u.id === id);
       const denied = scope.errorFor(recipient);
       if (denied) return denied;
-      if (recipient && [...tracks].some(targetTrack => !mayReadWorkflowTrack(recipient, targetTrack))) return 'المكلّف خارج مسار التكليف. استخدم طلب المساندة بين المسارين';
+      if (recipient && [...tracks.keys()].some(targetTrack => !mayReadWorkflowTrack(recipient, targetTrack, now))) return 'المكلّف خارج مسار التكليف. استخدم طلب المساندة بين المسارين';
       if (recipient && !allowsModule(settings?.moduleAccess, 'assignments', moduleSubject(recipient, findUserRole(recipient, auth.roles)?.id, departments))) {
         return 'التكليفات غير متاحة لأحد الزملاء المختارين';
+      }
+      if (recipient && [...tracks].some(([targetTrack, throughAppointment]) => throughAppointment &&
+          !mayReadWorkflowTrack(recipient, targetTrack, new Date(appointment)))) {
+        return 'ينتهي تفويض المنفّذ قبل موعد التكليف. راجع المنفّذ أو الموعد.';
       }
     }
     return null;
