@@ -198,8 +198,11 @@ export const Topbar: React.FC<TopbarProps> = ({
 
   const { unreadCount, unreadUrgent } = inbox;
   useEffect(() => {
-    syncAppBadge(unreadCount);
-  }, [unreadCount]);
+    const syncVisibleBadge = () => { if (!document.hidden) syncAppBadge(unreadCount); };
+    syncVisibleBadge();
+    document.addEventListener('visibilitychange', syncVisibleBadge);
+    return () => document.removeEventListener('visibilitychange', syncVisibleBadge);
+  }, [userId, unreadCount]);
   const closeInbox = () => {
     setIsNotifOpen(false);
     bellButton.current?.focus();

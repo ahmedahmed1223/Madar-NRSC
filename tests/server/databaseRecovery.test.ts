@@ -103,6 +103,31 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
   expect(fs.readFileSync(source)).toEqual(original);
 });
 
+it('upgrades a version 20 SQLite backup and preserves its blocked-task ledger without replaying push', async () => {
+  const snapshot = await server.db.createBackup();
+  const source = path.join(server.db.backupsDir, snapshot.fileName);
+  const probe = new Database(source);
+  try {
+    probe.exec(`
+      DROP TABLE push_digest_queue;
+      DELETE FROM schema_migrations WHERE version >= 21;
+      INSERT INTO task_blocked_ledger(version, task_id, task_version, station_id, actor_id, occurred_at)
+      VALUES (9, 'known-task', 2, 'known-station', 'known-actor', '2026-12-08T00:00:00Z');
+    `);
+    expect(probe.prepare('SELECT max(version) AS version FROM schema_migrations').get()).toEqual({ version: 20 });
+  } finally { probe.close(); }
+  const original = fs.readFileSync(source);
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const rehearsal = await admin.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web').send({ fileName: snapshot.fileName }).expect(200);
+  await server.db.restoreBackup(snapshot.fileName, 20, rehearsal.body.data.sha256);
+  expect(server.db['db'].prepare('SELECT max(version) AS version FROM schema_migrations').get()).toEqual({ version: 21 });
+  expect(server.db['db'].prepare('SELECT task_id FROM task_blocked_ledger').all()).toEqual([{ task_id: 'known-task' }]);
+  expect(server.db.pendingQuietPushUsers('2026-12-08T01:00:00Z')).toEqual([]);
+  server.db.deferQuietPush('known-actor', 'notice', '2026-12-09T00:00:00Z');
+  expect(server.db.pendingQuietPushUsers('2026-12-08T01:00:00Z')).toEqual(['known-actor']);
+  expect(fs.readFileSync(source)).toEqual(original);
+});
+
 it('rejects corrupt, incompatible, missing and traversal snapshots without public internals', async () => {
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
   const snapshot = await server.db.createBackup();

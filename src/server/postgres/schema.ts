@@ -4,8 +4,6 @@ import { POSTGRES_PERFORMANCE_MIGRATION } from '../dbPerformanceMigration';
 import { SETTLED_NEWS_STATUSES } from '../../shared/collections';
 import type { PostgresDatabase } from './driver';
 
-export const POSTGRES_SCHEMA_VERSION = 12;
-
 // Keep raw payloads and timestamps reversible. SQLite BINARY and PostgreSQL C
 // both compare UTF-8 byte order, which also keeps transfer pagination stable.
 const baseline = `
@@ -265,6 +263,8 @@ export const POSTGRES_MIGRATIONS = [
   );`,
   PUSH_DIGEST_SCHEMA,
 ];
+
+export const POSTGRES_SCHEMA_VERSION = POSTGRES_MIGRATIONS.length;
 
 export function initializePostgresSchema(db: PostgresDatabase): void {
   db.migrateSchema(() => {

@@ -72,6 +72,13 @@ describe('PostgreSQL worker startup', () => {
   });
 });
 
+it('the PostgreSQL version covers both independent migration additions', async () => {
+  const { POSTGRES_SCHEMA_VERSION, POSTGRES_MIGRATIONS } = await import('../../src/server/postgres/schema');
+  expect(POSTGRES_SCHEMA_VERSION).toBe(POSTGRES_MIGRATIONS.length);
+  expect(POSTGRES_MIGRATIONS[11]).toContain('CREATE TABLE task_blocked_ledger');
+  expect(POSTGRES_MIGRATIONS[12]).toContain('CREATE TABLE push_digest_queue');
+});
+
 const testUrl = process.env.POSTGRES_TEST_URL;
 describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
   it('creates authoritative tables and recovers the outer transaction after a savepoint error', async () => {
