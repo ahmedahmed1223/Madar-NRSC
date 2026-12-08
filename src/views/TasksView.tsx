@@ -42,6 +42,8 @@ import {
   taskTemplatesOf,
 } from '../shared/taskCustomization';
 import { dataStore } from '../services/dataStore';
+import { ApiError } from '../services/http';
+import { readTaskContext, sameTaskSnapshot, storeTaskContext, taskContextKey, type TaskContextReference } from '../services/taskContextResume';
 import { useLiveData } from '../hooks/useLiveData';
 import { useQueueFilter } from '../hooks/useQueueFilter';
 import { QueueDateRange } from '../components/common/QueueDateRange';
@@ -153,6 +155,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const canSplit = hasSplitWidth && activeTab === 'LIST';
   const splitEnabled = canSplit && splitOwner === currentUser.id;
   const setActiveTab = (view: TaskView) => {
+    cancelResume();
     if (focusId) onClearFocus?.();
     setActiveTabState(view);
     if (view !== 'LIST' && splitEnabled) setSelection(null);
@@ -189,7 +192,74 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [guidedAssignment, setGuidedAssignment] = useState(false);
   const [editingTask, setEditingTask] = useState<EditorialTask | null>(null);
-  const [selection, setSelection] = useState<{ id: string; owner: string } | null>(null);
+  const [selection, setSelection] = useState<{ id: string; owner: string; context?: string } | null>(null);
+  const [recheckingSelection, setRecheckingSelection] = useState<typeof selection>(null);
+  const [resumeAttempt, setResumeAttempt] = useState<{ key: string; checking: boolean; message?: string } | null>(null);
+  const resumeRequest = useRef<AbortController | null>(null);
+  const subscribeResumeScope = useMemo(() => (notify: () => void) => dataStore.subscribe(event => {
+    if (event.type === 'sync-status' || event.type === 'storage-warning' || event.type === 'server-revision') notify();
+  }), []);
+  const resumeScope = () => taskContextKey(currentUser.id, dataStore.workspaceDatabase(currentUser.id), currentUser.stationId);
+  const contextKey = useSyncExternalStore(subscribeResumeScope, resumeScope, () => null);
+  const currentContextKey = useRef(contextKey);
+  currentContextKey.current = contextKey;
+  const resumeRef = !focusId && !workQueue && !selection && !isModalOpen
+    ? readTaskContext(contextKey, TASK_SORT_OPTIONS.map(option => option.value)) : null;
+  useEffect(() => {
+    setResumeAttempt(null);
+    return () => {
+      resumeRequest.current?.abort();
+      resumeRequest.current = null;
+    };
+  }, [contextKey, focusId, workQueue, isModalOpen]);
+  // The initial lookup does not confer permanent access: a station rebind can
+  // advance the server revision without transmitting the task in the change feed.
+  useEffect(() => {
+    if (!selection?.context || selection.context !== contextKey) return;
+    const { id, owner, context } = selection;
+    let check: AbortController | null = null;
+    const stop = () => {
+      if (readTaskContext(context, TASK_SORT_OPTIONS.map(option => option.value))?.id === id) storeTaskContext(context, null);
+      setSelection(current => current === selection ? null : current);
+    };
+    const recheck = async (mask: boolean) => {
+      check?.abort();
+      if (mask) setRecheckingSelection(selection);
+      const active = check = new AbortController();
+      try {
+        const verified = await dataStore.readTaskNotificationReference(owner, id, active.signal);
+        if (active.signal.aborted) return;
+        if (!verified) { stop(); return; }
+        const local = apiService.getTasks().find(task => task.id === id);
+        if (!local || !sameTaskSnapshot(local, verified)) {
+          setSelection(current => current === selection ? null : current);
+          return;
+        }
+        setRecheckingSelection(current => current === selection ? null : current);
+      } catch {
+        if (!active.signal.aborted) {
+          // A connection failure closes the drawer but leaves the plain reference for retry.
+          setSelection(current => current === selection ? null : current);
+        }
+      }
+    };
+    const unsubscribe = dataStore.subscribe(event => {
+      if (event.type === 'server-revision') void recheck(true);
+      if (event.type === 'storage-warning' || event.type === 'sync-status' && event.browserOnline === false) {
+        check?.abort();
+        setSelection(current => current === selection ? null : current);
+      }
+    });
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void recheck(false);
+    }, 10_000);
+    return () => { check?.abort(); unsubscribe(); window.clearInterval(timer); };
+  }, [selection, contextKey]);
+  const cancelResume = () => {
+    resumeRequest.current?.abort();
+    resumeRequest.current = null;
+    setResumeAttempt(null);
+  };
   const detailsOpener = useRef<HTMLElement | null>(null);
   const splitToggle = useRef<HTMLButtonElement>(null);
   const [messageOrigin, setMessageOrigin] = useState<MessageTaskOrigin | null>(null);
@@ -209,7 +279,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   };
   // Keep references, not task snapshots: changing accounts, reassignment or a
   // collection update removes the pane as soon as the current record is gone.
-  const selectedTask = selection?.owner === currentUser.id
+  const selectedTask = selection?.owner === currentUser.id && (!selection.context || selection.context === contextKey)
     ? tasks.find(task => task.id === selection.id && canReadVisibleTask(task)) ?? null : null;
   const focusedTask = focusId && ENTITY_ID_PATTERN.test(focusId)
     ? tasks.find(task => task.id === focusId && canReadVisibleTask(task)) : undefined;
@@ -219,16 +289,70 @@ export const TasksView: React.FC<TasksViewProps> = ({
       detailsOpener.current = null;
     }
   }, [selection, selectedTask]);
+  const restoreTaskContext = async (item: TaskContextReference) => {
+    if (!contextKey || resumeRequest.current) return;
+    if (!dataStore.syncState().browserOnline) {
+      setResumeAttempt({ key: contextKey, checking: false, message: 'اتصل بالإنترنت للتحقق من إمكانية فتح المهمة.' });
+      return;
+    }
+    const request = new AbortController();
+    resumeRequest.current = request;
+    setResumeAttempt({ key: contextKey, checking: true });
+    const stillCurrent = () => !request.signal.aborted && resumeRequest.current === request &&
+      currentContextKey.current === contextKey && resumeScope() === contextKey;
+    try {
+      // This call uses the existing exact reference route bound to the authenticated DB/account.
+      const verified = await dataStore.readTaskNotificationReference(currentUser.id, item.id, request.signal);
+      if (!stillCurrent()) return;
+      if (!dataStore.syncState().browserOnline) {
+        setResumeAttempt({ key: contextKey, checking: false, message: 'اتصل بالإنترنت للتحقق من إمكانية فتح المهمة.' });
+        return;
+      }
+      const local = tasks.find(task => task.id === item.id);
+      if (!verified || !canReadVisibleTask(verified)) {
+        storeTaskContext(contextKey, null);
+        setResumeAttempt({ key: contextKey, checking: false, message: 'المهمة السابقة لم تعد متاحة.' });
+        return;
+      }
+      if (!local || !canReadVisibleTask(local) || !sameTaskSnapshot(local, verified)) {
+        setResumeAttempt({ key: contextKey, checking: false, message: 'لم تكتمل مزامنة المهمة بعد. حاول مجددًا.' });
+        return;
+      }
+      detailsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setActiveTabState(item.view);
+      setSort(item.sort);
+      setSplitOwner(item.split && item.view === 'LIST' ? currentUser.id : null);
+      setSelection({ id: item.id, owner: currentUser.id, context: contextKey });
+      setResumeAttempt(null);
+    } catch (error) {
+      if (stillCurrent()) {
+        if (error instanceof ApiError && [403, 404, 409].includes(error.status)) {
+          storeTaskContext(contextKey, null);
+          setResumeAttempt({ key: contextKey, checking: false, message: 'المهمة السابقة لم تعد متاحة.' });
+        } else setResumeAttempt({ key: contextKey, checking: false, message: 'تعذّر التحقق من المهمة الآن. حاول مجددًا.' });
+      }
+    } finally {
+      if (resumeRequest.current === request) resumeRequest.current = null;
+    }
+  };
   const setSelectedTaskId = (id: string | null) => {
+    cancelResume();
     if (id) {
       detailsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setSelection({ id, owner: currentUser.id });
-    } else setSelection(null);
+      const task = tasks.find(entry => entry.id === id);
+      if (!focusId && !workQueue && task && canReadVisibleTask(task)) {
+        storeTaskContext(contextKey, { id, view: activeTab, sort, split: splitEnabled });
+      }
+    } else {
+      if (selection && readTaskContext(contextKey, TASK_SORT_OPTIONS.map(option => option.value))?.id === selection.id) storeTaskContext(contextKey, null);
+      setSelection(null);
+    }
   };
   const closeTaskDetails = () => {
     const opener = detailsOpener.current;
     detailsOpener.current = null;
-    setSelection(null);
+    setSelectedTaskId(null);
     // The ordinary modal restores focus itself. When it became a modal after
     // a resize its original opener can be inside the now-unmounted pane.
     requestAnimationFrame(() => {
@@ -641,6 +765,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {resumeRef && <button type="button"
+            aria-busy={resumeAttempt?.key === contextKey && resumeAttempt.checking}
+            onClick={() => void restoreTaskContext(resumeRef)}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-700">
+            <CalendarClock size={17} aria-hidden="true" />متابعة المهمة السابقة
+          </button>}
+          {resumeAttempt?.key === contextKey && resumeAttempt.message && <p role="status" className="basis-full text-xs text-slate-700">{resumeAttempt.message}</p>}
           {canSplit && <button type="button" ref={splitToggle} aria-pressed={splitEnabled}
             onClick={() => {
               setSplitOwner(splitEnabled ? null : currentUser.id);
@@ -856,6 +987,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       <TaskDetailDrawer
         key={selectedTask ? 'task-detail-' + selectedTask.id : 'no-task-detail'}
         task={selectedTask}
+        accessPending={!!selection && recheckingSelection === selection}
         presentation={showTaskPane ? 'inline' : 'modal'}
         onClose={closeTaskDetails}
         currentUser={currentUser}

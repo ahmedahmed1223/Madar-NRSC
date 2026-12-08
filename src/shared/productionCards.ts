@@ -166,6 +166,14 @@ export interface CardLink {
   url: string;
 }
 
+/** A named media reference and editor-provided markers, not a generated clip. */
+export interface CardPartialOutput {
+  remaining?: string;
+  range?: { mediaId: string; startSeconds: number; endSeconds: number };
+}
+export const MAX_PARTIAL_SECONDS = 7 * 24 * 3600;
+export const MAX_PARTIAL_REMAINING = 1000;
+
 export interface CardLogEntry {
   id: string;
   at?: string;
@@ -179,6 +187,7 @@ export interface CardLogEntry {
   delivery?: 'PARTIAL' | 'FINAL';
   mediaIds?: string[];
   deliveryLinks?: CardLink[];
+  partial?: CardPartialOutput;
   stepId?: string;
   /** Snapshots of an actual state transition, stamped by the server. */
   fromStatus?: StepStatus;
@@ -599,6 +608,16 @@ export function cardError(card: ProductionCard, customKinds?: readonly { id: str
       if (entry.delivery !== undefined && (!['PARTIAL', 'FINAL'].includes(entry.delivery) || !entry.stepId || !ID.test(entry.stepId) ||
         (entry.mediaIds !== undefined && (!Array.isArray(entry.mediaIds) || entry.mediaIds.length > 100 || entry.mediaIds.some(id => typeof id !== 'string' || !ID.test(id)))) ||
         (entry.deliveryLinks !== undefined && (!Array.isArray(entry.deliveryLinks) || entry.deliveryLinks.length > 40 || entry.deliveryLinks.some(link => !isCardLink(link)))))) return 'التسليم غير صالح';
+      if (entry.partial !== undefined) {
+        const partial = entry.partial;
+        if (entry.delivery !== 'PARTIAL' || !partial || typeof partial !== 'object' || Array.isArray(partial) ||
+          (partial.remaining !== undefined && (typeof partial.remaining !== 'string' || partial.remaining.length > MAX_PARTIAL_REMAINING))) return 'بيانات التسليم الجزئي غير صالحة';
+        const range = partial.range;
+        if (range !== undefined && (!range || typeof range !== 'object' || Array.isArray(range) ||
+          typeof range.mediaId !== 'string' || !entry.mediaIds?.includes(range.mediaId) ||
+          !Number.isInteger(range.startSeconds) || !Number.isInteger(range.endSeconds) ||
+          range.startSeconds < 0 || range.endSeconds <= range.startSeconds || range.endSeconds > MAX_PARTIAL_SECONDS)) return 'نطاق التسليم الجزئي غير صالح';
+      }
       if (entry.decision !== undefined && entry.decision !== null && typeof entry.decision !== 'boolean') return 'نوع الملاحظة غير صالح';
     }
   }
@@ -636,6 +655,12 @@ export function cardChangeError(before: ProductionCard | null, after: Production
   const oldLog = before?.log || [];
   const newLog = after.log || [];
   const appended = newLog.slice(oldLog.length);
+  // Structured partial output is an append-only operation, even if the assignee also
+  // manages the card. The ordinary client save stamps updatedAt optimistically and the
+  // server stamps it again; it is not an edit to the card's meaning.
+  if (appended.some(entry => entry.partial) && (!before ||
+    !same({ ...before, log: undefined, updatedAt: undefined }, { ...after, log: undefined, updatedAt: undefined }) ||
+    appended.some(entry => !entry.partial || entry.decision))) return 'سجّل التسليم الجزئي منفصلًا عن أي تعديل أو قرار في التكليف';
   const logIds = new Set(oldLog.map(entry => entry.id));
   for (const entry of appended) {
     if (logIds.has(entry.id)) return 'معرّف التوثيق مكرر';
@@ -700,6 +725,7 @@ export function cardChangeError(before: ProductionCard | null, after: Production
     const next = after.steps.find(item => item.id === delivery.stepId);
     if (!step || !next || step.assigneeId !== actor.id || before?.status !== 'OPEN' || !isStepOpen(step) ||
       step.status === 'IN_REVIEW' || (delivery.delivery === 'FINAL' && next.reviewerId && next.status !== 'IN_REVIEW')) return 'تسليم المخرجات للمكلّف بهذه المهمة';
+    if (delivery.partial && delivery.deliveryLinks?.some(link => !before.links?.some(attached => same(attached, link)))) return 'اختر روابط مرتبطة بالتكليف بالفعل';
     const blocker = stepStartError(before, step);
     if (blocker) return blocker;
     if (delivery.mediaIds?.some(id => !after.mediaIds?.includes(id))) return 'أرفق مواد التسليم بالتكليف أولًا';

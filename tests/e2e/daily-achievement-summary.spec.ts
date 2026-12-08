@@ -97,3 +97,27 @@ test('shows retry and empty states without inventing a daily summary', async ({ 
     expect(read).toBe(2);
   } finally { await close(); }
 });
+
+
+test('compact landscape keeps primary recording actionable before the optional personal summary', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 844, height: 390 } });
+  try {
+    await page.goto('/work-log');
+    const add = page.getByRole('button', { name: 'إضافة إنجاز', exact: true });
+    const panel = page.getByRole('region', { name: 'اقتراح ملخص إنجاز اليوم' });
+    await expect(panel).toBeVisible();
+    await expect(add).toBeVisible();
+    await expect.poll(() => add.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      const summary = [...document.querySelectorAll('section')].find(node => node.querySelector('button')?.textContent?.trim() === 'اقتراح ملخص اليوم');
+      return !!summary && !!(element.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && rect.top >= 0 && rect.bottom <= innerHeight && rect.height >= 44 && element.contains(hit);
+    })).toBe(true);
+    await add.click();
+    await expect(page.getByRole('button', { name: 'حفظ الدفعة', exact: true })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'اقتراح ملخص اليوم' })).toBeVisible();
+    await panel.getByRole('button', { name: 'اقتراح ملخص اليوم' }).click();
+    await expect(panel.getByRole('textbox', { name: 'نص الملخص المقترح' })).toBeVisible();
+  } finally { await close(); }
+});

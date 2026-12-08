@@ -35,7 +35,7 @@ import { videosError } from '../shared/newsVideos';
 import { settingsError } from '../shared/settings';
 import { allowsModule, moduleForCollection, moduleForRecord, moduleSubject, MODULE_UNAVAILABLE } from '../shared/moduleAccess';
 import { inferredStationPolicyChangeError, moduleAllowed, moduleAllowsRecord } from './moduleAccess';
-import { canGovernCard, cardChangeError, cardContextOf, GOVERN_DENIED, isStepOpen } from '../shared/productionCards';
+import { canGovernCard, cardChangeError, cardContextOf, GOVERN_DENIED, isStepOpen, type CardLogEntry } from '../shared/productionCards';
 import { evaluatePermission } from '../shared/rbac';
 import { mayReadWorkflowTrack } from '../shared/workflowTracks';
 import { cardWorkflowAccess, cardWorkflowTrack, workflowAccess } from '../shared/workflowAccess';
@@ -1272,6 +1272,21 @@ export const POLICIES: Record<CollectionName, Policy> = {
     }
     const error = cardChangeError(before, after, actor, ctx);
     if (error) return error;
+    const partialOutputs = (after.log || []).slice(before?.log?.length ?? 0).filter((entry: CardLogEntry) => entry.partial);
+    if (partialOutputs.some((entry: CardLogEntry) => entry.mediaIds?.length)) {
+      const media = new Map((list?.('media') || []).map(item => [item.id, item]));
+      const lookup = (collection: CollectionName, id: string) => list?.(collection).find(item => item.id === id);
+      for (const entry of partialOutputs) {
+        for (const id of entry.mediaIds || []) {
+          const asset = media.get(id);
+          if (!before?.mediaIds?.includes(id) || !asset || asset.deletedAt || asset.privateMessageMedia || !canRead(auth, 'media', asset, lookup)) return 'اختر مواد متاحة من مرفقات التكليف';
+          const range = entry.partial?.range;
+          if (range?.mediaId !== id) continue;
+          if (asset.mediaType !== 'VIDEO' && asset.mediaType !== 'AUDIO') return 'النطاق الزمني متاح للفيديو والصوت فقط';
+          if (Number.isFinite(asset.durationSeconds) && asset.durationSeconds > 0 && range.endSeconds > asset.durationSeconds) return 'نهاية النطاق تتجاوز مدة المادة';
+        }
+      }
+    }
     if (!canManage && before && after && foreignDeliverablesTampered(before, after, auth.user.id)) {
       return 'لا يمكنك حذف أو تعديل مرفق تسليم أضافه زميل آخر';
     }

@@ -838,7 +838,12 @@ export class SyncService {
     return this.applyOne(auth, { c: collection, id, op: 'upsert', baseV, d: {} }, ip, true);
   }
 
-  private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false): SyncOpResult {
+  /** Server-side handover consent is not an outbound reassignment notification. */
+  applyHandoverTaskTransfer(issuer: AuthContext, op: SyncOp, ip?: string): SyncOpResult {
+    return this.applyOne(issuer, op, ip, false, true);
+  }
+
+  private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false, suppressTaskNotices = false): SyncOpResult {
     return applySyncMutation({
       db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger,
       lookup: this.lookup, listData: this.listData,
@@ -847,7 +852,7 @@ export class SyncService {
       validateUser: (id, user) => this.validateUser(id, user),
       auditLifecycle: (collection, before, after, actor, address) => this.auditLifecycle(collection, before, after, actor, address),
       auditAdministration: (collection, before, after, actor, address) => this.auditAdministration(collection, before, after, actor, address),
-    }, auth, op, ip, restore);
+    }, auth, op, ip, restore, suppressTaskNotices);
   }
 
   private validateUser(id: string, user: any): string | null {

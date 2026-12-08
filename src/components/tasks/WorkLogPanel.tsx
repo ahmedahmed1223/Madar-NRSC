@@ -383,7 +383,6 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {delegated && <WorkLogRecipientPicker selected={recipient?.employee ?? null} disabled={busy || switching}
         onSelect={employee => void changeBeneficiary(employee)} />}
     </section>}
-    {!delegated && account && isOnline && data && <DailyAchievementSummary key={account.id} />}
     {!reportOnly && !delegated && data && !configuration && (
       <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
         <div className="space-y-1">
@@ -445,6 +444,7 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
           onClick={() => void discardBatch()}>إلغاء الدفعة</button>}
       </FormSaveBar>
     </form>}
+    {!delegated && account && isOnline && data && <DailyAchievementSummary key={account.id} />}
       </> : tab === 'history' ? <>
         {account && isOnline && <div role="group" aria-label="عرض سجل العمل" className="flex flex-wrap gap-2">
           <button type="button" className={button + ' min-h-11 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800'}

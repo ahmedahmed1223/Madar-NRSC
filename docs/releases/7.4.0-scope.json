@@ -665,6 +665,21 @@
       "id": "T05-template-picker-only-scope",
       "workingStatus": "staging",
       "acceptanceEvidence": null
+    },
+    {
+      "id": "W04-task-scope-and-private-audio-recovery",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T06-immutable-partial-output-only",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T08-opt-in-transfer-server-only",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
     }
   ],
   "requiredCaseGroups": [

@@ -12,6 +12,7 @@ import { canOpenWorkTarget, cardTargetPath } from '../../services/workTargetAcce
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { CardBriefReview } from './CardBriefReview';
 import { CardConsolidationControl } from './CardConsolidationControl';
+import { PartialOutputDialog } from './PartialOutputDialog';
 import { CardTimingValues } from './CardTimingValues';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
 import { CommentThread } from '../comments/CommentThread';
@@ -49,6 +50,7 @@ import {
   stepStatusName,
   stepTypeName,
   stepTypesOf,
+  type CardLogEntry,
   type CardStep,
   type ProductionCard,
 } from '../../shared/productionCards';
@@ -100,6 +102,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const [actionPending, setActionPending] = useState(false);
   const messageRef = useRef<HTMLDivElement>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const [partialStepId, setPartialStepId] = useState<string | null>(null);
   const [doneNote, setDoneNote] = useState('');
   const [doneMinutes, setDoneMinutes] = useState('');
   const [reason, setReason] = useState('');
@@ -120,6 +123,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
 
   useEffect(() => {
     setPanel(null);
+    setPartialStepId(null);
     setMessage(null);
     setNote('');
     setDecision(false);
@@ -296,12 +300,13 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     return 'سُجّل الإنجاز؛ المهمة التالية لم تُسند بعد';
   };
 
-  const deliverPartial = async (step: CardStep) => {
-    const text = await promptDialog({ title: 'تسليم إفادة أولية', label: 'الإفادة والمخرجات المتاحة', multiline: true, required: true, confirmLabel: 'تسجيل التسليم الجزئي' });
-    if (!text?.trim()) return;
-    act(() => apiService.updateCard(card.id, current => ({ ...current, log: [...(current.log || []), {
-      id: newId('log'), kind: 'NOTE', stepId: step.id, text: text.trim(), delivery: 'PARTIAL', mediaIds: current.mediaIds,
-    }] })), 'سُجّل التسليم الجزئي في سجل التكليف', step.id);
+  const deliverPartial = async (entry: CardLogEntry) => {
+    const saved = await act(() => apiService.updateCard(card.id, current => ({
+      ...current,
+      log: (current.log || []).some(existing => existing.id === entry.id) ? current.log : [...(current.log || []), entry],
+    })), 'سُجّل التسليم الجزئي في سجل التكليف', entry.stepId);
+    if (saved) setPartialStepId(null);
+    return saved;
   };
 
   const finish = async (step: CardStep) => {
@@ -625,7 +630,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                       {stepReceiptPending(step) ? (
                         <button type="button" className={`${BTN} bg-blue-700 text-white`} disabled={actionPending} onClick={() => setStep(step, { receiptConfirmedAt: new Date().toISOString() }, 'تأكد استلام المهمة')}>تأكيد الاستلام</button>
                       ) : !workBlocker && (
-                        <button type="button" className={`${BTN} border border-blue-200 text-blue-800`} onClick={() => void deliverPartial(step)}>تسليم إفادة أولية</button>
+                        <button type="button" className={`${BTN} border border-blue-200 text-blue-800`} disabled={actionPending} onClick={() => setPartialStepId(step.id)}>تسليم إفادة أولية</button>
                       )}
                     </div>
                   )}
@@ -1034,6 +1039,11 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                   {entry.delivery && <span className="me-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-2xs font-bold text-violet-800">{entry.delivery === 'FINAL' ? 'تسليم نهائي' : 'تسليم جزئي'}</span>}
                   <span>{entry.text}</span>
                 </p>
+                {entry.partial?.remaining && <p className="mt-1 break-words whitespace-pre-line text-sm text-slate-700">المتبقي: {entry.partial.remaining}</p>}
+                {entry.partial?.range && <p className="mt-1 break-words text-sm text-slate-700">
+                  النطاق المسجّل: <bdi>{entry.partial.range.startSeconds}–{entry.partial.range.endSeconds}</bdi> ثانية
+                  {' · '}{library.find(item => item.id === entry.partial?.range?.mediaId)?.title || 'مادة من المكتبة'}
+                </p>}
                 {entry.deliveryLinks?.length ? (
                   <ul className="mt-1 flex flex-wrap gap-2">
                     {entry.deliveryLinks.map((link, index) => (
@@ -1052,6 +1062,13 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
             ))}
           </ol>
         </section>
+
+        {partialStepId && <PartialOutputDialog key={card.id + ':' + partialStepId}
+          stepId={partialStepId} materials={attached.flatMap(({ id, item }) => item && !item.privateMessageMedia ? [{
+            id, title: item.title || item.originalName || item.fileName || 'مادة من المكتبة',
+            mediaType: item.mediaType, durationSeconds: item.durationSeconds,
+          }] : [])} links={[...new Map((card.links || []).map(link => [JSON.stringify([link.url, link.label]), link])).values()]} busy={actionPending}
+          onClose={() => setPartialStepId(null)} onSave={deliverPartial} />}
 
         <div className="pt-3 border-t border-slate-100">
           <CommentThread

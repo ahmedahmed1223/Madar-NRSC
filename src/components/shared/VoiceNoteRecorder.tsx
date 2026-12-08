@@ -1,16 +1,25 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 /** Records locally; the parent attaches the reviewed file through its existing upload flow. */
 export function VoiceNoteRecorder({
 	onRecorded,
 	disabled = false,
+	portalHost,
+	suspendCapture = false,
 }: {
 	onRecorded: (file: File) => void | Promise<void>;
 	disabled?: boolean;
+	/** undefined: inline as usual; null: keep the controller private, render nothing. */
+	portalHost?: HTMLElement | null;
+	suspendCapture?: boolean;
 }) {
 	const recorder = useRef<MediaRecorder | null>(null);
 	const stream = useRef<MediaStream | null>(null);
 	const mounted = useRef(true);
+	const captureGeneration = useRef(0);
+	const captureSuspended = useRef(suspendCapture);
+	captureSuspended.current = suspendCapture;
 	const [recording, setRecording] = useState(false);
 	const [starting, setStarting] = useState(false);
 	const [seconds, setSeconds] = useState(0);
@@ -31,14 +40,21 @@ export function VoiceNoteRecorder({
 		};
 	}, []);
 	useEffect(() => {
-		if (!file) {
+		if (!suspendCapture) return;
+		captureGeneration.current++;
+		// Keep only the already-captured local bytes; do not record invisibly.
+		if (recorder.current?.state === "recording") recorder.current.stop();
+		stopTracks();
+	}, [suspendCapture]);
+	useEffect(() => {
+		if (!file || suspendCapture) {
 			setPreview("");
 			return;
 		}
 		const url = URL.createObjectURL(file);
 		setPreview(url);
 		return () => URL.revokeObjectURL(url);
-	}, [file]);
+	}, [file, suspendCapture]);
 	useEffect(() => {
 		if (!recording) return;
 		const timer = window.setInterval(
@@ -57,14 +73,15 @@ export function VoiceNoteRecorder({
 		typeof MediaRecorder !== "undefined" &&
 		!!navigator.mediaDevices?.getUserMedia;
 	const start = async () => {
-		if (disabled || starting || recording) return;
+		if (disabled || starting || recording || captureSuspended.current) return;
+		const generation = captureGeneration.current;
 		setStarting(true);
 		setError("");
 		setFile(null);
 		setSeconds(0);
 		try {
 			const input = await navigator.mediaDevices.getUserMedia({ audio: true });
-			if (!mounted.current) {
+			if (!mounted.current || captureSuspended.current || generation !== captureGeneration.current) {
 				input.getTracks().forEach((track) => track.stop());
 				return;
 			}
@@ -117,13 +134,12 @@ export function VoiceNoteRecorder({
 			if (mounted.current) setStarting(false);
 		}
 	};
-	if (!supported)
-		return (
-			<p className="text-xs text-slate-500">
-				التسجيل الصوتي غير متاح في هذا المتصفح؛ يمكنك إرفاق ملف صوتي.
-			</p>
-		);
-	return (
+	if (suspendCapture || portalHost === null) return null;
+	const controls = !supported ? (
+		<p className="text-xs text-slate-500">
+			التسجيل الصوتي غير متاح في هذا المتصفح؛ يمكنك إرفاق ملف صوتي.
+		</p>
+	) : (
 		<div className="space-y-2 rounded-xl border border-slate-200 p-3">
 			<div className="flex flex-wrap items-center gap-2">
 				{recording ? (
@@ -196,4 +212,5 @@ export function VoiceNoteRecorder({
 			)}
 		</div>
 	);
+	return portalHost ? createPortal(controls, portalHost) : controls;
 }

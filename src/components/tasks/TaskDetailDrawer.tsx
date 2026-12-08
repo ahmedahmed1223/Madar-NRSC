@@ -70,6 +70,7 @@ export interface TaskDetailDrawerProps {
   task: EditorialTask | null;
   onClose: () => void;
   presentation?: 'modal' | 'inline';
+  accessPending?: boolean;
   currentUser: User;
   users: User[];
   categories: TaskCategoryDef[];
@@ -118,6 +119,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   task,
   onClose,
   presentation = 'modal',
+  accessPending = false,
   currentUser,
   users,
   categories,
@@ -137,11 +139,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   relatedPath,
 }) => {
   const drawerRef = useRef<HTMLDivElement>(null);
+  const [voiceHost, setVoiceHost] = useState<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const inline = presentation === 'inline';
-  const isOpen = !!task;
+  const isOpen = !!task && !accessPending;
 
   useModalFocus(isOpen && !inline, drawerRef, { close: onClose });
   useEffect(() => {
@@ -443,6 +446,11 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
 
   return (
+    <>
+    {canEditExecution && <VoiceNoteRecorder key={task.id}
+      disabled={disabled || uploading || deliverables.length >= 20 || accessPending}
+      onRecorded={uploadDeliverable} portalHost={accessPending ? null : voiceHost} suspendCapture={accessPending} />}
+    {accessPending ? <p role="status" className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-700">جارٍ التحقق من صلاحية عرض المهمة…</p> : (
     <div
       className={inline ? 'sticky top-3 min-w-0 self-start' : 'fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-xs'}
       onMouseDown={inline ? undefined : (event) => {
@@ -888,7 +896,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
             {canEditExecution && <ExternalLinkPanel key={`drop:${task.id}`} kind="work" targetCollection="tasks" targetId={task.id} />}
 
-            {canEditExecution && <VoiceNoteRecorder key={task.id} disabled={disabled || uploading || deliverables.length >= 20} onRecorded={uploadDeliverable} />}
+            {canEditExecution && <div ref={setVoiceHost} />}
 
             {linkFormOpen && canEditExecution && (
               <form onSubmit={handleAddLink} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
@@ -1037,5 +1045,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
         </div>
       </div>
     </div>
+    )}
+    </>
   );
 };

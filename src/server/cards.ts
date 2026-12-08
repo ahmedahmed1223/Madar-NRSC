@@ -32,7 +32,12 @@ export function stampCard(before: ProductionCard | null, after: ProductionCard, 
   const by = { byId: actor.id, byName: actor.fullName, stationId: actor.stationId, at: now };
   const log: CardLogEntry[] = [...(before?.log || [])];
   for (const entry of (after.log || []).slice(log.length)) {
-    log.push({ id: entry.id, kind: 'NOTE', stepId: typeof entry.stepId === 'string' ? entry.stepId : undefined, text: entry.text.trim(), ...(entry.decision === true ? { decision: true } : {}), ...(entry.delivery ? { delivery: entry.delivery, mediaIds: entry.mediaIds, deliveryLinks: entry.deliveryLinks } : {}), ...by });
+    log.push({ id: entry.id, kind: 'NOTE', stepId: typeof entry.stepId === 'string' ? entry.stepId : undefined, text: entry.text.trim(), ...(entry.decision === true ? { decision: true } : {}), ...(entry.delivery ? { delivery: entry.delivery, mediaIds: entry.mediaIds, deliveryLinks: entry.deliveryLinks,
+      ...(entry.partial ? { partial: {
+        ...(entry.partial.remaining?.trim() ? { remaining: entry.partial.remaining.trim() } : {}),
+        ...(entry.partial.range ? { range: { mediaId: entry.partial.range.mediaId, startSeconds: entry.partial.range.startSeconds, endSeconds: entry.partial.range.endSeconds } } : {}),
+      } } : {}),
+    } : {}), ...by });
   }
   const record = (step: CardStep, text: string, transition?: Pick<CardLogEntry, 'fromStatus' | 'toStatus'>) =>
     log.push({ id: newId('log'), kind: 'STEP', stepId: step.id, text, ...transition, ...by });

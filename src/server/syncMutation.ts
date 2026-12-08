@@ -67,7 +67,7 @@ export interface SyncMutationContext {
 }
 
 /** One authorized write transaction. Reads, projections and SSE stay in SyncService. */
-export function applySyncMutation(context: SyncMutationContext, auth: AuthContext, op: SyncOp, ip?: string, restore = false): SyncOpResult {
+export function applySyncMutation(context: SyncMutationContext, auth: AuthContext, op: SyncOp, ip?: string, restore = false, suppressTaskNotices = false): SyncOpResult {
     if (!isPlainObject(op) || !isCollectionName(op.c) || !['upsert', 'delete'].includes(op.op)) {
       return { ok: false, code: 'INVALID', message: 'عملية مزامنة غير صالحة' };
     }
@@ -661,7 +661,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'news' || collection === 'requests' || collection === 'productionCards') {
           publishMessageWorkAttachments(context.db, collection, id, before, row.d, auth);
         }
-        if (collection === 'productionCards' || (collection === 'tasks' && (before?.reminderOptions || after.reminderOptions))) {
+        if (collection === 'tasks' && suppressTaskNotices) {
+          updateWorkReminders(context.db, collection, id, null);
+        } else if (collection === 'productionCards' || (collection === 'tasks' && (before?.reminderOptions || after.reminderOptions))) {
           updateWorkReminders(context.db, collection, id, after.deletedAt ? null : row.d);
         }
         if (collection === 'requests' && !after.deletedAt) notifyRequest(context.db, before, after, auth);
@@ -672,7 +674,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         if (collection === 'productionCards' && after.deletedAt && !before?.deletedAt) settleCardNotifications(context.db, id);
-        if (collection === 'tasks' && !after.deletedAt) {
+        if (collection === 'tasks' && !after.deletedAt && !suppressTaskNotices) {
           const assignee = taskAssigneeId(after);
           const assigned = assignee && assignee !== taskAssigneeId(before);
           const deadline = before && after.dueDate !== before.dueDate;
