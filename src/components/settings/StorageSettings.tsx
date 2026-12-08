@@ -13,6 +13,7 @@ import { SINGLETON_ID } from '../../shared/collections';
 import { storageOf, validateStorage, type DropboxCheck, type DropboxCheckStatus, type DropboxVerification, type PrimaryBackupsTarget, type PrimaryStorageTarget, type ResolvedStorageSettings, type StorageStatus } from '../../shared/storage';
 import { copyTextToClipboard } from '../../services/clipboard';
 import { PasswordVisibilityButton } from '../auth/PasswordFields';
+import { AqTasksSettings } from './AqTasksSettings';
 import { MediaArchiveStatus } from './MediaArchiveStatus';
 import { StorageDestinationSettings } from './StorageDestinationSettings';
 import { MediaDestinations } from '../media/MediaDestinations';
@@ -552,6 +553,9 @@ export function StorageSettings() {
 
         </form>
         {canConfigureArchive && <MediaArchiveStatus />}
+        {RbacService.hasPermission(currentUser, 'system.settings') &&
+          RbacService.hasPermission(currentUser, 'system.aq_tasks_manage') &&
+          <AqTasksSettings key={currentUser.id} />}
       </StorageWorkflowPanel>
       <StorageWorkflowPanel tab="links" active={tab}>
         <ContributorDropLinkSettings />

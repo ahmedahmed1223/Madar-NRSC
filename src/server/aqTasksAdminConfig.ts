@@ -70,22 +70,58 @@ export function normalizeAqLinkOrigin(value: unknown): string | undefined {
 	}
 }
 
+export const aqAdminPermission = "system.aq_tasks_manage";
+
+function authorizedAdmin(
+	db: NewsroomDatabase,
+	actor: Actor,
+	holdSession: boolean,
+) {
+	const current = currentBusinessActor(db, actor, holdSession);
+	if (!current?.can("system.settings") || !current.can(aqAdminPermission))
+		throw new AqAdminConfigError("aq_config_forbidden");
+	const settings = db.getRow("settings", SINGLETON_ID)?.d;
+	const scope = assignmentScope(current.user, settings).stations;
+	const stations = stationsOf(settings)
+		.filter((station) => scope.has(station.id))
+		.map(({ id, name }) => ({ id, name }));
+	return { user: current.user, stations };
+}
+
 function actorForStation(
 	db: NewsroomDatabase,
 	actor: Actor,
 	stationId: string,
 	holdSession: boolean,
 ) {
-	const current = currentBusinessActor(db, actor, holdSession);
-	const settings = db.getRow("settings", SINGLETON_ID)?.d;
-	// This is still a private model; the future route must additionally require the integration admin capability.
-	if (
-		!current?.can("system.settings") ||
-		!stationsOf(settings).some((station) => station.id === stationId) ||
-		!assignmentScope(current.user, settings).stations.has(stationId)
-	)
+	const current = authorizedAdmin(db, actor, holdSession);
+	if (!current.stations.some((station) => station.id === stationId))
 		throw new AqAdminConfigError("aq_config_forbidden");
 	return current.user;
+}
+
+export function loadAqAdminSettings(
+	db: NewsroomDatabase,
+	actor: Actor,
+	stationId?: string,
+) {
+	const { stations } = authorizedAdmin(db, actor, false);
+	if (
+		stationId !== undefined &&
+		!stations.some((station) => station.id === stationId)
+	)
+		throw new AqAdminConfigError("aq_config_forbidden");
+	const current = parseStored(db.getMeta(draftKey));
+	return {
+		state: "draft_only" as const,
+		stations,
+		draft:
+			current &&
+			(stationId === undefined || stationId === current.stationId) &&
+			stations.some((station) => station.id === current.stationId)
+				? draft(current)
+				: null,
+	};
 }
 
 function parseStored(raw: string | null): DraftFields | null {

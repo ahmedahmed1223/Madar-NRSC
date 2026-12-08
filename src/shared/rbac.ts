@@ -770,6 +770,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     riskLevel: 'CRITICAL',
   },
   {
+    code: 'system.aq_tasks_manage',
+    nameAr: 'إدارة مسودة ربط AQ Tasks',
+    nameEn: 'Manage AQ Tasks Integration Draft',
+    description: 'عرض وحفظ مسودة نطاق AQ Tasks ضمن المحطات المسموح بها، دون تفعيل الاستقبال. يتطلب صلاحية تعديل إعدادات النظام.',
+    category: 'SYSTEM',
+    categoryNameAr: 'إعدادات النظام',
+    riskLevel: 'HIGH',
+  },
+  {
     code: 'system.database_manage',
     nameAr: 'إدارة قاعدة بيانات SQLite والنسخ الاحتياطي',
     nameEn: 'SQLite Database & Backup Admin',
