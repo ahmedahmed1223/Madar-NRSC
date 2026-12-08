@@ -78,13 +78,13 @@ test('bulk deletion confirms the saved rows and keeps playout separate', async (
       }
     });
     await page.goto('/breaking');
-    const toolbar = page.getByRole('group', { name: 'تحديد الصفوف للحذف' });
+    let toolbar = page.getByRole('group', { name: 'إجراءات المحدد من العواجل' });
     await page.getByRole('searchbox', { name: 'بحث العواجل' }).fill('خبر الاختبار');
     await page.getByRole('button', { name: 'بحث', exact: true }).click();
     await toolbar.getByRole('button', { name: /تحديد كل النتائج/ }).click({ timeout: 10_000 });
-    await expect(page.getByRole('checkbox', { name: 'تحديد للحذف: خبر الاختبار 1', exact: true })).toBeChecked();
-    await expect(page.getByRole('checkbox', { name: 'تحديد للحذف: خبر الاختبار 0', exact: true })).toBeDisabled();
-    await expect(page.getByRole('checkbox', { name: 'اختيار خبر الاختبار 2', exact: true })).not.toBeChecked();
+    await expect(page.getByRole('checkbox', { name: 'اختيار خبر الاختبار 1', exact: true })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: 'اختيار خبر الاختبار 0', exact: true })).toBeDisabled();
+    await expect(page.getByRole('checkbox', { name: 'اختيار خبر الاختبار 2', exact: true })).toBeChecked();
     await toolbar.getByRole('button', { name: 'حذف المحدد (20)', exact: true }).click();
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toContainText('غزة');
@@ -95,6 +95,7 @@ test('bulk deletion confirms the saved rows and keeps playout separate', async (
     await expect(page.getByText('تم حذف 20 من العواجل المحفوظة.')).toBeVisible();
     expect(urgentRows.map(row => row.id)).toEqual(['u0', 'u21']);
 
+    toolbar = page.getByRole('group', { name: 'تحديد الصفوف للحذف' });
     const sections = page.getByRole('combobox', { name: 'أقسام غرفة الأخبار' });
     await sections.selectOption('ticker');
     await page.getByRole('searchbox', { name: 'بحث في مسودة الشريط' }).fill('من المسودة');

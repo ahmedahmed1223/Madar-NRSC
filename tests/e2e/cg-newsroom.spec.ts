@@ -279,7 +279,7 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
     await page.goto('/breaking');
     const playback = page.getByRole('region', { name: 'تشغيل العواجل' });
     await expect(page.getByRole('button', { name: 'نقل العاجل الأول للأعلى' })).toBeDisabled();
-    await expect(page.getByRole('checkbox', { name: 'اختيار عاجل مؤجل' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'عرض الآن: عاجل مؤجل' })).toBeDisabled();
     await page.getByRole('button', { name: 'نقل العاجل الثاني للأعلى' }).click();
     await expect(page.getByRole('heading', { name: /^العاجل (الأول|الثاني)$/ }).first()).toHaveText('العاجل الثاني');
 
@@ -299,7 +299,7 @@ test('CG orders rows with buttons and reviews complete or selected urgent sequen
 
     await page.getByRole('checkbox', { name: 'اختيار العاجل الثاني' }).check();
     await playback.getByRole('combobox', { name: 'نمط الدورة' }).selectOption('auto_hide');
-    await playback.getByRole('button', { name: 'مراجعة تشغيل المحدد (1)', exact: true }).click();
+    await page.getByRole('group', { name: 'إجراءات المحدد من العواجل' }).getByRole('button', { name: 'مراجعة تشغيل المحدد (1)', exact: true }).click();
     const selected = page.getByRole('dialog', { name: 'مراجعة تشغيل المحدد', exact: true });
     await expect(selected.getByRole('list', { name: 'ترتيب العواجل في الدور' })).toHaveText('العاجل الثاني');
     await selected.getByRole('button', { name: 'تشغيل على الهواء' }).click();
