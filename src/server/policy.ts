@@ -497,7 +497,16 @@ const tasksPolicy: Policy = ({ auth, kind, before, after, list }) => {
   const rules = settings?.taskWorkflow;
   const departments = departmentsOf(settings);
   const inTeam = departmentTaskAccess(auth, settings);
-  const canManage = inTeam ? (!before || inTeam(before)) && (kind === 'delete' || inTeam(after)) : auth.can('tasks.create_assign');
+  const stationError = stationBindingError(auth, before?.stationId, after?.stationId, settings);
+  // An existing assignment can still be performed after a roster/station change, but it
+  // does not confer management, delegation or deletion in the other station.
+  const continuesOwnAssignment = kind === 'update' && before && after &&
+    !before.deletedAt && !after.deletedAt && !isSoftDelete(before, after) &&
+    before.stationId === after.stationId &&
+    taskAssignedTo(before, auth.user.id) && taskAssignedTo(after, auth.user.id);
+  if (stationError && !continuesOwnAssignment) return stationError;
+  const canManage = !stationError &&
+    (inTeam ? (!before || inTeam(before)) && (kind === 'delete' || inTeam(after)) : auth.can('tasks.create_assign'));
   if (after && kind !== 'delete') {
     if (kind === 'create' && !canManage && (after.recurrence || after.recurrenceSourceId || after.dependsOnTaskIds?.length)) return 'إعداد التكرار ومتطلبات المهام لمسؤولي المهام';
     const scheduleError = taskScheduleError(after);
@@ -1197,6 +1206,13 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (!target || !isEditLockTarget(target.collection) || target.id !== `${target.collection}:${target.entityId}`) {
       return 'قفل تحرير غير صالح';
     }
+    const task = target.collection === 'tasks' ? list?.('tasks').find(row => row.id === target.entityId && !row.deletedAt) : undefined;
+    // A manager may not acquire/renew a lease on an out-of-scope task, but a
+    // previously valid owner can still let go after cooperation is withdrawn.
+    const releasesOwnLease = kind === 'delete' && before?.userId === auth.user.id;
+    if (task && !releasesOwnLease && !stationBindingVisible(auth, task.stationId, list?.('settings')[0])) {
+      return STATION_OUT_OF_SCOPE;
+    }
     const noun = target.collection === 'episodes' ? 'الحلقة' : target.collection === 'bulletinStories' ? 'قصة النشرة'
       : target.collection === 'tasks' ? 'المهمة' : 'الخبر';
     const overridePerm = target.collection === 'episodes' ? 'rundown.lock_override'
@@ -1210,7 +1226,6 @@ export const POLICIES: Record<CollectionName, Policy> = {
     if (heldByOther && (kind === 'delete' || !after?.explicit || !auth.can(overridePerm))) {
       return `${noun} قيد التحرير لدى ${before.userName}`;
     }
-    const task = target.collection === 'tasks' ? list?.('tasks').find(row => row.id === target.entityId && !row.deletedAt) : undefined;
     const canHoldTeamTask = task && moduleAllowed(auth, 'tasks', task.stationId) &&
       departmentTaskAccess(auth, list?.('settings')[0])?.(task);
     const canHold =

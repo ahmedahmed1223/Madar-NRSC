@@ -27,6 +27,7 @@ import {
   Loader2,
   Lock,
   Paperclip,
+  Pin,
   Play,
   Plus,
   Send,
@@ -71,6 +72,7 @@ export interface TaskDetailDrawerProps {
   onClose: () => void;
   presentation?: 'modal' | 'inline';
   accessPending?: boolean;
+  workspacePin?: { pinned: boolean; toggle: () => void };
   currentUser: User;
   users: User[];
   categories: TaskCategoryDef[];
@@ -120,6 +122,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   onClose,
   presentation = 'modal',
   accessPending = false,
+  workspacePin,
   currentUser,
   users,
   categories,
@@ -548,6 +551,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             </div>
           </div>
 
+          {workspacePin && <button type="button" aria-pressed={workspacePin.pinned}
+            onClick={workspacePin.toggle}
+            className="inline-flex min-h-11 items-center gap-2 self-start rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-white focus-visible:outline-2 focus-visible:outline-blue-700">
+            <Pin size={15} aria-hidden="true" />
+            {workspacePin.pinned ? 'إلغاء تثبيت تبويب المهمة' : 'تثبيت المهمة في تبويبات العمل'}
+          </button>}
           {/* Meta strip */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
             <span className="inline-flex items-center gap-1">

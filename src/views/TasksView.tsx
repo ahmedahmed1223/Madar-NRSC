@@ -9,6 +9,7 @@ import { attachFocusToCreatedRecord, focusIdForCreation } from '../services/work
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks } from 'lucide-react';
+import { TaskWorkspaceTabs } from '../components/tasks/TaskWorkspaceTabs';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
 import { readDefaultSavedTaskFilter } from '../services/savedTaskFilters';
 import { SavedTaskFilters } from '../components/tasks/SavedTaskFilters';
@@ -43,7 +44,7 @@ import {
 } from '../shared/taskCustomization';
 import { dataStore } from '../services/dataStore';
 import { ApiError } from '../services/http';
-import { readTaskContext, sameTaskSnapshot, storeTaskContext, taskContextKey, type TaskContextReference } from '../services/taskContextResume';
+import { pinnedTaskContextKey, readPinnedTaskContexts, readTaskContext, sameTaskSnapshot, setPinnedTaskContext, storeTaskContext, taskContextKey, type TaskContextReference } from '../services/taskContextResume';
 import { useLiveData } from '../hooks/useLiveData';
 import { useQueueFilter } from '../hooks/useQueueFilter';
 import { QueueDateRange } from '../components/common/QueueDateRange';
@@ -203,6 +204,26 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const contextKey = useSyncExternalStore(subscribeResumeScope, resumeScope, () => null);
   const currentContextKey = useRef(contextKey);
   currentContextKey.current = contextKey;
+  const [, refreshPinned] = useState(0);
+  const sortOptions = TASK_SORT_OPTIONS.map(option => option.value);
+  const pinsEnabled = !!contextKey && !focusId && !workQueue && !isModalOpen;
+  const pinned = pinsEnabled ? readPinnedTaskContexts(contextKey, sortOptions) : [];
+  const updatePin = (key: string | null, action: TaskContextReference | string) => {
+    const updated = setPinnedTaskContext(key, sortOptions, action);
+    if (updated) refreshPinned(revision => revision + 1);
+    return updated;
+  };
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (contextKey && (event.key === null || event.key === pinnedTaskContextKey(contextKey))) refreshPinned(revision => revision + 1);
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, [contextKey]);
+  const forgetUnavailable = (key: string, id: string) => {
+    if (readTaskContext(key, sortOptions)?.id === id) storeTaskContext(key, null);
+    updatePin(key, id);
+  };
   const resumeRef = !focusId && !workQueue && !selection && !isModalOpen
     ? readTaskContext(contextKey, TASK_SORT_OPTIONS.map(option => option.value)) : null;
   useEffect(() => {
@@ -219,7 +240,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     const { id, owner, context } = selection;
     let check: AbortController | null = null;
     const stop = () => {
-      if (readTaskContext(context, TASK_SORT_OPTIONS.map(option => option.value))?.id === id) storeTaskContext(context, null);
+      forgetUnavailable(context, id);
       setSelection(current => current === selection ? null : current);
     };
     const recheck = async (mask: boolean) => {
@@ -236,10 +257,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
           return;
         }
         setRecheckingSelection(current => current === selection ? null : current);
-      } catch {
+      } catch (error) {
         if (!active.signal.aborted) {
+          if (error instanceof ApiError && [403, 404].includes(error.status)) stop();
           // A connection failure closes the drawer but leaves the plain reference for retry.
-          setSelection(current => current === selection ? null : current);
+          else setSelection(current => current === selection ? null : current);
         }
       }
     };
@@ -289,7 +311,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       detailsOpener.current = null;
     }
   }, [selection, selectedTask]);
-  const restoreTaskContext = async (item: TaskContextReference) => {
+  const restoreTaskContext = async (item: TaskContextReference, pinnedOpen = false) => {
     if (!contextKey || resumeRequest.current) return;
     if (!dataStore.syncState().browserOnline) {
       setResumeAttempt({ key: contextKey, checking: false, message: 'اتصل بالإنترنت للتحقق من إمكانية فتح المهمة.' });
@@ -300,17 +322,29 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setResumeAttempt({ key: contextKey, checking: true });
     const stillCurrent = () => !request.signal.aborted && resumeRequest.current === request &&
       currentContextKey.current === contextKey && resumeScope() === contextKey;
+    const unsubscribePending = pinnedOpen ? dataStore.subscribe(event => {
+      if (event.type !== 'server-revision' && event.type !== 'storage-warning' &&
+          !(event.type === 'sync-status' && event.browserOnline === false)) return;
+      if (resumeRequest.current !== request) return;
+      request.abort();
+      resumeRequest.current = null;
+      setResumeAttempt({ key: contextKey, checking: false, message: 'تغيّر سياق المهمة أثناء التحقق. حاول فتح التبويب مجددًا.' });
+    }) : undefined;
     try {
       // This call uses the existing exact reference route bound to the authenticated DB/account.
       const verified = await dataStore.readTaskNotificationReference(currentUser.id, item.id, request.signal);
       if (!stillCurrent()) return;
+      if (pinnedOpen && !readPinnedTaskContexts(contextKey, sortOptions).some(tab => tab.id === item.id)) {
+        setResumeAttempt(null);
+        return;
+      }
       if (!dataStore.syncState().browserOnline) {
         setResumeAttempt({ key: contextKey, checking: false, message: 'اتصل بالإنترنت للتحقق من إمكانية فتح المهمة.' });
         return;
       }
       const local = tasks.find(task => task.id === item.id);
       if (!verified || !canReadVisibleTask(verified)) {
-        storeTaskContext(contextKey, null);
+        forgetUnavailable(contextKey, item.id);
         setResumeAttempt({ key: contextKey, checking: false, message: 'المهمة السابقة لم تعد متاحة.' });
         return;
       }
@@ -322,16 +356,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
       setActiveTabState(item.view);
       setSort(item.sort);
       setSplitOwner(item.split && item.view === 'LIST' ? currentUser.id : null);
+      storeTaskContext(contextKey, item);
       setSelection({ id: item.id, owner: currentUser.id, context: contextKey });
       setResumeAttempt(null);
     } catch (error) {
       if (stillCurrent()) {
         if (error instanceof ApiError && [403, 404, 409].includes(error.status)) {
-          storeTaskContext(contextKey, null);
+          forgetUnavailable(contextKey, item.id);
           setResumeAttempt({ key: contextKey, checking: false, message: 'المهمة السابقة لم تعد متاحة.' });
         } else setResumeAttempt({ key: contextKey, checking: false, message: 'تعذّر التحقق من المهمة الآن. حاول مجددًا.' });
       }
     } finally {
+      unsubscribePending?.();
       if (resumeRequest.current === request) resumeRequest.current = null;
     }
   };
@@ -801,6 +837,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       </div>
 
+      {pinned.length > 0 && !selectedTask && <TaskWorkspaceTabs items={pinned}
+        checking={resumeAttempt?.key === contextKey && resumeAttempt.checking}
+        onOpen={item => void restoreTaskContext(item, true)}
+        onClose={id => { cancelResume(); updatePin(contextKey, id); }}
+      />}
       <div role="group" aria-label="طريقة العرض" className="grid min-w-0 grid-cols-4 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:inline-grid">
         {TASK_VIEWS.map(view => {
           const { label, accessible, icon: Icon } = viewLabels[view];
@@ -988,6 +1029,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
         key={selectedTask ? 'task-detail-' + selectedTask.id : 'no-task-detail'}
         task={selectedTask}
         accessPending={!!selection && recheckingSelection === selection}
+        workspacePin={pinsEnabled && selectedTask ? {
+          pinned: pinned.some(item => item.id === selectedTask.id),
+          toggle: () => {
+            if (resumeScope() !== contextKey) return;
+            const action = pinned.some(item => item.id === selectedTask.id) ? selectedTask.id :
+              { id: selectedTask.id, view: activeTab, sort, split: splitEnabled };
+            if (!updatePin(contextKey, action)) notify({ type: 'warning', message: 'تعذّر حفظ التبويب. أغلق تبويبًا آخر أو تحقق من تخزين المتصفح.' });
+          },
+        } : undefined}
         presentation={showTaskPane ? 'inline' : 'modal'}
         onClose={closeTaskDetails}
         currentUser={currentUser}
