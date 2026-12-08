@@ -382,3 +382,52 @@ it('blocks claiming soft-deleted or closed pool tasks and blocks non-managers fr
 
 
 
+
+it('records a task lifecycle using the authenticated actor, server clock and current deliverable references', async () => {
+  const manager = await loginAgent(server.app, 'admin@akhbar.tv');
+  const { user, agent } = await driver();
+  const actor = server.db.getRow('users', 'usr-1')!.d;
+  const outsiderUser = { ...user, id: 'usr-driver-outsider', email: 'timeline-outsider@example.test', stationId: 'station-2' };
+  server.db.writeRow('users', outsiderUser.id, outsiderUser, 34, null);
+  server.db.setPassword(outsiderUser.id, outsiderUser.email, server.db.getCredentials(user.id)!.passwordHash, false);
+  const outsider = await loginAgent(server.app, outsiderUser.email);
+  const id = 'timeline-scope-task';
+  const oldClock = '2001-01-01T00:00:00Z';
+  const initial = await send(manager, 'tasks', id, { id, title: 'متابعة التسليم للاختبار', status: 'TODO', priority: 'NORMAL',
+    assigneeId: user.id, assigneeName: 'اسم مزيف', createdAt: oldClock,
+    statusHistory: [{ at: oldClock, byId: 'forged', event: 'created' }],
+  });
+  expect(initial.ok).toBe(true);
+  let current = initial.row;
+  const move = async (who: Agent, patch: object) => {
+    const result = await send(who, 'tasks', id, { ...current.d, ...patch }, current.v);
+    expect(result.ok, result.message).toBe(true);
+    current = result.row;
+  };
+  await move(agent, { status: 'IN_PROGRESS' });
+  await move(agent, { status: 'BLOCKED', blockedReason: 'لم يصل المصدر' });
+  await move(agent, { status: 'IN_REVIEW', deliveryNote: 'سُلِّم المخرج', deliverables: [{
+    id: 'output-one', kind: 'link', name: 'التقرير المصور', url: 'https://example.test/report', addedAt: oldClock,
+  }] });
+  const firstDelivery = current.d.deliverables[0];
+  await move(manager, { status: 'IN_PROGRESS', historyReason: 'أضف تصريحًا' });
+  await move(agent, { status: 'IN_REVIEW' });
+  await move(manager, { status: 'COMPLETED' });
+  await move(manager, { title: 'متابعة التسليم بعد التصحيح', historyReason: 'تصحيح العنوان' });
+  expect(current.d.statusHistory).toMatchObject([
+    { event: 'created', byId: actor.id, byName: actor.fullName, assignedToName: user.fullName },
+    { event: 'started', byId: user.id, byName: user.fullName },
+    { event: 'blocked', reason: 'لم يصل المصدر' },
+    { event: 'submitted', outputs: [{ id: 'output-one', addedAt: firstDelivery.addedAt }] },
+    { event: 'returned', byId: actor.id, reason: 'أضف تصريحًا' },
+    { event: 'submitted' },
+    { event: 'approved', byId: actor.id },
+  ]);
+  expect(current.d.statusHistory.every(({ at }: { at: string }) => Date.parse(at) > Date.parse(oldClock))).toBe(true);
+  expect(current.d.editHistory.at(-1)).toMatchObject({ event: 'corrected', byId: actor.id, reason: 'تصحيح العنوان' });
+  expect(current.d.historyReason).toBeUndefined();
+  expect((await outsider.get('/api/v1/data')).body.collections.tasks.some((row: { id: string }) => row.id === id)).toBe(false);
+  await move(manager, { assigneeId: 'usr-3', editHistory: [{ at: oldClock, byId: 'forged', event: 'reassigned' }] });
+  expect(current.d.editHistory.at(-1)).toMatchObject({ event: 'reassigned', assignedToName: server.db.getRow('users', 'usr-3')!.d.fullName });
+  expect((await agent.get('/api/v1/data')).body.collections.tasks.some((row: { id: string }) => row.id === id)).toBe(false);
+});

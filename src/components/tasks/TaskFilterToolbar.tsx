@@ -7,9 +7,9 @@ export const taskFilterButton = 'inline-flex min-h-11 shrink-0 items-center just
 
 export interface TaskFilterChip { label: string; clear: () => void }
 
-export function TaskFilterToolbar({ searchQuery, onSearch, unified, sort, onSort, chips, onReset, children }: {
+export function TaskFilterToolbar({ searchQuery, onSearch, unified, sort, onSort, chips, onReset, savedViews, children }: {
   searchQuery: string; onSearch: (value: string) => void; unified: boolean; sort: TaskSort; onSort: (value: TaskSort) => void;
-  chips: TaskFilterChip[]; onReset: () => void; children: ReactNode;
+  chips: TaskFilterChip[]; onReset: () => void; savedViews?: ReactNode; children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const filters = useRef<HTMLButtonElement>(null);
@@ -37,6 +37,7 @@ export function TaskFilterToolbar({ searchQuery, onSearch, unified, sort, onSort
         </select>
       </label>
     </div>
+    {savedViews}
     <div id={panelId} hidden={!expanded} onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); dismiss(); }
     }} className="rounded-lg border border-slate-200 p-3">

@@ -29,6 +29,32 @@ export function canManageWorkLogScope(
     !!stationId && departmentMemberStation(user.stationId, department, departments) === stationId;
 }
 
+export const CHILD_WORK_LOG_VIEW = 'workLog.view_child_approved';
+export const CHILD_WORK_LOG_APPROVE = 'workLog.approve_child';
+export const CHILD_WORK_LOG_EDIT = 'workLog.edit_child';
+export const CHILD_WORK_LOG_RETURN = 'workLog.return_child';
+
+/** A separate opt-in where the direct child's own head normally owns review. */
+export function directChildWorkLogDepartment(
+  auth: Parameters<typeof canManageWorkLogScope>[0],
+  entry: Pick<WorkLogReportEntry, 'departmentId' | 'stationId' | 'employeeId'>,
+  departments: readonly Department[],
+  settings?: Parameters<typeof canManageWorkLogScope>[3],
+): Department | undefined {
+  const actor = auth.user;
+  if (!actor.isActive || actor.deletedAt || !auth.can(CHILD_WORK_LOG_VIEW) || assignedWorkOnly(auth.can) ||
+      entry.employeeId === actor.id || !entry.stationId) return;
+  const child = departments.find(item => item.id === entry.departmentId && !item.archived);
+  if (!child?.headUserId || child.headUserId === actor.id || !child.parentId || child.parentId === child.id) return;
+  const parent = departments.find(item => item.id === child.parentId && !item.archived);
+  if (parent?.headUserId !== actor.id) return;
+  if (departmentMemberStation(actor.stationId, parent, departments) !== entry.stationId ||
+      !stationsOf(settings).some(station => station.id === entry.stationId) ||
+      departmentStationIds(parent, departments)?.includes(entry.stationId) === false ||
+      departmentStationIds(child, departments)?.includes(entry.stationId) === false) return;
+  return child;
+}
+
 export function cgWorkDecision(
   auth: Parameters<typeof canManageWorkLogScope>[0],
   task: EditorialTask,

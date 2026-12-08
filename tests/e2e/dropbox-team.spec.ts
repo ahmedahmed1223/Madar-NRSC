@@ -72,7 +72,7 @@ test('links two Dropbox team accounts and checks the named storage destination o
     });
     await page.route(base + '/test', route => {
       expect(route.request().postDataJSON()).toMatchObject({ remote: 'madar-account-1', root: 'Field/Arabic', check: 'write' });
-      return route.fulfill({ json: { data: { write: 'folder' } } });
+      return route.fulfill({ json: { data: { write: 'folder', accountType: 'team' } } });
     });
     await page.goto('/settings');
     await openSettingsSection(page, 'التخزين');
@@ -102,7 +102,7 @@ test('links two Dropbox team accounts and checks the named storage destination o
     await page.getByRole('textbox', { name: 'مسار المجلد في الحساب' }).fill('Field/Arabic');
     await expect(page.getByText(/وجهة التخزين.*Dropbox الاستديو.*Field\/Arabic/)).toBeVisible();
     await page.getByRole('button', { name: 'فحص إذن الكتابة' }).click();
-    await expect(page.getByText(/إذن الكتابة متاح، ولم يُبلغ Dropbox/)).toBeVisible();
+    await expect(page.getByText(/حساب فريق: إذن الكتابة متاح، ولا يظهر قيد القراءة فقط/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   } finally { await admin.close(); }
 });

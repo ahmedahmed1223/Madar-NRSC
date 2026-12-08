@@ -15,6 +15,11 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
   const providerRequests: Array<{ path: string; root: string; access: string; member: string; target: string }> = [];
   const deniedWriteRoots = new Set<string>();
   let memberInfoAvailable = true;
+  const folders = new Set([first.folder, second.folder]);
+  const tokenScopeProbes: string[] = [];
+  let missingContentRead = false;
+  let empty = false;
+  let loseCreateReply: { path: string; persisted: boolean } | undefined;
   const realFetch = globalThis.fetch;
   vi.stubGlobal('fetch', async (target: string | URL | Request, init?: RequestInit) => {
     const url = new URL(target instanceof Request ? target.url : target);
@@ -24,6 +29,9 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
     if (url.pathname === '/oauth2/token') {
       const body = new URLSearchParams(String(init?.body));
       const account = accounts.find(entry => entry.token === body.get('refresh_token'));
+      const scope = body.get('scope');
+      if (scope) tokenScopeProbes.push(account?.id + ':' + scope);
+      if (account && scope) return Response.json({ error: 'invalid_scope' }, { status: 400 });
       return account ? Response.json({ access_token: account.access, scope: body.get('scope') ?? undefined })
         : Response.json({ error: 'invalid_grant' }, { status: 400 });
     }
@@ -45,14 +53,40 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
         : Response.json({ error_summary: 'missing_select_user/...' }, { status: 400 });
     }
     const root = JSON.parse(headers.get('dropbox-api-path-root') || '{}').root ?? '';
-    const path = JSON.parse(headers.get('dropbox-api-arg') || String(init?.body || '{}')).path ?? '';
+    const body = JSON.parse(headers.get('dropbox-api-arg') || String(init?.body || '{}'));
+    const path = body.path ?? body.commit_info?.path ?? '';
     providerRequests.push({ path: url.pathname, root, access: account.access, member, target: path });
     if (!root || root !== account.namespace || member !== account.member || (path && !path.startsWith(account.folder))) {
       return Response.json({ error_summary: 'path/not_found/...' }, { status: 409 });
     }
-    if (url.pathname === '/2/files/list_folder') return Response.json({ entries: [], has_more: false });
-    if (url.pathname === '/2/files/get_metadata') return Response.json({ sharing_info: { read_only: deniedWriteRoots.has(account.namespace) } });
-    if (url.pathname === '/2/files/create_folder_v2') return Response.json({});
+    if (url.pathname === '/2/files/list_folder') {
+      if (path && !folders.has(path)) return Response.json({ error_summary: 'path/not_found/...' }, { status: 409 });
+      const entries = !empty && path === account.folder
+        ? [{ '.tag': 'file', id: 'id:proof', name: 'candidate.mp4', size: 50, path_display: path + '/candidate.mp4' }] : [];
+      return Response.json({ entries, has_more: false });
+    }
+    if (url.pathname === '/2/files/get_metadata') {
+      if (path === account.folder + '/candidate.mp4') return Response.json({ '.tag': 'file' });
+      if (!folders.has(path)) return Response.json({ error_summary: 'path/not_found/...' }, { status: 409 });
+      return Response.json({ '.tag': 'folder', sharing_info: { read_only: deniedWriteRoots.has(account.namespace) } });
+    }
+    if (url.pathname === '/2/files/get_temporary_upload_link') return Response.json({ link: 'https://dropbox.test/not-exposed' });
+    if (url.pathname === '/2/files/download') {
+      expect(headers.get('range')).toBe('bytes=0-0');
+      return missingContentRead
+        ? Response.json({ error_summary: 'missing_scope/...' }, { status: 403 })
+        : new Response('a', { status: 206 });
+    }
+    if (url.pathname === '/2/files/create_folder_v2') {
+      if (loseCreateReply?.path === path) {
+        if (loseCreateReply.persisted) folders.add(path);
+        loseCreateReply = undefined;
+        throw new TypeError('simulated Dropbox connection loss');
+      }
+      if (folders.has(path)) return Response.json({ error_summary: 'path/conflict/folder/...' }, { status: 409 });
+      folders.add(path);
+      return Response.json({});
+    }
     if (url.pathname === '/2/files/upload') {
       const bytes = Buffer.from(init!.body as Buffer);
       expect(bytes).toEqual(mp4Fixture('test'));
@@ -85,11 +119,75 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
     expect(JSON.stringify(accountList.body.data.accounts)).not.toContain(second.token);
     await admin.post(accountApi + '/dropbox/members').set(mutation).send({ remote: b.remote }).expect(200);
 
+    const settings = (await admin.get('/api/v1/data')).body.collections.settings[0];
+    const change = await admin.post('/api/v1/data/sync').set(mutation).send({ ops: [{
+      c: 'settings', id: settings.id, op: 'upsert', baseV: settings.v,
+      d: { ...settings.d, storage: { dropbox: { enabled: false, rootPath: first.folder } } },
+    }] }).expect(200);
+    expect(change.body.results[0]).toMatchObject({ ok: true });
+    server.db.setMeta('storage.dropbox.credentials', JSON.stringify({
+      creds: { appKey: sample.clientId, appSecret: sample.clientSecret, refreshToken: first.token, useTeamSpace: true },
+    }));
+    await employee.post(configuration + '/dropbox-service-root').set(mutation).send({ remote: a.remote }).expect(403);
+    const inherited = await admin.post(configuration + '/dropbox-service-root').set(mutation).send({ remote: a.remote }).expect(200);
+    expect(inherited.body.data).toEqual({ root: first.folder });
+    await admin.post(configuration + '/dropbox-service-root').set(mutation).send({ remote: b.remote }).expect(409);
+    const draftForA = { label: 'مسار الفريق', remote: a.remote, stationId: '*', writable: true };
+    const testRoot = (root: string) => admin.post(configuration + '/test').set(mutation).send({ ...draftForA, root });
+    for (const root of ['/Editorial', 'Editorial']) {
+      const checked = await testRoot(root).expect(200);
+      expect(checked.body.data).toMatchObject({ accountType: 'team', read: 'content' });
+    }
+    expect((await testRoot('/').expect(200)).body.data).toMatchObject({ accountType: 'team', read: 'listing' });
+    await testRoot('/Editorial/../Studio').expect(400);
+    missingContentRead = true;
+    await testRoot('/Editorial').expect(403);
+    missingContentRead = false;
+    empty = true;
+    expect((await testRoot('/Editorial').expect(200)).body.data).toMatchObject({ read: 'listing' });
+    empty = false;
+
+    const fresh = { ...draftForA, root: '/Editorial/News/Tonight', createMissingRoot: true };
+    const createdPaths = () => providerRequests.filter(r => r.path.endsWith('/create_folder_v2')).map(r => r.target);
+    await admin.post(configuration + '/test').set(mutation).send(fresh).expect(404);
+    expect(createdPaths()).toEqual([]);
+    await admin.post(configuration).set(mutation).send({ ...fresh, writable: false }).expect(400);
+    expect(createdPaths()).toEqual([]);
+    await admin.post(configuration).set(mutation).send({ ...fresh, root: '/Editorial/candidate.mp4/child' }).expect(409);
+    expect(createdPaths()).toEqual([]);
+    await admin.post(configuration).set(mutation).send(fresh).expect(201);
+    expect(createdPaths()).toEqual(['/Editorial/News', '/Editorial/News/Tonight']);
+    await admin.post(configuration).set(mutation).send({ ...fresh, root: 'Editorial/News/Tonight' }).expect(409);
+    expect(createdPaths().length).toBe(2);
+    // A timeout can occur before Dropbox creates the child or after it commits.
+    // The app must not register a destination until it can list the final path.
+    for (const persisted of [false, true]) {
+      const parent = '/Editorial/Recovery-' + (persisted ? 'after' : 'before');
+      const child = parent + '/Madar';
+      const draft = { ...fresh, label: 'استئناف الوجهة', root: child };
+      const callsBefore = createdPaths().length;
+      const matchingDestinations = async () => {
+        const config = await admin.get(configuration).expect(200);
+        return config.body.data.destinations.filter((item: { root: string }) => item.root === child.slice(1));
+      };
+      loseCreateReply = { path: child, persisted };
+      await admin.post(configuration).set(mutation).send(draft).expect(502);
+      expect(await matchingDestinations()).toEqual([]);
+      expect(folders.has(parent)).toBe(true);
+      expect(folders.has(child)).toBe(persisted);
+      const retry = await admin.post(configuration).set(mutation).send({ ...draft, root: child.slice(1) }).expect(201);
+      expect(await matchingDestinations()).toEqual([expect.objectContaining({ id: retry.body.data.id })]);
+      await admin.get(destinationRoute + '/' + retry.body.data.id).expect(200);
+      await admin.post(configuration).set(mutation).send(draft).expect(409);
+      expect(createdPaths().slice(callsBefore)).toEqual(persisted ? [parent, child] : [parent, child, child]);
+    }
+    expect(tokenScopeProbes).toEqual([]);
     let studioDestinationId = '';
     for (const [linked, account] of [[a, first], [b, second]] as const) {
       const draft = { label: linked.label, remote: linked.remote, root: account.folder.slice(1), stationId: '*', writable: true };
       const access = await admin.post(configuration + '/test').set(mutation).send({ ...draft, check: 'write' }).expect(200);
-      expect(access.body.data).toMatchObject({ write: 'folder' });
+      expect(access.body.data).toMatchObject({ write: 'folder', accountType: 'team' });
+      expect(JSON.stringify(access.body.data)).not.toContain('not-exposed');
       const { id } = (await admin.post(configuration).set(mutation).send(draft).expect(201)).body.data;
       if (account === second) studioDestinationId = id;
       await admin.get(destinationRoute + '/' + id).expect(200);
@@ -131,6 +229,48 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
     expect(updatedList.body.data.accounts).toContainEqual(expect.objectContaining({ remote: b.remote, dropboxMode: 'automatic' }));
     await admin.get(destinationRoute + '/' + studioDestinationId).expect(200);
     expect(providerRequests.at(-1)).toMatchObject({ root: second.namespace, member: second.member, access: second.access });
+  } finally {
+    server.close();
+  }
+});
+
+it('preserves the personal account scope check and reports a real missing grant', async () => {
+  const scopes: string[] = [];
+  let missingRead = false;
+  const originalFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname !== 'api.dropboxapi.com') return originalFetch(input, init);
+    const headers = new Headers(init?.headers);
+    expect(headers.get('dropbox-api-select-user')).toBeNull();
+    expect(headers.get('dropbox-api-path-root')).toBeNull();
+    if (url.pathname === '/oauth2/token') {
+      const scope = new URLSearchParams(String(init?.body)).get('scope');
+      if (scope) scopes.push(scope);
+      return missingRead && scope === 'files.content.read'
+        ? Response.json({ error: 'invalid_scope' }, { status: 400 })
+        : Response.json({ access_token: 'personal-grant', ...(scope && { scope }) });
+    }
+    if (url.pathname === '/2/users/get_current_account') {
+      return Response.json({ account_id: 'dbid:personal', name: { display_name: 'Personal' } });
+    }
+    if (url.pathname === '/2/files/list_folder') return Response.json({ entries: [], has_more: false });
+    throw new Error('Unexpected personal Dropbox operation ' + url.pathname);
+  });
+  const server = await createTestServer({ STORED_SECRETS_KEY: '6b'.repeat(32) });
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const linked = await admin.post(configuration + '/accounts').set(mutation).send({
+      label: 'Personal', provider: 'dropbox', clientId: 'abcdefg', clientSecret: 'fixture', refreshToken: 'personal',
+    }).expect(201);
+    const data = { root: '/', label: 'Personal root', stationId: '*', writable: true, remote: linked.body.data.remote };
+    const check = (mode: 'read' | 'write') => admin.post(configuration + '/test').set(mutation).send({ ...data, check: mode });
+    expect((await check('read').expect(200)).body.data).toMatchObject({ accountType: 'personal', read: 'folder' });
+    expect((await check('write').expect(200)).body.data).toMatchObject({ accountType: 'personal', write: 'scope' });
+    missingRead = true;
+    const failed = await check('read').expect(400);
+    expect(failed.body.error).toContain('files.content.read');
+    expect(scopes).toEqual(['files.content.read', 'files.content.write', 'files.content.read']);
   } finally {
     server.close();
   }

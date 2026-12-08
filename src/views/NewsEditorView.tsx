@@ -22,6 +22,7 @@ import { MessageOriginLabel } from '../components/messages/MessageOriginLabel';
 import { apiService } from '../services/api';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNewsDraftPersistence } from '../hooks/useNewsDraftPersistence';
+import { newsDraftKey } from '../shared/newsDraftKey';
 import { NewsVideo, primaryVideoUrl, videosError, videosOf } from '../shared/newsVideos';
 import {
   Save,
@@ -60,9 +61,18 @@ import { NewsBroadcastToolsBar } from '../components/editor/NewsBroadcastToolsBa
 import { NewsStatusTransitionModal } from '../components/editor/NewsStatusTransitionModal';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
 
+export type WorkspaceNewsSaveOutcome = { state: 'saved'; item: NewsItem } | { state: 'queued' } | { state: 'failed' };
+
+type NewsEditorPayload = Partial<NewsItem> & { expectedUpdatedAt?: string };
+
 interface NewsEditorViewProps {
   newsItem?: NewsItem | null;
   initialBreaking?: boolean;
+  /** Stable identity of a new story tab; omitted for existing stories and explicit legacy recovery. */
+  workspaceDraftId?: string;
+  /** Converts the originating tab only after its exact local snapshot is cleared. */
+  onWorkspaceSave?: (newsData: NewsEditorPayload) => Promise<WorkspaceNewsSaveOutcome>;
+  onWorkspaceCommit?: (saved: NewsItem, options: { stay: boolean }) => void;
   currentUser: User;
   categories: Category[];
   sources: NewsSource[];
@@ -72,7 +82,7 @@ interface NewsEditorViewProps {
   /** Pre-links a new story to a coverage (from the stories desk). */
   defaultStoryId?: string;
   /** Returns the saved story, or null if the save was refused. */
-  onSave: (newsData: Partial<NewsItem> & { expectedUpdatedAt?: string }, opts?: { stay?: boolean }) => Promise<NewsItem | null>;
+  onSave: (newsData: NewsEditorPayload, opts?: { stay?: boolean }) => Promise<NewsItem | null>;
   onUpdateStatus: (newsId: string, toStatus: NewsStatus, comment?: string, scheduledDate?: string) => Promise<boolean>;
   onCancel: () => void;
   nextReviewId?: string;
@@ -85,6 +95,9 @@ interface NewsEditorViewProps {
 export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   newsItem,
   initialBreaking,
+  workspaceDraftId,
+  onWorkspaceSave,
+  onWorkspaceCommit,
   currentUser,
   categories,
   sources,
@@ -101,6 +114,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 }) => {
   const [storyId, setStoryId] = useState<string>(defaultStoryId || '');
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [focusWriting, setFocusWriting] = useState(false);
   const [scheduleAt, setScheduleAt] = useState('');
   // Version of the story this editor is based on; a different server copy means someone else saved.
   const [baseUpdatedAt, setBaseUpdatedAt] = useState<string | undefined>(newsItem?.updatedAt);
@@ -171,7 +185,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
 
   // Drafts are per user so colleagues sharing a workstation never see each other's unsaved text.
-  const draftKey = `nrcs_draft_${currentUser.id}_${newsItem?.id || 'new'}`;
+  const draftKey = newsDraftKey(currentUser.id, newsItem?.id, workspaceDraftId);
 
   const handleApplyAiChanges = (data: {
     title?: string;
@@ -222,10 +236,11 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     canPersist: editableStory && !lockedByOther && !hasEmergencyDraft,
   });
 
-  const clearDraft = () => {
-    clearPersistedDraft();
+  const clearDraft = (expectedSnapshot?: string) => {
+    const cleared = clearPersistedDraft(expectedSnapshot);
     setHasEmergencyDraft(false);
     setDraftComparison(undefined);
+    return cleared;
   };
 
   const compareEmergencyDraft = () => {
@@ -257,6 +272,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       if (!differs) {
         // The server already holds this text (e.g. sent after the connection came back): nothing to recover.
         if (newsItem?.id) localStorage.removeItem(draftKey);
+      } else if (workspaceDraftId && !newsItem?.id) {
+        // The parent validated ownership and create permission for this exact tab reference.
+        // Do not adopt content from any other scoped draft or the old catch-all slot.
+        if (editableStory) restoreDraftFields(draft);
       } else if (sameBase) {
         setHasEmergencyDraft(true);
       } else {
@@ -266,6 +285,30 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     } catch {
       // ignore
     }
+  };
+
+  const restoreDraftFields = (parsed: ReturnType<typeof formFields> & { videoUrl?: string }) => {
+    if (parsed.title !== undefined) setTitle(parsed.title);
+    if (parsed.shortTitle !== undefined) setShortTitle(parsed.shortTitle);
+    if (parsed.summary !== undefined) setSummary(parsed.summary);
+    if (parsed.content !== undefined) setContent(parsed.content);
+    if (parsed.digitalDraft !== undefined) setDigitalDraft(digitalCopyOf(parsed.digitalDraft));
+    if (parsed.categoryId !== undefined) setCategoryId(parsed.categoryId);
+    if (parsed.sourceId !== undefined) setSourceId(parsed.sourceId);
+    if (parsed.priority) setPriority(parsed.priority);
+    if (parsed.locationName !== undefined) setLocationName(parsed.locationName);
+    if (parsed.eventDate) setEventDate(parsed.eventDate);
+    if (parsed.mainImageUrl !== undefined) setMainImageUrl(parsed.mainImageUrl);
+    if (Array.isArray(parsed.videos)) setVideos(parsed.videos);
+    else if (parsed.videoUrl) setVideos(videosOf({ videoUrl: parsed.videoUrl }));
+    if (Array.isArray(parsed.keywords)) setKeywords(parsed.keywords);
+    if (parsed.isBreaking !== undefined) setIsBreaking(parsed.isBreaking);
+    if (parsed.internalNotes !== undefined) setInternalNotes(parsed.internalNotes);
+    if (parsed.storyId !== undefined) setStoryId(parsed.storyId);
+    if (Array.isArray(parsed.mediaIds)) setMediaIds(parsed.mediaIds);
+    if (parsed.embargoUntil !== undefined) setEmbargoUntil(parsed.embargoUntil);
+    if (parsed.embargoNote !== undefined) setEmbargoNote(parsed.embargoNote);
+    if (parsed.tagInput !== undefined) setTagInput(parsed.tagInput);
   };
 
   const handleRestoreEmergencyDraft = async () => {
@@ -278,27 +321,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       const savedDraft = localStorage.getItem(draftKey);
       if (savedDraft) {
         const parsed = JSON.parse(savedDraft);
-        if (parsed.title !== undefined) setTitle(parsed.title);
-        if (parsed.shortTitle !== undefined) setShortTitle(parsed.shortTitle);
-        if (parsed.summary !== undefined) setSummary(parsed.summary);
-        if (parsed.content !== undefined) setContent(parsed.content);
-        if (parsed.digitalDraft !== undefined) setDigitalDraft(digitalCopyOf(parsed.digitalDraft));
-        if (parsed.categoryId !== undefined) setCategoryId(parsed.categoryId);
-        if (parsed.sourceId !== undefined) setSourceId(parsed.sourceId);
-        if (parsed.priority) setPriority(parsed.priority);
-        if (parsed.locationName !== undefined) setLocationName(parsed.locationName);
-        if (parsed.eventDate) setEventDate(parsed.eventDate);
-        if (parsed.mainImageUrl !== undefined) setMainImageUrl(parsed.mainImageUrl);
-        if (Array.isArray(parsed.videos)) setVideos(parsed.videos);
-        else if (parsed.videoUrl) setVideos(videosOf({ videoUrl: parsed.videoUrl }));
-        if (Array.isArray(parsed.keywords)) setKeywords(parsed.keywords);
-        if (parsed.isBreaking !== undefined) setIsBreaking(parsed.isBreaking);
-        if (parsed.internalNotes !== undefined) setInternalNotes(parsed.internalNotes);
-        if (parsed.storyId !== undefined) setStoryId(parsed.storyId);
-        if (Array.isArray(parsed.mediaIds)) setMediaIds(parsed.mediaIds);
-        if (parsed.embargoUntil !== undefined) setEmbargoUntil(parsed.embargoUntil);
-        if (parsed.embargoNote !== undefined) setEmbargoNote(parsed.embargoNote);
-        if (parsed.tagInput !== undefined) setTagInput(parsed.tagInput);
+        restoreDraftFields(parsed);
         setHasEmergencyDraft(false);
         setDraftComparison(undefined);
       }
@@ -436,7 +459,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     if (newsItem && newerVersionAvailable && !isDirty) loadFromItem(newsItem);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [newsItem?.updatedAt, lock.status]);
-  const canEditContent = editableStory && !lockedByOther;
+  const [saving, setSaving] = useState(false);
+  const canEditContent = editableStory && !lockedByOther && !(workspaceDraftId && saving);
   /** Read-only: every field shows the text without accepting input. */
   const ro = !canEditContent;
   const transitions = newsItem?.id ? availableTransitions(can, currentUser.id, newsItem) : [];
@@ -455,6 +479,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const qualityPassed = !!newsItem && isQualityPassed(newsItem);
   // Review mode whenever this person has a review decision to take on the story (not its author's withdraw).
   const reviewMode = underReview && !!newsItem && canReviewNews(can) && (transitions.some((t) => t === 'APPROVED' || t === 'NEEDS_REVISION' || t === 'REJECTED') || mayPassQuality || mayClaim || !!reviewClaim);
+  const canFocusWriting = !ro && !reviewMode;
+  const focusedWriting = canFocusWriting && focusWriting;
   const canPostReview = !!newsItem?.id && (canEditContent || can('news.review') || can('news.edit_any'));
   const queueIndex = newsItem?.id ? reviewQueue.indexOf(newsItem.id) : -1;
   const queuePosition = queueIndex >= 0 && reviewQueue.length > 1 ? `${queueIndex + 1} من ${reviewQueue.length}` : null;
@@ -513,7 +539,6 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   };
 
   /** Saves the text (never the status). Returns the stored story or null. */
-  const [saving, setSaving] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saved' | 'failed' | 'queued'>('idle');
   // A decision in the review queue opens the next story («اعتماد والتالي»).
   const continueReview = true;
@@ -552,23 +577,26 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       const payload = extra.digitalPackage?.requestApproval && newsItem
         ? { id: newsItem.id, expectedUpdatedAt: baseUpdatedAt, digitalPackage: extra.digitalPackage }
         : { ...buildPayload(), ...extra };
-      const saved = await onSave(payload, { stay: true });
+      const scopedResult = workspaceDraftId && onWorkspaceSave ? await onWorkspaceSave(payload) : undefined;
+      const saved = scopedResult ? (scopedResult.state === 'saved' ? scopedResult.item : null) : await onSave(payload, { stay: true });
       if (saved) {
         setSaveState('saved');
         loadedSnapshotRef.current = snapshot;
         setBaseUpdatedAt(saved.updatedAt);
         if (snapshot === JSON.stringify(formFieldsRef.current())) {
-          clearDraft();
-          if (!stay) onCancel();
+          const cleared = clearDraft(snapshot);
+          if (workspaceDraftId && onWorkspaceCommit) {
+            if (cleared) onWorkspaceCommit(saved, { stay });
+          } else if (!stay) onCancel();
         }
       }
-      else if (waitingForConnection()) {
+      else if (scopedResult ? scopedResult.state === 'queued' : waitingForConnection()) {
         // Kept on this device and sent when the connection is back: the text is safe, carry on from it.
         setSaveState('queued');
         if (!quiet) notify({ type: 'warning', title: 'غير متصل: سيُرسل عند عودة الاتصال', message: QUEUED_MESSAGE });
         if (!newsItem?.id) {
-          clearDraft();
-          onCancel();
+          const cleared = clearDraft(snapshot);
+          if (cleared || !workspaceDraftId) onCancel();
           return null;
         }
         const local = apiService.getNewsById(newsItem.id);
@@ -861,7 +889,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={clearDraft}
+              onClick={() => clearDraft()}
               className="min-h-11 sm:min-h-9 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 rounded-lg"
             >
               حذف النسخة المحلية
@@ -1242,10 +1270,20 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         />
       )}
 
+      {canFocusWriting && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <button type="button" aria-pressed={focusedWriting} aria-controls="news-editor-metadata"
+            onClick={() => setFocusWriting(active => !active)}
+            className={`min-h-11 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ${focusedWriting ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}>
+            وضع التركيز
+          </button>
+          {focusedWriting && <span className="text-sm text-slate-700">بيانات الخبر مخفية، والحفظ متاح.</span>}
+        </div>
+      )}
+
       {/* Main Grid: Content Area & Metadata Sidebar */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Main Editor */}
-        <div className="lg:col-span-2 space-y-5">
+      <div className={focusedWriting ? 'mx-auto w-full max-w-5xl' : 'grid grid-cols-1 gap-6 lg:grid-cols-3'}>
+        <div className={focusedWriting ? 'min-w-0 space-y-5' : 'min-w-0 space-y-5 lg:col-span-2'}>
           <NewsStoryFields
             title={title}
             shortTitle={shortTitle}
@@ -1422,6 +1460,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         </div>
 
         {/* Right 1 Col: Editorial Metadata & Publishing Controls */}
+        <div id="news-editor-metadata" className="min-w-0" hidden={focusedWriting}>
         <NewsMetadataPanel
           newsItem={newsItem}
           currentUser={currentUser}
@@ -1460,6 +1499,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           onAddTag={handleAddTag}
           onRemoveTag={handleRemoveTag}
         />
+        </div>
       </div>
 
       {/* Status Transition Comment Modal: returning and rejecting say plainly what each does */}

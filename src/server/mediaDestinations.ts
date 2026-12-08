@@ -31,6 +31,7 @@ export interface MediaDestination extends StorageDestinationScope {
   writable?: boolean;
   remote: string;
   root: string;
+  editRevision?: string;
   uploadDefault?: MediaUploadDefaultScope;
   uploadDepartmentId?: string;
 }

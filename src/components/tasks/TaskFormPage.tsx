@@ -36,6 +36,7 @@ import {
   type TaskCustomFieldValue,
   type TaskTemplateDef,
 } from '../../shared/taskCustomization';
+import { TASK_HISTORY_REASON_LIMIT } from '../../shared/taskTimeline';
 import { isTaskClosed, normalizeTaskStatus, type TaskWorkflowRules } from '../../shared/taskWorkflow';
 import type { WorkReminderOptions } from '../../shared/workReminders';
 import type { EditorialTask, NewsPriority, TaskStatus, User } from '../../types';
@@ -122,6 +123,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const [draftStatus, setStatus] = useState<TaskStatus>(initialStatus);
   const status = bridgeManaged ? initialStatus : draftStatus;
   const enteringCompletion = (status === 'IN_REVIEW' || status === 'COMPLETED') && (!editingTask || initialStatus !== status);
+  const [historyReason, setHistoryReason] = useState('');
   const [blockedReason, setBlockedReason] = useState(() => editingTask?.blockedReason || '');
   const [deliveryNote, setDeliveryNote] = useState(() => editingTask?.deliveryNote || '');
   const [checklist, setChecklist] = useState<TaskChecklistItem[]>(() => (Array.isArray(editingTask?.checklist) ? editingTask.checklist : []));
@@ -148,7 +150,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
   const newTaskId = useRef(initialTaskId);
   const [queued, setQueued] = useState<{ id: string; snapshot: string } | null>(null);
   const [confirmedSnapshot, setConfirmedSnapshot] = useState('');
-  const formValues = { pendingTaskId: newTaskId.current, title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds, reference, appliedTemplate };
+  const formValues = { pendingTaskId: newTaskId.current, title, description, priority, categoryId, departmentId, dueDate, assigneeId, status, blockedReason, historyReason, deliveryNote, checklist, customFieldValues, reminderOptions, recurrence, dependsOnTaskIds, reference, appliedTemplate };
   const snapshot = JSON.stringify(formValues);
 
   const draft = useFormDraft(
@@ -168,6 +170,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
       setAssigneeId(value.assigneeId);
       setStatus(normalizeTaskStatus(value.status));
       setBlockedReason(value.blockedReason || '');
+      setHistoryReason(value.historyReason || '');
       setDeliveryNote(value.deliveryNote || '');
       setChecklist(Array.isArray(value.checklist) ? value.checklist : []);
       setCustomFieldValues(value.customFieldValues || {});
@@ -326,6 +329,7 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
         reminderOptions,
         ...(canAssign && !bridgeManaged ? { recurrence, dependsOnTaskIds } : {}),
         ...(!bridgeManaged && { status }),
+        ...(editingTask && historyReason.trim() ? { historyReason: historyReason.trim() } : {}),
         ...(status === 'BLOCKED' && (reason || editingTask?.blockedReason) ? { blockedReason: reason } : {}),
         ...(deliveryNote.trim() ? { deliveryNote: deliveryNote.trim() } : { deliveryNote: undefined }),
         checklist,
@@ -566,6 +570,12 @@ const TaskFormBody: React.FC<TaskFormPageProps> = ({
               />
             </label>
           )}
+
+          {editingTask && isTaskClosed(editingTask.status) && <label className="block text-xs font-semibold text-slate-700">
+            سبب التصحيح (اختياري)
+            <textarea rows={2} value={historyReason} maxLength={TASK_HISTORY_REASON_LIMIT} onChange={(event) => setHistoryReason(event.target.value)}
+              className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-blue-600" />
+          </label>}
 
           {canAssign && !bridgeManaged && <TaskScheduleFields recurrence={recurrence} onRecurrenceChange={setRecurrence} dependsOnTaskIds={dependsOnTaskIds} onDependenciesChange={setDependsOnTaskIds} tasks={apiService.getTasks()} editingId={editingTask?.id} generated={Boolean(editingTask?.recurrenceSourceId)} disabled={saving} />}
           </>}

@@ -7,7 +7,7 @@ import { notify } from '../../services/notify';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { newId } from '../../shared/ids';
 import { SavedFilterUnknownOutcome } from '../../services/savedNewsFilterTransport';
-import { savedNewsFilterError, type SavedNewsFilterDefinition, type SavedNewsFilterInput, type SavedNewsFilterRow } from '../../shared/savedNewsFilters';
+import { sameNewsFilterDefinition, savedNewsFilterError, type SavedNewsFilterDefinition, type SavedNewsFilterInput, type SavedNewsFilterRow } from '../../shared/savedNewsFilters';
 
 interface Props {
   userId: string;
@@ -96,8 +96,7 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
       let row: SavedNewsFilterRow | undefined;
       if (unknown.current.has(key)) {
         const latest = (await apiService.getSavedNewsFilterRows(controller.signal)).find(item => item.id === draft.id);
-        const sameDefinition = latest && Object.keys(draft.definition).every(field => field === 'selectedSource' || latest.d.definition[field] === draft.definition[field])
-          && (latest.d.definition.selectedSource || 'ALL') === (draft.definition.selectedSource || 'ALL');
+        const sameDefinition = latest && sameNewsFilterDefinition(latest.d.definition, draft.definition);
         if (latest && sameDefinition && latest.d.name === draft.name.trim() && latest.d.pinned === draft.pinned) row = latest;
         else if ((latest && latest.v !== baseV) || (!latest && baseV !== undefined)) throw new Error('تغيرت النسخة؛ أعد تحميل الفلاتر وراجعها قبل الحفظ');
       }
@@ -163,6 +162,7 @@ export function SavedNewsFilters({ userId, definition, onApply }: Props) {
       {error && <p role="alert" className="text-sm text-rose-700 mb-3">{error}</p>}
       {offlineReason && <p role="status" className="text-xs text-amber-700 mb-3">{offlineReason}</p>}
       {draft ? <form className="space-y-4" onSubmit={e => { e.preventDefault(); void save(); }}>
+        <p className="text-xs text-slate-600">يحفظ الفلتر خيارات التصفية وترتيب القائمة. تبقى أولوية طابور المراجعة حسب مواعيده.</p>
         <label className="block text-sm">اسم الفلتر<input ref={nameInput} autoFocus aria-label="اسم الفلتر" required maxLength={80} disabled={pending} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} className="mt-2 w-full min-h-11 px-3 border border-slate-300 rounded-lg bg-white" /></label>
         <label className="flex items-center gap-2 text-sm min-h-11"><input type="checkbox" checked={draft.pinned} disabled={pending} onChange={e => setDraft({ ...draft, pinned: e.target.checked })} />تثبيت الفلتر</label>
         {baseV !== undefined && <button type="button" className={control} disabled={pending} onClick={() => setDraft({ ...draft, definition: { ...definition } })}>استخدام الفلاتر الحالية</button>}

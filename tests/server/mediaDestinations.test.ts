@@ -365,3 +365,85 @@ it('exposes FTP destinations and keeps library links intact during file explorer
     server.db.writeRow('users', profile.id, profile.d, profile.p, null);
   }
 });
+
+it('edits a saved destination without changing its binding, default or folder watches', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const config = url + '/configuration';
+  const created = await admin.post(config).set(headers).send({
+    label: 'قديم', stationId: 'main', remote: 'dropbox-a', root: 'EditFixture', writable: true, uploadDefault: 'station',
+  }).expect(201);
+  const id = created.body.data.id;
+  const destination = url + '/' + id;
+  const saved = async () => (await admin.get(config).expect(200)).body.data.destinations.find((row: { id: string }) => row.id === id);
+  const listing = async () => (await admin.get(url).expect(200)).body.data.find((row: { id: string }) => row.id === id);
+  const submit = (body: object) => admin.put(config + '/' + id).set(headers).send(body);
+  try {
+    await admin.put(destination + '/watch').set(headers).send({ enabled: true, folder: '' }).expect(200);
+    const current = await saved();
+    const binding = (await listing()).binding;
+    const before = fixture.transfers.length;
+    await submit({ label: 'من دون نسخة', writable: true }).expect(400);
+    const updated = await submit({ version: current.editVersion, label: 'اسم العرض الجديد', writable: true }).expect(200);
+    const version = updated.body.data.editVersion;
+    expect(version).not.toBe(current.editVersion);
+    await submit({ version: current.editVersion, label: 'تعديل قديم', writable: true }).expect(409);
+    await submit({ version, label: 'مسار جديد', writable: true, root: 'DifferentFolder' }).expect(400);
+    await submit({ version, label: 'استثناء غير مناسب', writable: true, excludedStationIds: ['gaza'] }).expect(400);
+    expect(fixture.transfers).toHaveLength(before);
+    expect(await saved()).toMatchObject({ id, label: 'اسم العرض الجديد', uploadDefault: 'station', editVersion: version });
+    await submit({ version, label: 'للقراءة', writable: false }).expect(200);
+    expect(await saved()).not.toHaveProperty('uploadDefault');
+    expect(await listing()).toMatchObject({ id, label: 'للقراءة', binding, writable: false });
+    const opened = await admin.get(destination).expect(200);
+    expect(opened.body.data.watches).toHaveLength(1);
+    const audit = await admin.get(destination + '/activity').expect(200);
+    const events = audit.body.data.filter((event: { action: string }) => event.action === 'STORAGE_DESTINATION_UPDATED');
+    const adminName = server.db.listCollection('users').find(row => row.d.email === 'admin@akhbar.tv')!.d.fullName;
+    expect(events).toHaveLength(2);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ employee: adminName, file: 'اسم العرض' }),
+      expect.objectContaining({ employee: adminName, file: 'اسم العرض، تحويل إلى القراءة فقط، إلغاء التعيين الافتراضي للرفع' }),
+    ]));
+  } finally {
+    await admin.delete(config + '/' + id).set(headers).expect(200);
+  }
+});
+
+it('restricts edit scope and validates shared destination exclusions without disconnecting', async () => {
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const gaza = await loginAgent(server.app, 'media@akhbar.tv');
+  const config = url + '/configuration';
+  const shared = await admin.post(config).set(headers).send({
+    label: 'مشتركة', stationId: '*', remote: 'dropbox-a', root: 'SharedEditFixture', writable: false, excludedStationIds: ['gaza'],
+  }).expect(201);
+  const id = shared.body.data.id;
+  const endpoint = config + '/' + id;
+  const row = async (rowId: string) => (await admin.get(config).expect(200)).body.data.destinations.find((d: { id: string }) => d.id === rowId);
+  const staff = server.db.getRow('users', 'usr-6')!;
+  const beirut = await loginAgent(server.app, staff.d.email);
+  try {
+    const version = (await row(id)).editVersion;
+    expect(await row('dropbox-a')).not.toHaveProperty('editVersion');
+    await admin.put(config + '/dropbox-a').set(headers).send({ version, label: 'تغيير إعداد الخادم', writable: true }).expect(404);
+    await gaza.put(endpoint).set(headers).send({ version, label: 'دون صلاحية', writable: true }).expect(403);
+    server.db.writeRow('users', staff.id, { ...staff.d, role: 'ADMIN', stationId: 'beirut' }, staff.p, null);
+    await beirut.put(endpoint).set(headers).send({ version, label: 'خارج النطاق', writable: true }).expect(404);
+    const draft = { version, label: 'مشتركة محدثة', writable: false };
+    await admin.put(endpoint).set(headers).send({ ...draft, excludedRoleIds: ['unknown-role'] }).expect(400);
+    await admin.put(endpoint).set(headers).send({ ...draft, excludedStationIds: ['gaza', 'beirut', 'main'] }).expect(400);
+    const changed = await admin.put(endpoint).set(headers).send(draft).expect(200);
+    await gaza.get(url + '/' + id).expect(404);
+    await admin.put(endpoint).set(headers).send({
+      ...draft, version: changed.body.data.editVersion, excludedStationIds: [], excludedRoleIds: [],
+    }).expect(200);
+    await gaza.get(url + '/' + id).expect(200);
+    const currentVersion = (await row(id)).editVersion;
+    const races = await Promise.all(['الخيار الأول', 'الخيار الثاني'].map(label =>
+      admin.put(endpoint).set(headers).send({ version: currentVersion, label, writable: false })));
+    expect(races.map(result => result.status).sort()).toEqual([200, 409]);
+    expect((await row(id)).editVersion).toBe(races.find(result => result.status === 200)?.body.data.editVersion);
+  } finally {
+    server.db.writeRow('users', staff.id, staff.d, staff.p, null);
+    await admin.delete(endpoint).set(headers).expect(200);
+  }
+});

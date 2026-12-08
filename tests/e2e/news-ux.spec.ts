@@ -101,3 +101,35 @@ test('capture newsroom list and editor on desktop and mobile', async ({ browser 
     await close();
   }
 });
+
+
+test('news writing focus keeps the draft and save controls while hiding secondary metadata', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'editor@akhbar.tv', { viewport: { width: 1280, height: 720 } });
+  try {
+    await openNav(page, 'الأخبار');
+    await page.locator('[data-news-id="nws-5"]').getByRole('button', { name: 'تحرير الخبر' }).click();
+    const headline = page.locator('#news-headline-input');
+    const original = await headline.inputValue();
+    const toggle = page.getByRole('button', { name: 'وضع التركيز', exact: true });
+    const metadata = page.getByText('البيانات الوصفية والتصنيف', { exact: true });
+    const save = page.getByRole('toolbar', { name: 'إجراءات تحرير الخبر' }).getByRole('button', { name: /^حفظ/ }).first();
+    await expect(metadata).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await headline.fill(original + ' مراجعة اختبارية');
+    await toggle.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(metadata).toBeHidden();
+    await expect(headline).toHaveValue(original + ' مراجعة اختبارية');
+    for (const [width, height] of [[1280, 720], [1366, 768], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await expect(save).toBeInViewport();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(metadata).toBeVisible();
+    await expect(headline).toHaveValue(original + ' مراجعة اختبارية');
+  } finally {
+    await close();
+  }
+});

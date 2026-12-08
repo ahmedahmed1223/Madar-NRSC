@@ -75,3 +75,16 @@ it('sends a private tombstone only to its owner and blocks foreign recreation', 
   expect(result.ok).toBe(false);
   expect(result).not.toHaveProperty('current');
 });
+
+it('round-trips a named sort only for its authenticated owner', async () => {
+  const definition = { ...DEFAULT_NEWS_FILTER, activeTab: 'DRAFT', selectedSource: 'src-fixture', sortKey: 'author', sortDir: 'asc' };
+  const saved = await send(journalist, 'sorted-filter', { ...draft('Ordered private view'), definition });
+  expect(saved.ok).toBe(true);
+  expect(saved.row.d.definition).toEqual(definition);
+  const own = await journalist.get('/api/v1/saved-news-filters');
+  expect(own.body.rows.find((row: any) => row.id === 'sorted-filter').d.definition).toEqual(definition);
+  const foreign = await admin.get('/api/v1/saved-news-filters');
+  expect(foreign.body.rows.some((row: any) => row.id === 'sorted-filter')).toBe(false);
+  const rejected = await send(journalist, 'sorted-filter', { ...draft(), definition: { ...definition, sortKey: 'privatePayload' } }, saved.row.v);
+  expect(rejected.ok).toBe(false);
+});

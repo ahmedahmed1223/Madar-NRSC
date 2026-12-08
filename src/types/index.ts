@@ -550,6 +550,8 @@ export interface EditorialTask {
   execution?: import('../shared/taskWorkflow').TaskExecution;
   statusHistory?: import('../shared/taskWorkflow').TaskStatusRecord[];
   editHistory?: import('../shared/taskEdits').TaskEditRecord[];
+  /** Optional write-only reason for the current audited change; never retained on the task. */
+  historyReason?: string;
 }
 
 export type MediaType = 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT' | 'PDF';

@@ -1,9 +1,11 @@
 import { FormSaveBar } from '../common/FormSaveBar';
+import { useLiveData } from '../../hooks/useLiveData';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { useEffect, useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
+import { RbacService } from '../../services/rbacService';
 import { confirmDialog, confirmNamedChanges, describeNamedRows } from '../../services/dialogs';
 import { SINGLETON_ID } from '../../shared/collections';
 import { newId } from '../../shared/ids';
@@ -12,6 +14,7 @@ import { countLabel } from '../../shared/arabicPlural';
 import { MAX_STATION_GROUPS, MAX_STATIONS, stationGroupsError, stationGroupsOf, stationScope, stationsError, stationsOf, type Station, type StationGroup } from '../../shared/stations';
 import { HierarchyOrderButtons, hierarchyNeighbour, swapHierarchyItems } from '../common/HierarchyOrderButtons';
 import { StationHierarchyFields, stationHierarchyRows, stationSiteLabel } from './StationNetworkEditor';
+import { StationManagers, stationManagerAssignments } from './StationManagers';
 
 import { STATION_REMOVAL_CHILDREN, StationRemovalDialog } from './StationRemovalDialog';
 const CHILD_ACTION = 'min-h-11 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50';
@@ -55,7 +58,14 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
     setError('');
   };
   useSettingsFormGuard(dirty, saving, discard);
-  const members = (id: string) => apiService.getUsers().filter((u) => u.stationId === id && !u.deletedAt).length;
+  useLiveData(['users', 'roles', 'settings']);
+  const users = apiService.getUsers();
+  const actor = apiService.getCurrentUser();
+  const canViewManagers = RbacService.canOpenScreen(actor, 'users');
+  const canManageAccounts = canViewManagers && RbacService.hasPermission(actor, 'system.settings') &&
+    RbacService.hasPermission(actor, 'users.manage_roles_permissions');
+  const managerAssignments = canViewManagers ? stationManagerAssignments(users) : undefined;
+  const members = (id: string) => users.filter((u) => u.stationId === id && !u.deletedAt).length;
 
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   // A message about an earlier attempt goes as soon as the form changes again.
@@ -164,6 +174,9 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
         <p className="text-sm text-slate-600 max-w-3xl">
           أضف المحطات والفروع والنقاط الميدانية بحسب هيكل مؤسستك. تُحدَّد التبعية من «المحطة الأم»، وتتابع كل محطة المواقع التابعة لها. روابط التعاون تُضبط لكل محطة على حدة.
         </p>
+        {canManageAccounts && <p className="max-w-3xl text-sm text-slate-600">
+          يمكن إسناد إدارة الموقع إلى أكثر من حساب. افتح إدارة الحسابات واختر الموقع ودور الإدارة المناسب في حساب كل مسؤول.
+        </p>}
         <label className="flex items-center gap-2 min-h-11 text-sm">
           <input type="radio" name="main-station" checked={!stations.some((s) => s.isMain)} onChange={() => setMain(null)} />
           بلا محطة رئيسية
@@ -206,6 +219,9 @@ export function StationsSettings({ onDirtyChange }: { onDirtyChange?: (dirty: bo
                   </button>
                 </div>
                 <StationHierarchyFields station={station} stations={stations} onChange={changes => patch(station.id, changes)} />
+                {managerAssignments && savedStations.some(savedStation => savedStation.id === station.id) && (
+                  <StationManagers assignment={managerAssignments.get(station.id)} canManageAccounts={canManageAccounts} />
+                )}
                 {station.kind !== 'field' && stations.length < MAX_STATIONS && <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => addStation(station.id)} aria-label={'إضافة فرع إلى ' + name} className={CHILD_ACTION}>
                     <Plus className="size-4" aria-hidden="true" /> إضافة فرع

@@ -94,7 +94,7 @@ test('display filters preserve bridge positions, revision guards and the target 
     const table = page.getByRole('table', { name: 'جدول العواجل' });
     const selectedRow = table.getByRole('row').filter({ has: page.getByRole('heading', { name: 'نشرة ألف معدلة', exact: true }) });
     const liveRow = table.getByRole('row').filter({ has: page.getByRole('heading', { name: 'نشرة ياء', exact: true }) });
-    await expect(selectedRow.getByText('محدّد للدورة', { exact: true })).toBeVisible();
+    await expect(selectedRow.getByText('محدّد', { exact: true })).toBeVisible();
     await expect(selectedRow.getByText('على الهواء', { exact: true })).toHaveCount(0);
     await expect(liveRow.getByText('على الهواء', { exact: true })).toBeVisible();
     const filter = page.getByRole('combobox', { name: 'حالة الصف في هذه الصفحة', exact: true });
