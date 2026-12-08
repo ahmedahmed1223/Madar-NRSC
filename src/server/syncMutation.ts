@@ -47,6 +47,8 @@ import { isTaskTrashCollection, isTrashCollection } from '../shared/trash';
 import { canRestoreTrashRecord, trashScope } from './trash';
 import { SyncReject, isPlainObject, stampRequest, stampOnAir, stampBulletinStory, stampCue, stamp, stampMessage, stampTaskContextSnapshot, stampCardContextSnapshot } from './syncStampers';
 import { enrollReceiptEscalation } from './receiptEscalation';
+import { checkNewsStationWrite, isNewsStationBindingRehearsal, persistNewsStationBinding, prepareNewsStationCreate } from './newsStationBindingRehearsal';
+import { checkProductionStationWrite, isProductionStationBindingRehearsal, persistProductionStationBinding, prepareProductionStationCreate } from './productionStationBindingRehearsal';
 import { notifyUser, cardPeopleContext, settleCardNotifications, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
 
 const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions', 'rosterPlans']);
@@ -113,6 +115,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'shiftHandovers' || collection === 'handoverReceipts') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار تسليم الوردية المخصص' } as SyncOpResult;
         const before = current?.d ?? null;
+        const rehearseNewsStation = collection === 'news' && isNewsStationBindingRehearsal(context.db);
+        if (rehearseNewsStation) checkNewsStationWrite(context.db, auth, id, before);
+        const rehearseProductionStation = isProductionStationBindingRehearsal(context.db, collection);
+        if (rehearseProductionStation) checkProductionStationWrite(context.db, auth, collection, id, before);
         if (collection === 'notifications' && !current && op.op === 'upsert' &&
             ((typeof op.baseV === 'number' && op.baseV > 0) || context.db.getRow(collection, id, true))) {
           return { ok: false, code: 'NOT_FOUND', message: 'لم يعد التنبيه متاحاً' } as SyncOpResult;
@@ -256,6 +262,12 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
 
         let after: any = { ...incoming };
         if (COLLECTIONS[collection].kind === 'list') after.id = id;
+        const productionStation = rehearseProductionStation
+          ? prepareProductionStationCreate(context.db, auth, collection, id, before, after)
+          : undefined;
+        if (productionStation) after = productionStation.row;
+        const newsStation = rehearseNewsStation ? prepareNewsStationCreate(context.db, auth, id, before, after) : undefined;
+        if (newsStation) after = newsStation.row;
         after = stamp(collection, after, auth, ip);
         if (collection === 'media') after = canonicalMediaAsset(after);
         if (collection === 'news') after = canonicalNewsItem(after);
@@ -635,6 +647,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if (newsStation?.binding) persistNewsStationBinding(context.db, id, newsStation.binding);
+        if (rehearseProductionStation && productionStation?.binding) {
+          persistProductionStationBinding(context.db, collection, id, productionStation.binding);
+        }
         if (context.taskBlockedLedger && collection === 'tasks' && !restore && before && !before.deletedAt &&
             !row.d.deletedAt && normalizeTaskStatus(before.status) !== 'BLOCKED' && row.d.status === 'BLOCKED') {
           const stationId = row.d.stationId;

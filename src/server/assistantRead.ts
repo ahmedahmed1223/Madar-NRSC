@@ -53,6 +53,8 @@ function intentFor(
 			return "bulletin-readiness";
 		case "لخص مسودة الخبر":
 			return "editorial-draft-summary";
+		case "ما الذي ينقص المسودة قبل المراجعة":
+			return "editorial-draft-pre-review";
 		case "قارن مسودتي خبر":
 			return "editorial-draft-comparison";
 		case "جهز مسودة إنجاز":
@@ -246,6 +248,7 @@ export function answerMadarAssistant(
 			return answerBulletinReadiness(db, sync, auth, input.bulletinId, now);
 		case "editorial-draft-summary":
 		case "editorial-draft-comparison":
+		case "editorial-draft-pre-review":
 			return answerEditorialDrafts(
 				db,
 				auth,

@@ -227,8 +227,12 @@ test('removes reviewed task titles when real station permission is revoked befor
     });
     await page.goto('/tasks');
     await page.getByRole('group', { name: 'طريقة العرض' }).getByRole('button', { name: 'قائمة', exact: true }).click();
+    // The earlier cases share this demo database; the new task need not be on page one.
+    await page.getByRole('searchbox', { name: 'بحث في المهام', exact: true }).fill(title);
     const list = page.getByRole('region', { name: 'قائمة المهام' });
-    await list.getByRole('checkbox', { name: 'تحديد المهمة: ' + title, exact: true }).check();
+    const selection = list.getByRole('checkbox', { name: 'تحديد المهمة: ' + title, exact: true });
+    await expect(selection).toBeVisible();
+    await selection.check();
     await list.getByRole('button', { name: 'تغيير الحالة', exact: true }).click();
     const preview = list.getByRole('region', { name: 'معاينة تغيير الحالة' });
     await expect(preview.getByRole('listitem').filter({ hasText: title })).toContainText('قابلة للمحاولة');

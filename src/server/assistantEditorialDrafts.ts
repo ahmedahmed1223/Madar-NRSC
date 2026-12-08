@@ -1,5 +1,6 @@
 import { assistantSourceDate } from "../shared/assistantSourceTime";
 import { ENTITY_ID_PATTERN, type CollectionName } from "../shared/collections";
+import { contentDenial, transitionDenial } from "../shared/newsWorkflow";
 import type { AuthContext } from "./auth";
 import { moduleAllowed } from "./moduleAccess";
 import type { NewsroomDatabase } from "./db";
@@ -7,7 +8,8 @@ import { canRead, stationBindingVisible } from "./policy";
 
 export type EditorialDraftIntent =
 	| "editorial-draft-summary"
-	| "editorial-draft-comparison";
+	| "editorial-draft-comparison"
+	| "editorial-draft-pre-review";
 
 const fields = [
 	{ field: "title", label: "العنوان" },
@@ -15,7 +17,10 @@ const fields = [
 	{ field: "content", label: "نص الخبر" },
 ] as const;
 const validId = (id: unknown): id is string =>
-	typeof id === "string" && ENTITY_ID_PATTERN.test(id);
+	typeof id === "string" &&
+	id !== "." &&
+	id !== ".." &&
+	ENTITY_ID_PATTERN.test(id);
 const fieldText = (text: unknown) =>
 	typeof text === "string" ? text.trim() : "";
 
@@ -90,6 +95,30 @@ export function answerEditorialDrafts(
 			...assistantSourceDate("updatedAt", draft.updatedAt),
 		}),
 	);
+	if (intent === "editorial-draft-pre-review") {
+		// The same checks as newsPolicy on DRAFT → UNDER_REVIEW. Return neither
+		// raw diagnostics nor a readiness decision: other checks still apply at save.
+		const field = contentDenial(first.draft, "UNDER_REVIEW")?.field ?? null;
+		return {
+			kind: intent,
+			sources,
+			transitionPermitted: !transitionDenial(
+				auth.can,
+				auth.user.id,
+				first.draft,
+				"UNDER_REVIEW",
+			),
+			firstBlockingField: field,
+			message:
+				field === "title"
+					? "العنوان لا يحقق شرط المراجعة."
+					: field === "content"
+						? "نص الخبر لا يحقق شرط المراجعة."
+						: "لم تظهر مشكلة في شرطَي العنوان والنص.",
+			limitation:
+				"هذا فحص لشروط العنوان والنص وصلاحية الانتقال فقط، وليس اعتمادًا تحريريًا أو إذنًا بالنشر.",
+		};
+	}
 	if (!second)
 		return {
 			kind: intent,
