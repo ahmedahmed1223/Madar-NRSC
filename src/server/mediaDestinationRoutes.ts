@@ -1,9 +1,9 @@
-import { nativeDropboxTeamMembers, nativeStoragePrefix, publicStorageAccounts, removeStorageAccount, saveStorageAccount, verifyDropboxDestination } from './mediaStorageAccounts';
+import { matchingDropboxServiceAccount, nativeDropboxTeamMembers, nativeStoragePrefix, publicStorageAccounts, removeStorageAccount, saveStorageAccount, verifyDropboxDestination } from './mediaStorageAccounts';
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import type { AuditLog, User } from '../types';
 import { buildAuthContext, loadRoles, requirePermission } from './auth';
-import { ALL_STORAGE_STATIONS, storageDestinationServesStation } from '../shared/storage';
+import { ALL_STORAGE_STATIONS, storageDestinationServesStation, storageOf } from '../shared/storage';
 import { requireModule } from './moduleAccess';
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
 import { departmentsOf, departmentStationIds, findDepartmentId, type Department } from '../shared/departments';
@@ -11,7 +11,8 @@ import type { NewsroomDatabase } from './db';
 import type { ResumableDestination } from './resumableUploads';
 import { MEDIA_FILE_URL_PREFIX, receiveUpload, UploadError } from './uploads';
 import type { AppConfig } from './config';
-import { dropboxDayFolder, mediaUploadPersistence, mimeForName } from './storage';
+import { dropboxCredentials, dropboxDayFolder, mediaUploadPersistence, mimeForName } from './storage';
+import { createMissingNativeDropboxRoot } from './nativeMediaDestination';
 import { commitManagedMedia, managedPaths, mediaDestinationPlace, relocateManagedPaths } from './managedMediaDestination';
 import {
   accessibleDestinations, allMediaDestinations, configuredMediaDestinations, destinationAllowsNewWork, databaseMediaDestinations, linkedMediaAccounts, storeMediaDestinations, changeDestination, isDestinationOperation, repairDriveDestinationRoot, destinationAuditEntity, destinationKinds, destinationBinding, destinationFile, destinationPath, downloadDestination, listDestination, streamDestination,
@@ -24,6 +25,8 @@ const activityName = (folder: string, file: unknown) => [folder, String(file)].f
 
 const root = '/api/v1/storage/destinations';
 const editVersion = (item: MediaDestination) => createHash('sha256').update(JSON.stringify(item)).digest('hex');
+// Keep stored paths relative while accepting Dropbox's displayed syntax.
+const dropboxDestinationPath = (input: unknown) => destinationPath(typeof input === 'string' ? input.trim().replace(/^\//, '') : input);
 const editableDestinationFields = new Set(['version', 'label', 'writable', 'excludedStationIds', 'excludedRoleIds']);
 const departmentAtStation = (departments: readonly Department[], id: string | undefined, station: string | undefined) => {
   const department = departments.find(item => item.id === id && !item.archived);
@@ -133,7 +136,6 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
   };
   const getCandidate = async (req: Request): Promise<MediaDestination> => {
     const { label, remote, stationId, writable } = req.body ?? {};
-    const root = destinationPath(req.body?.root ?? '');
     if (typeof label !== 'string' || !label.trim() || label.length > 100 || typeof writable !== 'boolean' || typeof stationId !== 'string') {
       throw new UploadError(400, 'أدخل اسم الوجهة وحدد نطاق المحطات');
     }
@@ -152,6 +154,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       ? publicStorageAccounts(db).find(item => item.remote === remote)
       : (await linkedMediaAccounts()).find(item => item.remote === remote);
     if (!account) throw new UploadError(400, 'اختر حساب تخزين معرّفًا على الخادم');
+    const root = account.provider === 'dropbox' ? dropboxDestinationPath(req.body?.root ?? '') : destinationPath(req.body?.root ?? '');
     if (account.provider === 'smb' && !root) throw new UploadError(400, 'اكتب اسم مشاركة SMB في مسار المجلد');
     return { remote: account.remote, provider: account.provider, id: 'dest-' + randomUUID(), label: label.trim(), stationId, root, writable, ...uploadRouting,
       ...(excludedStationIds.length && { excludedStationIds }), ...(excludedRoleIds.length && { excludedRoleIds }) };
@@ -212,6 +215,16 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     audit(req.auth!.user, 'STORAGE_ACCOUNT_REMOVED', destinationAuditEntity, remote, 'SECURITY', 'فصل حساب التخزين', req.ip);
     res.json({ data: true });
   });
+  manage.post('/dropbox-service-root', async (req, res) => {
+    const remote = req.body?.remote;
+    if (typeof remote !== 'string' || !remote.startsWith(nativeStoragePrefix)) throw new UploadError(400, 'اختر حساب Dropbox مضافًا في مدار.');
+    const connection = dropboxCredentials(db);
+    if (!connection) throw new UploadError(409, 'اربط Dropbox أولًا في تبويب «اتصال الخدمات».');
+    await matchingDropboxServiceAccount(db, remote, connection.creds);
+    const configuredRoot = dropboxDestinationPath(storageOf(db.getRow('settings', 'singleton')?.d).dropbox.rootPath);
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: { root: '/' + configuredRoot } });
+  });
   manage.post('/test', async (req, res) => {
     const candidate = await getCandidate(req);
     const check = req.body?.check ?? 'read';
@@ -219,7 +232,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     const nativeDropbox = candidate.provider === 'dropbox' && candidate.remote.startsWith(nativeStoragePrefix);
     if (check === 'write' && !nativeDropbox) throw new UploadError(400, 'فحص الكتابة متاح لحسابات Dropbox المضافة من مدار');
     const entries = await listDestination(candidate, '', db);
-    const access = nativeDropbox ? await verifyDropboxDestination(db, candidate.remote, candidate.root, check) : {};
+    const access = nativeDropbox ? await verifyDropboxDestination(db, candidate.remote, candidate.root, check, entries) : {};
     res.json({ data: { entries: entries.length, ...access } });
   });
   manage.post('/', async (req, res) => {
@@ -229,8 +242,11 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       throw new UploadError(409, 'هذا الحساب والمجلد مربوطان بهذا النطاق بالفعل');
     }
     if (req.body?.createMissingRoot === true) {
-      if (!candidate.writable || candidate.provider !== 'gdrive') throw new UploadError(400, 'يتطلب إنشاء مجلد Drive وجهة تسمح بالكتابة.');
-      await repairDriveDestinationRoot(candidate, db);
+      if (!candidate.writable || !candidate.root) throw new UploadError(400, 'يتطلب الإنشاء مسار مجلد محددًا ووجهة تسمح بالكتابة.');
+      if (candidate.provider === 'gdrive') await repairDriveDestinationRoot(candidate, db);
+      else if (candidate.provider === 'dropbox' && candidate.remote.startsWith(nativeStoragePrefix)) {
+        await createMissingNativeDropboxRoot(db, candidate);
+      } else throw new UploadError(400, 'إنشاء المجلد متاح لوجهات Drive وحسابات Dropbox المضافة في مدار.');
     }
     await listDestination(candidate, '', db);
     if (!mayManageScope(req, candidate.stationId)) {

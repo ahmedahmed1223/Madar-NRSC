@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { createHash, type Hash } from 'node:crypto';
+import { createHash, randomUUID, type Hash } from 'node:crypto';
 import { logger } from './logger';
 import { validDropboxTeamMemberId } from '../shared/dropboxAuthorization';
 
@@ -429,6 +429,24 @@ export class DropboxClient {
     return this.storageRaw(`${this.hosts.content}/2/files/download`, { headers });
   }
 
+  async verifyTeamContentRead(path: string, signal: AbortSignal): Promise<void> {
+    const res = await this.storageRaw(`${this.hosts.content}/2/files/download`, {
+      headers: { 'dropbox-api-arg': headerJson({ path }), range: 'bytes=0-0' }, signal,
+    });
+    if (res.body) await res.body.cancel();
+  }
+
+  async verifyTeamContentWrite(folder: string, signal: AbortSignal): Promise<void> {
+    // Prove the effective write grant without consuming the link or uploading a file.
+    const result = await this.call('files/get_temporary_upload_link', {
+      commit_info: { path: dropboxPath(folder, 'madar-permission-' + randomUUID() + '.tmp'), autorename: false },
+      duration: 60,
+    }, signal);
+    if (typeof result?.link !== 'string' || !result.link) {
+      throw new DropboxError(502, 'لم يؤكد Dropbox إمكانية الكتابة. أعد الفحص لاحقًا.');
+    }
+  }
+
   async verifyFolderWriteAccess(path: string, signal: AbortSignal): Promise<void> {
     if (!path) return;
     const body = await this.call('files/get_metadata', { path }, signal);
@@ -461,8 +479,8 @@ export class DropboxClient {
     return toEntry(await this.call('files/get_metadata', { path }, signal));
   }
 
-  async createFolder(path: string) {
-    await this.call('files/create_folder_v2', { path, autorename: false });
+  async createFolder(path: string, signal?: AbortSignal) {
+    await this.call('files/create_folder_v2', { path, autorename: false }, signal);
   }
 
   async move(from: string, to: string) {

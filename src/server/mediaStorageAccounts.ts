@@ -109,17 +109,54 @@ export async function nativeDropboxTeamMembers(db: NewsroomDatabase, body: Recor
   return withStorageProvider(() => listDropboxTeamMembers({ appKey, appSecret, refreshToken }, field(body.cursor, 4096) || undefined));
 }
 
-export async function verifyDropboxDestination(db: NewsroomDatabase, remote: string, folder: string, check: 'read' | 'write') {
+export function matchingDropboxServiceAccount(db: NewsroomDatabase, remote: string, credentials: DropboxCredentials) {
+  const selected = accounts(db).find(row => row.remote === remote);
+  if (selected?.provider !== 'dropbox' || selected.credentials.appKey !== credentials.appKey) {
+    throw new UploadError(409, 'اختر حساب Dropbox المرتبط بالتطبيق نفسه في «اتصال الخدمات».');
+  }
+  const connection = nativeStorageClient(db, remote);
+  if (connection.provider !== 'dropbox') throw new UploadError(409, 'اختر حساب Dropbox.');
+  return withStorageProvider(async () => {
+    const signal = AbortSignal.timeout(12_000);
+    const [service, destination] = await Promise.all([
+      new DropboxClient(credentials).account(signal), connection.client.account(signal),
+    ]);
+    if (!service.id || service.id !== destination.id || service.teamMemberId !== destination.teamMemberId ||
+        service.rootNamespaceId !== destination.rootNamespaceId) {
+      throw new UploadError(409, 'حساب أو عضو أو جذر مساحة Dropbox مختلف عن «اتصال الخدمات».');
+    }
+  });
+}
+
+export async function verifyDropboxDestination(db: NewsroomDatabase, remote: string, folder: string, check: 'read' | 'write',
+  entries: readonly { name: string; folder: boolean; size: number; ambiguous?: boolean }[]) {
   const connection = nativeStorageClient(db, remote);
   if (connection.provider !== 'dropbox') throw new UploadError(400, 'فحص أذونات Dropbox متاح لحساب Dropbox فقط');
   const { client } = connection;
   const signal = AbortSignal.timeout(12_000);
+  const path = folder ? '/' + folder : '';
   return withStorageProvider(async () => {
+    const account = await client.account(signal);
+    const team = Boolean(account.teamMemberId || account.teamSpace);
+    const accountType = team ? 'team' as const : 'personal' as const;
+    if (team) {
+      // A team grant can reject a refresh narrowed to user scopes. Check with the
+      // actual member and namespace used for the storage destination instead.
+      if (check === 'read') {
+        const sample = entries.find(entry => !entry.folder && !entry.ambiguous && entry.size > 0);
+        if (!sample) return { accountType, read: 'listing' as const };
+        await client.verifyTeamContentRead(path + '/' + sample.name, signal);
+        return { accountType, read: 'content' as const };
+      }
+      if (path) await client.verifyFolderWriteAccess(path, signal);
+      await client.verifyTeamContentWrite(path, signal);
+      return { accountType, write: path ? 'folder' as const : 'scope' as const };
+    }
     await client.verifyScope(check === 'read' ? 'files.content.read' : 'files.content.write', signal);
-    if (check === 'read') return { read: 'folder' as const };
-    if (!folder) return { write: 'scope' as const };
-    await client.verifyFolderWriteAccess('/' + folder, signal);
-    return { write: 'folder' as const };
+    if (check === 'read') return { accountType, read: 'folder' as const };
+    if (!path) return { accountType, write: 'scope' as const };
+    await client.verifyFolderWriteAccess(path, signal);
+    return { accountType, write: 'folder' as const };
   });
 }
 

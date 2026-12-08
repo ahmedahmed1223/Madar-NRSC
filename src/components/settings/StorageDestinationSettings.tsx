@@ -27,6 +27,15 @@ interface Configuration {
   destinations: Destination[];
 }
 
+interface DestinationCheck {
+  accountType?: 'team' | 'personal';
+  read?: 'content' | 'listing' | 'folder';
+  write?: 'scope' | 'folder';
+}
+
+const accountCheckLabel = (type?: DestinationCheck['accountType']) =>
+  type === 'team' ? 'حساب فريق: ' : type === 'personal' ? 'حساب شخصي: ' : '';
+
 const input = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900';
 const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50';
 
@@ -185,14 +194,16 @@ function DestinationForm() {
   const exceptionCount = draft.excludedStationIds.length + draft.excludedRoleIds.length;
   const departments = data?.uploadDepartments ?? [];
   const departmentsAt = (stationId: string) => departments.filter(department => department.stationIds.includes(stationId));
-  const payload = {
-    label: draft.label, remote: draft.remote, root: draft.root, stationId: draft.stationId, writable: draft.writable,
-    createMissingRoot: draft.createMissingRoot && draft.writable && !!draft.root,
-    ...(shared && { excludedStationIds: draft.excludedStationIds, excludedRoleIds: draft.excludedRoleIds }),
-  };
   const selectedAccount = data?.accounts.find(account => account.remote === draft.remote);
   const provider = selectedAccount?.provider;
   const nativeDropbox = provider === 'dropbox' && selectedAccount?.native === true;
+  const canCreateRoot = (provider === 'gdrive' || nativeDropbox) && draft.writable &&
+    !!draft.root.trim() && !(provider === 'dropbox' && draft.root.trim() === '/');
+  const payload = {
+    label: draft.label, remote: draft.remote, root: draft.root, stationId: draft.stationId, writable: draft.writable,
+    createMissingRoot: canCreateRoot && draft.createMissingRoot,
+    ...(shared && { excludedStationIds: draft.excludedStationIds, excludedRoleIds: draft.excludedRoleIds }),
+  };
   const valid = !!(draft.label.trim() && provider && draft.stationId && (provider !== 'smb' || draft.root.trim()) && (!shared || draft.excludedStationIds.length < stationOptions.length));
   const validDefault = (value: UploadDefaultFieldsValue, stationId: string) => value.uploadDefault !== 'department' ||
     departmentsAt(stationId).some(department => department.id === value.uploadDepartmentId);
@@ -240,7 +251,7 @@ function DestinationForm() {
       if (!valid || !validDefault(newDefault, draft.stationId)) return;
       void action('save', async () => {
         await apiFetch(endpoint, { method: 'POST', json: { ...payload, ...newDefault } });
-        setDraft(previous => ({ ...previous, label: '', root: '' }));
+        setDraft(previous => ({ ...previous, label: '', root: '', createMissingRoot: false }));
         setNewDefault({});
         setMessage({ text: 'أُضيفت الوجهة. يمكنك اختيارها من مجلدات التخزين في مكتبة الوسائط.' });
         await refresh();
@@ -268,11 +279,21 @@ function DestinationForm() {
         </label>
         <label className="grid min-w-0 gap-1 text-sm">مسار المجلد في الحساب
           <input required={provider === 'smb'} maxLength={1024} className={input} disabled={!!busy} value={draft.root}
-            placeholder={provider === 'smb' ? 'اسم المشاركة/المجلد' : 'اختياري لاستخدام جذر الحساب'}
-            onChange={event => setDraft({ ...draft, root: event.target.value })} />
+            placeholder={provider === 'dropbox' ? 'مثال: /الأرشيف، أو / لاستخدام جذر الحساب' : provider === 'smb' ? 'اسم المشاركة/المجلد' : 'اختياري لاستخدام جذر الحساب'}
+            onChange={event => setDraft({ ...draft, root: event.target.value, createMissingRoot: false })} />
         </label>
       </div>
-      {provider === 'gdrive' && draft.writable && !!draft.root && <label className="flex min-h-11 items-center gap-2 text-sm">
+      {nativeDropbox && <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={secondary} disabled={!!busy} onClick={() => void action('dropbox-root', async () => {
+          const result = await apiFetch<{ data: { root: string } }>(endpoint + '/dropbox-service-root', {
+            method: 'POST', json: { remote: draft.remote },
+          });
+          setDraft(previous => ({ ...previous, root: result.data.root, createMissingRoot: false }));
+          setMessage({ text: 'تم اختيار مسار «اتصال الخدمات». لا تُضاف الوجهة حتى تحفظها.' });
+        })}>{busy === 'dropbox-root' ? 'جارٍ التحقق من الحساب…' : 'استخدام مجلد اتصال الخدمات'}</button>
+        <span className="text-xs text-slate-600">يتطلب الحساب وعضو الفريق وجذر المساحة نفسها.</span>
+      </div>}
+      {canCreateRoot && <label className="flex min-h-11 items-center gap-2 text-sm">
         <input type="checkbox" checked={draft.createMissingRoot} disabled={!!busy}
           onChange={event => setDraft({ ...draft, createMissingRoot: event.target.checked })} />
         إنشاء مجلد الوجهة عند الحفظ إذا كان المسار غير موجود
@@ -303,7 +324,7 @@ function DestinationForm() {
       </details>}
       <label className="flex min-h-11 items-center gap-2 text-sm">
         <input type="checkbox" checked={draft.writable} disabled={!!busy} onChange={event => {
-          setDraft({ ...draft, writable: event.target.checked });
+          setDraft({ ...draft, writable: event.target.checked, createMissingRoot: false });
           if (!event.target.checked) setNewDefault({});
         }} />
         السماح بالرفع وإدارة الملفات لمن لديه الصلاحية
@@ -312,16 +333,20 @@ function DestinationForm() {
         departments={departmentsAt(draft.stationId)} disabled={!!busy} />}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={secondary} disabled={!valid || !!busy} onClick={() => void action('test', async () => {
-          await apiFetch(endpoint + '/test', { method: 'POST', json: payload });
-          setMessage({ text: 'نجح اختبار قراءة المجلد.' });
+          const { data: check } = await apiFetch<{ data: DestinationCheck }>(endpoint + '/test', {
+            method: 'POST', json: { ...payload, createMissingRoot: false },
+          });
+          setMessage({ text: accountCheckLabel(check.accountType) + (check.read === 'listing'
+            ? 'نجح عرض المجلد، ولم تتوفر عيّنة ملف لفحص قراءة المحتوى.'
+            : check.read === 'content' ? 'نجح فحص قراءة المحتوى من المجلد.' : 'نجح اختبار قراءة المجلد.') });
         })}>{busy === 'test' ? 'جارٍ فحص القراءة…' : 'فحص القراءة'}</button>
         {nativeDropbox && <button type="button" className={secondary} disabled={!valid || !!busy} onClick={() => void action('test-write', async () => {
-          const result = await apiFetch<{ data: { write: 'scope' | 'folder' } }>(endpoint + '/test', {
-            method: 'POST', json: { ...payload, check: 'write' },
+          const { data: check } = await apiFetch<{ data: DestinationCheck }>(endpoint + '/test', {
+            method: 'POST', json: { ...payload, check: 'write', createMissingRoot: false },
           });
-          setMessage({ text: result.data.write === 'folder'
-            ? 'إذن الكتابة متاح، ولم يُبلغ Dropbox عن قيد القراءة فقط على المجلد.'
-            : 'إذن الكتابة متاح للتطبيق. حدّد مسار مجلد لفحص أذوناته أيضًا.' });
+          setMessage({ text: accountCheckLabel(check.accountType) + (check.write === 'folder'
+            ? 'إذن الكتابة متاح، ولا يظهر قيد القراءة فقط على المجلد. لم يُجرّب رفع ملف.'
+            : 'إذن الكتابة متاح للتطبيق. حدّد مسار مجلد لفحص أذوناته أيضًا.') });
         })}>{busy === 'test-write' ? 'جارٍ فحص الكتابة…' : 'فحص إذن الكتابة'}</button>}
         <button type="submit" disabled={!valid || !validDefault(newDefault, draft.stationId) || !!busy} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
           <Plus size={16} aria-hidden /> {busy === 'save' ? 'جارٍ الحفظ…' : 'إضافة وجهة'}
