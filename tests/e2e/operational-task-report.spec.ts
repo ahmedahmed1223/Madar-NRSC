@@ -102,3 +102,54 @@ test("shows exact-station task exceptions and no fabricated durations on mobile 
 		await close();
 	}
 });
+
+test("exports just the reviewed task report and refuses after permission changes", async ({
+	browser,
+}) => {
+	const { page, close } = await signIn(browser, "admin@akhbar.tv");
+	const api = "**/api/v1/data/operational-task-summary?*";
+	try {
+		await page.goto("/reports");
+		const panel = page.getByRole("region", { name: "تشغيل المهام حسب المحطة" });
+		await panel
+			.getByRole("combobox", { name: "محطة تقرير المهام" })
+			.selectOption("gaza");
+		await panel.getByLabel("من تاريخ", { exact: true }).fill("2024-01-01");
+		await panel.getByLabel("إلى تاريخ", { exact: true }).fill("2024-01-31");
+		await panel.getByRole("button", { name: "عرض تقرير المهام" }).click();
+		const controls = panel.getByRole("group", {
+			name: "تصدير تقرير المهام الحالي",
+		});
+		const csv = controls.getByRole("button", {
+			name: "تصدير تقرير المهام CSV",
+		});
+		const preview = controls.getByRole("button", {
+			name: "معاينة طباعة تقرير المهام",
+		});
+		const [file] = await Promise.all([
+			page.waitForEvent("download"),
+			csv.click(),
+		]);
+		expect(file.suggestedFilename()).toBe(
+			"تشغيل المهام - غزة - 2024-01-01 - 2024-01-31.csv",
+		);
+
+		await preview.click();
+		const dialog = page.getByRole("dialog", { name: "معاينة الطباعة" });
+		await expect(dialog).toBeVisible();
+		await expect(
+			dialog.getByText("تقرير تشغيل المهام حسب المحطة"),
+		).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveCount(0);
+
+		await page.route(api, (route) =>
+			route.fulfill({ status: 403, json: { error: "لم يعد مسموحًا" } }),
+		);
+		await csv.click();
+		await expect(panel.getByRole("alert")).toContainText("لم يُصدّر شيء");
+		await expect(controls).toHaveCount(0);
+	} finally {
+		await close();
+	}
+});

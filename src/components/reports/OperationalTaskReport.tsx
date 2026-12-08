@@ -1,5 +1,13 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { downloadCsv } from "../../services/csvExport";
+import { exportDocument } from "../../services/documents/exportDoc";
 import { ApiError } from "../../services/http";
+import {
+	sameTaskExportScope,
+	taskExceptionLabels,
+	taskExportDocument,
+	taskExportRows,
+} from "../../services/operationalTaskExport";
 import {
 	loadOperationalTaskReport,
 	type TaskReportData,
@@ -22,12 +30,6 @@ const field =
 const button =
 	"min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60";
 const count = new Intl.NumberFormat("ar");
-const flagLabels = {
-	blocked: "معطّلة",
-	overdue: "متأخرة",
-	review: "تنتظر المراجعة",
-};
-
 function renderDate(value: string, zone: string) {
 	return new Intl.DateTimeFormat("ar", {
 		calendar: "gregory",
@@ -70,6 +72,13 @@ export function OperationalTaskReport({
 	const [request, setRequest] = useState<TaskReportFilter>();
 	const [result, setResult] = useState<Result>();
 	const [validation, setValidation] = useState("");
+	const [exportStatus, setExportStatus] = useState<{
+		request: TaskReportFilter;
+		revision: number;
+		checking?: boolean;
+		note?: string;
+	}>();
+	const exportController = useRef<AbortController | null>(null);
 	const station = stations.find((item) => item.id === draft.station);
 	const current = request && station?.id === request.station && request;
 	const latest =
@@ -99,6 +108,67 @@ export function OperationalTaskReport({
 		return () => controller.abort();
 	}, [current, revision]);
 
+	const access =
+		current &&
+		exportStatus?.request === current &&
+		exportStatus.revision === revision
+			? exportStatus
+			: undefined;
+	useLayoutEffect(
+		() => () => {
+			exportController.current?.abort();
+			exportController.current = null;
+		},
+		[current, latest],
+	);
+
+	async function exportReport(format: "csv" | "print") {
+		if (!current || !data || !station || exportController.current) return;
+		const controller = new AbortController();
+		exportController.current = controller;
+		setExportStatus({ request: current, revision, checking: true });
+		try {
+			// Recheck the exact read under current credentials; never export the recheck's data silently.
+			const fresh = await loadOperationalTaskReport(current, controller.signal);
+			if (controller.signal.aborted) return;
+			if (!sameTaskExportScope(data, fresh)) {
+				setResult({ request: current, revision, data: fresh });
+				setExportStatus({
+					request: current,
+					revision,
+					note: "تغيّر التقرير أثناء التحقق. راجع الأرقام المحدّثة ثم أعد التصدير.",
+				});
+				return;
+			}
+			const doc = taskExportDocument(data, station.name);
+			if (format === "csv")
+				downloadCsv(doc.fileName, taskExportRows(data, station.name));
+			else await exportDocument(doc, "pdf");
+			if (!controller.signal.aborted) setExportStatus(undefined);
+		} catch (failure) {
+			if (controller.signal.aborted) return;
+			if (
+				failure instanceof ApiError &&
+				[401, 403, 404].includes(failure.status)
+			) {
+				setResult({
+					request: current,
+					revision,
+					error: "لم يعد التقرير متاحًا بهذا الحساب. لم يُصدّر شيء.",
+				});
+				setExportStatus(undefined);
+			} else
+				setExportStatus({
+					request: current,
+					revision,
+					note: "تعذّر التحقق من التقرير قبل التصدير. أعد المحاولة.",
+				});
+		} finally {
+			if (exportController.current === controller)
+				exportController.current = null;
+		}
+	}
+
 	function change(fieldName: keyof TaskReportFilter, value: string) {
 		setDraft((prev) => ({ ...prev, [fieldName]: value }));
 		setValidation("");
@@ -108,7 +178,7 @@ export function OperationalTaskReport({
 	return (
 		<section
 			aria-labelledby={heading}
-			className="mb-4 space-y-3 rounded-xl border border-slate-200 bg-white p-4"
+			className="no-print mb-4 space-y-3 rounded-xl border border-slate-200 bg-white p-4"
 		>
 			<h2 id={heading} className="text-sm font-bold text-slate-900">
 				تشغيل المهام حسب المحطة
@@ -192,7 +262,41 @@ export function OperationalTaskReport({
 				</p>
 			)}
 			{data && station && (
-				<TaskReportResults data={data} stationName={station.name} />
+				<>
+					<div
+						className="flex flex-wrap items-center gap-2"
+						role="group"
+						aria-label="تصدير تقرير المهام الحالي"
+					>
+						<button
+							type="button"
+							disabled={access?.checking}
+							onClick={() => void exportReport("csv")}
+							className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60"
+						>
+							تصدير تقرير المهام CSV
+						</button>
+						<button
+							type="button"
+							disabled={access?.checking}
+							onClick={() => void exportReport("print")}
+							className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60"
+						>
+							معاينة طباعة تقرير المهام
+						</button>
+						{access?.checking && (
+							<p role="status" className="text-sm text-slate-600">
+								جارٍ التحقق من التقرير قبل التصدير…
+							</p>
+						)}
+						{access?.note && (
+							<p role="status" className="text-sm text-slate-700">
+								{access.note}
+							</p>
+						)}
+					</div>
+					<TaskReportResults data={data} stationName={station.name} />
+				</>
 			)}
 		</section>
 	);
@@ -286,7 +390,7 @@ function TaskReportResults({
 											key={flag}
 											className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-800"
 										>
-											{flagLabels[flag]}
+											{taskExceptionLabels[flag]}
 										</span>
 									))}
 									{row.stageEnteredAt && (
