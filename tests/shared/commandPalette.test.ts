@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { matchScreens, pushRecent, sanitizeRecent, screenPermission, type RecentEntry } from '../../src/shared/commandPalette';
 
-const entry = (id: string, kind: RecentEntry['kind'] = 'news'): RecentEntry => ({ kind, id, title: `عنوان ${id}`, openedAt: '2026-10-27T10:00:00.000Z' });
+const entry = (id: string, kind: RecentEntry['kind'] = 'news'): RecentEntry => ({ kind, id });
 
 describe('recently opened records', () => {
   it('moves a reopened record to the front without duplicating it and caps the list', () => {

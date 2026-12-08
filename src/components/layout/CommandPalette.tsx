@@ -6,8 +6,9 @@ import { NewsItem, Program, Episode, Guest, User } from '../../types';
 import { statusLabel } from '../../shared/labels';
 import { useLiveData } from '../../hooks/useLiveData';
 import { RbacService } from '../../services/rbacService';
-import { clearRecent, loadRecent, rememberRecent } from '../../services/recentItems';
-import { matchScreens, QUICK_SCREENS, type RecentEntry, type RecentKind } from '../../shared/commandPalette';
+import { clearRecent, loadRecent, recentScopeKey } from '../../services/recentItems';
+import { currentRecentTitle } from '../../services/recentRecordAccess';
+import { matchScreens, QUICK_SCREENS, type RecentEntry, type RecentKind, visibleRecent } from '../../shared/commandPalette';
 import { matchesQuery } from '../../shared/search';
 import { buildVocabulary, completeQuery, didYouMean, matchingRecentSearches, FEW_RESULTS } from '../../shared/arabicSearch';
 import { bulletinKindName, BULLETIN_STATUSES } from '../../shared/bulletins';
@@ -37,6 +38,7 @@ interface CommandPaletteProps {
   episodes?: Episode[];
   guests?: Guest[];
   currentUser?: User;
+  recentDatabaseId?: string | null;
 }
 
 interface Result {
@@ -67,19 +69,6 @@ const KIND_LOOK: Record<RecentKind, { icon: React.ElementType; label: string }> 
 const RESULT_GROUPS = ['الأخبار', 'النشرات', 'التكليفات', 'البرامج', 'الحلقات', 'الضيوف', 'المهام', 'ملاحظاتي', 'مهامي الشخصية', 'الوسائط', 'مجلدات الوسائط'];
 const RESULT_FORMS = { one: 'نتيجة واحدة', two: 'نتيجتان', few: 'نتائج', many: 'نتيجة' };
 
-/** Current title of a remembered record, or null when it was deleted since. */
-function currentTitle(entry: RecentEntry): string | null {
-  switch (entry.kind) {
-    case 'news': return ApiService.getNewsById(entry.id)?.title ?? null;
-    case 'program': return ApiService.getProgramById(entry.id)?.name ?? null;
-    case 'episode': return ApiService.getEpisodeById(entry.id)?.title ?? null;
-    case 'guest': return ApiService.getGuests().find((g) => g.id === entry.id)?.fullName ?? null;
-    case 'task': return ApiService.getTasks().find((t) => t.id === entry.id)?.title ?? null;
-    case 'bulletin': return ApiService.getBulletins().find((b) => b.id === entry.id)?.title ?? null;
-    case 'card': return ApiService.getCard(entry.id)?.title ?? null;
-  }
-}
-
 /**
  * Unified search (Ctrl+K) as an accessible dialog: a combobox with a listbox of results.
  * ↑/↓ move, Enter opens, Escape closes from anywhere inside, and focus stays in the dialog.
@@ -98,6 +87,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenLink,
   onQuickCreateNews,
   currentUser,
+  recentDatabaseId = null,
 }) => {
   const [query, setQuery] = useState('');
   // The box stays responsive while a large archive is searched: results follow the typing.
@@ -110,7 +100,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const openerRef = useRef<HTMLElement | null>(null);
   const dataVersion = useLiveData(['news', 'programs', 'episodes', 'guests', 'tasks', 'bulletins', 'productionCards', 'personalNotes', 'personalTasks', 'media', 'mediaFolders', 'settings']);
   const userId = currentUser?.id || '';
-  const [recent, setRecent] = useState<RecentEntry[]>([]);
+  const recentKey = recentScopeKey({ userId, databaseId: recentDatabaseId });
+  const [recent, setRecent] = useState<{ owner: string | null; entries: RecentEntry[] }>({ owner: null, entries: [] });
+  useEffect(() => {
+    if (!isOpen || !recentKey) return;
+    const refresh = () => setRecent({ owner: recentKey, entries: loadRecent({ userId, databaseId: recentDatabaseId }) });
+    refresh();
+    const onStorage = (event: StorageEvent) => { if (event.key === recentKey || event.key === null) refresh(); };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [isOpen, recentKey, recentDatabaseId, userId]);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const hasQuery = !!searchTerm.trim();
   // The newsroom's own words, for suggestions and «هل تقصد»; built once per data change, on first use.
@@ -139,7 +138,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     setQuery('');
     setActive(0);
     setGroupFilter('');
-    setRecent(userId ? loadRecent(userId) : []);
     setRecentSearches(loadRecentSearches(userId, 'global'));
     const t = setTimeout(() => inputRef.current?.focus(), 30);
     const escape = (event: KeyboardEvent) => {
@@ -157,10 +155,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const openLink = onOpenLink || (() => {});
     const openers: Record<RecentKind, (id: string) => void> = {
       news: onSelectNews, program: onSelectProgram, episode: onSelectEpisode, guest: onSelectGuest, task: onSelectTask,
-      bulletin: (id) => openLink(`/bulletins/${id}`), card: (id) => openLink(`/cards/${id}`),
+      bulletin: (id) => openLink(`/bulletins/${encodeURIComponent(id)}`), card: (id) => openLink(`/cards/${encodeURIComponent(id)}`),
     };
-    const pick = (kind: RecentKind, id: string, title: string) => () => {
-      if (userId) rememberRecent(userId, { kind, id, title });
+    const pick = (kind: RecentKind, id: string) => () => {
       if (userId && searchTerm.trim()) rememberSearch(userId, 'global', searchTerm);
       openers[kind](id);
       onClose();
@@ -185,13 +182,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       : [];
 
     if (!searchTerm.trim()) {
-      const recentResults = recent.flatMap((entry): Result[] => {
-        const sourceScreen = { news: 'news', program: 'programs', episode: 'episodes', guest: 'guests', task: 'tasks', bulletin: 'bulletins', card: 'cards' }[entry.kind];
-        if (currentUser && !RbacService.canOpenScreen(currentUser, sourceScreen)) return [];
-        const title = currentTitle(entry);
-        if (title == null) return [];
+      const recentResults = visibleRecent(recent.owner === recentKey ? recent.entries : [],
+        entry => currentRecentTitle(entry, currentUser, recentDatabaseId)).map((entry): Result => {
         const look = KIND_LOOK[entry.kind];
-        return [{ key: `r-${entry.kind}-${entry.id}`, group: RECENT_GROUP, icon: History, title, meta: look.label, open: pick(entry.kind, entry.id, title) }];
+        return { key: `r-${entry.kind}-${entry.id}`, group: RECENT_GROUP, icon: History, title: entry.title, meta: look.label, open: () => {
+          // A permission change can arrive while the launcher is open.
+          if (currentRecentTitle(entry, currentUser, recentDatabaseId) !== null) pick(entry.kind, entry.id)();
+        } };
       });
       return [...recentResults, ...actions, ...screens];
     }
@@ -210,18 +207,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }
     }
     return [
-      ...(canOpen('news') ? r.news : []).map((n) => ({ key: `n-${n.id}`, group: 'الأخبار', icon: FileText, title: n.title, meta: n.summary, badge: statusLabel(n.status, 'news'), news: n, open: pick('news', n.id, n.title) })),
-      ...bulletins.map((b) => ({ key: `b-${b.id}`, group: 'النشرات', icon: ListVideo, title: b.title, meta: [bulletinKindName(b.kind, ApiService.getSettings()), `${b.date} ${b.startTime}`, b.editorName && `المحرر: ${b.editorName}`].filter(Boolean).join(' · '), badge: BULLETIN_STATUSES.find((x) => x.id === b.status)?.name, open: pick('bulletin', b.id, b.title) })),
-      ...cards.map((c) => ({ key: `c-${c.id}`, group: 'التكليفات', icon: ClipboardList, title: c.title, meta: [cardKindName(c.kind), c.ownerName && `المسؤول: ${c.ownerName}`, c.brief].filter(Boolean).join(' · '), badge: CARD_STATUSES.find((x) => x.id === c.status)?.name, open: pick('card', c.id, c.title) })),
-      ...(canOpen('programs') ? r.programs : []).map((p) => ({ key: `p-${p.id}`, group: 'البرامج', icon: Tv, title: p.name, meta: [p.presenterName && `تقديم: ${p.presenterName}`, p.producerName && `إنتاج: ${p.producerName}`].filter(Boolean).join(' · '), open: pick('program', p.id, p.name) })),
-      ...(canOpen('episodes') ? r.episodes : []).map((e) => ({ key: `e-${e.id}`, group: 'الحلقات', icon: Video, title: e.title, meta: `${e.programName} · حلقة ${e.episodeNumber} · ${e.broadcastDate || ''}`, badge: statusLabel(e.status, 'episode'), open: pick('episode', e.id, e.title) })),
-      ...(canOpen('guests') ? r.guests : []).map((g) => ({ key: `g-${g.id}`, group: 'الضيوف', icon: Users, title: g.fullName, meta: [g.jobTitle, g.organization].filter(Boolean).join(' — '), open: pick('guest', g.id, g.fullName) })),
-      ...(canOpen('tasks') ? r.tasks : []).map((t) => ({ key: `t-${t.id}`, group: 'المهام', icon: CheckSquare, title: t.title, meta: t.assigneeName || t.assignedToName ? `المسند إليه: ${t.assigneeName || t.assignedToName}` : 'غير مسندة', badge: statusLabel(t.status, 'task'), open: pick('task', t.id, t.title) })),
+      ...(canOpen('news') ? r.news : []).map((n) => ({ key: `n-${n.id}`, group: 'الأخبار', icon: FileText, title: n.title, meta: n.summary, badge: statusLabel(n.status, 'news'), news: n, open: pick('news', n.id) })),
+      ...bulletins.map((b) => ({ key: `b-${b.id}`, group: 'النشرات', icon: ListVideo, title: b.title, meta: [bulletinKindName(b.kind, ApiService.getSettings()), `${b.date} ${b.startTime}`, b.editorName && `المحرر: ${b.editorName}`].filter(Boolean).join(' · '), badge: BULLETIN_STATUSES.find((x) => x.id === b.status)?.name, open: pick('bulletin', b.id) })),
+      ...cards.map((c) => ({ key: `c-${c.id}`, group: 'التكليفات', icon: ClipboardList, title: c.title, meta: [cardKindName(c.kind), c.ownerName && `المسؤول: ${c.ownerName}`, c.brief].filter(Boolean).join(' · '), badge: CARD_STATUSES.find((x) => x.id === c.status)?.name, open: pick('card', c.id) })),
+      ...(canOpen('programs') ? r.programs : []).map((p) => ({ key: `p-${p.id}`, group: 'البرامج', icon: Tv, title: p.name, meta: [p.presenterName && `تقديم: ${p.presenterName}`, p.producerName && `إنتاج: ${p.producerName}`].filter(Boolean).join(' · '), open: pick('program', p.id) })),
+      ...(canOpen('episodes') ? r.episodes : []).map((e) => ({ key: `e-${e.id}`, group: 'الحلقات', icon: Video, title: e.title, meta: `${e.programName} · حلقة ${e.episodeNumber} · ${e.broadcastDate || ''}`, badge: statusLabel(e.status, 'episode'), open: pick('episode', e.id) })),
+      ...(canOpen('guests') ? r.guests : []).map((g) => ({ key: `g-${g.id}`, group: 'الضيوف', icon: Users, title: g.fullName, meta: [g.jobTitle, g.organization].filter(Boolean).join(' — '), open: pick('guest', g.id) })),
+      ...(canOpen('tasks') ? r.tasks : []).map((t) => ({ key: `t-${t.id}`, group: 'المهام', icon: CheckSquare, title: t.title, meta: t.assigneeName || t.assignedToName ? `المسند إليه: ${t.assigneeName || t.assignedToName}` : 'غير مسندة', badge: statusLabel(t.status, 'task'), open: pick('task', t.id) })),
       ...extra,
       ...actions,
       ...screens,
     ];
-  }, [searchTerm, dataVersion, recent, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
+  }, [searchTerm, dataVersion, recent, recentKey, recentDatabaseId, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
 
   const recordCount = results.filter((r) => RESULT_GROUPS.includes(r.group)).length;
   // «هل تقصد»: only when the records found are few, and only when the correction finds more.
@@ -337,6 +334,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </div>
         )}
         <div className="p-2 overflow-y-auto overscroll-contain min-h-0 flex-1">
+          {!query.trim() && userId && !visibleResults.some(result => result.group === RECENT_GROUP) && (
+            <p role="status" className="px-2 pb-2 text-2xs text-slate-600">
+              {!recentKey || recent.owner !== recentKey ? 'جارٍ التحقق من السجلات الأخيرة…' : 'لا توجد سجلات مفتوحة حديثًا في هذه المساحة.'}
+            </p>
+          )}
           {!query.trim() && visibleResults.length === 0 ? (
             <p className="p-8 text-center text-slate-500 text-xs">اكتب كلمة للبحث في المنظومة الإخبارية كلها</p>
           ) : visibleResults.length === 0 ? (
@@ -358,7 +360,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       <li role="presentation" className="text-2xs font-bold text-slate-500 mt-2 mb-1 px-2 flex items-center justify-between gap-2">
                         <span>{header}</span>
                         {header === RECENT_GROUP && (
-                          <button type="button" onClick={() => { clearRecent(userId); setRecent([]); inputRef.current?.focus(); }} className="min-h-8 px-2 rounded-md text-2xs font-semibold text-blue-700 hover:bg-blue-50">
+                          <button type="button" onClick={() => { clearRecent({ userId, databaseId: recentDatabaseId }); setRecent({ owner: recentKey, entries: [] }); inputRef.current?.focus(); }} className="min-h-8 px-2 rounded-md text-2xs font-semibold text-blue-700 hover:bg-blue-50">
                             مسح السجل
                           </button>
                         )}

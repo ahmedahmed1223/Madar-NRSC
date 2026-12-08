@@ -1,3 +1,7 @@
+import { rememberRecent } from './services/recentItems';
+import { currentRecentTitle } from './services/recentRecordAccess';
+import { recentRefForScreen } from './shared/commandPalette';
+import { useLiveData } from './hooks/useLiveData';
 import { useChatPresenceHeartbeat } from './hooks/useChatPresence';
 import { AnnouncementAlertHost } from './components/announcements/AnnouncementAlertHost';
 import { useCollection } from './hooks/useCollection';
@@ -973,6 +977,19 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     apiService.getCards().some((card) => cardProductionAssignment(card, currentUser.id) === assignedProduction));
   const activeProgram = selectedProgramId ? programs.find((p) => p.id === selectedProgramId) : programs[0];
 
+  // Deep-linked records can arrive after navigation, e.g. via loadReferences().
+  useLiveData(['bulletins', 'productionCards']);
+  const recentRoute = screenAllowed ? recentRefForScreen(activeNav,
+    activeNav === 'news-editor' ? editorNewsItem?.id : activeNav === 'episode-workspace' ? activeEpisode?.id :
+      activeNav === 'program-detail' ? selectedProgramId : activeNav === 'bulletins' ? activeBulletinId : focusId) : null;
+  const recentKind = recentRoute?.kind;
+  const recentId = recentRoute?.id;
+  const recentAuthorized = recentRoute ? currentRecentTitle(recentRoute, currentUser, draftDatabase) !== null : false;
+  useEffect(() => {
+    if (!recentAuthorized || !recentKind || !recentId || dataStore.workspaceDatabase(currentUser.id) !== draftDatabase) return;
+    rememberRecent({ userId: currentUser.id, databaseId: draftDatabase }, { kind: recentKind, id: recentId });
+  }, [recentAuthorized, recentKind, recentId, currentUser.id, draftDatabase]);
+
   if (activeNav === 'wallboard' && screenAllowed) {
     return <ViewErrorBoundary key={activeNav}><Suspense fallback={<p role="status">جارٍ تحميل شاشة غرفة الأخبار…</p>}><WallboardView /></Suspense></ViewErrorBoundary>;
   }
@@ -1604,6 +1621,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         onSelectGuest={() => openLink('/guests')}
         onSelectTask={(taskId) => openLink(`/tasks/${encodeURIComponent(taskId)}`)}
         currentUser={currentUser}
+        recentDatabaseId={draftDatabase}
       />
 
       {/* Global Toast Notifications */}

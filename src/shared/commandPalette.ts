@@ -1,4 +1,5 @@
 import { matchesQuery } from './search';
+import { ENTITY_ID_PATTERN } from './collections';
 
 /**
  * Quick-access data for the unified search (Ctrl+K): records the user opened recently, and the
@@ -10,9 +11,6 @@ export type RecentKind = 'news' | 'program' | 'episode' | 'guest' | 'task' | 'bu
 export interface RecentEntry {
   kind: RecentKind;
   id: string;
-  title: string;
-  /** ISO time it was last opened from the search. */
-  openedAt: string;
 }
 
 export const RECENT_LIMIT = 8;
@@ -20,7 +18,7 @@ const KINDS: RecentKind[] = ['news', 'program', 'episode', 'guest', 'task', 'bul
 
 /** Moves an entry to the front (replacing an older copy of the same record) and caps the list. */
 export function pushRecent(list: RecentEntry[], entry: RecentEntry, limit = RECENT_LIMIT): RecentEntry[] {
-  return [entry, ...list.filter((e) => !(e.kind === entry.kind && e.id === entry.id))].slice(0, limit);
+  return sanitizeRecent([entry, ...list], limit);
 }
 
 /** Accepts only well-formed entries, so a corrupted or older browser value never breaks the dialog. */
@@ -30,15 +28,37 @@ export function sanitizeRecent(value: unknown, limit = RECENT_LIMIT): RecentEntr
   const out: RecentEntry[] = [];
   for (const raw of value) {
     if (!raw || typeof raw !== 'object') continue;
-    const { kind, id, title, openedAt } = raw as Record<string, unknown>;
-    if (!KINDS.includes(kind as RecentKind) || typeof id !== 'string' || !id || typeof title !== 'string') continue;
+    const { kind, id } = raw as Record<string, unknown>;
+    if (!KINDS.includes(kind as RecentKind) || !recentRecordId(id)) continue;
     const key = `${kind}:${id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ kind: kind as RecentKind, id, title: title.slice(0, 300), openedAt: typeof openedAt === 'string' ? openedAt : '' });
+    out.push({ kind: kind as RecentKind, id });
     if (out.length >= limit) break;
   }
   return out;
+}
+
+function recentRecordId(id: unknown): id is string {
+  return typeof id === 'string' && ENTITY_ID_PATTERN.test(id) && id !== 'new' && !id.startsWith('assign:') && !id.startsWith('draft-');
+}
+
+const RECENT_ROUTE_KINDS: Partial<Record<string, RecentKind>> = {
+  'news-editor': 'news', 'program-detail': 'program', 'episode-workspace': 'episode',
+  tasks: 'task', bulletins: 'bulletin', cards: 'card',
+};
+
+/** Only settled record screens are tracked. In-app actions and routes with no record are not. */
+export function recentRefForScreen(screen: string, id: unknown): RecentEntry | null {
+  const kind = Object.hasOwn(RECENT_ROUTE_KINDS, screen) ? RECENT_ROUTE_KINDS[screen] : undefined;
+  return kind && recentRecordId(id) ? { kind, id } : null;
+}
+
+export function visibleRecent(entries: RecentEntry[], currentTitle: (entry: RecentEntry) => string | null) {
+  return entries.flatMap(entry => {
+    const title = currentTitle(entry);
+    return title === null ? [] : [{ ...entry, title }];
+  });
 }
 
 export interface QuickScreen {
