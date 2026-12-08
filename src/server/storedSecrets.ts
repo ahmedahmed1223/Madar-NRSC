@@ -2,7 +2,10 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { TransferStore } from './databaseTransfer';
 
 export const storedSecretKeyFormat = /^[a-f0-9]{64}$/i;
+export const AI_VAULT_CREDENTIALS = 'integrations.aiGateway.credentials.v1';
 const protectedMetaKeys = ['storage.dropbox.credentials', 'storage.gdrive.credentials', 'storage.destinations.accounts', 'vapid_keys', 'integrations.cg.credentials', 'integrations.mediaArchive.credentials', 'offline_air_signing_key'];
+export const mutateAiVaultEnvelope = Symbol('mutateAiVaultEnvelope');
+const AI_VAULT_AAD = 'vault:aiGateway:credentials:v1';
 const prefix = 'enc:v1:';
 
 export interface StoredSecretsOptions {
@@ -36,11 +39,24 @@ export class StoredSecrets {
   get encrypted(): boolean { return this.key !== undefined; }
 
   encodeMeta(key: string, value: string) {
+    if (key === AI_VAULT_CREDENTIALS) throw new Error('Reserved metadata key');
     return protectedMetaKeys.includes(key) ? this.encode(`meta:${key}`, value) : value;
   }
 
   decodeMeta(key: string, value: string) {
+    if (key === AI_VAULT_CREDENTIALS) throw new Error('Reserved metadata key');
     return protectedMetaKeys.includes(key) ? this.decode(`meta:${key}`, value).value : value;
+  }
+
+  sealAiVault(value: string) {
+    if (!this.encrypted) throw new StoredSecretConfigurationError();
+    if (!value) throw new Error('Missing AI vault envelope');
+    return this.encode(AI_VAULT_AAD, value);
+  }
+
+  openAiVault(value: string) {
+    if (!value.startsWith(prefix)) throw new Error('Invalid encrypted AI vault envelope');
+    return this.decode(AI_VAULT_AAD, value);
   }
 
   encodeTotp(userId: string, value: string | null) {
@@ -92,6 +108,15 @@ export class StoredSecrets {
         const decoded = this.decode(`meta:${key}`, value);
         if (!verifyOnly && decoded.renew) {
           setMeta.run(this.encodeMeta(key, decoded.value), key);
+          changed = true;
+        }
+      }
+      // Keep this key out of the generic decryption list; backups carry the raw ciphertext.
+      const vault = database.prepare('SELECT value FROM meta WHERE key = ?').all(AI_VAULT_CREDENTIALS)[0] as { value: string } | undefined;
+      if (vault) {
+        const decoded = this.openAiVault(vault.value);
+        if (!verifyOnly && decoded.renew) {
+          setMeta.run(this.sealAiVault(decoded.value), AI_VAULT_CREDENTIALS);
           changed = true;
         }
       }

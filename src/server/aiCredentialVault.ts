@@ -1,0 +1,123 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { currentBusinessActor,type AuthContext } from './auth';
+import { recordAuditEntry } from './businessAudit';
+import { AI_PROVIDERS,type AiProvider } from './config';
+import type { NewsroomDatabase } from './db';
+import { AI_VAULT_CREDENTIALS,mutateAiVaultEnvelope } from './storedSecrets';
+
+export { AI_VAULT_CREDENTIALS };
+export const AI_VAULT_REGISTRY='integrations.aiGateway.credentialRegistry.v1';
+const MAX_PROFILES=64;
+const PROFILE_ID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const TOKEN=/^[a-f0-9]{64}$/;
+type Binding={userId:string;sessionId:string;databaseId:string};
+type Action='create'|'rotate'|'revoke';
+type Grant=(actor:AuthContext,action:'inspect'|Action)=>boolean;
+type Profile={id:string;provider:AiProvider;state:'active'|'revoked';revision:number;updatedAt:string};
+type Registry={dbId:string;revision:number;profiles:Profile[]};
+type Envelope={dbId:string;revision:number;secrets:Record<string,string>};
+type Input=({action:'create';provider:AiProvider;secret:string}|{action:'rotate';id:string;secret:string}|{action:'revoke';id:string}) & {expectedVersion:string};
+type Failure='forbidden'|'invalid'|'stale'|'not-found'|'encryption-required'|'unavailable'|'capacity';
+type Result={kind:'ready';version:string;profiles:Profile[];storageEncryption:boolean}|{kind:Failure};
+class Rejected extends Error {constructor(readonly kind:Failure){super('AI vault operation rejected');}}
+const abort=(kind:Failure):never=>{throw new Rejected(kind);};
+const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
+const provider=(value:unknown):value is AiProvider=>AI_PROVIDERS.some(item=>item===value);
+const validSecret=(value:unknown):value is string=>typeof value==='string'&&/^[\x21-\x7e]{8,512}$/.test(value);
+const revision=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<Number.MAX_SAFE_INTEGER;
+const timestamp=(value:unknown):value is string=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)&&Number.isFinite(Date.parse(value));
+function registry(raw:string|null,dbId:string):Registry {
+  if(raw===null)return {dbId,revision:0,profiles:[]};
+  const obj=JSON.parse(raw);
+  if(!object(obj)||obj.dbId!==dbId||!revision(obj.revision)||!Array.isArray(obj.profiles)||obj.profiles.length>MAX_PROFILES) return abort('unavailable');
+  const seen=new Set<string>();
+  const profiles=obj.profiles.map((item):Profile=>{
+    if(!object(item)||typeof item.id!=='string'||!PROFILE_ID.test(item.id)||seen.has(item.id)||!provider(item.provider)||
+       (item.state!=='active'&&item.state!=='revoked')||!revision(item.revision)||!item.revision||!timestamp(item.updatedAt))return abort('unavailable');
+    seen.add(item.id);
+    return {id:item.id,provider:item.provider,state:item.state,revision:item.revision,updatedAt:item.updatedAt};
+  });
+  return {dbId,revision:obj.revision,profiles};
+}
+function envelope(raw:string|null,state:Registry):Envelope {
+  if(raw===null&&state.revision===0&&state.profiles.length===0)return {dbId:state.dbId,revision:0,secrets:{}};
+  if(!raw)return abort('unavailable');
+  const entry=JSON.parse(raw);
+  if(!object(entry)||entry.dbId!==state.dbId||entry.revision!==state.revision||!object(entry.secrets))return abort('unavailable');
+  const active=new Set(state.profiles.filter(p=>p.state==='active').map(p=>p.id));
+  const entries=Object.entries(entry.secrets);
+  if(entries.length!==active.size||entries.some(([id,key])=>!active.has(id)||!validSecret(key)))return abort('unavailable');
+  return {dbId:state.dbId,revision:state.revision,secrets:Object.fromEntries(entries) as Record<string,string>};
+}
+function authorized(db:NewsroomDatabase,binding:Binding,grant:Grant|undefined,action:'inspect'|Action,lock=false) {
+  if(!grant||!binding.userId||!binding.sessionId||!binding.databaseId||db.getMeta('db_id')!==binding.databaseId)return abort('forbidden');
+  const current=currentBusinessActor(db,binding,lock);
+  if(!current||(current.user.role!=='ADMIN'&&current.user.role!=='SUPER_ADMIN')||!current.can('system.settings')||
+    grant(current,action)!==true)return abort('forbidden');
+  return current;
+}
+function version(db:NewsroomDatabase,state:Registry) {
+  // Restore preserves logical installation ID and can roll the local counter back;
+  // the repository's tombstone floor is raised on restore to fence old views.
+  return createHash('sha256').update(JSON.stringify([state.dbId,db.tombstoneFloor(),state.revision])).digest('hex');
+}
+function project(db:NewsroomDatabase,state:Registry):Result {
+  return {kind:'ready',version:version(db,state),profiles:state.profiles,storageEncryption:db.hasStoredSecretsEncryption()};
+}
+function parseInput(raw:unknown):Input {
+  if(!object(raw)||typeof raw.expectedVersion!=='string'||!TOKEN.test(raw.expectedVersion))return abort('invalid');
+  const {action,expectedVersion}=raw;
+  const keys=Object.keys(raw);
+  if(action==='create'&&keys.every(key=>['action','expectedVersion','provider','secret'].includes(key))&&provider(raw.provider)&&validSecret(raw.secret))
+    return {action,expectedVersion,provider:raw.provider,secret:raw.secret};
+  if(typeof raw.id!=='string'||!PROFILE_ID.test(raw.id))return abort('invalid');
+  if(action==='rotate'&&keys.every(key=>['action','expectedVersion','id','secret'].includes(key))&&validSecret(raw.secret))
+    return {action,expectedVersion,id:raw.id,secret:raw.secret};
+  if(action==='revoke'&&keys.every(key=>['action','expectedVersion','id'].includes(key)))return {action,expectedVersion,id:raw.id};
+  return abort('invalid');
+}
+const errorResult=(err:unknown):Result=>({kind:err instanceof Rejected?err.kind:'unavailable'});
+
+/** Unmounted metadata view; never reads or decrypts the separate credential envelope. */
+export function readAiVaultMetadata(db:NewsroomDatabase,binding:Binding,grant:Grant|undefined):Result {
+  try {
+    authorized(db,binding,grant,'inspect');
+    return project(db,registry(db.getMeta(AI_VAULT_REGISTRY),binding.databaseId));
+  } catch(err){return errorResult(err);}
+}
+
+/** Unmounted internal entry point. The grant is server code, action-specific, not user input or an automation rule.
+ * Secrets are consumed only inside an existing transaction and never returned, logged or used for network requests.
+ */
+export function changeAiVault(db:NewsroomDatabase,binding:Binding,grant:Grant|undefined,raw:unknown):Result {
+  const action=object(raw)&&(raw.action==='create'||raw.action==='rotate'||raw.action==='revoke')?raw.action:null;
+  try {
+    return db.transaction(()=>{
+      const actor=authorized(db,binding,grant,action??'inspect',true);
+      if(!action)return abort('invalid');
+      if(!db.hasStoredSecretsEncryption())return abort('encryption-required');
+      const input=parseInput(raw);
+      const initial=registry(db.getMeta(AI_VAULT_REGISTRY),binding.databaseId);
+      if(version(db,initial)!==input.expectedVersion)return abort('stale');
+      const locked=registry(db.lockMeta(AI_VAULT_REGISTRY,JSON.stringify(initial)),binding.databaseId);
+      if(version(db,locked)!==input.expectedVersion)return abort('stale');
+      const id=input.action==='create'?randomUUID():input.id;
+      const prior=locked.profiles.find(p=>p.id===id);
+      if(input.action==='create'&&locked.profiles.length>=MAX_PROFILES)return abort('capacity');
+      if(input.action!=='create'&&(!prior||prior.state!=='active'))return abort('not-found');
+      if(!revision(locked.revision+1)||!revision((prior?.revision??0)+1))return abort('unavailable');
+      const profile:Profile={id,provider:input.action==='create'?input.provider:prior!.provider,
+        state:input.action==='revoke'?'revoked':'active',revision:(prior?.revision??0)+1,updatedAt:new Date().toISOString()};
+      const next:Registry={dbId:locked.dbId,revision:locked.revision+1,
+        profiles:prior?locked.profiles.map(p=>p.id===id?profile:p):[...locked.profiles,profile]};
+      db[mutateAiVaultEnvelope](plain=>{
+        const secrets=envelope(plain,locked);
+        if(input.action==='revoke')delete secrets.secrets[id];else secrets.secrets[id]=input.secret;
+        return JSON.stringify({...secrets,revision:next.revision});
+      });
+      db.setMeta(AI_VAULT_REGISTRY,JSON.stringify(next));
+      recordAuditEntry(db,actor.user,'AI_CREDENTIAL_'+input.action.toUpperCase(),'aiCredentialProfile',id,'INFO','تغيير إداري على مرجع اتصال الذكاء الاصطناعي');
+      return project(db,next);
+    });
+  } catch(err){return errorResult(err);}
+}

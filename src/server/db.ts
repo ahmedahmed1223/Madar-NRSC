@@ -31,7 +31,7 @@ import { initializePostgresSchema } from './postgres/schema';
 import { applySqliteMigrations, openSqliteDatabase } from './sqliteDatabase';
 import { rankPostgresArchive, rankPostgresArchiveAsync, rebuildPostgresArchive, updatePostgresArchiveEntry } from './postgresArchive';
 import { postgresStorageStats } from './postgresStats';
-import { StoredSecrets, type StoredSecretsOptions } from './storedSecrets';
+import { AI_VAULT_CREDENTIALS, mutateAiVaultEnvelope, StoredSecrets, type StoredSecretsOptions } from './storedSecrets';
 import { withPrimaryBackupStaging } from './primaryBackupStorage';
 import { readConsoleQuery } from './sqlConsole';
 
@@ -482,16 +482,22 @@ export class NewsroomDatabase {
     const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
     const rows = this.db.prepare('SELECT key, value FROM meta WHERE key >= ? AND key < ?')
       .all(prefix, end) as { key: string; value: string }[];
-    return rows.map(row => ({ key: row.key, value: this.storedSecrets.decodeMeta(row.key, row.value) }));
+    return rows.filter(row => row.key !== AI_VAULT_CREDENTIALS)
+      .map(row => ({ key: row.key, value: this.storedSecrets.decodeMeta(row.key, row.value) }));
   }
 
   getMeta(key: string): string | null {
+    if (key === AI_VAULT_CREDENTIALS) return null;
     const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
     return row ? this.storedSecrets.decodeMeta(key, row.value) : null;
   }
 
   /** Read metadata while holding its write lock until the surrounding transaction ends. */
   lockMeta(key: string, initialValue?: string): string | null {
+    if (key === AI_VAULT_CREDENTIALS) {
+      if (initialValue !== undefined) throw new Error('Reserved metadata key');
+      return null;
+    }
     const row = (initialValue === undefined
       ? this.db.prepare('UPDATE meta SET value = value WHERE key = ? RETURNING value').get(key)
       : this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = meta.value RETURNING value')
@@ -504,7 +510,17 @@ export class NewsroomDatabase {
       .run(key, this.storedSecrets.encodeMeta(key, value));
   }
 
+  /** Vault-only capability. The caller must already hold the paired registry lock in its transaction. */
+  [mutateAiVaultEnvelope](replace: (plain: string | null) => string): void {
+    if (!this.transactionDepth) throw new Error('AI vault writes require a transaction');
+    const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(AI_VAULT_CREDENTIALS) as { value: string } | undefined;
+    const next = replace(row ? this.storedSecrets.openAiVault(row.value).value : null);
+    this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(AI_VAULT_CREDENTIALS, this.storedSecrets.sealAiVault(next));
+  }
+
   pruneExpiringMetadata(prefix: string, now: string) {
+    if (AI_VAULT_CREDENTIALS.startsWith(prefix)) throw new Error('Reserved metadata prefix');
     if (this.db instanceof PostgresDatabase) {
       this.db.query(`DELETE FROM meta WHERE left(key, length($1)) = $1 AND
         CASE WHEN left(key, length($1)) = $1 THEN value::jsonb ->> 'expiresAt' END <= $2`, [prefix, now]);
