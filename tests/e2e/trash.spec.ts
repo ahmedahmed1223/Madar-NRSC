@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { openNav, openSettingsSection, signIn } from './helpers';
+import type { Guest, Program } from '../../src/types';
 
 test('administrator opens distinct program and guest bins and restores their records', async ({ browser }) => {
   const admin = await signIn(browser, 'admin@akhbar.tv');
@@ -14,17 +15,31 @@ test('administrator opens distinct program and guest bins and restores their rec
   const readCollections = async () => (await (await page.request.get('/api/v1/data')).json()).collections;
 
   try {
-    const original = await readCollections();
-    const entries = fixtures.map(({ collection, id, field, title }) => ({
-      c: collection, id, op: 'upsert', d: { ...original[collection][0].d, id, [field]: title },
-    }));
+    // Create through the current contract. Old seeded programs can retain grandfathered
+    // presenter and studio values that are correctly refused on a new program.
+    const createdAt = new Date().toISOString();
+    const entries = fixtures.map(({ collection, id, title }) => {
+      const d: Program | Guest = collection === 'programs' ? {
+        id, name: title, shortName: title, description: '', coverImageUrl: '', typeId: 'pt-2',
+        presenterAssignment: 'LATER', presenterId: '', presenterName: '',
+        producerAssignment: 'LATER', producerId: '', producerName: '',
+        studioAssignment: 'LATER', studioName: '', teamMembers: [], broadcastDays: [],
+        broadcastTime: '', durationMinutes: 30, channelName: '', status: 'ACTIVE', createdAt,
+      } : {
+        id, fullName: title, avatarUrl: '/avatar.svg', organization: '', jobTitle: '',
+        specialty: '', phone: '', email: '', totalAppearances: 0, createdAt,
+      };
+      return { c: collection, id, op: 'upsert', d };
+    });
+    const status = (results: { ok: boolean; code?: string; message?: string }[]) =>
+      results.map(({ ok, code, message }, index) => ({ collection: entries[index].c, ok, code, message }));
     const created = await (await sync(entries)).json();
-    expect(created.results.every((result: { ok: boolean }) => result.ok)).toBe(true);
+    expect(status(created.results)).toMatchObject([{ ok: true }, { ok: true }]);
     const deleted = await (await sync(entries.map((entry, index) => ({
       ...entry, baseV: created.results[index].row.v,
-      d: { ...entry.d, deletedAt: new Date().toISOString() },
+      d: { ...created.results[index].row.d, deletedAt: new Date().toISOString() },
     })))).json();
-    expect(deleted.results.every((result: { ok: boolean }) => result.ok)).toBe(true);
+    expect(status(deleted.results)).toMatchObject([{ ok: true }, { ok: true }]);
 
     await openNav(page, 'سلة المحذوفات');
     const directory = page.getByRole('region', { name: 'سلة المحذوفات' });

@@ -41,11 +41,20 @@ interface ReportSection {
 	note?: string;
 }
 
+const queueAgeStages = ["TODO", "IN_REVIEW", "BLOCKED"] as const;
+
+/** Queue age is renderable only when it belongs to the same authorized report snapshot. */
+function visibleQueueAges({ report, queueAges }: TaskReportData) {
+	return queueAges?.asOf === report.asOf ? queueAges : undefined;
+}
+
 function sections(
-	{ report, scope }: TaskReportData,
+	data: TaskReportData,
 	stationName: string,
 	format: "csv" | "print",
 ): ReportSection[] {
+	const { report, scope } = data;
+	const ages = visibleQueueAges(data);
 	const timing = report.completedTiming;
 	const csv = format === "csv";
 	const number = (value: number) => (csv ? value : count.format(value));
@@ -89,6 +98,37 @@ function sections(
 			number(value),
 		]),
 	};
+	const ageSection: ReportSection[] = ages
+		? [
+				{
+					heading: csv
+						? "العمر في الحالة الحالية (بالثواني)"
+						: "العمر في الحالة الحالية",
+					head: [
+						"الحالة",
+						"مدد موثّقة",
+						"عدد المهام",
+						"الوسيط",
+						"المئين ٩٥",
+						"مدة غير معروفة",
+					],
+					rows: queueAgeStages
+						.filter((stage) => ages.byStage[stage].total > 0)
+						.map((stage) => {
+							const row = ages.byStage[stage];
+							return [
+								TASK_STATUS_LABELS[stage],
+								number(row.known),
+								number(row.total),
+								duration(row.p50Seconds),
+								duration(row.p95Seconds),
+								number(row.unknown),
+							];
+						}),
+					note: "من آخر دخول موثّق للحالة حتى وقت التقرير، وليس وقت العمل الفعلي. لا يعتمد على الفترة المختارة، والوسيط والمئين ٩٥ يحسبان المدد الموثّقة فقط.",
+				},
+			]
+		: [];
 	const exceptions = {
 		heading: "الاستثناءات المعروضة",
 		head: [
@@ -138,7 +178,7 @@ function sections(
 				? "لا توجد مدة موثقة تُحتسب لهذه الفترة."
 				: undefined,
 	};
-	return [period, stages, exceptions, measurements];
+	return [period, stages, ...ageSection, exceptions, measurements];
 }
 
 /** Existing CSV writer quotes and adds BOM. Also neutralize formulas hidden behind spacing,
@@ -211,5 +251,34 @@ export function sameTaskExportScope(
 	}: TaskReportData) {
 		return JSON.stringify({ scope, report: values });
 	}
-	return snapshot(a) === snapshot(b);
+	if (snapshot(a) !== snapshot(b)) return false;
+	const oldAges = visibleQueueAges(a);
+	const freshAges = visibleQueueAges(b);
+	if (!oldAges || !freshAges) return !oldAges && !freshAges;
+	const elapsed =
+		(Date.parse(freshAges.asOf) - Date.parse(oldAges.asOf)) / 1_000;
+	if (
+		!Number.isFinite(elapsed) ||
+		JSON.stringify(oldAges.definition) !== JSON.stringify(freshAges.definition)
+	)
+		return false;
+	// The server floors sample ages before computing quantiles. All unchanged ages
+	// increase by the recheck interval, with at most a fractional-second quantization
+	// difference. A new minute is not a new task; export the reviewed snapshot only.
+	const sameQuantile = (before: number | null, after: number | null) =>
+		before === null || after === null
+			? before === after
+			: Math.abs(after - before - elapsed) < 1;
+	return queueAgeStages.every((stage) => {
+		const before = oldAges.byStage[stage];
+		const after = freshAges.byStage[stage];
+		return (
+			before.label === after.label &&
+			before.total === after.total &&
+			before.known === after.known &&
+			before.unknown === after.unknown &&
+			sameQuantile(before.p50Seconds, after.p50Seconds) &&
+			sameQuantile(before.p95Seconds, after.p95Seconds)
+		);
+	});
 }

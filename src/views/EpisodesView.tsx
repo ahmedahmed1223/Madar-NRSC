@@ -8,6 +8,8 @@ import { ExportMenu, docContext } from '../components/common/ExportMenu';
 import { episodesScheduleDoc } from '../services/documents/builders';
 import { FormPage } from '../components/common/FormPage';
 import { ListEmptyState } from '../components/common/ListEmptyState';
+import { EpisodeResumePanel, useEpisodeResume } from '../components/episodes/EpisodeResumePanel';
+import { notify } from '../services/notify';
 import { EpisodeDetailsFields } from '../components/episodes/EpisodeDetailsFields';
 import { EpisodeDetailsEditor } from '../components/episodes/EpisodeDetailsEditor';
 import { EPISODE_STATUS_INFO, episodeEndTime, episodeStatusInfo, type EpisodeDetailsValues } from '../components/episodes/episodeDetails';
@@ -19,7 +21,7 @@ import { bulletinSlotsAround } from '../components/episodes/airSlots';
 import { arabicDate, localDateString } from '../shared/dates';
 import { RbacService } from '../services/rbacService';
 import React, { useEffect, useState } from 'react';
-import { Plus, Search, ChevronLeft, ListOrdered, Users, Trash2, X, Edit2 } from 'lucide-react';
+import { Plus, Search, ChevronLeft, ListOrdered, Users, Trash2, X, Edit2, Pin } from 'lucide-react';
 import { Episode, Program, User } from '../types';
 import { newId } from '../shared/ids';
 import { SortTh, sortList, usePersistentSort } from '../components/common/SortHeader';
@@ -86,6 +88,8 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
   const changeDetails = (patch: Partial<EpisodeDetailsValues>) => setDetails((d) => ({ ...d, ...patch }));
   // The episode whose details are being edited from the list («تعديل بيانات الحلقة»).
   const [editingEpisode, setEditingEpisode] = useState<Episode | null>(null);
+  const resume = useEpisodeResume(currentUser, !isAddModalOpen && !editingEpisode &&
+    RbacService.canOpenScreen(currentUser, 'episodes'));
 
   // Episode numbers run per program (next = highest number in that program + 1).
   const nextEpisodeNumber = (progId: string) =>
@@ -266,6 +270,8 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
         )}
         </div>
       </div>
+
+      <EpisodeResumePanel resume={resume} />
 
       {/* Filter Bar */}
       <div role="group" aria-label="تصفية الحلقات" className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
@@ -452,6 +458,18 @@ export const EpisodesView: React.FC<EpisodesViewProps> = ({
                             <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
                           </button>
 
+                          {resume.available && <button type="button"
+                            aria-pressed={resume.reference === ep.id}
+                            aria-label={'حفظ مرجع الحلقة للمتابعة: ' + ep.title}
+                            title="حفظ مرجع الحلقة للمتابعة"
+                            onClick={() => {
+                              if (!resume.changeReference(resume.reference === ep.id ? null : ep.id)) {
+                                notify({ type: 'warning', message: 'تعذّر حفظ مرجع الحلقة على هذا المتصفح.' });
+                              }
+                            }}
+                            className="grid min-h-11 min-w-11 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-800 focus-visible:outline-2">
+                            <Pin size={16} aria-hidden="true" />
+                          </button>}
                           {canEditDetails && (
                             <button
                               type="button"

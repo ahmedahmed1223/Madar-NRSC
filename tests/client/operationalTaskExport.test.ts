@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { taskQueueAges } from "../../src/server/taskQueueAgeMetrics";
 import { toCsv } from "../../src/services/csvExport";
 import { renderHtml } from "../../src/services/documents/renderHtml";
 import {
@@ -48,7 +49,68 @@ const report: TaskReportData = {
 	},
 };
 
+const ageTasks = [
+	{
+		id: "sensitive-not-exported-task",
+		status: "BLOCKED" as const,
+		statusHistory: [
+			{
+				status: "BLOCKED" as const,
+				at: "2026-12-08T06:58:00Z",
+				byId: "sensitive-person",
+			},
+		],
+	},
+	{ id: "missing-timestamp", status: "IN_REVIEW" as const },
+];
+const withQueueAges = (asOf = report.report.asOf) => ({
+	...report,
+	report: { ...report.report, asOf },
+	queueAges: taskQueueAges(ageTasks, asOf),
+});
+
 describe("exact-scope task report export", () => {
+	it("includes the visible queue ages in production CSV and print HTML without identifiers", () => {
+		const data = withQueueAges();
+		const csv = toCsv(taskExportRows(data, "غزة"));
+		const html = renderHtml(taskExportDocument(data, "غزة"));
+		expect(csv).toContain("العمر في الحالة الحالية (بالثواني)");
+		expect(csv).toContain('"متوقفة","1","1","120","120","0"');
+		expect(csv).toContain('"قيد المراجعة","0","1","","","1"');
+		expect(html).toContain("العمر في الحالة الحالية");
+		expect(html).toMatch(/[2٢] دقيقة/);
+		expect(html).toContain("غير متاح");
+		expect(csv + html).not.toMatch(/sensitive|missing-timestamp/);
+		expect(
+			toCsv(
+				taskExportRows(
+					{
+						...data,
+						queueAges: { ...data.queueAges, asOf: "2026-12-08T06:59:00Z" },
+					},
+					"غزة",
+				),
+			),
+		).not.toContain("العمر في الحالة الحالية");
+	});
+
+	it("allows only the natural age tick on recheck and rejects removed or changed authorized values", () => {
+		const old = withQueueAges();
+		const fresh = withQueueAges("2026-12-08T07:01:00.750Z");
+		expect(sameTaskExportScope(old, fresh)).toBe(true);
+		expect(sameTaskExportScope(old, { ...fresh, queueAges: undefined })).toBe(
+			false,
+		);
+		expect(
+			sameTaskExportScope(old, {
+				...fresh,
+				queueAges: taskQueueAges(ageTasks.slice(0, 1), fresh.report.asOf),
+			}),
+		).toBe(false);
+		fresh.queueAges.byStage.BLOCKED.p95Seconds! += 20;
+		expect(sameTaskExportScope(old, fresh)).toBe(false);
+	});
+
 	it("quotes Arabic CSV cells, neutralizes formula-like fields and preserves scope and coverage", () => {
 		const output = toCsv(taskExportRows(report, "غزة"));
 		expect(output.charCodeAt(0)).toBe(0xfeff);
@@ -80,7 +142,10 @@ describe("exact-scope task report export", () => {
 
 	it("keeps distinct Arabic row states when the exception badge is the same", () => {
 		const data = structuredClone(report);
-		const overdue = { ...data.report.exceptions.rows[0], flags: ["overdue" as const] };
+		const overdue = {
+			...data.report.exceptions.rows[0],
+			flags: ["overdue" as const],
+		};
 		data.report.exceptions.rows = [
 			{ ...overdue, title: "مهمة أولى", stage: "TODO" },
 			{ ...overdue, title: "مهمة ثانية", stage: "IN_PROGRESS" },
@@ -90,7 +155,9 @@ describe("exact-scope task report export", () => {
 		expect(csv).toContain('"مهمة أولى","مطلوبة","متأخرة"');
 		expect(csv).toContain('"مهمة ثانية","قيد التنفيذ","متأخرة"');
 		expect(html).toMatch(/مهمة أولى<\/td><td[^>]*>مطلوبة<\/td><td[^>]*>متأخرة/);
-		expect(html).toMatch(/مهمة ثانية<\/td><td[^>]*>قيد التنفيذ<\/td><td[^>]*>متأخرة/);
+		expect(html).toMatch(
+			/مهمة ثانية<\/td><td[^>]*>قيد التنفيذ<\/td><td[^>]*>متأخرة/,
+		);
 		expect(csv).not.toContain("IN_PROGRESS");
 	});
 
