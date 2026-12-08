@@ -2,11 +2,19 @@ import { ENTITY_ID_PATTERN, type EntityRow } from './collections';
 import { NEWS_STATUS_LABELS } from './newsWorkflow';
 import type { NewsStatus } from '../types';
 
+export const NEWS_SORT_KEYS = ['updatedAt', 'title', 'category', 'priority', 'author', 'status'] as const;
+export type NewsSortKey = (typeof NEWS_SORT_KEYS)[number];
+export type NewsSortDirection = 'asc' | 'desc';
+export type NewsSort = { key: NewsSortKey; dir: NewsSortDirection };
+export const DEFAULT_NEWS_SORT: NewsSort = { key: 'updatedAt', dir: 'desc' };
+
 export interface SavedNewsFilterDefinition {
   activeTab: 'ALL' | 'BREAKING' | 'TRASH' | NewsStatus;
   searchQuery: string;
   selectedCategory: string;
   selectedSource?: string;
+  sortKey?: NewsSortKey;
+  sortDir?: NewsSortDirection;
   selectedPriority: string;
   onlyMine: boolean;
   authorId: string;
@@ -35,7 +43,19 @@ export const DEFAULT_NEWS_FILTER: SavedNewsFilterDefinition = {
 
 const tabs = new Set(['ALL', 'BREAKING', 'TRASH', ...Object.keys(NEWS_STATUS_LABELS)]);
 const priorities = new Set(['ALL', 'LOW', 'NORMAL', 'MEDIUM', 'HIGH', 'URGENT', 'CRITICAL']);
-const fields = Object.keys(DEFAULT_NEWS_FILTER);
+const fields = Object.keys(DEFAULT_NEWS_FILTER) as (keyof SavedNewsFilterDefinition)[];
+const optionalFields = new Set(['selectedSource', 'sortKey', 'sortDir']);
+
+function isNewsSortKey(value: unknown): value is NewsSortKey {
+  return typeof value === 'string' && NEWS_SORT_KEYS.includes(value as NewsSortKey);
+}
+
+export function newsSortOf(definition: { sortKey?: unknown; sortDir?: unknown }): NewsSort | null {
+  return isNewsSortKey(definition.sortKey) && (definition.sortDir === 'asc' || definition.sortDir === 'desc')
+    ? { key: definition.sortKey, dir: definition.sortDir }
+    : null;
+}
+
 const recordFields = new Set(['id', 'ownerId', 'schemaVersion', 'name', 'definition', 'pinned', 'createdAt', 'updatedAt']);
 
 export function isFilterObject(value: unknown): value is Record<string, unknown> {
@@ -67,9 +87,10 @@ function validField(key: string, value: unknown): boolean {
 
 export function newsFilterDefinitionError(value: unknown): string | null {
   if (!isFilterObject(value)) return 'تعريف الفلتر غير صالح';
-  if (Object.keys(value).some(key => !fields.includes(key) && key !== 'selectedSource')) return 'تعريف الفلتر يحتوي حقولاً غير مدعومة';
+  if (Object.keys(value).some(key => !fields.some(field => field === key) && !optionalFields.has(key))) return 'تعريف الفلتر يحتوي حقولاً غير مدعومة';
   for (const key of fields) if (!validField(key, value[key])) return `قيمة حقل الفلتر غير صالحة: ${key}`;
   if (value.selectedSource !== undefined && !validField('selectedSource', value.selectedSource)) return 'معرّف المصدر غير صالح';
+  if ((value.sortKey !== undefined || value.sortDir !== undefined) && !newsSortOf(value)) return 'ترتيب عرض الأخبار غير صالح';
   if (value.fromDate && value.toDate && String(value.fromDate) > String(value.toDate)) return 'تاريخ البداية يجب ألا يتجاوز تاريخ النهاية';
   return null;
 }
@@ -81,11 +102,18 @@ export function sanitizeNewsFilterDefinition(value: unknown): SavedNewsFilterDef
     if (validField(key, value[key])) Object.assign(next, { [key]: value[key] });
   }
   if (typeof value.selectedSource === 'string' && ENTITY_ID_PATTERN.test(value.selectedSource)) next.selectedSource = value.selectedSource;
+  const sort = newsSortOf(value);
+  if (sort) { next.sortKey = sort.key; next.sortDir = sort.dir; }
   if (next.fromDate && next.toDate && next.fromDate > next.toDate) {
     next.fromDate = '';
     next.toDate = '';
   }
   return next;
+}
+
+export function sameNewsFilterDefinition(a: SavedNewsFilterDefinition, b: SavedNewsFilterDefinition): boolean {
+  return fields.every(key => a[key] === b[key]) && (a.selectedSource || 'ALL') === (b.selectedSource || 'ALL')
+    && a.sortKey === b.sortKey && a.sortDir === b.sortDir;
 }
 
 export function savedNewsFilterError(value: unknown): string | null {

@@ -21,7 +21,8 @@ import { clearRecentSearches, loadRecentSearches, rememberSearch } from '../serv
 import { Highlight } from '../components/common/Highlight';
 import { DidYouMean, SearchHints, type SearchHint } from '../components/common/SearchHints';
 import { AR, countLabel } from '../shared/arabicPlural';
-import { SortTh, sortList, usePersistentSort } from '../components/common/SortHeader';
+import { SortTh, sortList } from '../components/common/SortHeader';
+import { DEFAULT_NEWS_SORT, newsSortOf, type NewsSortDirection, type NewsSortKey, type SavedNewsFilterDefinition } from '../shared/savedNewsFilters';
 import { ExportMenu, docContext } from '../components/common/ExportMenu';
 import { newsListDoc } from '../services/documents/builders';
 import { NEWS_STATUS_LABELS } from '../shared/newsWorkflow';
@@ -59,8 +60,6 @@ interface NewsListViewProps {
 
 type ListTab = 'ALL' | NewsStatus | 'BREAKING';
 
-const NEWS_SORT_KEYS = ['updatedAt', 'title', 'category', 'priority', 'author', 'status'] as const;
-type NewsSortKey = (typeof NEWS_SORT_KEYS)[number];
 const PRIORITY_RANK: Record<string, number> = { LOW: 0, NORMAL: 1, MEDIUM: 1, HIGH: 2, URGENT: 3, CRITICAL: 4 };
 const STATUS_RANK: Record<string, number> = { DRAFT: 0, IN_PROGRESS: 1, NEEDS_REVISION: 2, UNDER_REVIEW: 3, APPROVED: 4, SCHEDULED: 5, PUBLISHED: 6, UNPUBLISHED: 7, REJECTED: 8, ARCHIVED: 9 };
 const newsSortValue = (n: NewsItem, key: NewsSortKey): unknown =>
@@ -198,7 +197,12 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
   // Filter logic
   const sourceList = newsList || [];
-  const [sort, toggleSort] = usePersistentSort<NewsSortKey>('nrcs_sort_news', { key: 'updatedAt', dir: 'desc' }, NEWS_SORT_KEYS);
+  // Same account/tab scope as the rest of this news desk's working filters, never the old shared sort.
+  const [sort, setSort] = useState(() => newsSortOf(savedContext.definition) ?? DEFAULT_NEWS_SORT);
+  const toggleSort = (key: NewsSortKey, defaultDir: NewsSortDirection = 'asc') =>
+    setSort(previous => ({ key, dir: previous.key === key ? previous.dir === 'asc' ? 'desc' : 'asc' : defaultDir }));
+  const listDefinition: SavedNewsFilterDefinition = { activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority,
+    onlyMine, authorId, fromDate, toDate, sortKey: sort.key, sortDir: sort.dir };
   const filteredNews = sortList(filterNewsList({
     items: sourceList,
     tab: activeTab,
@@ -277,7 +281,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
   const contextRef = useRef<WorkContext>(savedContext);
   const leavingRef = useRef(false);
-  contextRef.current = { schemaVersion: 1, definition: { activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate }, page: currentPage, anchorId: anchorRef.current, anchorOffset: offsetRef.current };
+  contextRef.current = { schemaVersion: 1, definition: listDefinition, page: currentPage, anchorId: anchorRef.current, anchorOffset: offsetRef.current };
   const changePage = (nextPage: number) => {
     restoredPosition.current = true;
     anchorRef.current = undefined;
@@ -317,7 +321,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
   }, [currentPage, savedContext, newsList]);
   useEffect(() => {
     if (!leavingRef.current) saveContext(contextRef.current);
-  }, [activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate, currentPage, saveContext]);
+  }, [activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate, sort.key, sort.dir, currentPage, saveContext]);
 
 
   // Narrowing filters beyond search and «أخباري فقط»; their count shows on the «الفلاتر» button.
@@ -529,7 +533,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
             preferences={listPreferences}
             onPageSizeChange={size => { anchorRef.current = undefined; saveListPreferences({ ...listPreferences, pageSize: size }); setPage(0); }}
             onColumnChange={(column, checked) => saveListPreferences({ ...listPreferences, columns: checked ? [...listPreferences.columns, column] : listPreferences.columns.filter(existing => existing !== column) })}
-            onResetPreferences={() => { anchorRef.current = undefined; saveListPreferences(sanitizeNewsListPreferences(null)); setPage(0); }}
+            onResetPreferences={() => { anchorRef.current = undefined; saveListPreferences(sanitizeNewsListPreferences(null)); setSort(DEFAULT_NEWS_SORT); setPage(0); }}
           />
           {anyFilter && (
             <button type="button" onClick={resetFilters} className="min-h-11 px-3 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors">
@@ -550,13 +554,15 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
       <div className={filtersExpanded ? 'flex min-w-0 flex-wrap items-center gap-2' : 'hidden min-w-0 flex-wrap items-center gap-2 lg:flex'}>
         <SavedNewsFilters key={currentUser.id} userId={currentUser.id}
-        definition={{ activeTab, searchQuery, selectedCategory, selectedSource, selectedPriority, onlyMine, authorId, fromDate, toDate }}
+        definition={listDefinition}
         onApply={filter => {
           setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab); setSearchQuery(filter.searchQuery);
           setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
           setSelectedSource(filter.selectedSource || 'ALL'); setSelectedPriority(filter.selectedPriority);
           setOnlyMine(filter.onlyMine); setAuthorId(filter.authorId);
           setFromDate(filter.fromDate); setToDate(filter.toDate);
+          const savedSort = newsSortOf(filter);
+          if (savedSort) setSort(savedSort);
           setPage(0); setSelectedIds([]); anchorRef.current = undefined;
         }} />
           <ExportMenu
