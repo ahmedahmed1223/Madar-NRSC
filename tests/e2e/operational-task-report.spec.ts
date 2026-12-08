@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { signIn } from "./helpers";
 
-test("shows exact-station task exceptions and no fabricated durations on mobile or desktop", async ({
+for (const theme of ["light", "dark"] as const)
+test(`shows exact-station task exceptions and no fabricated durations on mobile or desktop (${theme})`, async ({
 	browser,
 }, testInfo) => {
 	const { page, errors, close } = await signIn(browser, "admin@akhbar.tv", {
@@ -11,13 +12,13 @@ test("shows exact-station task exceptions and no fabricated durations on mobile 
 		const rows = [
 			{
 				station: "gaza",
-				id: "ops-gaza-review",
-				title: "استكمال تقرير المحطة الأولى",
+				id: `ops-gaza-review-${theme}`,
+				title: `استكمال تقرير المحطة الأولى (${theme})`,
 			},
 			{
 				station: "beirut",
-				id: "ops-beirut-review",
-				title: "استكمال تقرير المحطة الثانية",
+				id: `ops-beirut-review-${theme}`,
+				title: `استكمال تقرير المحطة الثانية (${theme})`,
 			},
 		];
 		const response = await page.request.post("/api/v1/data/sync", {
@@ -42,6 +43,7 @@ test("shows exact-station task exceptions and no fabricated durations on mobile 
 		expect(
 			(await response.json()).results.map((item: { ok: boolean }) => item.ok),
 		).toEqual([true, true]);
+		await page.addInitScript((value) => localStorage.setItem("nrcs-theme", value), theme);
 		await page.goto("/reports");
 		const panel = page.getByRole("region", { name: "تشغيل المهام حسب المحطة" });
 		const station = panel.getByRole("combobox", { name: "محطة تقرير المهام" });
@@ -56,6 +58,13 @@ test("shows exact-station task exceptions and no fabricated durations on mobile 
 		await expect(
 			panel.getByRole("link", { name: rows[0].title }),
 		).toBeVisible();
+		const ages = panel.getByRole("region", { name: "العمر في الحالة الحالية" });
+		await expect(ages.getByRole("table")).toBeVisible();
+		await expect(ages.getByRole("columnheader", { name: "مدة غير معروفة" })).toBeVisible();
+		await expect(ages.getByRole("rowheader", { name: "مطلوبة" })).toBeVisible();
+		await expect(ages.getByText("لا يقيس وقت العمل الفعلي")).toBeVisible();
+		expect(await ages.evaluate((node) => getComputedStyle(node).direction)).toBe("rtl");
+		expect(await ages.getByRole("table").evaluate((el) => el.scrollWidth <= el.closest("section")!.clientWidth)).toBe(true);
 		await expect(panel.getByRole("link", { name: rows[1].title })).toHaveCount(
 			0,
 		);
@@ -72,6 +81,7 @@ test("shows exact-station task exceptions and no fabricated durations on mobile 
 		});
 
 		await station.selectOption("beirut");
+		await expect(ages).toHaveCount(0);
 		await expect(panel.getByRole("link", { name: rows[0].title })).toHaveCount(
 			0,
 		);
@@ -89,6 +99,7 @@ test("shows exact-station task exceptions and no fabricated durations on mobile 
 			page.getByRole("region", { name: "تقارير إنجاز العمل" }),
 		).toBeVisible();
 		await page.setViewportSize({ width: 1440, height: 900 });
+		await expect(ages.getByRole("table")).toBeVisible();
 		expect(
 			await panel.evaluate((node) => node.scrollWidth <= node.clientWidth),
 		).toBe(true);
@@ -96,7 +107,7 @@ test("shows exact-station task exceptions and no fabricated durations on mobile 
 			path: testInfo.outputPath("task-report-desktop.png"),
 		});
 		await panel.getByRole("link", { name: rows[1].title }).click();
-		await expect(page).toHaveURL(/\/tasks\/ops-beirut-review$/);
+		await expect(page).toHaveURL(new RegExp(`/tasks/${rows[1].id}$`));
 		expect(errors).toEqual([]);
 	} finally {
 		await close();

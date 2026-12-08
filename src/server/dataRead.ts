@@ -73,15 +73,25 @@ export function dataReadRouter(
 		res.setHeader("Cache-Control", "no-store");
 		res.json({ success: true, data: sync.episodeSummaries(req.auth!) });
 	});
-		router.post("/references", requireAuth, (req, res) => {
+	router.post("/references", requireAuth, (req, res) => {
 		const collection = req.body?.collection;
 		const ids = req.body?.ids;
 		if (!isCollectionName(collection) || !PAGED_BOOTSTRAP_COLLECTIONS.has(collection)) throw error(400, "المجموعة غير متاحة");
 		if (!Array.isArray(ids) || ids.length > 200 || ids.some(id => typeof id !== "string" || id.length > 160)) throw error(400, "قائمة المراجع غير صالحة");
-		const rows = sync.collectionReferences(req.auth!, collection, ids);
-		if (!rows) throw error(403, "لا تملك صلاحية قراءة هذه المجموعة");
 		res.setHeader("Cache-Control", "no-store");
-		res.json({ success: true, rows });
+		const auth = req.auth!;
+		let scope: { userId: string; dbId: string } | undefined;
+		if (req.body.scope !== undefined) {
+			const expected = req.body.scope;
+			scope = { userId: auth.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
+			if (collection !== "tasks" || ids.length !== 1 || expected?.userId !== scope.userId || expected?.dbId !== scope.dbId) {
+				// Identically reject stale actors/databases before performing the record lookup.
+				throw error(409, "سياق المعاينة غير متاح");
+			}
+		}
+		const rows = sync.collectionReferences(auth, collection, ids);
+		if (!rows) throw error(403, "لا تملك صلاحية قراءة هذه المجموعة");
+		res.json({ success: true, rows, ...(scope ? { scope } : {}) });
 	});
 		router.post("/context", requireAuth, (req, res) => {
 		const collection = req.body?.collection;

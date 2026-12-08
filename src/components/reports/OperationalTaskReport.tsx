@@ -25,6 +25,7 @@ import { TASK_STATUS_LABELS } from "../../shared/labels";
 import { isOperationalTaskDateRange } from "../../shared/operationalTaskMetrics";
 import { type Station, stationPlacementLabel } from "../../shared/stations";
 import { stationWall } from "../../shared/stationTime";
+import { OperationalTaskQueueAges } from "./OperationalTaskQueueAges";
 
 type Result = { request: TaskReportFilter; revision: number } & (
 	| { data: TaskReportData }
@@ -298,7 +299,7 @@ export function OperationalTaskReport({
 }
 
 function TaskReportResults({
-	data: { report, scope },
+	data: { queueAges, report, scope },
 	stationName,
 	threshold,
 	onThreshold,
@@ -349,6 +350,9 @@ function TaskReportResults({
 					))}
 				</dl>
 			</div>
+			{queueAges?.asOf === report.asOf && (
+				<OperationalTaskQueueAges ages={queueAges} />
+			)}
 			<div>
 				<h3 className="text-sm font-bold text-slate-900">
 					الاستثناءات الآن ({count.format(report.exceptions.total)})

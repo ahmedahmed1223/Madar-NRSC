@@ -99,6 +99,11 @@ describe("task-only operational report", () => {
 			expect(report.status).toBe(200);
 			expect(report.headers["cache-control"]).toBe("no-store");
 			expect(report.body.data).toMatchObject({
+				queueAges: {
+					byStage: {
+						BLOCKED: { total: 1, known: 0, unknown: 1, p50Seconds: null, p95Seconds: null },
+					},
+				},
 				scope: {
 					stationId: "ops-gaza",
 					attribution: "explicit-task-station-only",
@@ -139,6 +144,9 @@ describe("task-only operational report", () => {
 				.get(path)
 				.query({ ...range, station: "ops-gaza" });
 			expect(broad.status).toBe(200);
+			expect(broad.body.data.queueAges.byStage.BLOCKED).toMatchObject({
+				total: 2, known: 0, unknown: 2, p50Seconds: null, p95Seconds: null,
+			});
 			expect(
 				broad.body.data.report.exceptions.rows.map(
 					(row: { taskId: string }) => row.taskId,

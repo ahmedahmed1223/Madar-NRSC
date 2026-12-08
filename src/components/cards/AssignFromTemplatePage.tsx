@@ -3,18 +3,23 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FormPage } from '../common/FormPage';
 import { apiService } from '../../services/api';
 import { notify } from '../../services/notify';
-import { fromLocalInputValue } from '../../shared/dates';
+import { fromLocalInputValue, stationTimeZone } from '../../shared/dates';
 import { cardKindName, stepAssigneeLabel, stepTypeName, stepTypesOf, type ProductionCard } from '../../shared/productionCards';
 import { assignmentTemplate } from '../../shared/workflowPublication';
 import { cardFromTemplate, defaultPick, ruleCandidates, RULE_KINDS, type WorkflowTemplate } from '../../shared/workflowTemplates';
-import { departmentStationIds, departmentsAtStation, departmentsOf } from '../../shared/departments';
+import { departmentStationIds, departmentsAtStation, departmentsOf, findDepartmentId } from '../../shared/departments';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { stationName, stationsOf } from '../../shared/stations';
 import { assignmentScope } from '../../shared/assignmentScope';
+import { recommendAssignment, type AssignmentRecommendation } from '../../shared/assignmentRecommendations';
+import { representativeTrackKind, workflowTrackOf } from '../../shared/workflowTracks';
+import { findUserRole } from '../../shared/rbac';
+import { RbacService } from '../../services/rbacService';
+import { useLiveData } from '../../hooks/useLiveData';
 import type { WorkReminderOptions } from '../../shared/workReminders';
 import { WorkReminderFields } from '../common/WorkReminderFields';
 import type { User } from '../../types';
-import { INPUT, LABEL, candidateLabel, cardCandidates, when, useCardAssigneeDuty } from './cardUi';
+import { INPUT, LABEL, cardCandidates, when } from './cardUi';
 import { useConfirmedCardSave } from './useConfirmedCardSave';
 import { CANCEL_CARD_CREATION, CardAssignmentNavigation, useCardAssignmentWizard, useCardFormClose } from './CardAssignmentWizard';
 
@@ -29,11 +34,15 @@ interface AssignFromTemplatePageProps {
 }
 
 const fromInput = (value: string) => (value ? fromLocalInputValue(value) : undefined);
+const matchingReason: Record<AssignmentRecommendation['match'], string> = {
+  person: 'محدّد في القالب', role: 'دوره مطابق للقالب', department: 'من القسم المطلوب',
+  station: 'من محطة الخطوة', speciality: 'اختصاصه يناسب الخطوة',
+};
 
 /** «تكليف من قالب»: pick a workflow, fill in the details, resolve who does each step, preview, create. */
 export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ isOpen, guided = false, onClose, templateId, currentUser, onCreated }) => {
   const wizard = useCardAssignmentWizard(isOpen && guided);
-  const duty = useCardAssigneeDuty(isOpen);
+  const directoryRevision = useLiveData(isOpen ? ['users', 'roles', 'settings', 'roster', 'rosterPlans'] : [], isOpen ? 60_000 : 0);
   const settings = apiService.getSettings();
   const stations = stationsOf(settings);
   const departments = departmentsOf(settings);
@@ -47,7 +56,8 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
   const eligibility = useMemo(() => assignmentScope(currentUser, settings), [currentUser, settings]);
   const scope = eligibility.stations;
   // Managers hand work to colleagues in the stations they follow.
-  const people = useMemo(() => (isOpen ? cardCandidates(user => !eligibility.errorFor(user)) : []), [isOpen, eligibility]);
+  const people = useMemo(() => (isOpen ? cardCandidates(user => !eligibility.errorFor(user)) : []), [isOpen, eligibility, directoryRevision]);
+  const directory = useMemo(() => new Map(apiService.getUsers().map(user => [user.id, user])), [directoryRevision, isOpen]);
   const [chosen, setChosen] = useState('');
   const [title, setTitle] = useState('');
   const [brief, setBrief] = useState('');
@@ -98,6 +108,24 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
   }, [isOpen, templateId]);
 
   const input = { title: title || template?.name || '', brief, dueAt: fromInput(dueAt), airAt: fromInput(airAt), ownerId: ownerId || undefined, stationId: stationId || undefined, priority: urgent ? ('URGENT' as const) : ('NORMAL' as const), picks };
+  const appointment = input.airAt || input.dueAt;
+  const now = Date.now();
+  const at = appointment ? Date.parse(appointment) : Math.floor(now / 60_000) * 60_000;
+  const zone = stationTimeZone(settings.defaultTimezone);
+  const roster = useMemo(() => isOpen && zone && Number.isFinite(at) && RbacService.canUseModule(currentUser, 'planning')
+    ? apiService.getDutyRoster(at) : [], [isOpen, zone, at, directoryRevision, currentUser]);
+  const recommendationPool = useMemo(() => {
+    const roles = RbacService.getRoleDefinitions();
+    return people.flatMap(person => {
+      const user = directory.get(person.id);
+      if (!user || !RbacService.canUseModule(user, 'assignments')) return [];
+      return [{
+        id: person.id, name: person.name, stationId: user.stationId, departmentId: findDepartmentId(user, departments),
+        role: user.role, effectiveRole: findUserRole(user, roles)?.roleCode, canManage: person.canManage, isActive: user.isActive,
+        deletedAt: user.deletedAt, workflowRoles: user.workflowRoles, workflowDelegations: user.workflowDelegations,
+      }];
+    });
+  }, [people, directory, departments, directoryRevision]);
   let previewSeq = 0;
   const preview = template ? cardFromTemplate(template, input, people, { cardId: 'preview', newStepId: () => `preview-${previewSeq++}` }) : null;
   const named = (card: ProductionCard) => ({ ...card, steps: card.steps.map((s) => ({ ...s, assigneeName: people.find((p) => p.id === s.assigneeId)?.name })) });
@@ -189,11 +217,22 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
           {template && (
             <fieldset className="space-y-2">
               <legend className="font-bold text-slate-800 text-sm">من ينفّذ كل مهمة</legend>
-              <p className="text-2xs text-slate-500">بجانب كل زميل عدد مهامه المفتوحة الآن. «متاحة للمحطة» أو «للقسم» يعني أن يستلمها أحد أفرادها.</p>
+              <p className="text-2xs text-slate-500">الاقتراح لا يغيّر اختيارك، وتُفحص الصلاحيات عند الحفظ. «متاحة للمحطة» أو «للقسم» يعني أن يستلمها أحد أفرادها.</p>
               <ol className="space-y-2">
                 {template.steps.map((step, index) => {
                   const candidates = ruleCandidates(step, people, stationId || undefined);
                   const others = people.filter((p) => !candidates.some((c) => c.id === p.id));
+                  const track = step.executionTrack || workflowTrackOf(template.kind);
+                  const recommendations = stationId && apiService.cardActor({ kind: representativeTrackKind(track) }, false).canManage
+                    ? recommendAssignment(step, recommendationPool, {
+                      stations: scope, stationId, track, roster, zone, at, now,
+                      canReceive: person => !eligibility.errorFor(directory.get(person.id)),
+                      singleDepartmentStation: id => {
+                        const department = departments.find(item => item.id === id && !item.archived);
+                        const ids = department && departmentStationIds(department, departments);
+                        return ids?.length === 1 ? ids[0] : undefined;
+                      },
+                    }).slice(0, 3) : [];
                   const resolved = preview?.steps[index];
                   const departmentId = step.rule.kind === 'DEPARTMENT' ? step.rule.departmentId : undefined;
                   const department = departments.find(d => d.id === departmentId);
@@ -215,7 +254,7 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
                           {candidates.length > 0 && (
                             <optgroup label="المطابقون للقاعدة">
                               {candidates.map((c) => (
-                                <option key={c.id} value={c.id}>{candidateLabel(c, stations)} · {duty(c.id)}</option>
+                                <option key={c.id} value={c.id}>{c.name} — {stationName(stations, c.stationId)}</option>
                               ))}
                             </optgroup>
                           )}
@@ -228,11 +267,27 @@ export const AssignFromTemplatePage: React.FC<AssignFromTemplatePageProps> = ({ 
                           {others.length > 0 && (
                             <optgroup label="زملاء آخرون">
                               {others.map((c) => (
-                                <option key={c.id} value={c.id}>{candidateLabel(c, stations)} · {duty(c.id)}</option>
+                                <option key={c.id} value={c.id}>{c.name} — {stationName(stations, c.stationId)}</option>
                               ))}
                             </optgroup>
                           )}
                         </select>
+                        <section aria-label={'اقتراحات منفّذ الخطوة' + (template.steps.length > 1 ? ' ' + (index + 1) : '')}
+                          className="mt-3 min-w-0 space-y-1 border-t border-slate-200 pt-2 text-xs text-slate-700">
+                          <h3 className="font-semibold text-slate-900">اقتراحات منفّذ الخطوة</h3>
+                          {stationId && <p>{appointment ? (input.airAt ? 'بحسب موعد البث: ' : 'بحسب موعد التسليم: ') + when(appointment) : 'بحسب الدوام الآن، حتى تحدّد موعدًا.'}</p>}
+                          {!stationId ? <p>حدّد المحطة لعرض اقتراحات من نطاقها.</p> : recommendations.length === 0
+                            ? <p>لا اقتراح من بيانات الدور والمحطة المتاحة.</p>
+                            : <ul className="space-y-1">
+                              {recommendations.map(candidate => <li key={candidate.id} className="break-words">
+                                <bdi className="font-semibold">{candidate.name}</bdi> · {stationName(stations, candidate.stationId)}
+                                {' · '}{matchingReason[candidate.match]}{' · '}
+                                {candidate.duty === 'unknown' ? 'الدوام غير معروف' : candidate.duty === 'on'
+                                  ? (appointment ? 'على الدوام عند الموعد' : 'على الدوام الآن')
+                                  : (appointment ? 'خارج الدوام عند الموعد' : 'خارج الدوام الآن')}
+                              </li>)}
+                            </ul>}
+                        </section>
                       </div>
                     </li>
                   );

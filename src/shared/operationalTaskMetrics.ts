@@ -150,6 +150,8 @@ function percentiles(samples: number[]) {
 	};
 }
 
+export { instant as parseRecordedTaskInstant, percentiles as taskSamplePercentiles };
+
 /**
  * Task-only summary. Supply one canonical, already-authorized and server-confirmed snapshot
  * per task. This helper never loads data or expands the caller's scope. Live counts use asOf;

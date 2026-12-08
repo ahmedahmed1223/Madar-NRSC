@@ -2,6 +2,7 @@ import {
   APPEND_ONLY_COLLECTIONS,
   COLLECTIONS,
   COLLECTION_NAMES,
+  ENTITY_ID_PATTERN,
   CollectionName,
   EntityRow,
   SINGLETON_ID,
@@ -10,6 +11,7 @@ import {
   collectionForStorageKey,
 } from '../shared/collections';
 import { ApiError, apiFetch } from './http';
+import type { EditorialTask } from '../types';
 import { migrateLegacyOutbox, newOutboxToken, syncScopeKey, updateOutbox, withOutboxLock, type OutboxAcknowledgement, type OutboxEntry, type OutboxSnapshot, type SyncScope } from './dataSyncOutbox';
 import { moduleForCollection, moduleForRecord, MODULE_UNAVAILABLE, type ModuleAvailability } from '../shared/moduleAccess';
 
@@ -22,6 +24,8 @@ interface RowMeta {
 }
 
 export type DataStoreEvent =
+  /** The server advanced or replaced the access view, even if no visible row accompanied the change. */
+  | { type: 'server-revision' }
   | { type: 'data-changed'; collections: CollectionName[]; remote: boolean }
   | { type: 'write-confirmation'; collection: CollectionName; id: string; outcome: WriteOutcome }
   | { type: 'sync-error'; code: string; message: string; collection: CollectionName }
@@ -432,6 +436,20 @@ export class DataStore {
     }
     return rows;
   }
+  /** Read the exact task under the current authorized session, without hydrating or retaining it in the list cache. */
+  async readTaskNotificationReference(userId: string, id: string, signal: AbortSignal): Promise<EditorialTask | null> {
+    const dbId = this.workspaceDatabase(userId);
+    if (!dbId || signal.aborted || !ENTITY_ID_PATTERN.test(id)) return null;
+    const lifecycle = this.lifecycle;
+    const result = await this.request<{ success: boolean; rows: EntityRow[]; scope?: SyncScope }>('/api/v1/data/references', {
+      method: 'POST', json: { collection: 'tasks', ids: [id], scope: { userId, dbId } }, signal, cache: 'no-store',
+    });
+    if (signal.aborted || !this.isCurrent(lifecycle, userId) || this.workspaceDatabase(userId) !== dbId ||
+        result?.scope?.userId !== userId || result.scope.dbId !== dbId) return null;
+    const row = result.success && Array.isArray(result.rows) && result.rows.find(entry => entry.c === 'tasks' && entry.id === id && !entry.deleted);
+    return row && row.d?.id === id && !row.d.deletedAt ? row.d : null;
+  }
+
   /** Load the complete bounded child context for an opened rundown without paging other bulletins. */
   async loadCollectionContext(collection: 'episodes' | 'bulletins', id: string): Promise<EntityRow[]> {
     if (!id || !this.userId) return [];
@@ -1265,6 +1283,7 @@ export class DataStore {
       const res = await this.request<{ rev: number; dbId?: string; reset: boolean; changes?: EntityRow[] }>(`/api/v1/data/changes?since=${this.rev}${access}`, { signal });
       if (!this.isCurrent(lifecycle, userId)) return;
       this.checkDb(res.dbId);
+      if (res.reset || res.rev !== this.rev) this.emit({ type: 'server-revision' });
       this.setOnline(true);
       const rewound = res.dbId && res.dbId === this.journalDbId && res.rev < this.journalRev;
       if (res.reset || this.dbSwitched || rewound) {

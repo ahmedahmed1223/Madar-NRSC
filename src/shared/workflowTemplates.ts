@@ -1,3 +1,4 @@
+import { sameWorkflowValue } from './workflowValueEquality';
 /**
  * Workflow templates («قوالب سير العمل»): a saved chain of steps a manager reuses to create
  * assignments («التكليفات»), e.g. «نشرة أخبار» or «تقرير ميداني». Each step says what kind of work
@@ -150,7 +151,7 @@ export function templateChangeError(before: WorkflowTemplate | null, after: Work
     // a cyclic graph through an archive request. updatedAt is server-stamped.
     const ignored = new Set(['archived', 'updatedAt', 'publishRequested']);
     const keys = new Set([...Object.keys(before), ...Object.keys(after)] as (keyof WorkflowTemplate)[]);
-    if ([...keys].every(key => ignored.has(key) || JSON.stringify(before[key]) === JSON.stringify(after[key]))) return null;
+    if ([...keys].every(key => ignored.has(key) || sameWorkflowValue(before[key], after[key]))) return null;
   }
   return templateError(after);
 }

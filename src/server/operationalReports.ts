@@ -10,6 +10,7 @@ import { summarizeOperationalTasks } from "../shared/operationalTaskMetrics";
 import type { EditorialTask } from "../types";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
+import { taskQueueAges } from "./taskQueueAgeMetrics";
 
 export function operationalReport(
 	db: NewsroomDatabase,
@@ -105,6 +106,7 @@ export function operationalTaskReport(
 		const task = project(row);
 		return task ? [{ ...task, id: row.id }] : [];
 	});
+	const asOf = new Date().toISOString();
 	return {
 		scope: {
 			stationId: station,
@@ -113,8 +115,10 @@ export function operationalTaskReport(
 				? ("system" as const)
 				: ("utc-fallback" as const),
 		},
+		// Live ages advance with the clock; keep them out of the C05 reviewed export snapshot.
+		queueAges: taskQueueAges(tasks, asOf),
 		report: summarizeOperationalTasks(tasks, {
-			asOf: new Date().toISOString(),
+			asOf,
 			timeZone: configuredZone || "UTC",
 			from,
 			to,

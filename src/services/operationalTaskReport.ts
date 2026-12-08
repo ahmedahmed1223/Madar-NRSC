@@ -1,3 +1,4 @@
+import type { taskQueueAges } from "../server/taskQueueAgeMetrics";
 import type { summarizeOperationalTasks } from "../shared/operationalTaskMetrics";
 import { apiFetch } from "./http";
 
@@ -14,6 +15,7 @@ export interface TaskReportData {
 		timeZoneSource: "system" | "utc-fallback";
 	};
 	report: ReturnType<typeof summarizeOperationalTasks>;
+	queueAges?: ReturnType<typeof taskQueueAges>;
 }
 
 export async function loadOperationalTaskReport(

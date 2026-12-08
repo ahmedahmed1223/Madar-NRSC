@@ -10,6 +10,7 @@ import { groupNotifications, notificationInboxPath } from '../../shared/notifica
 import { isNotificationCategory, NOTIFICATION_CATEGORIES, type NotificationCategory } from '../../shared/notifications';
 import type { User } from '../../types';
 import { NotificationInbox } from './NotificationInbox';
+import { taskNoticeSnapshot } from '../../shared/taskNotificationTarget';
 
 type CategoryFilter = '' | NotificationCategory | 'other';
 const PAGE_SIZE = 25;
@@ -28,10 +29,12 @@ export function NotificationHistory({ currentUser }: { currentUser: User }) {
     ? apiService.getMyNotifications().sort((a, b) =>
       (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || a.id.localeCompare(b.id))
     : [], [userId, revision]);
-  const selected = notices.filter(notice =>
-    (filter === 'all' || (filter === 'urgent' ? notice.urgent : notice.isRead === (filter === 'read'))) &&
-    (!category || (category === 'other' ? !isNotificationCategory(notice.category) : notice.category === category)) &&
-    matchesQuery(query, notice.title, notice.message));
+  const selected = notices.filter(notice => {
+    const displayed = taskNoticeSnapshot(notice) ?? notice;
+    return (filter === 'all' || (filter === 'urgent' ? notice.urgent : notice.isRead === (filter === 'read'))) &&
+      (!category || (category === 'other' ? !isNotificationCategory(notice.category) : notice.category === category)) &&
+      matchesQuery(query, displayed.title, displayed.message);
+  });
   const categories = [...new Set(notices.map(notice => isNotificationCategory(notice.category) ? notice.category : 'other'))];
   const inbox = {
     ...groupNotifications(selected.slice(0, limit), userId, entries, now),

@@ -1,3 +1,4 @@
+import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
 import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
@@ -208,6 +209,11 @@ export class SyncService {
   }
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
+    if (row.c === 'notifications' && row.d && !row.deleted) {
+      // The inbox may legitimately outlive a task assignment. Only the scoped task reference may expose its current name.
+      const generic = taskNoticeSnapshot(row.d);
+      if (generic) return { ...row, d: { ...row.d, ...generic } };
+    }
     if (row.c === 'auditLogs' && row.d && !auth.can('audit.view_all')) {
       if (row.d.userId !== auth.user.id) return { ...row, d: stationAuditProjection(row.d) };
       const { ipAddress: _address, ...d } = row.d;

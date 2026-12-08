@@ -653,7 +653,17 @@
     },
     {
       "id": "W03-notification-peek-snapshot-and-identity",
-      "workingStatus": "blocked",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "C04-authorized-task-queue-age-statistics",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T05-template-picker-only-scope",
+      "workingStatus": "staging",
       "acceptanceEvidence": null
     }
   ],

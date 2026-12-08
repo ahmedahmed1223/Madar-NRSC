@@ -12,6 +12,7 @@ it('lets an authorized supervisor archive an unchanged pre-fix cyclic draft with
       steps: [
         { id: 'a', type: 'edit', complexity: 1, rule: { kind: 'ASK' }, dependencies: [{ stepId: 'b', threshold: 'DONE' }] },
         { id: 'b', type: 'edit', complexity: 1, rule: { kind: 'ASK' } },
+        { id: 'c', type: 'edit', complexity: 1, rule: { kind: 'ASK' }, dependencies: [] },
       ],
     };
     const stored = db.writeRow('workflowTemplates', id, legacy, 0, editor.id);
@@ -19,7 +20,11 @@ it('lets an authorized supervisor archive an unchanged pre-fix cyclic draft with
       (await supervisor.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{ c: 'workflowTemplates', id, op: 'upsert', d, baseV }] }).expect(200)).body.results[0];
     const altered = await write({ ...legacy, archived: true, name: 'تغيير ليس أرشفة فقط' }, stored.v);
     expect(altered).toMatchObject({ ok: false, message: expect.stringContaining('حلقة') });
-    const archive = await write({ ...legacy, archived: true }, stored.v);
+    // A PostgreSQL JSONB round trip may reorder nested object keys, but never array positions.
+    const reordered = legacy.steps.map(step => Object.fromEntries(Object.entries(step).reverse()));
+    const replacement = await write({ ...legacy, archived: true, steps: [reordered[0], reordered[2], reordered[1]] }, stored.v);
+    expect(replacement.ok).toBe(false);
+    const archive = await write({ ...legacy, archived: true, steps: reordered }, stored.v);
     expect(archive.ok, archive.message).toBe(true);
     expect(archive.row.d).toMatchObject({ archived: true, name: legacy.name, steps: legacy.steps });
     expect(archive.row.d.published).toBeUndefined();

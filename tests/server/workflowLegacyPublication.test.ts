@@ -16,7 +16,8 @@ it('does not rewrite the meaning of a legacy publication while a v1 assignment i
       steps: [{ id: 'first', title: 'مسار سابق', type: 'edit', complexity: 1, rule: { kind: 'ASK' } }] };
     const created = await write('workflowTemplates', id, old);
     expect(created.ok).toBe(true);
-    const archive = await write('workflowTemplates', id, { ...old, archived: true }, created.row.v);
+    const reordered = old.steps.map(step => Object.fromEntries(Object.entries(step).reverse()));
+    const archive = await write('workflowTemplates', id, { ...old, archived: true, steps: reordered }, created.row.v);
     expect(archive.ok).toBe(true);
     expect(archive.row.d.drafting).toBeUndefined();
     const restored = await write('workflowTemplates', id, { ...old, archived: false }, archive.row.v);

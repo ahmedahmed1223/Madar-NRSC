@@ -1,3 +1,4 @@
+import { sameWorkflowValue } from './workflowValueEquality';
 import type { User } from '../types';
 import type { WorkflowTemplate } from './workflowTemplates';
 import { mayManageWorkflowTrack, workflowTrackOf, type WorkflowTrack } from './workflowTracks';
@@ -43,7 +44,7 @@ export function stampWorkflowPublication(before: WorkflowTemplate | null, after:
   // Legacy clients can still create an initial v1, or change metadata such as
   // archive state. They cannot rewrite existing v1 content without publishing.
   if (!after.drafting && !before?.drafting && !publishRequested &&
-      (!before || (!before.published && JSON.stringify(previous) === JSON.stringify(draftSnapshot(after, 1))))) return fields;
+      (!before || (!before.published && sameWorkflowValue(previous, draftSnapshot(after, 1))))) return fields;
   const published = publishRequested ? { ...draftSnapshot(after, (previous?.version ?? 0) + 1), at: now, byId: actor.id } : previous;
   return { ...fields, track: before ? templateScope(before) : templateScope(after), drafting: true, published };
 }

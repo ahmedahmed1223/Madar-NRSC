@@ -1,3 +1,4 @@
+import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { sanitizeChatInbox } from '../shared/chatInbox';
 import { chatReadsError, discardUnchangedLegacyChatReads } from '../shared/chat';
 import { recordWorkLogCompletion } from './workLogCompletions';
@@ -354,6 +355,18 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'cues') after = stampCue(before, after, auth);
         if (collection === 'notifications') {
+          if (before?.userId === auth.user.id && typeof after.isRead === 'boolean' && after.isRead !== before.isRead) {
+            const generic = taskNoticeSnapshot(before);
+            if (generic) {
+              // A client echoing the projection may update read status, not the stored private snapshot.
+              if ((after.title !== generic.title && after.title !== before.title) ||
+                  (after.message !== generic.message && after.message !== before.message)) {
+                throw new SyncReject('FORBIDDEN', 'لا يمكن تعديل نص إشعار المهمة عند تغيير حالة القراءة');
+              }
+              after.title = before.title;
+              after.message = before.message;
+            }
+          }
           const createdAt = before?.createdAt ?? (typeof after.createdAt === 'string' && Number.isFinite(Date.parse(after.createdAt)) ? after.createdAt : new Date().toISOString());
           after = {
             ...after,
@@ -726,7 +739,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             changeBus.emit('session-revoked', { userId: id });
           }
         }
-        return { ok: true, row } as SyncOpResult;
+        return { ok: true, row: collection === 'notifications' ? context.readableRow(auth, row) : row } as SyncOpResult;
       });
     } catch (err: any) {
       if (err instanceof SyncReject) return { ok: false, code: err.code, message: err.message, current: context.db.getRow(collection, id) };

@@ -1,3 +1,4 @@
+import { taskNoticeSnapshot } from '../../shared/taskNotificationTarget';
 import { canRequestBreaking } from '../../shared/newsWorkflow';
 import { TopbarClock } from './TopbarClock';
 import { Avatar } from '../common/Avatar';
@@ -140,12 +141,18 @@ export const Topbar: React.FC<TopbarProps> = ({
       const ordinary = worth.filter((n) => !n.urgent);
       if (ordinary.length > 3) notify({ type: 'info', title: `${ordinary.length} إشعارات جديدة`, message: 'افتح الجرس لقراءتها.' });
       worth.filter((n) => n.urgent || ordinary.length <= 3).forEach((n) => {
+        const taskOnly = taskNoticeSnapshot(n);
         notify({
           type: n.urgent ? 'warning' : 'info',
-          title: n.title,
-          message: n.message,
+          title: taskOnly?.title ?? n.title,
+          message: taskOnly?.message ?? n.message,
           duration: n.urgent ? 12000 : 7000,
-          action: pathFor(n) ? {
+          action: taskOnly ? {
+            label: 'الإشعارات',
+            run: () => {
+              if (currentUserRef.current.id === userId && ApiService.getCurrentUser().id === userId) navigateRef.current?.('/alerts');
+            },
+          } : pathFor(n) ? {
             label: 'فتح',
             run: () => {
               const path = pathFor(n);
