@@ -110,6 +110,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
     OPENAI_API_KEY: z.string().optional(),
     OPENAI_MODEL: z.string().trim().min(1).max(120).default('gpt-4.1-mini'),
+    AI_OPENAI_CONNECTION_CHECK_ENABLED: bool(false),
     MEDIA_TRANSCRIPTION_AZURE_REGION: z.string().trim().regex(/^[a-z0-9]{2,35}$/).optional().or(z.literal('')),
     MEDIA_TRANSCRIPTION_AZURE_KEY: z.string().trim().optional(),
     MEDIA_TRANSCRIPTION_FFMPEG: z.string().trim().optional(),
@@ -235,6 +236,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     backgroundJobQueue: c.BACKGROUND_JOB_QUEUE,
     ...providers,
     defaultAiProvider,
+    openAiConnectionCheckEnabled: c.AI_OPENAI_CONNECTION_CHECK_ENABLED,
     aiUsage: { dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits },
     workspaceAssistantEnabled: c.WORKSPACE_ASSISTANT_ENABLED,
     mail: c.SMTP_HOST

@@ -41,6 +41,7 @@ import type { Bulletin, BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
+import { checkOpenAiConnection } from './aiProviderConnectionCheck';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
 import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
@@ -1059,6 +1060,29 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       res.json({ success: true, data: { sent: 1 } });
     })
   );
+
+  // Administrative, explicitly enabled connection probe, separate from editorial generation.
+  const aiConnectionCheckLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 8,
+    key: () => 'openai-connection-check',
+    message: 'تم تجاوز حدّ فحص اتصال المزوّد، حاول بعد دقيقة',
+  });
+  app.post('/api/v1/admin/ai/providers/openai/check', requirePermission('system.settings'), (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { user } = req.auth!;
+    if (user.isActive === false || user.deletedAt || (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN'))
+      return next(new HttpError(403, 'لا تملك صلاحية فحص اتصال المزوّد', 'FORBIDDEN'));
+    const body: unknown = req.body;
+    const hasBody = req.get('transfer-encoding') !== undefined || Number(req.get('content-length') || 0) > 0;
+    const unparsedBody = hasBody && !req.is('application/json');
+    if (unparsedBody || (body !== undefined && (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length > 0)) ||
+        Object.keys(req.query).length > 0)
+      return next(new HttpError(400, 'فحص الاتصال لا يقبل بيانات مرسلة', 'AI_PROVIDER_CHECK_INVALID'));
+    next();
+  }, aiConnectionCheckLimiter, wrap(async (_req, res) => {
+    res.json({ success: true, check: await checkOpenAiConnection(config) });
+  }));
 
   // --- AI co-pilot ----------------------------------------------------------
 
