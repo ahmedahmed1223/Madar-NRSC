@@ -775,6 +775,342 @@
       "id": "G03-typed-task-search-P0-load",
       "workingStatus": "open",
       "acceptanceEvidence": null
+    },
+    {
+      "id": "AIG01",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG01-settings-acl-revision",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "delegated-admin",
+            "ordinary-user"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG02",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG02-provider-contracts",
+          "pointers": [
+            "workflow"
+          ],
+          "partners": [
+            "openai-fixture",
+            "gemini-fixture",
+            "openrouter-fixture",
+            "claude-fixture",
+            "deepseek-fixture",
+            "ollama-fixture",
+            "custom-fixture"
+          ]
+        },
+        {
+          "id": "AIG02-multiple-connection-capabilities",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG03",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG03-encrypted-secret-rotation-no-leak",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        },
+        {
+          "id": "AIG03-endpoint-ssrf-redirect-auth",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG04",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG04-model-list-test-failure",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG05",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG05-feature-routing-capability-local-policy",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG06",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG06-usage-cost-unknown-scope",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "delegated-admin",
+            "ordinary-user"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG07",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG07-atomic-daily-monthly-reservation",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        },
+        {
+          "id": "AIG07-retries-unknown-cost-limit",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG08",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG08-fallback-failure-privacy-budget",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG09",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG09-cross-station-revocation-injection",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "authorized-user",
+            "out-of-scope-user"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG10",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG10-copilot-readonly-typed-command",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG11",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG11-upgrade-env-restore-rotation",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG12",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG12-exact-head-ci-browser",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG13",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG13-dashboard-metrics-filters-scope-responsive",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "delegated-admin",
+            "ordinary-user"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG14",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG14-cost-ledger-pricing-currencies-reconciliation",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG15",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG15-budget-concurrency-alerts-forecast-unknown",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG16",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG16-health-latency-error-fallback-private-telemetry",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG17",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG17-rag-embedding-local-mashhad-isolation",
+          "pointers": [
+            "workflow"
+          ],
+          "partners": [
+            "mashhad-fixture",
+            "ollama-fixture"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG18",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG18-report-export-parity-revocation-scheduled",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "delegated-admin",
+            "ordinary-user"
+          ]
+        },
+        {
+          "id": "AIG18-retention-db-load-no-write-regression",
+          "pointers": [
+            "workflow",
+            "local-log"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
     }
   ],
   "requiredCaseGroups": [

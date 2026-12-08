@@ -1,11 +1,15 @@
-import { webmFixture } from '../uploadFixtures';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { request as nodeRequest } from 'node:http';
+import { join } from 'node:path';
 import request from 'supertest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createTestServer, loginAgent } from '../helpers';
 import { sendDueGuestTechnicalInvitations } from '../../src/server/guestTechInvitations';
-import { stationWall } from '../../src/shared/stationTime';
-import { stepTypesOf } from '../../src/shared/productionCards';
+import { uploadsDir } from '../../src/server/uploads';
 import { stationTimeZone } from '../../src/shared/dates';
+import { stepTypesOf } from '../../src/shared/productionCards';
+import { stationWall } from '../../src/shared/stationTime';
+import { createTestServer, listen, loginAgent } from '../helpers';
+import { webmFixture } from '../uploadFixtures';
 
 let fixture: Awaited<ReturnType<typeof createTestServer>>;
 beforeEach(async () => { fixture = await createTestServer(); });
@@ -241,9 +245,88 @@ it('commits one external file and one audit receipt for a concurrent work-ticket
   const saved = fixture.db.getRow('tasks', id)!;
   expect(saved.d.deliverables).toHaveLength(1);
   expect(saved.d.deliverables[0].name).toBe('field.txt');
+  const file = fixture.db.getWorkUpload(saved.d.deliverables[0].uploadId)!;
+  expect(fixture.db.listWorkUploadsBefore('9999-01-01T00:00:00.000Z').map(row => row.id)).toEqual([file.id]);
+  expect(readdirSync(uploadsDir(fixture.dir))).toEqual([file.storedName]);
+  expect(readFileSync(join(uploadsDir(fixture.dir), file.storedName), 'utf8')).toBe('Synthetic newsroom evidence.');
   expect(fixture.db.listCollection('auditLogs').filter(row =>
     row.d.actionType === 'INTAKE_UPLOAD_RECEIVED' && row.d.targetId === id)).toHaveLength(1);
   await send().expect(410);
-  await external.get(saved.d.deliverables[0].url).expect(401);
+  await external.get(saved.d.deliverables[0].url).set('X-Madar-Intake', token).expect(401);
   expect(fixture.db.getRow('tasks', id)?.v).toBe(saved.v);
+});
+
+it.each(['changed', 'expired'] as const)('discards an in-flight work upload when its ticket is %s before the body finishes', async (condition) => {
+  const { app, db, dir } = fixture;
+  const admin = await loginAgent(app, 'admin@akhbar.tv');
+  const external = request(app);
+  const id = 'tsk-intake-in-flight';
+  const title = 'عنوان عمل خاص تجريبي';
+  db.writeRow('tasks', id, {
+    id, title, status: 'TODO', priority: 'NORMAL', assigneeId: 'usr-3', creatorId: 'usr-1', stationId: 'gaza',
+  }, 0, 'usr-1');
+  const issued = await admin.post(prefix + '/links').set(headers).send({
+    kind: 'work', targetCollection: 'tasks', targetId: id,
+  }).expect(200);
+  const token = tokenFrom(issued.body.data.path);
+  const info = await external.post(prefix + '/info').set(headers).send({ token }).expect(200);
+  expect(Object.keys(info.body.data).sort()).toEqual(['expiresAt', 'kind', 'maxUpload']);
+  expect(JSON.stringify(info.body)).not.toContain(title);
+  await external.get('/api/v1/data/collections/tasks').set({ ...headers, 'X-Madar-Intake': token }).expect(401);
+  const origin = await listen(app);
+  const first = Buffer.from('Synthetic first part. ');
+  const last = Buffer.from('Synthetic final part.');
+  const target = new URL(prefix + '/upload', origin.baseUrl);
+  const uploads = uploadsDir(dir);
+  const files = () => existsSync(uploads) ? readdirSync(uploads) : [];
+  const upload = nodeRequest(target, { method: 'POST', headers: {
+    ...headers, 'X-Madar-Intake': token, 'X-File-Name': 'record.txt', 'Content-Type': 'text/plain',
+    'Content-Length': first.length + last.length,
+  } });
+  upload.setTimeout(4_000, () => upload.destroy(new Error('Synthetic upload socket timed out')));
+  const result = new Promise<{ status?: number; raw?: string; error?: Error }>((resolve) => {
+    upload.on('error', (error) => resolve({ error }));
+    upload.on('response', (res) => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', (part) => { raw += part; });
+      res.on('end', () => resolve({ status: res.statusCode, raw }));
+      res.on('error', (error) => resolve({ error }));
+    });
+  });
+  try {
+    upload.write(first);
+    await expect.poll(() => files().some(name => name.endsWith('.part') &&
+      statSync(join(uploads, name), { throwIfNoEntry: false })?.size === first.length)).toBe(true);
+    expect(db.listWorkUploadsBefore('9999-01-01T00:00:00.000Z')).toEqual([]);
+    const previous = db.getRow('tasks', id)!;
+    if (condition === 'changed') {
+      const change = await admin.post('/api/v1/data/sync').set(headers).send({
+        ops: [{ c: 'tasks', op: 'upsert', id, baseV: previous.v, d: { ...previous.d, title: 'تعديل أثناء استقبال الملف' } }],
+      }).expect(200);
+      expect(change.body.results[0].ok).toBe(true);
+    } else {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(issued.body.data.expiresAt));
+    }
+    const afterChange = db.getRow('tasks', id)!;
+    const unavailable = await external.post(prefix + '/info').set(headers).send({ token }).expect(410);
+    expect(unavailable.body).not.toHaveProperty('data');
+    upload.end(last);
+    const reply = await result;
+    expect(reply).not.toHaveProperty('error');
+    expect(reply.status).toBe(410);
+    expect(JSON.parse(reply.raw!)).toEqual(unavailable.body);
+    expect(JSON.stringify(unavailable.body)).not.toContain(id);
+    await external.get('/api/v1/data/collections/tasks').set({ ...headers, 'X-Madar-Intake': token }).expect(401);
+    expect(db.getRow('tasks', id)).toEqual(afterChange);
+    expect(afterChange.d.deliverables ?? []).toHaveLength(0);
+    expect(db.listWorkUploadsBefore('9999-01-01T00:00:00.000Z')).toEqual([]);
+    expect(files()).toEqual([]);
+    expect(db.listCollection('auditLogs').filter(row => row.d.actionType === 'INTAKE_UPLOAD_RECEIVED' && row.d.targetId === id)).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    upload.destroy();
+    await origin.close();
+  }
 });
