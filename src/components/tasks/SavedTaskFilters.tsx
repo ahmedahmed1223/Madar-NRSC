@@ -67,7 +67,9 @@ export const SavedTaskFilters: React.FC<SavedTaskFiltersProps> = ({ userId, curr
       </span>
 
       {views.map((view) => {
-        const active = canSave && definitionsEqual(view.definition, current);
+        const active = canSave && definitionsEqual({
+          ...view.definition, columns: view.definition.columns ?? current.columns,
+        }, current);
         return (
           <span
             key={view.id}

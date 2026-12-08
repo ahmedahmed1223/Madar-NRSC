@@ -3,6 +3,15 @@ import { newId } from '../shared/ids';
 import { TASK_PERIOD_OPTIONS, TASK_STATUS_OPTIONS, TASK_VIEWS, type TaskPeriod, type TaskView } from './taskBoard';
 import type { TaskSort } from '../components/tasks/taskUiHelpers';
 
+export const TASK_OPTIONAL_LIST_COLUMNS = ['assignee', 'due'] as const;
+export type TaskOptionalListColumn = (typeof TASK_OPTIONAL_LIST_COLUMNS)[number];
+
+function validTaskColumns(value: unknown): value is TaskOptionalListColumn[] {
+  return Array.isArray(value) && value.length <= TASK_OPTIONAL_LIST_COLUMNS.length
+    && value.every(column => TASK_OPTIONAL_LIST_COLUMNS.some(allowed => allowed === column))
+    && new Set(value).size === value.length;
+}
+
 export interface SavedTaskFilterDefinition {
   selectedStatus: string;
   priorityFilter: 'ALL' | NewsPriority;
@@ -17,6 +26,8 @@ export interface SavedTaskFilterDefinition {
   assigneeFilter?: string;
   taskView?: Exclude<TaskView, 'UNIFIED'>;
   pageSize?: '25' | '50';
+  /** Optional list columns; a legacy preset leaves the current layout as-is. */
+  columns?: TaskOptionalListColumn[];
 }
 
 export interface SavedTaskFilterView {
@@ -50,7 +61,8 @@ function isValidDefinition(value: unknown): value is SavedTaskFilterDefinition {
     (d.sort === undefined || ['FOLLOW_UP', 'NEWEST', 'OLDEST', 'DUE', 'PRIORITY', 'TITLE'].some(sort => sort === d.sort)) &&
     (d.assigneeFilter === undefined || typeof d.assigneeFilter === 'string') &&
     (d.taskView === undefined || (d.taskView !== 'UNIFIED' && TASK_VIEWS.includes(d.taskView as TaskView))) &&
-    (d.pageSize === undefined || d.pageSize === '25' || d.pageSize === '50')
+    (d.pageSize === undefined || d.pageSize === '25' || d.pageSize === '50') &&
+    (d.columns === undefined || validTaskColumns(d.columns))
   );
 }
 
@@ -112,7 +124,10 @@ export function createSavedTaskFilter(
   return {
     id: newId('tfv'),
     name: trimmed,
-    definition: { ...definition },
+    definition: {
+      ...definition,
+      ...(definition.columns !== undefined && { columns: [...definition.columns] }),
+    },
     createdAt: new Date().toISOString(),
   };
 }
@@ -130,6 +145,8 @@ export function definitionsEqual(a: SavedTaskFilterDefinition, b: SavedTaskFilte
     (a.sort ?? 'FOLLOW_UP') === (b.sort ?? 'FOLLOW_UP') &&
     (a.assigneeFilter ?? 'ALL') === (b.assigneeFilter ?? 'ALL') &&
     (a.taskView ?? 'LIST') === (b.taskView ?? 'LIST') &&
-    (a.pageSize ?? '25') === (b.pageSize ?? '25')
+    (a.pageSize ?? '25') === (b.pageSize ?? '25') &&
+    TASK_OPTIONAL_LIST_COLUMNS.every(column =>
+      (a.columns?.includes(column) ?? true) === (b.columns?.includes(column) ?? true))
   );
 }

@@ -1,3 +1,4 @@
+import type { TaskOptionalListColumn } from '../../services/savedTaskFilters';
 import { BulkStatusPreview } from './BulkStatusPreview';
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { TableColumnFilter } from '../common/TableColumnFilter';
@@ -36,6 +37,7 @@ const outcomeLabels = {
 } as const;
 
 interface TaskListTableProps {
+  optionalColumns: readonly TaskOptionalListColumn[];
   tasks: EditorialTask[];
   filteredTasks: EditorialTask[];
   focusId?: string | null;
@@ -74,6 +76,7 @@ interface TaskListTableProps {
 }
 
 export const TaskListTable: React.FC<TaskListTableProps> = ({
+  optionalColumns,
   tasks,
   filteredTasks,
   focusId,
@@ -388,8 +391,8 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             )}
             <th role="columnheader" scope="col" className="py-3 px-4" aria-label="عنوان المهمة">عنوان المهمة<TableSizeGrip axis="column" id="title" label="عنوان المهمة" className="lg:@min-[54rem]/task-list:flex" min={160} /></th>
             <th role="columnheader" scope="col" className="py-3 px-3" aria-label="الأولوية">الأولوية<TableSizeGrip axis="column" id="priority" label="الأولوية" className="lg:@min-[54rem]/task-list:flex" /></th>
-            <th role="columnheader" scope="col" className="py-3 px-3" aria-label="المسؤول المكلف">المسؤول المكلف<TableSizeGrip axis="column" id="assignee" label="المسؤول المكلف" className="lg:@min-[54rem]/task-list:flex" /></th>
-            <th role="columnheader" scope="col" className="py-3 px-3" aria-label="تاريخ الاستحقاق">تاريخ الاستحقاق<TableSizeGrip axis="column" id="due" label="تاريخ الاستحقاق" className="lg:@min-[54rem]/task-list:flex" min={112} /></th>
+            {optionalColumns.includes('assignee') && <th role="columnheader" scope="col" className="py-3 px-3" aria-label="المسؤول المكلف">المسؤول المكلف<TableSizeGrip axis="column" id="assignee" label="المسؤول المكلف" className="lg:@min-[54rem]/task-list:flex" /></th>}
+            {optionalColumns.includes('due') && <th role="columnheader" scope="col" className="py-3 px-3" aria-label="تاريخ الاستحقاق">تاريخ الاستحقاق<TableSizeGrip axis="column" id="due" label="تاريخ الاستحقاق" className="lg:@min-[54rem]/task-list:flex" min={112} /></th>}
             <th role="columnheader" scope="col" className="py-3 px-3" aria-label="الحالة">الحالة<TableColumnFilter label="حالة المهمة" value={selectedStatus} allLabel="كل الحالات"
               options={TASK_STATUS_OPTIONS} onChange={onStatusChange} className="lg:@min-[54rem]/task-list:inline-flex" />
               <TableSizeGrip axis="column" id="status" label="الحالة" className="lg:@min-[54rem]/task-list:flex" min={112} /></th>
@@ -399,7 +402,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
         <tbody role="rowgroup" className="@max-[54rem]/task-list:block divide-y divide-slate-200">
           {filteredTasks.length === 0 && (
             <tr role="row" className="@max-[54rem]/task-list:block">
-              <td role="cell" colSpan={canAssign ? 7 : 6} className="@max-[54rem]/task-list:block py-10 px-4 text-center text-slate-500">
+              <td role="cell" colSpan={(canAssign ? 5 : 4) + optionalColumns.length} className="@max-[54rem]/task-list:block py-10 px-4 text-center text-slate-500">
                 {period !== 'ALL' ? (
                   <>
                     <p>لا مهام تطابق الفترة والفلاتر الحالية.</p>
@@ -454,18 +457,18 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                   {priorityLabel(t.priority)}
                 </Badge>
               </td>
-              <td role="cell" className="min-w-0 @min-[54rem]/task-list:p-3 text-slate-700 wrap-anywhere">
+              {optionalColumns.includes('assignee') && <td role="cell" data-task-column="assignee" className="min-w-0 @min-[54rem]/task-list:p-3 text-slate-700 wrap-anywhere">
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">المسؤول المكلف</div>
                 <span className="font-semibold">{assigneeOf(t)}</span>
-              </td>
-              <td role="cell" className="@max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:p-3 tabular-nums text-slate-600">
+              </td>}
+              {optionalColumns.includes('due') && <td role="cell" data-task-column="due" className="@max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:p-3 tabular-nums text-slate-600">
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">تاريخ الاستحقاق</div>
                 <div className="flex flex-wrap items-center gap-1">
                   <span className={taskOverdueMs(t, now) ? 'text-amber-800 font-semibold' : ''}>{t.dueDate ? new Date(t.dueDate).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' }) : '—'}</span>
                   <OverdueBadge task={t} now={now} />
                 </div>
                 <TaskExecution task={t} now={now} />
-              </td>
+              </td>}
               <td role="cell" className="min-w-0 @min-[54rem]/task-list:p-3">
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">الحالة</div>
                 {movementControl(t)}

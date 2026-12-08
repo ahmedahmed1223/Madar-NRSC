@@ -35,3 +35,24 @@ describe('personal task views', () => {
     expect(withDefaultSavedTaskFilter(next, evening.id).some(view => view.isDefault)).toBe(false);
   });
 });
+
+it('round-trips two different named task column layouts and keeps legacy layouts untouched', () => {
+  const records = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => records.get(key) ?? null,
+    setItem: (key: string, value: string) => { records.set(key, value); },
+  };
+  const morning = createSavedTaskFilter('الصباح', { ...legacy, searchQuery: 'صباح', columns: ['assignee'] });
+  const evening = createSavedTaskFilter('المساء', { ...legacy, searchQuery: 'مساء', columns: ['due'] });
+  const minimal = createSavedTaskFilter('الأساسي', { ...legacy, columns: [] });
+  const old = createSavedTaskFilter('قديم', legacy);
+  const invalid = { ...minimal, id: 'invalid', definition: { ...legacy, columns: ['assignee', 'assignee', 'secret'] } };
+  storage.setItem('madar-saved-task-filters:u1', JSON.stringify([morning, evening, minimal, old, invalid]));
+  const loaded = loadSavedTaskFilters('u1', storage);
+  expect(loaded).toEqual([morning, evening, minimal, old]);
+  expect(loaded[3].definition).not.toHaveProperty('columns');
+  expect(loadSavedTaskFilters('u2', storage)).toEqual([]);
+  expect(definitionsEqual(legacy, { ...legacy, columns: [] })).toBe(false);
+  expect(definitionsEqual(legacy, { ...legacy, columns: ['assignee', 'due'] })).toBe(true);
+  expect(definitionsEqual(morning.definition, { ...morning.definition, columns: ['due'] })).toBe(false);
+});

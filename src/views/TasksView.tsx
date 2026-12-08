@@ -11,7 +11,7 @@ import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks } from 'lucide-react';
 import { TaskWorkspaceTabs } from '../components/tasks/TaskWorkspaceTabs';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
-import { readDefaultSavedTaskFilter } from '../services/savedTaskFilters';
+import { readDefaultSavedTaskFilter, TASK_OPTIONAL_LIST_COLUMNS } from '../services/savedTaskFilters';
 import { SavedTaskFilters } from '../components/tasks/SavedTaskFilters';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
@@ -53,7 +53,7 @@ import { TaskListTable } from '../components/tasks/TaskListTable';
 import { TaskTimelineView } from '../components/tasks/TaskTimelineView';
 import { UnifiedWorkInboxView } from '../components/tasks/UnifiedWorkInboxView';
 import { TaskFormPage } from '../components/tasks/TaskFormPage';
-import { TaskFilterToolbar, taskFilterInput, type TaskFilterChip } from '../components/tasks/TaskFilterToolbar';
+import { TaskFilterToolbar, taskFilterButton, taskFilterInput, type TaskFilterChip } from '../components/tasks/TaskFilterToolbar';
 import type { TaskPageSize } from '../components/tasks/TaskResultsPager';
 import type { UnifiedWorkItem, UnifiedWorkSource } from '../services/unifiedWorkInbox';
 import { BLOCKED_REASON_LIMIT, TaskCategoryBadge, TASK_SORT_OPTIONS, type TaskSort } from '../components/tasks/taskUiHelpers';
@@ -186,6 +186,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [periodTo, setPeriodTo] = useQueueFilter(currentUser.id, 'tasks', 'periodTo', startingView?.to ?? '');
   const [sort, setSort] = useQueueFilter<TaskSort>(currentUser.id, 'tasks', 'sort', startingView?.sort ?? 'FOLLOW_UP', TASK_SORT_OPTIONS.map(option => option.value));
   const [pageSize, setPageSize] = useQueueFilter<TaskPageSize>(currentUser.id, 'tasks', 'pageSize', startingView?.pageSize ?? '25', ['25', '50']);
+  const [showAssigneeColumn, setShowAssigneeColumn] = useQueueFilter(currentUser.id, 'tasks', 'showAssigneeColumn', startingView?.columns?.includes('assignee') ?? true);
+  const [showDueColumn, setShowDueColumn] = useQueueFilter(currentUser.id, 'tasks', 'showDueColumn', startingView?.columns?.includes('due') ?? true);
+  const listColumns = TASK_OPTIONAL_LIST_COLUMNS.filter(column => column === 'assignee' ? showAssigneeColumn : showDueColumn);
   const [unifiedSource, setUnifiedSource] = useQueueFilter<'ALL' | UnifiedWorkSource>(currentUser.id, 'tasks', 'unifiedSource', 'ALL',
     ['TASK', 'CARD_STEP', 'REQUEST', 'PERSONAL_TASK']);
   const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', startingView?.mineOnly ?? !canAssign);
@@ -859,13 +862,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
       <TaskFilterToolbar searchQuery={searchQuery} onSearch={setSearchQuery} unified={unified} sort={sort} onSort={setSort} chips={chips} onReset={clearFilters}
         savedViews={!focusId && !workQueue && <SavedTaskFilters key={currentUser.id} userId={currentUser.id} canSave={!unified}
           current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly,
-            mineOnly, searchQuery, sort, assigneeFilter, taskView: unified ? 'LIST' : activeTab, pageSize }}
+            mineOnly, searchQuery, sort, assigneeFilter, taskView: unified ? 'LIST' : activeTab, pageSize, columns: listColumns }}
           onApply={definition => {
             setActiveTab(definition.taskView ?? 'LIST');
             setSearchQuery(definition.searchQuery ?? ''); setSort(definition.sort ?? 'FOLLOW_UP'); setPageSize(definition.pageSize ?? '25');
             setSelectedStatus(definition.selectedStatus); setPriorityFilter(definition.priorityFilter); setCategoryFilter(definition.categoryFilter);
             setPeriod(definition.period); setPeriodFrom(definition.from ?? ''); setPeriodTo(definition.to ?? '');
             setOverdueOnly(definition.overdueOnly);
+            if (definition.columns !== undefined) {
+              setShowAssigneeColumn(definition.columns.includes('assignee'));
+              setShowDueColumn(definition.columns.includes('due'));
+            }
             if (!assignedOnly) { setMineOnly(definition.mineOnly); setAssigneeFilter(definition.assigneeFilter ?? 'ALL'); }
           }} />}>
         <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -910,6 +917,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <input type="checkbox" checked={mineOnly} onChange={event => setMineOnly(event.target.checked)} className="size-4 accent-blue-700" />مهامي فقط
           </label>}
         </div>
+        {!focusId && activeTab === 'LIST' && <fieldset className="mt-3 flex flex-wrap items-center gap-x-4 border-t border-slate-200 pt-2">
+          <legend className="text-xs font-semibold">أعمدة المهام الاختيارية</legend>
+          <label className="inline-flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={showAssigneeColumn} onChange={event => setShowAssigneeColumn(event.target.checked)} className="size-4 accent-blue-700" />المسؤول المكلف
+          </label>
+          <label className="inline-flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={showDueColumn} onChange={event => setShowDueColumn(event.target.checked)} className="size-4 accent-blue-700" />تاريخ الاستحقاق
+          </label>
+          <button type="button" className={taskFilterButton} onClick={() => { setShowAssigneeColumn(true); setShowDueColumn(true); }}>استعادة الأعمدة الافتراضية</button>
+        </fieldset>}
       </TaskFilterToolbar>}
       {!unified && <dl aria-label="مؤشرات المهام" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[
@@ -988,6 +1005,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         />
       ) : (
         <TaskListTable
+          optionalColumns={focusId || workQueue ? TASK_OPTIONAL_LIST_COLUMNS : listColumns}
           tasks={tasks}
           filteredTasks={filteredTasks}
           focusId={focusId}
