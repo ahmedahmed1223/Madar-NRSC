@@ -13,6 +13,10 @@ import {
 	type TaskReportData,
 	type TaskReportFilter,
 } from "../../services/operationalTaskReport";
+import {
+	blockageThresholds,
+	taskReportWarning,
+} from "../../services/taskReportWarning";
 import { navigateTo } from "../../services/uiEvents";
 import { addDaysIso } from "../../shared/dates";
 import { TASK_STATUS_LABELS } from "../../shared/labels";
@@ -72,6 +76,7 @@ export function OperationalTaskReport({
 	const [request, setRequest] = useState<TaskReportFilter>();
 	const [result, setResult] = useState<Result>();
 	const [validation, setValidation] = useState("");
+	const [threshold, setThreshold] = useState("");
 	const [exportStatus, setExportStatus] = useState<{
 		request: TaskReportFilter;
 		revision: number;
@@ -295,7 +300,12 @@ export function OperationalTaskReport({
 							</p>
 						)}
 					</div>
-					<TaskReportResults data={data} stationName={station.name} />
+					<TaskReportResults
+						data={data}
+						stationName={station.name}
+						threshold={threshold}
+						onThreshold={setThreshold}
+					/>
 				</>
 			)}
 		</section>
@@ -305,11 +315,17 @@ export function OperationalTaskReport({
 function TaskReportResults({
 	data: { report, scope },
 	stationName,
+	threshold,
+	onThreshold,
 }: {
 	data: TaskReportData;
 	stationName: string;
+	threshold: string;
+	onThreshold: (value: string) => void;
 }) {
 	const timing = report.completedTiming;
+	const warning = taskReportWarning(report, threshold);
+	const overLimit = new Set(warning?.overdueIds);
 	const format = (value: string) => renderDate(value, report.timeZone);
 	return (
 		<div className="space-y-4 border-t border-slate-200 pt-3">
@@ -357,6 +373,48 @@ function TaskReportResults({
 						تُعرض أول {count.format(report.exceptions.rows.length)} مهمة فقط.
 					</p>
 				)}
+
+				<p className="mt-1 text-xs text-slate-600">
+					«متوقفة»: حالة المهمة متوقفة. «متأخرة»: تجاوزت موعدها. «تنتظر
+					المراجعة»: حالتها قيد المراجعة.
+				</p>
+				<label className="mt-3 block max-w-xs text-sm font-semibold text-slate-700">
+					حدّ متابعة التعطّل
+					<select
+						value={threshold}
+						onChange={(event) => onThreshold(event.target.value)}
+						className={field}
+					>
+						<option value="">بدون تمييز</option>
+						{Object.entries(blockageThresholds).map(([id, text]) => (
+							<option key={id} value={id}>
+								{text} فأكثر
+							</option>
+						))}
+					</select>
+				</label>
+				{warning && (
+					<div role="status" className="mt-2 space-y-1 text-xs text-slate-700">
+						<p className="font-semibold">
+							{warning.overdueIds.length > 0
+								? `بلغ الحدّ وفق آخر تحديث: ${count.format(warning.overdueIds.length)} من المهام المعروضة.`
+								: "لم تبلغ أيّ مهمة معروضة ذات توقيت موثّق الحدَّ المحدّد."}
+						</p>
+						{warning.unknownBlocked > 0 && (
+							<p>
+								وقت بدء التعطّل غير موثّق لـ{" "}
+								{count.format(warning.unknownBlocked)} من المهام المعروضة؛ لم
+								تُحتسب.
+							</p>
+						)}
+						{warning.coverageLimited && (
+							<p>القائمة محدودة أو جزئية؛ لا يمثّل الرقم جميع مهام المحطة.</p>
+						)}
+					</div>
+				)}
+				<p className="mt-1 text-xs text-slate-600">
+					تمييز للشاشة فقط، دون إشعارات أو تقييم للأشخاص.
+				</p>
 				{report.exceptions.rows.length === 0 ? (
 					<p className="mt-1 text-sm text-slate-600">
 						{report.sourceComplete
@@ -393,6 +451,11 @@ function TaskReportResults({
 											{taskExceptionLabels[flag]}
 										</span>
 									))}
+									{overLimit.has(row.taskId) && (
+										<span className="rounded-md bg-amber-50 px-2 py-1 font-semibold text-amber-900">
+											بلغ حدّ التعطّل
+										</span>
+									)}
 									{row.stageEnteredAt && (
 										<span className="text-slate-600">
 											في الحالة منذ{" "}
