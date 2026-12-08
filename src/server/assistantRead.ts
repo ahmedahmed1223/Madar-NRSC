@@ -9,6 +9,7 @@ import {
 import { stationWall } from "../shared/stationTime";
 import { isTaskClosed, normalizeTaskStatus } from "../shared/taskWorkflow";
 import type { EditorialTask } from "../types";
+import { previewAssistantAchievement } from "./assistantAchievementPreview";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
 import { moduleAllowed } from "./moduleAccess";
@@ -180,14 +181,19 @@ function handover(db: NewsroomDatabase, auth: AuthContext, id: unknown) {
 /**
  * Deterministic, read-only Arabic facts for the workspace assistant. The caller must
  * supply the current authenticated server context, never an actor or role from the
- * question. The question and optional open-handover ID are the only user inputs.
+ * question. Context IDs are only hints and each is re-authorized on use.
  * No generic dispatch, model calls, persistence, or endpoint is introduced here.
  */
 export function answerMadarAssistant(
 	db: NewsroomDatabase,
 	sync: Pick<SyncService, "collectionPage">,
 	auth: AuthContext,
-	input: { question: unknown; handoverId?: unknown },
+	input: {
+		question: unknown;
+		handoverId?: unknown;
+		taskId?: unknown;
+		templateId?: unknown;
+	},
 	now = Date.now(),
 ) {
 	switch (intentFor(input.question)) {
@@ -196,10 +202,13 @@ export function answerMadarAssistant(
 		case "handover-summary":
 			return handover(db, auth, input.handoverId);
 		case "achievement-draft":
-			return {
-				kind: "unsupported" as const,
-				intent: "achievement-draft" as const,
-			};
+			return previewAssistantAchievement(
+				db,
+				auth,
+				input.taskId,
+				input.templateId,
+				now,
+			);
 		default:
 			return { kind: "unsupported" as const };
 	}

@@ -1,5 +1,6 @@
 import { ArchiveAttachments } from '../archive/MediaArchive';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
+import { WorkspaceAssistant } from '../workspace/WorkspaceAssistant';
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
 import type { TaskCustomFieldValue } from '../../shared/taskCustomization';
 import { assignedWorkOnly, taskAssigneeId, taskAssigneeName } from '../../shared/assignedWork';
@@ -561,6 +562,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             <CgWorkStatusControl key={task.id} task={task} user={currentUser} disabled={disabled} />
           </section>}
           <WorkFocusRecordLinks kind="tasks" recordId={task.id} />
+          {currentStatus === 'COMPLETED' && task.completedAt && !task.cgOrigin && taskAssigneeId(task) === currentUser.id &&
+            onOpenLink && RbacService.canOpenScreen(currentUser, 'work-log') && (
+              <WorkspaceAssistant key={currentUser.id + ':' + task.id} taskId={task.id} onNavigate={onOpenLink} />
+            )}
           {/* Blocked reason callout */}
           {currentStatus === 'BLOCKED' && task.blockedReason && (
             <div role="status" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 flex items-start gap-2">

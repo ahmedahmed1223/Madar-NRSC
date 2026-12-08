@@ -10,6 +10,8 @@ import type { SyncService } from "./sync";
 const requestSchema = z.strictObject({
 	question: z.string().max(160).trim().min(1),
 	handoverId: z.string().regex(ENTITY_ID_PATTERN).optional(),
+	taskId: z.string().regex(ENTITY_ID_PATTERN).optional(),
+	templateId: z.string().regex(ENTITY_ID_PATTERN).optional(),
 });
 
 /** Mounted under the app’s canonical session, CSRF and password guards when enabled. */
@@ -48,7 +50,7 @@ export function assistantReadRouter(
 			}
 			const data = answerMadarAssistant(db, sync, req.auth!, request.data);
 			if (data.kind === "unavailable") {
-				res.status(data.intent === "handover-summary" ? 404 : 403).json({
+				res.status(data.intent === "my-tasks-today" ? 403 : 404).json({
 					success: false,
 					code: "ASSISTANT_SOURCE_UNAVAILABLE",
 					error: "المصدر غير متاح",

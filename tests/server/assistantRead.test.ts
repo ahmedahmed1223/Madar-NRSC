@@ -190,7 +190,7 @@ it("has no general dispatch, write path, or implicit achievement execution", asy
 			kind: "unsupported",
 		});
 		expect(ask("جهّز مسودة إنجاز")).toEqual({
-			kind: "unsupported",
+			kind: "context-required",
 			intent: "achievement-draft",
 		});
 		expect(db.currentRev()).toBe(rev);

@@ -88,7 +88,7 @@ it("answers from the authenticated account only and rejects cross-account input"
 			.expect(200)
 			.expect((res) => {
 				expect(res.body.data).toEqual({
-					kind: "unsupported",
+					kind: "context-required",
 					intent: "achievement-draft",
 				});
 			});

@@ -14,6 +14,7 @@ import { shiftName } from "../../shared/roster";
 const name = "مساعد مساحة العمل";
 const taskQuestion = "مهامي اليوم";
 const handoverQuestion = "لخّص تسليم الوردية";
+const achievementQuestion = "جهّز مسودة إنجاز";
 const messages: Record<WorkspaceAssistantFailure, string> = {
 	forbidden: "المصدر غير متاح لحسابك.",
 	disabled: "لم يعد المساعد مفعّلًا على هذا الخادم.",
@@ -29,9 +30,11 @@ const sourceLink =
 function Facts({
 	answer,
 	onNavigate,
+	onChooseTemplate,
 }: {
 	answer: WorkspaceAnswer;
 	onNavigate: (path: string) => void;
+	onChooseTemplate: (id: string) => void;
 }) {
 	const link = (path: string, title: string) => (
 		<a
@@ -123,29 +126,107 @@ function Facts({
 					)}
 				</>
 			);
+		case "achievement-template-required":
+			return (
+				<div className="space-y-2 text-sm text-slate-700">
+					<p className="font-semibold">اختر نموذج المعاينة</p>
+					<p className="break-words">
+						{answer.source.title} · {formatDay(answer.workDate)}
+					</p>
+					<div className="flex flex-wrap gap-2">
+						{answer.templates.map((template) => (
+							<button
+								key={template.id}
+								type="button"
+								className={secondary}
+								onClick={() => onChooseTemplate(template.id)}
+							>
+								{template.title}
+							</button>
+						))}
+					</div>
+				</div>
+			);
+		case "achievement-preview":
+			return (
+				<div className="min-w-0 space-y-2 text-sm text-slate-700">
+					<h3 className="text-base font-bold text-slate-900">
+						معاينة مسودة إنجاز
+					</h3>
+					<p>
+						لم تُحفظ هذه المسودة. إكمال المهمة مسجّل بالفعل؛ استخدم سجل العمل فقط
+						لإضافة تفاصيل جديدة.
+					</p>
+					<dl className="grid gap-2">
+						<div>
+							<dt className="font-semibold">المهمة المرتبطة</dt>
+							<dd className="break-words">{answer.source.title}</dd>
+						</div>
+						<div>
+							<dt className="font-semibold">تاريخ العمل</dt>
+							<dd>{formatDay(answer.workDate)}</dd>
+						</div>
+						<div>
+							<dt className="font-semibold">النموذج</dt>
+							<dd>{answer.template.title}</dd>
+						</div>
+						{answer.prefilledTitle && (
+							<div>
+								<dt className="font-semibold">عنوان الإنجاز المقترح</dt>
+								<dd className="break-words">{answer.prefilledTitle}</dd>
+							</div>
+						)}
+					</dl>
+					{answer.missingFields.length > 0 && (
+						<div>
+							<p className="font-semibold">حقول تحتاج إلى استكمال</p>
+							<ul className="list-inside list-disc">
+								{answer.missingFields.map((label, index) => (
+									<li key={label + index}>{label}</li>
+								))}
+							</ul>
+						</div>
+					)}
+					{answer.validationIssue && answer.missingFields.length === 0 && (
+						<p>{answer.validationIssue}</p>
+					)}
+					<p>لا تُنقل هذه المعاينة تلقائيًا إلى السجل.</p>
+					{link("/work-log", "فتح سجل العمل")}
+				</div>
+			);
+		case "achievement-blocked":
+			return (
+				<p className="text-sm text-slate-700">
+					{answer.reason === "date"
+						? answer.message
+						: "لا يوجد إكمال مؤكّد قابل للربط لهذه المهمة. لم يُسجّل أي إنجاز."}
+				</p>
+			);
 		case "context-required":
 			return (
 				<p className="text-sm text-slate-700">
-					افتح تسليم وردية منشورًا أولًا، ثم اطلب ملخصه من داخل التسليم.
+					{answer.intent === "achievement-draft"
+						? "افتح مهمة مكتملة ومسندة إليك أولًا لإعداد معاينة الإنجاز."
+						: "افتح تسليم وردية منشورًا أولًا، ثم اطلب ملخصه من داخل التسليم."}
 				</p>
 			);
 		case "unsupported":
 			return (
 				<p className="text-sm text-slate-700">
-					{"intent" in answer
-						? "إعداد مسودة إنجاز غير متاح في هذه النسخة. لم يُسجّل أي إنجاز."
-						: "هذا السؤال غير مدعوم بعد. جرّب أحد الأسئلة المقترحة."}
+					هذا السؤال غير مدعوم بعد. جرّب أحد الأسئلة المقترحة.
 				</p>
 			);
 	}
 }
 
-/** Render only with confirmed server capability. Use an authorized loaded row for handoverId, never raw route input. */
+/** Render only with confirmed server capability. Context IDs must come from authorized loaded rows. */
 export function WorkspaceAssistant({
 	handoverId,
+	taskId,
 	onNavigate,
 }: {
 	handoverId?: string;
+	taskId?: string;
 	onNavigate: (path: string) => void;
 }) {
 	const region = useId();
@@ -193,7 +274,7 @@ export function WorkspaceAssistant({
 		trigger.current?.focus();
 	}
 
-	async function ask(value: string) {
+	async function ask(value: string, templateId?: string) {
 		const trimmed = value.trim();
 		if (!available || !trimmed || pendingRequest.current) return;
 		const controller = new AbortController();
@@ -205,7 +286,7 @@ export function WorkspaceAssistant({
 		try {
 			const result = await askWorkspaceAssistant(
 				trimmed,
-				handoverId,
+				{ handoverId, taskId, templateId },
 				controller.signal,
 			);
 			if (!controller.signal.aborted) setAnswer(result);
@@ -223,7 +304,11 @@ export function WorkspaceAssistant({
 	}
 
 	if (!available && !open) return null;
-	const suggested = handoverId ? handoverQuestion : taskQuestion;
+	const suggested = handoverId
+		? handoverQuestion
+		: taskId
+			? achievementQuestion
+			: taskQuestion;
 	return (
 		<div className="min-w-0 pb-3">
 			<button
@@ -320,6 +405,9 @@ export function WorkspaceAssistant({
 						<div className="space-y-2 border-t border-slate-200 pt-3">
 							<Facts
 								answer={answer}
+								onChooseTemplate={(id) => {
+									void ask(achievementQuestion, id);
+								}}
 								onNavigate={(path) => {
 									close();
 									onNavigate(path);
