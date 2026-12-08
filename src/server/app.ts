@@ -11,6 +11,7 @@ import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
 import { dataReadRouter } from './dataRead';
 import { taskAutomationPreviewRouter } from './taskAutomationPreview';
+import { taskAutomationDraftsRouter } from './taskAutomationDraftsRouter';
 import { APP_VERSION } from '../shared/releaseVersion';
 import { correctionTarget, NewsCorrectionError } from './newsCorrections';
 import { shiftHandoverRouter } from './shiftHandovers';
@@ -445,6 +446,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   // --- Isolated task/assignment deliverable uploads -------------------------
   app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
   app.use('/api/v1/task-rules', taskAutomationPreviewRouter(sync));
+  app.use('/api/v1/task-rule-drafts', taskAutomationDraftsRouter(db, sync));
   app.use('/api/v1/monitor-player', monitorPlayerRouter(config.isProduction));
   app.use('/api/v1/monitor-room', requireAuth, monitorRoomRouter(db, audit));
   app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
