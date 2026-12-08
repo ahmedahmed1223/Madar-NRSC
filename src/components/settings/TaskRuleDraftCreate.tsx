@@ -2,6 +2,9 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { z } from 'zod';
 import { taskAutomationRuleSchema } from '../../shared/automationSimulation';
 import { ApiError, apiFetch } from '../../services/http';
+import { dataStore } from '../../services/dataStore';
+import { confirmRuleDraftScope, requireRuleDraftScope, ruleDraftHeaders } from '../../services/taskRuleDraftScope';
+import type { TaskRuleDraftScope } from '../../shared/taskRuleDraftScope';
 
 const endpoint = '/api/v1/task-rule-drafts';
 const ruleSchema = taskAutomationRuleSchema;
@@ -31,7 +34,9 @@ function rejectedSave(error: ApiError): string {
 }
 
 /** Creates private version-one drafts only; even an accepted save must explicitly say execution is disabled. */
-export function TaskRuleDraftCreate({ onCreated }: { onCreated: (draftId: string) => void }) {
+export function TaskRuleDraftCreate({ onCreated, onScopeChanged, scope }: {
+  onCreated: (draftId: string) => void; onScopeChanged: () => void; scope: TaskRuleDraftScope;
+}) {
   const uid = useId();
   const disclosure = useRef<HTMLButtonElement>(null);
   const mountEpoch = useRef(0);
@@ -77,7 +82,7 @@ export function TaskRuleDraftCreate({ onCreated }: { onCreated: (draftId: string
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (controller.current) return;
+    if (controller.current || dataStore.workspaceDatabase(scope.userId) !== scope.dbId) return;
 
     if (!attempt.current) {
       if (!selected.length) {
@@ -108,19 +113,27 @@ export function TaskRuleDraftCreate({ onCreated }: { onCreated: (draftId: string
     setError('');
     setConfirmation('');
     try {
-      const response = await apiFetch<{ success?: boolean; executionEnabled?: boolean; draftId?: string; version?: { revision?: number } }>(
+      const response = await apiFetch<{ success?: boolean; executionEnabled?: boolean; draftId?: string; version?: { revision?: number }; scope: unknown }>(
         endpoint + '/' + encodeURIComponent(payload.draftId) + '/versions',
-        { method: 'POST', json: payload.body, cache: 'no-store', signal: running.signal },
+        { method: 'POST', json: payload.body, cache: 'no-store', signal: running.signal, headers: ruleDraftHeaders(scope) },
       );
-      if (mountEpoch.current !== mount) return;
+      if (mountEpoch.current !== mount || dataStore.workspaceDatabase(scope.userId) !== scope.dbId) return;
+      requireRuleDraftScope(response?.scope, scope, scope);
       if (response?.success !== true || response.executionEnabled !== false ||
           response.draftId !== payload.draftId || response.version?.revision !== 1) {
         setRetryOnly(true);
         setError('لم يصل تأكيد الحفظ. أعد المحاولة بالطلب نفسه لتجنّب تكرار المسودة.');
         return;
       }
+      await confirmRuleDraftScope(scope, running.signal);
+      if (mountEpoch.current !== mount || dataStore.workspaceDatabase(scope.userId) !== scope.dbId) return;
     } catch (cause) {
       if (mountEpoch.current !== mount) return;
+      if (cause instanceof ApiError && cause.code === 'DRAFT_SCOPE_CHANGED') {
+        attempt.current = null;
+        onScopeChanged();
+        return;
+      }
       if (!retryOnly && cause instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(cause.status)) {
         attempt.current = null;
         setError(rejectedSave(cause));

@@ -210,6 +210,8 @@ export class DataStore {
   private inFlight = new Map<string, PendingWrite>();
   private listeners = new Set<Listener>();
   private rev = 0;
+  private requestEpisodeRefEpoch = 0;
+  private requestEpisodePin: string | null = null;
   private accessRevision?: string;
   private modules?: ModuleAvailability;
   private userId: string | null = null;
@@ -308,6 +310,7 @@ export class DataStore {
     if (typeof dbId !== 'string' || !dbId) return;
     if (this.dbId && this.dbId !== dbId) {
       this.dbSwitched = true;
+      this.invalidateRequestEpisodeReference();
       void this.pull();
       this.emit({
         type: 'storage-warning',
@@ -448,6 +451,43 @@ export class DataStore {
         result?.scope?.userId !== userId || result.scope.dbId !== dbId) return null;
     const row = result.success && Array.isArray(result.rows) && result.rows.find(entry => entry.c === 'tasks' && entry.id === id && !entry.deleted);
     return row && row.d?.id === id && !row.d.deletedAt ? row.d : null;
+  }
+
+  /** Open an episode linked from a request without paging other episodes or persisting a snapshot. */
+  async loadScopedRequestEpisode(userId: string, id: string, signal: AbortSignal): Promise<boolean> {
+    const dbId = this.workspaceDatabase(userId);
+    if (!dbId || signal.aborted || !ENTITY_ID_PATTERN.test(id) || id === '.' || id === '..' || !this.connectivity.isOnline()) return false;
+    const lifecycle = this.lifecycle;
+    const revision = this.requestEpisodeRefEpoch;
+    const result = await this.request<{ success: boolean; rows: EntityRow[]; scope?: SyncScope }>('/api/v1/data/references', {
+      method: 'POST', json: { collection: 'episodes', ids: [id], scope: { userId, dbId } }, signal, cache: 'no-store',
+    });
+    if (signal.aborted || !this.isCurrent(lifecycle, userId) || this.workspaceDatabase(userId) !== dbId ||
+        revision !== this.requestEpisodeRefEpoch || !this.connectivity.isOnline() ||
+        !result?.success || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
+        !Array.isArray(result.rows) || result.rows.length !== 1) return false;
+    const [row] = result.rows;
+    if (row.c !== 'episodes' || row.id !== id || row.deleted || row.d?.id !== id || row.d.deletedAt ||
+        !this.allowsLocalRecord('episodes', id, row.d) || this.hasPendingWrite('episodes', id)) return false;
+    const existing = this.meta.get('episodes')?.get(id);
+    if (existing && existing.v > row.v) return false;
+    if (this.requestEpisodePin && this.requestEpisodePin !== id) this.invalidateRequestEpisodeReference();
+    const touched = this.mergeCollectionRows([row]);
+    if (!existing) this.requestEpisodePin = id;
+    if (touched.length) this.emit({ type: 'data-changed', collections: touched, remote: true });
+    return this.meta.get('episodes')?.get(id)?.json === JSON.stringify(row.d);
+  }
+
+  private invalidateRequestEpisodeReference() {
+    this.requestEpisodeRefEpoch++;
+    const id = this.requestEpisodePin;
+    this.requestEpisodePin = null;
+    if (!id) return;
+    // Do not erase any explicitly queued user edit; remove its visible projection instead.
+    if (this.hasPendingWrite('episodes', id)) {
+      this.data.set('episodes', (this.data.get('episodes') || []).filter((item: { id: string }) => item.id !== id));
+    } else this.removeLocal('episodes', id);
+    this.emit({ type: 'data-changed', collections: ['episodes'], remote: true });
   }
 
   /** Load the complete bounded child context for an opened rundown without paging other bulletins. */
@@ -600,6 +640,8 @@ export class DataStore {
     this.syncing = null;
     this.pulling = false;
     this.pullAgain = false;
+    this.requestEpisodePin = null;
+    this.requestEpisodeRefEpoch++;
     this.data.clear();
     this.meta.clear();
     this.collectionWindows.clear();
@@ -715,6 +757,9 @@ export class DataStore {
       // The stream would otherwise reconnect every few seconds into the void.
       this.eventSource?.close();
       this.eventSource = null;
+      // A fresh exact reference can succeed even while background sync is already
+      // marked unavailable. Never retain that one-off record across browser offline.
+      if (!this.online) this.invalidateRequestEpisodeReference();
       this.setOnline(false);
       void this.settleAllWaitersQueued();
       if (this.dirty.size > 0 || this.inFlight.size > 0) this.scheduleRetry();
@@ -771,6 +816,7 @@ export class DataStore {
   private setOnline(online: boolean) {
     if (this.online === online || (online && this.lastFailure === 'auth')) return;
     this.online = online;
+    if (!online) this.invalidateRequestEpisodeReference();
     this.emitStatus();
     if (!online || this.dirty.size === 0) return;
     if (this.retryTimer && this.lastFailure === 'network') {
@@ -1283,7 +1329,10 @@ export class DataStore {
       const res = await this.request<{ rev: number; dbId?: string; reset: boolean; changes?: EntityRow[] }>(`/api/v1/data/changes?since=${this.rev}${access}`, { signal });
       if (!this.isCurrent(lifecycle, userId)) return;
       this.checkDb(res.dbId);
-      if (res.reset || res.rev !== this.rev) this.emit({ type: 'server-revision' });
+      if (res.reset || res.rev !== this.rev) {
+        this.invalidateRequestEpisodeReference();
+        this.emit({ type: 'server-revision' });
+      }
       this.setOnline(true);
       const rewound = res.dbId && res.dbId === this.journalDbId && res.rev < this.journalRev;
       if (res.reset || this.dbSwitched || rewound) {

@@ -1,15 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { z } from 'zod';
 import { useLiveData } from '../../hooks/useLiveData';
 import { apiService } from '../../services/api';
 import { ApiError, apiFetch } from '../../services/http';
+import { dataStore } from '../../services/dataStore';
+import { confirmRuleDraftScope, requireRuleDraftScope, ruleDraftHeaders, taskRuleDraftEndpoint as endpoint } from '../../services/taskRuleDraftScope';
+import type { TaskRuleDraftScope } from '../../shared/taskRuleDraftScope';
 import type { TaskAutomationPreview, taskAutomationRuleSchema } from '../../shared/automationSimulation';
 import { TaskRuleDraftCreate } from './TaskRuleDraftCreate';
 
 type Rule = z.infer<typeof taskAutomationRuleSchema>;
 type DraftSummary = { draftId: string; event: Rule['event']; revision: number; updatedAt: string };
 type SavedVersion = { revision: number; createdAt: string; rule: Rule; operation: 'save' | 'restore'; fromRevision?: number };
-const endpoint = '/api/v1/task-rule-drafts';
+type Restoration = { expectedRevision: number; fromRevision: number; requestId: string };
 const title = 'معاينة مسودات قواعد المهام';
 const input = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900';
 const actionLabel: Record<Rule['actions'][number], string> = {
@@ -35,32 +38,96 @@ const blockedText: Record<Extract<TaskAutomationPreview, { status: 'blocked' }>[
   condition_not_met: 'أحد شروط القاعدة غير متحقق.',
 };
 const timestamp = new Intl.DateTimeFormat('ar', { dateStyle: 'short', timeStyle: 'short' });
+const secondary = 'min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50';
+const primary = 'min-h-11 rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50';
 
-export function TaskRuleDraftPreview() {
+function RuleDescription({ rule }: { rule: Rule }) {
+  return <dl className="grid min-w-0 gap-2 text-sm">
+    <div><dt className="font-bold">الحدث</dt><dd>{eventLabel[rule.event]}</dd></div>
+    <div><dt className="font-bold">الشروط</dt><dd>{rule.conditions.length ? <ol className="list-decimal ps-5">
+      {rule.conditions.map((condition, index) => <li key={index}>{condition.kind === 'status_is'
+        ? 'حالة المهمة: ' + statusLabel[condition.value] : 'تجاوز الموعد بالدقائق (على الأقل): ' + condition.value}</li>)}
+    </ol> : 'بلا شروط إضافية'}</dd></div>
+    <div><dt className="font-bold">الإجراءات المقترحة</dt><dd>{rule.actions.map(action => actionLabel[action]).join('، ')}</dd></div>
+  </dl>;
+}
+
+const subscribeWorkspace = (notify: () => void) => dataStore.subscribe(event => {
+  if (event.type === 'sync-status' || event.type === 'storage-warning' || event.type === 'server-revision') notify();
+});
+type Workspace = Pick<TaskRuleDraftScope, 'dbId' | 'userId' | 'stationId'>;
+
+export function TaskRuleDraftPreview({ actorId, stationId }: { actorId: string; stationId: string | null }) {
   const [open, setOpen] = useState(false);
+  const [epoch, setEpoch] = useState(0);
+  const dbId = useSyncExternalStore(subscribeWorkspace, () => dataStore.workspaceDatabase(actorId), () => null);
   return <details className="rounded-lg border border-slate-200" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="min-h-11 cursor-pointer px-3 py-2 text-sm font-bold text-slate-900">{title}</summary>
-    {open && <PrivateDrafts />}
+    {open && (dbId ? <PrivateDrafts key={dbId + ':' + epoch} dbId={dbId} userId={actorId} stationId={stationId}
+      onReloadScope={() => setEpoch(value => value + 1)} /> :
+      <p role="status" className="border-t border-slate-200 px-3 py-3 text-sm text-slate-700">جارٍ التحقق من مساحة العمل قبل عرض المسودات…</p>)}
   </details>;
 }
 
-function PrivateDrafts() {
+function PrivateDrafts({ dbId, userId, stationId, onReloadScope }: Workspace & { onReloadScope: () => void }) {
   useLiveData(['tasks']);
   const tasks = apiService.getTasks();
   const [items, setItems] = useState<DraftSummary[]>();
   const [listReload, setListReload] = useState(0);
   const [draftId, setDraftId] = useState('');
   const [versions, setVersions] = useState<SavedVersion[]>();
+  const [historyReload, setHistoryReload] = useState(0);
   const [revision, setRevision] = useState(0);
   const [taskId, setTaskId] = useState('');
   const [preview, setPreview] = useState<TaskAutomationPreview>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
+  const [scope, setScope] = useState<TaskRuleDraftScope>();
+  const scopeRef = useRef<TaskRuleDraftScope | undefined>(undefined);
+  const [scopeInvalid, setScopeInvalid] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [restoration, setRestoration] = useState<Restoration>();
+  const [restoring, setRestoring] = useState(false);
+  const [notice, setNotice] = useState('');
+  const restoreController = useRef<AbortController | null>(null);
+  const previewController = useRef<AbortController | null>(null);
+  const compareHeading = useId();
+  const restoreButton = useRef<HTMLButtonElement>(null);
+  const latest = versions?.[0];
   const selected = versions?.find(version => version.revision === revision);
   const taskAvailable = tasks.some(task => task.id === taskId);
+  const locked = pending || compareOpen;
+  useEffect(() => () => {
+    restoreController.current?.abort();
+    previewController.current?.abort();
+  }, []);
+  useEffect(() => {
+    if (!scope || scopeInvalid) return;
+    let control: AbortController | undefined;
+    const verify = () => {
+      control?.abort();
+      const current = new AbortController();
+      control = current;
+      void confirmRuleDraftScope(scope, current.signal).catch(failure => {
+        if (!current.signal.aborted && failure instanceof ApiError) handleError(failure);
+      });
+    };
+    window.addEventListener('focus', verify);
+    return () => { window.removeEventListener('focus', verify); control?.abort(); };
+  }, [scope, scopeInvalid]);
 
   function handleError(failure: unknown) {
+    if (failure instanceof ApiError && failure.code === 'DRAFT_SCOPE_CHANGED') {
+      restoreController.current?.abort();
+      previewController.current?.abort();
+      setScopeInvalid(true);
+      setItems(undefined);
+      setVersions(undefined);
+      setPreview(undefined);
+      setRestoration(undefined);
+      return;
+    }
     if (failure instanceof ApiError && (failure.status === 403 || failure.status === 401)) {
       setDenied(true);
       setItems(undefined);
@@ -73,56 +140,140 @@ function PrivateDrafts() {
 
   useEffect(() => {
     const control = new AbortController();
-    void apiFetch<{ items: DraftSummary[] }>(endpoint, { signal: control.signal })
-      .then(value => { if (!control.signal.aborted) setItems(value.items); })
+    const prior = scopeRef.current;
+    void apiFetch<{ items: DraftSummary[]; scope: unknown }>(endpoint, { signal: control.signal, cache: 'no-store',
+      headers: prior && ruleDraftHeaders(prior) })
+      .then(value => {
+        if (control.signal.aborted) return;
+        const checked = requireRuleDraftScope(value.scope, { dbId, userId, stationId }, prior);
+        if (!prior) { scopeRef.current = checked; setScope(checked); }
+        setItems(value.items);
+      })
       .catch(failure => { if (!control.signal.aborted) handleError(failure); });
     return () => control.abort();
-  }, [listReload]);
+  }, [listReload, dbId, userId, stationId]);
 
   useEffect(() => {
-    if (!draftId) return;
+    if (!draftId || !scope) return;
     const control = new AbortController();
-    void apiFetch<{ draftId: string; versions: SavedVersion[] }>(endpoint + '/' + encodeURIComponent(draftId), { signal: control.signal })
+    void apiFetch<{ draftId: string; versions: SavedVersion[]; scope: unknown }>(endpoint + '/' + encodeURIComponent(draftId), {
+      signal: control.signal, cache: 'no-store', headers: ruleDraftHeaders(scope),
+    })
       .then(value => {
         if (control.signal.aborted || value.draftId !== draftId) return;
+        requireRuleDraftScope(value.scope, scope, scope);
         const newestFirst = [...value.versions].sort((a, b) => b.revision - a.revision);
         setVersions(newestFirst);
         setRevision(newestFirst[0]?.revision ?? 0);
       }).catch(failure => { if (!control.signal.aborted) handleError(failure); });
     return () => control.abort();
-  }, [draftId]);
+  }, [draftId, historyReload, scope]);
+
+  function reloadHistory() {
+    setVersions(undefined);
+    setRevision(0);
+    setListReload(count => count + 1);
+    setHistoryReload(count => count + 1);
+  }
+
+  async function restore() {
+    if (!scope || !compareOpen || !selected || !latest || selected.revision === latest.revision ||
+      restoreController.current || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
+    if (!restoration && !globalThis.crypto?.randomUUID) {
+      setError('افتح مدار عبر اتصال آمن لاستعادة المسودة.');
+      return;
+    }
+    const body = restoration ?? {
+      requestId: crypto.randomUUID(), expectedRevision: latest.revision, fromRevision: selected.revision,
+    };
+    const control = new AbortController();
+    restoreController.current = control;
+    setRestoration(body);
+    setRestoring(true);
+    setNotice('');
+    setError('');
+    try {
+      const reply = await apiFetch<{ success: boolean; executionEnabled: boolean; draftId: string; version: SavedVersion; scope: unknown }>(
+        endpoint + '/' + encodeURIComponent(draftId) + '/restore',
+        { method: 'POST', json: body, cache: 'no-store', signal: control.signal, headers: ruleDraftHeaders(scope) },
+      );
+      if (control.signal.aborted || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
+      requireRuleDraftScope(reply.scope, scope, scope);
+      if (reply.success !== true || reply.executionEnabled !== false || reply.draftId !== draftId ||
+        reply.version?.operation !== 'restore' || reply.version.fromRevision !== body.fromRevision ||
+        reply.version.revision !== body.expectedRevision + 1) {
+        throw new Error('unconfirmed restoration');
+      }
+      await confirmRuleDraftScope(scope, control.signal);
+      if (control.signal.aborted || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
+      setNotice('تمت الاستعادة في الإصدار ' + reply.version.revision + ' كمسودة غير مفعّلة.');
+      setRestoration(undefined);
+      setCompareOpen(false);
+      reloadHistory();
+    } catch (failure) {
+      if (control.signal.aborted) return;
+      if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
+        setRestoration(undefined);
+        setCompareOpen(false);
+        if (failure.code === 'DRAFT_CHANGED') {
+          setError('تغيّرت المسودة منذ فتح المقارنة. اختر النسخة مجددًا وراجعها قبل التأكيد.');
+          reloadHistory();
+        } else if (failure.status === 404) {
+          setDraftId('');
+          reloadHistory();
+          setError('لم تعد هذه المسودة أو النسخة متاحة.');
+        } else handleError(failure);
+      } else {
+        setError('لم يؤكَّد حفظ الاستعادة. أعد محاولة الطلب نفسه، أو أعد تحميل الإصدارات للتحقق.');
+      }
+    } finally {
+      if (restoreController.current === control) restoreController.current = null;
+      if (!control.signal.aborted) setRestoring(false);
+    }
+  }
 
   const simulate = async () => {
-    if (!selected || !taskAvailable || pending) return;
+    if (!scope || !selected || !taskAvailable || previewController.current || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
+    const control = new AbortController();
+    previewController.current = control;
     setPending(true);
     setPreview(undefined);
     setError('');
     try {
-      const reply = await apiFetch<{ mode: 'preview'; executionEnabled: false; draftId: string; revision: number; taskId: string; result: TaskAutomationPreview }>(
+      const reply = await apiFetch<{ mode: 'preview'; executionEnabled: false; draftId: string; revision: number; taskId: string; result: TaskAutomationPreview; scope: unknown }>(
         endpoint + '/' + encodeURIComponent(draftId) + '/preview',
-        { method: 'POST', json: { taskId, revision } },
+        { method: 'POST', json: { taskId, revision }, signal: control.signal, headers: ruleDraftHeaders(scope) },
       );
+      if (control.signal.aborted || dataStore.workspaceDatabase(userId) !== scope.dbId) return;
+      requireRuleDraftScope(reply.scope, scope, scope);
       if (reply.mode !== 'preview' || reply.executionEnabled !== false || reply.draftId !== draftId || reply.revision !== revision || reply.taskId !== taskId) {
         throw new Error('لم تطابق نتيجة المعاينة المهمة والإصدار المحددين.');
       }
       setPreview(reply.result);
     } catch (failure) {
-      handleError(failure);
-    } finally { setPending(false); }
+      if (!control.signal.aborted) handleError(failure);
+    } finally {
+      if (previewController.current === control) previewController.current = null;
+      if (!control.signal.aborted) setPending(false);
+    }
   };
 
   return <section aria-label={title} className="grid min-w-0 gap-3 border-t border-slate-200 px-3 py-3">
-    {denied ? <p role="alert" className="text-sm text-rose-700">لم تعد مسودات القواعد متاحة لهذا الحساب.</p> : <>
+    {scopeInvalid ? <div className="grid justify-items-start gap-2">
+      <p role="alert" className="text-sm text-rose-700">تغيّرت مساحة العمل. أُخفيت المسودات السابقة ولم تُعَد محاولة حفظها.</p>
+      <button type="button" className={secondary} onClick={onReloadScope}>إعادة فتح المسودات</button>
+    </div> : denied ? <p role="alert" className="text-sm text-rose-700">لم تعد مسودات القواعد متاحة لهذا الحساب.</p> : <>
       <p className="text-sm text-slate-700">مسودات خاصة بحسابك ومحطتك الحالية. المعاينة تحاكي ما كان سيحدث بناءً على حالة المهمة الآن؛ لا تفعّل القاعدة، ولا تعدّل مهمة، ولا ترسل إشعارًا.</p>
       {!items && !error && <p role="status" className="text-sm text-slate-700">جارٍ جلب مسوداتك المحفوظة…</p>}
-      {items && !pending && <TaskRuleDraftCreate onCreated={id => {
+      {items && scope && !locked && <TaskRuleDraftCreate scope={scope} onScopeChanged={() => handleError(new ApiError(409, '', 'DRAFT_SCOPE_CHANGED'))} onCreated={id => {
         setDraftId(id); setVersions(undefined); setRevision(0); setPreview(undefined); setError('');
         setListReload(count => count + 1);
       }} />}
       {items?.length === 0 && <p className="text-sm text-slate-700">لا توجد مسودات محفوظة لهذا الحساب والمحطة.</p>}
       {!!items?.length && <label className="grid min-w-0 gap-1 text-sm">المسودة
-        <select className={input} value={draftId} disabled={pending} onChange={event => {
+        <select className={input} value={draftId} disabled={locked} onChange={event => {
           setDraftId(event.target.value); setVersions(undefined); setRevision(0); setPreview(undefined); setError('');
+          setNotice('');
         }}>
           <option value="">اختر مسودة</option>
           {items.map((item, index) => <option key={item.draftId} value={item.draftId}>
@@ -132,38 +283,65 @@ function PrivateDrafts() {
       </label>}
       {draftId && !versions && !error && <p role="status" className="text-sm text-slate-700">جارٍ جلب الإصدارات المحفوظة…</p>}
       {!!versions?.length && <label className="grid min-w-0 gap-1 text-sm">الإصدار المحفوظ
-        <select className={input} value={revision} disabled={pending} onChange={event => {
+        <select className={input} value={revision} disabled={locked} onChange={event => {
           setRevision(Number(event.target.value)); setPreview(undefined); setError('');
+          setNotice('');
         }}>
           {versions.map(version => <option key={version.revision} value={version.revision}>الإصدار {version.revision} · {timestamp.format(new Date(version.createdAt))}
             {version.operation === 'restore' ? ' · مستعاد من الإصدار ' + version.fromRevision : ''}</option>)}
         </select>
       </label>}
       {selected && <>
-        <dl className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
-          <div><dt className="font-bold">الحدث</dt><dd>{eventLabel[selected.rule.event]}</dd></div>
-          <div><dt className="font-bold">الشروط</dt><dd>{selected.rule.conditions.length ? <ol className="list-decimal ps-5">
-            {selected.rule.conditions.map((condition, index) => <li key={index}>{condition.kind === 'status_is'
-              ? 'حالة المهمة: ' + statusLabel[condition.value] : 'تجاوز الموعد بالدقائق (على الأقل): ' + condition.value}</li>)}
-          </ol> : 'بلا شروط إضافية'}</dd></div>
-          <div><dt className="font-bold">الإجراءات المقترحة</dt><dd>{selected.rule.actions.map(action => actionLabel[action]).join('، ')}</dd></div>
-        </dl>
-        {tasks.length ? <label className="grid min-w-0 gap-1 text-sm">مهمة للمحاكاة
+        {!compareOpen && <div className="rounded-lg border border-slate-200 bg-slate-50 p-3"><RuleDescription rule={selected.rule} /></div>}
+        {latest && latest.revision !== selected.revision && <div>
+          <button ref={restoreButton} type="button" className={secondary} disabled={pending || compareOpen}
+            aria-expanded={compareOpen} onClick={() => {
+              setError(''); setNotice(''); setPreview(undefined); setCompareOpen(true);
+            }}>استعادة هذه النسخة كمسودة جديدة</button>
+        </div>}
+        {compareOpen && latest && <section aria-labelledby={compareHeading} className="grid min-w-0 gap-3 border-y border-slate-200 py-3 text-slate-900">
+          <h3 id={compareHeading} className="text-sm font-bold">مقارنة النسختين قبل الاستعادة</h3>
+          <p className="text-sm text-slate-700">تُنسخ إعدادات الإصدار المختار إلى إصدار جديد من المسودة، مع الاحتفاظ بالنسختين في السجل. لا تُفعَّل القاعدة ولا تُعدّل أي مهمة أو ترسل إشعارًا.</p>
+          <div className="grid min-w-0 gap-3 md:grid-cols-2">
+            <div className="min-w-0 border-s-2 border-slate-300 ps-3">
+              <h4 className="mb-1 text-sm font-bold">الإصدار الحالي {latest.revision}</h4>
+              <RuleDescription rule={latest.rule} />
+            </div>
+            <div className="min-w-0 border-s-2 border-blue-600 ps-3">
+              <h4 className="mb-1 text-sm font-bold">الإصدار المختار {selected.revision}</h4>
+              <RuleDescription rule={selected.rule} />
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={primary} disabled={restoring} onClick={() => void restore()}>
+              {restoring ? 'جارٍ حفظ الاستعادة…' : restoration ? 'إعادة محاولة الاستعادة' : 'تأكيد الاستعادة'}
+            </button>
+            <button type="button" className={secondary} disabled={restoring} onClick={() => {
+              setCompareOpen(false);
+              setRestoration(undefined);
+              setError('');
+              if (restoration) reloadHistory();
+              else requestAnimationFrame(() => restoreButton.current?.focus());
+            }}>{restoration ? 'إعادة تحميل الإصدارات' : 'إلغاء'}</button>
+          </div>
+        </section>}
+        {!compareOpen && (tasks.length ? <label className="grid min-w-0 gap-1 text-sm">مهمة للمحاكاة
           <select className={input} value={taskAvailable ? taskId : ''} disabled={pending} onChange={event => {
             setTaskId(event.target.value); setPreview(undefined); setError('');
           }}>
             <option value="">اختر من المهام المتاحة لك</option>
             {tasks.map(task => <option key={task.id} value={task.id}>{task.title}</option>)}
           </select>
-        </label> : <p className="text-sm text-slate-700">لا توجد مهمة متاحة لك للاختبار الآن.</p>}
-        <div>
+        </label> : <p className="text-sm text-slate-700">لا توجد مهمة متاحة لك للاختبار الآن.</p>)}
+        {!compareOpen && <div>
           <button type="button" onClick={() => void simulate()} disabled={pending || !taskAvailable}
             className="min-h-11 rounded-lg border border-blue-600 px-3 text-sm font-bold text-blue-800 hover:bg-blue-50 disabled:opacity-50">
             {pending ? 'جارٍ تشغيل المعاينة…' : 'معاينة هذا الإصدار'}
           </button>
-        </div>
+        </div>}
       </>}
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+      {notice && <p role="status" className="text-sm text-slate-700">{notice}</p>}
       {preview && taskAvailable && <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900">
         <p className="font-bold">نتيجة معاينة الإصدار {revision}</p>
         {preview.status === 'blocked' ? <p>لم تنطبق القاعدة: {blockedText[preview.reason]}

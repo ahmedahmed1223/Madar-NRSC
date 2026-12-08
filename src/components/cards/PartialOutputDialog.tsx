@@ -11,6 +11,7 @@ interface Material {
 
 interface Props {
   stepId: string;
+  reviseOutputId?: string;
   materials: Material[];
   links: CardLink[];
   busy: boolean;
@@ -22,7 +23,7 @@ const field = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-whi
 const linkKey = (link: CardLink) => JSON.stringify([link.url, link.label]);
 const pick = 'flex min-h-11 min-w-0 cursor-pointer items-center gap-2 break-all text-sm text-slate-800';
 
-export function PartialOutputDialog({ stepId, materials, links, busy, onClose, onSave }: Props) {
+export function PartialOutputDialog({ stepId, reviseOutputId, materials, links, busy, onClose, onSave }: Props) {
   const prefix = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [entryId] = useState(() => newId('log'));
@@ -72,6 +73,7 @@ export function PartialOutputDialog({ stepId, materials, links, busy, onClose, o
       mediaIds: pickedMaterials.map(item => item.id),
       deliveryLinks: pickedLinks,
       partial: {
+        ...(reviseOutputId ? { reviseOutputId } : {}),
         ...(remaining.trim() ? { remaining: remaining.trim() } : {}),
         ...(source ? { range: { mediaId: source.id, startSeconds, endSeconds } } : {}),
       },
@@ -84,8 +86,8 @@ export function PartialOutputDialog({ stepId, materials, links, busy, onClose, o
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <form className="grid gap-4" noValidate onSubmit={event => { event.preventDefault(); void submit(); }}>
       <header>
-        <h2 id={prefix + '-title'} className="text-lg font-bold">تسليم إفادة أولية</h2>
-        <p className="mt-1 text-sm leading-6 text-slate-700">وثّق ما أصبح متاحًا. تبقى المهمة بحالتها، ولا يُحسب هذا إنجازًا نهائيًا.</p>
+        <h2 id={prefix + '-title'} className="text-lg font-bold">{reviseOutputId ? 'إرسال إصدار جديد' : 'تسليم إفادة أولية'}</h2>
+        <p className="mt-1 text-sm leading-6 text-slate-700">{reviseOutputId ? 'سيرتبط هذا الإصدار بالتسليم المعاد ويبقى الإصدار السابق في السجل. لا تتغيّر حالة المهمة.' : 'وثّق ما أصبح متاحًا. تبقى المهمة بحالتها، ولا يُحسب هذا إنجازًا نهائيًا.'}</p>
       </header>
       <fieldset className="grid min-w-0 gap-4" disabled={busy}>
         <label className="grid gap-1 font-semibold">الإفادة والمخرجات المتاحة

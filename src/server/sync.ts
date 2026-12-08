@@ -268,7 +268,7 @@ export class SyncService {
     if (collection === 'tasks') return matchesQuery(query, data.title, data.description, data.assigneeName, data.assignedToName, data.relatedEntityTitle);
     if (collection === 'episodes') return matchesQuery(query, data.title, data.programName, data.presenterName, data.producerName, data.studioName, String(data.episodeNumber ?? ''));
     if (collection === 'productionCards') return matchesQuery(query, data.title, data.brief, data.ownerName, data.target?.title, data.templateName, ...(data.steps || []).map((step: any) => step.assigneeName));
-    if (collection === 'requests') return matchesQuery(query, data.title, data.details, data.requesterName, data.assigneeName, data.addressedToName, data.link?.title, ...(data.lines || []).map((line: any) => line.description));
+    if (collection === 'requests') return matchesQuery(query, data.title, data.details, data.requesterName, data.assigneeName, data.addressedToName, data.link?.kind === 'episode' ? undefined : data.link?.title, ...(data.lines || []).map((line: any) => line.description));
     if (collection === 'media') return matchesQuery(query, data.title, data.fileName, data.originalName, data.description, ...(data.tags || []));
     if (collection === 'bulletins') return matchesQuery(query, data.title, data.date, data.startTime, data.kind, data.studioName, data.editorName);
     if (collection === 'bulletinStories') return matchesQuery(query, data.title, data.summary, data.body, data.slug, data.reporterName, data.writerName);

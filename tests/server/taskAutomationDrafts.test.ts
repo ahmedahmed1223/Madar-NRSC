@@ -107,3 +107,48 @@ it('does not carry private drafts into a different station or allow an old head 
   moveTo(adminRow.d.stationId);
   expect((await admin.get(path)).body.versions).toHaveLength(1);
 });
+
+it('fences retried restore and create across literal database clones, lost replies and switched accounts', async () => {
+  const clone = await createTestServer();
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const cloneAdmin = await loginAgent(clone.app, 'admin@akhbar.tv');
+    const producer = await loginAgent(server.app, 'producer@akhbar.tv');
+    clone.db.setMeta('db_id', server.db.dbId);
+    const path = `${base}/${randomUUID()}`;
+    const save = async (client: typeof admin, expectedRevision: number) =>
+      client.post(path + '/versions').set(web).send({ requestId: randomUUID(), expectedRevision, rule: expectedRevision ? otherRule : rule });
+    for (const client of [admin, cloneAdmin, producer]) {
+      expect((await save(client, 0)).status).toBe(200);
+      expect((await save(client, 1)).status).toBe(200);
+    }
+    const inA = (await admin.get(path)).body.scope;
+    const inB = (await cloneAdmin.get(path)).body.scope;
+    const scoped = encodeURIComponent(JSON.stringify(inA ?? {
+      dbId: server.db.dbId, userId: 'usr-1', stationId: null, workspaceEpoch: 'absent-on-baseline',
+    }));
+    const restore = { requestId: randomUUID(), expectedRevision: 2, fromRevision: 1 };
+    const request = (client: typeof admin) => client.post(path + '/restore').set(web)
+      .set('X-NRCS-Rule-Draft-Scope', scoped).send(restore);
+    expect((await request(admin)).status).toBe(200); // Do not acknowledge this reply to the retry caller.
+    for (const client of [cloneAdmin, producer]) {
+      const rejected = await request(client);
+      expect(rejected.status).toBe(409);
+      expect(rejected.body).toMatchObject({ code: 'DRAFT_SCOPE_CHANGED' });
+      expect((await client.get(path)).body.versions).toHaveLength(2);
+      const wrongRead = await client.get(path).set('X-NRCS-Rule-Draft-Scope', scoped);
+      expect(wrongRead.body.code).toBe('DRAFT_SCOPE_CHANGED');
+      expect(wrongRead.body).not.toHaveProperty('versions');
+      const wrongCreate = await client.post(base + '/' + randomUUID() + '/versions').set(web)
+        .set('X-NRCS-Rule-Draft-Scope', scoped).send({ requestId: randomUUID(), expectedRevision: 0, rule });
+      expect(wrongCreate.body).toEqual(rejected.body);
+    }
+    expect(inA).toMatchObject({ dbId: server.db.dbId, userId: 'usr-1' });
+    expect(inB).toMatchObject({ dbId: server.db.dbId, userId: 'usr-1' });
+    expect(inA.workspaceEpoch).not.toBe(inB.workspaceEpoch);
+    expect((await request(admin)).body.version.revision).toBe(3);
+    server.db.setMeta('tombstone_floor', String(server.db.tombstoneFloor() + 1));
+    expect((await request(admin)).body.code).toBe('DRAFT_SCOPE_CHANGED');
+    expect((await admin.get(path)).body.versions).toHaveLength(3);
+  } finally { clone.close(); }
+});

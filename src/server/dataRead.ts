@@ -84,7 +84,9 @@ export function dataReadRouter(
 		if (req.body.scope !== undefined) {
 			const expected = req.body.scope;
 			scope = { userId: auth.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
-			if (collection !== "tasks" || ids.length !== 1 || expected?.userId !== scope.userId || expected?.dbId !== scope.dbId) {
+			if ((collection !== "tasks" && collection !== "episodes") || ids.length !== 1 ||
+				(collection === "episodes" && (ids[0] === "." || ids[0] === "..")) ||
+				expected?.userId !== scope.userId || expected?.dbId !== scope.dbId) {
 				// Identically reject stale actors/databases before performing the record lookup.
 				throw error(409, "سياق المعاينة غير متاح");
 			}

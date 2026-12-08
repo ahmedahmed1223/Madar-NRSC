@@ -32,10 +32,20 @@ export function stampCard(before: ProductionCard | null, after: ProductionCard, 
   const by = { byId: actor.id, byName: actor.fullName, stationId: actor.stationId, at: now };
   const log: CardLogEntry[] = [...(before?.log || [])];
   for (const entry of (after.log || []).slice(log.length)) {
+    if (entry.partialReview) {
+      const { outputId, outcome } = entry.partialReview;
+      log.push({
+        id: entry.id, kind: 'STEP', stepId: entry.stepId, partialReview: { outputId, outcome },
+        text: outcome === 'RETURNED' ? entry.text.trim() : 'تمت مراجعة هذا التسليم الجزئي', ...by,
+      });
+      continue;
+    }
+    const parent = entry.partial?.reviseOutputId ? before?.log?.find(item => item.id === entry.partial?.reviseOutputId) : undefined;
     log.push({ id: entry.id, kind: 'NOTE', stepId: typeof entry.stepId === 'string' ? entry.stepId : undefined, text: entry.text.trim(), ...(entry.decision === true ? { decision: true } : {}), ...(entry.delivery ? { delivery: entry.delivery, mediaIds: entry.mediaIds, deliveryLinks: entry.deliveryLinks,
       ...(entry.partial ? { partial: {
         ...(entry.partial.remaining?.trim() ? { remaining: entry.partial.remaining.trim() } : {}),
         ...(entry.partial.range ? { range: { mediaId: entry.partial.range.mediaId, startSeconds: entry.partial.range.startSeconds, endSeconds: entry.partial.range.endSeconds } } : {}),
+        ...(parent ? { reviseOutputId: parent.id, rootOutputId: parent.partial?.rootOutputId ?? parent.id, revision: (parent.partial?.revision ?? 1) + 1 } : {}),
       } } : {}),
     } : {}), ...by });
   }
@@ -138,7 +148,7 @@ export function stampCard(before: ProductionCard | null, after: ProductionCard, 
     title: after.title.trim(),
     brief: after.brief?.trim() || undefined,
     steps,
-    log: log.filter(entry => entry.delivery || excess-- <= 0),
+    log: log.filter(entry => entry.delivery || entry.partialReview || excess-- <= 0),
     ownerId: owner?.id,
     ownerName: owner?.fullName,
     ownerStationId: owner?.stationId,

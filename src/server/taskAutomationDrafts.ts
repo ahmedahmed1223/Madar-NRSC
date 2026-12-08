@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { taskAutomationRuleSchema } from '../shared/automationSimulation';
+import { sameTaskRuleDraftScope, type TaskRuleDraftScope } from '../shared/taskRuleDraftScope';
 import type { User } from '../types';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
@@ -33,7 +34,8 @@ export function publicTaskRuleVersion({ requestId: _requestId, fingerprint: _fin
 }
 
 /** User/station-private history. Recovery appends rule content only; no stored grant or enabled state exists. */
-export function appendTaskRuleVersion(db: NewsroomDatabase, auth: AuthContext, draftId: string, command: Command) {
+export function appendTaskRuleVersion(db: NewsroomDatabase, auth: AuthContext, draftId: string, command: Command,
+  scope?: { expected: TaskRuleDraftScope; current: (actor: AuthContext) => TaskRuleDraftScope }) {
   return db.transaction(() => {
     // Recheck under the canonical write transaction; a replay is not an authorization bypass.
     const session = db.getSession(auth.sessionId);
@@ -43,6 +45,8 @@ export function appendTaskRuleVersion(db: NewsroomDatabase, auth: AuthContext, d
         db.getCredentials(current.id)?.mustChangePassword) return { code: 'FORBIDDEN' } as const;
     const actor = buildAuthContext(db, current, auth.sessionId);
     if (!actor.can('tasks.create_assign') || !moduleAllowed(actor, 'tasks')) return { code: 'FORBIDDEN' } as const;
+    // Reject stale scope before checking revision, resource existence, or idempotency receipts.
+    if (scope && !sameTaskRuleDraftScope(scope.expected, scope.current(actor))) return { code: 'DRAFT_SCOPE_CHANGED' } as const;
 
     const key = keyFor(actor);
     const drafts = parse(db.lockMeta(key, '[]'));

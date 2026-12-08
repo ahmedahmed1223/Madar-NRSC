@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import webpush from 'web-push';
 import { deliverPending } from '../../src/server/delivery';
@@ -159,5 +160,66 @@ it('leaves the default no-reminder behavior and the deadline unchanged', async (
     expect(after.d.dueDate).toBe(before.d.dueDate);
     expect(after.d.reminderOptions).toBeUndefined();
     expect(sendDueWorkReminders(f.db, new Date(Date.now() + 86_400_000))).toBe(0);
+  } finally { vi.unstubAllEnvs(); f.close(); }
+});
+
+it('discovers exact participant offers and authorized issuer candidates without exposing expired or revoked offers', async () => {
+  vi.stubEnv('MADAR_HANDOVER_TASK_TRANSFER', '1');
+  const f = await fixture();
+  try {
+    const discovery = (who: typeof f.recipient, query = '') => who.get(path + query);
+    const offer = (await f.offer().expect(201)).body.data;
+    await discovery(f.recipient).set({ 'X-Madar-Actor': 'usr-6', 'X-Madar-Workspace': 'invalid-db' }).expect(404);
+    const projected = (await discovery(f.recipient).set({
+      'X-Madar-Actor': 'usr-6', 'X-Madar-Workspace': f.db.dbId,
+    }).expect(200)).body.data;
+    expect(projected.scope).toEqual({ userId: 'usr-6', dbId: f.db.dbId });
+    await f.recipient.post(path + '/' + offer.id + '/accept').set({
+      ...client, 'X-Madar-Actor': 'usr-2', 'X-Madar-Workspace': f.db.dbId,
+    }).send({}).expect(404);
+    expect(f.db.getRow('tasks', 't08-selected')?.d.assigneeId).toEqual('usr-3');
+    expect(projected).toMatchObject({ offers: [{ id: offer.id, taskId: 't08-selected', role: 'recipient' }], issuerTasks: [] });
+    expect(projected.offers[0]).not.toHaveProperty('fromId');
+    const issuer = (await discovery(f.issuer).expect(200)).body.data;
+    expect(issuer).toMatchObject({ offers: [{ id: offer.id, role: 'issuer' }] });
+    expect(issuer.issuerTasks.map((task: { id: string }) => task.id)).toContain('t08-selected');
+    const choices = (await discovery(f.issuer, '?taskId=t08-selected').expect(200)).body.data.recipients;
+    expect(choices).toEqual([expect.objectContaining({ id: 'usr-6', expiresAt: expect.any(String) })]);
+    expect((await discovery(f.recipient, '?taskId=t08-selected').expect(200)).body.data.recipients).toEqual([]);
+    const source = (await discovery(f.source).expect(200)).body.data;
+    expect(source.offers).toEqual([]);
+    // A sibling can see this department handover through existing policy, but receives no transfer metadata.
+    expect((await discovery(f.foreign).expect(200)).body.data).toMatchObject({ offers: [], issuerTasks: [], recipients: [] });
+    const assignee = f.db.getRow('users', 'usr-6')!;
+    f.db.writeRow('users', assignee.id, { ...assignee.d, customPermissions: ['!tasks.view'] }, assignee.p, null);
+    expect((await discovery(f.issuer).expect(200)).body.data.offers).toEqual([]);
+    f.db.writeRow('users', assignee.id, assignee.d, assignee.p, null);
+    const roster = f.db.getRow('roster', 't08-recipient-roster')!;
+    f.db.deleteRow('roster', roster.id, null);
+    expect((await discovery(f.issuer).expect(200)).body.data.offers).toEqual([]);
+    f.db.writeRow('roster', roster.id, roster.d, roster.p, null);
+    const canonicalOfferKey = 'handover-task-transfer.v1.' + offer.id;
+    f.db.setMeta(canonicalOfferKey, JSON.stringify({ ...offer, expiresAt: new Date(Date.now() - 60_000).toISOString() }));
+    expect((await discovery(f.recipient).expect(200)).body.data.offers).toEqual([]);
+  } finally { vi.useRealTimers(); vi.unstubAllEnvs(); f.close(); }
+});
+
+
+it('caps active discovery entries per participant, then prunes expired entries on issue', async () => {
+  vi.stubEnv('MADAR_HANDOVER_TASK_TRANSFER', '1');
+  const f = await fixture();
+  try {
+    const indexKey = 'handover-task-transfer-index.v1.' + createHash('sha256').update(JSON.stringify(['t08-publication', 'usr-6'])).digest('hex');
+    const put = (expiry: string) => f.db.setMeta(indexKey, JSON.stringify(Array.from({ length: 60 }, (_, n) => ({
+      id: n.toString(16).padStart(64, '0'), expiresAt: expiry,
+    }))));
+    put(new Date(Date.now() + 60_000).toISOString());
+    await f.offer().expect(409);
+    expect(f.db.listCollection('auditLogs').filter(row => row.d.actionType === 'HANDOVER_TASK_TRANSFER_OFFERED')).toHaveLength(0);
+    expect((await f.issuer.get(path).expect(200)).body.data.offers).toEqual([]);
+    put(new Date(Date.now() - 60_000).toISOString());
+    const offer = (await f.offer().expect(201)).body.data;
+    expect(JSON.parse(f.db.getMeta(indexKey)!)).toEqual([{ id: offer.id, expiresAt: offer.expiresAt }]);
+    expect((await f.recipient.get(path).expect(200)).body.data.offers).toHaveLength(1);
   } finally { vi.unstubAllEnvs(); f.close(); }
 });

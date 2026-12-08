@@ -177,8 +177,10 @@ export const RequestFormPage: React.FC<RequestFormPageProps> = ({ isOpen, onClos
     !asset.privateMessageMedia && cardMedia.includes(asset.id)) : [];
   const library = isOpen && type === 'MONTAGE' && canViewMedia ? apiService.getMedia() : [];
 
+  const source = editing?.link || draft?.link;
   return (
-    <FormPage isOpen={isOpen} onClose={() => saving ? false : onClose()} title={editing ? 'تعديل الطلب' : 'طلب من قسم'} subtitle={(editing?.link || draft?.link) ? `مرتبط بـ: ${(editing?.link || draft?.link)!.title}` : undefined} maxWidth="xl">
+    <FormPage isOpen={isOpen} onClose={() => saving ? false : onClose()} title={editing ? 'تعديل الطلب' : 'طلب من قسم'}
+      subtitle={source?.kind === 'episode' ? 'مرتبط بحلقة' : source ? `مرتبط بـ: ${source.title}` : undefined} maxWidth="xl">
       <form onSubmit={submit} className="space-y-4 text-xs"><fieldset disabled={saving} className="min-w-0 space-y-4">
         <MessageOriginLabel origin={editing?.messageOrigin || draft?.messageOrigin} />
         <div>

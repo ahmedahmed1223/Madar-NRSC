@@ -170,9 +170,19 @@ export interface CardLink {
 export interface CardPartialOutput {
   remaining?: string;
   range?: { mediaId: string; startSeconds: number; endSeconds: number };
+  /** Request points to the most recent returned output; server stamps the remaining lineage. */
+  reviseOutputId?: string;
+  rootOutputId?: string;
+  revision?: number;
 }
 export const MAX_PARTIAL_SECONDS = 7 * 24 * 3600;
 export const MAX_PARTIAL_REMAINING = 1000;
+export const MAX_PARTIAL_RETURN_REASON = 500;
+
+export interface CardPartialReview {
+  outputId: string;
+  outcome: 'REVIEWED' | 'RETURNED';
+}
 
 export interface CardLogEntry {
   id: string;
@@ -188,6 +198,7 @@ export interface CardLogEntry {
   mediaIds?: string[];
   deliveryLinks?: CardLink[];
   partial?: CardPartialOutput;
+  partialReview?: CardPartialReview;
   stepId?: string;
   /** Snapshots of an actual state transition, stamped by the server. */
   fromStatus?: StepStatus;
@@ -518,6 +529,31 @@ export function canGovernCard(card: Pick<ProductionCard, 'ownerId' | 'ownerStati
   return stationScope(stations, actor).has(owner.id);
 }
 
+/** Review of one output is separate from the workflow's final step approval. */
+export function partialReviewFor(card: ProductionCard, outputId: string): CardLogEntry | undefined {
+  return card.log?.find(entry => entry.partialReview?.outputId === outputId);
+}
+
+const activePartialStep = (card: ProductionCard, output: CardLogEntry) => {
+  if (card.deletedAt || card.status !== 'OPEN' || output.delivery !== 'PARTIAL' || !output.byId) return undefined;
+  const step = card.steps.find(item => item.id === output.stepId);
+  return step && isStepOpen(step) && step.status !== 'IN_REVIEW' && step.assigneeId === output.byId ? step : undefined;
+};
+
+export function canReviewPartial(card: ProductionCard, output: CardLogEntry, actor: CardActor, stations: Station[]): boolean {
+  const step = activePartialStep(card, output);
+  if (!step || output.byId === actor.id || partialReviewFor(card, output.id)) return false;
+  return step.reviewerId ? step.reviewerId === actor.id && actor.canWork : canGovernCard(card, actor, stations);
+}
+
+export function canRevisePartial(card: ProductionCard, output: CardLogEntry, actor: CardActor): boolean {
+  const step = activePartialStep(card, output);
+  const review = partialReviewFor(card, output.id);
+  return !!step && actor.canWork && output.byId === actor.id && !stepStartError(card, step) &&
+    !!review?.at && !!review.byId && review.partialReview?.outcome === 'RETURNED' &&
+    !card.log?.some(entry => entry.partial?.reviseOutputId === output.id);
+}
+
 export const GOVERN_DENIED = 'إغلاق التكليف وإلغاؤه وحذفه لمحطته المالكة أو المحطة الرئيسية';
 
 /** Time logged on a step: the sum of its work sessions on top of what was noted before sessions existed. */
@@ -612,11 +648,20 @@ export function cardError(card: ProductionCard, customKinds?: readonly { id: str
         const partial = entry.partial;
         if (entry.delivery !== 'PARTIAL' || !partial || typeof partial !== 'object' || Array.isArray(partial) ||
           (partial.remaining !== undefined && (typeof partial.remaining !== 'string' || partial.remaining.length > MAX_PARTIAL_REMAINING))) return 'بيانات التسليم الجزئي غير صالحة';
+        if ((partial.reviseOutputId !== undefined && (typeof partial.reviseOutputId !== 'string' || !ID.test(partial.reviseOutputId))) ||
+          (partial.rootOutputId !== undefined && (typeof partial.rootOutputId !== 'string' || !ID.test(partial.rootOutputId))) ||
+          (partial.revision !== undefined && (!Number.isInteger(partial.revision) || partial.revision < 1 || partial.revision > 500))) return 'مرجع إصدار التسليم غير صالح';
         const range = partial.range;
         if (range !== undefined && (!range || typeof range !== 'object' || Array.isArray(range) ||
           typeof range.mediaId !== 'string' || !entry.mediaIds?.includes(range.mediaId) ||
           !Number.isInteger(range.startSeconds) || !Number.isInteger(range.endSeconds) ||
           range.startSeconds < 0 || range.endSeconds <= range.startSeconds || range.endSeconds > MAX_PARTIAL_SECONDS)) return 'نطاق التسليم الجزئي غير صالح';
+      }
+      if (entry.partialReview !== undefined) {
+        const review = entry.partialReview;
+        if (!review || typeof review !== 'object' || Array.isArray(review) || entry.delivery || entry.partial ||
+          typeof review.outputId !== 'string' || !ID.test(review.outputId) || !['REVIEWED', 'RETURNED'].includes(review.outcome) ||
+          (review.outcome === 'RETURNED' && entry.text.trim().length > MAX_PARTIAL_RETURN_REASON)) return 'مراجعة التسليم الجزئي غير صالحة';
       }
       if (entry.decision !== undefined && entry.decision !== null && typeof entry.decision !== 'boolean') return 'نوع الملاحظة غير صالح';
     }
@@ -658,15 +703,17 @@ export function cardChangeError(before: ProductionCard | null, after: Production
   // Structured partial output is an append-only operation, even if the assignee also
   // manages the card. The ordinary client save stamps updatedAt optimistically and the
   // server stamps it again; it is not an edit to the card's meaning.
-  if (appended.some(entry => entry.partial) && (!before ||
+  if (appended.some(entry => entry.partial || entry.partialReview) && (!before ||
     !same({ ...before, log: undefined, updatedAt: undefined }, { ...after, log: undefined, updatedAt: undefined }) ||
-    appended.some(entry => !entry.partial || entry.decision))) return 'سجّل التسليم الجزئي منفصلًا عن أي تعديل أو قرار في التكليف';
+    appended.some(entry => (!entry.partial && !entry.partialReview) || entry.decision))) return 'سجّل التسليم الجزئي منفصلًا عن أي تعديل أو قرار في التكليف';
   const logIds = new Set(oldLog.map(entry => entry.id));
   for (const entry of appended) {
     if (logIds.has(entry.id)) return 'معرّف التوثيق مكرر';
     logIds.add(entry.id);
   }
   const reviewDecisions = new Set<string>();
+  const partialReviews = new Set<string>();
+  const revisedOutputs = new Set<string>();
 
   // People and stations are checked only where this write names them: a colleague who has since
   // left, or a station removed later, must not freeze the cards they were on.
@@ -717,8 +764,27 @@ export function cardChangeError(before: ProductionCard | null, after: Production
   }
 
   // Earlier log entries are a record: nobody rewrites them.
-  if (newLog.length < oldLog.length || oldLog.some((entry, i) => entry.delivery ? !same(entry, newLog[i]) :
+  if (newLog.length < oldLog.length || oldLog.some((entry, i) => (entry.delivery || entry.partialReview) ? !same(entry, newLog[i]) :
     newLog[i]?.id !== entry.id || newLog[i]?.text !== entry.text)) return 'سجل التوثيق للإضافة فقط ولا يُعدَّل';
+  for (const entry of appended) {
+    if (entry.partialReview) {
+      const { outputId } = entry.partialReview;
+      const source = before?.log?.find(item => item.id === outputId);
+      if (!source || !before || entry.stepId !== source.stepId || partialReviews.has(outputId) ||
+        !canReviewPartial(before, source, actor, ctx.stations)) return 'مراجعة هذا التسليم غير متاحة بصلاحياتك الحالية';
+      partialReviews.add(outputId);
+    }
+    if (entry.partial) {
+      if (entry.partial.rootOutputId !== undefined || entry.partial.revision !== undefined) return 'يحدد النظام مرجع الإصدار ورقمه';
+      const outputId = entry.partial.reviseOutputId;
+      if (!outputId) continue;
+      const source = before?.log?.find(item => item.id === outputId);
+      if (!source || !before || entry.stepId !== source.stepId || revisedOutputs.has(outputId) || !canRevisePartial(before, source, actor)) {
+        return 'لا يمكن إرسال إصدار جديد إلا للتسليم المعاد إلى مقدّمه الحالي';
+      }
+      revisedOutputs.add(outputId);
+    }
+  }
   const isOwner = !!before && before.ownerId === actor.id;
   for (const delivery of appended.filter(entry => entry.delivery)) {
     const step = before?.steps.find(item => item.id === delivery.stepId);
