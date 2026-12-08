@@ -31,6 +31,8 @@ export function canManageWorkLogScope(
 
 export const CHILD_WORK_LOG_VIEW = 'workLog.view_child_approved';
 export const CHILD_WORK_LOG_APPROVE = 'workLog.approve_child';
+export const CHILD_WORK_LOG_EDIT = 'workLog.edit_child';
+export const CHILD_WORK_LOG_RETURN = 'workLog.return_child';
 
 /** A separate opt-in where the direct child's own head normally owns review. */
 export function directChildWorkLogDepartment(

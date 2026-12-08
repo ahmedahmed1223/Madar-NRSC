@@ -8,8 +8,10 @@ const sectionName = 'إنجازات الأقسام الفرعية المباشر
 const headers = { 'X-NRCS-Client': 'web' };
 const view = 'workLog.view_child_approved';
 const approve = 'workLog.approve_child';
+const edit = 'workLog.edit_child';
+const sendBack = 'workLog.return_child';
 
-test('an authorized parent head can approve a direct child achievement when its own head is absent', async ({ browser }) => {
+test('an authorized parent head can approve, correct and return a direct child achievement during the head’s absence', async ({ browser }) => {
   const admin = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
   const others: Array<Awaited<ReturnType<typeof signIn>>> = [];
   try {
@@ -30,7 +32,7 @@ test('an authorized parent head can approve a direct child achievement when its 
       ...rows.map((row, i) => ({
         c: 'users', id: row.id, op: 'upsert', baseV: row.v, d: {
           ...row.d, role: i === 0 ? 'JOURNALIST' : row.d.role, departmentId: assigned[i], stationId: 'gaza',
-          ...(i === 0 ? { customPermissions: [...(row.d.customPermissions ?? []), view, approve] } : {}),
+          ...(i === 0 ? { customPermissions: [...(row.d.customPermissions ?? []), view, approve, edit, sendBack] } : {}),
           ...(i === 1 ? { isActive: false } : {}),
         },
       })),
@@ -67,10 +69,34 @@ test('an authorized parent head can approve a direct child achievement when its 
     expect(report[0].entry).toMatchObject({ status: 'approved', reviewedBy: upper.id, note: reason, departmentId: assigned[1] });
     expect(await manager.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
+    const newTitle = 'إنجاز القسم الفرعي بعد تصحيح الوصف';
+    await section.getByRole('listitem').filter({ hasText: title }).getByRole('button', { name: 'تعديل الإنجاز', exact: true }).click();
+    const editor = manager.page.getByRole('dialog', { name: 'تعديل إنجاز القسم الفرعي' });
+    await editor.getByRole('textbox', { name: /موضوع الإنجاز/ }).fill(newTitle);
+    await editor.getByRole('textbox', { name: 'سبب التعديل', exact: true }).fill('تصحيح الوصف دون تغيير صاحب الإنجاز');
+    await editor.getByRole('button', { name: 'حفظ التعديل', exact: true }).click();
+    const corrected = section.getByRole('listitem').filter({ hasText: newTitle });
+    await expect(corrected).toContainText('بانتظار الاعتماد');
+    const afterEdit = (await (await staff.page.request.get(base + '/rows', { params: { q: newTitle } })).json()).items;
+    expect(afterEdit).toHaveLength(1);
+    expect(afterEdit[0].entry).toMatchObject({ status: 'pending', employeeId: employee.id, departmentId: assigned[1], workDate });
+    expect(afterEdit[0].entry.reviewedBy).toBeUndefined();
+
+    await corrected.getByRole('button', { name: 'إرجاع الإنجاز', exact: true }).click();
+    const returned = manager.page.getByRole('dialog', { name: 'إرجاع إنجاز القسم الفرعي' });
+    const returnReason = 'مراجعة وصف المخرج مع الموظف';
+    await returned.getByRole('textbox', { name: 'سبب الإرجاع', exact: true }).fill(returnReason);
+    await returned.getByRole('button', { name: 'تأكيد الإرجاع', exact: true }).click();
+    await expect(corrected).toHaveCount(0);
+    const afterReturn = (await (await staff.page.request.get(base + '/rows', { params: { q: newTitle } })).json()).items;
+    expect(afterReturn).toHaveLength(1);
+    expect(afterReturn[0].entry).toMatchObject({ status: 'returned', note: returnReason, reviewedBy: upper.id, departmentId: assigned[1] });
+
     await manager.page.goto('/whats-new');
     await expect(manager.page.getByRole('heading', { name: 'ما الجديد' })).toBeVisible();
     await expect(manager.page.getByText(/عرض إنجازات الأقسام الفرعية المباشرة/)).toBeVisible();
     await expect(manager.page.getByText(/يُطلب سبب الاعتماد/)).toBeVisible();
+    await expect(manager.page.getByText(/تعديل إنجازات الأقسام الفرعية المباشرة/)).toBeVisible();
   } finally {
     await Promise.all([...others, admin].map(session => session.page.context().close()));
   }

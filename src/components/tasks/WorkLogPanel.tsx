@@ -343,7 +343,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
     </header>
     {!initialEntryId && can('workLog.view_child_approved') && <ChildAchievementsPanel key={account.id}
-      canApprove={can('workLog.approve_child')} online={isOnline} />}
+      canApprove={can('workLog.approve_child')} canEdit={can('workLog.edit_child')}
+      canReturn={can('workLog.return_child')} online={isOnline} />}
     {(error || (isOnline && loadError)) && (
       <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-rose-800">
         <span>{error || loadError}</span>

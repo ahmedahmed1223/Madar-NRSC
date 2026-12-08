@@ -6,6 +6,8 @@ const api = '/api/v1/work-log';
 const headers = { 'X-NRCS-Client': 'web' };
 const viewFlag = 'workLog.view_child_approved';
 const approveFlag = 'workLog.approve_child';
+const editFlag = 'workLog.edit_child';
+const returnFlag = 'workLog.return_child';
 
 async function fixture(flags: string[]) {
   const server = await createTestServer();
@@ -45,7 +47,7 @@ async function fixture(flags: string[]) {
 
 it('does not enable direct-child work-log access on normal default roles', () => {
   for (const role of DEFAULT_ROLE_DEFINITIONS.filter(role => role.roleCode !== 'SUPER_ADMIN'))
-    expect(role.permissions).not.toEqual(expect.arrayContaining([expect.stringMatching(/^workLog\.(view_child_approved|approve_child)$/)]));
+    expect(role.permissions).not.toEqual(expect.arrayContaining([expect.stringMatching(/^workLog\.(view_child_approved|approve_child|edit_child|return_child)$/)]));
 });
 
 it('returns only minimal authorized approved entries unless both privileges are present; keeps regular reports isolated', async () => {
@@ -69,7 +71,7 @@ it('returns only minimal authorized approved entries unless both privileges are 
     f.changeFlags([viewFlag]);
     const body = (await get().expect(200)).body;
     expect(body).toEqual({ items: [{ id: visible.id, version: visible.v, employeeName: f.staff.d.fullName,
-      departmentName: 'المونتاج', workDate: '2026-12-08', title: 'عنوان ظاهر', status: 'approved', canApprove: false }],
+      departmentName: 'المونتاج', workDate: '2026-12-08', title: 'عنوان ظاهر', status: 'approved', canApprove: false, canEdit: false, canReturn: false }],
       pagination: { page: 1, pageSize: 25, total: 1, totalPages: 1 } });
     const report = await f.manager.get(api + '?includeRows=1').expect(200);
     expect(JSON.stringify(report.body)).not.toContain(visible.id);
@@ -153,9 +155,17 @@ it('limits both paths to explicit active parent and canonical station, and leave
       templateSnapshot: { ...f.template, fields: [{ id: 'summary', kind: 'reference', label: 'مصدر' }] },
       referenceLabels: { summary: 'مصدر لا يظهر' },
     });
+    const hiddenTitle = f.entry('hidden-title', 'approved', {
+      templateSnapshot: { ...f.template, fields: [
+        { id: 'summary', kind: 'text', label: 'عنوان مخفي', visibleWhen: { fieldId: 'shown', values: ['true'] } },
+        { id: 'shown', kind: 'checkbox', label: 'إظهار العنوان' },
+      ] }, values: { summary: 'عنوان غير متاح', shown: false },
+    });
     const entries = (await list().expect(200)).body.items;
     expect(entries.find((item: { id: string }) => item.id === reference.id).title).toBe(f.template.title);
     expect(JSON.stringify(entries)).not.toContain('مصدر لا يظهر');
+    expect(entries.find((item: { id: string }) => item.id === hiddenTitle.id).title).toBe(f.template.title);
+    expect(JSON.stringify(entries)).not.toContain('عنوان غير متاح');
 
     // A deny at the station's Tasks module cannot be overridden by a work-log grant.
     const stored = f.db.getRow('settings', 'singleton')!;
@@ -175,5 +185,104 @@ it('limits both paths to explicit active parent and canonical station, and leave
     f.changeFlags([]);
     await list().expect(403);
     await f.manager.post(api + '/entries/' + normal.id + '/review').set(headers).send({ status: 'approved' }).expect(200);
+  } finally { f.close(); }
+});
+
+it('lets an independently scoped editor change visible text only, preserves history and reopens approved work', async () => {
+  const f = await fixture([viewFlag, editFlag]);
+  try {
+    const row = f.entry('editable-approved', 'approved', {
+      reviewedBy: 'normal-reviewer', reviewedByName: 'اسم المراجع', note: 'سبب الاعتماد القديم', reviewedAt: '2026-12-08T05:30:00.000Z',
+      templateSnapshot: { ...f.template, fields: [
+        { id: 'summary', kind: 'text', label: 'العنوان', required: true },
+        { id: 'long', kind: 'longText', label: 'تفاصيل معلنة' },
+        { id: 'owner', kind: 'reference', label: 'مرجع غير مشارك' },
+        { id: 'managerMemo', kind: 'text', label: 'سري', managerOnly: true },
+        { id: 'includeHidden', kind: 'checkbox', label: 'تحكم' },
+        { id: 'hidden', kind: 'text', label: 'مخفي', visibleWhen: { fieldId: 'includeHidden', values: ['true'] } },
+      ] },
+      values: { summary: 'قديم', long: 'متاح', owner: 'private-reference', managerMemo: 'نص خاص', includeHidden: false, hidden: 'لا يظهر' },
+      referenceLabels: { owner: 'مرجع خاص' },
+    });
+    const path = api + '/child-achievements/' + row.id + '/edit';
+    const patch = (changes: object) => f.manager.patch(path).set(headers).send({ version: row.v, reason: 'تصحيح الصياغة', ...changes });
+    expect((await f.manager.get(path).expect(200)).body).toEqual({
+      version: row.v, fields: [
+        { id: 'summary', label: 'العنوان', kind: 'text', required: true, value: 'قديم' },
+        { id: 'long', label: 'تفاصيل معلنة', kind: 'longText', required: false, value: 'متاح' },
+      ],
+    });
+    for (const values of [{}, { summary: 'قديم' }, { summary: '  ' }, { owner: 'force' }, { managerMemo: 'force' }, { hidden: 'force' }, { includeHidden: 'true' }]) {
+      await patch({ values }).expect(400);
+    }
+    await patch({ values: { summary: 'جديد' }, departmentId: 'sibling' }).expect(400);
+    await patch({ values: { summary: 'جديد' }, reason: '   ' }).expect(400);
+    await patch({ values: { summary: 'جديد' }, version: row.v + 1 }).expect(409);
+    f.changeFlags([editFlag]);
+    await f.manager.get(path).expect(404);
+    await patch({ values: { summary: 'جديد' } }).expect(404);
+    f.changeFlags([viewFlag, editFlag]);
+    f.saveDepartments(f.departments.map(department => department.id === 'child' ? { ...department, parentId: 'sibling' } : department));
+    await f.manager.get(path).expect(404);
+    await patch({ values: { summary: 'جديد' } }).expect(404);
+    f.saveDepartments();
+    const foreign = f.entry('not-editable-other-station', 'approved', { stationId: 'beirut' });
+    const foreignPath = api + '/child-achievements/' + foreign.id + '/edit';
+    await f.manager.get(foreignPath).expect(404);
+    await f.manager.patch(foreignPath).set(headers).send({ version: foreign.v, reason: 'سبب', values: { summary: 'خارج النطاق' } }).expect(404);
+    expect((await Promise.all([patch({ values: { summary: 'جديد' } }), patch({ values: { summary: 'نسخة أخرى' } })])).map(r => r.status).sort())
+      .toEqual([200, 409]);
+    const stored = f.db.getRow('workLogEntries', row.id)!;
+    expect(stored.d).toMatchObject({ status: 'pending', departmentId: 'child', stationId: 'gaza', employeeId: f.staff.id,
+      referenceLabels: { owner: 'مرجع خاص' }, values: { owner: 'private-reference', managerMemo: 'نص خاص', hidden: 'لا يظهر' } });
+    expect(stored.d).not.toHaveProperty('reviewedBy');
+    expect(stored.d).not.toHaveProperty('note');
+    expect(f.db.listHistory('workLogEntries', row.id)[0]).toMatchObject({ version: row.v,
+      data: { status: 'approved', reviewedBy: 'normal-reviewer', note: 'سبب الاعتماد القديم' } });
+    const audit = f.db.listCollection('auditLogs').filter(({ d }) => d.actionType === 'WORK_LOG_CORRECTED' && d.targetId === row.id);
+    expect(audit).toHaveLength(1);
+    expect(audit[0].d.userId).toBe(f.parent.id);
+    expect(audit[0].d.details).toContain('تصحيح الصياغة');
+    expect(audit[0].d.details).not.toContain('نص خاص');
+    expect((await f.manager.get(api + '/child-achievements').expect(200)).body.items[0])
+      .toMatchObject({ id: row.id, status: 'pending', canEdit: true, canApprove: false, canReturn: false });
+    await patch({ values: { summary: 'حفظ معلّق' }, version: stored.v }).expect(200);
+    expect(f.db.getRow('workLogEntries', row.id)?.d).toMatchObject({ status: 'pending', values: { summary: 'حفظ معلّق' } });
+    f.changeFlags([viewFlag]);
+    expect((await f.manager.get(api + '/child-achievements').expect(200)).body.items).toEqual([]);
+  } finally { f.close(); }
+});
+
+it('lets an independently scoped reviewer return only pending work with a version and reason, without editing or approving it', async () => {
+  const f = await fixture([viewFlag, returnFlag]);
+  try {
+    const row = f.entry('returnable');
+    const path = api + '/entries/' + row.id + '/review';
+    const decision = (data: object) =>
+      f.manager.post(path).set(headers).send({ status: 'returned', version: row.v, note: 'يحتاج توضيح المخرج', ...data });
+    expect((await f.manager.get(api + '/child-achievements').expect(200)).body.items[0])
+      .toMatchObject({ canEdit: false, canApprove: false, canReturn: true });
+    await decision({ note: '  ' }).expect(400);
+    await decision({ version: undefined }).expect(400);
+    await decision({ version: row.v + 1 }).expect(409);
+    await decision({ status: 'approved' }).expect(403);
+    await decision({ values: { managerMemo: 'غير مسموح' } }).expect(403);
+    await f.manager.get(api + '/child-achievements/' + row.id + '/edit').expect(404);
+    f.changeFlags([returnFlag]);
+    await decision({}).expect(404);
+    f.changeFlags([viewFlag, returnFlag]);
+    f.saveDepartments(f.departments.map(department => department.id === 'child' ? { ...department, parentId: 'sibling' } : department));
+    await decision({}).expect(404);
+    f.saveDepartments();
+    const approved = f.entry('returned-only-if-pending', 'approved');
+    await f.manager.post(api + '/entries/' + approved.id + '/review').set(headers)
+      .send({ status: 'returned', note: 'سبب', version: approved.v }).expect(409);
+    await decision({}).expect(200);
+    await decision({}).expect(404);
+    expect(f.db.getRow('workLogEntries', row.id)?.d).toMatchObject({
+      status: 'returned', note: 'يحتاج توضيح المخرج', reviewedBy: f.parent.id, values: { managerMemo: 'سرّ لا يظهر' },
+    });
+    expect((await f.manager.get(api + '/child-achievements').expect(200)).body.items)
+      .toEqual([expect.objectContaining({ id: approved.id, status: 'approved', canReturn: false })]);
   } finally { f.close(); }
 });
