@@ -996,6 +996,121 @@
           ]
         }
       ]
+    },
+    {
+      "id": "AIG13",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG13-dashboard-metrics-filters-scope-responsive",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "delegated-admin",
+            "ordinary-user"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG14",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG14-cost-ledger-pricing-currencies-reconciliation",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG15",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG15-budget-concurrency-alerts-forecast-unknown",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG16",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG16-health-latency-error-fallback-private-telemetry",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG17",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG17-rag-embedding-local-mashhad-isolation",
+          "pointers": [
+            "workflow"
+          ],
+          "partners": [
+            "mashhad-fixture",
+            "ollama-fixture"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG18",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG18-report-export-parity-revocation-scheduled",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "delegated-admin",
+            "ordinary-user"
+          ]
+        },
+        {
+          "id": "AIG18-retention-db-load-no-write-regression",
+          "pointers": [
+            "workflow",
+            "local-log"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
     }
   ],
   "requiredCaseGroups": [
