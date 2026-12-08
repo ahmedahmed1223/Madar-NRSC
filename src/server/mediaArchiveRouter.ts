@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, createPublicKey, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
@@ -56,6 +56,10 @@ async function readCapabilities(response: globalThis.Response) {
 export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   const router = Router();
   initializeLegacyArchiveOrigin(db);
+  // An observation, not persisted connection health. Bound it by account, station and
+  // configured binding so neither another operator nor a changed key borrows a success.
+  const successChecks = new Map<string, string>();
+  let connectionGeneration = 0;
   router.use(requireAuth, (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   const settings = Router();
   settings.use(requirePermission('system.settings'), requirePermission('system.archive_manage'));
@@ -68,24 +72,45 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     }
     const issue = saveArchiveSettings(db, { origin, privateKey });
     if (issue) return error(res, issue === 'ARCHIVE_ENCRYPTION_REQUIRED' ? 409 : 400, issue);
+    connectionGeneration++;
+    successChecks.clear();
     audit(req.auth!.user, 'ARCHIVE_CONNECTION_UPDATED', 'mediaArchive', 'connection', 'SECURITY', 'تحديث إعداد ربط الأرشيف', req.ip);
     return res.json(publicArchiveSettings(db));
   });
   router.use('/settings', settings);
   router.get('/status', requirePermission('system.settings'), requirePermission('system.archive_manage'), async (req, res) => {
     const connection = readArchiveConnection(db);
-    if (connection.state !== 'configured') return res.json({ state: connection.state });
+    const detailed = req.query.details === '1';
+    const { id, stationId } = req.auth!.user;
+    const generation = connectionGeneration;
+    const scope = detailed && connection.state === 'configured' ? createHash('sha256')
+      .update(JSON.stringify([id, stationId ?? null, connection.base.origin]))
+      .update(createPublicKey(connection.key).export({ type: 'spki', format: 'der' })).digest('hex') : null;
+    const report = (state: 'ready' | 'missing' | 'invalid' | 'denied' | 'unavailable') => {
+      if (!detailed) return res.json({ state });
+      const checkedAt = new Date().toISOString();
+      // Discard an in-flight observation made against a superseded connection.
+      if (generation !== connectionGeneration) return res.json({ state: 'unavailable', checkedAt, lastSuccessAt: null });
+      if (state === 'ready' && scope) {
+        successChecks.delete(scope);
+        successChecks.set(scope, checkedAt);
+        if (successChecks.size > 128) successChecks.delete(successChecks.keys().next().value!);
+      }
+      const success = scope ? successChecks.get(scope) : undefined;
+      const lastSuccessAt = success && Date.parse(checkedAt) - Date.parse(success) < 24 * 3600_000 ? success : null;
+      return res.json({ state, checkedAt, lastSuccessAt });
+    };
+    if (connection.state !== 'configured') return report(connection.state);
     try {
       const response = await call(req, '/capabilities', connection);
       if (response.ok) {
         await readCapabilities(response);
-        return res.json({ state: 'ready' });
+        return report('ready');
       }
       await response.body?.cancel();
-      const state = response.status === 403 ? 'denied' : response.status === 401 ? 'invalid' : 'unavailable';
-      return res.json({ state });
+      return report(response.status === 403 ? 'denied' : response.status === 401 ? 'invalid' : 'unavailable');
     } catch {
-      return res.json({ state: 'unavailable' });
+      return report('unavailable');
     }
   });
   router.use(requirePermission('media.view'), requireModule('media'), (req, res, next) => {
