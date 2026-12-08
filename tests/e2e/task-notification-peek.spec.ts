@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { signIn } from './helpers';
+import { DEMO_PASSWORD, signIn } from './helpers';
 
 const csrf = { 'X-NRCS-Client': 'web' };
 const panelName = 'معاينة المهمة';
@@ -7,7 +7,7 @@ const snapshotTitle = 'عنوان قديم سري غير صالح للعرض';
 const snapshotBody = 'وصف قديم سري لا يُستخدم في المعاينة';
 const title = 'عنوان المهمة المحمّل من الخادم';
 
-async function createFixture(admin: Page, user: Page, suffix: string, link?: string) {
+async function createFixture(admin: Pick<Page, 'request'>, user: Page, suffix: string, link?: string) {
   const { user: actor } = await (await admin.request.get('/api/v1/auth/me')).json();
   const { user: recipient } = await (await user.request.get('/api/v1/auth/me')).json();
   const id = 'peek-task-' + suffix;
@@ -28,7 +28,7 @@ async function createFixture(admin: Page, user: Page, suffix: string, link?: str
   return { id, notice };
 }
 
-async function snapshot(page: Page, collection: string, id: string) {
+async function snapshot(page: Pick<Page, 'request'>, collection: string, id: string) {
   const { collections } = await (await page.request.get('/api/v1/data')).json();
   return collections[collection].find((row: { id: string }) => row.id === id);
 }
@@ -244,5 +244,65 @@ test('never renders or opens an exact-id response produced under a different wor
   } finally {
     await viewer.close();
     await admin.close();
+  }
+});
+
+test('revocation during a keyboard deep-link check stays in the inbox and returns focus to the preview', async ({ browser, request }) => {
+  const login = await request.post('/api/v1/auth/login', {
+    headers: csrf, data: { email: 'admin@akhbar.tv', password: DEMO_PASSWORD },
+  });
+  expect(login.ok()).toBe(true);
+  const admin = { request };
+  const viewer = await signIn(browser, 'reporter@akhbar.tv');
+  let release = () => {};
+  try {
+    const fixture = await createFixture(admin, viewer.page, 'open-after-revocation');
+    const page = viewer.page;
+    await page.goto('/alerts');
+    const history = page.getByRole('region', { name: 'الإشعارات والتنبيهات', exact: true });
+    const row = history.locator('li').filter({ has: page.locator('#notification-history-title-' + fixture.notice.id) });
+    const trigger = row.getByRole('button', { name: panelName, exact: true });
+    await trigger.click();
+    const panel = row.getByRole('region', { name: panelName, exact: true });
+    await expect(panel.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    const open = panel.getByRole('button', { name: 'فتح المهمة', exact: true });
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    let notifyStarted = () => {};
+    const started = new Promise<void>(resolve => { notifyStarted = resolve; });
+    let first = true;
+    await page.route('**/api/v1/data/references', async route => {
+      const body = route.request().postDataJSON();
+      if (first && body.collection === 'tasks' && body.ids[0] === fixture.id) {
+        first = false;
+        notifyStarted();
+        await hold;
+      }
+      await route.continue().catch(() => { /* Request may have been superseded after revocation. */ });
+    });
+
+    await open.focus();
+    await open.press('Enter');
+    await started;
+    await expect(panel.getByRole('status')).toContainText('جارٍ التحقق');
+    await expect(panel.getByText(title, { exact: true })).toHaveCount(0);
+    const task = await snapshot(admin, 'tasks', fixture.id);
+    const response = await request.post('/api/v1/data/sync', { headers: csrf, data: { ops: [{
+      c: 'tasks', op: 'delete', id: fixture.id, baseV: task.v,
+    }] } });
+    expect((await response.json()).results[0]).toMatchObject({ ok: true });
+    release();
+
+    await expect(panel.getByRole('status')).toHaveText('معاينة المهمة غير متاحة.');
+    await expect(page).toHaveURL(/\/alerts$/);
+    await expect(history.getByText(title, { exact: true })).toHaveCount(0);
+    await expect(open).toHaveCount(0);
+    expect((await snapshot(page, 'notifications', fixture.notice.id)).d.isRead).toBe(false);
+    await expect(trigger).toBeFocused({ timeout: 1500 });
+    await trigger.press('Escape');
+    await expect(panel).toBeHidden();
+  } finally {
+    release();
+    // This journey opens no editor or edit lease; don’t mask the test error during cleanup.
+    await viewer.page.context().close();
   }
 });

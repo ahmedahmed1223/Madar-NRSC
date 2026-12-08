@@ -31,6 +31,7 @@ import {
   RundownSegment,
 } from './types';
 import { RbacService } from './services/rbacService';
+import { EditorialArchivePanel } from './components/archive/EditorialArchivePanel';
 import { apiService } from './services/api';
 import { authClient } from './services/authClient';
 import { NEWS_STATUS_LABELS, isBreakingLive } from './shared/newsWorkflow';
@@ -1247,6 +1248,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             {activeNav === 'news-editor' && editorNewsItem && <ArchiveAttachments key={'news-archive:' + editorNewsItem.id} type="news" recordId={editorNewsItem.id} />}
             {activeNav === 'news-editor' && !workspaceDraftAllowed && <p role="status" className="text-sm text-slate-700">هذه المسودة غير متاحة في الحساب أو قاعدة البيانات الحالية.</p>}
             {activeNav === 'news-editor' && workspaceDraftAllowed && (
+              <EditorialArchivePanel key={editorOwner} available={RbacService.canOpenScreen(currentUser, 'media-archive')}>
               <NewsEditorView
                 key={JSON.stringify([currentUser.id, editorKey])}
                 workspaceDraftId={workspaceDraftId}
@@ -1279,6 +1281,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
                 onNextReview={id => handleEditNewsClick(id, true)}
                 reviewQueue={reviewQueueIds}
               />
+              </EditorialArchivePanel>
             )}
 
             {activeNav === 'programs' && (

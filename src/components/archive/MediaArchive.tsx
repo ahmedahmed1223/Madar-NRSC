@@ -127,7 +127,11 @@ function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds:
   </div>;
 }
 
-function Browser({ caps, attach, overview }: { caps: Capability; attach?: (item: Chosen) => Promise<void>; overview?: ReactNode }) {
+type EditorialPreview = { expanded: boolean; generation: number };
+
+function Browser({ caps, attach, overview, editorial }: {
+  caps: Capability; attach?: (item: Chosen) => Promise<void>; overview?: ReactNode; editorial?: EditorialPreview;
+}) {
   const [mode, setMode] = useState<ArchiveSearchMode>('materials');
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
@@ -158,6 +162,7 @@ function Browser({ caps, attach, overview }: { caps: Capability; attach?: (item:
   const [chosen, setChosen] = useState<Chosen | null>(null);
   const [duration, setDuration] = useState<number>();
   const [previewRequest, setPreviewRequest] = useState(0);
+  const [explicitPlayback, setExplicitPlayback] = useState('');
   const [previewRange, setPreviewRange] = useState<Pick<Chosen, 'startMs' | 'endMs'> | null>(null);
   const [detail, setDetail] = useState<Material | null>(null);
   const [start, setStart] = useState('');
@@ -167,10 +172,14 @@ function Browser({ caps, attach, overview }: { caps: Capability; attach?: (item:
   const previewId = previewTitle + '-panel';
   const previewOpener = useRef<HTMLButtonElement>(null);
   const heading = useId();
-  const Title = attach ? 'h2' : 'h1';
+  const Title = attach || editorial ? 'h2' : 'h1';
   const canOpenProjects = RbacService.canOpenScreen(apiService.getCurrentUser(), 'media-projects');
   const chosenKind = chosen ? archiveMediaKind(detail ?? chosen, chosen.title) : undefined;
-  const chosenCanPlay = detail?.canPlay ?? chosen?.canPlay;
+  const chosenCanPlay = editorial
+    ? caps.play === true && (chosen?.storage ? !!chosen.canPlay : detail?.canPlay === true)
+    : detail?.canPlay ?? chosen?.canPlay;
+  const playbackKey = editorial ? editorial.generation + ':' + previewRequest : '';
+  const editorialPlaying = !!editorial?.expanded && explicitPlayback === playbackKey;
   const sourceLabel = mode === 'storage' ? sources.find(item => item.id === source)?.label || 'مصدر التخزين' : 'فهرس الأرشيف';
 
   const dateInvalid = mode === 'materials' && !!from && !!to && from > to;
@@ -468,8 +477,14 @@ function Browser({ caps, attach, overview }: { caps: Capability; attach?: (item:
           ? <p className="text-sm text-slate-700">لا تتوفر معاينة لهذه الصورة من مصدر التخزين.</p>
           : <ArchiveImagePreview key={chosen.id} title={chosen.title} src={base + pathFor(chosen) + '/thumbnail'} />
         : chosenCanPlay
-          ? <ClipPlayer key={previewRequest + ':' + chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
-            item={{ ...chosen, mediaKind: detail?.mediaKind ?? chosen.mediaKind, ...previewRange }} onDuration={setDuration} />
+          ? <>
+            {editorial && <button type="button" className={button} aria-pressed={editorialPlaying}
+              onClick={() => setExplicitPlayback(editorialPlaying ? '' : playbackKey)}>
+              <Play size={15} aria-hidden="true" />{editorialPlaying ? 'إيقاف المعاينة' : chosenKind === 'audio' ? 'تحميل معاينة الصوت' : 'تحميل معاينة الفيديو'}
+            </button>}
+            {(!editorial || editorialPlaying) && <ClipPlayer key={previewRequest + ':' + chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
+              item={{ ...chosen, mediaKind: detail?.mediaKind ?? chosen.mediaKind, ...previewRange }} onDuration={setDuration} />}
+          </>
           : <div role="status" className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-800">
             {caps.play === false && <LockKeyhole size={16} className="mt-0.5 shrink-0" aria-hidden="true" />}
             <p>{chosenKind === 'other'
@@ -478,7 +493,7 @@ function Browser({ caps, attach, overview }: { caps: Capability; attach?: (item:
                 ? 'حسابك يستطيع تصفّح الأرشيف. تشغيل الفيديو والصوت يتطلب صلاحية من مدير الأرشيف.'
                 : 'مصدر التخزين لا يتيح تشغيل هذا الملف. قد تختلف الصلاحية أو الصيغة من ملف إلى آخر.'}</p>
           </div>}
-      {!attach && !chosen.storage && detail && (chosen.canPlay || chosenCanPlay && canOpenProjects && caps.binding) && (
+      {!editorial && !attach && !chosen.storage && detail && (chosen.canPlay || chosenCanPlay && canOpenProjects && caps.binding) && (
         <div role="group" aria-label="إجراءات مادة الأرشيف" className="flex min-w-0 flex-wrap items-start gap-2 border-t border-slate-200 pt-2 [&>div:has(form)]:basis-full">
           {canOpenProjects && chosenCanPlay && caps.binding && <>
             {chosenKind !== 'image' && <AddMediaToProject key={'private-project:' + chosen.id}
@@ -549,6 +564,16 @@ function AchievementPreview({ id, binding, onClose }: { id: string; binding: str
         item={{ ...material, id, startMs: null, endMs: null, streamPath: basePath + '/stream' + bound }} />
       : <p>لا يتوفر تشغيل لهذه المادة.</p>}
   </section>;
+}
+
+export function ArchiveEditorialBrowser(editorial: EditorialPreview) {
+  const { caps, notice, retry } = useArchive();
+  if (caps?.enabled) return <Browser caps={caps} editorial={editorial} />;
+  if (notice) return <div role="alert" className="space-y-2">
+    <p>{notice}</p>
+    <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
+  </div>;
+  return caps ? <p>الأرشيف غير متاح لهذا الحساب.</p> : <p role="status">جارٍ الاتصال بالأرشيف…</p>;
 }
 
 export function ArchivePage() {

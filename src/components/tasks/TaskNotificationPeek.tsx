@@ -130,7 +130,12 @@ export function TaskNotificationPeek({ taskId, userId, onOpen }: { taskId: strin
       {expanded && current.kind === 'ready' && <>
         <div className="flex max-w-lg flex-wrap items-center justify-between gap-x-2">
           <h4 className="min-w-0 flex-1 break-words text-base font-bold text-slate-900">{current.view.title}</h4>
-          <button type="button" className={quietAction + ' shrink-0'} onClick={() => refresh.current(true)}>فتح المهمة</button>
+          <button type="button" className={quietAction + ' shrink-0'} onClick={event => {
+            // The fresh access check removes this action. Keep keyboard focus on this
+            // notification (and Escape usable) if the task can no longer be opened.
+            if (document.activeElement === event.currentTarget) trigger.current?.focus({ preventScroll: true });
+            refresh.current(true);
+          }}>فتح المهمة</button>
         </div>
         <dl className="grid min-w-0 max-w-sm grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-3 gap-y-2 text-sm">
           <dt className="text-slate-700">الحالة</dt><dd className="break-words font-semibold text-slate-900">{current.view.status}</dd>
