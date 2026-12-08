@@ -7,6 +7,7 @@ import { requireAuth, requirePermission } from './auth';
 import { moduleAllowed, moduleAllowsRecord, requireModule } from './moduleAccess';
 import { canRead, POLICIES, stationBindingVisible } from './policy';
 import { archiveProjectBinding, archiveRequest, initializeLegacyArchiveOrigin, legacyArchiveOrigin, publicArchiveSettings, readArchiveConnection, saveArchiveSettings } from './mediaArchiveConnection';
+import { archiveAchievementPage, archiveAchievementQuery } from '../shared/archiveAchievements';
 import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
 import { sharedMediaProjectSchema, sharedMediaTimeline, sharedMediaTimelineInput } from '../shared/mediaProjects';
 import { readWorkFocusCatalog } from './workLogFocus';
@@ -50,7 +51,8 @@ async function readCapabilities(response: globalThis.Response) {
   return { storage: data.storage, transcript: data.transcript, play: data.play,
     ...(typeof data.projects === 'boolean' && { projects: data.projects }),
     ...(typeof data.projectCreate === 'boolean' && { projectCreate: data.projectCreate }),
-    ...(typeof data.projectTimeline === 'boolean' && { projectTimeline: data.projectTimeline }) };
+    ...(typeof data.projectTimeline === 'boolean' && { projectTimeline: data.projectTimeline }),
+    ...(typeof data.archiveAchievements === 'boolean' && { archiveAchievements: data.archiveAchievements }) };
 }
 
 export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
@@ -168,6 +170,37 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
         binding: connection.state === 'configured' ? archiveProjectBinding(connection.base) : undefined });
       await result.body?.cancel();
       return result.status < 500 ? res.json({ enabled: false }) : error(res, 503, 'ARCHIVE_UNAVAILABLE');
+    } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
+  });
+  router.get('/achievements', async (req, res) => {
+    const window = archiveAchievementQuery(req.query);
+    if (!window) return error(res, 400, 'INVALID_ARCHIVE_REQUEST');
+    const connection = readArchiveConnection(db);
+    if (connection.state === 'missing') return error(res, 404, 'ARCHIVE_ACHIEVEMENTS_UNSUPPORTED');
+    const abort = new AbortController();
+    res.once('close', () => abort.abort());
+    try {
+      // The signed subject is always the current authenticated Madar ID; no identity is accepted in the query.
+      const result = await call(req, '/achievements?' + window.params, connection,
+        AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]));
+      if (!result.ok) {
+        await result.body?.cancel();
+        if (result.status === 404 || result.status === 501) return error(res, 404, 'ARCHIVE_ACHIEVEMENTS_UNSUPPORTED');
+        if (result.status === 401 || result.status === 403) return error(res, 403, 'ARCHIVE_FORBIDDEN');
+        return error(res, 503, 'ARCHIVE_UNAVAILABLE');
+      }
+      if (!result.headers.get('Content-Type')?.includes('application/json')) {
+        await result.body?.cancel();
+        return error(res, 502, 'ARCHIVE_ACHIEVEMENTS_INVALID');
+      }
+      const parsed = archiveAchievementPage.safeParse(await result.json().catch(() => null));
+      const lower = Date.parse(window.from), upper = Date.parse(window.to);
+      if (!parsed.success || parsed.data.items.length > window.limit ||
+          (parsed.data.items.length && window.offset + parsed.data.items.length > parsed.data.total) ||
+          parsed.data.items.some(row => Date.parse(row.performedAt) < lower || Date.parse(row.performedAt) >= upper)) {
+        return error(res, 502, 'ARCHIVE_ACHIEVEMENTS_INVALID');
+      }
+      return res.json(parsed.data);
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
   });
   router.get('/materials', proxy(req => '/materials' + query(req, filters, true), { adapt: archiveMediaPage }));
