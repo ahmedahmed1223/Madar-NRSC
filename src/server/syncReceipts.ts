@@ -3,7 +3,7 @@ import { isCollectionName, type EntityRow, type SyncOp } from '../shared/collect
 
 export const SYNC_RECEIPT_PREFIX = 'sync_receipt:';
 const RECEIPT_WINDOW_MS = 2 * 60 * 60 * 1000;
-export type SyncReceipt = Pick<EntityRow, 'c' | 'id' | 'v' | 'p' | 'deleted'> & { digest: string; expiresAt: string };
+export type SyncReceipt = Pick<EntityRow, 'c' | 'id' | 'v' | 'p' | 'deleted'> & { digest: string; expiresAt: string; partialCard?: true };
 
 export function syncReceiptKey(actorId: string, op: SyncOp): string | undefined {
   if (typeof op?.requestId !== 'string' || !/^[a-f0-9]{32}$/.test(op.requestId) || !isCollectionName(op.c)) return;

@@ -1,6 +1,7 @@
 import { TASK_LAUNCHER_LIMIT, taskLauncherHit, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
+import { cardPartialAppend, cardPartialBase, verifyCardPartialReplay } from './cardPartialReplay';
 import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
@@ -700,6 +701,12 @@ export class SyncService {
     };
   }
 
+  private hasLivePartialCardReceipt(key: string) {
+    const value = this.db.getMeta(key);
+    const receipt = value ? JSON.parse(value) as SyncReceipt : undefined;
+    return receipt?.partialCard === true && receipt.expiresAt > new Date().toISOString();
+  }
+
   /**
    * Apply a batch of writes. Each op is validated and authorized independently and
    * runs in its own transaction; one rejected op never blocks the others.
@@ -707,9 +714,13 @@ export class SyncService {
   apply(auth: AuthContext, ops: SyncOp[], ip?: string, publish = true, sqliteTaskReceipts = false): SyncOpResult[] {
     const beforeRevision = publish ? this.db.currentRev() : 0;
     const results = ops.map((op): SyncOpResult => {
-      // HTTP SQLite task retries need the same transactional write + receipt path as
-      // PostgreSQL. Legacy/non-task operations keep their existing batch behavior.
-      const result = sqliteTaskReceipts && op?.c === 'tasks' && op.op === 'upsert' && syncReceiptKey(auth.user.id, op)
+      // A live partial token is bound before routing: changing the collection or
+      // verb cannot move it into a path that omits receipts. New generic SQLite
+      // writes retain their existing behavior.
+      const key = sqliteTaskReceipts && (op?.op === 'upsert' || op?.op === 'delete') ? syncReceiptKey(auth.user.id, op) : undefined;
+      const receiptPath = key && (this.hasLivePartialCardReceipt(key) ||
+        (op.op === 'upsert' && (op.c === 'tasks' || cardPartialAppend(cardPartialBase(this.db, op), op))));
+      const result = receiptPath
         ? executeBusiness(this.db, this, {
           actor: { userId: auth.user.id, sessionId: auth.sessionId, ip },
           command: { kind: 'sync', input: { op } },
@@ -735,9 +746,20 @@ export class SyncService {
     const stored = this.db.getMeta(key);
     const receipt = stored ? JSON.parse(stored) as SyncReceipt : undefined;
     if (receipt && receipt.expiresAt > new Date().toISOString()) {
-      if (receipt.digest !== digest) return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى محاولة الحفظ. راجع السجل ثم احفظ التعديل.' };
       const { c, id, v, p, deleted } = receipt;
-      const current = this.db.getRow(c, id, true);
+      const partialCurrent = receipt.partialCard ? this.db.getRow(c, id, true) : undefined;
+      if (receipt.partialCard && (!partialCurrent || !this.visible(auth, partialCurrent, true))) {
+        return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
+      }
+      if (receipt.digest !== digest) return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى محاولة الحفظ. راجع السجل ثم احفظ التعديل.' };
+      const current = partialCurrent ?? this.db.getRow(c, id, true);
+      const base = c === 'productionCards' ? cardPartialBase(this.db, op, current) : undefined;
+      if (receipt.partialCard || cardPartialAppend(base, op)) {
+        if (!current || !this.visible(auth, current, true)) return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
+        const partial = base ? verifyCardPartialReplay({auth,current,base,op,list:this.listData,lookup:this.lookup,visible:true}) : 'conflict';
+        if (partial === 'forbidden') return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
+        if (partial !== 'match') return { ok: false, code: 'CONFLICT', message: 'تعذّر تأكيد التسليم السابق؛ راجع أحدث نسخة.' };
+      }
       if ((!current || current.v === v) && deleted) return { ok: true, row: { c, id, v, p, deleted: true } };
       if (!current) return { ok: false, code: 'NOT_FOUND', message: 'لم يعد السجل موجودًا' };
       if (!this.visible(auth, current, true)) return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
@@ -747,10 +769,11 @@ export class SyncService {
       };
     }
 
+    const partialCard = !!cardPartialAppend(cardPartialBase(this.db, op), op);
     const result = this.apply(auth, [op], ip, false)[0];
     if (result.ok) {
       const { c, id, v, p, deleted } = result.row;
-      const ack: SyncReceipt = { c, id, v, p, deleted, digest, expiresAt: syncReceiptExpiration() };
+      const ack: SyncReceipt = { c, id, v, p, deleted, digest, expiresAt: syncReceiptExpiration(), ...(partialCard && {partialCard:true}) };
       this.db.setMeta(key, JSON.stringify(ack));
     }
     return result;
@@ -764,8 +787,15 @@ export class SyncService {
       const run = this.privateWrites.then(async () => {
         const results: SyncOpResult[] = [];
         for (const op of ops) {
-          if (isPersonalSyncOp(op)) results.push(await this.applyPersonalOperation(auth, op));
-          else results.push(await this.runBusiness(auth, { kind: 'sync', input: { op } }, ip));
+          if (isPersonalSyncOp(op)) {
+            // The private fast path cannot redeem a token already bound to a card append.
+            const key = syncReceiptKey(auth.user.id, op);
+            if (!key || !this.hasLivePartialCardReceipt(key)) {
+              results.push(await this.applyPersonalOperation(auth, op));
+              continue;
+            }
+          }
+          results.push(await this.runBusiness(auth, { kind: 'sync', input: { op } }, ip));
         }
         return results;
       });

@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import { productionSummary } from '../../src/shared/workload';
 import { signIn } from './helpers';
 
-test('a manager returns an immutable partial and its uploader files a linked revision', async ({ browser }, testInfo) => {
+test('a manager returns a mobile partial after a lost receipt and its uploader files one linked revision', async ({ browser }, testInfo) => {
   test.setTimeout(100_000);
   const id = 'browser-partial-output-review';
   const url = `/cards/${id}`;
@@ -10,7 +11,7 @@ test('a manager returns an immutable partial and its uploader files a linked rev
   const secondText = 'الإفادة الثانية وفيها مقابلة الضيف';
   const returnText = 'أعد تسجيل مقابلة الضيف';
   const as = async (email: string, width: number, body: (page: Page) => Promise<void>) => {
-    const { page, errors } = await signIn(browser, email, { viewport: { width, height: width === 390 ? 844 : 900 } });
+    const { page, errors } = await signIn(browser, email, { viewport: { width, height: width < 400 ? 800 : 900 }, serviceWorkers: 'block' });
     try {
       await body(page);
       expect(errors).toEqual([]);
@@ -34,15 +35,50 @@ test('a manager returns an immutable partial and its uploader files a linked rev
     expect((await stored.json()).results[0]).toMatchObject({ ok: true });
   });
 
-  await as(worker, 1440, async page => {
+  await as(worker, 360, async page => {
     await page.goto(url);
     await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
     const step = page.getByTestId('card-step-coverage');
     await step.getByRole('button', { name: 'تسليم إفادة أولية', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'تسليم إفادة أولية' });
+    await expect(dialog).toHaveJSProperty('dir', 'rtl');
+    await expect(dialog.getByLabel('الإفادة والمخرجات المتاحة')).toBeFocused();
+    const fits = await dialog.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      return innerWidth === 360 && box.x >= 0 && box.right <= innerWidth;
+    });
+    expect(fits).toBe(true);
+    const attempts: { entryId: string; token: string; ok: boolean; code?: string; version?: number }[] = [];
+    await page.route('**/api/v1/data/sync', async route => {
+      const { ops } = route.request().postDataJSON();
+      const index = ops.findIndex((op: { c: string; id: string }) => op.c === 'productionCards' && op.id === id);
+      if (index < 0) return route.continue();
+      const entry = ops[index].d?.log?.find((item: { text: string }) => item.text === firstText);
+      if (!entry) return route.continue();
+      const reply = await route.fetch();
+      const result = (await reply.json()).results[index];
+      attempts.push({ entryId: entry.id, token: ops[index].requestId, ok: result.ok, code: result.code, version: (result.row ?? result.current)?.v });
+      if (attempts.length === 1) return route.abort('connectionreset');
+      return route.fulfill({ response: reply });
+    });
     await dialog.getByLabel('الإفادة والمخرجات المتاحة').fill(firstText);
     await dialog.getByRole('button', { name: 'تسجيل التسليم الجزئي' }).click();
-    await expect(step.getByRole('status').filter({ hasText: 'سُجّل التسليم الجزئي' })).toBeVisible();
+    await expect.poll(() => attempts.length, { timeout: 20_000 }).toBe(2);
+    expect(attempts[0]).toMatchObject({ entryId: expect.any(String), token: expect.any(String), ok: true });
+    expect(attempts[1]).toMatchObject({ entryId: attempts[0].entryId, token: attempts[0].token });
+    await testInfo.attach('mobile-partial-sync-responses', { body: JSON.stringify(attempts), contentType: 'application/json' });
+    expect(attempts[0].version).toEqual(expect.any(Number));
+    expect(attempts[1]).toMatchObject({ ok: true, version: attempts[0].version });
+    await expect(page.getByRole('status', { name: 'متصل بالخادم' })).toBeAttached();
+    await expect(page.getByText('تسليم جزئي · إصدار 1', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByText(firstText, { exact: true })).toHaveCount(1);
+    const data = await (await page.request.get('/api/v1/data')).json();
+    const saved = data.collections.productionCards.find((record: { id: string }) => record.id === id).d;
+    expect(saved.steps[0].status).toBe('IN_PROGRESS');
+    expect(saved.log.filter((entry: { delivery?: string }) => entry.delivery === 'PARTIAL')).toEqual([
+      expect.objectContaining({ id: attempts[0].entryId, text: firstText }),
+    ]);
   });
 
   await as(manager, 390, async page => {
@@ -73,7 +109,7 @@ test('a manager returns an immutable partial and its uploader files a linked rev
     await expect(page.getByText('أُعيد هذا الإصدار', { exact: true })).toBeVisible();
   });
 
-  await as(worker, 1440, async page => {
+  await as(worker, 390, async page => {
     await page.goto(url);
     await expect(page.getByText(returnText, { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'إرجاع التسليم الجزئي', exact: true })).toHaveCount(0);
@@ -81,7 +117,7 @@ test('a manager returns an immutable partial and its uploader files a linked rev
     const revision = page.getByRole('dialog', { name: 'إرسال إصدار جديد' });
     await expect(revision).toHaveJSProperty('dir', 'rtl');
     await revision.getByLabel('الإفادة والمخرجات المتاحة').fill(secondText);
-    await page.screenshot({ path: testInfo.outputPath('partial-revision-1440.png') });
+    await page.screenshot({ path: testInfo.outputPath('partial-revision-390.png') });
     await revision.getByRole('button', { name: 'تسجيل التسليم الجزئي' }).click();
     await expect(page.getByTestId('card-step-coverage').getByRole('status').filter({ hasText: 'سُجّل الإصدار الجديد' })).toBeVisible();
   });
@@ -100,5 +136,8 @@ test('a manager returns an immutable partial and its uploader files a linked rev
     expect(partials.map((entry: { text: string }) => entry.text)).toEqual([firstText, secondText]);
     expect(partials[1].partial).toMatchObject({ rootOutputId: partials[0].id, reviseOutputId: partials[0].id, revision: 2 });
     expect(saved.log.filter((entry: { partialReview?: unknown }) => entry.partialReview)).toHaveLength(2);
+    expect(productionSummary([saved], [], { from: 0, to: Date.now() + 1000 })).toMatchObject({
+      total: 0, byStation: [],
+    });
   });
 });

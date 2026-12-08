@@ -31,6 +31,7 @@ import { supportTrack } from '../shared/trackSupport';
 import { findShow } from '../shared/bulletins';
 import { alertForNewsKeywords } from './notifications';
 import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
+import { cardPartialBase, verifyCardPartialReplay } from './cardPartialReplay';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
 import { messageActionOrigin } from '../shared/messageActions';
 import { recordOneTimeMediaUse } from './mediaUsage';
@@ -244,7 +245,14 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           incoming = { ...incoming, customFieldValues: before.customFieldValues };
         }
         if (current && op.baseV !== undefined && op.baseV !== current.v && MERGE_COLLECTIONS.has(collection)) {
-          const base = context.db.getHistoryVersion(collection, id, op.baseV);
+          const base = cardPartialBase(context.db, op, current);
+          if (base) {
+            const partial = verifyCardPartialReplay({auth, current, base, op, list: context.listData,
+              lookup: context.lookup, visible: context.visible(auth, current)});
+            if (partial === 'match') return { ok: true, row: context.readableRow(auth, current) };
+            if (partial === 'forbidden') return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
+            if (partial === 'conflict') return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى التسليم أو سبق استخدام معرّفه' };
+          }
           incoming = base ? mergeCardChanges(base, op.d as any, current.d) : null;
         }
         if (collection === 'bulletinStories' && current && current.v !== op.baseV) incoming = bulletinEdit?.data;
