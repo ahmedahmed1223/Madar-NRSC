@@ -3,7 +3,7 @@ import { AlertCircle, Copy, Sparkles } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { apiFetch, ApiError } from '../../services/http';
 import { plainText } from '../../shared/newsWorkflow';
-import { proofreadHtml } from '../../shared/proofread';
+import { createLocalProofreadReview } from '../../shared/aiLocalProofreadReview';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 import { buildCopilotRequest, type AiEditorPatch } from '../../shared/aiReview';
 import { AiEditComparison } from './AiEditComparison';
@@ -31,6 +31,7 @@ type Result =
   | { type: 'HEADLINES'; headlines: { title: string; type: string; strap: string }[] }
   | { type: 'ANCHOR_LEAD'; lead1: string; lead2: string }
   | { type: 'PROOFREAD'; notes: string[]; polishedContent: string }
+  | { type: 'LOCAL_PROOFREAD'; review: NonNullable<ReturnType<typeof createLocalProofreadReview>> }
   | { type: PlanningMode; suggestions: Suggestion[] };
 type EditorPatch = AiEditorPatch;
 
@@ -50,14 +51,15 @@ interface Props {
   planningOnly?: boolean;
   initialMode?: Mode;
   onApplyChanges?: (data: EditorPatch) => void;
+  getEditorRevision?: () => string | null;
   onUseQuestion?: (question: string) => void;
 }
 
-function localResult(mode: TextMode, title: string, summary: string, html: string): Result {
+function localResult(mode: TextMode, title: string, summary: string, html: string, revision: string | null): Result | null {
   const excerpt = (summary.trim() || plainText(html) || title).slice(0, 300);
   if (mode === 'PROOFREAD') {
-    const result = proofreadHtml(html);
-    return { type: mode, notes: result.issues.map(issue => issue.message), polishedContent: result.fixAll() };
+    const review = createLocalProofreadReview(html, revision);
+    return review && { type: 'LOCAL_PROOFREAD', review };
   }
   if (mode === 'HEADLINES') return { type: mode, headlines: [{ title: (title.trim() || excerpt).slice(0, 90), type: 'من النص', strap: excerpt }] };
   if (mode === 'ANCHOR_LEAD') return { type: mode, lead1: excerpt, lead2: title.trim() !== excerpt ? title.trim() : '' };
@@ -70,7 +72,7 @@ export function AiNewsCoPilotModal({ isOpen, ...props }: Props) {
 
 function OpenCopilot({
   onClose, currentTitle, currentShortTitle = '', currentSummary = '', currentContent = '', planningOnly,
-  initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', onApplyChanges, onUseQuestion,
+  initialMode = planningOnly ? 'QUESTIONS' : 'TV_REWRITE', onApplyChanges, onUseQuestion, getEditorRevision,
 }: Omit<Props, 'isOpen'>) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [status, setStatus] = useState<ProviderStatus | null>(null);
@@ -89,8 +91,12 @@ function OpenCopilot({
   const [copyStatus, setCopyStatus] = useState('');
   const [verifiedGuests, setVerifiedGuests] = useState<Set<number>>(() => new Set());
   const request = useRef<AbortController | null>(null);
+  const [chosenProof, setChosenProof] = useState<number[]>([]);
+  const revision = () => getEditorRevision ? getEditorRevision() : 'modal-local';
+  const reviewRevision = useRef<string | null>(null);
   const snapshot = useRef({ title: '', shortTitle: '', summary: '', content: '' });
   const planning = isPlanning(mode);
+  const localProofreading = localOnly && mode === 'PROOFREAD';
   const canSendExternally = !localOnly && !!provider;
   const budgetExhausted = canSendExternally && status?.budget?.remaining === 0;
   const validInput = planning ? !!(brief.trim() || briefTitle.trim()) : mode === 'PROOFREAD'
@@ -113,7 +119,7 @@ function OpenCopilot({
 
   useEffect(() => () => request.current?.abort(), []);
 
-  const clearResult = () => { setResult(null); setError(''); setCopyStatus(''); setVerifiedGuests(new Set()); };
+  const clearResult = () => { setResult(null); setError(''); setCopyStatus(''); setVerifiedGuests(new Set()); setChosenProof([]); };
 
   const generate = async () => {
     if (request.current || !canGenerate) return;
@@ -124,7 +130,10 @@ function OpenCopilot({
       : { title: currentTitle, summary: currentSummary, content: currentContent, instruction, tone }) });
     if (!payload) {
       if (!isPlanning(mode)) {
-        setResult(localResult(mode, currentTitle, currentSummary, currentContent));
+        reviewRevision.current = revision();
+        const localAnswer = localResult(mode, currentTitle, currentSummary, currentContent, reviewRevision.current);
+        if (!localAnswer) { setError('تعذر تدقيق هذه النسخة محليًا. تحقّق من سياق التحرير أو قلّل طول النص.'); return; }
+        setResult(localAnswer);
         setLocal(true);
       }
       return;
@@ -153,9 +162,12 @@ function OpenCopilot({
     }
   };
 
-  const stale = result && !isPlanning(result.type) && (
+  const stale = result && !('suggestions' in result) && (
     snapshot.current.title !== currentTitle || snapshot.current.shortTitle !== currentShortTitle || snapshot.current.summary !== currentSummary || snapshot.current.content !== currentContent
   );
+  const selectedProofHtml = !stale && result?.type === 'LOCAL_PROOFREAD'
+    ? result.review.apply(chosenProof, currentContent, revision()) : null;
+  const scopeChanged = result?.type === 'LOCAL_PROOFREAD' && revision() !== reviewRevision.current;
   const apply = (patch: EditorPatch) => {
     if (stale || !onApplyChanges) return;
     onApplyChanges(patch.content === undefined ? patch : { ...patch, content: sanitizeHtml(patch.content) });
@@ -182,22 +194,24 @@ function OpenCopilot({
           onChange={event => { setLocalOnly(event.target.checked); clearResult(); }} />
         إبقاء المحتوى الحساس على هذا الجهاز
       </label>
-      {localOnly && <p role="status" className="text-sm text-slate-700">يعمل التدقيق والقالب المحلي في المحرر. إعداد الأفكار والأسئلة والضيوف يتطلب الإرسال إلى مزوّد.</p>}
-      {status && status.providers.length > 0 && <label className="block space-y-1 text-sm font-semibold">
+      {localOnly && <p role="status" className="text-sm text-slate-700">{localProofreading
+        ? 'يفحص متن الخبر على هذا الجهاز ولا يرسله إلى مزوّد.'
+        : 'يعمل التدقيق والقالب المحلي في المحرر. إعداد الأفكار والأسئلة والضيوف يتطلب الإرسال إلى مزوّد.'}</p>}
+      {!localProofreading && status && status.providers.length > 0 && <label className="block space-y-1 text-sm font-semibold">
         <span>مزوّد الذكاء الاصطناعي</span>
         <select aria-label="مزوّد الذكاء الاصطناعي" className={control + ' block max-w-full'} value={provider} disabled={busy || localOnly}
           onChange={event => { setProvider(event.target.value as Provider); clearResult(); }}>
           {status.providers.map(item => <option key={item.id} value={item.id}>{PROVIDER_NAMES[item.id]} · {item.model}</option>)}
         </select>
       </label>}
-      {status?.providers.length === 0 && <p role="status" className="text-sm text-slate-600">
+      {!localProofreading && status?.providers.length === 0 && <p role="status" className="text-sm text-slate-600">
         يحتاج الاقتراح عبر الإنترنت إلى مزوّد مفعّل على الخادم. يبقى التدقيق والقالب المحلي متاحين في محرر الأخبار.
       </p>}
-      {statusError && <div className="flex flex-wrap items-center gap-2 text-sm">
+      {!localProofreading && statusError && <div className="flex flex-wrap items-center gap-2 text-sm">
         <p role="alert">تعذر تحميل المزوّدين.</p>
         <button type="button" className={control} onClick={() => setReload(value => value + 1)}>إعادة المحاولة</button>
       </div>}
-      {!status && !statusError && <p role="status" className="text-sm text-slate-600">جارٍ تحميل المزوّدين…</p>}
+      {!localProofreading && !status && !statusError && <p role="status" className="text-sm text-slate-600">جارٍ تحميل المزوّدين…</p>}
       {canSendExternally && status?.budget && <p role="status" className="text-xs text-slate-600">
         طلبات هذا الحساب المتبقية اليوم: <b>{status.budget.remaining} من {status.budget.limit}</b>. يتجدد الحد عند منتصف الليل بالتوقيت العالمي.
       </p>}
@@ -212,7 +226,7 @@ function OpenCopilot({
           <textarea aria-label="موجز الموضوع للمساعد" value={brief} disabled={busy} maxLength={8000} rows={4} className={control + ' block w-full py-2'}
             onChange={event => { setBrief(event.target.value); clearResult(); }} placeholder="مثلاً زاوية التغطية أو تخصص الضيف المطلوب" />
         </label>
-      </> : <div className="grid gap-3 sm:grid-cols-2">
+      </> : !localProofreading && <div className="grid gap-3 sm:grid-cols-2">
         <label className="block space-y-1 text-sm font-semibold">
           <span>نبرة التحرير</span>
           <select aria-label="نبرة التحرير" disabled={busy || !canSendExternally || mode === 'PROOFREAD'} className={control + ' block w-full'} value={tone} onChange={event => { setTone(event.target.value); clearResult(); }}>
@@ -235,7 +249,7 @@ function OpenCopilot({
             : 'العنوان والملخص أو مقتطف موجز من المتن عند غياب الملخص، والنبرة والتوجيه الاختياري.'}
       </p>}
       <button type="button" aria-disabled={busy || undefined} disabled={!busy && !canGenerate} onClick={() => void generate()} className={action + ' inline-flex items-center gap-2'}>
-        <Sparkles size={16} aria-hidden="true" />{busy ? 'جارٍ توليد المقترحات…' : 'توليد المقترحات'}
+        <Sparkles size={16} aria-hidden="true" />{busy ? 'جارٍ توليد المقترحات…' : localProofreading ? 'فحص النص محليًا' : 'توليد المقترحات'}
       </button>
       {error && <p role="alert" className="flex gap-2 text-sm text-rose-700"><AlertCircle size={16} aria-hidden="true" />{error}</p>}
       {copyStatus && <p role="status" className="text-sm text-slate-600">{copyStatus}</p>}
@@ -264,6 +278,32 @@ function OpenCopilot({
           <button type="button" className={action} disabled={!!stale || !onApplyChanges} onClick={() => apply({ summary: lead })}>استخدام كملخص</button>
         </li>)}
       </ul>}
+      {result?.type === 'LOCAL_PROOFREAD' && !stale && !scopeChanged && <section className={resultPanel} aria-label="تصحيحات التدقيق المحلي">
+        <h3 className="font-bold">اختر التصحيحات التي تريد استخدامها</h3>
+        <p className="text-sm text-slate-700">تُطبّق في محرر الخبر فقط وقد تبقى في مسودة المتصفح. لا تُحفظ على الخادم ولا تُنشر تلقائيًا.</p>
+        {result.review.issues.length ? <>
+          <fieldset className="divide-y divide-slate-200" aria-label="التصحيحات المقترحة">
+            {result.review.issues.map((issue, index) => <label key={index} className="flex min-h-11 items-center gap-2 py-2 text-sm text-slate-800">
+              <input type="checkbox" className="size-4 shrink-0 accent-blue-700"
+                checked={chosenProof.includes(index)} onChange={event => {
+                  const checked = event.target.checked;
+                  setChosenProof(current => checked ? [...current, index] : current.filter(value => value !== index));
+                }} />
+              <span className="min-w-0 break-words">{issue.message}</span>
+            </label>)}
+          </fieldset>
+          {result.review.more && <p className="text-sm text-slate-700">تُعرض أول 12 نتيجة. أعد التدقيق بعد مراجعتها.</p>}
+          {selectedProofHtml && <AiEditComparison before={snapshot.current} patch={{ content: selectedProofHtml }} />}
+          <p role="status" className="text-sm text-slate-700">التصحيحات المحددة: {chosenProof.length}</p>
+          <button type="button" className={action} disabled={!selectedProofHtml || !onApplyChanges} onClick={() => {
+            const current = result.review.apply(chosenProof, currentContent, revision());
+            if (current !== null) apply({ content: current });
+          }}>تطبيق التصحيحات المحددة</button>
+        </> : <p className="text-sm text-slate-700">{result.review.quoteFormatUnclear
+          ? 'لم تُعرض تصحيحات لأن تنسيق الاقتباسات غير واضح. راجع النص يدويًا.'
+          : 'لم يظهر تصحيح محلي مقترح. هذا ليس تدقيقًا للأسماء أو صحة المعلومات.'}</p>}
+      </section>}
+      {scopeChanged && !stale && <p role="status" className="text-sm text-amber-800">تغيّر نطاق التحرير. أعد التدقيق قبل استخدام التصحيحات.</p>}
       {result?.type === 'PROOFREAD' && <section className={resultPanel} aria-label="نتيجة التدقيق">
         {result.notes.length > 0 && <ul className="list-disc ps-5 text-sm">{result.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>}
         <div className="rich-content text-sm" dangerouslySetInnerHTML={{ __html: sanitizeHtml(result.polishedContent) }} />

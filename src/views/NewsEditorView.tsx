@@ -1,5 +1,6 @@
 import { EditLeaseNotice } from '../components/common/EditLeaseNotice';
 import { notify } from '../services/notify';
+import { authClient } from '../services/authClient';
 import { ReviewThreads, type ReviewSeed } from '../components/editor/ReviewThreads';
 import { FieldBreakingForm } from '../components/news/FieldBreakingForm';
 import { spokenReadTime } from '../shared/readTime';
@@ -1642,6 +1643,14 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
         currentShortTitle={shortTitle}
         currentSummary={summary}
         currentContent={content}
+        getEditorRevision={() => {
+          const actor = authClient.getSession()?.user;
+          const database = actor && dataStore.workspaceDatabase(actor.id);
+          if (!canEditContent || !canUseEditorialAi || newerVersionAvailable || !actor || actor.id !== currentUser.id || !database) return null;
+          const confirmed = newsItem?.id ? dataStore.confirmedRow('news', newsItem.id) : null;
+          if (newsItem?.id && (!confirmed || confirmed.d?.deletedAt || confirmed.d?.updatedAt !== baseUpdatedAt)) return null;
+          return JSON.stringify([actor.id, currentUser.stationId, database, newsItem?.id ?? workspaceDraftId ?? 'new', confirmed?.v ?? 0]);
+        }}
         onApplyChanges={handleApplyAiChanges}
       />
       <div aria-hidden="true" className="sm:hidden" style={{ height: actionBarHeight }} />
