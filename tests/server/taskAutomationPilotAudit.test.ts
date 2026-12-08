@@ -38,16 +38,33 @@ async function fixture(server: Awaited<ReturnType<typeof createTestServer>>) {
   };
 }
 
+function assertDisposablePostgresUrl(raw: string) {
+  const url = new URL(raw);
+  if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+      !['madar_ci', 'madar_compatibility'].includes(url.username) || url.pathname !== '/' + url.username || url.search || url.hash) {
+    throw new Error('Use a disposable loopback Madar test database');
+  }
+}
+
+it('only allows the two disposable PostgreSQL workflow identities on loopback', () => {
+  expect(() => assertDisposablePostgresUrl('postgresql://madar_ci@127.0.0.1:6543/madar_ci')).not.toThrow();
+  expect(() => assertDisposablePostgresUrl('postgresql://madar_compatibility@[::1]:6543/madar_compatibility')).not.toThrow();
+  for (const invalid of [
+    'postgresql://madar_ci@example.invalid:6543/madar_ci',
+    'postgresql://madar_ci@127.0.0.1:6543/madar_compatibility',
+    'postgresql://madar_compatibility@127.0.0.1:6543/madar_ci',
+    'postgresql://prod@127.0.0.1:6543/prod',
+    'postgresql://madar_ci@127.0.0.1:6543/madar_ci?host=example.invalid',
+    'postgresql://madar_ci@127.0.0.1:6543/madar_ci#fragment',
+    'https://madar_ci@127.0.0.1:6543/madar_ci',
+  ]) expect(() => assertDisposablePostgresUrl(invalid)).toThrow();
+});
+
 for (const engine of ['sqlite', 'postgresql'] as const) {
   it.skipIf(engine === 'postgresql' && !process.env.POSTGRES_TEST_URL)(`rolls back effect before acknowledgement and replays once after loss on ${engine}`, async () => {
-    if (engine === 'postgresql') {
-      const url = new URL(process.env.POSTGRES_TEST_URL!);
-      if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
-          !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
-          url.username !== 'madar_compatibility' || url.pathname !== '/madar_compatibility' || url.search || url.hash) {
-        throw new Error('Use the disposable loopback madar_compatibility database');
-      }
-    }
+    if (engine === 'postgresql') assertDisposablePostgresUrl(process.env.POSTGRES_TEST_URL!);
+    // createTestServer generates its own random madar_test_* schema; the URL cannot override it.
     const server = await createTestServer({ DATABASE_ENGINE: engine, EXPERIMENTAL_TASK_BLOCKED_LEDGER: 'true' });
     try {
       const { auth, command } = await fixture(server);
