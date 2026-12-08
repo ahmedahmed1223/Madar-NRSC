@@ -1,5 +1,5 @@
 import { nativeDropboxTeamMembers, nativeStoragePrefix, publicStorageAccounts, removeStorageAccount, saveStorageAccount, verifyDropboxDestination } from './mediaStorageAccounts';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import type { AuditLog, User } from '../types';
 import { buildAuthContext, loadRoles, requirePermission } from './auth';
@@ -23,6 +23,8 @@ type Audit = (actor: Pick<User, 'id' | 'fullName' | 'role'>, action: string, ent
 const activityName = (folder: string, file: unknown) => [folder, String(file)].filter(Boolean).join('/');
 
 const root = '/api/v1/storage/destinations';
+const editVersion = (item: MediaDestination) => createHash('sha256').update(JSON.stringify(item)).digest('hex');
+const editableDestinationFields = new Set(['version', 'label', 'writable', 'excludedStationIds', 'excludedRoleIds']);
 const departmentAtStation = (departments: readonly Department[], id: string | undefined, station: string | undefined) => {
   const department = departments.find(item => item.id === id && !item.archived);
   if (!department || !station) return false;
@@ -162,9 +164,14 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       const stationIds = stations.filter(station => departmentAtStation(departments, department.id, station.id)).map(station => station.id);
       return stationIds.length ? [{ id: department.id, name: department.name, stationIds }] : [];
     });
+    const configured = configuredMediaDestinations();
+    const configuredIds = new Set(configured.map(item => item.id));
     const scoped = (rows: MediaDestination[], managed: boolean) => rows
       .filter(item => item.stationId === ALL_STORAGE_STATIONS ? mayManageAllStations(req) : stations.some(station => station.id === item.stationId))
-      .map(item => ({ ...item, managed }));
+      .map(row => {
+        const { editRevision: _editRevision, ...item } = row;
+        return { ...item, managed, ...(managed && { editVersion: editVersion(row) }) };
+      });
     let accountsError: string | undefined;
     const accounts = await linkedMediaAccounts().catch(() => {
       accountsError = 'تعذّر قراءة الحسابات من الخادم. تحقق من توفر rclone وملف الإعدادات.';
@@ -176,7 +183,7 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
       exclusionStations: stationsOf(db.getRow('settings', 'singleton')?.d).map(({ id, name }) => ({ id, name })),
       roles: loadRoles(db).map(({ id, nameAr }) => ({ id, name: nameAr })),
       uploadDepartments,
-      destinations: [...scoped(configuredMediaDestinations(), false), ...scoped(databaseMediaDestinations(db), true)],
+      destinations: [...scoped(configured, false), ...scoped(databaseMediaDestinations(db).filter(row => !configuredIds.has(row.id)), true)],
     } });
   });
   manage.use('/accounts', (req, _res, next) => {
@@ -255,6 +262,66 @@ export function mediaDestinationRouter(db: NewsroomDatabase, config: AppConfig, 
     });
     audit(req.auth!.user, 'STORAGE_UPLOAD_DEFAULT_CHANGED', destinationAuditEntity, id, 'INFO', 'تحديث وجهة الرفع الافتراضية', req.ip);
     res.json({ data: true });
+  });
+  manage.put('/:id', (req, res) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        Object.keys(body).some(key => !editableDestinationFields.has(key)) ||
+        typeof body.version !== 'string' || !/^[0-9a-f]{64}$/.test(body.version) ||
+        typeof body.label !== 'string' || !body.label.trim() || body.label.length > 100 ||
+        typeof body.writable !== 'boolean') {
+      throw new UploadError(400, 'بيانات تعديل وجهة التخزين غير صالحة');
+    }
+    const id = String(req.params.id);
+    let version: string | undefined;
+    let changes: string[] = [];
+    storeMediaDestinations(db, rows => {
+      const item = rows.find(row => row.id === id && mayManageScope(req, row.stationId));
+      if (!item || configuredMediaDestinations().some(row => row.id === id)) {
+        throw new UploadError(404, 'وجهة التخزين غير متاحة للتعديل');
+      }
+      if (editVersion(item) !== body.version) {
+        throw new UploadError(409, 'تغيّرت إعدادات الوجهة. حدّث القائمة قبل إعادة التعديل.');
+      }
+      const stationIds = new Set(stationsOf(db.getRow('settings', 'singleton')?.d).map(station => station.id));
+      const excludedStationIds = Object.hasOwn(body, 'excludedStationIds')
+        ? checkedExclusions(body.excludedStationIds, stationIds) : item.excludedStationIds;
+      const excludedRoleIds = Object.hasOwn(body, 'excludedRoleIds')
+        ? checkedExclusions(body.excludedRoleIds, new Set(loadRoles(db).map(role => role.id))) : item.excludedRoleIds;
+      if (item.stationId !== ALL_STORAGE_STATIONS && (excludedStationIds?.length || excludedRoleIds?.length)) {
+        throw new UploadError(400, 'الاستثناءات متاحة عند اختيار كل المحطات');
+      }
+      if (item.stationId === ALL_STORAGE_STATIONS && stationIds.size > 0 &&
+          [...stationIds].every(station => excludedStationIds?.includes(station))) {
+        throw new UploadError(400, 'أبقِ محطة واحدة على الأقل ضمن النطاق');
+      }
+      const next = { ...item, label: body.label.trim(), writable: body.writable,
+        excludedStationIds: excludedStationIds?.length ? excludedStationIds : undefined,
+        excludedRoleIds: excludedRoleIds?.length ? excludedRoleIds : undefined,
+        uploadDefault: body.writable ? item.uploadDefault : undefined,
+        uploadDepartmentId: body.writable ? item.uploadDepartmentId : undefined,
+      };
+      const sameIds = (a?: readonly string[], b?: readonly string[]) =>
+        (a?.length ?? 0) === (b?.length ?? 0) && (!a?.length || a.every(value => b?.includes(value)));
+      changes = [
+        ...(next.label !== item.label ? ['اسم العرض'] : []),
+        ...(next.writable !== (item.writable === true) ? [next.writable ? 'السماح بالرفع' : 'تحويل إلى القراءة فقط'] : []),
+        ...(!sameIds(next.excludedStationIds, item.excludedStationIds) ? ['استثناءات المحطات'] : []),
+        ...(!sameIds(next.excludedRoleIds, item.excludedRoleIds) ? ['استثناءات الأدوار'] : []),
+        ...(next.uploadDefault !== item.uploadDefault ? ['إلغاء التعيين الافتراضي للرفع'] : []),
+      ];
+      if (!changes.length) {
+        version = editVersion(item);
+        return rows;
+      }
+      next.editRevision = randomUUID();
+      version = editVersion(next);
+      return rows.map(row => row.id === id ? next : row);
+    });
+    if (changes.length) {
+      audit(req.auth!.user, 'STORAGE_DESTINATION_UPDATED', destinationAuditEntity, id, 'SECURITY', changes.join('، '), req.ip);
+    }
+    res.json({ data: { editVersion: version } });
   });
   manage.delete('/:id', (req, res) => {
     const item = databaseMediaDestinations(db).find(d => d.id === req.params.id && mayManageScope(req, d.stationId));
