@@ -210,6 +210,29 @@ function Facts({
 						: "افتح تسليم وردية منشورًا أولًا، ثم اطلب ملخصه من داخل التسليم."}
 				</p>
 			);
+		case "guide-results":
+			return (
+				<ul className="divide-y divide-slate-200" aria-label="نتائج الدليل">
+					{answer.matches.map((source) => (
+						<li className="space-y-1 py-2 text-sm" key={source.id}>
+							{link(source.path, source.title)}
+							<p className="break-words text-slate-700">{source.text}</p>
+						</li>
+					))}
+				</ul>
+			);
+		case "guide-query-required":
+			return (
+				<p className="text-sm text-slate-700">
+					اكتب موضوعًا بعد كلمة «دليل»، مثل «دليل التحقق بخطوتين».
+				</p>
+			);
+		case "guide-no-results":
+			return (
+				<p className="text-sm text-slate-700">
+					لم أجد نتيجة في الدليل المتاح لحسابك. جرّب كلمات أبسط.
+				</p>
+			);
 		case "unsupported":
 			return (
 				<p className="text-sm text-slate-700">
@@ -223,10 +246,12 @@ function Facts({
 export function WorkspaceAssistant({
 	handoverId,
 	taskId,
+	showTaskSuggestion = true,
 	onNavigate,
 }: {
 	handoverId?: string;
 	taskId?: string;
+	showTaskSuggestion?: boolean;
 	onNavigate: (path: string) => void;
 }) {
 	const region = useId();
@@ -376,14 +401,31 @@ export function WorkspaceAssistant({
 									</button>
 								</div>
 							</form>
-							<button
-								type="button"
-								className={secondary}
-								disabled={working}
-								onClick={() => void ask(suggested)}
-							>
-								{suggested}
-							</button>
+							<div className="flex flex-wrap gap-2">
+								{(handoverId || taskId || showTaskSuggestion) && (
+									<button
+										type="button"
+										className={secondary}
+										disabled={working}
+										onClick={() => void ask(suggested)}
+									>
+										{suggested}
+									</button>
+								)}
+								<button
+									type="button"
+									className={secondary}
+									disabled={working}
+									onClick={() => {
+										setQuestion("دليل ");
+										setAnswer(null);
+										setFailure(undefined);
+										input.current?.focus();
+									}}
+								>
+									ابحث في الدليل
+								</button>
+							</div>
 						</>
 					)}
 					<div

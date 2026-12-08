@@ -998,8 +998,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
             {screenAllowed && (<>
             <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
-            {activeNav === 'dashboard' && RbacService.canOpenScreen(currentUser, 'tasks') &&
-              <WorkspaceAssistant key={currentUser.id} onNavigate={openLink} />}
+            {activeNav === 'dashboard' &&
+              <WorkspaceAssistant key={currentUser.id} onNavigate={openLink} showTaskSuggestion={RbacService.canOpenScreen(currentUser, 'tasks')} />}
             {['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
               <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-3">
                 <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel[offlineReadiness]}</span>

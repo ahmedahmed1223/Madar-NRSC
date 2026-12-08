@@ -10,6 +10,7 @@ import { stationWall } from "../shared/stationTime";
 import { isTaskClosed, normalizeTaskStatus } from "../shared/taskWorkflow";
 import type { EditorialTask } from "../types";
 import { previewAssistantAchievement } from "./assistantAchievementPreview";
+import { answerAssistantGuide, assistantGuideQuery } from "./assistantGuide";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
 import { moduleAllowed } from "./moduleAccess";
@@ -209,7 +210,11 @@ export function answerMadarAssistant(
 				input.templateId,
 				now,
 			);
-		default:
-			return { kind: "unsupported" as const };
+		default: {
+			const guideQuery = assistantGuideQuery(input.question);
+			return guideQuery === undefined
+				? { kind: "unsupported" as const }
+				: answerAssistantGuide(auth, guideQuery);
+		}
 	}
 }
