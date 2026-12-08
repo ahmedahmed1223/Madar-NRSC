@@ -105,7 +105,7 @@ it("counts only measured rows and exposes missing or capped data without extrapo
 		6,
 	);
 	expect(taskReportWarning(partial, "30")).toMatchObject({
-		assessment: "below-threshold",
+		assessment: "insufficient",
 		knownBlocked: 1,
 		unknownBlocked: 3,
 		overdueIds: [],
@@ -119,4 +119,21 @@ it("counts only measured rows and exposes missing or capped data without extrapo
 		overdueIds: ["measured"],
 		coverageLimited: true,
 	});
+});
+
+it("does not give negative clearance when one known row is below but scope or history is incomplete", () => {
+	const recent = row("recent", "2026-12-08T09:45:00Z");
+	const before = sample([recent]);
+	const original = structuredClone(before);
+	expect(taskReportWarning(before, "30")?.assessment).toBe("below-threshold");
+	expect(taskReportWarning(sample([recent], 2), "30")?.assessment).toBe(
+		"insufficient",
+	);
+	expect(taskReportWarning(sample([recent], 1, false), "30")?.assessment).toBe(
+		"insufficient",
+	);
+	expect(
+		taskReportWarning(sample([recent, row("unknown", null)]), "30")?.assessment,
+	).toBe("insufficient");
+	expect(before).toEqual(original);
 });

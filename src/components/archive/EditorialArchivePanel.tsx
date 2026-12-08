@@ -1,5 +1,9 @@
 import { Archive } from 'lucide-react';
-import { lazy, Suspense, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useContext, useId, useRef, useState, type ReactNode } from 'react';
+
+const ArchiveTriggerContext = createContext<ReactNode>(null);
+
+export const useEditorialArchiveTrigger = () => useContext(ArchiveTriggerContext);
 
 const ArchiveBrowser = lazy(() => import('./MediaArchive').then(module => ({ default: module.ArchiveEditorialBrowser })));
 
@@ -20,16 +24,14 @@ export function EditorialArchivePanel({ available, children }: { available: bool
     setOpen(false);
     opener.current?.focus();
   };
+  const trigger = available ? <button ref={opener} type="button" aria-expanded={expanded} aria-controls={id}
+    className="ms-auto inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-800 focus-visible:outline-2 focus-visible:outline-blue-600 sm:gap-2 sm:px-3 sm:text-sm"
+    onClick={expanded ? close : show}><Archive size={17} aria-hidden="true" />أرشيف الخبر</button> : null;
   return <div className="@container min-w-0">
-    {available && <div className="mb-3 flex items-center justify-end">
-      <button ref={opener} type="button" aria-expanded={expanded} aria-controls={id}
-        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 focus-visible:outline-2 focus-visible:outline-blue-600"
-        onClick={expanded ? close : show}><Archive size={17} aria-hidden="true" />أرشيف الخبر</button>
-    </div>}
     <div className={expanded
       ? 'grid min-w-0 grid-cols-1 items-start gap-4 ' + (wide ? '@4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : '@4xl:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]')
       : 'min-w-0'}>
-      <div className="min-w-0">{children}</div>
+      <div className="min-w-0"><ArchiveTriggerContext.Provider value={trigger}>{children}</ArchiveTriggerContext.Provider></div>
       {available && <section ref={panel} id={id} hidden={!expanded} aria-labelledby={id + '-title'} tabIndex={-1}
         className="min-w-0 scroll-mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 mb-[var(--editor-actions-height,0px)] sm:mb-0 focus-visible:outline-2 focus-visible:outline-blue-600 @4xl:sticky @4xl:top-0 @4xl:max-h-[calc(100dvh-var(--workspace-toolbar-height)-2rem)] @4xl:overflow-y-auto"
         onKeyDown={event => {

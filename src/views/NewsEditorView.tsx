@@ -62,6 +62,7 @@ import { NewsStoryFields } from '../components/news/NewsStoryFields';
 import { NewsBroadcastToolsBar } from '../components/editor/NewsBroadcastToolsBar';
 import { NewsStatusTransitionModal } from '../components/editor/NewsStatusTransitionModal';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
+import { useEditorialArchiveTrigger } from '../components/archive/EditorialArchivePanel';
 
 export type WorkspaceNewsSaveOutcome = { state: 'saved'; item: NewsItem } | { state: 'queued' } | { state: 'failed' };
 
@@ -117,6 +118,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const [storyId, setStoryId] = useState<string>(defaultStoryId || '');
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [focusWriting, setFocusWriting] = useState(false);
+  const [showWritingHelp, setShowWritingHelp] = useState(false);
+  const writingBody = useRef<HTMLDivElement>(null);
+  const writingHelp = useRef<HTMLElement>(null);
+  const writingPosition = useRef<{
+    anchor: Node; anchorOffset: number; focus: Node; focusOffset: number; viewportY: number;
+  } | null>(null);
   const [scheduleAt, setScheduleAt] = useState('');
   // Version of the story this editor is based on; a different server copy means someone else saved.
   const [baseUpdatedAt, setBaseUpdatedAt] = useState<string | undefined>(newsItem?.updatedAt);
@@ -506,6 +513,59 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const reviewMode = underReview && !!newsItem && canReviewNews(can) && (transitions.some((t) => t === 'APPROVED' || t === 'NEEDS_REVISION' || t === 'REJECTED') || mayPassQuality || mayClaim || !!reviewClaim);
   const canFocusWriting = !ro && !reviewMode;
   const focusedWriting = canFocusWriting && focusWriting;
+  const editableWritingBody = () => writingBody.current?.querySelector<HTMLElement>('[contenteditable="true"]');
+  const caretTop = (selection: Selection) => {
+    const range = document.createRange();
+    const { focusNode, focusOffset } = selection;
+    if (!focusNode) return 0;
+    range.setStart(focusNode, focusOffset);
+    range.collapse(true);
+    const rect = range.getBoundingClientRect();
+    return rect.height ? rect.top : focusNode.parentElement?.getBoundingClientRect().top ?? 0;
+  };
+  const rememberWritingPosition = () => {
+    const selection = window.getSelection();
+    const editor = editableWritingBody();
+    const anchor = selection?.anchorNode;
+    const focus = selection?.focusNode;
+    if (!editor || !selection || !anchor || !focus || !editor.contains(anchor) || !editor.contains(focus)) return;
+    writingPosition.current = {
+      anchor, anchorOffset: selection.anchorOffset, focus, focusOffset: selection.focusOffset, viewportY: caretTop(selection),
+    };
+  };
+  const returnToWriting = (focusWithoutPosition = false) => {
+    const mark = writingPosition.current;
+    requestAnimationFrame(() => {
+      const editor = editableWritingBody();
+      if (!editor) return;
+      if (!mark || !editor.contains(mark.anchor) || !editor.contains(mark.focus)) {
+        if (focusWithoutPosition) editor.focus({ preventScroll: true });
+        return;
+      }
+      editor.focus({ preventScroll: true });
+      const selection = window.getSelection();
+      if (!selection) return;
+      const bound = (node: Node, offset: number) =>
+        Math.min(offset, node.nodeType === Node.TEXT_NODE ? node.textContent?.length ?? 0 : node.childNodes.length);
+      selection.setBaseAndExtent(mark.anchor, bound(mark.anchor, mark.anchorOffset), mark.focus, bound(mark.focus, mark.focusOffset));
+      const scroller = editor.closest<HTMLElement>('.app-scroll');
+      if (scroller) {
+        const frame = scroller.getBoundingClientRect();
+        const y = Math.min(frame.bottom - 96, Math.max(frame.top + 132, mark.viewportY));
+        scroller.scrollTop += caretTop(selection) - y;
+      }
+    });
+  };
+  const toggleWritingFocus = () => {
+    rememberWritingPosition();
+    setShowWritingHelp(false);
+    setFocusWriting(active => !active);
+    if (writingPosition.current) returnToWriting();
+  };
+  const closeWritingHelp = () => {
+    setShowWritingHelp(false);
+    returnToWriting(true);
+  };
   const canPostReview = !!newsItem?.id && (canEditContent || can('news.review') || can('news.edit_any'));
   const queueIndex = newsItem?.id ? reviewQueue.indexOf(newsItem.id) : -1;
   const queuePosition = queueIndex >= 0 && reviewQueue.length > 1 ? `${queueIndex + 1} من ${reviewQueue.length}` : null;
@@ -881,10 +941,13 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   const transitionClass = (t: NewsStatus) =>
     t === primaryTransition ? PRIMARY_BUTTON : t === 'REJECTED' ? 'bg-white hover:bg-red-50 text-red-700 border border-red-200' : QUIET_BUTTON;
 
+  const archiveTrigger = useEditorialArchiveTrigger();
   if (isFieldForm) {
     const fullOnly = { ...formFields(), title: '', locationName: '', mediaIds: [], fieldBreaking: false, fieldLine: '' };
     const baseline = { ...JSON.parse(loadedSnapshotRef.current || '{}'), title: '', locationName: '', mediaIds: [], fieldBreaking: false, fieldLine: '' };
     return (
+      <>
+      {archiveTrigger && <div className="mb-3 flex justify-end">{archiveTrigger}</div>}
       <FieldBreakingForm
         currentUser={currentUser}
         title={title}
@@ -905,6 +968,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           if (initialBreaking && can('news.breaking_push')) setIsBreaking(true);
         } : undefined}
       />
+      </>
     );
   }
 
@@ -1114,6 +1178,7 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
             </div>
           </div>
         </div>
+        {archiveTrigger}
 
         {/* Action Buttons (only what the server will accept) */}
         <div ref={actionBarRef} role="toolbar" aria-label="إجراءات تحرير الخبر" className="fixed sm:static bottom-0 inset-x-0 sm:inset-auto z-30 bg-white border-t sm:border-t-0 border-slate-200 p-3 sm:p-0 flex flex-wrap items-center gap-2 shadow-md sm:shadow-none" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
@@ -1333,13 +1398,36 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       )}
 
       {canFocusWriting && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className={focusedWriting
+          ? 'sticky top-[var(--workspace-toolbar-height)] z-20 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-white px-2 py-1.5'
+          : 'flex flex-wrap items-center gap-x-3 gap-y-1'}>
           <button type="button" aria-pressed={focusedWriting} aria-controls="news-editor-metadata"
-            onClick={() => setFocusWriting(active => !active)}
+            onPointerDown={rememberWritingPosition} onClick={toggleWritingFocus}
             className={`min-h-11 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 ${focusedWriting ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}>
             وضع التركيز
           </button>
-          {focusedWriting && <span className="text-sm text-slate-700">بيانات الخبر مخفية، والحفظ متاح.</span>}
+          {focusedWriting && <>
+            <button type="button" aria-expanded={showWritingHelp} aria-controls="news-writing-help"
+              onPointerDown={rememberWritingPosition}
+              onClick={() => {
+                if (showWritingHelp) { closeWritingHelp(); return; }
+                rememberWritingPosition();
+                setShowWritingHelp(true);
+                requestAnimationFrame(() => writingHelp.current?.focus({ preventScroll: true }));
+              }}
+              className="min-h-11 rounded-md px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600">
+              مساعدة الكتابة
+            </button>
+            <span className="hidden text-sm text-slate-700 sm:inline">بيانات الخبر مخفية، والحفظ متاح.</span>
+            {showWritingHelp && <section ref={writingHelp} id="news-writing-help" tabIndex={-1}
+              aria-label="مساعدة الكتابة" className="absolute inset-x-0 top-full space-y-2 rounded-b-lg border border-slate-200 bg-white p-3 shadow-md">
+              <p className="text-sm text-slate-800">استخدم «حفظ» للاحتفاظ بالتغييرات، و«وضع التركيز» لإظهار بيانات الخبر مجددًا.</p>
+              <button type="button" onClick={closeWritingHelp}
+                className="min-h-11 rounded-md border border-slate-300 px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600">
+                العودة إلى موضع الكتابة
+              </button>
+            </section>}
+          </>}
         </div>
       )}
 
@@ -1396,7 +1484,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
                 {contentError.message}
               </p>
             )}
-            <div id="news-body-editor" onMouseUp={trackSelection} onKeyUp={trackSelection} onTouchEnd={() => window.setTimeout(trackSelection, 0)}>
+            <div id="news-body-editor" ref={writingBody} onBlurCapture={rememberWritingPosition}
+              onMouseUp={trackSelection} onKeyUp={trackSelection} onTouchEnd={() => window.setTimeout(trackSelection, 0)}>
             <RichTextEditor
               value={content}
               onChange={(val) => {

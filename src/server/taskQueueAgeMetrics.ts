@@ -2,9 +2,9 @@ import type { EditorialTask } from "../types";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
 import {
 	parseRecordedTaskInstant,
+	recordedCurrentTaskStageEntry,
 	taskSamplePercentiles,
 } from "../shared/operationalTaskMetrics";
-import type { CanonicalTaskStatus } from "../shared/taskWorkflow";
 
 const labels = {
 	TODO: "العمر في حالة مطلوبة",
@@ -15,56 +15,6 @@ type QueueStage = keyof typeof labels;
 type QueueTask = Pick<EditorialTask, "id" | "status" | "statusHistory"> & {
 	deletedAt?: string | null;
 };
-
-const canonical = new Set<CanonicalTaskStatus>([
-	"TODO",
-	"IN_PROGRESS",
-	"IN_REVIEW",
-	"BLOCKED",
-	"COMPLETED",
-	"CANCELLED",
-]);
-const historyLimit = 100;
-
-function currentStageAge(task: QueueTask, stage: QueueStage, asOf: number) {
-	const history = task.statusHistory;
-	if (
-		!Array.isArray(history) ||
-		!history.length ||
-		history.length > historyLimit
-	)
-		return null;
-	let previous = -Infinity;
-	let entered = 0;
-	let startIndex = 0;
-	let lastStage: CanonicalTaskStatus | undefined;
-	for (const [index, record] of history.entries()) {
-		if (
-			!record ||
-			!canonical.has(record.status) ||
-			typeof record.at !== "string" ||
-			typeof record.byId !== "string" ||
-			!record.byId.trim()
-		)
-			return null;
-		const timestamp = parseRecordedTaskInstant(record.at);
-		if (timestamp === null || timestamp > asOf || timestamp < previous)
-			return null;
-		if (record.status !== lastStage) {
-			entered = timestamp;
-			startIndex = index;
-			lastStage = record.status;
-		}
-		previous = timestamp;
-	}
-	// The beginning of a stage at the start of a full, capped history is ambiguous.
-	if (
-		lastStage !== stage ||
-		(history.length === historyLimit && startIndex === 0)
-	)
-		return null;
-	return Math.floor((asOf - entered) / 1_000);
-}
 
 /** The caller supplies today's authorized task projection, never a database or candidate queue slice. */
 export function taskQueueAges(tasks: readonly QueueTask[], asOf: string) {
@@ -93,8 +43,8 @@ export function taskQueueAges(tasks: readonly QueueTask[], asOf: string) {
 			continue;
 		const bucket = samples[stage];
 		bucket.total++;
-		const age = currentStageAge(task, stage, at);
-		if (age !== null) bucket.ages.push(age);
+		const entry = recordedCurrentTaskStageEntry(task, stage, at);
+		if (entry) bucket.ages.push(Math.floor((at - entry.timestamp) / 1_000));
 	}
 	const summarize = (stage: QueueStage) => {
 		const { total, ages } = samples[stage];

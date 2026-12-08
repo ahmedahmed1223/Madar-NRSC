@@ -25,7 +25,7 @@ function signedInstant(value: string | null): number {
 	return Date.parse(value);
 }
 
-/** Never extrapolates from missing times or returns any row outside the reviewed report. */
+/** Observed threshold only. A verified crossing survives partial coverage; an all-clear does not. */
 export function taskReportWarning(
 	report: Pick<
 		TaskReportData["report"],
@@ -56,10 +56,10 @@ export function taskReportWarning(
 	const assessment =
 		overdueIds.length > 0
 			? "reached"
-			: knownBlocked > 0
-				? "below-threshold"
-				: unknownBlocked > 0 || coverageLimited || !Number.isFinite(asOf)
-					? "insufficient"
+			: unknownBlocked > 0 || coverageLimited || !Number.isFinite(asOf)
+				? "insufficient"
+				: knownBlocked > 0
+					? "below-threshold"
 					: "no-blocked";
 	return {
 		assessment,

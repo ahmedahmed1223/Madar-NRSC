@@ -70,23 +70,56 @@ function instant(value?: string): number | null {
 	return Number.isFinite(time) ? time : null;
 }
 
-function stageEnteredAt(
-	task: CoverageTask,
-	status: OpenStage,
+const canonicalTaskStages = new Set<CanonicalTaskStatus>([
+	"TODO",
+	"IN_PROGRESS",
+	"IN_REVIEW",
+	"BLOCKED",
+	"COMPLETED",
+	"CANCELLED",
+]);
+const statusHistoryLimit = 100;
+
+/** One documentary test for both the measured age and the live exception badge. */
+export function recordedCurrentTaskStageEntry(
+	task: Pick<CoverageTask, "statusHistory">,
+	stage: OpenStage,
 	asOf: number,
-): string | null {
-	const records = task.statusHistory ?? [];
-	const last = records.at(-1);
-	if (last?.status !== status) return null;
-	// A blocked reason may be modified without entering the same stage a second time.
-	let index = records.length - 1;
-	while (index > 0 && records[index - 1].status === status) index--;
-	// The status history is capped at 100; the first retained event is not necessarily the entry.
-	if (index === 0 && records.length >= 100) return null;
-	const record = records[index];
-	const timestamp = instant(record.at);
-	return record.byId?.trim() && timestamp !== null && timestamp <= asOf
-		? record.at
+): { at: string; timestamp: number } | null {
+	const history = task.statusHistory;
+	if (
+		!Array.isArray(history) ||
+		!history.length ||
+		history.length > statusHistoryLimit
+	)
+		return null;
+	let previous = -Infinity;
+	let lastStage: CanonicalTaskStatus | undefined;
+	let startIndex = 0;
+	let entry: { at: string; timestamp: number } | null = null;
+	for (const [index, record] of history.entries()) {
+		if (
+			!record ||
+			!canonicalTaskStages.has(record.status) ||
+			typeof record.at !== "string" ||
+			typeof record.byId !== "string" ||
+			!record.byId.trim()
+		)
+			return null;
+		const timestamp = instant(record.at);
+		if (timestamp === null || timestamp > asOf || timestamp < previous)
+			return null;
+		if (record.status !== lastStage) {
+			entry = { at: record.at, timestamp };
+			startIndex = index;
+			lastStage = record.status;
+		}
+		previous = timestamp;
+	}
+	// The first event in a full retained history may not be the true beginning.
+	return lastStage === stage &&
+		!(history.length === statusHistoryLimit && startIndex === 0)
+		? entry
 		: null;
 }
 
@@ -241,7 +274,8 @@ export function summarizeOperationalTasks(
 			path: "/tasks/" + encodeURIComponent(task.id),
 			stage,
 			flags,
-			stageEnteredAt: stageEnteredAt(task, stage, asOf),
+			stageEnteredAt:
+				recordedCurrentTaskStageEntry(task, stage, asOf)?.at ?? null,
 			dueDate: cutoff !== null || isDay ? (task.dueDate ?? null) : null,
 			...(blockedReason ? { blockedReason } : {}),
 		});

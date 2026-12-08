@@ -3,6 +3,8 @@ import type { EditorialTask } from "../../src/types";
 import type { EntityRow } from "../../src/shared/collections";
 import type { NewsroomDatabase } from "../../src/server/db";
 import { operationalTaskReport } from "../../src/server/operationalReports";
+import { summarizeOperationalTasks } from "../../src/shared/operationalTaskMetrics";
+import { taskReportWarning } from "../../src/services/taskReportWarning";
 import { taskQueueAges } from "../../src/server/taskQueueAgeMetrics";
 import { sameTaskExportScope } from "../../src/services/operationalTaskExport";
 
@@ -127,6 +129,67 @@ describe("grounded open task queue ages", () => {
 			p95Seconds: null,
 		});
 		expect(() => taskQueueAges(samples, "not-an-instant")).toThrow(RangeError);
+	});
+
+	it("does not mark suspect history measured in the exception warning while queue age treats it as unknown", () => {
+		const samples = [
+			task("future-duplicate", "BLOCKED", [
+				status("BLOCKED", time(7_200)),
+				status("BLOCKED", time(-1)),
+			]),
+			task("wrong-order", "BLOCKED", [
+				status("IN_PROGRESS", time(1)),
+				status("BLOCKED", time(7_200)),
+			]),
+			task("bad-author", "BLOCKED", [
+				status("BLOCKED", time(7_200)),
+				status("BLOCKED", time(100), " "),
+			]),
+			task("known-recent", "BLOCKED", [status("BLOCKED", time(60))]),
+		];
+		const report = summarizeOperationalTasks(samples, {
+			asOf,
+			timeZone: "Asia/Gaza",
+			from: "2026-12-01",
+			to: "2026-12-08",
+			complete: true,
+		});
+		const ages = taskQueueAges(samples, asOf);
+		expect(ages.byStage.BLOCKED).toMatchObject({
+			known: 1,
+			unknown: 3,
+			p95Seconds: 60,
+		});
+		expect(
+			report.exceptions.rows
+				.filter((row) => row.stageEnteredAt !== null)
+				.map((row) => row.taskId),
+		).toEqual(["known-recent"]);
+		expect(taskReportWarning(report, "30")).toMatchObject({
+			assessment: "insufficient",
+			overdueIds: [],
+			knownBlocked: 1,
+			unknownBlocked: 3,
+		});
+
+		const valid = task("verified-crossing", "BLOCKED", [
+			status("IN_PROGRESS", time(8_000)),
+			status("BLOCKED", time(7_200)),
+			status("BLOCKED", time(100)),
+		]);
+		const withCrossing = summarizeOperationalTasks([...samples, valid], {
+			asOf,
+			timeZone: "Asia/Gaza",
+			from: "2026-12-01",
+			to: "2026-12-08",
+			complete: true,
+		});
+		expect(taskReportWarning(withCrossing, "30")).toMatchObject({
+			assessment: "reached",
+			overdueIds: ["verified-crossing"],
+			knownBlocked: 2,
+			unknownBlocked: 3,
+		});
 	});
 
 	it("measures the complete authorized station projection without raising the 50-row cap or querying per task", () => {

@@ -1,5 +1,6 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
+import { taskReportWarning } from "../../src/services/taskReportWarning";
 import { stampTaskWorkflow } from "../../src/shared/taskWorkflow";
 import type { EditorialTask } from "../../src/types";
 import { createTestServer, loginAgent } from "../helpers";
@@ -57,7 +58,13 @@ describe("task-only operational report", () => {
 			);
 
 			const rows = [
-				task("my-task", "ops-gaza"),
+				{
+					...task("my-task", "ops-gaza"),
+					statusHistory: [
+						{ status: "IN_PROGRESS", at: at("23:10"), byId: "usr-3" },
+						{ status: "BLOCKED", at: at("20:00"), byId: "usr-3" },
+					] satisfies EditorialTask["statusHistory"],
+				},
 				task("colleague-task", "ops-gaza", "usr-4"),
 				{ ...task("deleted-task", "ops-gaza"), deletedAt: at("23:10") },
 				task("other-station-task", "ops-other"),
@@ -93,6 +100,7 @@ describe("task-only operational report", () => {
 				).status,
 			).toBe(401);
 			const member = await loginAgent(server.app, "journalist@akhbar.tv");
+			const beforeReport = server.db.currentRev();
 			const report = await member
 				.get(path)
 				.query({ ...range, station: "ops-gaza" });
@@ -116,7 +124,7 @@ describe("task-only operational report", () => {
 					exceptions: {
 						total: 1,
 						rows: [
-							{ taskId: "my-task", path: "/tasks/my-task", flags: ["blocked"] },
+							{ taskId: "my-task", path: "/tasks/my-task", flags: ["blocked"], stageEnteredAt: null },
 						],
 					},
 					completedTiming: {
@@ -127,6 +135,10 @@ describe("task-only operational report", () => {
 					},
 				},
 			});
+			expect(taskReportWarning(report.body.data.report, "30")).toMatchObject({
+				assessment: "insufficient", knownBlocked: 0, unknownBlocked: 1, overdueIds: [],
+			});
+			expect(server.db.currentRev()).toBe(beforeReport);
 			for (const hidden of rows.slice(1))
 				expect(JSON.stringify(report.body)).not.toContain(hidden.id);
 
