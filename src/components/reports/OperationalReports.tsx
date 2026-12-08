@@ -6,16 +6,25 @@ import { downloadCsv } from "../../services/csvExport";
 import { RbacService } from "../../services/rbacService";
 import { departmentsOf } from "../../shared/departments";
 import { taskCategoriesOf } from "../../shared/taskCustomization";
-import { stepTypesOf } from "../../shared/productionCards";
-import { summarizeOperationalWork } from "../../shared/operationalReports";
+import { stepStatusName, stepTypesOf } from "../../shared/productionCards";
+import {
+	summarizeOperationalWork,
+	type ProductionStagesReport,
+} from "../../shared/operationalReports";
+import { WORKFLOW_TRACK_LABEL } from "../../shared/workflowTracks";
 import { stationTimeZone } from "../../shared/dates";
-import { stationGroupsOf, stationScope, stationsOf } from "../../shared/stations";
+import {
+	stationGroupsOf,
+	stationScope,
+	stationsOf,
+} from "../../shared/stations";
 import { OperationalTaskReport } from "./OperationalTaskReport";
 import { ReportBarChart } from "./ReportBarChart";
 
 type Filters = { days: string; category: string; department: string };
 type Preset = Filters & { name: string };
 const initial: Filters = { days: "30", category: "", department: "" };
+const count = new Intl.NumberFormat("ar");
 const select =
 	"min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm";
 function readPresets(key: string): Preset[] {
@@ -39,7 +48,7 @@ function readPresets(key: string): Preset[] {
 }
 export function OperationalReports() {
 	const revision = useLiveData(
-		["tasks", "productionCards", "settings", "users"],
+		["tasks", "productionCards", "settings", "users", "roles"],
 		30_000,
 	);
 	const user = apiService.getCurrentUser();
@@ -57,6 +66,8 @@ export function OperationalReports() {
 	const query = new URLSearchParams(filters).toString();
 	const [report, setReport] = useState<{
 		query: string;
+		revision: number;
+		productionStages?: ProductionStagesReport;
 		summary: ReturnType<typeof summarizeOperationalWork>;
 		departmentIds: string[];
 		categoryIds: string[];
@@ -67,6 +78,7 @@ export function OperationalReports() {
 		setLoading(true);
 		void apiFetch<{
 			data: {
+				productionStages?: ProductionStagesReport;
 				summary: ReturnType<typeof summarizeOperationalWork>;
 				departmentIds: string[];
 				categoryIds: string[];
@@ -76,7 +88,7 @@ export function OperationalReports() {
 		})
 			.then((result) => {
 				if (controller.signal.aborted) return;
-				setReport({ query, ...result.data });
+				setReport({ ...result.data, query, revision });
 				setError("");
 			})
 			.catch((failure) => {
@@ -93,10 +105,15 @@ export function OperationalReports() {
 	if (!canTasks && !canCards) return null;
 	const stations = stationsOf(settings);
 	const scope = stationScope(stations, user, stationGroupsOf(settings));
-	const taskStations = RbacService.hasPermission(user, "system.settings") ? stations
-		: stations.filter(station => scope.has(station.id));
+	const taskStations = RbacService.hasPermission(user, "system.settings")
+		? stations
+		: stations.filter((station) => scope.has(station.id));
 	const currentReport = report?.query === query ? report : undefined;
 	const summary = currentReport?.summary || summarizeOperationalWork([]);
+	const productionStages =
+		canCards && !loading && currentReport?.revision === revision
+			? currentReport.productionStages
+			: undefined;
 
 	const labels = new Map([
 		...taskCategoriesOf(settings).map(
@@ -118,9 +135,17 @@ export function OperationalReports() {
 		}
 	};
 	return [
-		canTasks && <OperationalTaskReport key="tasks" stations={taskStations} preferredStation={user.stationId}
-			timeZone={stationTimeZone(settings.defaultTimezone) || "UTC"} revision={revision} />,
-		<section key="mixed"
+		canTasks && (
+			<OperationalTaskReport
+				key="tasks"
+				stations={taskStations}
+				preferredStation={user.stationId}
+				timeZone={stationTimeZone(settings.defaultTimezone) || "UTC"}
+				revision={revision}
+			/>
+		),
+		<section
+			key="mixed"
 			aria-label="تقارير إنجاز العمل"
 			className="space-y-4 rounded-xl border border-slate-200 bg-white p-4"
 		>
@@ -237,21 +262,75 @@ export function OperationalReports() {
 			</dl>
 			{currentReport && (
 				<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-					<ReportBarChart title="الأعمال حسب حالة الإنجاز" rows={[
-						{ id: "completed", label: "مكتملة", value: summary.completed },
-						{ id: "other", label: "غير مكتملة", value: summary.total - summary.completed },
-					]} />
-					<ReportBarChart title="عدد الأعمال حسب التصنيف" rows={summary.categories.map((row) => ({
-						id: row.name,
-						label: label(row.name),
-						value: row.count,
-					}))} />
-					<ReportBarChart title="عدد الأعمال حسب سبب التعطل" rows={summary.blockedReasons.map((row) => ({
-						id: row.name,
-						label: row.name,
-						value: row.count,
-					}))} />
+					<ReportBarChart
+						title="الأعمال حسب حالة الإنجاز"
+						rows={[
+							{ id: "completed", label: "مكتملة", value: summary.completed },
+							{
+								id: "other",
+								label: "غير مكتملة",
+								value: summary.total - summary.completed,
+							},
+						]}
+					/>
+					<ReportBarChart
+						title="عدد الأعمال حسب التصنيف"
+						rows={summary.categories.map((row) => ({
+							id: row.name,
+							label: label(row.name),
+							value: row.count,
+						}))}
+					/>
+					<ReportBarChart
+						title="عدد الأعمال حسب سبب التعطل"
+						rows={summary.blockedReasons.map((row) => ({
+							id: row.name,
+							label: row.name,
+							value: row.count,
+						}))}
+					/>
 				</div>
+			)}
+			{productionStages && (
+				<section
+					aria-label="مراحل خطوات التكليفات حسب المسار"
+					className="space-y-3 border-t border-slate-100 pt-3"
+				>
+					<div>
+						<h3 className="text-sm font-bold text-slate-900">
+							مراحل خطوات التكليفات حسب المسار
+						</h3>
+						<p className="text-xs text-slate-600">
+							تُحتسب كل خطوة مرة واحدة بحسب حالتها الحالية ومسار تكليفها، لا بحسب
+							عدد المخرجات أو المهام. تشمل الخطوات المرتبطة بمحطة متاحة لك فقط،
+							ضمن فلاتر التقرير. لا تُنسب الخطوات بلا محطة معروفة إلى محطة
+							الموظف.
+						</p>
+					</div>
+					{productionStages.tracks.length > 0 ? (
+						<div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+							{productionStages.tracks.map(({ track, total, stages }) => (
+								<ReportBarChart
+									key={track}
+									title={WORKFLOW_TRACK_LABEL[track]}
+									unit={`${count.format(total)} خطوة`}
+									rows={stages.map(({ stage, count }) => ({
+										id: stage,
+										label:
+											stage === "UNKNOWN"
+												? "حالة غير معروفة"
+												: stepStatusName(stage),
+										value: count,
+									}))}
+								/>
+							))}
+						</div>
+					) : (
+						<p className="text-xs text-slate-700">
+							لا توجد خطوات بمحطة معروفة ضمن النطاق والفلاتر الحالية.
+						</p>
+					)}
+				</section>
 			)}
 			<div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
 				<input

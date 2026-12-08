@@ -1,26 +1,233 @@
-import { expect, it } from 'vitest';
-import { createTestServer, loginAgent } from '../helpers';
+import { expect, it } from "vitest";
+import { createTestServer, loginAgent } from "../helpers";
 
-it('counts every permitted work record beyond bootstrap pagination and protects assigned-only scope', async () => {
-  const server = await createTestServer();
-  try {
-    const now = new Date().toISOString();
-    for (let index = 0; index < 121; index++) server.db.writeRow('tasks', `summary-${index}`, {
-      id: `summary-${index}`, title: 'Summary task', categoryId: 'summary-fixture', assigneeId: index ? 'usr-1' : 'usr-3', status: 'COMPLETED',
-      execution: { startedAt: new Date(Date.now() - 60000).toISOString() }, completedAt: now, dueDate: new Date(Date.now() + 60000).toISOString(), createdAt: now,
-    }, index + 1000, null);
-    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
-    const bootstrap = await admin.get('/api/v1/data');
-    expect(bootstrap.body.collections.tasks.length).toBeLessThan(121);
-    const result = await admin.get('/api/v1/data/operational-summary?days=&category=task:summary-fixture');
-    expect(result.status).toBe(200);
-    expect(result.body.data).toMatchObject({ complete: true, summary: { total: 121, completed: 121, onTimeRate: 100 } });
-    const user = server.db.getRow('users', 'usr-3')!;
-    server.db.writeRow('users', user.id, { ...user.d, customPermissions: ['tasks.view', 'work.assigned_only'] }, user.p, null);
-    const reporter = await loginAgent(server.app, 'journalist@akhbar.tv');
-    const scoped = await reporter.get('/api/v1/data/operational-summary?days=&category=task:summary-fixture');
-    expect(scoped.status).toBe(200);
-    expect(scoped.body.data.summary.total).toBe(1);
-    expect((await reporter.get('/api/v1/data/operational-summary?days=invalid')).status).toBe(400);
-  } finally { server.close(); }
+it("counts every permitted work record beyond bootstrap pagination and protects assigned-only scope", async () => {
+	const server = await createTestServer();
+	try {
+		const now = new Date().toISOString();
+		for (let index = 0; index < 121; index++)
+			server.db.writeRow(
+				"tasks",
+				`summary-${index}`,
+				{
+					id: `summary-${index}`,
+					title: "Summary task",
+					categoryId: "summary-fixture",
+					assigneeId: index ? "usr-1" : "usr-3",
+					status: "COMPLETED",
+					execution: { startedAt: new Date(Date.now() - 60000).toISOString() },
+					completedAt: now,
+					dueDate: new Date(Date.now() + 60000).toISOString(),
+					createdAt: now,
+				},
+				index + 1000,
+				null,
+			);
+		const admin = await loginAgent(server.app, "admin@akhbar.tv");
+		const bootstrap = await admin.get("/api/v1/data");
+		expect(bootstrap.body.collections.tasks.length).toBeLessThan(121);
+		const result = await admin.get(
+			"/api/v1/data/operational-summary?days=&category=task:summary-fixture",
+		);
+		expect(result.status).toBe(200);
+		expect(result.body.data).toMatchObject({
+			complete: true,
+			summary: { total: 121, completed: 121, onTimeRate: 100 },
+		});
+		const user = server.db.getRow("users", "usr-3")!;
+		server.db.writeRow(
+			"users",
+			user.id,
+			{ ...user.d, customPermissions: ["tasks.view", "work.assigned_only"] },
+			user.p,
+			null,
+		);
+		const reporter = await loginAgent(server.app, "journalist@akhbar.tv");
+		const scoped = await reporter.get(
+			"/api/v1/data/operational-summary?days=&category=task:summary-fixture",
+		);
+		expect(scoped.status).toBe(200);
+		expect(scoped.body.data.summary.total).toBe(1);
+		expect(
+			(await reporter.get("/api/v1/data/operational-summary?days=invalid"))
+				.status,
+		).toBe(400);
+	} finally {
+		server.close();
+	}
+});
+
+it("counts current production steps once per authorized card and track, never as tasks or hidden station activity", async () => {
+	const server = await createTestServer();
+	try {
+		const { db } = server;
+		const settings = db.getRow("settings", "singleton")!;
+		const actor = db.getRow("users", "usr-3")!;
+		db.writeRow(
+			"settings",
+			settings.id,
+			{
+				...settings.d,
+				stations: [
+					{
+						id: "c02-east",
+						name: "المحطة المصرح بها",
+						linkedIds: [],
+					},
+					{ id: "c02-west", name: "محطة أخرى", linkedIds: [] },
+					{
+						id: "c02-main",
+						name: "المحطة الرئيسية",
+						isMain: true,
+						linkedIds: [],
+					},
+				],
+			},
+			settings.p,
+			null,
+		);
+		db.writeRow(
+			"users",
+			actor.id,
+			{
+				...actor.d,
+				stationId: "c02-east",
+				workflowRoles: { news: "PREPARER" },
+			},
+			actor.p,
+			null,
+		);
+		const now = new Date().toISOString();
+		const old = new Date(Date.now() - 300 * 86400_000).toISOString();
+		const type = "c02-step-fixture";
+		const station = "c02-east";
+		const step = (
+			id: string,
+			status: string,
+			stationId?: string,
+			departmentId = "newsroom",
+		) => ({
+			id,
+			type,
+			status,
+			stationId,
+			departmentId,
+			complexity: 1,
+			doneAt: status === "DONE" ? now : undefined,
+		});
+		const card = (
+			id: string,
+			kind: string,
+			steps: unknown[],
+			createdAt = now,
+			deletedAt?: string,
+		) =>
+			db.writeRow(
+				"productionCards",
+				id,
+				{
+					id,
+					kind,
+					title: "حقل داخلي محجوب",
+					steps,
+					status: "IN_PROGRESS",
+					ownerStationId: station,
+					priority: "NORMAL",
+					createdAt,
+					deletedAt,
+				},
+				0,
+				null,
+			);
+		card("c02-news-a", "NEWS", [
+			step("shared-id", "BLOCKED", station),
+			step("shared-id", "DONE", station),
+			step("hidden-station", "IN_PROGRESS", "c02-west"),
+			step("archive-station", "IN_PROGRESS", "removed"),
+			step("unknown-station", "IN_PROGRESS"),
+			step("wrong-dept", "TODO", station, "graphics"),
+		]);
+		card("c02-news-b", "NEWS", [step("shared-id", "IN_REVIEW", station)]);
+		card("c02-program-hidden-for-reporter", "PROGRAM", [
+			step("program-step", "BLOCKED", station),
+		]);
+		card("c02-old", "NEWS", [step("old-step", "BLOCKED", station)], old);
+		card(
+			"c02-deleted",
+			"NEWS",
+			[step("deleted-step", "BLOCKED", station)],
+			now,
+			now,
+		);
+		db.writeRow(
+			"tasks",
+			"c02-not-a-step",
+			{
+				id: "c02-not-a-step",
+				title: "مهمة لا تصبح خطوة",
+				status: "BLOCKED",
+				createdAt: now,
+				categoryId: type,
+				departmentId: "newsroom",
+				stationId: station,
+			},
+			0,
+			null,
+		);
+
+		const reporter = await loginAgent(server.app, "journalist@akhbar.tv");
+		const admin = await loginAgent(server.app, "admin@akhbar.tv");
+		const summary =
+			"/api/v1/data/operational-summary?days=7&department=newsroom";
+		const limited = (await reporter.get(summary).expect(200)).body.data
+			.productionStages;
+		expect(limited).toEqual({
+			unit: "production-steps",
+			tracks: [
+				{
+					track: "news",
+					total: 2,
+					stages: [
+						{ stage: "BLOCKED", count: 1 },
+						{ stage: "IN_REVIEW", count: 1 },
+					],
+				},
+			],
+		});
+		const broad = (await admin.get(summary).expect(200)).body.data
+			.productionStages;
+		expect(broad.tracks).toEqual([
+			{
+				track: "news",
+				total: 3,
+				stages: [
+					{ stage: "IN_PROGRESS", count: 1 },
+					{ stage: "BLOCKED", count: 1 },
+					{ stage: "IN_REVIEW", count: 1 },
+				],
+			},
+			{
+				track: "programmes",
+				total: 1,
+				stages: [{ stage: "BLOCKED", count: 1 }],
+			},
+		]);
+		expect(JSON.stringify(broad)).not.toMatch(
+			/shared-id|hidden-station|program-step|المحطة|c02-|حقل داخلي/,
+		);
+		const allDays = (
+			await reporter.get(summary.replace("days=7", "days=")).expect(200)
+		).body.data.productionStages;
+		expect(allDays.tracks[0].total).toBe(3);
+		const tasksOnly = (
+			await admin.get(summary + "&category=task:" + type).expect(200)
+		).body.data;
+		expect(tasksOnly.summary.total).toBe(1);
+		expect(tasksOnly.productionStages).toEqual({
+			unit: "production-steps",
+			tracks: [],
+		});
+	} finally {
+		server.close();
+	}
 });

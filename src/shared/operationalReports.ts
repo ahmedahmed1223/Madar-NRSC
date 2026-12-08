@@ -1,3 +1,6 @@
+import { STEP_STATUSES, type StepStatus } from "./productionCards";
+import { WORKFLOW_TRACKS, type WorkflowTrack } from "./workflowTracks";
+
 export interface OperationalWorkRow {
 	id: string;
 	category: string;
@@ -52,3 +55,50 @@ export function summarizeOperationalWork(rows: OperationalWorkRow[]) {
 		categories: group(rows.map((row) => row.category)),
 	};
 }
+
+/** Report domain metadata for production steps only; never serialize identity or station. */
+export function summarizeProductionStages(
+	rows: readonly {
+		identity: string;
+		track: WorkflowTrack;
+		status: string;
+	}[],
+) {
+	const seen = new Set<string>();
+	const counts = new Map<WorkflowTrack, Map<StepStatus | "UNKNOWN", number>>();
+	for (const { identity, track, status } of rows) {
+		if (seen.has(identity)) continue;
+		seen.add(identity);
+		const stage =
+			STEP_STATUSES.find((option) => option.id === status)?.id ?? "UNKNOWN";
+		const bucket =
+			counts.get(track) ?? new Map<StepStatus | "UNKNOWN", number>();
+		bucket.set(stage, (bucket.get(stage) ?? 0) + 1);
+		counts.set(track, bucket);
+	}
+	return {
+		unit: "production-steps" as const,
+		tracks: WORKFLOW_TRACKS.flatMap((track) => {
+			const bucket = counts.get(track);
+			if (!bucket) return [];
+			const stages = [
+				...STEP_STATUSES.map((option) => option.id),
+				"UNKNOWN" as const,
+			].flatMap((stage) => {
+				const count = bucket.get(stage);
+				return count ? [{ stage, count }] : [];
+			});
+			return [
+				{
+					track,
+					stages,
+					total: stages.reduce((total, item) => total + item.count, 0),
+				},
+			];
+		}),
+	};
+}
+
+export type ProductionStagesReport = ReturnType<
+	typeof summarizeProductionStages
+>;
