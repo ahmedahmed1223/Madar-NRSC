@@ -1,0 +1,334 @@
+import { ChevronDown, CircleHelp } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { TASK_STATUS_OPTIONS } from "../../services/taskBoard";
+import {
+	askWorkspaceAssistant,
+	type WorkspaceAnswer,
+	type WorkspaceAssistantFailure,
+	workspaceAssistantAvailable,
+	workspaceAssistantFailure,
+} from "../../services/workspaceAssistant";
+import { formatDay } from "../../shared/dateFormat";
+import { shiftName } from "../../shared/roster";
+
+const name = "مساعد مساحة العمل";
+const taskQuestion = "مهامي اليوم";
+const handoverQuestion = "لخّص تسليم الوردية";
+const messages: Record<WorkspaceAssistantFailure, string> = {
+	forbidden: "المصدر غير متاح لحسابك.",
+	disabled: "لم يعد المساعد مفعّلًا على هذا الخادم.",
+	"rate-limited": "بلغت الحد المؤقت للطلبات. جرّب بعد دقيقة.",
+	connection: "تعذّر الاتصال بالخادم. جرّب مرة أخرى.",
+	request: "تعذّر الحصول على نتيجة. جرّب مرة أخرى.",
+};
+const secondary =
+	"inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60";
+const sourceLink =
+	"inline-flex min-h-11 items-center font-semibold text-blue-700 break-words underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700";
+
+function Facts({
+	answer,
+	onNavigate,
+}: {
+	answer: WorkspaceAnswer;
+	onNavigate: (path: string) => void;
+}) {
+	const link = (path: string, title: string) => (
+		<a
+			href={path}
+			className={sourceLink}
+			onClick={(event) => {
+				if (
+					event.button !== 0 ||
+					event.metaKey ||
+					event.ctrlKey ||
+					event.shiftKey ||
+					event.altKey
+				)
+					return;
+				event.preventDefault();
+				onNavigate(path);
+			}}
+		>
+			{title}
+		</a>
+	);
+	switch (answer.kind) {
+		case "my-tasks-today":
+			return (
+				<>
+					<p className="text-sm text-slate-700">
+						{formatDay(answer.day)} · <bdi dir="ltr">{answer.timeZone}</bdi>
+					</p>
+					{answer.tasks.length > 0 ? (
+						<ul className="divide-y divide-slate-200">
+							{answer.tasks.map((task) => (
+								<li
+									key={task.id}
+									className="flex flex-wrap items-center justify-between gap-x-3 py-1 text-sm"
+								>
+									{link(task.path, task.title)}
+									<span className="text-slate-700">
+										<span
+											className={
+												task.when === "overdue"
+													? "font-semibold text-amber-800"
+													: "font-semibold"
+											}
+										>
+											{task.when === "overdue" ? "متأخرة" : "مستحقة اليوم"}
+										</span>
+										{" · "}
+										{TASK_STATUS_OPTIONS.find(
+											(option) => option.value === task.status,
+										)?.label || "حالة غير محددة"}
+									</span>
+								</li>
+							))}
+						</ul>
+					) : answer.complete ? (
+						<p className="text-sm text-slate-700">
+							لا توجد مهام مسندة إليك مستحقة اليوم أو متأخرة.
+						</p>
+					) : null}
+					{!answer.complete && (
+						<p className="text-sm text-slate-700">
+							النتيجة جزئية.{" "}
+							{link("/tasks", "افتح قائمة المهام لمراجعة الباقي")}
+						</p>
+					)}
+				</>
+			);
+		case "handover-summary":
+			return (
+				<>
+					{link(answer.source.path, answer.source.title)}
+					<p className="text-sm text-slate-700">
+						{formatDay(answer.source.recipientDate)} ·{" "}
+						{shiftName(answer.source.recipientShift)}
+					</p>
+					{answer.source.note && (
+						<p className="whitespace-pre-wrap break-words text-sm text-slate-800">
+							{answer.source.note}
+						</p>
+					)}
+					{answer.source.references.length > 0 && (
+						<ul className="list-inside list-disc text-sm text-slate-700">
+							{answer.source.references.map((reference) => (
+								<li key={`${reference.collection}:${reference.id}`}>
+									{reference.title}
+								</li>
+							))}
+						</ul>
+					)}
+				</>
+			);
+		case "context-required":
+			return (
+				<p className="text-sm text-slate-700">
+					افتح تسليم وردية منشورًا أولًا، ثم اطلب ملخصه من داخل التسليم.
+				</p>
+			);
+		case "unsupported":
+			return (
+				<p className="text-sm text-slate-700">
+					{"intent" in answer
+						? "إعداد مسودة إنجاز غير متاح في هذه النسخة. لم يُسجّل أي إنجاز."
+						: "هذا السؤال غير مدعوم بعد. جرّب أحد الأسئلة المقترحة."}
+				</p>
+			);
+	}
+}
+
+/** Render only with confirmed server capability. Use an authorized loaded row for handoverId, never raw route input. */
+export function WorkspaceAssistant({
+	handoverId,
+	onNavigate,
+}: {
+	handoverId?: string;
+	onNavigate: (path: string) => void;
+}) {
+	const region = useId();
+	const inputId = useId();
+	const input = useRef<HTMLInputElement>(null);
+	const trigger = useRef<HTMLButtonElement>(null);
+	const pendingRequest = useRef<AbortController | null>(null);
+	const [available, setAvailable] = useState(false);
+	const [open, setOpen] = useState(false);
+	const [question, setQuestion] = useState("");
+	const [working, setWorking] = useState(false);
+	const [answer, setAnswer] = useState<WorkspaceAnswer | null>(null);
+	const [failure, setFailure] = useState<WorkspaceAssistantFailure>();
+
+	useEffect(() => {
+		let check: AbortController | undefined;
+		const refresh = async () => {
+			check?.abort();
+			const current = new AbortController();
+			check = current;
+			const enabled = await workspaceAssistantAvailable(current.signal);
+			if (!current.signal.aborted) setAvailable(enabled);
+		};
+		void refresh();
+		window.addEventListener("online", refresh);
+		return () => {
+			check?.abort();
+			pendingRequest.current?.abort();
+			window.removeEventListener("online", refresh);
+		};
+	}, []);
+
+	useEffect(() => {
+		if (open && available) input.current?.focus();
+	}, [open, available]);
+
+	function close() {
+		pendingRequest.current?.abort();
+		pendingRequest.current = null;
+		setWorking(false);
+		setAnswer(null);
+		setFailure(undefined);
+		setQuestion("");
+		setOpen(false);
+		trigger.current?.focus();
+	}
+
+	async function ask(value: string) {
+		const trimmed = value.trim();
+		if (!available || !trimmed || pendingRequest.current) return;
+		const controller = new AbortController();
+		pendingRequest.current = controller;
+		setQuestion(trimmed);
+		setWorking(true);
+		setFailure(undefined);
+		setAnswer(null);
+		try {
+			const result = await askWorkspaceAssistant(
+				trimmed,
+				handoverId,
+				controller.signal,
+			);
+			if (!controller.signal.aborted) setAnswer(result);
+		} catch (error) {
+			if (controller.signal.aborted) return;
+			const reason = workspaceAssistantFailure(error);
+			setFailure(reason);
+			if (reason === "disabled") setAvailable(false);
+		} finally {
+			if (pendingRequest.current === controller) {
+				pendingRequest.current = null;
+				setWorking(false);
+			}
+		}
+	}
+
+	if (!available && !open) return null;
+	const suggested = handoverId ? handoverQuestion : taskQuestion;
+	return (
+		<div className="min-w-0 pb-3">
+			<button
+				ref={trigger}
+				type="button"
+				className={secondary}
+				aria-expanded={open}
+				aria-controls={open ? region : undefined}
+				onClick={() => (open ? close() : setOpen(true))}
+			>
+				<CircleHelp size={18} aria-hidden="true" />
+				{name}
+				<ChevronDown
+					size={14}
+					className={open ? "rotate-180" : ""}
+					aria-hidden="true"
+				/>
+			</button>
+			{open && (
+				<section
+					id={region}
+					aria-label={name}
+					onKeyDown={(event) => {
+						if (event.key === "Escape") {
+							event.preventDefault();
+							event.stopPropagation();
+							close();
+						}
+					}}
+					className="mt-2 max-w-2xl space-y-3 rounded-lg border border-slate-200 bg-white p-4 text-slate-900"
+				>
+					{available && (
+						<>
+							<p className="text-sm text-slate-700">
+								يعرض معلومات من مدار ضمن صلاحياتك، ولا يغيّر أي سجل.
+							</p>
+							<form
+								className="space-y-2"
+								onSubmit={(event) => {
+									event.preventDefault();
+									void ask(question);
+								}}
+							>
+								<label
+									className="block text-sm font-semibold"
+									htmlFor={inputId}
+								>
+									سؤالك
+								</label>
+								<div className="flex flex-col gap-2 sm:flex-row">
+									<input
+										ref={input}
+										id={inputId}
+										value={question}
+										maxLength={160}
+										onChange={(event) => setQuestion(event.target.value)}
+										className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+									/>
+									<button
+										type="submit"
+										className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60"
+										disabled={!question.trim() || working}
+									>
+										عرض الإجابة
+									</button>
+								</div>
+							</form>
+							<button
+								type="button"
+								className={secondary}
+								disabled={working}
+								onClick={() => void ask(suggested)}
+							>
+								{suggested}
+							</button>
+						</>
+					)}
+					<div
+						role="status"
+						className={working ? "text-sm text-slate-700" : "sr-only"}
+					>
+						{working
+							? "جارٍ جلب المعلومات…"
+							: answer
+								? "أصبحت النتيجة متاحة."
+								: ""}
+					</div>
+					{failure && (
+						<p role="alert" className="text-sm font-semibold text-slate-800">
+							{messages[failure]}
+						</p>
+					)}
+					{answer && (
+						<div className="space-y-2 border-t border-slate-200 pt-3">
+							<Facts
+								answer={answer}
+								onNavigate={(path) => {
+									close();
+									onNavigate(path);
+								}}
+							/>
+						</div>
+					)}
+				</section>
+			)}
+		</div>
+	);
+}

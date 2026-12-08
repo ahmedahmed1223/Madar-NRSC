@@ -6,6 +6,7 @@ import { confirmSaved } from './services/confirmSave';
 import { confirmDialog, confirmNamedChanges } from './services/dialogs';
 import { onNotify } from './services/notify';
 import { ViewErrorBoundary } from './components/common/ViewErrorBoundary';
+import { WorkspaceAssistant } from './components/workspace/WorkspaceAssistant';
 import { PrintPreviewHost } from './components/common/PrintPreview';
 import { CueAlertOverlay } from './components/common/CueAlertOverlay';
 import { lazy, useState, useEffect, useRef, useCallback, Suspense } from 'react';
@@ -997,6 +998,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
             {screenAllowed && (<>
             <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
+            {activeNav === 'dashboard' && RbacService.canOpenScreen(currentUser, 'tasks') &&
+              <WorkspaceAssistant key={currentUser.id} onNavigate={openLink} />}
             {['dashboard', 'personal-tasks', 'personal-notes', 'my-roster'].includes(activeNav) && (
               <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-3">
                 <span role="status" className="text-xs text-slate-600">{offlineReadinessLabel[offlineReadiness]}</span>

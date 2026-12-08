@@ -24,6 +24,10 @@ export function assistantReadRouter(
 		key: (req) => req.auth?.user.id || req.ip || "unknown",
 		message: "تم تجاوز حد طلبات مساعد مساحة العمل، حاول بعد دقيقة",
 	});
+	router.get("/", requireAuth, (_req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		res.json({ success: true, available: true });
+	});
 	router.post(
 		"/",
 		(_req, res, next) => {

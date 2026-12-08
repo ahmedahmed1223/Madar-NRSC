@@ -154,3 +154,20 @@ it("limits assistant reads by employee without blocking a colleague", async () =
 		close();
 	}
 });
+
+it("advertises availability only to authenticated users on an enabled server", async () => {
+	const { app, close } = await createTestServer({
+		WORKSPACE_ASSISTANT_ENABLED: "true",
+	});
+	try {
+		await request(app).get(endpoint).expect(401);
+		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const response = await editor
+			.get(endpoint)
+			.expect(200)
+			.expect("Cache-Control", "no-store");
+		expect(response.body).toEqual({ success: true, available: true });
+	} finally {
+		close();
+	}
+});

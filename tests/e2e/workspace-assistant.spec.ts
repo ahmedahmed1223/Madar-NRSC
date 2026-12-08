@@ -1,0 +1,263 @@
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import { expect, test } from "@playwright/test";
+import { signIn } from "./helpers";
+
+const assistant = "**/api/v1/workspace-assistant";
+const name = "مساعد مساحة العمل";
+const axe = fs.readFileSync(
+	createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
+	"utf8",
+);
+
+for (const width of [390, 1440])
+	test(`dashboard assistant uses checks and linked facts at ${width}px`, async ({
+		browser,
+	}) => {
+		const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+			serviceWorkers: "block",
+			bypassCSP: true,
+		});
+		try {
+			await page.setViewportSize({ width, height: 844 });
+			await page.evaluate(
+				(theme) => localStorage.setItem("nrcs-theme", theme),
+				width === 390 ? "dark" : "light",
+			);
+			await page.route(assistant, async (route) => {
+				if (route.request().method() === "GET")
+					return route.fulfill({ json: { success: true, available: true } });
+				const input = route.request().postDataJSON();
+				expect(input).toEqual({ question: "مهامي اليوم" });
+				return route.fulfill({
+					json: {
+						success: true,
+						data: {
+							kind: "my-tasks-today",
+							day: "2026-12-08",
+							timeZone: "Asia/Gaza",
+							complete: true,
+							tasks: [
+								{
+									id: "qa-task",
+									title: "متابعة التقرير",
+									path: "/tasks/qa-task",
+									status: "TODO",
+									dueDate: "2026-12-08",
+									when: "today",
+								},
+							],
+						},
+					},
+				});
+			});
+			await page.goto("/");
+			const toggle = page.getByRole("button", { name, exact: true });
+			await expect(toggle).toBeVisible({ timeout: 3500 });
+			await toggle.focus();
+			await page.keyboard.press("Enter");
+			await expect(toggle).toHaveAttribute("aria-expanded", "true");
+			const box = page.getByRole("region", { name });
+			await expect(box.getByLabel("سؤالك")).toBeFocused();
+			await expect(
+				box.getByRole("button", { name: "لخّص تسليم الوردية" }),
+			).toHaveCount(0);
+			await box.getByRole("button", { name: "مهامي اليوم" }).click();
+			await expect(
+				box.getByRole("link", { name: "متابعة التقرير" }),
+			).toHaveAttribute("href", "/tasks/qa-task");
+			await expect(box.getByText("Asia/Gaza")).toBeVisible();
+			await page.addScriptTag({ content: axe });
+			expect(
+				await box.evaluate(async (element) =>
+					(
+						await (window as any).axe.run(element, {
+							runOnly: ["wcag2a", "wcag2aa"],
+						})
+					).violations.map((violation: { id: string }) => violation.id),
+				),
+			).toEqual([]);
+			const capture = process.env.WORKSPACE_ASSISTANT_CAPTURE_DIR;
+			if (capture)
+				await box.screenshot({ path: `${capture}/assistant-${width}.png` });
+			expect(await box.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+				true,
+			);
+			await box.getByLabel("سؤالك").press("Escape");
+			await expect(toggle).toBeFocused();
+			await expect(toggle).toHaveAttribute("aria-expanded", "false");
+		} finally {
+			await close();
+		}
+	});
+
+test("feature stays hidden if the server has not enabled it", async ({
+	browser,
+}) => {
+	const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+		serviceWorkers: "block",
+		bypassCSP: true,
+	});
+	try {
+		await page.route(assistant, (route) =>
+			route.fulfill({ status: 404, json: { code: "NOT_FOUND" } }),
+		);
+		const checked = page.waitForResponse((response) =>
+			response.url().endsWith("/workspace-assistant"),
+		);
+		await page.goto("/");
+		await checked;
+		await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+			0,
+		);
+	} finally {
+		await close();
+	}
+});
+
+test("reports unavailable source, empty results, lost connection and late disabled state separately", async ({
+	browser,
+}) => {
+	const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+		serviceWorkers: "block",
+		bypassCSP: true,
+	});
+	try {
+		let outcome = "empty";
+		await page.route(assistant, async (route) => {
+			if (route.request().method() === "GET")
+				return route.fulfill({ json: { success: true, available: true } });
+			if (outcome === "denied")
+				return route.fulfill({
+					status: 403,
+					json: { code: "ASSISTANT_SOURCE_UNAVAILABLE" },
+				});
+			if (outcome === "offline") return route.abort("failed");
+			if (outcome === "disabled")
+				return route.fulfill({ status: 404, json: { code: "NOT_FOUND" } });
+			return route.fulfill({
+				json: {
+					success: true,
+					data: {
+						kind: "my-tasks-today",
+						day: "2026-12-08",
+						timeZone: "UTC",
+						complete: true,
+						tasks: [],
+					},
+				},
+			});
+		});
+		await page.goto("/");
+		await page.getByRole("button", { name, exact: true }).click();
+		const box = page.getByRole("region", { name });
+		const ask = box.getByRole("button", { name: "مهامي اليوم" });
+		await ask.click();
+		await expect(
+			box.getByText("لا توجد مهام مسندة إليك مستحقة اليوم أو متأخرة."),
+		).toBeVisible();
+		outcome = "denied";
+		await ask.click();
+		await expect(box.getByText("المصدر غير متاح لحسابك.")).toBeVisible();
+		outcome = "offline";
+		await ask.click();
+		await expect(
+			box.getByText("تعذّر الاتصال بالخادم. جرّب مرة أخرى."),
+		).toBeVisible();
+		outcome = "disabled";
+		await ask.click();
+		await expect(
+			box.getByText("لم يعد المساعد مفعّلًا على هذا الخادم."),
+		).toBeVisible();
+		await expect(ask).toHaveCount(0);
+		await page.getByRole("button", { name, exact: true }).click();
+		await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+			0,
+		);
+	} finally {
+		await close();
+	}
+});
+
+test("only a loaded published handover supplies the contextual question", async ({
+	browser,
+}) => {
+	const { page, close } = await signIn(browser, "journalist@akhbar.tv", {
+		serviceWorkers: "block",
+	});
+	const id = "assistant-browser-handover";
+	const headers = { "X-NRCS-Client": "web" };
+	try {
+		const created = await page.request.post("/api/v1/shift-handovers", {
+			headers,
+			data: {
+				id,
+				schemaVersion: 1,
+				departmentId: "newsroom",
+				sourceDate: "2026-12-07",
+				recipientDate: "2026-12-08",
+				sourceShift: "EVENING",
+				recipientShift: "MORNING",
+				title: "تسليم اختبار المساعد",
+				note: "راجِع حالة التقرير",
+				references: [],
+			},
+		});
+		expect(created.ok()).toBe(true);
+		const row = (await created.json()).row;
+		await page.route(assistant, async (route) => {
+			if (route.request().method() === "GET")
+				return route.fulfill({ json: { success: true, available: true } });
+			expect(route.request().postDataJSON()).toEqual({
+				question: "لخّص تسليم الوردية",
+				handoverId: id,
+			});
+			return route.fulfill({
+				json: {
+					success: true,
+					data: {
+						kind: "handover-summary",
+						source: {
+							id,
+							path: `/roster/handover/${id}`,
+							title: "تسليم اختبار المساعد",
+							note: "راجِع حالة التقرير",
+							recipientDate: "2026-12-08",
+							recipientShift: "MORNING",
+							references: [],
+						},
+					},
+				},
+			});
+		});
+		await page.goto(`/roster/handover/${id}`);
+		await expect(
+			page.getByRole("button", { name: "نشر التسليم", exact: true }),
+		).toBeVisible();
+		await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+			0,
+		);
+		expect(
+			(
+				await page.request.post(`/api/v1/shift-handovers/${id}/publish`, {
+					headers,
+					data: { baseV: row.v },
+				})
+			).ok(),
+		).toBe(true);
+		await page.reload();
+		await page.getByRole("button", { name, exact: true }).click();
+		const box = page.getByRole("region", { name });
+		await box.getByRole("button", { name: "لخّص تسليم الوردية" }).click();
+		await expect(
+			box.getByRole("link", { name: "تسليم اختبار المساعد" }),
+		).toHaveAttribute("href", `/roster/handover/${id}`);
+		await expect(box.getByText("راجِع حالة التقرير")).toBeVisible();
+		const saved = await (
+			await page.request.get(`/api/v1/shift-handovers/${id}`)
+		).json();
+		expect(saved.row.receipts).toEqual([]);
+	} finally {
+		await close();
+	}
+});
