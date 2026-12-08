@@ -30,7 +30,7 @@ import { navigateTo } from '../../services/uiEvents';
 import { dataStore } from '../../services/dataStore';
 import { CgWorkReview } from './CgWorkReview';
 import { DailyAchievementSummary } from './DailyAchievementSummary';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { patchWorkLogValues, workLogEntriesError, workLogFieldVisible, type WorkLogDraftEntry, type WorkLogFieldValue } from '../../shared/workLogBatch';
 import type { WorkLogConfig, WorkLogTemplate } from '../../shared/workLogTemplates';
 import type { CompletedWorkLogItem } from '../../shared/workLogCompletedWork';
@@ -102,27 +102,66 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   const [reviewFields, setReviewFields] = useState<Record<string, Record<string, WorkLogFieldValue>>>({});
   const [refreshVersion, setRefreshVersion] = useState(0);
   const dataQuery = reportOnly ? '?includeRows=0' + (appliedReport ? '&' + appliedReport : '') : '?metadataOnly=1';
+  const reportGeneration = useRef(0);
+  const choicesGeneration = useRef(0);
+  const latestQuery = useRef(dataQuery);
+  const reportRequest = useRef(0);
+  useLayoutEffect(() => { latestQuery.current = dataQuery; }, [dataQuery]);
+  const isCurrentReport = (query: string, generation: number, requestId: number) =>
+    !reportOnly || (reportGeneration.current === generation && latestQuery.current === query && reportRequest.current === requestId);
+  const applyReportData = (value: Data, query: string, generation: number, requestId: number) => {
+    if (!isCurrentReport(query, generation, requestId)) return;
+    const sameScope = !reportOnly || choicesGeneration.current === generation;
+    choicesGeneration.current = generation;
+    setLoadError('');
+    setData(previous => sameScope ? keepReportChoices(previous, value, query) : value);
+    setLoadedQuery(query);
+  };
   const refresh = async () => {
     setRefreshVersion(value => value + 1);
-    const next = await request<Data>(dataQuery);
-    setData(previous => keepReportChoices(previous, next, dataQuery));
-    setLoadedQuery(dataQuery);
+    const generation = reportGeneration.current;
+    const requestId = ++reportRequest.current;
+    try {
+      const next = await request<Data>(dataQuery);
+      applyReportData(next, dataQuery, generation, requestId);
+    } catch (failure) {
+      if (isCurrentReport(dataQuery, generation, requestId)) throw failure;
+    }
   };
   useEffect(() => {
     if (!isOnline) return;
     let active = true;
     let timer = 0;
-    const update = () => void request<Data>(dataQuery)
-      .then(value => { if (active) { setLoadError(''); setData(previous => keepReportChoices(previous, value, dataQuery)); setLoadedQuery(dataQuery); } })
-      .catch(err => { if (active) setLoadError(err.message); });
+    const invalidateReport = () => {
+      if (!reportOnly) return;
+      reportGeneration.current++;
+      setLoadedQuery(undefined);
+      setLoadError('');
+    };
+    const update = () => {
+      const generation = reportGeneration.current;
+      const requestId = ++reportRequest.current;
+      void request<Data>(dataQuery)
+        .then(value => { if (active) applyReportData(value, dataQuery, generation, requestId); })
+        .catch(err => { if (active && isCurrentReport(dataQuery, generation, requestId)) setLoadError(err.message); });
+    };
     update();
+    if (reportOnly) window.addEventListener('offline', invalidateReport);
     const unsubscribe = dataStore.subscribe(event => {
-      if (event.type !== 'data-changed' || !event.collections.some(collection =>
-        collection === 'notifications' || collection === 'users' || collection === 'settings' || (reportOnly && collection === 'tasks'))) return;
+      const scopeChanged = reportOnly && (event.type === 'storage-warning' || (event.type === 'data-changed' &&
+        event.collections.some(collection => collection === 'users' || collection === 'roles' || collection === 'settings')));
+      if (!scopeChanged && (event.type !== 'data-changed' || !event.collections.some(collection =>
+        collection === 'notifications' || collection === 'users' || collection === 'settings' || (reportOnly && collection === 'tasks')))) return;
+      if (scopeChanged) invalidateReport();
       window.clearTimeout(timer);
       timer = window.setTimeout(() => { setRefreshVersion(value => value + 1); update(); }, 250);
     });
-    return () => { active = false; unsubscribe(); window.clearTimeout(timer); };
+    return () => {
+      active = false;
+      unsubscribe();
+      if (reportOnly) window.removeEventListener('offline', invalidateReport);
+      window.clearTimeout(timer);
+    };
   }, [dataQuery, isOnline, reportOnly]);
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true); setMessage(''); setError('');
@@ -131,7 +170,6 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
       setMessage(typeof result === 'string' ? result : success);
       try {
         await refresh();
-        setLoadError('');
       } catch {
         setLoadError('حُفظ التغيير على الخادم. تعذّر تحديث القائمة.');
       }
@@ -339,6 +377,8 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
   return <section dir="rtl" className="grid min-w-0 gap-5 text-sm" aria-labelledby="work-log-title">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h1 id="work-log-title" className="text-xl font-bold">{reportOnly && !onClose ? 'متابعة سجل العمل' : 'سجل العمل'}</h1>
+      {reportOnly && !initialEntryId && data?.canReport && <a href="#work-log-analysis"
+        className={button + ' inline-flex min-h-11 items-center text-blue-800'}>الرسوم البيانية والتقرير</a>}
       {!reportOnly && onOpenOffline && <button type="button" className={button + ' min-h-11'} onClick={onOpenOffline}>سجل العمل دون اتصال</button>}
       {initialEntryId && <button type="button" className={button} onClick={() => navigateTo.emit(reportOnly ? '/work-log-reports' : '/work-log')}>عرض كل الإنجازات</button>}
       {onClose && <button type="button" className={button} onClick={onClose}>العودة إلى التقارير</button>}
@@ -478,8 +518,9 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
     </div>}
     {reportOnly && data?.canReport && <CgWorkReview revision={refreshVersion} onApproved={refresh} />}
     {reportOnly && data && !data.canReport && <p>لا توجد أقسام ضمن نطاق تقاريرك.</p>}
-    {reportOnly && !initialEntryId && data?.canReport ? <section className="grid gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-      <h2 className="text-base font-bold">تقرير مخصص لسجل العمل</h2>
+    {reportOnly && !initialEntryId && data?.canReport ? <section id="work-log-analysis" aria-labelledby="work-log-analysis-title"
+      className="grid scroll-mt-24 gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+      <h2 id="work-log-analysis-title" className="text-base font-bold">تقرير مخصص لسجل العمل</h2>
       <div className="flex flex-wrap gap-2" role="group" aria-label="فترة التقارير">
         <button type="button" className={button} onClick={() => applyReportPeriod('day')}>تقرير اليوم</button>
         <button type="button" className={button} onClick={() => applyReportPeriod('week')}>تقرير الأسبوع</button>
@@ -534,8 +575,9 @@ export function WorkLogPanel({ onClose, onOpenLink, onOpenOffline, reportOnly = 
             onClick={() => { setReportFilter(initialReportFilter); setAppliedReport(''); setError(''); }}>مسح تصفية التحليل</button>}
         </div>
       </form>
-      {loadedQuery !== dataQuery && !error && <p role="status" className="text-slate-600">جارٍ تحديث التقرير…</p>}
-      {loadedQuery === dataQuery && <WorkLogReportResults report={data.report} departments={data.reportDepartments} templates={data.reportTemplates ?? []}
+      {!isOnline && <p role="status" className="text-slate-600">يتطلب عرض التقرير والرسوم اتصالًا بالخادم.</p>}
+      {isOnline && loadedQuery !== dataQuery && !error && !loadError && <p role="status" className="text-slate-600">جارٍ تحديث التقرير…</p>}
+      {isOnline && loadedQuery === dataQuery && !loadError && <WorkLogReportResults report={data.report} departments={data.reportDepartments} templates={data.reportTemplates ?? []}
         employees={data.reportEmployees} stations={data.reportStations ?? []} applied={appliedReport} />}
     </section> : null}
   </section>;

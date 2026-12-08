@@ -1,3 +1,7 @@
+import {
+	assistantSourceDate,
+	assistantSourceInstant,
+} from "../shared/assistantSourceTime";
 import { taskAssignedTo } from "../shared/assignedWork";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
 import { stationTimeZone } from "../shared/dates";
@@ -89,6 +93,7 @@ function todayTasks(
 			path: string;
 			status: ReturnType<typeof normalizeTaskStatus>;
 			dueDate: string;
+			recordedAt?: string;
 			when: "today" | "overdue";
 		}
 	>();
@@ -116,6 +121,22 @@ function todayTasks(
 				path: `/tasks/${encodeURIComponent(row.id)}`,
 				status: normalizeTaskStatus(task.status),
 				dueDate: task.dueDate,
+				...assistantSourceDate(
+					"recordedAt",
+					[
+						assistantSourceInstant(task.createdAt),
+						...(Array.isArray(task.editHistory) ? task.editHistory : []).map(
+							(event) => assistantSourceInstant(event?.at),
+						),
+						...(Array.isArray(task.statusHistory)
+							? task.statusHistory
+							: []
+						).map((event) => assistantSourceInstant(event?.at)),
+					]
+						.filter((value): value is string => !!value)
+						.sort()
+						.at(-1),
+				),
 				when,
 			});
 		}
@@ -177,7 +198,7 @@ function handover(db: NewsroomDatabase, auth: AuthContext, id: unknown) {
 			note: record.note,
 			recipientDate: record.recipientDate,
 			recipientShift: record.recipientShift,
-			publishedAt: record.publishedAt,
+			publishedAt: assistantSourceInstant(record.publishedAt),
 			references,
 		},
 	};

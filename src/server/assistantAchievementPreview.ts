@@ -1,3 +1,4 @@
+import { assistantSourceInstant } from "../shared/assistantSourceTime";
 import { taskAssignedTo } from "../shared/assignedWork";
 import { ENTITY_ID_PATTERN } from "../shared/collections";
 import { stationTimeZone } from "../shared/dates";
@@ -116,6 +117,7 @@ export function previewAssistantAchievement(
 		id: taskId,
 		title: title || "المهمة المرتبطة",
 		path: "/tasks/" + encodeURIComponent(taskId),
+		completedAt: assistantSourceInstant(recorded.completedAt),
 	};
 	if (!selected)
 		return {

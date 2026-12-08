@@ -1,15 +1,17 @@
 import { ChevronDown, CircleHelp } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { dataStore } from "../../services/dataStore";
 import { TASK_STATUS_OPTIONS } from "../../services/taskBoard";
 import {
 	askWorkspaceAssistant,
+	observeWorkspaceAssistantInvalidation,
 	type WorkspaceAnswer,
 	type WorkspaceAssistantFailure,
 	workspaceAssistantAvailable,
 	workspaceAssistantFailure,
 } from "../../services/workspaceAssistant";
 import { durationWords } from "../../shared/bulletinReadiness";
-import { formatDay } from "../../shared/dateFormat";
+import { appLocale, formatDay, zoneOptions } from "../../shared/dateFormat";
 import { shiftName } from "../../shared/roster";
 
 const name = "مساعد مساحة العمل";
@@ -19,6 +21,8 @@ const handoverQuestion = "لخّص تسليم الوردية";
 const achievementQuestion = "جهّز مسودة إنجاز";
 const messages: Record<WorkspaceAssistantFailure, string> = {
 	forbidden: "المصدر غير متاح لحسابك.",
+	stale:
+		"تغيّرت بيانات مساحة العمل أو الاتصال. اطلب الإجابة مجددًا للتحقق من المصدر.",
 	disabled: "لم يعد المساعد مفعّلًا على هذا الخادم.",
 	"rate-limited": "بلغت الحد المؤقت للطلبات. جرّب بعد دقيقة.",
 	connection: "تعذّر الاتصال بالخادم. جرّب مرة أخرى.",
@@ -28,6 +32,24 @@ const secondary =
 	"inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60";
 const sourceLink =
 	"inline-flex min-h-11 items-center font-semibold text-blue-700 break-words underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700";
+
+function SourceTime({ value, label }: { value?: string; label: string }) {
+	if (!value) return null;
+	const instant = new Date(value);
+	if (!Number.isFinite(instant.getTime())) return null;
+	return (
+		<span className="text-sm text-slate-700">
+			{label}:{" "}
+			<time dateTime={value}>
+				{instant.toLocaleString(appLocale(), {
+					...zoneOptions(),
+					dateStyle: "short",
+					timeStyle: "medium",
+				})}
+			</time>
+		</span>
+	);
+}
 
 function Facts({
 	answer,
@@ -72,7 +94,13 @@ function Facts({
 									key={task.id}
 									className="flex flex-wrap items-center justify-between gap-x-3 py-1 text-sm"
 								>
-									{link(task.path, task.title)}
+									<span className="grid">
+										{link(task.path, task.title)}
+										<SourceTime
+											label="آخر حدث مسجّل للمهمة"
+											value={task.recordedAt}
+										/>
+									</span>
 									<span className="text-slate-700">
 										<span
 											className={
@@ -108,6 +136,7 @@ function Facts({
 			return (
 				<>
 					{link(answer.source.path, answer.source.title)}
+					<SourceTime label="نُشر التسليم" value={answer.source.publishedAt} />
 					<p className="text-sm text-slate-700">
 						{formatDay(answer.source.recipientDate)} ·{" "}
 						{shiftName(answer.source.recipientShift)}
@@ -162,7 +191,15 @@ function Facts({
 					<dl className="grid gap-2">
 						<div>
 							<dt className="font-semibold">المهمة المرتبطة</dt>
-							<dd className="break-words">{answer.source.title}</dd>
+							<dd className="break-words">
+								{link(answer.source.path, answer.source.title)}
+							</dd>
+							<dd>
+								<SourceTime
+									label="الإكمال المسجّل"
+									value={answer.source.completedAt}
+								/>
+							</dd>
 						</div>
 						<div>
 							<dt className="font-semibold">تاريخ العمل</dt>
@@ -263,6 +300,10 @@ function Facts({
 						answer.source.path,
 						`فتح لوحة الجاهزية: ${answer.source.title}`,
 					)}
+					<SourceTime
+						label="آخر تحديث للنشرة"
+						value={answer.source.updatedAt}
+					/>
 				</div>
 			);
 		case "context-required":
@@ -326,6 +367,7 @@ export function WorkspaceAssistant({
 	const input = useRef<HTMLInputElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const pendingRequest = useRef<AbortController | null>(null);
+	const displayedFacts = useRef(false);
 	const [available, setAvailable] = useState(false);
 	const [open, setOpen] = useState(false);
 	const [question, setQuestion] = useState("");
@@ -352,6 +394,27 @@ export function WorkspaceAssistant({
 	}, []);
 
 	useEffect(() => {
+		const invalidate = () => {
+			if (!pendingRequest.current && !displayedFacts.current) return;
+			pendingRequest.current?.abort();
+			pendingRequest.current = null;
+			displayedFacts.current = false;
+			setAnswer(null);
+			setWorking(false);
+			setFailure("stale");
+		};
+		const stop = observeWorkspaceAssistantInvalidation(
+			(listener) => dataStore.subscribe(listener),
+			invalidate,
+		);
+		window.addEventListener("offline", invalidate);
+		return () => {
+			stop();
+			window.removeEventListener("offline", invalidate);
+		};
+	}, []);
+
+	useEffect(() => {
 		if (open && available) input.current?.focus();
 	}, [open, available]);
 
@@ -359,6 +422,7 @@ export function WorkspaceAssistant({
 		pendingRequest.current?.abort();
 		pendingRequest.current = null;
 		setWorking(false);
+		displayedFacts.current = false;
 		setAnswer(null);
 		setFailure(undefined);
 		setQuestion("");
@@ -374,6 +438,7 @@ export function WorkspaceAssistant({
 		setQuestion(trimmed);
 		setWorking(true);
 		setFailure(undefined);
+		displayedFacts.current = false;
 		setAnswer(null);
 		try {
 			const result = await askWorkspaceAssistant(
@@ -381,7 +446,10 @@ export function WorkspaceAssistant({
 				{ handoverId, bulletinId, taskId, templateId },
 				controller.signal,
 			);
-			if (!controller.signal.aborted) setAnswer(result);
+			if (!controller.signal.aborted && pendingRequest.current === controller) {
+				displayedFacts.current = true;
+				setAnswer(result);
+			}
 		} catch (error) {
 			if (controller.signal.aborted) return;
 			const reason = workspaceAssistantFailure(error);
@@ -487,6 +555,7 @@ export function WorkspaceAssistant({
 									disabled={working}
 									onClick={() => {
 										setQuestion("دليل ");
+										displayedFacts.current = false;
 										setAnswer(null);
 										setFailure(undefined);
 										input.current?.focus();

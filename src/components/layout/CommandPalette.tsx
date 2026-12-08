@@ -5,6 +5,7 @@ import { dataStore } from '../../services/dataStore';
 import { NewsItem, Program, Episode, Guest, User } from '../../types';
 import { statusLabel } from '../../shared/labels';
 import { useLiveData } from '../../hooks/useLiveData';
+import { useRecentTaskAccess } from '../../hooks/useRecentTaskAccess';
 import { RbacService } from '../../services/rbacService';
 import { clearRecent, loadRecent, recentScopeKey } from '../../services/recentItems';
 import { currentRecentTitle } from '../../services/recentRecordAccess';
@@ -127,6 +128,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   }, [isOpen, userId]);
   const hasQuery = !!searchTerm.trim();
+  const recentTasks = useRecentTaskAccess(isOpen && !hasQuery && !query.trim(), recent, recentKey, userId, recentDatabaseId);
   // The newsroom's own words, for suggestions and «هل تقصد»; built once per data change, on first use.
   const vocabulary = useMemo(
     () => (isOpen && hasQuery ? buildVocabulary([...ApiService.searchVocabularyTexts(), ...QUICK_WORDS]) : null),
@@ -211,12 +213,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     for (const nav of screenById.keys()) addScreen(nav, SCREENS_GROUP);
 
     if (!searchTerm.trim()) {
-      const recentResults = visibleRecent(recent.owner === recentKey ? recent.entries : [],
-        entry => currentRecentTitle(entry, currentUser, recentDatabaseId)).map((entry): Result => {
+      const recentResults = visibleRecent(recent.owner === recentKey ? recent.entries : [], entry => {
+        const title = currentRecentTitle(entry, currentUser, recentDatabaseId);
+        return entry.kind !== 'task' || recentTasks.titles.get(entry.id) === title ? title : null;
+      }).map((entry): Result => {
         const look = KIND_LOOK[entry.kind];
         return { key: `r-${entry.kind}-${entry.id}`, group: RECENT_GROUP, icon: History, title: entry.title, meta: look.label, open: () => {
           // A permission change can arrive while the launcher is open.
-          if (currentRecentTitle(entry, currentUser, recentDatabaseId) !== null) pick(entry.kind, entry.id)();
+          const currentTitle = () => currentRecentTitle(entry, currentUser, recentDatabaseId);
+          if (entry.kind === 'task') {
+            recentTasks.open(entry.id, title => {
+              if (title !== entry.title || title !== currentTitle()) return false;
+              pick(entry.kind, entry.id)();
+              return true;
+            });
+          } else if (currentTitle() !== null) pick(entry.kind, entry.id)();
         } };
       });
       return [...screens.filter(result => result.group === SHORTCUT_GROUP), ...recentResults, ...actions, ...screens.filter(result => result.group !== SHORTCUT_GROUP)];
@@ -247,7 +258,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       ...actions,
       ...screens,
     ];
-  }, [searchTerm, dataVersion, recent, recentKey, recentDatabaseId, shortcuts, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
+  }, [searchTerm, dataVersion, recent, recentKey, recentDatabaseId, recentTasks, shortcuts, userId, currentUser, onClose, onNavigate, onOpenLink, onQuickCreateNews, onSelectNews, onSelectProgram, onSelectEpisode, onSelectGuest, onSelectTask]);
 
   const recordCount = results.filter((r) => !r.screenNav && RESULT_GROUPS.includes(r.group)).length;
   // «هل تقصد»: only when the records found are few, and only when the correction finds more.
@@ -389,7 +400,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div className="p-2 overflow-y-auto overscroll-contain min-h-0 flex-1">
           {!query.trim() && userId && !visibleResults.some(result => result.group === RECENT_GROUP) && (
             <p role="status" className="px-2 pb-2 text-2xs text-slate-600">
-              {!recentKey || recent.owner !== recentKey ? 'جارٍ التحقق من السجلات الأخيرة…' : 'لا توجد سجلات مفتوحة حديثًا في هذه المساحة.'}
+              {!recentKey || recent.owner !== recentKey || recentTasks.checking ? 'جارٍ التحقق من السجلات الأخيرة…' : 'لا توجد سجلات مفتوحة حديثًا في هذه المساحة.'}
             </p>
           )}
           {!query.trim() && visibleResults.length === 0 ? (

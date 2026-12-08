@@ -2,7 +2,7 @@ import { matchingDropboxServiceAccount, nativeDropboxTeamMembers, nativeStorageP
 import { createHash, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import type { AuditLog, User } from '../types';
-import { buildAuthContext, loadRoles, requirePermission } from './auth';
+import { buildAuthContext, currentBusinessActor, loadRoles, requirePermission } from './auth';
 import { ALL_STORAGE_STATIONS, storageDestinationServesStation, storageOf } from '../shared/storage';
 import { requireModule } from './moduleAccess';
 import { stationGroupsOf, stationScope, stationsOf } from '../shared/stations';
@@ -39,6 +39,16 @@ export function destinationDownloadUrl(id: string, folder: string, name: string)
 }
 
 export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
+  const authorizedDestination = (choice: ResumableDestination, req: Request) => {
+    const actor = req.auth;
+    const auth = actor && currentBusinessActor(db, { userId: actor.user.id, sessionId: actor.sessionId });
+    if (!auth) throw new UploadError(401, 'جلسة الرفع غير متاحة');
+    const destination = requireDestination(db, auth, choice.id, true);
+    if (destinationBinding(destination) !== choice.binding) {
+      throw new UploadError(409, 'تغيّرت وجهة الرفع. ابدأ رفع الملف إلى الوجهة الجديدة.');
+    }
+    return { destination, auth };
+  };
   return {
     choose(req: Request): ResumableDestination | undefined {
       const choice = req.body?.destination;
@@ -54,13 +64,13 @@ export function destinationUploadHooks(db: NewsroomDatabase, audit: Audit) {
       }
       return { id: d.id, folder, binding, ...(folder !== requestedFolder && { requestedFolder }) };
     },
+    authorize: authorizedDestination,
     async complete(choice: ResumableDestination, req: Request, record: import('./db').UploadRecord, localFile: string, registerInLibrary: boolean) {
-      const d = requireDestination(db, req.auth!, choice.id, true);
-      if (destinationBinding(d) !== choice.binding) throw new UploadError(409, 'تغيّرت وجهة الرفع. ابدأ رفع الملف إلى الوجهة الجديدة.');
+      const { destination: d, auth } = authorizedDestination(choice, req);
       const name = await (registerInLibrary ? commitManagedMedia(db, d, choice.folder, localFile, record)
         : uploadToDestination(d, choice.folder, localFile, record.originalName, db));
-      audit(req.auth!.user, 'STORAGE_FILE_UPLOAD', destinationAuditEntity, d.id, 'INFO', activityName(choice.folder, name), req.ip);
-      return { stationId: d.stationId === ALL_STORAGE_STATIONS ? req.auth!.user.stationId : d.stationId, url: destinationDownloadUrl(d.id, choice.folder, name), name, location: mediaDestinationPlace(db, d, choice.folder, name) };
+      audit(auth.user, 'STORAGE_FILE_UPLOAD', destinationAuditEntity, d.id, 'INFO', activityName(choice.folder, name), req.ip);
+      return { stationId: d.stationId === ALL_STORAGE_STATIONS ? auth.user.stationId : d.stationId, url: destinationDownloadUrl(d.id, choice.folder, name), name, location: mediaDestinationPlace(db, d, choice.folder, name) };
     },
   };
 }

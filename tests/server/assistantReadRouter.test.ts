@@ -177,3 +177,72 @@ it("advertises availability only to authenticated users on an enabled server", a
 		close();
 	}
 });
+
+it("binds a scoped assistant response to the current actor/database and rechecks record access after an Arabic preview", async () => {
+	const { app, db, close } = await createTestServer({
+		WORKSPACE_ASSISTANT_ENABLED: "true",
+	});
+	try {
+		const editor = await loginAgent(app, "editor@akhbar.tv");
+		const actor = (await editor.get("/api/v1/auth/me")).body.user;
+		const id = "assistant-r12-shift-preview";
+		const publishedAt = "2026-12-07T23:59:59.125+02:00";
+		db.writeRow(
+			"shiftHandovers",
+			id,
+			{
+				id,
+				state: "PUBLISHED",
+				departmentId: "newsroom",
+				title: "تسليم الوردية",
+				note: "ملاحظات عربية محمية",
+				recipientDate: "2026-12-08",
+				recipientShift: "EVENING",
+				publishedAt,
+				references: [],
+			},
+			0,
+			null,
+		);
+		const body = { question: "لَخِّصْ تسليمَ الوردية؟", handoverId: id };
+		const rev = db.currentRev();
+		const scoped = (actorId = actor.id, database = db.dbId, handoverId = id) =>
+			withWeb(editor, { ...body, handoverId })
+				.set("X-NRCS-Assistant-Actor", actorId)
+				.set("X-NRCS-Assistant-Database", database);
+		const mismatched = await scoped(actor.id, "archived-copy").expect(409);
+		expect(mismatched.body).not.toHaveProperty("data");
+		await scoped("another-employee").expect(409);
+		const first = await scoped().expect(200);
+		expect(first.body).toMatchObject({
+			scope: { userId: actor.id, dbId: db.dbId },
+			data: {
+				kind: "handover-summary",
+				source: {
+					title: "تسليم الوردية",
+					path: "/roster/handover/" + id,
+					note: "ملاحظات عربية محمية",
+					publishedAt: "2026-12-07T21:59:59.125Z",
+				},
+			},
+		});
+		expect(db.currentRev()).toBe(rev);
+		const row = db.getRow("users", actor.id)!;
+		db.writeRow(
+			"users",
+			row.id,
+			{ ...row.d, customPermissions: ["!handover.view"] },
+			row.p,
+			null,
+		);
+		const revoked = await scoped().expect(404);
+		const unavailable = await scoped(actor.id, db.dbId, "guessed-shift").expect(
+			404,
+		);
+		expect(revoked.body).toEqual(unavailable.body);
+		expect(JSON.stringify(revoked.body)).not.toContain("ملاحظات عربية محمية");
+		expect(db.listCollection("handoverReceipts")).toEqual([]);
+	} finally {
+		close();
+	}
+});

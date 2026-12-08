@@ -17,6 +17,7 @@ import { APP_VERSION } from '../shared/releaseVersion';
 import { correctionTarget, NewsCorrectionError } from './newsCorrections';
 import { shiftHandoverRouter } from './shiftHandovers';
 import { shiftHandoverTransferRouter } from './shiftHandoverTransfer';
+import { newsDraftUndoRouter } from './newsDraftUndo';
 import { acknowledgeAssignmentNotice } from './notificationAcknowledgment';
 import express, { NextFunction, Request, Response } from 'express';
 import compression from 'compression';
@@ -550,6 +551,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ rows: db.listCollection('savedNewsFilters').filter(row => row.d?.ownerId === req.auth!.user.id) });
   });
   app.use('/api/v1/shift-handovers', shiftHandoverTransferRouter(sync));
+  app.use('/api/v1/news', newsDraftUndoRouter(sync));
   app.use('/api/v1/shift-handovers', shiftHandoverRouter(db, () => changeBus.emit('rev', db.currentRev())));
   // Capability discovery is inert even when answers are disabled.
   app.get('/api/v1/workspace-assistant', requireAuth, (_req, res) => {

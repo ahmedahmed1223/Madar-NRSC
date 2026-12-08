@@ -48,7 +48,24 @@ export function assistantReadRouter(
 				});
 				return;
 			}
-			const data = answerMadarAssistant(db, sync, req.auth!, request.data);
+			const auth = req.auth!;
+			const userId = req.get("X-NRCS-Assistant-Actor");
+			const dbId = req.get("X-NRCS-Assistant-Database");
+			const scope =
+				userId !== undefined || dbId !== undefined
+					? { userId: auth.user.id, dbId: db.dbId }
+					: undefined;
+			if (scope && (scope.userId !== userId || scope.dbId !== dbId)) {
+				res
+					.status(409)
+					.json({
+						success: false,
+						code: "ASSISTANT_SCOPE_CHANGED",
+						error: "تغيّر نطاق مساحة العمل",
+					});
+				return;
+			}
+			const data = answerMadarAssistant(db, sync, auth, request.data);
 			if (data.kind === "unavailable") {
 				res.status(data.intent === "my-tasks-today" ? 403 : 404).json({
 					success: false,
@@ -57,7 +74,7 @@ export function assistantReadRouter(
 				});
 				return;
 			}
-			res.json({ success: true, data });
+			res.json({ success: true, data, ...(scope ? { scope } : {}) });
 		},
 	);
 	return router;

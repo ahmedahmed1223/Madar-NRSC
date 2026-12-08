@@ -1,0 +1,106 @@
+import { randomUUID } from 'node:crypto';
+import type request from 'supertest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createTestServer, loginAgent } from '../helpers';
+
+const web = { 'X-NRCS-Client': 'web' };
+let server: Awaited<ReturnType<typeof createTestServer>>;
+beforeEach(async () => {
+  vi.stubEnv('MADAR_NEWS_DRAFT_UNDO', '1');
+  server = await createTestServer();
+});
+afterEach(() => { server.close(); vi.unstubAllEnvs(); });
+
+const endpoint = (id: string) => '/api/v1/news/' + id + '/undo-draft-title';
+const undo = (agent: request.Agent, id: string, expectedRevision: number, sourceRevision: number, requestId = randomUUID()) =>
+  agent.post(endpoint(id)).set(web).send({ expectedRevision, sourceRevision, requestId });
+async function save(agent: request.Agent, id: string, data: object, baseV?: number) {
+  const response = await agent.post('/api/v1/data/sync').set(web).send({
+    ops: [{ c: 'news', op: 'upsert', id, baseV, d: data }],
+  });
+  expect(response.body.results[0]).toMatchObject({ ok: true });
+  return server.db.getRow('news', id)!;
+}
+async function seed(agent: request.Agent) {
+  const id = 'undo-' + randomUUID();
+  const previous = await save(agent, id, { id, title: 'عنوان قبل التعديل', shortTitle: 'عنوان مختصر', slug: id, content: '<p>نص ثابت</p>',
+    summary: '', mainImageUrl: '', sourceId: '', categoryId: 'cat-1', status: 'DRAFT', priority: 'NORMAL', keywords: [], authorId: 'usr-3' });
+  const current = await save(agent, id, { ...previous.d, title: 'عنوان بعد التعديل' }, previous.v);
+  return { id, previous, current };
+}
+const audits = (id: string) => server.db.listCollection('auditLogs').filter(row =>
+  row.d.actionType === 'NEWS_DRAFT_TITLE_UNDONE' && row.d.targetId === id);
+
+it('compensates the caller’s exact title-only edit with one visible revision and immutable audit after a lost response', async () => {
+  const actor = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const { id, previous, current } = await seed(actor);
+  const notifications = server.db.listCollection('notifications');
+  const requestId = randomUUID();
+  const reply = await undo(actor, id, current.v, previous.v, requestId);
+  expect(reply.status).toBe(200);
+  const restored = server.db.getRow('news', id)!;
+  expect(restored.d).toEqual({ ...current.d, title: previous.d.title, updatedAt: restored.d.updatedAt });
+  expect(restored.v).toBe(current.v + 1);
+  expect(await undo(actor, id, current.v, previous.v, requestId).then(response => response.body)).toEqual(reply.body);
+  expect(server.db.getRow('news', id)!.v).toBe(restored.v);
+  expect((await undo(actor, id, restored.v, current.v)).status).toBe(409);
+  expect(server.db.listHistory('news', id).map(row => [row.version, row.data.title])).toEqual([
+    [current.v, current.d.title], [previous.v, previous.d.title],
+  ]);
+  expect(audits(id)).toHaveLength(1);
+  expect(audits(id)[0].d).toMatchObject({ targetId: id, userId: 'usr-3' });
+  expect(audits(id)[0].d.details).toContain('1 → 2 → 3');
+  expect(server.db.listCollection('notifications')).toEqual(notifications);
+  const alter = await actor.post('/api/v1/data/sync').set(web).send({ ops: [{
+    c: 'auditLogs', op: 'delete', id: audits(id)[0].id,
+  }] });
+  expect(alter.body.results[0]).toMatchObject({ ok: false });
+  expect(audits(id)).toHaveLength(1);
+});
+
+it('refuses linked drafts, active foreign locks and elapsed reversal windows without audit or mutation', async () => {
+  const author = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const linked = await seed(author);
+  server.db.writeRow('bulletinStories', 'linked-undo-fixture', { id: 'linked-undo-fixture', newsId: linked.id, status: 'DRAFT' }, 0, null);
+  expect((await undo(author, linked.id, linked.current.v, linked.previous.v)).status).toBe(409);
+
+  const locked = await seed(author);
+  const lockId = 'news:' + locked.id;
+  server.db.writeRow('editLocks', lockId, { id: lockId, collection: 'news', entityId: locked.id,
+    userId: 'usr-1', expiresAt: new Date(Date.now() + 60_000).toISOString() }, 0, null);
+  expect((await undo(author, locked.id, locked.current.v, locked.previous.v)).status).toBe(409);
+
+  const expired = await seed(author);
+  const now = Date.now();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(now + 11 * 60_000);
+  try { expect((await undo(author, expired.id, expired.current.v, expired.previous.v)).status).toBe(409); }
+  finally { vi.useRealTimers(); }
+  for (const fixture of [linked, locked, expired]) {
+    expect(server.db.getRow('news', fixture.id)!.v).toBe(fixture.current.v);
+    expect(audits(fixture.id)).toHaveLength(0);
+  }
+});
+
+it('denies disabled, non-owner/revoked, stale and mixed dependent changes', async () => {
+  const author = await loginAgent(server.app, 'journalist@akhbar.tv');
+  const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+  const { id, previous, current } = await seed(author);
+  const requestId = randomUUID();
+  vi.stubEnv('MADAR_NEWS_DRAFT_UNDO', '0');
+  expect((await undo(author, id, current.v, previous.v, requestId)).status).toBe(404);
+  vi.stubEnv('MADAR_NEWS_DRAFT_UNDO', '1');
+  expect([403, 404]).toContain((await undo(admin, id, current.v, previous.v)).status);
+  const next = await save(author, id, { ...current.d, title: 'عنوان ثالث', content: '<p>تعديل آخر</p>' }, current.v);
+  expect((await undo(author, id, current.v, previous.v, requestId)).status).toBe(409);
+  expect((await undo(author, id, next.v, current.v)).status).toBe(409);
+  expect(server.db.getRow('news', id)!.v).toBe(next.v);
+  expect(audits(id)).toHaveLength(0);
+
+  const safe = await seed(author);
+  expect((await undo(author, safe.id, safe.current.v, safe.previous.v, requestId)).status).toBe(200);
+  const settings = server.db.getRow('settings', 'singleton')!;
+  server.db.writeRow('settings', settings.id, { ...settings.d, moduleAccess: { news: { mode: 'disabled' } } }, settings.p, null);
+  expect([403, 404]).toContain((await undo(author, safe.id, safe.current.v, safe.previous.v, requestId)).status);
+  expect(audits(safe.id)).toHaveLength(1);
+});

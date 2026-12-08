@@ -42,11 +42,13 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
 }) {
   const [state, setState] = useState<OfflinePersonalWorkspace>();
   const [error, setError] = useState('');
+  const [noteRefreshPending, setNoteRefreshPending] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [rosterRevision, refreshRoster] = useState(0);
   const [refresh, requestRefresh] = useState(0);
   const [noteFocus, setNoteFocus] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const retryNoteRefresh = useRef(false);
   const lastRosterRefresh = useRef(0);
   const lastPersonalRefresh = useRef(0);
   const hasWaiting = useRef(false);
@@ -81,9 +83,15 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
       inFlight.current = true;
       setSyncing(true);
       try {
-        const result = await syncOfflinePersonalWorkspace(vault, AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]));
+        const result = await syncOfflinePersonalWorkspace(
+          vault, AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]), retryNoteRefresh.current,
+        );
         if (controller.signal.aborted) return;
         setState(result);
+        if (result.onlineNotesReady !== undefined) {
+          setNoteRefreshPending(!result.onlineNotesReady);
+          retryNoteRefresh.current = !result.onlineNotesReady;
+        }
         setError('');
         lastPersonalRefresh.current = Date.now();
         if (result.snapshot?.roster && Date.now() - lastRosterRefresh.current > 300_000) {
@@ -133,6 +141,9 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
   if (tab === 'achievements') return withDock();
   const notices = <>
     {error && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{error}</p>}
+    {noteRefreshPending && <p role="status" className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700">
+      حُفظت الملاحظات على الخادم، لكن لم يتأكد تحديث «ملاحظاتي». أعد المحاولة من تبويب «المزامنة» دون إعادة إنشاء الملاحظة.
+    </p>}
     {syncing && visible && <p role="status" className="text-sm text-slate-600">جارٍ مزامنة البيانات الشخصية…</p>}
   </>;
 
@@ -146,7 +157,7 @@ export function OfflinePersonalPanel({ vault, tab, canSync, isOnline, visible, o
   if (tab === 'sync') return withDock(<section className="grid gap-3" aria-labelledby="offline-sync-title">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="offline-sync-title" className="font-bold">مزامنة البيانات الشخصية</h2>
-      <button type="button" className={action} disabled={!canSync || !isOnline || syncing} onClick={() => requestRefresh(value => value + 1)}>المزامنة الآن</button>
+      <button type="button" className={action} disabled={!canSync || !isOnline || syncing} onClick={() => { retryNoteRefresh.current = true; requestRefresh(value => value + 1); }}>المزامنة الآن</button>
     </div>
     {notices}
     <p className="text-sm">{state.updatedAt

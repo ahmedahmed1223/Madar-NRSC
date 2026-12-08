@@ -32,6 +32,10 @@ for (const width of [390, 1440])
 				return route.fulfill({
 					json: {
 						success: true,
+						scope: {
+							userId: route.request().headers()["x-nrcs-assistant-actor"],
+							dbId: route.request().headers()["x-nrcs-assistant-database"],
+						},
 						data: {
 							kind: "my-tasks-today",
 							day: "2026-12-08",
@@ -138,6 +142,10 @@ test("reports unavailable source, empty results, lost connection and late disabl
 			return route.fulfill({
 				json: {
 					success: true,
+					scope: {
+						userId: route.request().headers()["x-nrcs-assistant-actor"],
+						dbId: route.request().headers()["x-nrcs-assistant-database"],
+					},
 					data: {
 						kind: "my-tasks-today",
 						day: "2026-12-08",
@@ -215,6 +223,10 @@ test("only a loaded published handover supplies the contextual question", async 
 			return route.fulfill({
 				json: {
 					success: true,
+					scope: {
+						userId: route.request().headers()["x-nrcs-assistant-actor"],
+						dbId: route.request().headers()["x-nrcs-assistant-database"],
+					},
 					data: {
 						kind: "handover-summary",
 						source: {
@@ -285,6 +297,10 @@ for (const width of [390, 1440])
 					return route.fulfill({
 						json: {
 							success: true,
+							scope: {
+								userId: route.request().headers()["x-nrcs-assistant-actor"],
+								dbId: route.request().headers()["x-nrcs-assistant-database"],
+							},
 							data: {
 								kind: "bulletin-readiness",
 								source: {
@@ -364,3 +380,85 @@ for (const width of [390, 1440])
 			await close();
 		}
 	});
+
+test("clears rendered assistant evidence on a real authorization revision", async ({
+	browser,
+}) => {
+	test.skip(
+		process.env.WORKSPACE_ASSISTANT_ENABLED !== "true",
+		"Requires the isolated enabled assistant fixture.",
+	);
+	const session = await signIn(browser, "admin@akhbar.tv", {
+		serviceWorkers: "block",
+	});
+	const { page } = session;
+	const headers = { "X-NRCS-Client": "web" };
+	const taskId = "assistant-current-scope-fixture-task";
+	const title = "عنوان المهمة قبل سحب الإسناد";
+	const read = async () =>
+		(await (await page.request.get("/api/v1/data")).json()).collections;
+	const save = async (ops: object[]) => {
+		const response = await page.request.post("/api/v1/data/sync", {
+			headers,
+			data: { ops },
+		});
+		const result = (await response.json()).results[0];
+		expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+	};
+	try {
+		const actor = (await (await page.request.get("/api/v1/auth/me")).json())
+			.user;
+		await save([
+			{
+				c: "tasks",
+				id: taskId,
+				op: "upsert",
+				d: {
+					id: taskId,
+					title,
+					assigneeId: actor.id,
+					status: "TODO",
+					priority: "NORMAL",
+					dueDate: "2000-01-01",
+				},
+			},
+		]);
+		await page.reload();
+		await page.getByRole("button", { name, exact: true }).click();
+		const panel = page.getByRole("region", { name });
+		const ask = panel.getByRole("button", { name: "مهامي اليوم", exact: true });
+		await ask.click();
+		await expect(
+			panel.getByRole("link", { name: title, exact: true }),
+		).toHaveAttribute("href", "/tasks/" + taskId);
+		await expect(panel.locator("time").first()).toHaveAttribute(
+			"datetime",
+			/Z$/,
+		);
+		const record = (await read()).tasks.find(
+			(row: { id: string }) => row.id === taskId,
+		);
+		await save([
+			{
+				c: "tasks",
+				id: taskId,
+				op: "upsert",
+				baseV: record.v,
+				d: { ...record.d, assigneeId: "usr-3" },
+			},
+		]);
+		await expect(
+			panel.getByRole("link", { name: title, exact: true }),
+		).toHaveCount(0);
+		await expect(panel.getByRole("alert")).toContainText("اطلب الإجابة مجددًا");
+		await ask.click();
+		await expect(panel.getByRole("status")).toContainText(
+			"أصبحت النتيجة متاحة",
+		);
+		await expect(
+			panel.getByRole("link", { name: title, exact: true }),
+		).toHaveCount(0);
+	} finally {
+		await session.close();
+	}
+});

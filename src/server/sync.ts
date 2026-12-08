@@ -684,10 +684,17 @@ export class SyncService {
    * Apply a batch of writes. Each op is validated and authorized independently and
    * runs in its own transaction; one rejected op never blocks the others.
    */
-  apply(auth: AuthContext, ops: SyncOp[], ip?: string, publish = true): SyncOpResult[] {
+  apply(auth: AuthContext, ops: SyncOp[], ip?: string, publish = true, sqliteTaskReceipts = false): SyncOpResult[] {
     const beforeRevision = publish ? this.db.currentRev() : 0;
     const results = ops.map((op): SyncOpResult => {
-      const result = this.applyOne(auth, op, ip);
+      // HTTP SQLite task retries need the same transactional write + receipt path as
+      // PostgreSQL. Legacy/non-task operations keep their existing batch behavior.
+      const result = sqliteTaskReceipts && op?.c === 'tasks' && op.op === 'upsert' && syncReceiptKey(auth.user.id, op)
+        ? executeBusiness(this.db, this, {
+          actor: { userId: auth.user.id, sessionId: auth.sessionId, ip },
+          command: { kind: 'sync', input: { op } },
+        }).result
+        : this.applyOne(auth, op, ip);
       if (result.ok && ['settings', 'roles', 'users'].includes(op.c)) auth = buildAuthContext(this.db, this.db.getRow('users', auth.user.id)?.d || auth.user, auth.sessionId);
       if (result.ok === false && result.current && !this.visible(auth, result.current)) {
         return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
@@ -730,7 +737,7 @@ export class SyncService {
   }
 
   applyFromRequest(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] | Promise<SyncOpResult[]> {
-    if (this.db.engine !== 'postgresql') return this.apply(auth, ops, ip);
+    if (this.db.engine !== 'postgresql') return this.apply(auth, ops, ip, true, true);
     if (this.pendingPrivateWrites >= 96) throw new DatabaseMaintenanceBusy('Private workspace writer is busy');
     this.pendingPrivateWrites++;
     const result = this.db.maintenance.background(async () => {

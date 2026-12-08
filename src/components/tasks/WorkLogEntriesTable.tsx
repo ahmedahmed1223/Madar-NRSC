@@ -302,7 +302,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
       <caption className="sr-only">سجل الإنجازات والأعمال المنجزة</caption>
       <thead className="border-y border-slate-200 bg-slate-50 text-xs text-slate-700">
         <tr>
-          <th scope="col" className="px-3 py-3 text-start sm:px-5" aria-label="العمل">العمل<TableSizeGrip axis="column" id="title" label="العمل" min={150} /></th>
+          <th scope="col" className="px-3 py-3 text-start sm:px-5" aria-label="العمل">العمل<TableSizeGrip axis="column" id="title" label="العمل" min={150} compactTouch /></th>
           <th scope="col" className={wide + ' w-32 text-start'} aria-label="النوع">النوع<TableSizeGrip axis="column" id="kind" label="النوع" /></th>
           <th scope="col" className={wide + ' w-32 text-start'} aria-label="الحالة">الحالة<TableColumnFilter label="حالة الإنجاز" value={status} all="" allLabel="كل الحالات"
             options={statusOptions} onChange={changeStatus} />

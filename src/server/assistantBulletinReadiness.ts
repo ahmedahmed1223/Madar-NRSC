@@ -1,3 +1,4 @@
+import { assistantSourceDate } from "../shared/assistantSourceTime";
 import {
 	airStories,
 	type Bulletin,
@@ -115,6 +116,7 @@ export function answerBulletinReadiness(
 		kind: intent,
 		source: {
 			path: `/bulletins/${encodeURIComponent(id)}#bulletin-readiness`,
+			...assistantSourceDate("updatedAt", bulletin.updatedAt),
 			title:
 				typeof bulletin.title === "string" && bulletin.title.trim()
 					? bulletin.title

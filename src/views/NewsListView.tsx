@@ -734,7 +734,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
                 <th className="w-13 px-1 text-center sm:w-10 sm:px-3 sm:py-3.5">
                   <span className="sr-only">التحديد</span>
                 </th>
-                <SortTh className={splitPreview ? 'px-2 sm:py-3.5' : 'px-2 sm:min-w-[14rem] sm:px-4 sm:py-3.5 xl:min-w-[16rem]'} label="عنوان الخبر والموضوع" sortKey="title" sizeControl={<TableSizeGrip axis="column" id="title" label="عنوان الخبر والموضوع" min={160} />} sort={sort} onSort={toggleSort} />
+                <SortTh className={splitPreview ? 'px-2 sm:py-3.5' : 'px-2 sm:min-w-[14rem] sm:px-4 sm:py-3.5 xl:min-w-[16rem]'} label="عنوان الخبر والموضوع" sortKey="title" compactTouchSort sizeControl={<TableSizeGrip axis="column" id="title" label="عنوان الخبر والموضوع" min={160} compactTouch="start" />} sort={sort} onSort={toggleSort} />
                 {!splitPreview && showColumn('category') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="القسم" sortKey="category" sizeControl={<TableSizeGrip axis="column" id="category" label="القسم" />} sort={sort} onSort={toggleSort} />}
                 {!splitPreview && showColumn('priority') && <SortTh className="py-3.5 px-3 whitespace-nowrap hidden xl:table-cell" label="الأولوية" sortKey="priority" sizeControl={<>
                     <TableColumnFilter label="أولوية الخبر" value={selectedPriority} allLabel="جميع الأولويات" options={newsPriorityFilterOptions} onChange={setSelectedPriority} />

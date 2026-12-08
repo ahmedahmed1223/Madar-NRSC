@@ -77,3 +77,75 @@ test('personal tasks and pinned notes survive offline reopening and sync once wi
     await context.close();
   }
 });
+
+test('a new offline note appears in online My Notes after a confirmed write even without realtime updates', async ({ browser }) => {
+  const employee = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 800 } });
+  const { page } = employee;
+  const context = page.context();
+  const title = 'ملاحظة جديدة دون اتصال · فحص العودة';
+  const body = 'محتوى تجريبي لا يخص أي مستخدم';
+  const workspace = page.getByRole('dialog', { name: 'مساحة العمل دون اتصال', exact: true });
+  const choose = (tab: string) => workspace.getByRole('combobox', { name: 'أقسام العمل دون اتصال', exact: true }).selectOption(tab);
+  const posts: string[] = [];
+  let committedId: string | undefined;
+  let refreshAfterCommit = 0;
+  try {
+    await page.addInitScript(() => {
+      // Leave the HTTP workspace intact and make SSE unable to deliver an update.
+      class SilentEventSource extends EventTarget {
+        readonly readyState = 1;
+        close() {}
+      }
+      Object.defineProperty(window, 'EventSource', { configurable: true, value: SilentEventSource });
+    });
+    await page.route('**/api/v1/data/changes?**', route => {
+      if (committedId) refreshAfterCommit++;
+      return route.continue();
+    });
+    await page.route('**/api/v1/data/sync', async route => {
+      const input = route.request().postDataJSON();
+      const note = input.offlineWorkspace && input.ops?.find((op: { c: string; d?: { title: string } }) =>
+        op.c === 'personalNotes' && op.d?.title === title);
+      if (!note) return route.continue();
+      posts.push(note.id);
+      const response = await route.fetch();
+      const result = (await response.json()).results[0];
+      committedId = result.ok ? result.row.id : undefined;
+      await route.fulfill({ response });
+    });
+    await page.goto('/personal-notes');
+    await expect(page.getByRole('status').filter({ hasText: 'بيانات العمل جاهزة على هذا الجهاز' })).toBeVisible();
+    await page.getByRole('button', { name: 'مساحة العمل دون اتصال', exact: true }).click();
+    await choose('notes');
+    await context.setOffline(true);
+    await workspace.getByRole('button', { name: 'ملاحظة جديدة', exact: true }).click();
+    await page.getByLabel('العنوان', { exact: true }).fill(title, { timeout: 5_000 });
+    await page.getByLabel('نص الملاحظة').fill(body);
+    await page.getByRole('button', { name: 'حفظ الملاحظة', exact: true }).click();
+    await expect(workspace.getByRole('button', { name: title, exact: true })).toBeVisible();
+    expect(posts).toEqual([]);
+    await context.setOffline(false);
+    await choose('sync');
+    await expect(workspace.getByText('لا توجد تغييرات شخصية تنتظر المزامنة.')).toBeVisible({ timeout: 10_000 });
+    await expect.poll(() => committedId).toBeTruthy();
+    await expect.poll(() => refreshAfterCommit).toBeGreaterThan(0);
+    await workspace.getByRole('button', { name: 'العودة إلى مدار', exact: true }).click();
+    const note = page.getByRole('button', { name: title, exact: true });
+    await expect(note).toHaveCount(1, { timeout: 6_000 });
+    await expect(note).toBeVisible();
+    await page.getByRole('button', { name: 'مساحة العمل دون اتصال', exact: true }).click();
+    await choose('sync');
+    await workspace.getByRole('button', { name: 'المزامنة الآن', exact: true }).click();
+    await expect(workspace.getByText('لا توجد تغييرات شخصية تنتظر المزامنة.')).toBeVisible();
+    await workspace.getByRole('button', { name: 'العودة إلى مدار', exact: true }).click();
+    await note.click();
+    await expect(page.getByLabel('نص الملاحظة')).toHaveValue(body);
+    const server = await (await page.request.get('/api/v1/data/personal-workspace')).json();
+    expect(server.collections.personalNotes.filter((row: { id: string; d: { title: string } }) => row.d.title === title))
+      .toEqual([expect.objectContaining({ id: committedId, v: 1, d: expect.objectContaining({ body }) })]);
+    expect(posts).toEqual([committedId]);
+  } finally {
+    await context.setOffline(false).catch(() => {});
+    await context.close().catch(() => {});
+  }
+});

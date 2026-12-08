@@ -66,7 +66,13 @@ it("answers in station time and returns only the signed-in employee’s eligible
 				-100,
 				null,
 			);
-		task("assistant-overdue", "2026-12-07T15:00:00Z");
+		task("assistant-overdue", "2026-12-07T15:00:00Z", {
+			createdAt: "2026-12-06T14:00:00Z",
+			editHistory: [
+				{ at: "2026-12-07T17:00:00.125+02:00", reason: "private edit note" },
+			],
+			statusHistory: [{ at: "2026-12-07T15:05:00+00:00" }],
+		});
 		task("assistant-today", "2026-12-08");
 		task("assistant-tomorrow", "2026-12-09");
 		task("assistant-closed", "2026-12-08", { status: "COMPLETED" });
@@ -84,6 +90,7 @@ it("answers in station time and returns only the signed-in employee’s eligible
 					id: "assistant-overdue",
 					when: "overdue",
 					path: "/tasks/assistant-overdue",
+					recordedAt: "2026-12-07T15:05:00.000Z",
 				},
 				{
 					id: "assistant-today",
@@ -93,7 +100,7 @@ it("answers in station time and returns only the signed-in employee’s eligible
 			],
 		});
 		expect(JSON.stringify(answer)).not.toMatch(
-			/not returned|assistant-other|assistant-closed|assistant-deleted|assistant-tomorrow/,
+			/not returned|private edit note|assistant-other|assistant-closed|assistant-deleted|assistant-tomorrow/,
 		);
 		expect(db.currentRev()).toBe(rev);
 	} finally {

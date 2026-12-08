@@ -680,6 +680,91 @@
       "id": "T08-opt-in-transfer-server-only",
       "workingStatus": "staging",
       "acceptanceEvidence": null
+    },
+    {
+      "id": "T08-scoped-discovery-explicit-consent-ui",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T06-partial-review-return-immutable-revision",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T09-request-episode-binding-offline-eviction",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "A05-draft-restoration-physical-workspace-binding",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "A03-A06-inert-shadow-receipt-proof",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "worklog-status-charts",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "offline-personal-note-runtime-reconcile",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "offline-tasks-achievements-reconnect",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "offline-field-roster-existing-capabilities",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "offline-all-actions-capability-inventory",
+      "workingStatus": "open",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "table-column-resize-mouse-touch",
+      "workingStatus": "open",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "F04-F06-current-revalidation",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "I-assistant-read-source-workspace",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "W13-optional-draft-title-compensation",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "G03-recent-task-read-and-open-authorization",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "table-column-resize-news-and-worklog-slice",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "offline-existing-task-edit-exact-replay",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
     }
   ],
   "requiredCaseGroups": [
