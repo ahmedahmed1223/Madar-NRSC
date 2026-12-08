@@ -23,7 +23,7 @@ type TextMode = typeof TEXT_MODES[number]['id'];
 type PlanningMode = typeof PLANNING_MODES[number]['id'];
 type Mode = TextMode | PlanningMode;
 type Provider = 'gemini' | 'openai' | 'openrouter';
-type Budget = { limit: number; remaining: number; resetsAt: string };
+type Budget = { limit: number; remaining: number; resetsAt: string; blocked?: 'unverified-ledger' };
 type ProviderStatus = { defaultProvider: Provider | null; providers: { id: Provider; model: string }[]; budget?: Budget };
 type Suggestion = { title: string; reason: string };
 type Result =
@@ -76,6 +76,7 @@ function OpenCopilot({
 }: Omit<Props, 'isOpen'>) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [status, setStatus] = useState<ProviderStatus | null>(null);
+  const [budgetCheckFailed, setBudgetCheckFailed] = useState(false);
   const [statusError, setStatusError] = useState(false);
   const [reload, setReload] = useState(0);
   const [provider, setProvider] = useState<Provider | ''>('');
@@ -98,15 +99,17 @@ function OpenCopilot({
   const planning = isPlanning(mode);
   const localProofreading = localOnly && mode === 'PROOFREAD';
   const canSendExternally = !localOnly && !!provider;
-  const budgetExhausted = canSendExternally && status?.budget?.remaining === 0;
+  const externalBudgetBlocked = canSendExternally && (budgetCheckFailed || status?.budget?.blocked === 'unverified-ledger');
+  const budgetExhausted = canSendExternally && status?.budget?.remaining === 0 && !externalBudgetBlocked;
   const validInput = planning ? !!(brief.trim() || briefTitle.trim()) : mode === 'PROOFREAD'
     ? !!plainText(currentContent) : !!(currentTitle.trim() || currentSummary.trim() || plainText(currentContent));
-  const canGenerate = validInput && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted;
+  const canGenerate = validInput && (localOnly || !!status) && (!planning || canSendExternally) && !budgetExhausted && !externalBudgetBlocked;
 
   useEffect(() => {
     const abort = new AbortController();
     setStatusError(false);
     setStatus(null);
+    setBudgetCheckFailed(false);
     void apiFetch<ProviderStatus>('/api/v1/ai/status', { signal: abort.signal }).then(data => {
       if (abort.signal.aborted) return;
       setStatus(data);
@@ -152,6 +155,10 @@ function OpenCopilot({
       setResult(response.data);
     } catch (cause) {
       if (!controller.signal.aborted) {
+        if (cause instanceof ApiError && cause.code === 'AI_BUDGET_UNVERIFIED') {
+          setBudgetCheckFailed(true);
+          return;
+        }
         if (cause instanceof ApiError && cause.code === 'AI_DAILY_BUDGET') {
           setStatus(current => current?.budget ? { ...current, budget: { ...current.budget, remaining: 0 } } : current);
         }
@@ -212,7 +219,10 @@ function OpenCopilot({
         <button type="button" className={control} onClick={() => setReload(value => value + 1)}>إعادة المحاولة</button>
       </div>}
       {!localProofreading && !status && !statusError && <p role="status" className="text-sm text-slate-600">جارٍ تحميل المزوّدين…</p>}
-      {canSendExternally && status?.budget && <p role="status" className="text-xs text-slate-600">
+      {externalBudgetBlocked ? <p role="status" className="text-sm text-amber-800">
+        تعذّر التحقق من رصيد المساعد. راجع مسؤول النظام.
+        {!planningOnly && ' يمكنك متابعة التدقيق محليًا.'}
+      </p> : canSendExternally && status?.budget && <p role="status" className="text-xs text-slate-600">
         طلبات هذا الحساب المتبقية اليوم: <b>{status.budget.remaining} من {status.budget.limit}</b>. يتجدد الحد عند منتصف الليل بالتوقيت العالمي.
       </p>}
       {planning ? <>
@@ -242,7 +252,7 @@ function OpenCopilot({
             onChange={event => { setInstruction(event.target.value); clearResult(); }} placeholder="مثلاً اختصر الجمل الطويلة" />
         </label>
       </div>}
-      {canSendExternally && provider && <p className="text-xs text-slate-700">
+      {canSendExternally && !externalBudgetBlocked && provider && <p className="text-xs text-slate-700">
         عند التوليد يُرسل إلى {PROVIDER_NAMES[provider]} {planning ? 'عنوان الموضوع والموجز المدخلان.' : mode === 'PROOFREAD'
           ? 'متن الخبر كنص والتوجيه الاختياري.' : mode === 'TV_REWRITE'
             ? 'العنوان والملخص والمتن كنص والنبرة والتوجيه الاختياري.'
