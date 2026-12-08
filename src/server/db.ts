@@ -1020,6 +1020,21 @@ export class NewsroomDatabase {
     return toEntityRow({ ...row, version: Number(row.version) });
   }
 
+  /** Experimental receipt, immediately after the canonical task write in its transaction. */
+  recordTaskBlockedTransition(row: EntityRow, stationId: string, actorId: string, occurredAt: string) {
+    if (!this.transactionDepth || row.c !== 'tasks') throw new Error('Task blocked ledger requires a task write transaction');
+    // The stored task revision, not the database's moving head, is the receipt identity.
+    this.db.prepare(`
+      INSERT INTO task_blocked_ledger(version, task_id, task_version, station_id, actor_id, occurred_at)
+      SELECT rev, id, version, ?, ?, ? FROM entities
+      WHERE collection = 'tasks' AND id = ? AND version = ? AND deleted = 0
+      ON CONFLICT(version) DO NOTHING
+    `).run(stationId, actorId, occurredAt, row.id, row.v);
+    // This bounded ring has no consumer or dispatch. Oldest entries are expendable.
+    this.db.prepare(`DELETE FROM task_blocked_ledger WHERE version <
+      (SELECT version FROM task_blocked_ledger ORDER BY version DESC LIMIT 1 OFFSET 1023)`).run();
+  }
+
   /** Insert or replace a row, bumping its version. Caller handles concurrency checks. */
   writeRow(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
     this.referenceRows.delete(collection);

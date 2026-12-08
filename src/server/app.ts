@@ -152,7 +152,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   const app = express();
   initializeTrashRetention(db);
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
-    config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined);
+    config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined,
+    config.experimentalTaskBlockedLedger);
   const updates = createAppUpdates(config.updates, db);
   const broadcastActive = () => db.listCollection('onAir').some(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(String(row.d?.status)));
   let draining = false;

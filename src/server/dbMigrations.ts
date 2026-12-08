@@ -352,4 +352,14 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     CREATE INDEX idx_work_log_focus_field ON entities (position, id)
       WHERE collection = 'workLogEntries' AND deleted = 0 AND json_type(data, '$.workFocusIds') = 'array';
   ` },
+  { version: 20, sql: `
+    CREATE TABLE task_blocked_ledger (
+      version INTEGER PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      task_version INTEGER NOT NULL,
+      station_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      occurred_at TEXT NOT NULL
+    );
+  ` },
 ];

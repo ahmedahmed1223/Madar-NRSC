@@ -48,6 +48,7 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
       DROP TRIGGER work_log_field_update;
       DROP TRIGGER work_log_field_delete;
       DROP TABLE work_log_field_index;
+      DROP TABLE task_blocked_ledger;
       DROP TRIGGER work_reminders_tombstone;
       DROP TRIGGER work_reminders_delete;
       DROP TABLE work_reminders;
@@ -80,6 +81,10 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
     probe.close();
   }
   const original = fs.readFileSync(source);
+  const historical = new Database(source, { readonly: true, fileMustExist: true });
+  try {
+    expect(historical.prepare("SELECT 1 FROM sqlite_master WHERE name = 'task_blocked_ledger'").get()).toBeUndefined();
+  } finally { historical.close(); }
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
   const rehearsal = await admin.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web').send({ fileName: snapshot.fileName });
   expect(rehearsal.status).toBe(200);
@@ -90,6 +95,7 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
   expect(server.db.getUpload(id)?.remotePrimary).toBeUndefined();
   expect(searchArchive(server.db, '2099-01-01T00:00:00.000Z', 'التجريبي', 10, 0).items.map(row => row.id)).toContain('legacy-index');
   expect(server.db.dueWorkReminders('2099-01-01T00:00:00.000Z')).toEqual([]);
+  expect(server.db['db'].prepare('SELECT * FROM task_blocked_ledger').all()).toEqual([]);
   const indexed = server.db.listWorkLogEntriesWithField('editorial', 'legacy-form', 'note');
   expect(indexed.map(entry => [entry.id, entry.d.values.note, entry.v])).toEqual([['legacy-work', 'بيان محفوظ', 1]]);
   expect(server.db.isHealthy()).toBe(true);

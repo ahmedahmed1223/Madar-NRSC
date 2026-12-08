@@ -64,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     ALLOW_DEMO_IN_PRODUCTION: bool(false),
 
     ENABLE_SQL_CONSOLE: bool(!isProduction),
+    EXPERIMENTAL_TASK_BLOCKED_LEDGER: bool(false),
     ALLOW_DB_RESET: bool(!isProduction),
     SHUTDOWN_GRACE_SECONDS: int(isProduction ? 60 : 10, 5).refine(seconds => seconds <= 3600, 'must be no more than 3600 seconds'),
     BACKUP_INTERVAL_HOURS: int(24, 0),
@@ -168,6 +169,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
 
   return {
     isProduction,
+    experimentalTaskBlockedLedger: !isProduction && c.EXPERIMENTAL_TASK_BLOCKED_LEDGER,
     shutdownGraceMs: c.SHUTDOWN_GRACE_SECONDS * 1000,
     isTest,
     port: c.PORT,

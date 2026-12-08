@@ -3,7 +3,7 @@ import { POSTGRES_PERFORMANCE_MIGRATION } from '../dbPerformanceMigration';
 import { SETTLED_NEWS_STATUSES } from '../../shared/collections';
 import type { PostgresDatabase } from './driver';
 
-export const POSTGRES_SCHEMA_VERSION = 11;
+export const POSTGRES_SCHEMA_VERSION = 12;
 
 // Keep raw payloads and timestamps reversible. SQLite BINARY and PostgreSQL C
 // both compare UTF-8 byte order, which also keeps transfer pagination stable.
@@ -254,6 +254,14 @@ export const POSTGRES_MIGRATIONS = [
     WHERE collection = 'auditLogs' AND deleted = 0;`,
   `CREATE INDEX idx_work_log_focus_field ON entities USING gin ((data::jsonb -> 'workFocusIds') jsonb_path_ops)
     WHERE collection = 'workLogEntries' AND deleted = 0;`,
+  `CREATE TABLE task_blocked_ledger (
+    version BIGINT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    task_version BIGINT NOT NULL,
+    station_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    occurred_at TEXT NOT NULL
+  );`,
 ];
 
 export function initializePostgresSchema(db: PostgresDatabase): void {

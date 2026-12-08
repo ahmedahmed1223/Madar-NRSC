@@ -113,7 +113,7 @@ export function createRevCoalescer(flush: (rev: number, collections?: Collection
 // These rows all carry working content or parent-specific broadcast state.
 
 export class SyncService {
-  constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }) {}
+  constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }, private taskBlockedLedger = false) {}
 
   personalWorkspace(auth: AuthContext) {
     const read = (collection: 'personalTasks' | 'personalNotes') => this.db.listPrivateRecords(collection, auth.user.id)
@@ -731,7 +731,7 @@ export class SyncService {
   }
 
   async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
-    const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia };
+    const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger };
     const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
       : executeBusiness(this.db, this, request);
     if (output.collections.length) changeBus.emit('rev', output.revision, output.collections);
@@ -819,7 +819,7 @@ export class SyncService {
 
   private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false): SyncOpResult {
     return applySyncMutation({
-      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia,
+      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger,
       lookup: this.lookup, listData: this.listData,
       visible: (actor, row, includeTrash) => this.visible(actor, row, includeTrash),
       readableRow: (actor, row) => this.readableRow(actor, row),

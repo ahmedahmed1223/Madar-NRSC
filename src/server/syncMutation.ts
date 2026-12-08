@@ -9,7 +9,7 @@ import { APPEND_ONLY_COLLECTIONS, COLLECTIONS, CollectionName, HISTORY_COLLECTIO
 import { changeBus } from './changeBus';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { canRead, POLICIES, WriteKind } from './policy';
+import { canRead, POLICIES, stationBindingVisible, WriteKind } from './policy';
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
 import { preparePersonalTask } from '../shared/personalTasks';
 import { sanitizeWorkSections } from '../shared/workContext';
@@ -54,6 +54,7 @@ export interface SyncMutationContext {
   db: NewsroomDatabase;
   dataDir: string;
   autoMedia?: { video: boolean };
+  taskBlockedLedger?: boolean;
   lookup: (collection: CollectionName, id: string) => any;
   listData: (collection: CollectionName) => any[];
   visible: (auth: AuthContext, row: EntityRow, includeTaskTrash?: boolean) => boolean;
@@ -591,6 +592,21 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if (context.taskBlockedLedger && collection === 'tasks' && !restore && before && !before.deletedAt &&
+            !row.d.deletedAt && normalizeTaskStatus(before.status) !== 'BLOCKED' && row.d.status === 'BLOCKED') {
+          const stationId = row.d.stationId;
+          const settings = context.db.getRow('settings', SINGLETON_ID)?.d;
+          // Legacy unbound tasks and station rebinds have no unambiguous event scope.
+          if (typeof stationId === 'string' && stationId === before.stationId &&
+              stationsOf(settings).some(station => station.id === stationId) &&
+              stationBindingVisible(auth, stationId, settings) && moduleAllowed(auth, 'tasks', stationId)) {
+            const session = context.db.getSession(auth.sessionId, true);
+            const now = new Date().toISOString();
+            if (session?.userId === auth.user.id && session.expiresAt > now) {
+              context.db.recordTaskBlockedTransition(row, stationId, auth.user.id, now);
+            }
+          }
+        }
         if (collection === 'media' && !before && id.startsWith('field-upl-')) notifyFieldMedia(context, auth, row.d);
         if (collection === 'tasks' || collection === 'productionCards') recordWorkLogCompletion(context.db, collection, row.d);
         // A rebind can remove a previously visible record (and a resource's bookings)
