@@ -329,6 +329,23 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           after = { ...after, editorName: editor?.fullName, createdAt: before?.createdAt ?? after.createdAt ?? new Date().toISOString() };
         }
         if (collection === 'bulletinStories' && !after.deletedAt) {
+          const introducingNews = !before || before.bulletinId !== after.bulletinId ||
+            before.newsId !== after.newsId || before.deletedAt || before.killed;
+          if (introducingNews && !after.killed && typeof after.newsId === 'string' && after.newsId) {
+            // Check in the same canonical transaction as the upsert. PostgreSQL's outer transaction
+            // takes the shared writer lock before policy/entity reads; a stale tab cannot race this check.
+            const matching = context.db.listBulletinStories(String(after.bulletinId)).filter(row =>
+              row.id !== id && !row.d.deletedAt && !row.d.killed && row.d.newsId === after.newsId);
+            if (matching.length) {
+              // The dedicated «من نشرة أخرى» picker intentionally allows distinct, referenced
+              // occurrences. An invented, inaccessible or already-copied source is not an override.
+              const source = typeof after.sourceStoryId === 'string' ? context.db.getRow('bulletinStories', after.sourceStoryId) : null;
+              const isExplicitCopy = source && source.d.bulletinId !== after.bulletinId &&
+                source.d.newsId === after.newsId && !source.d.deletedAt && !source.d.killed &&
+                context.visible(auth, source) && !matching.some(row => row.d.sourceStoryId === source.id);
+              if (!isExplicitCopy) throw new SyncReject('CONFLICT', 'هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.');
+            }
+          }
           const bulletin = context.db.getRow('bulletins', String(after.bulletinId))?.d;
           after = stampBulletinMediaReview(context.db, before, stampBulletinStory(before, after, auth, bulletin));
         }

@@ -390,7 +390,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
     const key = materialSource(story);
     selectedSourceCounts.set(key, (selectedSourceCounts.get(key) || 0) + 1);
   }
-  const inBulletin = new Set(all.map((s) => s.newsId).filter(Boolean));
+  const inBulletin = new Set(all.filter(s => !s.killed).map(s => s.newsId).filter(Boolean));
 
   const pullNews = (n: NewsItem) => {
     const media = apiService.getMedia();
@@ -432,7 +432,15 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
         const key = `${source}:${id}`;
         let storyId = sourceWrites.current.get(key);
         if (!storyId || !apiService.getBulletinStories(bulletin.id).some(s => s.id === storyId)) {
-          if (source === 'NEWS') storyId = pullNews(apiService.getNews().find(n => n.id === id)!).id;
+          if (source === 'NEWS') {
+            if (apiService.getBulletinStories(bulletin.id).some(story => !story.killed && story.newsId === id)) {
+              setPicked(current => current.filter(item => item !== id));
+              throw new Error('هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.');
+            }
+            const newsItem = apiService.getNews().find(item => item.id === id);
+            if (!newsItem) throw new Error('الخبر المصدر لم يعد متاحًا.');
+            storyId = pullNews(newsItem).id;
+          }
           else if (source === 'WIRES') {
             const w = apiService.getWires().find(x => x.id === id)!;
             storyId = apiService.saveBulletinStory({ bulletinId: bulletin.id, slug: w.title, type: 'READER', script: w.summary || '', wireId: w.id, status: 'DRAFT' }).id;
@@ -1112,7 +1120,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               return (
                 <li key={item.id}>
                   <label className={`flex items-start gap-2 p-2.5 text-xs cursor-pointer ${on ? 'bg-blue-50' : 'hover:bg-slate-50'}`}>
-                    <input type="checkbox" checked={on} disabled={source === 'COPY' && already && !on} onChange={() => setPicked(on ? picked.filter((x) => x !== item.id) : [...picked, item.id])} className="mt-0.5" />
+                    <input type="checkbox" checked={on} disabled={already && !on} onChange={() => setPicked(on ? picked.filter((x) => x !== item.id) : [...picked, item.id])} className="mt-0.5" />
                     <span className="flex-1 min-w-0">
                       <span className="font-bold text-slate-800 block">{source === 'COPY' ? item.slug : item.title}</span>
                       <span className="text-2xs text-slate-500">
