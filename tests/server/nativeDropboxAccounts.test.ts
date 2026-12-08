@@ -19,6 +19,7 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
   const tokenScopeProbes: string[] = [];
   let missingContentRead = false;
   let empty = false;
+  let loseCreateReply: { path: string; persisted: boolean } | undefined;
   const realFetch = globalThis.fetch;
   vi.stubGlobal('fetch', async (target: string | URL | Request, init?: RequestInit) => {
     const url = new URL(target instanceof Request ? target.url : target);
@@ -77,6 +78,12 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
         : new Response('a', { status: 206 });
     }
     if (url.pathname === '/2/files/create_folder_v2') {
+      if (loseCreateReply?.path === path) {
+        if (loseCreateReply.persisted) folders.add(path);
+        loseCreateReply = undefined;
+        throw new TypeError('simulated Dropbox connection loss');
+      }
+      if (folders.has(path)) return Response.json({ error_summary: 'path/conflict/folder/...' }, { status: 409 });
       folders.add(path);
       return Response.json({});
     }
@@ -152,6 +159,28 @@ it('isolates two native Dropbox accounts and uses the chosen account and team ro
     expect(createdPaths()).toEqual(['/Editorial/News', '/Editorial/News/Tonight']);
     await admin.post(configuration).set(mutation).send({ ...fresh, root: 'Editorial/News/Tonight' }).expect(409);
     expect(createdPaths().length).toBe(2);
+    // A timeout can occur before Dropbox creates the child or after it commits.
+    // The app must not register a destination until it can list the final path.
+    for (const persisted of [false, true]) {
+      const parent = '/Editorial/Recovery-' + (persisted ? 'after' : 'before');
+      const child = parent + '/Madar';
+      const draft = { ...fresh, label: 'استئناف الوجهة', root: child };
+      const callsBefore = createdPaths().length;
+      const matchingDestinations = async () => {
+        const config = await admin.get(configuration).expect(200);
+        return config.body.data.destinations.filter((item: { root: string }) => item.root === child.slice(1));
+      };
+      loseCreateReply = { path: child, persisted };
+      await admin.post(configuration).set(mutation).send(draft).expect(502);
+      expect(await matchingDestinations()).toEqual([]);
+      expect(folders.has(parent)).toBe(true);
+      expect(folders.has(child)).toBe(persisted);
+      const retry = await admin.post(configuration).set(mutation).send({ ...draft, root: child.slice(1) }).expect(201);
+      expect(await matchingDestinations()).toEqual([expect.objectContaining({ id: retry.body.data.id })]);
+      await admin.get(destinationRoute + '/' + retry.body.data.id).expect(200);
+      await admin.post(configuration).set(mutation).send(draft).expect(409);
+      expect(createdPaths().slice(callsBefore)).toEqual(persisted ? [parent, child] : [parent, child, child]);
+    }
     expect(tokenScopeProbes).toEqual([]);
     let studioDestinationId = '';
     for (const [linked, account] of [[a, first], [b, second]] as const) {
