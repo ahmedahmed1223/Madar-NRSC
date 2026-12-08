@@ -91,6 +91,63 @@ it.skipIf(privateKeys.every(key=>process.env[key]===undefined))('native import/r
     expect(plan).not.toMatch(/Rows Removed by Filter|Seq Scan|Sort Key/);
     console.log(plan.split('\n').filter(line=>!line.includes('Index Cond')).join('\n'));
     expect(await searchAssignedTasksCandidate(pool,binding(),'لا يوجد')).toEqual({kind:'complete',hits:[]});
+    const savedSettings=db.getRow('settings','singleton')!;
+    const independent=[{id:'gaza',name:'غزة',linkedIds:[]},{id:'beirut',name:'بيروت',linkedIds:[]}];
+    const topology=(stations:unknown[],extra:Record<string,unknown>={})=>db.writeRow('settings','singleton',
+      {...savedSettings.d,stations,...extra},savedSettings.p,null);
+    const setActor=(id:string,stationId:string)=>{
+      const row=db.getRow('users',id)!;
+      db.writeRow('users',id,{...row.d,stationId,
+        customPermissions:['work.assigned_only','tasks.view','!tasks.create_assign','!cards.manage']},row.p,null);
+    };
+    const stationPeer=db.listCollection('users').find(r=>r.d.email==='producer@akhbar.tv')!;
+    setActor(who.id,'gaza');setActor(stationPeer.id,'beirut');topology(independent);
+    await loginAgent(app,stationPeer.d.email);
+    const peerSid=(await pg.query('SELECT id FROM sessions WHERE user_id=$1',[stationPeer.id])).rows[0].id;
+    const peerBinding=()=>({...binding(),userId:stationPeer.id,sessionId:peerSid});
+    // The canonical assigned-work read permission is ownership, not a guessed
+    // same-station filter. Two foreign titles that share the search terms stay hidden.
+    for(const [id,assigneeId,stationId] of [
+      ['g03-stations-own',who.id,'beirut'],['g03-stations-peer',stationPeer.id,'gaza'],
+      ['g03-stations-unscoped',who.id,undefined],
+    ] as const) db.writeRow('tasks',id,{id,assigneeId,stationId,title:'مُهِمَّةٌ عَابِرَةٌ',status:'TODO'},30,null);
+    const wanted='مهمة عابرة';
+    const policy=new SyncService(db,dir);
+    for(const [current,ids] of [[binding(),['g03-stations-own','g03-stations-unscoped']],
+      [peerBinding(),['g03-stations-peer']]] as const) {
+      const expected=policy.searchTaskLauncher(currentBusinessActor(db,current)!,wanted);
+      expect(expected?.map(hit=>hit.id)).toEqual(ids);
+      expect(await searchAssignedTasksCandidate(pool,current,wanted)).toEqual({kind:'complete',hits:expected});
+    }
+    let rows=0;
+    const counting:Pick<PostgresReadPool,'read'>={read:(run,ms)=>pool.read(session=>run({
+      checkpoint:session.checkpoint,
+      async all<T>(sql:string,...params:unknown[]):Promise<T[]> {
+        const result=await session.all<T>(sql,...params);
+        if(sql.includes(' AS task'))rows+=result.length;
+        return result;
+      },
+    }),ms)};
+    expect(await searchAssignedTasksCandidate(counting,binding(),'لا يوجد')).toEqual({kind:'complete',hits:[]});
+    expect(rows).toBeLessThan(100);
+    const gated:Pick<PostgresReadPool,'read'>={async read(...args) {
+      const result=await pool.read(...args);
+      topology(independent.map((site,i)=>i?{...site,parentStationId:'gaza'}:site));
+      return result;
+    }};
+    expect(await searchAssignedTasksCandidate(gated,binding(),wanted)).toEqual({kind:'unavailable'});
+    expect(await searchAssignedTasksCandidate(pool,binding(),wanted)).toEqual({kind:'unsupported'});
+    topology(independent,{moduleAccess:{tasks:{scopes:[{stationId:'beirut',mode:'everyone'}]}}});
+    expect(await searchAssignedTasksCandidate(pool,binding(),wanted)).toEqual({kind:'unsupported'});
+    topology(independent.map(({linkedIds:_links,...site})=>site));
+    expect(await searchAssignedTasksCandidate(pool,binding(),wanted)).toEqual({kind:'unsupported'});
+    topology(independent,{stationGroups:[{id:'region',name:'منطقة',stationIds:['gaza','beirut']}]});
+    expect(await searchAssignedTasksCandidate(pool,binding(),wanted)).toEqual({kind:'unsupported'});
+    topology(independent);
+    setActor(who.id,'unknown');
+    expect(await searchAssignedTasksCandidate(pool,binding(),wanted)).toEqual({kind:'unsupported'});
+    setActor(who.id,'gaza');
+    topology(savedSettings.d.stations);
     await pg.query(`INSERT INTO entities(collection,id,data,position,rev,deleted,created_at,updated_at) SELECT 'tasks','own-'||g,jsonb_build_object('id','own-'||g,'assigneeId',$1::text,'title','مُتَابَعَةُ الخَبَر','status','TODO'),15,100000+g,0,'fixture','fixture' FROM generate_series(1,256) g`,[who.id]);
     const established=currentBusinessActor(db,{userId:who.id,sessionId:sid})!;
     const canonicalTop=new SyncService(db,dir).searchTaskLauncher(established,'متابعة الخبر');

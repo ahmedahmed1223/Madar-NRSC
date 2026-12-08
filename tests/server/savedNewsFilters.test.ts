@@ -88,3 +88,27 @@ it('round-trips a named sort only for its authenticated owner', async () => {
   const rejected = await send(journalist, 'sorted-filter', { ...draft(), definition: { ...definition, sortKey: 'privatePayload' } }, saved.row.v);
   expect(rejected.ok).toBe(false);
 });
+
+it('round-trips separate visible column layouts without changing legacy or foreign views', async () => {
+  const legacy = draft('Legacy columns');
+  const morning = { ...draft('Morning columns'), definition: { ...DEFAULT_NEWS_FILTER, activeTab: 'DRAFT', columns: ['category', 'priority'] } };
+  const evening = { ...draft('Evening columns'), definition: { ...DEFAULT_NEWS_FILTER, activeTab: 'PUBLISHED', columns: [] } };
+  const first = await send(journalist, 'layout-morning', morning);
+  expect(first.ok).toBe(true);
+  expect((await send(journalist, 'layout-evening', evening)).ok).toBe(true);
+  expect((await send(journalist, 'layout-legacy', legacy)).ok).toBe(true);
+  const edited = { ...morning, definition: { ...morning.definition, columns: ['author', 'updatedAt'] } };
+  expect((await send(journalist, 'layout-morning', edited, first.row.v)).ok).toBe(true);
+  const own = await journalist.get('/api/v1/saved-news-filters').expect(200);
+  const definition = (id: string) => own.body.rows.find((row: { id: string }) => row.id === id).d.definition;
+  expect(definition('layout-morning')).toEqual(edited.definition);
+  expect(definition('layout-evening')).toEqual(evening.definition);
+  expect(definition('layout-legacy')).not.toHaveProperty('columns');
+
+  const foreign = await admin.get('/api/v1/saved-news-filters').expect(200);
+  expect(foreign.body.rows.some((row: { id: string }) => row.id.startsWith('layout-'))).toBe(false);
+  for (const columns of [['priority', 'priority'], ['station-secret'], ['category', { title: 'record data' }], 'category']) {
+    const rejected = await send(journalist, 'layout-malformed', { ...draft(), definition: { ...DEFAULT_NEWS_FILTER, columns } });
+    expect(rejected.ok).toBe(false);
+  }
+});

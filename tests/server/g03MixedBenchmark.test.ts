@@ -170,17 +170,29 @@ it.skipIf(keys.every(key=>process.env[key]===undefined))('owned PG19 compares mi
     await pg.query(`UPDATE entities SET data=jsonb_set(data::jsonb,'{stationId}','"beirut"') WHERE collection='tasks' AND
       (data::jsonb->>'assigneeId'=$1 OR (id LIKE 'mixed-%' AND substring(id from 7) ~ '^[0-9]{6}$' AND position>=7 AND data::jsonb->>'assigneeId'='bulk-fixture-owner'))`, [remote.user.id]);
     await pg.query('ANALYZE entities');
-    const stationReads:number[]=[],stationWrites:number[]=[];
-    for(let n=0;n<6;n++){
-      await Promise.all([...actors.slice(1).map(async actor=>{
-        const started=performance.now();
-        const res=await routeSearch(actor,queries[n%3]).expect(200);
-        stationReads.push(performance.now()-started);
-        expect(res.body.hits).toEqual(known.get(actor.user.id)![n%3]);
-        expect(await indexed(actor,queries[n%3])).toEqual({kind:'unsupported'});
-      }),writer('multistation',n,n%2?'beirut':'gaza').then(ms=>{stationWrites.push(ms);})]);
+    async function stationBatch(which:'incumbent'|'candidate') {
+      const reads:number[]=[],writes:number[]=[];
+      for(let n=0;n<6;n++){
+        await Promise.all([...actors.slice(1).map(async actor=>{
+          const q=n%3,started=performance.now();
+          const answer=which==='incumbent'
+            ? {kind:'complete',hits:(await routeSearch(actor,queries[q]).expect(200)).body.hits}
+            : await indexed(actor,queries[q]);
+          reads.push(performance.now()-started);
+          expect(answer).toEqual({kind:'complete',hits:known.get(actor.user.id)![q]});
+        }),writer('multistation-'+which,n,n%2?'beirut':'gaza').then(ms=>{writes.push(ms);})]);
+      }
+      return {reads:timings(reads),writes:timings(writes)};
     }
-    expect(recordRows.slice(-12)).toEqual(Array(12).fill(0));
+    const stationIncumbent=await stationBatch('incumbent');
+    const stationCandidate=await stationBatch('candidate');
+    expect(recordRows.slice(-12).every(n=>n>0&&n<200)).toBe(true);
+    const independent=db.getRow('settings','singleton')!;
+    db.writeRow('settings',independent.id,{...independent.d,stations:independent.d.stations.map(
+      (site:{id:string})=>site.id==='gaza'?{...site,linkedIds:['beirut']}:site),
+    },independent.p,null);
+    expect(await indexed(remote,queries[0])).toEqual({kind:'unsupported'});
+    expect(recordRows.at(-1)).toBe(0);
     const wrong=await remote.agent.post(route).set(header).send({scope:scope(actors[2]),query:queries[0]}).expect(409);
     expect(wrong.body).not.toHaveProperty('hits');
     expect(histogram.at(-1)).toBe(0);
@@ -188,7 +200,7 @@ it.skipIf(keys.every(key=>process.env[key]===undefined))('owned PG19 compares mi
       seedTasks:seeded,incumbent,candidate,writerOnly:timings(writerOnly),
       incumbentRows:{min:Math.min(...histogram.filter(n=>n>=seeded)),max:Math.max(...histogram)},
       candidateRowsMax:Math.max(...recordRows),candidateBytesMax:Math.max(...recordBytes),
-      multiStation:{incumbent:timings(stationReads),writer:timings(stationWrites),candidateUnsupported:12},
+      multiStation:{incumbent:stationIncumbent,candidate:stationCandidate,cooperationUnsupported:true},
       supportedConcurrentRequests:maxActive,
     }));
   } finally {

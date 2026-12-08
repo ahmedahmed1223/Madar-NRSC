@@ -554,7 +554,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
 
       <div className={filtersExpanded ? 'flex min-w-0 flex-wrap items-center gap-2' : 'hidden min-w-0 flex-wrap items-center gap-2 lg:flex'}>
         <SavedNewsFilters key={currentUser.id} userId={currentUser.id}
-        definition={listDefinition}
+        definition={{ ...listDefinition, columns: listPreferences.columns }}
         onApply={filter => {
           setActiveTab(filter.activeTab === 'TRASH' ? 'ALL' : filter.activeTab); setSearchQuery(filter.searchQuery);
           setSelectedCategory(resolveCategoryId(categories, filter.selectedCategory));
@@ -563,6 +563,7 @@ const NewsListContent: React.FC<NewsListViewProps> = ({
           setFromDate(filter.fromDate); setToDate(filter.toDate);
           const savedSort = newsSortOf(filter);
           if (savedSort) setSort(savedSort);
+          if (filter.columns !== undefined) saveListPreferences({ ...listPreferences, columns: filter.columns });
           setPage(0); setSelectedIds([]); anchorRef.current = undefined;
         }} />
           <ExportMenu

@@ -61,3 +61,15 @@ it('resumes the temporary sort only for the same account and news desk', () => {
   expect(readWorkContext(storage, 'editor-b', 'ALL').definition).not.toHaveProperty('sortKey');
   expect(readWorkContext(storage, 'editor-a', 'BREAKING').definition).not.toHaveProperty('sortKey');
 });
+
+it('distinguishes legacy, empty and changed columns when reconciling a lost save response', () => {
+  const noColumns = { ...DEFAULT_NEWS_FILTER, columns: [] };
+  const morning = { ...DEFAULT_NEWS_FILTER, columns: ['category', 'priority'] as const };
+  const withMorning = sanitizeNewsFilterDefinition(morning);
+  expect(withMorning.columns).toEqual(['category', 'priority']);
+  expect(sanitizeNewsFilterDefinition({ ...morning, columns: ['invalid'] })).not.toHaveProperty('columns');
+  expect(sameNewsFilterDefinition(noColumns, DEFAULT_NEWS_FILTER)).toBe(false);
+  expect(sameNewsFilterDefinition(noColumns, withMorning)).toBe(false);
+  expect(sameNewsFilterDefinition(withMorning, { ...withMorning, columns: ['priority', 'category'] })).toBe(true);
+  expect(sameNewsFilterDefinition(withMorning, { ...withMorning, columns: ['author', 'priority'] })).toBe(false);
+});

@@ -3,6 +3,8 @@ import { buildAuthContext, type AuthContext } from '../auth';
 import { canRead } from '../policy';
 import { assignedWorkOnly } from '../../shared/assignedWork';
 import { matchesQuery } from '../../shared/search';
+import { MAX_STATIONS, stationScope, type Station } from '../../shared/stations';
+import type { SystemSettings, User } from '../../types';
 import { TASK_LAUNCHER_LIMIT,TASK_LAUNCHER_QUERY_LENGTH, taskLauncherHit,type TaskLauncherHit } from '../../shared/taskLauncherSearch';
 import type { AsyncReadSession,PostgresReadPool } from './readPool';
 import { PostgresCommandTimeout } from './deadline';
@@ -52,6 +54,27 @@ type Binding={userId:string;sessionId:string;databaseId:string;isCurrentGenerati
 const ROW_BUDGET=256, PAGE=32, TIME_BUDGET_MS=1200;
 const unavailable={kind:'unavailable'} as const;
 const unsupported={kind:'unsupported'} as const;
+function topologySupportsAssignedSearch(settings:SystemSettings|null,user:User):boolean {
+  const stations=settings?.stations;
+  if (!Array.isArray(stations)||stations.length===0||stations.length>MAX_STATIONS) return false;
+  if (stations.length===1) {
+    const [sole]=stations;
+    return !!sole&&typeof sole.id==='string'&&!!sole.id&&!sole.parentStationId&&
+      (sole.linkedIds==null||Array.isArray(sole.linkedIds)&&sole.linkedIds.length===0);
+  }
+  // Multiple sites are supported only if they are explicitly independent
+  // roots. Omitted links imply legacy cooperation; no hierarchy, main site,
+  // assigned groups or managed stations are inferred by this proof slice.
+  const empty=(items:unknown)=>items===undefined||Array.isArray(items)&&items.length===0;
+  if (!empty(settings?.stationGroups)||!empty(user.managedStationIds)||!empty(user.managedGroupIds)||
+      !user.stationId||stations.some((site:Station)=>!site||typeof site.id!=='string'||!(/^[a-zA-Z0-9_-]{1,40}$/).test(site.id)||
+        site.parentStationId!=null||site.kind!=null||(site.isMain!==undefined&&site.isMain!==false)||
+        !Array.isArray(site.linkedIds)||site.linkedIds.length!==0)||
+      new Set(stations.map(site=>site.id)).size!==stations.length) return false;
+  const scope=stationScope(stations,user,[]);
+  return scope.size===1&&scope.has(user.stationId);
+}
+
 async function principal(s:AsyncReadSession,b:Binding):Promise<AuthContext|null> {
   const [row]=await s.all<{data:string}>(`SELECT e.data::text FROM sessions ses JOIN entities e
     ON e.collection='users' AND e.id=ses.user_id AND e.deleted=0 JOIN user_credentials c ON c.user_id=ses.user_id
@@ -62,13 +85,13 @@ async function principal(s:AsyncReadSession,b:Binding):Promise<AuthContext|null>
   if(!user||user.id!==b.userId||user.isActive===false||user.deletedAt)return null;
   const [config]=await s.all<{data:string}>("SELECT data::text FROM entities WHERE collection='settings' AND id='singleton' AND deleted=0");
   const settings=config?JSON.parse(config.data):null;
-  const stations=settings?.stations;
-  const sole=Array.isArray(stations)&&stations.length===1?stations[0]:null;
-  if(!sole||typeof sole.id!=='string'||!sole.id||sole.parentStationId||
-    (sole.linkedIds!=null&&(!Array.isArray(sole.linkedIds)||sole.linkedIds.length>0)))return null;
+  if(!topologySupportsAssignedSearch(settings,user)) return null;
   const roles=(await s.all<{data:string}>("SELECT data::text FROM entities WHERE collection='roles' AND deleted=0 ORDER BY position,id LIMIT 129")).map(r=>({d:JSON.parse(r.data)}));
   if(roles.length>128)return null;
   const auth=buildAuthContext({getRow:()=>({d:settings}),listCollection:()=>roles} as never,user,b.sessionId);
+  // With no per-station module conditions, canonical assigned-only task reads
+  // are determined by ownership, not site assignment. The owner expression
+  // must not omit an authorized assigned task merely because its site differs.
   return assignedWorkOnly(auth.can)&&auth.can('tasks.view')&&auth.moduleAllowed?.('tasks')===true&&auth.moduleHasStationLimits?.('tasks')===false?auth:null;
 }
 async function readOnce(s:AsyncReadSession,b:Binding,query:string):Promise<Result> {
