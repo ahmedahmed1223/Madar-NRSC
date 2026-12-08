@@ -12,9 +12,17 @@ import {
   collectionForStorageKey,
 } from '../shared/collections';
 import { ApiError, apiFetch } from './http';
-import type { EditorialTask } from '../types';
+import type { EditorialTask, TaskStatus } from '../types';
 import { migrateLegacyOutbox, newOutboxToken, syncScopeKey, updateOutbox, withOutboxLock, type OutboxAcknowledgement, type OutboxEntry, type OutboxSnapshot, type SyncScope } from './dataSyncOutbox';
 import { moduleForCollection, moduleForRecord, MODULE_UNAVAILABLE, type ModuleAvailability } from '../shared/moduleAccess';
+
+export type ReviewedBulkTask = {
+  scope: string;
+  task: EditorialTask;
+  version: number;
+  position: number;
+  requestId: string;
+};
 
 interface RowMeta {
   /** Server version; 0 while a locally created row awaits its first acknowledgement. */
@@ -473,6 +481,60 @@ export class DataStore {
         result?.scope?.userId !== userId || result.scope.dbId !== dbId) return null;
     const row = result.success && Array.isArray(result.rows) && result.rows.find(entry => entry.c === 'tasks' && entry.id === id && !entry.deleted);
     return row && row.d?.id === id && !row.d.deletedAt ? row : null;
+  }
+
+  bulkTaskReviewScope(userId: string): string | null {
+    const dbId = this.workspaceDatabase(userId);
+    return dbId && this.connectivity.isOnline()
+      ? JSON.stringify([userId, dbId, this.lifecycle, this.accessRevision]) : null;
+  }
+
+  /** Read without merging so a preview never changes the visible list or accepts cached authority. */
+  async readBulkTaskReview(userId: string, id: string, signal: AbortSignal): Promise<ReviewedBulkTask | null> {
+    const scope = this.bulkTaskReviewScope(userId);
+    if (!scope || signal.aborted || this.hasPendingWrite('tasks', id)) return null;
+    const row = await this.readScopedTaskReference(userId, id, signal);
+    if (!row || !Number.isSafeInteger(row.v) || row.v < 1 ||
+        this.bulkTaskReviewScope(userId) !== scope || this.hasPendingWrite('tasks', id)) return null;
+    return { scope, task: row.d, version: row.v, position: row.p, requestId: newOutboxToken() };
+  }
+
+  /** Foreground command: exact reviewed version and token; never rebase through the generic outbox. */
+  async sendReviewedTaskStatus(
+    userId: string, reviewed: ReviewedBulkTask, status: TaskStatus, signal: AbortSignal, retry = false,
+  ): Promise<'saved' | 'blocked' | 'unconfirmed'> {
+    const id = reviewed.task.id;
+    const dbId = this.workspaceDatabase(userId);
+    const current = () => !signal.aborted && this.bulkTaskReviewScope(userId) === reviewed.scope;
+    if (!dbId || !current() || this.hasPendingWrite('tasks', id)) return 'blocked';
+    let sent = false;
+    try {
+      const fresh = await this.readScopedTaskReference(userId, id, AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
+      if (!fresh || !current() || this.hasPendingWrite('tasks', id) ||
+          (fresh.v !== reviewed.version && !(retry && fresh.v === reviewed.version + 1 && fresh.d.status === status)))
+        return 'blocked';
+      const op: SyncOp = {
+        c: 'tasks', op: 'upsert', id, baseV: reviewed.version, p: reviewed.position,
+        d: { ...reviewed.task, status }, requestId: reviewed.requestId,
+      };
+      sent = true;
+      const reply = await this.request<{ dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
+        method: 'POST', json: { ops: [op], syncScope: { userId, dbId } },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store',
+      });
+      if (!current() || reply.dbId !== dbId || !Array.isArray(reply.results) || reply.results.length !== 1) return 'unconfirmed';
+      const [result] = reply.results;
+      if (!result.ok) return 'blocked';
+      const row = result.row;
+      if (row.c !== 'tasks' || row.id !== id || row.v !== reviewed.version + 1 || row.deleted ||
+          row.d?.id !== id || row.d.deletedAt || row.d.status !== status) return 'unconfirmed';
+      const touched = this.mergeCollectionRows([row]);
+      if (touched.length) this.emit({ type: 'data-changed', collections: touched, remote: true });
+      return 'saved';
+    } catch {
+      // If the wire failed after commit, only the canonical receipt replay can confirm.
+      return sent ? 'unconfirmed' : 'blocked';
+    }
   }
 
   /** Only the successfully selected, just reauthorized task may hydrate the details route. */

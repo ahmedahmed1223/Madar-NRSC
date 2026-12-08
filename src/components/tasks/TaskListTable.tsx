@@ -1,3 +1,4 @@
+import { BulkStatusPreview } from './BulkStatusPreview';
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { TableColumnFilter } from '../common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../common/SizedTable';
@@ -40,6 +41,8 @@ interface TaskListTableProps {
   focusId?: string | null;
   now: number;
   resetKey: string;
+  reviewUserId: string;
+  reviewStationId?: string;
   pageSize: TaskPageSize;
   onPageSize: (value: TaskPageSize) => void;
   sort: TaskSort;
@@ -76,6 +79,8 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   focusId,
   now,
   resetKey,
+  reviewUserId,
+  reviewStationId,
   pageSize,
   onPageSize,
   sort,
@@ -110,6 +115,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   const [bulkPriority, setBulkPriority] = useState<NewsPriority>('HIGH');
   const [bulkAssigneeId, setBulkAssigneeId] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [review, setReview] = useState<{ key: string; ids: string[]; status: TaskStatus } | null>(null);
 
   const [bulkResult, setBulkResult] = useState<{ scopeKey: string; edit: BulkEdit; rows: BulkOutcome[] } | null>(null);
   const busyUpdate = useRef(false);
@@ -141,6 +147,8 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   const selectableVisibleTasks = visibleListTasks.filter(selectable);
   const selectableLoadedTasks = filteredTasks.filter(selectable);
   const selectedTargets = selectableLoadedTasks.filter(task => selectedBulkIds.has(task.id));
+  const reviewKey = JSON.stringify([resetKey, reviewStationId, [...selectedBulkIds].sort()]);
+  useEffect(() => setReview(null), [reviewKey]);
   const selectedOnPage = selectableVisibleTasks.filter(task => selectedBulkIds.has(task.id)).length;
 
   const updateSelection = (ids: string[], checked: boolean) => {
@@ -270,7 +278,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
               aria-label="حالة جماعية"
               value={bulkStatus}
               disabled={bulkBusy}
-              onChange={(e) => setBulkStatus(e.target.value as TaskStatus)}
+              onChange={(e) => { setReview(null); setBulkStatus(e.target.value as TaskStatus); }}
               className="min-h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs"
             >
               {TASK_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -278,7 +286,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             <button
               type="button"
               disabled={bulkBusy}
-              onClick={() => void runBulkUpdate({ kind: 'status', value: bulkStatus })}
+              onClick={() => setReview({ key: reviewKey, ids: selectedTargets.map(task => task.id), status: bulkStatus })}
               className="min-h-9 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
             >
               تغيير الحالة
@@ -344,6 +352,11 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
           </button>
         </div>
       )}
+      {review?.key === reviewKey && canAssign && <BulkStatusPreview key={review.key + review.status}
+        userId={reviewUserId} ids={review.ids} status={review.status}
+        readable={new Map(selectedTargets.map(task => [task.id, task.title]))}
+        check={task => canManage(task) ? buildBulkPatch({ kind: 'status', value: review.status }, task) : 'المهمة غير متاحة لك.'}
+        onBusyChange={setBulkBusy} onClose={() => setReview(null)} />}
       {resultForView && outcomeRows.length > 0 && (
         <section aria-label="نتائج التحديث الجماعي للمهام" className="space-y-2 border-b border-slate-200 bg-slate-50 p-3 text-sm">
           <p role="status" className="font-semibold text-slate-900">

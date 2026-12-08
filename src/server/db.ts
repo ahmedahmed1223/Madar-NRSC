@@ -650,10 +650,10 @@ export class NewsroomDatabase {
   };
 
   /** Fetches live bookings for a single resource via idx_bookings_resource_window. */
-  listBookingsForResource(resourceId: string): EntityRow[] {
+  listBookingsForResource(resourceId: string, limit = -1): EntityRow[] {
     const rows = this.db.prepare(`SELECT * FROM entities INDEXED BY idx_bookings_resource_window
       WHERE collection = 'bookings' AND deleted = 0 AND json_extract(data, '$.resourceId') = ?
-      ORDER BY position ASC, id ASC`).all(resourceId) as RawEntityRow[];
+      ORDER BY position ASC, id ASC${limit < 0 ? '' : ' LIMIT ?'}`).all(...(limit < 0 ? [resourceId] : [resourceId, limit])) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
   }
 

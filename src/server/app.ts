@@ -1,3 +1,4 @@
+import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
@@ -83,7 +84,7 @@ import { mailEnabled, notificationEmail, sendEmail, sendPush, vapidKeys } from '
 import { allowedPushEndpoint } from './networkDestinations';
 import { recordAuditEntry } from './businessAudit';
 import { editLockTarget } from './editLockAdministration';
-import { HISTORY_COLLECTIONS, SINGLETON_ID } from '../shared/collections';
+import { ENTITY_ID_PATTERN, HISTORY_COLLECTIONS, SINGLETON_ID } from '../shared/collections';
 import { adminOverview } from './adminOverview';
 import { adminSessions, parseSessionFilters } from './adminSessions';
 import { lastVerifiedExternalBackup } from './backupDelivery';
@@ -455,6 +456,18 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   app.use('/api/v1/task-rule-drafts', taskAutomationDraftsRouter(db, sync));
   app.use('/api/v1/monitor-player', monitorPlayerRouter(config.isProduction));
   app.use('/api/v1/monitor-room', requireAuth, monitorRoomRouter(db, audit));
+  app.get('/api/v1/planning/booking-suggestion', requireAuth, (req: ApiRequest, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const { resourceId, start, end } = req.query;
+    if (typeof resourceId !== 'string' || !ENTITY_ID_PATTERN.test(resourceId) ||
+        typeof start !== 'string' || start.length > 40 || typeof end !== 'string' || end.length > 40) {
+      throw new HttpError(400, 'فترة الحجز غير صالحة');
+    }
+    const result = bookingSuggestion(db, req.auth!, resourceId, start, end);
+    if (result.kind === 'notFound') throw new HttpError(404, 'المورد غير متاح');
+    if (result.kind === 'invalid') throw new HttpError(400, 'يلزم تحديد فرق التوقيت ومدة لا تتجاوز ٢٤ ساعة');
+    res.json({ data: result });
+  });
   app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
   app.use('/api/v1/work-focus', requireAuth, workFocusRouter(db, (status, message) => new HttpError(status, message)));
   app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));

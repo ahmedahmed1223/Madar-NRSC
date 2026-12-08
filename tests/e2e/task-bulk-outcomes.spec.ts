@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { openNav, signIn } from './helpers';
 
 test('bulk task priority gives each task an honest outcome and retries only the rejected task', async ({ browser }) => {
   const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
@@ -90,10 +90,10 @@ test('bulk task status explains an unmet requirement without writing or offering
     await selection.check();
     await list.getByRole('combobox', { name: 'حالة جماعية' }).selectOption('BLOCKED');
     await list.getByRole('button', { name: 'تغيير الحالة', exact: true }).click();
-    const result = list.getByRole('region', { name: 'نتائج التحديث الجماعي للمهام' });
+    const result = list.getByRole('region', { name: 'معاينة تغيير الحالة' });
     await expect(result.getByRole('listitem').filter({ hasText: title })).toContainText('يلزم تحديد سبب التعطّل.');
-    await expect(result.getByRole('button', { name: 'إعادة محاولة غير المؤكد فقط', exact: true })).toHaveCount(0);
-    await expect(selection).not.toBeChecked();
+    await expect(result.getByRole('button', { name: 'تأكيد تغيير الحالة' })).toBeDisabled();
+    await expect(selection).toBeChecked();
     expect(rowWrites).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const search = page.getByRole('searchbox', { name: 'بحث في المهام', exact: true });
@@ -103,6 +103,208 @@ test('bulk task status explains an unmet requirement without writing or offering
     await expect(selection).not.toBeChecked();
     await expect(result).toHaveCount(0);
   } finally {
+    await close();
+  }
+});
+
+for (const committedBeforeLoss of [true, false]) test(`reviews ten statuses, bounds changes, and verifies loss ${committedBeforeLoss ? 'after commit' : 'before sending'} without writing`, async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 } });
+  const segment = committedBeforeLoss ? 'بعد الحفظ' : 'قبل الحفظ';
+  const prefix = 'اختبار معاينة جماعية ' + segment;
+  const specs = Array.from({ length: 10 }, (_, i) => ({
+    id: 'bulk-review-' + (committedBeforeLoss ? 'after-' : 'before-') + i, title: prefix + ' ' + i,
+    status: i < 2 ? 'TODO' : 'IN_PROGRESS',
+  }));
+  const statusOf = (index: number) => async () => {
+    const { collections } = await (await page.request.get('/api/v1/data')).json();
+    const task = collections.tasks.find((row: { id: string }) => row.id === specs[index].id);
+    return { version: task.v, status: task.d.status, title: task.d.title };
+  };
+  try {
+    const { user } = await (await page.request.get('/api/v1/auth/me')).json();
+    const setup = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: specs.map(task => ({
+      c: 'tasks', op: 'upsert', id: task.id, d: { ...task, creatorId: user.id, assigneeId: user.id,
+        priority: 'NORMAL', dueDate: '2036-06-01T12:00:00Z' },
+    })) } });
+    expect((await setup.json()).results.map((result: { ok: boolean }) => result.ok)).toEqual(specs.map(() => true));
+    const old = await statusOf(0)();
+    const pending = await statusOf(1)();
+    const writes: { id: string; baseV: number; requestId: string }[] = [];
+    let changed = false;
+    let lost = false;
+    await page.route('**/api/v1/data/sync', async route => {
+      const { ops } = route.request().postDataJSON();
+      const matching = ops.filter((op: { c: string; id: string }) => op.c === 'tasks' && specs.some(task => task.id === op.id));
+      writes.push(...matching.map(({ id, baseV, requestId }: { id: string; baseV: number; requestId: string }) => ({ id, baseV, requestId })));
+      if (!changed && matching.some((op: { id: string }) => op.id === specs[0].id)) {
+        changed = true;
+        const { collections } = await (await page.request.get('/api/v1/data')).json();
+        const row = collections.tasks.find((task: { id: string }) => task.id === specs[0].id);
+        const intervening = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: {
+          ops: [{ c: 'tasks', op: 'upsert', id: row.id, baseV: row.v, d: { ...row.d, title: 'تعديل بين المعاينة والحفظ' } }],
+        } });
+        expect((await intervening.json()).results[0].ok).toBe(true);
+        const rejected = await route.fetch();
+        expect((await rejected.json()).results[0]).toMatchObject({ ok: false, code: 'CONFLICT' });
+        return route.fulfill({ response: rejected });
+      }
+      if (!lost && matching.some((op: { id: string }) => op.id === specs[1].id)) {
+        lost = true;
+        if (committedBeforeLoss) {
+          const committed = await route.fetch();
+          expect((await committed.json()).results[0].ok).toBe(true);
+        }
+        return route.abort();
+      }
+      return route.continue();
+    });
+    await page.goto('/tasks');
+    await page.getByRole('group', { name: 'طريقة العرض' }).getByRole('button', { name: 'قائمة', exact: true }).click();
+    await page.getByRole('searchbox', { name: 'بحث في المهام', exact: true }).fill(prefix);
+    const list = page.getByRole('region', { name: 'قائمة المهام' });
+    for (const item of specs) await list.getByRole('checkbox', { name: 'تحديد المهمة: ' + item.title, exact: true }).check();
+    await list.getByRole('button', { name: 'تغيير الحالة', exact: true }).click();
+    const preview = list.getByRole('region', { name: 'معاينة تغيير الحالة' });
+    await expect(preview.getByRole('status')).toContainText('2 قابلة للمحاولة · 8 حالتها مطبقة');
+    await expect(preview.getByRole('listitem')).toHaveCount(10);
+    expect(writes).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath('w07-preview-390.png') });
+    await preview.getByRole('button', { name: 'تأكيد تغيير الحالة' }).click();
+    await expect(preview.getByRole('listitem').filter({ hasText: specs[1].title })).toContainText('لم يؤكد الخادم التحديث');
+    expect(await statusOf(0)()).toEqual({ version: old.version + 1, status: 'TODO', title: 'تعديل بين المعاينة والحفظ' });
+    const expectedBeforeRetry = committedBeforeLoss ? { ...pending, version: pending.version + 1, status: 'IN_PROGRESS' } : pending;
+    expect(await statusOf(1)()).toEqual(expectedBeforeRetry);
+    const unknown = preview.getByRole('listitem').filter({ hasText: specs[1].title });
+    await preview.getByRole('button', { name: /تحقّق من (الحالة الحالية|غير المؤكد فقط)/ }).click();
+    const verification = committedBeforeLoss ? 'الحالة الحالية مطابقة دون إقرار لهذه المحاولة' : 'الحالة الحالية غير مطابقة';
+    await expect(unknown).toContainText(new RegExp(verification + '|تأكّد التحديث'));
+    expect(writes).toHaveLength(2);
+    await expect(unknown).toContainText(verification);
+    expect(await statusOf(1)()).toEqual(expectedBeforeRetry);
+    await preview.getByRole('button', { name: 'إعادة إرسال غير المؤكد' }).click();
+    expect(writes).toHaveLength(2);
+    await preview.getByRole('button', { name: 'تأكيد إعادة الإرسال' }).click();
+    await expect(unknown).toContainText('تأكّد التحديث');
+    expect(writes).toHaveLength(3);
+    expect(writes.find(op => op.id === specs[0].id)).toMatchObject({ baseV: old.version });
+    expect(writes.filter(op => op.id === specs[1].id)).toEqual([writes.find(op => op.id === specs[1].id), writes.find(op => op.id === specs[1].id)]);
+    expect(await statusOf(1)()).toEqual({ ...pending, version: pending.version + 1, status: 'IN_PROGRESS' });
+  } finally {
+    await page.unroute('**/api/v1/data/sync');
+    await close();
+  }
+});
+
+test('removes reviewed task titles when real station permission is revoked before confirmation', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const producer = await signIn(browser, 'producer@akhbar.tv', { viewport: { width: 1440, height: 900 } });
+  const page = producer.page;
+  const id = 'bulk-review-revoked';
+  const title = 'عنوان مهمة يفقد نطاقها أثناء المعاينة';
+  const getData = async () => (await admin.page.request.get('/api/v1/data')).json();
+  const write = async (c: string, id: string, d: unknown, baseV?: number) => {
+    const res = await admin.page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { ops: [{ c, id, d, baseV, op: 'upsert' }] },
+    });
+    expect((await res.json()).results[0]).toMatchObject({ ok: true });
+  };
+  let prior: unknown;
+  let changed = false;
+  try {
+    const adminId = (await (await admin.page.request.get('/api/v1/auth/me')).json()).user.id;
+    const actorId = (await (await page.request.get('/api/v1/auth/me')).json()).user.id;
+    const { collections } = await getData();
+    const settings = collections.settings[0];
+    prior = settings.d.moduleAccess;
+    await write('tasks', id, { id, title, creatorId: adminId, assigneeId: actorId, stationId: 'gaza',
+      status: 'TODO', priority: 'NORMAL', dueDate: '2036-06-01T12:00:00Z' });
+    const baseline = (await getData()).collections.tasks.find((row: { id: string }) => row.id === id);
+    let sends = 0;
+    page.on('request', req => {
+      if (req.method() === 'POST' && req.url().endsWith('/api/v1/data/sync'))
+        sends += req.postDataJSON().ops.filter((op: { c: string; id: string }) => op.c === 'tasks' && op.id === id).length;
+    });
+    await page.goto('/tasks');
+    await page.getByRole('group', { name: 'طريقة العرض' }).getByRole('button', { name: 'قائمة', exact: true }).click();
+    const list = page.getByRole('region', { name: 'قائمة المهام' });
+    await list.getByRole('checkbox', { name: 'تحديد المهمة: ' + title, exact: true }).check();
+    await list.getByRole('button', { name: 'تغيير الحالة', exact: true }).click();
+    const preview = list.getByRole('region', { name: 'معاينة تغيير الحالة' });
+    await expect(preview.getByRole('listitem').filter({ hasText: title })).toContainText('قابلة للمحاولة');
+    await expect(preview.getByRole('button', { name: 'تأكيد تغيير الحالة' })).toBeEnabled();
+    await preview.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath('w07-preview-1440.png') });
+    await write('settings', settings.id, { ...settings.d, moduleAccess: { ...settings.d.moduleAccess,
+      tasks: { mode: 'everyone', scopes: [{ stationId: 'gaza', mode: 'selected', audiences: [{ userIds: [adminId] }] }] },
+    } }, settings.v);
+    changed = true;
+    const denied = await page.request.post('/api/v1/data/references', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { collection: 'tasks', ids: [id] },
+    });
+    expect((await denied.json()).rows).toEqual([]);
+    await expect(preview.getByText(title, { exact: true })).toHaveCount(0);
+    await expect(preview.locator('button:not(:disabled)').filter({ hasText: 'تأكيد تغيير الحالة' })).toHaveCount(0);
+    expect(sends).toBe(0);
+    const server = (await getData()).collections.tasks.find((row: { id: string }) => row.id === id);
+    expect({ v: server.v, status: server.d.status }).toEqual({ v: baseline.v, status: 'TODO' });
+  } finally {
+    if (changed) {
+      const settings = (await getData()).collections.settings[0];
+      await write('settings', settings.id, { ...settings.d, moduleAccess: prior || {} }, settings.v);
+    }
+    await producer.close();
+    await admin.close();
+  }
+});
+
+test('SPA navigation during a pending bulk status send stops later rows', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv');
+  const specs = ['a', 'b'].map(suffix => ({ id: 'bulk-nav-' + suffix, title: 'معاينة مغادرة الدفعة ' + suffix }));
+  let release = () => {};
+  try {
+    const { user } = await (await page.request.get('/api/v1/auth/me')).json();
+    const setup = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: { ops: specs.map(task => ({
+      c: 'tasks', op: 'upsert', id: task.id, d: { ...task, creatorId: user.id, assigneeId: user.id,
+        status: 'TODO', priority: 'NORMAL', dueDate: '2036-06-01T12:00:00Z' },
+    })) } });
+    expect((await setup.json()).results.map((result: { ok: boolean }) => result.ok)).toEqual([true, true]);
+    const writes: string[] = [];
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/v1/data/sync', async route => {
+      const matching = route.request().postDataJSON().ops.filter((op: { id: string; c: string }) =>
+        op.c === 'tasks' && specs.some(task => task.id === op.id));
+      if (!matching.length) return route.continue();
+      writes.push(...matching.map((op: { id: string }) => op.id));
+      if (writes.length === 1) { await held; return route.abort().catch(() => {}); }
+      return route.continue();
+    });
+    await page.goto('/tasks');
+    await page.evaluate(() => { document.documentElement.dataset.bulkReviewPage = 'original'; });
+    await page.getByRole('group', { name: 'طريقة العرض' }).getByRole('button', { name: 'قائمة', exact: true }).click();
+    await page.getByRole('searchbox', { name: 'بحث في المهام', exact: true }).fill('معاينة مغادرة الدفعة');
+    const list = page.getByRole('region', { name: 'قائمة المهام' });
+    for (const item of specs) await list.getByRole('checkbox', { name: 'تحديد المهمة: ' + item.title, exact: true }).check();
+    await list.getByRole('button', { name: 'تغيير الحالة', exact: true }).click();
+    const preview = list.getByRole('region', { name: 'معاينة تغيير الحالة' });
+    await preview.getByRole('button', { name: 'تأكيد تغيير الحالة' }).click();
+    await expect.poll(() => writes.length).toBe(1);
+    await openNav(page, 'ملاحظاتي');
+    await expect(page).toHaveURL(/\/personal-notes/);
+    expect(await page.evaluate(() => document.documentElement.dataset.bulkReviewPage)).toBe('original');
+    await expect(preview).toHaveCount(0);
+    const next = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/v1/data/sync') &&
+      req.postDataJSON().ops.some((op: { c: string; id: string }) => op.c === 'tasks' &&
+        specs.some(task => task.id === op.id && task.id !== writes[0])), { timeout: 800 });
+    release();
+    await expect(next).rejects.toThrow(/Timeout/);
+    const result = await (await page.request.get('/api/v1/data')).json();
+    expect(result.collections.tasks.filter((r: { id: string }) => specs.some(t => t.id === r.id))
+      .map((r: { d: { status: string } }) => r.d.status)).toEqual(['TODO', 'TODO']);
+    expect(writes).toHaveLength(1);
+  } finally {
+    release();
+    await page.unroute('**/api/v1/data/sync');
     await close();
   }
 });
