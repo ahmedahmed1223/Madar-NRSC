@@ -2,7 +2,7 @@ import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bell, Check, CheckCheck, ChevronLeft, Clock, ListChecks, Settings2, Trash2, X } from 'lucide-react';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
-import { canDeleteNotification, categoryName, requiresNotificationAcknowledgment } from '../../shared/notifications';
+import { canDeleteNotification, categoryName, requiresAssignmentReceipt, requiresNotificationAcknowledgment } from '../../shared/notifications';
 import { NotificationKind } from './NotificationKind';
 import { groupNoticeTargets, type groupNotifications } from '../../shared/notificationInbox';
 import type { AppNotification } from '../../types';
@@ -185,6 +185,16 @@ export function NotificationInbox({
   const acknowledge = async (id: string) => {
     list.current?.focus({ preventScroll: true });
     setStatus(null);
+    if (visibleNotices.some(notice => notice.id === id && requiresAssignmentReceipt(notice))) {
+      setWorking(true);
+      try {
+        await apiService.acknowledgeMyAssignmentNotice(userId, id);
+        setStatus({ text: 'أكد الخادم إقرار القراءة.' });
+      } catch (error) {
+        setStatus({ text: error instanceof Error ? error.message : 'لم يؤكد الخادم إقرار القراءة. أعد المحاولة.', error: true });
+      } finally { setWorking(false); }
+      return;
+    }
     onMarkRead(id);
     const outcome = await dataStore.awaitWrite('notifications', id);
     setStatus(outcome.ok
@@ -316,7 +326,7 @@ export function NotificationInbox({
                         </time>
                         <div className="flex flex-wrap items-center gap-1">
                           {needsAck && !markable && <span className="text-xs font-semibold text-slate-700">{dataStore.hasPendingWrite('notifications', notice.id) ? 'إقرار قيد المزامنة' : 'قُرئ التنبيه'}</span>}
-                          {markable && <button type="button" aria-describedby={noticeTitleId} className={actionClass} onClick={() => {
+                          {markable && <button type="button" aria-describedby={noticeTitleId} className={actionClass} disabled={working} onClick={() => {
                             if (needsAck) { void acknowledge(notice.id); return; }
                             list.current?.focus({ preventScroll: true });
                             onMarkRead(notice.id);

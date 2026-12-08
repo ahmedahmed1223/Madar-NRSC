@@ -4,6 +4,7 @@ import { FormSaveBar } from '../common/FormSaveBar';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
 import { ApiError, apiFetch } from '../../services/http';
 import { notify } from '../../services/notify';
+import { appLocale, zoneOptions } from '../../shared/dateFormat';
 
 const base = '/api/v1/media-archive';
 const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white p-2.5 text-sm text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-600';
@@ -22,6 +23,10 @@ const saveErrors: Record<string, string> = {
   ARCHIVE_ENCRYPTION_REQUIRED: 'يلزم ضبط مفتاح تشفير أسرار مدار قبل حفظ مفتاح الربط.',
 };
 type Status = keyof typeof messages;
+interface CheckResult { state: Status; checkedAt: string | null; lastSuccessAt: string | null }
+const formatObservation = (iso: string) => new Date(iso).toLocaleString(appLocale(), {
+  ...zoneOptions(), year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+});
 interface ArchiveSettings {
   origin: string;
   hasKey: boolean;
@@ -35,7 +40,7 @@ export function MediaArchiveStatus() {
   const [settings, setSettings] = useState<ArchiveSettings>();
   const [origin, setOrigin] = useState('');
   const [privateKey, setPrivateKey] = useState('');
-  const [status, setStatus] = useState<Status>();
+  const [status, setStatus] = useState<CheckResult>();
   const [pending, setPending] = useState<'load' | 'save' | 'test'>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -68,9 +73,9 @@ export function MediaArchiveStatus() {
   }
 
   async function check() {
-    setPending('test'); setStatus(undefined);
-    try { setStatus((await apiFetch<{ state: Status }>(base + '/status')).state); }
-    catch { setStatus('unavailable'); }
+    setPending('test');
+    try { setStatus(await apiFetch<CheckResult>(base + '/status?details=1')); }
+    catch { setStatus({ state: 'unavailable', checkedAt: null, lastSuccessAt: null }); }
     finally { setPending(undefined); }
   }
 
@@ -119,9 +124,16 @@ export function MediaArchiveStatus() {
           </button>
         </FormSaveBar>
       </form>
-      {status && <p role="status" className={'rounded-lg p-2 text-sm ' + (status === 'ready' ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900')}>
-        {changed && settings.origin ? 'نتيجة فحص الإعداد المحفوظ. ' : ''}{messages[status]}
-      </p>}
+      {status && <div role="status" className={'space-y-1 rounded-lg p-2 text-sm ' + (status.state === 'ready' ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900')}>
+        <p>{changed && settings.origin ? 'نتيجة فحص الإعداد المحفوظ. ' : ''}{messages[status.state]}</p>
+        {status.checkedAt && <p className="text-xs">{pending === 'test' ? 'الفحص السابق: ' : 'وقت الفحص: '}
+          <time dateTime={status.checkedAt}>{formatObservation(status.checkedAt)}</time>
+        </p>}
+        {status.state !== 'ready' && status.lastSuccessAt && <>
+          <p className="text-xs">آخر فحص ناجح لهذا الحساب والربط خلال 24 ساعة: <time dateTime={status.lastSuccessAt}>{formatObservation(status.lastSuccessAt)}</time></p>
+          <p className="text-xs">هذه نتيجة مؤقتة، وليست سجلًا دائمًا. قد لا تظهر بعد إعادة التشغيل أو على نسخة أخرى من الخادم.</p>
+        </>}
+      </div>}
       {settings.publicKey && <details className="border-t border-slate-200 pt-2">
         <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-slate-800">المفتاح العام لإعداده في MediaDB</summary>
         <label className="grid gap-1 text-sm font-semibold text-slate-800">

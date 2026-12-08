@@ -1035,6 +1035,21 @@ export class NewsroomDatabase {
     return toEntityRow({ ...row, version: Number(row.version) });
   }
 
+  /** Experimental receipt, immediately after the canonical task write in its transaction. */
+  recordTaskBlockedTransition(row: EntityRow, stationId: string, actorId: string, occurredAt: string) {
+    if (!this.transactionDepth || row.c !== 'tasks') throw new Error('Task blocked ledger requires a task write transaction');
+    // The stored task revision, not the database's moving head, is the receipt identity.
+    this.db.prepare(`
+      INSERT INTO task_blocked_ledger(version, task_id, task_version, station_id, actor_id, occurred_at)
+      SELECT rev, id, version, ?, ?, ? FROM entities
+      WHERE collection = 'tasks' AND id = ? AND version = ? AND deleted = 0
+      ON CONFLICT(version) DO NOTHING
+    `).run(stationId, actorId, occurredAt, row.id, row.v);
+    // This bounded ring has no consumer or dispatch. Oldest entries are expendable.
+    this.db.prepare(`DELETE FROM task_blocked_ledger WHERE version <
+      (SELECT version FROM task_blocked_ledger ORDER BY version DESC LIMIT 1 OFFSET 1023)`).run();
+  }
+
   /** Insert or replace a row, bumping its version. Caller handles concurrency checks. */
   writeRow(collection: CollectionName, id: string, data: unknown, position: number, userId: string | null): EntityRow {
     this.referenceRows.delete(collection);
@@ -1953,6 +1968,27 @@ export class NewsroomDatabase {
 
   // --- Web Push subscriptions ------------------------------------------------
 
+  deferQuietPush(userId: string, noticeId: string, expiresAt: string) {
+    this.db.prepare(`INSERT INTO push_digest_queue (user_id, notice_id, expires_at) VALUES (?, ?, ?)
+      ON CONFLICT (user_id, notice_id) DO NOTHING`).run(userId, noticeId, expiresAt);
+  }
+
+  cleanupQuietPush(now: string) {
+    this.db.prepare('DELETE FROM push_digest_queue WHERE expires_at <= ?').run(now);
+  }
+
+  pendingQuietPushUsers(now: string): string[] {
+    return (this.db.prepare(`SELECT DISTINCT user_id FROM push_digest_queue
+      WHERE claimed_at IS NULL AND expires_at > ? ORDER BY user_id`).all(now) as { user_id: string }[]).map(row => row.user_id);
+  }
+
+  /** Commit a claim before the external request. A crash or unknown provider response must not replay it. */
+  claimQuietPush(userId: string, now: string): string[] {
+    return (this.db.prepare(`UPDATE push_digest_queue SET claimed_at = ?
+      WHERE user_id = ? AND claimed_at IS NULL AND expires_at > ? RETURNING notice_id`).all(now, userId, now) as { notice_id: string }[])
+      .map(row => row.notice_id);
+  }
+
   savePushSubscription(userId: string, sub: { endpoint: string; p256dh: string; auth: string }, userAgent: string | undefined) {
     this.db
       .prepare(
@@ -1973,13 +2009,16 @@ export class NewsroomDatabase {
     }));
   }
 
-  deletePushSubscription(endpoint: string, userId?: string) {
+  deletePushSubscription(endpoint: string, userId?: string, keys?: { p256dh: string; auth: string }) {
+    if (userId && keys) return this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ? AND p256dh = ? AND auth = ?')
+      .run(endpoint, userId, keys.p256dh, keys.auth).changes;
     if (userId) return this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?').run(endpoint, userId).changes;
     return this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint).changes;
   }
 
   deleteUserPushSubscriptions(userId: string) {
     this.db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').run(userId);
+    this.db.prepare('DELETE FROM push_digest_queue WHERE user_id = ?').run(userId);
   }
 
   purgeExpiredSessions() {
@@ -2179,6 +2218,9 @@ export class NewsroomDatabase {
       try {
         if (probe.pragma('integrity_check', { simple: true }) !== 'ok') throw new Error('Invalid snapshot');
         this.checkBackupSchema(probe);
+        // Job history in a backup can predate a delivery that already reached the provider.
+        // Restore the inbox, not the journal of outbound attempts.
+        probe.prepare('DELETE FROM push_digest_queue').run();
         // Protect legacy snapshots and check existing ciphertext before replacing the active database.
         probe.pragma('journal_mode = DELETE');
         probe.pragma('secure_delete = ON');
@@ -2193,6 +2235,7 @@ export class NewsroomDatabase {
         this.setMeta('db_id', identity);
         this.setMeta('rev', String(nextRevision));
         this.setMeta('tombstone_floor', String(nextRevision));
+        this.setMeta('notify_delivery_rev', String(nextRevision));
       };
       const target = this.db;
       if (target instanceof PostgresDatabase) {
@@ -2222,6 +2265,7 @@ export class NewsroomDatabase {
           put.run('db_id', identity);
           put.run('rev', nextRevision);
           put.run('tombstone_floor', nextRevision);
+          put.run('notify_delivery_rev', nextRevision);
         })();
       } finally { finalized.close(); }
       target.close();

@@ -316,7 +316,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
         const sourceStyle = { label: photo ? 'تصوير' : WORK_LOG_ROW_LABELS[row.kind], tone: sourceTones[row.kind] };
         const statusStyle = statuses[row.status];
         const linked = row.linkable && row.entry ? linkedWork(row.entry) : undefined;
-        const path = linked?.path ?? (row.linkable && row.completion && originalPath(row.completion));
+        const path = row.linkable && row.completion && originalPath(row.completion);
         const needsReview = row.entry?.canReview && row.status === 'pending';
         const actionLabel = needsReview ? 'مراجعة' : 'التفاصيل';
         const isExpanded = expanded === row.key;
@@ -336,6 +336,12 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
               <p dir="auto" className="min-w-0 font-semibold leading-relaxed [overflow-wrap:anywhere]">{row.title}</p>
               </div>
               {row.subtitle && <p dir="auto" className="mt-0.5 text-xs text-slate-600 [overflow-wrap:anywhere]">{row.subtitle}</p>}
+              {linked && <button type="button"
+                className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-1.5 text-start text-xs font-semibold text-blue-800 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600"
+                onClick={() => onOpenLink(linked.path)}>
+                <Link2 size={16} aria-hidden="true" className="shrink-0" />
+                <span>{linked.label}</span>
+              </button>}
               {photo && <p className="mt-1 flex flex-wrap gap-x-2 text-xs text-slate-700">
                 {typeof photo.type === 'string' && <span>{photo.type}</span>}
                 {typeof photo.shootingStatus === 'string' && <span>{photo.shootingStatus}</span>}
@@ -363,7 +369,7 @@ export function WorkLogEntriesTable({ employeeId, groups, refreshVersion, showRe
                 {row.entry?.canChange && row.entry.version !== undefined &&
                   <button type="button" className={iconAction.replace('text-blue-800 hover:bg-blue-50', 'text-rose-700 hover:bg-rose-50')} disabled={busy || deleting} aria-label="حذف الإنجاز" title="حذف الإنجاز"
                     onClick={() => onDelete(row.entry!, row.title)}><Trash2 size={17} aria-hidden="true" /></button>}
-                {path && <button type="button" className={iconAction} aria-label={linked?.label ?? 'فتح الأصل'} title={linked?.label ?? 'فتح الأصل'}
+                {path && <button type="button" className={iconAction} aria-label="فتح الأصل" title="فتح الأصل"
                   onClick={() => onOpenLink(path)}><Link2 size={18} aria-hidden="true" /></button>}
               </div>
             </td>

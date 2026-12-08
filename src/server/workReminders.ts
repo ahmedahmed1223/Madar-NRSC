@@ -1,13 +1,15 @@
-import { stepReceiptDeadline, stepReceiptPending } from '../shared/cardExecution';
+import { stepReceiptDeadline } from '../shared/cardExecution';
 import { taskAssigneeId } from '../shared/assignedWork';
 import { isStepOpen, stepTypeName, stepTypesOf, type ProductionCard } from '../shared/productionCards';
 import { isTaskClosed } from '../shared/taskWorkflow';
 import { workReminderEnabled, workReminderInstant } from '../shared/workReminders';
-import type { EditorialTask } from '../types';
+import type { CollectionName } from '../shared/collections';
+import type { EditorialTask, User } from '../types';
+import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
 import { writeNotification } from './notifications';
 import { changeBus } from './sync';
-import { moduleAllowedForUser } from './moduleAccess';
+import { canRead } from './policy';
 
 export type WorkReminderCollection = 'tasks' | 'productionCards';
 export interface WorkReminder {
@@ -20,8 +22,7 @@ export interface WorkReminder {
 
 const OVERDUE_MINUTES = 15;
 
-/** Reconcile an opted-in deadline within the same transaction as the task or card write. */
-export function updateWorkReminders(db: NewsroomDatabase, collection: WorkReminderCollection, id: string, value: EditorialTask | ProductionCard | null) {
+function remindersFor(collection: WorkReminderCollection, value: EditorialTask | ProductionCard | null): WorkReminder[] {
   const options = value?.reminderOptions;
   const jobs: WorkReminder[] = [];
   const add = (slot: string, userId: string | undefined, dueAt: string | undefined, enabled: boolean) => {
@@ -52,22 +53,43 @@ export function updateWorkReminders(db: NewsroomDatabase, collection: WorkRemind
       }
     }
   }
-  db.replaceWorkReminders(collection, id, jobs);
+  return jobs;
+}
+
+/** Reconcile an opted-in deadline within the same transaction as the task or card write. */
+export function updateWorkReminders(db: NewsroomDatabase, collection: WorkReminderCollection, id: string, value: EditorialTask | ProductionCard | null) {
+  db.replaceWorkReminders(collection, id, remindersFor(collection, value));
 }
 
 export function sendDueWorkReminders(db: NewsroomDatabase, now = new Date()): number {
   const stamp = now.toISOString();
   const sent = db.transaction(() => {
     const jobs = db.dueWorkReminders(stamp);
+    if (!jobs.length) return 0;
     const types = stepTypesOf(db.getRow('settings', 'singleton')?.d);
+    const lookup = (collection: CollectionName, id: string) => db.getRow(collection, id)?.d;
+    const principals = new Map<string, AuthContext | null>();
+    const recipient = (id: string) => {
+      if (!principals.has(id)) {
+        const user = lookup('users', id) as User | undefined;
+        // The scheduler evaluates the recipient's current permissions; no interactive session is granted.
+        principals.set(id, user && user.isActive !== false && !user.deletedAt ? buildAuthContext(db, user, '') : null);
+      }
+      return principals.get(id);
+    };
     for (const job of jobs) {
-      const item = db.getRow(job.collection, job.entityId)?.d;
-      if (item && !item.deletedAt && moduleAllowedForUser(db, job.collection === 'productionCards' ? 'assignments' : 'tasks', job.userId)) {
+      const item = lookup(job.collection, job.entityId);
+      const auth = recipient(job.userId);
+      // Queued receipts do not authorize disclosure. Recompute the effective slot and
+      // check the same record (including station scope) the recipient can open now.
+      if (item && !item.deletedAt && auth && canRead(auth, job.collection, item, lookup) &&
+          remindersFor(job.collection, item).some(expected => expected.slot === job.slot &&
+            expected.kind === job.kind && expected.userId === job.userId && expected.enabled && expected.fireAt <= stamp)) {
         const receipt = job.slot.startsWith('receipt:');
         const stepId = receipt ? job.slot.slice(8) : job.slot.startsWith('step:') ? job.slot.slice(5) : undefined;
         const step = stepId ? (item as ProductionCard).steps.find(candidate => candidate.id === stepId) : undefined;
         const name = step ? `${item.title} — ${step.title || stepTypeName(types, step.type)}` : item.title;
-        if (!receipt || (step && stepReceiptPending(step) && item.status === 'OPEN')) writeNotification(db, {
+        writeNotification(db, {
           userId: job.userId,
           category: 'assignment-reminder',
           type: 'TASK',
@@ -77,6 +99,7 @@ export function sendDueWorkReminders(db: NewsroomDatabase, now = new Date()): nu
           linkUrl: `/${job.collection === 'tasks' ? 'tasks' : 'cards'}/${encodeURIComponent(job.entityId)}`,
         });
       }
+      // Mark sent/suppressed in the same transaction to keep both outcomes idempotent.
       db.markWorkReminderSent(job, stamp);
     }
     return jobs.length;

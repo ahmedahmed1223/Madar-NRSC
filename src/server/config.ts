@@ -64,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     ALLOW_DEMO_IN_PRODUCTION: bool(false),
 
     ENABLE_SQL_CONSOLE: bool(!isProduction),
+    EXPERIMENTAL_TASK_BLOCKED_LEDGER: bool(false),
     ALLOW_DB_RESET: bool(!isProduction),
     SHUTDOWN_GRACE_SECONDS: int(isProduction ? 60 : 10, 5).refine(seconds => seconds <= 3600, 'must be no more than 3600 seconds'),
     BACKUP_INTERVAL_HOURS: int(24, 0),
@@ -118,6 +119,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     AI_DEFAULT_PROVIDER: z.enum(AI_PROVIDERS).optional().or(z.literal('').transform(() => undefined)),
     AI_DAILY_REQUESTS: int(120),
     AI_DAILY_REQUESTS_BY_ROLE: z.string().optional(),
+    WORKSPACE_ASSISTANT_ENABLED: bool(false),
   });
 
   const parsed = schema.safeParse(env);
@@ -168,6 +170,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
 
   return {
     isProduction,
+    experimentalTaskBlockedLedger: !isProduction && c.EXPERIMENTAL_TASK_BLOCKED_LEDGER,
     shutdownGraceMs: c.SHUTDOWN_GRACE_SECONDS * 1000,
     isTest,
     port: c.PORT,
@@ -233,6 +236,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     ...providers,
     defaultAiProvider,
     aiUsage: { dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits },
+    workspaceAssistantEnabled: c.WORKSPACE_ASSISTANT_ENABLED,
     mail: c.SMTP_HOST
       ? {
           host: c.SMTP_HOST,

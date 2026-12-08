@@ -234,30 +234,55 @@ self.addEventListener('fetch', event => {
   }
 });
 
+const pendingPushTags = new Map();
+
+async function displayPush(data, tag) {
+  if (typeof data.expiresAt === 'number' && data.expiresAt <= Date.now()) return;
+  const eventId = typeof data.eventId === 'string' ? data.eventId : undefined;
+  if (eventId && tag && typeof self.registration.getNotifications === 'function') {
+    try {
+      const current = await self.registration.getNotifications({ tag });
+      if (current.some(notification => notification.data?.eventId === eventId)) return;
+    } catch { /* The existing notification tag remains the fallback. */ }
+  }
+  if (typeof data.expiresAt === 'number' && data.expiresAt <= Date.now()) return;
+  await self.registration.showNotification(data.title || 'مدار', {
+    body: data.body || '',
+    tag,
+    // The first alert can notify; replacements must not ring again.
+    renotify: !!tag && (data.grouped !== true || !!data.urgent),
+    requireInteraction: !!data.urgent,
+    vibrate: data.urgent ? [200, 100, 200, 100, 300] : [150, 50, 150],
+    actions: [{ action: 'open', title: 'فتح في مدار' }],
+    dir: 'rtl',
+    lang: 'ar',
+    icon: '/icon-192.png',
+    badge: '/icon.svg',
+    data: {
+      url: typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//') && !data.url.includes('\\') ? data.url : '/',
+      ...(eventId ? { eventId } : {}),
+    },
+  });
+}
+
 self.addEventListener('push', (event) => {
   let data = {};
   try {
-    data = event.data ? event.data.json() : {};
+    data = event.data ? event.data.json() || {} : {};
   } catch (e) {
     data = { title: 'مدار', body: event.data ? event.data.text() : '' };
   }
-  const title = data.title || 'مدار';
-  event.waitUntil(
-    self.registration.showNotification(title, {
-      body: data.body || '',
-      tag: data.tag || undefined,
-      // The first alert can notify; replacements must not ring again.
-      renotify: !!data.tag && (data.grouped !== true || !!data.urgent),
-      requireInteraction: !!data.urgent,
-      vibrate: data.urgent ? [200, 100, 200, 100, 300] : [150, 50, 150],
-      actions: [{ action: 'open', title: 'فتح في مدار' }],
-      dir: 'rtl',
-      lang: 'ar',
-      icon: '/icon-192.png',
-      badge: '/icon.svg',
-      data: { url: typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//') && !data.url.includes('\\') ? data.url : '/' },
-    })
-  );
+  const tag = typeof data.tag === 'string' && data.tag ? data.tag : undefined;
+  if (!tag || typeof data.eventId !== 'string') {
+    event.waitUntil(displayPush(data, tag));
+    return;
+  }
+  const previous = pendingPushTags.get(tag);
+  const next = (previous ? previous.catch(() => {}) : Promise.resolve()).then(() => displayPush(data, tag));
+  pendingPushTags.set(tag, next);
+  event.waitUntil(next.finally(() => {
+    if (pendingPushTags.get(tag) === next) pendingPushTags.delete(tag);
+  }));
 });
 
 self.addEventListener('notificationclick', (event) => {

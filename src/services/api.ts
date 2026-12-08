@@ -744,6 +744,11 @@ export class ApiService {
     await apiFetch('/api/v1/notifications/test', { method: 'POST', json: { channel } });
   }
 
+  static async testPushDevice(endpoint: string): Promise<boolean> {
+    const result = await apiFetch<{ ok: true; accepted: boolean } | null>('/api/v1/notifications/test-device', { method: 'POST', json: { endpoint } });
+    return result?.ok === true && result.accepted === true;
+  }
+
   // --- DEMO DATA ---
   static async getDemoDataInfo(): Promise<{ counts: Record<string, number>; users: { id: string; fullName: string; email: string }[]; removed: boolean }> {
     const res = await apiFetch<{ data: any }>('/api/v1/admin/demo-data');
@@ -921,6 +926,12 @@ export class ApiService {
     if (!target || target.isRead) return;
     target.isRead = true;
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);
+  }
+
+  static async acknowledgeMyAssignmentNotice(userId: string, id: string): Promise<void> {
+    if (this.getCurrentUser().id !== userId) throw new Error('تغيّر الحساب. افتح صندوق الإشعارات من جديد.');
+    await apiFetch('/api/v1/notifications/' + encodeURIComponent(id) + '/acknowledge', { method: 'POST', json: {} });
+    if (this.getCurrentUser().id === userId) void dataStore.pull();
   }
 
   /** Marks my unread notifications that lead to one place as read (the place was just opened). */

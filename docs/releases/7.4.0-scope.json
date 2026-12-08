@@ -1,0 +1,659 @@
+{
+  "version": "7.4.0",
+  "baselineTag": "v7.3.0",
+  "baselineCommit": "997bdcc930a4543972e09207d36807e9970c7a0a",
+  "postBaselineMain": "c262af83ca69a30a6b5a2562ee8b124de0e003a0",
+  "shipped": [
+    {
+      "pr": 86,
+      "merge": "c262af83ca69a30a6b5a2562ee8b124de0e003a0"
+    }
+  ],
+  "designOnly": [
+    87
+  ],
+  "historicalReferences": [
+    79,
+    80,
+    81,
+    82,
+    83,
+    84,
+    85
+  ],
+  "implementations": [
+    {
+      "pr": 88,
+      "head": "4723df18c93f2036b9428dfc7c2f302ddbc039e3",
+      "workingStatus": "staging",
+      "files": [
+        "src/server/app.ts",
+        "src/server/taskAutomationPreview.ts",
+        "src/shared/automationSimulation.ts",
+        "tests/server/taskAutomationPreview.test.ts",
+        "tests/shared/automationSimulation.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "6ce6d408cdf11b4ce176dba3a61428e30ccfe51d"
+    },
+    {
+      "pr": 89,
+      "head": "e57136e0f3f4111b7709dd0c5806bef7e5657ade",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/archive/MediaArchive.tsx",
+        "tests/e2e/archive-transcript-passages.spec.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "4bc4fa3279c29651cdbb4b36d096eb0a99416ae3"
+    },
+    {
+      "pr": 90,
+      "head": "ddde1e6e02ef50abd301b0ac1787f8f4c8ec387e",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/WorkLogEntriesTable.tsx",
+        "tests/e2e/work-log-provenance.spec.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "e8b44aa3788102255eff37945831b9793a6c8c6a"
+    },
+    {
+      "pr": 91,
+      "head": "71358794fdf22c0492cf846dc274131a23df18dc",
+      "workingStatus": "staging",
+      "files": [
+        "docs/MADAR_WORKSPACE_EXECUTION_MATRIX.md",
+        "src/components/layout/CommandPalette.tsx",
+        "src/components/tasks/SavedTaskFilters.tsx",
+        "src/components/tasks/TaskFilterToolbar.tsx",
+        "src/services/commandShortcuts.ts",
+        "src/services/savedTaskFilters.ts",
+        "src/shared/commandPalette.ts",
+        "src/views/NewsEditorView.tsx",
+        "src/views/TasksView.tsx",
+        "tests/client/savedTaskViews.test.ts",
+        "tests/e2e/command-launcher.spec.ts",
+        "tests/e2e/news-ux.spec.ts",
+        "tests/e2e/saved-task-views.spec.ts",
+        "tests/shared/commandPalette.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 92,
+      "head": "0aea61ea9798c1c3204cebeb6817d0f38b602ec2",
+      "workingStatus": "staging",
+      "files": [
+        ".env.example",
+        "src/App.tsx",
+        "src/components/roster/ShiftHandovers.tsx",
+        "src/components/workspace/WorkspaceAssistant.tsx",
+        "src/server/app.ts",
+        "src/server/assistantRead.ts",
+        "src/server/assistantReadRouter.ts",
+        "src/server/config.ts",
+        "src/services/workspaceAssistant.ts",
+        "tests/e2e/workspace-assistant.spec.ts",
+        "tests/server/assistantRead.test.ts",
+        "tests/server/assistantReadRouter.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "2c31d5bc00a4bd71a84d993086bf43d2e047a510"
+    },
+    {
+      "pr": 93,
+      "head": "9077de24ea6f7583feed9f5aa76b96d520a6e212",
+      "workingStatus": "staging",
+      "files": [
+        "src/App.tsx",
+        "src/hooks/useNewsDraftPersistence.ts",
+        "src/services/dataStore.ts",
+        "src/services/newsWorkspace.ts",
+        "src/services/router.ts",
+        "src/shared/newsDraftKey.ts",
+        "src/views/NewsEditorView.tsx",
+        "tests/client/workspaceNewsDrafts.test.ts",
+        "tests/e2e/draft.spec.ts",
+        "tests/e2e/news-workspace-tabs.spec.ts",
+        "tests/shared/newsDraftKey.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 94,
+      "head": "c07e3e2e842a9122fa3d46c2801738ff9f9ff3d4",
+      "workingStatus": "staging",
+      "files": [
+        "src/server/shiftHandovers.ts",
+        "tests/server/handoverRosterReplacement.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "caba03ca21a42baedecb7abf3ed804457f482393"
+    },
+    {
+      "pr": 95,
+      "head": "e54f6359e8b8317455d16e8b1df1f337b6063309",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/TaskActivityTimeline.tsx",
+        "src/components/tasks/TaskDetailDrawer.tsx",
+        "src/components/tasks/TaskFormPage.tsx",
+        "src/server/syncMutation.ts",
+        "src/shared/taskEdits.ts",
+        "src/shared/taskTimeline.ts",
+        "src/shared/taskWorkflow.ts",
+        "src/types/index.ts",
+        "tests/e2e/task-workflow-settings.spec.ts",
+        "tests/server/taskWorkflowAccess.test.ts",
+        "tests/shared/taskTimeline.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 96,
+      "head": "78a26b0fa506e4b54c9b8b4a5c94d7d7080cde83",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/reports/OperationalReports.tsx",
+        "src/components/reports/OperationalTaskReport.tsx",
+        "src/server/dataRead.ts",
+        "src/server/operationalReports.ts",
+        "src/server/sync.ts",
+        "src/services/operationalTaskReport.ts",
+        "src/shared/operationalTaskMetrics.ts",
+        "tests/client/operationalTaskReport.test.ts",
+        "tests/e2e/operational-task-report.spec.ts",
+        "tests/server/operationalTaskReports.test.ts",
+        "tests/shared/operationalTaskMetrics.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "d788f7a501720466fef349b4fdc1448da6af90bb"
+    },
+    {
+      "pr": 97,
+      "head": "feb5b165d1ff25dba9f120133849a9875a9e6345",
+      "workingStatus": "staging",
+      "files": [
+        "src/services/fieldUploadQueue.ts",
+        "tests/client/fieldUploadInterrupted.test.ts",
+        "tests/client/fieldUploadQueueScope.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "792e6b3e31c96c4a1d3eee5e37238da6b94f10c6"
+    },
+    {
+      "pr": 98,
+      "head": "d5d0b3d69a3f944fffe3332de9b1680a8472b425",
+      "workingStatus": "staging",
+      "files": [
+        "docs/MADAR_ACADEMY_TWO_SITE_REHEARSAL.md",
+        "tests/e2e/academy-rehearsal.mjs"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "5d9d43cc15331d8ebabdc5f9b2eb584eb23efa64"
+    },
+    {
+      "pr": 99,
+      "head": "7db3b2efc8e9653851ebc58721a7417c0f9a3eaf",
+      "workingStatus": "staging",
+      "files": [
+        "src/server/app.ts",
+        "src/server/taskAutomationDrafts.ts",
+        "src/server/taskAutomationDraftsRouter.ts",
+        "tests/server/taskAutomationDrafts.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "979383be6dc02006dd41451fb8c4baf5ee146d28"
+    },
+    {
+      "pr": 100,
+      "head": "b3f3de7c0c7cec42945e8cc839a54e54bb71c914",
+      "workingStatus": "staging",
+      "files": [
+        "src/App.tsx",
+        "src/components/layout/CommandPalette.tsx",
+        "src/services/recentItems.ts",
+        "src/services/recentRecordAccess.ts",
+        "src/shared/commandPalette.ts",
+        "tests/client/recentRecordAccess.test.ts",
+        "tests/e2e/recent-workspace-records.spec.ts",
+        "tests/shared/commandPalette.test.ts",
+        "tests/shared/recentItems.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 101,
+      "head": "323795d9a9010a572c37bd3e2de7d7b35681caf0",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/TaskDetailDrawer.tsx",
+        "src/views/TasksView.tsx",
+        "tests/e2e/task-split-pane.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 102,
+      "head": "72b9cb7b46ac4d4806af7ec7d59c2e0678ee828a",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/planning/BookingForm.tsx",
+        "src/shared/bookingDay.ts",
+        "src/shared/planning.ts",
+        "src/views/BookingsView.tsx",
+        "tests/e2e/booking-station-time.spec.ts",
+        "tests/server/bookingWindowAcceptance.test.ts",
+        "tests/shared/bookingStationDay.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "ce2c7bc3be85caff8ce056b0f7018dfc44a836b5"
+    },
+    {
+      "pr": 103,
+      "head": "0057eab45cad88170ffec1c94ffb8f3d8eca0b97",
+      "workingStatus": "staging",
+      "files": [
+        "src/server/workReminders.ts",
+        "tests/server/workReminders.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "8aa21110a68ad57192b841feeeef8f1735e4a490"
+    },
+    {
+      "pr": 104,
+      "head": "e43ed799b6b7a4c879a1f09282ca9bde0ebdf271",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/TaskDetailDrawer.tsx",
+        "src/components/workspace/WorkspaceAssistant.tsx",
+        "src/server/assistantAchievementPreview.ts",
+        "src/server/assistantRead.ts",
+        "src/server/assistantReadRouter.ts",
+        "src/server/workLog.ts",
+        "src/services/workspaceAssistant.ts",
+        "tests/e2e/workspace-assistant-achievement.spec.ts",
+        "tests/server/assistantAchievementPreview.test.ts",
+        "tests/server/assistantRead.test.ts",
+        "tests/server/assistantReadRouter.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "c66e30c878e9a7b5e9a338f4293b33eaf316f8cc"
+    },
+    {
+      "pr": 105,
+      "head": "072c22302f0deead0f7fb62c2608040399c0e5ba",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/archive/MediaArchive.tsx",
+        "src/components/archive/archiveAttachmentPeek.ts",
+        "tests/client/archiveAttachmentPeek.test.ts",
+        "tests/e2e/archive-attachment-peek.spec.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "341664f8f9cff6a2566422a655baac67e0707ffd"
+    },
+    {
+      "pr": 106,
+      "head": "671ba43ecb284257e11cb7ed44c3bc6f9db83a93",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/reports/OperationalTaskReport.tsx",
+        "src/services/operationalTaskExport.ts",
+        "tests/client/operationalTaskExport.test.ts",
+        "tests/e2e/operational-task-report.spec.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "06028250d48ddfaf7d6a250aceafa229de89e626"
+    },
+    {
+      "pr": 107,
+      "head": "524f304753cc6e08a9ea350ce45c16521aa64954",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/news/SavedNewsFilters.tsx",
+        "src/shared/savedNewsFilters.ts",
+        "src/views/NewsListView.tsx",
+        "tests/e2e/saved-news-order.spec.ts",
+        "tests/savedNewsFilters.test.ts",
+        "tests/server/savedNewsFilters.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 108,
+      "head": "6e18ef459a836205534d4d93bb160ba3525dccf2",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/reports/OperationalTaskReport.tsx",
+        "src/services/taskReportWarning.ts",
+        "tests/client/taskReportWarning.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "50e80d7ebe0867c5166e667a76d3a0a1dd0321a7"
+    },
+    {
+      "pr": 109,
+      "head": "a82840a4f69ba5dc01f42eea81fc278c5914563d",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/settings/MediaArchiveStatus.tsx",
+        "src/server/mediaArchiveRouter.ts",
+        "tests/e2e/media-destinations.spec.ts",
+        "tests/server/archiveConnectorDiagnostics.test.ts",
+        "tests/server/externalIntake.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "9359158968adb1adca04b529523799f9acc8d9f8"
+    },
+    {
+      "pr": 110,
+      "head": "2c42f524d43948af13945912e0e87dfb6fb8875d",
+      "workingStatus": "staging",
+      "files": [
+        "src/App.tsx",
+        "src/components/workspace/WorkspaceAssistant.tsx",
+        "src/server/assistantGuide.ts",
+        "src/server/assistantRead.ts",
+        "tests/e2e/workspace-assistant-guide.spec.ts",
+        "tests/server/assistantGuide.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "8b7cefc838b96a74d57433b577be6b122ff259e3"
+    },
+    {
+      "pr": 111,
+      "head": "8c1019d1789049582b31d1e4f39d3dd1fad71fee",
+      "workingStatus": "staging",
+      "files": [
+        "src/server/syncMutation.ts",
+        "src/views/BulletinRundownView.tsx",
+        "tests/e2e/bulletin-news-dedup.spec.ts",
+        "tests/e2e/bulletin-save-confirmation.spec.ts",
+        "tests/server/bulletinNewsDedup.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "8daa3698a227a369945676fc9e402143f7b44291"
+    },
+    {
+      "pr": 112,
+      "head": "a2edc9831f47fbc063243a6b5b83e74bdc2c1e6d",
+      "workingStatus": "staging",
+      "files": [
+        "docs/TASK_BLOCKED_LEDGER_REHEARSAL.md",
+        "src/server/app.ts",
+        "src/server/config.ts",
+        "src/server/databaseTransfer.ts",
+        "src/server/db.ts",
+        "src/server/dbMigrations.ts",
+        "src/server/postgres/businessCommands.ts",
+        "src/server/postgres/businessWorker.ts",
+        "src/server/postgres/schema.ts",
+        "src/server/sync.ts",
+        "src/server/syncMutation.ts",
+        "tests/server/databasePerformanceMigration.test.ts",
+        "tests/server/databaseRecovery.test.ts",
+        "tests/server/postgresDriver.test.ts",
+        "tests/server/taskBlockedLedger.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "e202d75b51988eecada30bb17b0cf63489a5740c"
+    },
+    {
+      "pr": 113,
+      "head": "4d042de2a53a9e57a24128eac3f9f9487094c322",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/workspace/WorkspaceAssistant.tsx",
+        "src/server/assistantBulletinReadiness.ts",
+        "src/server/assistantRead.ts",
+        "src/server/assistantReadRouter.ts",
+        "src/services/workspaceAssistant.ts",
+        "src/views/BulletinRundownView.tsx",
+        "tests/e2e/workspace-assistant.spec.ts",
+        "tests/server/assistantBulletinReadiness.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "7b1e13edb1a03dd467dae8315c6f674f44be1d8c"
+    },
+    {
+      "pr": 114,
+      "head": "a0f32438a8a1790d5c26b0174f894c0b4485100c",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/settings/StationManagers.tsx",
+        "src/components/settings/StationsSettings.tsx",
+        "tests/e2e/station-managers.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 115,
+      "head": "5917927465533ae455228abe9c167c2ff7adb6cd",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/users/UserFormModal.tsx",
+        "tests/e2e/account-permission-exceptions.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 116,
+      "head": "9a6c6ae7f7dc951e72e63b84952a545d96122614",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/TaskListTable.tsx",
+        "tests/e2e/task-bulk-outcomes.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 117,
+      "head": "7ac1da86192dcf267f6b28347c2f6c7804c54bdc",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/ChildAchievementsPanel.tsx",
+        "src/components/tasks/WorkLogPanel.tsx",
+        "src/content/whatsNew.ts",
+        "src/server/workLog.ts",
+        "src/shared/rbac.ts",
+        "src/shared/workLogScope.ts",
+        "tests/e2e/child-achievements-approval.spec.ts",
+        "tests/e2e/child-achievements-ui.spec.ts",
+        "tests/server/childWorkLog.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 118,
+      "head": "fa9b3ac17510d1f6fe3fe98c7842b12d63832261",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/ChildAchievementEditDialog.tsx",
+        "src/components/tasks/ChildAchievementsPanel.tsx",
+        "src/components/tasks/WorkLogPanel.tsx",
+        "src/content/whatsNew.ts",
+        "src/server/workLog.ts",
+        "src/shared/rbac.ts",
+        "src/shared/workLogScope.ts",
+        "tests/e2e/child-achievement-controls-ui.spec.ts",
+        "tests/e2e/child-achievements-approval.spec.ts",
+        "tests/server/childWorkLog.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 119,
+      "head": "269a073554d6a189d8c5006b22c05db72b57ca41",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/settings/StorageDestinationSettings.tsx",
+        "src/content/whatsNew.ts",
+        "src/server/mediaDestinationRoutes.ts",
+        "src/server/mediaDestinations.ts",
+        "tests/e2e/storage-destination-edit.spec.ts",
+        "tests/server/mediaDestinations.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 120,
+      "head": "250441a7e65bb1db959a6e48fe9631086f07d9fe",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/settings/TaskRuleDraftCreate.tsx",
+        "src/components/settings/TaskRuleDraftPreview.tsx",
+        "src/components/settings/TaskWorkflowSettings.tsx",
+        "src/content/whatsNew.ts",
+        "tests/e2e/task-rule-draft-create.spec.ts",
+        "tests/e2e/task-rule-draft-preview.spec.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "551f98e5da5f7097e3a066a85fd1179ae215cb6d"
+    },
+    {
+      "pr": 121,
+      "head": "78b34221c03649dd2fbc2f89c4559106d349eb83",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/settings/StorageDestinationSettings.tsx",
+        "src/content/whatsNew.ts",
+        "src/server/dropbox.ts",
+        "src/server/mediaDestinationRoutes.ts",
+        "src/server/mediaStorageAccounts.ts",
+        "src/server/nativeMediaDestination.ts",
+        "tests/e2e/dropbox-team.spec.ts",
+        "tests/e2e/storage-dropbox-destination-root.spec.ts",
+        "tests/server/nativeDropboxAccounts.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 122,
+      "head": "9596a6ffee95513152052de037b0abed3ea2b737",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/cg/CgUrgentPlayback.tsx",
+        "src/components/cg/CgUrgents.tsx",
+        "tests/e2e/cg-bulk-deletion.spec.ts",
+        "tests/e2e/cg-newsroom.spec.ts",
+        "tests/e2e/cg-urgent-controls.spec.ts",
+        "tests/e2e/cg-urgent-selection-status.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 123,
+      "head": "dc07439bf1a177390ceb853ebe8ec6351323b103",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/archive/ArchiveAchievements.tsx",
+        "src/components/archive/MediaArchive.tsx",
+        "src/content/whatsNew.ts",
+        "src/server/mediaArchiveRouter.ts",
+        "src/shared/archiveAchievements.ts",
+        "tests/e2e/archive-achievements.spec.ts",
+        "tests/server/archiveAchievements.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 124,
+      "head": "925eb19657149afde7cb8f9d051a8f64f5f0b724",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/users/PermissionsWorkspace.tsx",
+        "tests/e2e/permissions-workspace.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 125,
+      "head": "28a0e1c7a4c1f12f9705aabb2eb251b27ac92b17",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/layout/Sidebar.tsx",
+        "src/components/layout/SimpleMenuEditor.tsx",
+        "tests/e2e/simple-menu-customization.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    }
+  ],
+  "additional": [
+    {
+      "id": "graphics-operations-history",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "archive-mashhad-paired-product",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "web-push-grouping-target-diagnostics",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "web-push-quiet-digest",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "web-push-safe-badge-and-navigation",
+      "workingStatus": "open",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "urgent-assignment-explicit-receipt",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "notification-escalation",
+      "workingStatus": "open",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "bridge-user-authorization-rehearsal",
+      "workingStatus": "open",
+      "acceptanceEvidence": null
+    }
+  ],
+  "requiredCaseGroups": [
+    {
+      "id": "G01-G08",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "W01-W14",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T01-T09",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "A01-A06",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "C01-C06",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "I01-I09",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "F01-F06",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "Academy",
+      "acceptanceEvidence": null
+    }
+  ]
+}

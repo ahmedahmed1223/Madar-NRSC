@@ -5,7 +5,7 @@ import { announcementCanRead } from '../shared/announcements';
 import { mayHandleDepartmentRequest, mayReadDepartmentRequest, requestDestinationStation } from '../shared/requestScope';
 import { mayEditOwnTaskDetails } from '../shared/taskEdits';
 import { taskScheduleError, taskDependencyError } from '../shared/taskScheduling';
-import { canDeleteNotification, isNotificationCategory, NEWS_KEYWORD_NOTICE_PREFIX, prefsError, requiresNotificationAcknowledgment } from '../shared/notifications';
+import { canDeleteNotification, isNotificationCategory, NEWS_KEYWORD_NOTICE_PREFIX, prefsError, requiresAssignmentReceipt, requiresNotificationAcknowledgment } from '../shared/notifications';
 import { CATEGORY_HAS_CHILDREN, categoryParentError } from '../shared/newsCategories';
 import { savedNewsFilterError } from '../shared/savedNewsFilters';
 import { guestFollowUpError } from '../shared/guestFollowUp';
@@ -670,6 +670,10 @@ const notificationsPolicy: Policy = ({ auth, kind, before, after, list }) => {
     return canDeleteNotification(before, auth.user.id) ? null : 'أقرّ قراءة التنبيه العاجل قبل حذفه';
   }
   if (isSoftDelete(before, after) || (before && (changed(before, after, 'userId') || changed(before, after, 'senderId')))) return DENIED;
+  if (changed(before, after, 'acknowledgedAt') ||
+      (before && requiresAssignmentReceipt(before) && (changed(before, after, 'isRead') || changed(before, after, 'linkUrl'))) ||
+      (!before && requiresAssignmentReceipt(after) && after.isRead === true) ||
+      (before && !requiresAssignmentReceipt(before) && requiresAssignmentReceipt(after))) return DENIED;
   if (before && requiresNotificationAcknowledgment(before) &&
       (changed(before, after, 'urgent') || changed(before, after, 'category') ||
         (changed(before, after, 'isRead') && before.userId !== auth.user.id))) return DENIED;

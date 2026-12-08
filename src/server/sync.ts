@@ -7,7 +7,7 @@ import { BusinessWriteError, sessionChanged, type AccountCredentials, type Busin
 import { executeBusiness, type Operations } from './postgres/businessOperations';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 export { MAX_ENTITY_BYTES } from './syncMutation';
-import { operationalReport } from './operationalReports';
+import { operationalReport, operationalTaskReport, type TaskOperationalFilter } from './operationalReports';
 import { collectWork } from '../shared/workload';
 import { taskCategoriesOf } from '../shared/taskCustomization';
 
@@ -113,7 +113,7 @@ export function createRevCoalescer(flush: (rev: number, collections?: Collection
 // These rows all carry working content or parent-specific broadcast state.
 
 export class SyncService {
-  constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }) {}
+  constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }, private taskBlockedLedger = false) {}
 
   personalWorkspace(auth: AuthContext) {
     const read = (collection: 'personalTasks' | 'personalNotes') => this.db.listPrivateRecords(collection, auth.user.id)
@@ -535,6 +535,21 @@ export class SyncService {
     return operationalReport(this.db, auth, row => this.visible(auth, row), filters);
   }
 
+  operationalTaskSummary(auth: AuthContext, filters: TaskOperationalFilter) {
+    if (!this.canPageCollection(auth, 'tasks')) return { kind: 'denied' as const };
+    const settings = this.lookup('settings', SINGLETON_ID);
+    const station = filters.station;
+    if (!stationsOf(settings).some(item => item.id === station) ||
+      !stationBindingVisible(auth, station, settings) ||
+      !moduleAllowed(auth, 'reports', station) || !moduleAllowed(auth, 'tasks', station)) {
+      return { kind: 'unavailable' as const };
+    }
+    return {
+      kind: 'report' as const,
+      data: operationalTaskReport(this.db, row => this.visible(auth, row) ? this.readableRow(auth, row).d : null, filters),
+    };
+  }
+
   /** Complete workload rows, including archived news, projected through the same read ACL as bootstrap and scoped to workload permissions. */
   workloadSummary(auth: AuthContext) {
     const settings = this.lookup('settings', SINGLETON_ID);
@@ -731,7 +746,7 @@ export class SyncService {
   }
 
   async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
-    const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia };
+    const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger };
     const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
       : executeBusiness(this.db, this, request);
     if (output.collections.length) changeBus.emit('rev', output.revision, output.collections);
@@ -819,7 +834,7 @@ export class SyncService {
 
   private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false): SyncOpResult {
     return applySyncMutation({
-      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia,
+      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger,
       lookup: this.lookup, listData: this.listData,
       visible: (actor, row, includeTrash) => this.visible(actor, row, includeTrash),
       readableRow: (actor, row) => this.readableRow(actor, row),

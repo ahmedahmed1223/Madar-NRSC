@@ -9,7 +9,7 @@ import { APPEND_ONLY_COLLECTIONS, COLLECTIONS, CollectionName, HISTORY_COLLECTIO
 import { changeBus } from './changeBus';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { canRead, POLICIES, WriteKind } from './policy';
+import { canRead, POLICIES, stationBindingVisible, WriteKind } from './policy';
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
 import { preparePersonalTask } from '../shared/personalTasks';
 import { sanitizeWorkSections } from '../shared/workContext';
@@ -54,6 +54,7 @@ export interface SyncMutationContext {
   db: NewsroomDatabase;
   dataDir: string;
   autoMedia?: { video: boolean };
+  taskBlockedLedger?: boolean;
   lookup: (collection: CollectionName, id: string) => any;
   listData: (collection: CollectionName) => any[];
   visible: (auth: AuthContext, row: EntityRow, includeTaskTrash?: boolean) => boolean;
@@ -329,6 +330,24 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           after = { ...after, editorName: editor?.fullName, createdAt: before?.createdAt ?? after.createdAt ?? new Date().toISOString() };
         }
         if (collection === 'bulletinStories' && !after.deletedAt) {
+          const introducingNews = !before || before.bulletinId !== after.bulletinId ||
+            before.newsId !== after.newsId || before.deletedAt || before.killed;
+          if (introducingNews && !after.killed && typeof after.newsId === 'string' && after.newsId) {
+            // Check in the same canonical transaction as the upsert. PostgreSQL's outer transaction
+            // takes the shared writer lock before policy/entity reads; a stale tab cannot race this check.
+            const matching = context.db.listBulletinStories(String(after.bulletinId)).filter(row =>
+              row.id !== id && !row.d.deletedAt && !row.d.killed && row.d.newsId === after.newsId);
+            if (matching.length) {
+              // The dedicated «من نشرة أخرى» picker intentionally allows distinct, referenced
+              // occurrences. An invented, inaccessible or already-copied source is not an override.
+              const source = typeof after.sourceStoryId === 'string' ? context.db.getRow('bulletinStories', after.sourceStoryId) : null;
+              const isExplicitCopy = source && source.d.bulletinId !== after.bulletinId &&
+                source.d.newsId === after.newsId && !source.d.deletedAt && !source.d.killed &&
+                context.visible(auth, source) && !matching.some(row => row.d.sourceStoryId === source.id);
+              if (!isExplicitCopy) return { ok: false, code: 'CONFLICT',
+                message: 'هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.' } as SyncOpResult;
+            }
+          }
           const bulletin = context.db.getRow('bulletins', String(after.bulletinId))?.d;
           after = stampBulletinMediaReview(context.db, before, stampBulletinStory(before, after, auth, bulletin));
         }
@@ -601,6 +620,21 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if (context.taskBlockedLedger && collection === 'tasks' && !restore && before && !before.deletedAt &&
+            !row.d.deletedAt && normalizeTaskStatus(before.status) !== 'BLOCKED' && row.d.status === 'BLOCKED') {
+          const stationId = row.d.stationId;
+          const settings = context.db.getRow('settings', SINGLETON_ID)?.d;
+          // Legacy unbound tasks and station rebinds have no unambiguous event scope.
+          if (typeof stationId === 'string' && stationId === before.stationId &&
+              stationsOf(settings).some(station => station.id === stationId) &&
+              stationBindingVisible(auth, stationId, settings) && moduleAllowed(auth, 'tasks', stationId)) {
+            const session = context.db.getSession(auth.sessionId, true);
+            const now = new Date().toISOString();
+            if (session?.userId === auth.user.id && session.expiresAt > now) {
+              context.db.recordTaskBlockedTransition(row, stationId, auth.user.id, now);
+            }
+          }
+        }
         if (collection === 'media' && !before && id.startsWith('field-upl-')) notifyFieldMedia(context, auth, row.d);
         if (collection === 'tasks' || collection === 'productionCards') recordWorkLogCompletion(context.db, collection, row.d);
         // A rebind can remove a previously visible record (and a resource's bookings)
@@ -633,7 +667,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           const recipients = new Set<string>();
           if ((assigned || deadline) && assignee) recipients.add(assignee);
           if (status && after.creatorId) recipients.add(after.creatorId);
-          for (const uid of recipients) if (uid !== auth.user.id) notifyUser(context.db, uid, assigned ? 'مهمة تحريرية جديدة مسندة إليك' : `تحديث التكليف: ${after.title}`, `${after.title} — ${after.status}`, `/tasks/${after.id}`, 'assignment', false, auth.user.id);
+          const urgent = ['URGENT', 'CRITICAL'].includes(after.priority);
+          const raisedUrgency = Boolean(before && urgent && !['URGENT', 'CRITICAL'].includes(before.priority));
+          if (raisedUrgency && assignee && !['DONE', 'COMPLETED', 'CANCELLED'].includes(nextStatus)) recipients.add(assignee);
+          for (const uid of recipients) if (uid !== auth.user.id) notifyUser(context.db, uid, assigned ? 'مهمة تحريرية جديدة مسندة إليك' : `تحديث التكليف: ${after.title}`, `${after.title} — ${after.status}`, `/tasks/${after.id}`, 'assignment', uid === assignee && urgent && Boolean(assigned || raisedUrgency), auth.user.id);
         }
         if (collection === 'comments' && !before && !after.deletedAt) notifyComment(context.db, after, auth);
         if (collection === 'messages' && !before) notifyMessage(context.db, after);

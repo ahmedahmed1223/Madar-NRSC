@@ -45,7 +45,8 @@ it('deletes only selected personal notices and sends their removals only to the 
     expect((await sync(owner, [remove(selected)]))[0].ok).toBe(true);
     expect(server.db.getRow('notifications', selected.id)).toBeNull();
 
-    expect((await sync(owner, [read(urgent)]))[0].ok).toBe(true);
+    expect((await sync(owner, [read(urgent)]))[0].ok).toBe(false);
+    await owner.post('/api/v1/notifications/' + urgent.id + '/acknowledge').set('X-NRCS-Client', 'web').send({}).expect(200);
     expect((await sync(owner, [remove(server.db.getRow('notifications', urgent.id)!)]))[0].ok).toBe(true);
   } finally {
     server.close();

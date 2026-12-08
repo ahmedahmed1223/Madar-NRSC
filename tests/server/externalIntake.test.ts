@@ -219,3 +219,31 @@ it('attaches external card files as protected deliverables and enforces the atta
   fixture.db.writeRow('productionCards', card.id, { ...saved.d, deliverables: Array.from({ length: 20 }, (_, index) => ({ id: `dlv-limit-${index}`, kind: 'link', name: 'Reference', url: 'https://example.com' })) }, saved.p, null);
   await admin.post(prefix + '/links').set(headers).send({ kind: 'work', targetCollection: 'productionCards', targetId: card.id }).expect(403);
 });
+
+it('commits one external file and one audit receipt for a concurrent work-ticket retry', async () => {
+  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const id = 'tsk-intake-concurrent';
+  fixture.db.writeRow('tasks', id, {
+    id, title: 'مهمة ميدانية تجريبية', status: 'TODO', priority: 'NORMAL', assigneeId: 'usr-3', creatorId: 'usr-1',
+  }, 0, 'usr-1');
+  const issuance = await admin.post(prefix + '/links').set(headers).send({
+    kind: 'work', targetCollection: 'tasks', targetId: id,
+  }).expect(200);
+  const token = tokenFrom(issuance.body.data.path);
+  const external = request(fixture.app);
+  const send = () => external.post(prefix + '/upload').set({
+    ...headers, 'X-Madar-Intake': token, 'X-File-Name': 'field.txt', 'Content-Type': 'text/plain',
+  }).send(Buffer.from('Synthetic newsroom evidence.'));
+  const results = await Promise.all([send(), send()]);
+  expect(results.map(result => result.status).sort()).toEqual([201, 410]);
+  expect(results.find(result => result.status === 201)?.body).toEqual({ success: true });
+  expect(results.find(result => result.status === 410)?.body).not.toHaveProperty('data');
+  const saved = fixture.db.getRow('tasks', id)!;
+  expect(saved.d.deliverables).toHaveLength(1);
+  expect(saved.d.deliverables[0].name).toBe('field.txt');
+  expect(fixture.db.listCollection('auditLogs').filter(row =>
+    row.d.actionType === 'INTAKE_UPLOAD_RECEIVED' && row.d.targetId === id)).toHaveLength(1);
+  await send().expect(410);
+  await external.get(saved.d.deliverables[0].url).expect(401);
+  expect(fixture.db.getRow('tasks', id)?.v).toBe(saved.v);
+});

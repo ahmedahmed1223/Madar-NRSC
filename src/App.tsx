@@ -10,6 +10,7 @@ import { confirmSaved } from './services/confirmSave';
 import { confirmDialog, confirmNamedChanges } from './services/dialogs';
 import { onNotify } from './services/notify';
 import { ViewErrorBoundary } from './components/common/ViewErrorBoundary';
+import { WorkspaceAssistant } from './components/workspace/WorkspaceAssistant';
 import { PrintPreviewHost } from './components/common/PrintPreview';
 import { CueAlertOverlay } from './components/common/CueAlertOverlay';
 import { lazy, useState, useEffect, useRef, useCallback, Suspense } from 'react';
@@ -1100,6 +1101,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             )}
             {screenAllowed && (<>
             <SectionTrashLink screen={activeNav} user={currentUser} onOpen={openLink} />
+            {activeNav === 'dashboard' &&
+              <WorkspaceAssistant key={currentUser.id} onNavigate={openLink} showTaskSuggestion={RbacService.canOpenScreen(currentUser, 'tasks')} />}
             {canUseNewsWorkspace && draftDatabase && (activeNav === 'news' || activeNav === 'breaking' ||
               (activeNav === 'news-editor' && !reviewQueueIds.length && !newsSeed)) &&
               (workspaceDrafts.length > 0 || hasLegacyNewsDraft) && (

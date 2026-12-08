@@ -11,11 +11,13 @@ const TABLE_KEYS = {
   uploads: ['id'],
   entity_history: ['collection', 'entity_id', 'version'],
   push_subscriptions: ['endpoint'],
+  push_digest_queue: ['user_id', 'notice_id'],
   upload_copies: ['upload_id', 'target'],
   share_index: ['path'],
   share_fetches: ['upload_id'],
   work_reminders: ['collection', 'entity_id', 'slot', 'kind'],
   work_uploads: ['id'],
+  task_blocked_ledger: ['version'],
 } as const;
 
 export const TRANSFER_TABLES = Object.keys(TABLE_KEYS) as (keyof typeof TABLE_KEYS)[];

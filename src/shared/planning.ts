@@ -4,6 +4,8 @@
  * Shared by the server policies and the planning screens.
  */
 
+import { bookingDayWindow } from './bookingDay';
+
 // ---------- planning diary ----------
 
 export const DIARY_KINDS = [
@@ -159,10 +161,24 @@ export interface Booking {
 
 export const MAX_BOOKING_HOURS = 24 * 7;
 
+// A booking stores an instant, not unqualified wall-clock text: SQLite and PostgreSQL
+// do not interpret a timezone-free value the same way in their overlap queries.
+function explicitBookingInstant(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/.test(value)) return false;
+  const day = value.slice(0, 10);
+  const midnight = new Date(day + 'T00:00:00Z');
+  // Date.parse can silently roll an invalid day (e.g. February 30) into the next month.
+  return Number.isFinite(midnight.getTime()) && midnight.toISOString().slice(0, 10) === day;
+}
+
 export function bookingError(b: any): string | null {
   if (!b || typeof b !== 'object') return 'حجز غير صالح';
   if (typeof b.resourceId !== 'string' || !b.resourceId) return 'اختر المورد المطلوب حجزه';
   if (typeof b.title !== 'string' || !b.title.trim() || b.title.length > 200) return 'اكتب الغرض من الحجز (حتى 200 حرف)';
+  // Keep cancellation available for old local-time records; cancelled bookings do not block a slot.
+  if (b.status !== 'CANCELLED' && (!explicitBookingInstant(b.start) || !explicitBookingInstant(b.end))) {
+    return 'أدخل وقت بداية ونهاية صالحين مع تحديد المنطقة الزمنية أو فرق التوقيت';
+  }
   const start = Date.parse(b.start);
   const end = Date.parse(b.end);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return 'وقت البداية والنهاية مطلوبان';
@@ -186,9 +202,7 @@ export function bookingConflicts<T extends Booking>(booking: Pick<Booking, 'id' 
 }
 
 /** Bookings that touch a local day (for the day timeline). */
-export function bookingsOnDay<T extends Booking>(all: T[], day: string): T[] {
-  const [y, m, d] = day.split('-').map(Number);
-  const from = new Date(y, m - 1, d).getTime();
-  const to = new Date(y, m - 1, d + 1).getTime();
-  return all.filter((b) => !b.deletedAt && Date.parse(b.start) < to && Date.parse(b.end) > from);
+export function bookingsOnDay<T extends Booking>(all: T[], day: string, zone?: string): T[] {
+  const { start, end } = bookingDayWindow(day, zone);
+  return all.filter((b) => !b.deletedAt && Date.parse(b.start) < end && Date.parse(b.end) > start);
 }

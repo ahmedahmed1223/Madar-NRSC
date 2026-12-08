@@ -192,18 +192,27 @@ function photographyPrefill(record: { priority?: string; description?: string; b
     requester: typeof requester === 'string' ? requester.slice(0, 120) : undefined };
 }
 
+const familyPrefix = '@family:';
+const familyOf = (department: Department) => department.workLogType ??
+  (department.id !== 'photography' && isWorkLogStarterFamily(department.id) ? department.id : 'general');
+const readWorkLogConfig = (db: NewsroomDatabase, departmentId: string) =>
+  configuration.safeParse(db.getRow('workLogConfigs', departmentId)?.d).data;
+export function workLogDepartmentConfig(db: NewsroomDatabase, department: Department): z.infer<typeof configuration> {
+  return {
+    ...(readWorkLogConfig(db, department.id) ?? readWorkLogConfig(db, familyPrefix + familyOf(department)) ??
+      { graceDays: 2, templates: [departmentWorkLogStarter({ ...department, workLogType: familyOf(department) })] }),
+    departmentId: department.id,
+  };
+}
+export const activeWorkLogDepartment = (employee: User, list: readonly Department[]) =>
+  list.find(department => !department.archived && department.id === findDepartmentId(employee, list));
+
 export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => {}): Router {
   const router = Router();
   const lookup = (collection: CollectionName, recordId: string) => db.getRow(collection, recordId)?.d;
-  const config = (departmentId: string) => configuration.safeParse(lookup('workLogConfigs', departmentId)).data;
-  const familyPrefix = '@family:';
-  const familyOf = (department: Department) => department.workLogType ??
-    (department.id !== 'photography' && isWorkLogStarterFamily(department.id) ? department.id : 'general');
-  const configFor = (department: Department): z.infer<typeof configuration> => ({
-    ...(config(department.id) ?? config(familyPrefix + familyOf(department)) ??
-      { graceDays: 2, templates: [departmentWorkLogStarter({ ...department, workLogType: familyOf(department) })] }),
-    departmentId: department.id,
-  });
+  const config = (departmentId: string) => readWorkLogConfig(db, departmentId);
+  const configFor = (department: Department) => workLogDepartmentConfig(db, department);
+  const activeDepartment = activeWorkLogDepartment;
   const formConfig = (department: Department) => {
     const config = configFor(department);
     return { ...config, templates: config.templates.map(workLogFormTemplate),
@@ -214,8 +223,6 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   const canManage = (auth: Parameters<typeof canManageWorkLogScope>[0],
     scope: Parameters<typeof canManageWorkLogScope>[1], list: readonly Department[]) =>
     canManageWorkLogScope(auth, scope, list, settingsForWork());
-  const activeDepartment = (employee: User, list: readonly Department[]) =>
-    list.find(department => !department.archived && department.id === findDepartmentId(employee, list));
   function entryStation(entry: { departmentId?: string; stationId?: string }, list: readonly Department[]) {
     const department = list.find(item => item.id === entry.departmentId);
     return department ? departmentMemberStation(entry.stationId, department, list) : entry.stationId;

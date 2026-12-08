@@ -10,9 +10,13 @@ import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
 import { dataReadRouter } from './dataRead';
+import { assistantReadRouter } from './assistantReadRouter';
+import { taskAutomationPreviewRouter } from './taskAutomationPreview';
+import { taskAutomationDraftsRouter } from './taskAutomationDraftsRouter';
 import { APP_VERSION } from '../shared/releaseVersion';
 import { correctionTarget, NewsCorrectionError } from './newsCorrections';
 import { shiftHandoverRouter } from './shiftHandovers';
+import { acknowledgeAssignmentNotice } from './notificationAcknowledgment';
 import express, { NextFunction, Request, Response } from 'express';
 import compression from 'compression';
 import crypto from 'crypto';
@@ -150,7 +154,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   const app = express();
   initializeTrashRetention(db);
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
-    config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined);
+    config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined,
+    config.experimentalTaskBlockedLedger);
   const updates = createAppUpdates(config.updates, db);
   const broadcastActive = () => db.listCollection('onAir').some(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(String(row.d?.status)));
   let draining = false;
@@ -444,6 +449,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // --- Isolated task/assignment deliverable uploads -------------------------
   app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
+  app.use('/api/v1/task-rules', taskAutomationPreviewRouter(sync));
+  app.use('/api/v1/task-rule-drafts', taskAutomationDraftsRouter(db, sync));
   app.use('/api/v1/monitor-player', monitorPlayerRouter(config.isProduction));
   app.use('/api/v1/monitor-room', requireAuth, monitorRoomRouter(db, audit));
   app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
@@ -542,6 +549,12 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ rows: db.listCollection('savedNewsFilters').filter(row => row.d?.ownerId === req.auth!.user.id) });
   });
   app.use('/api/v1/shift-handovers', shiftHandoverRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  // Capability discovery is inert even when answers are disabled.
+  app.get('/api/v1/workspace-assistant', requireAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, available: config.workspaceAssistantEnabled });
+  });
+  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync));
 
   app.get('/api/v1/air-offline/packet/:showId', requireAuth, (req: ApiRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -958,6 +971,17 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     });
   });
 
+  app.post('/api/v1/notifications/:id/acknowledge', requireAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.body != null && (typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length)) {
+      throw new HttpError(400, 'طلب إقرار غير صالح');
+    }
+    const result = typeof req.params.id === 'string' ? acknowledgeAssignmentNotice(db, req.auth!, req.params.id) : null;
+    if (!result) throw new HttpError(404, 'إشعار التكليف غير متاح');
+    if (result.changed) changeBus.emit('rev', db.currentRev());
+    res.json({ success: true, data: result.receipt });
+  });
+
   app.post('/api/v1/notifications/push/subscribe', requireAuth, (req, res) => {
     const sub = req.body?.subscription;
     const endpoint = typeof sub?.endpoint === 'string' ? sub.endpoint : '';
@@ -976,6 +1000,25 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     db.deletePushSubscription(endpoint, req.auth!.user.id);
     res.json({ success: true });
   });
+
+  app.post(
+    '/api/v1/notifications/test-device',
+    requireAuth,
+    notifyTestLimiter,
+    wrap(async (req, res) => {
+      const endpoint = req.body?.endpoint;
+      if (typeof endpoint !== 'string' || !allowedPushEndpoint(endpoint)) throw new HttpError(400, 'اشتراك التنبيهات غير صالح');
+      const userId = req.auth!.user.id;
+      const result = await sendPush(db, config, userId, {
+        title: 'تنبيه تجريبي من مدار',
+        body: 'وصل التنبيه التجريبي إلى هذا الجهاز.',
+        url: '/',
+        tag: 'madar-device-test',
+      }, { endpoint, expiresAt: Date.now() + 60_000 });
+      if (result === null) throw new HttpError(404, 'هذا الجهاز غير مسجّل لحسابك', 'PUSH_DEVICE_NOT_FOUND');
+      res.json({ ok: true, accepted: result > 0 });
+    }),
+  );
 
   app.post(
     '/api/v1/notifications/test',

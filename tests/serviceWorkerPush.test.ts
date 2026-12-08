@@ -26,8 +26,8 @@ it('delivers a push payload as an Arabic notification and waits for the browser'
     dir: 'rtl',
     data: { url: '/tasks' },
   }));
-  expect(waitUntil).toHaveBeenCalledWith(showNotification.mock.results[0].value);
-  await showNotification.mock.results[0].value;
+  expect(waitUntil).toHaveBeenCalledOnce();
+  await waitUntil.mock.calls[0][0];
 });
 
 it('updates only the tagged group without ringing again, and opens its exact conversation', async () => {
@@ -67,4 +67,31 @@ it('updates only the tagged group without ringing again, and opens its exact con
   await Promise.all(promises);
   expect(close).toHaveBeenCalledOnce();
   expect(openWindow).toHaveBeenCalledWith('https://madar.example.com' + path);
+});
+
+
+it('ignores expired delivery and simultaneous replay of one visible urgent alert', async () => {
+  const callbacks = new Map<string, (event: unknown) => void>();
+  const tray = new Map<string, { data: { eventId: string } }>();
+  const showNotification = vi.fn(async (_title, options) => { tray.set(options.tag, options); });
+  runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), {
+    self: {
+      addEventListener: (name: string, listener: (event: unknown) => void) => callbacks.set(name, listener),
+      registration: {
+        showNotification,
+        getNotifications: async ({ tag }: { tag: string }) => tray.has(tag) ? [tray.get(tag)] : [],
+      },
+    },
+  });
+  const promises: Promise<unknown>[] = [];
+  const send = (data: unknown) => callbacks.get('push')?.({
+    data: { json: () => data }, waitUntil: (p: Promise<unknown>) => promises.push(p),
+  });
+  send({ title: 'Expired', expiresAt: Date.now() - 1000 });
+  const fresh = { tag: 'urgent-1', eventId: 'urgent-1', urgent: true, title: 'Urgent', expiresAt: Date.now() + 60_000 };
+  send(fresh);
+  send(fresh);
+  await Promise.all(promises);
+  expect(showNotification).toHaveBeenCalledOnce();
+  expect(showNotification).toHaveBeenCalledWith('Urgent', expect.objectContaining({ requireInteraction: true }));
 });

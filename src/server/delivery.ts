@@ -7,11 +7,13 @@ import webpush from 'web-push';
 import { Agent } from 'node:https';
 import { createHash } from 'node:crypto';
 import { parseChannel } from '../shared/chat';
+import { taskAssignedTo } from '../shared/assignedWork';
 import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
 import { departmentsOf } from '../shared/departments';
 import type { User } from '../types';
 import { buildAuthContext } from './auth';
 import { canRead } from './policy';
+import { handoverRosterMembers, handoverVisible } from './shiftHandovers';
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { NewsroomDatabase } from './db';
 import type { AppConfig } from './config';
@@ -27,6 +29,8 @@ const CURSOR_KEY = 'notify_delivery_rev';
 /** Notifications older than this when the worker sees them (e.g. after downtime) stay in the bell only. */
 const MAX_AGE_MS = 60 * 60 * 1000;
 const BATCH = 200;
+const DIGEST_RETENTION_MS = 24 * 60 * 60 * 1000;
+const DIGEST_DELIVERY_MS = 5 * 60 * 1000;
 const pushAgent = new Agent({ lookup: lookupPublicAddress });
 
 export interface DeliveryStats {
@@ -99,29 +103,37 @@ export async function sendEmail(config: AppConfig, to: string, content: { subjec
   await t.sendMail({ from: config.mail.from, to, subject: content.subject, html: content.html, text: content.text });
 }
 
-/** Sends to every registered device of the user; dead subscriptions are removed. */
-export async function sendPush(db: NewsroomDatabase, config: AppConfig, userId: string, payload: Record<string, unknown>): Promise<number> {
-  const subs = db.listPushSubscriptions(userId);
-  if (!subs.length) return 0;
+type PushOptions = { endpoint?: string; expiresAt?: number };
+/** Sends to the user's devices, or only an exact subscription when requested. */
+export function sendPush(db: NewsroomDatabase, config: AppConfig, userId: string, payload: Record<string, unknown>, options?: PushOptions & { endpoint?: undefined }): Promise<number>;
+export function sendPush(db: NewsroomDatabase, config: AppConfig, userId: string, payload: Record<string, unknown>, options: PushOptions & { endpoint: string }): Promise<number | null>;
+export async function sendPush(db: NewsroomDatabase, config: AppConfig, userId: string, payload: Record<string, unknown>, options: PushOptions = {}): Promise<number | null> {
+  const subs = db.listPushSubscriptions(userId).filter(s => options.endpoint === undefined || s.endpoint === options.endpoint);
+  if (!subs.length) return options.endpoint === undefined ? 0 : null;
   const keys = vapidKeys(db, config);
+  const expiresAt = options.expiresAt ?? Date.now() + MAX_AGE_MS;
   let sent = 0;
   for (const s of subs) {
+    const ttl = Math.min(3600, Math.floor((expiresAt - Date.now()) / 1000));
+    if (ttl <= 0) break;
+    // Do not use a snapshot if a device changed account or rotated its keys while this send was waiting.
+    if (!db.listPushSubscriptions(userId).some(current => current.endpoint === s.endpoint && current.auth === s.auth && current.p256dh === s.p256dh)) continue;
     // Old subscriptions may predate the endpoint policy.
     if (!allowedPushEndpoint(s.endpoint)) {
-      db.deletePushSubscription(s.endpoint, userId);
+      db.deletePushSubscription(s.endpoint, userId, s);
       continue;
     }
     try {
-      await webpush.sendNotification({ endpoint: new URL(s.endpoint).href, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(payload), {
+      await webpush.sendNotification({ endpoint: new URL(s.endpoint).href, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify({ ...payload, expiresAt }), {
         vapidDetails: { subject: config.vapid.subject, publicKey: keys.publicKey, privateKey: keys.privateKey },
-        TTL: 60 * 60,
+        TTL: ttl,
         urgency: payload.urgent ? 'high' : 'normal',
         timeout: 10_000,
         agent: pushAgent,
       });
       sent++;
     } catch (err: any) {
-      if (err?.statusCode === 404 || err?.statusCode === 410) db.deletePushSubscription(s.endpoint);
+      if (err?.statusCode === 404 || err?.statusCode === 410) db.deletePushSubscription(s.endpoint, userId, s);
       else logger.warn('push delivery failed', { userId, status: err?.statusCode, code: err?.code });
     }
   }
@@ -154,6 +166,48 @@ export function stationMinutes(db: NewsroomDatabase, now = Date.now()): number {
   }
   const local = new Date(now);
   return local.getHours() * 60 + local.getMinutes();
+}
+
+/** Protected links are checked again immediately before delivery, not just when the inbox row was written. */
+function protectedPushAllowed(
+  db: NewsroomDatabase,
+  user: User,
+  n: { linkUrl?: string; category?: string; senderId?: string },
+): boolean {
+  if (!n.linkUrl || !/^\/(messages|tasks)(?:[/?#]|$)/.test(n.linkUrl)) return true;
+  const path = n.linkUrl.split(/[?#]/, 1)[0];
+  if (path === '/tasks' || path === '/messages') return true;
+  const match = /^\/(messages|tasks)\/([^/]+)(?:\/entry\/([^/]+))?$/.exec(path);
+  if (!match) return false;
+  let id: string;
+  let entry: string | undefined;
+  try {
+    id = decodeURIComponent(match[2]);
+    entry = match[3] === undefined ? undefined : decodeURIComponent(match[3]);
+  } catch { return false; }
+  if (id === '.' || id === '..') return false;
+  const lookup = (collection: CollectionName, key: string) => db.getRow(collection, key)?.d;
+  const auth = buildAuthContext(db, user, 'push-delivery');
+  if (match[1] === 'tasks') {
+    if (entry !== undefined || !ENTITY_ID_PATTERN.test(id)) return false;
+    const task = lookup('tasks', id);
+    if (!task || task.deletedAt || !canRead(auth, 'tasks', task, lookup)) return false;
+    return n.category !== 'assignment' || task.creatorId === user.id || taskAssignedTo(task, user.id);
+  }
+  const channel = parseChannel(id, departmentsOf(lookup('settings', 'singleton')));
+  if (!channel) return false;
+  if (channel.kind === 'dm' && !channel.userIds.includes(user.id)) return false;
+  if (channel.kind === 'group') {
+    const group = lookup('conversations', channel.id);
+    if (!group || group.deletedAt || !canRead(auth, 'conversations', group, lookup)) return false;
+  }
+  if (entry !== undefined) {
+    if (!ENTITY_ID_PATTERN.test(entry)) return false;
+    const msg = lookup('messages', entry);
+    return !!msg && !msg.deletedAt && msg.channel === id && canRead(auth, 'messages', msg, lookup);
+  }
+  if (channel.kind === 'dm' || channel.kind === 'group') return true;
+  return canRead(auth, 'messages', { channel: id }, lookup);
 }
 
 /** Only an exact, currently accessible conversation or task may replace another device alert. */
@@ -198,6 +252,69 @@ function pushGroupLabel(
   return undefined;
 }
 
+const digestRecordPaths = new Map<string, CollectionName>([
+  ['announcements', 'announcements'], ['news', 'news'], ['wires', 'wires'], ['episodes', 'episodes'],
+  ['cards', 'productionCards'], ['bulletins', 'bulletins'], ['diary', 'diary'], ['bookings', 'bookings'],
+  ['requests', 'requests'], ['personal-tasks', 'personalTasks'],
+]);
+
+function quietDigestTargetAllowed(db: NewsroomDatabase, user: User, notice: { linkUrl?: string; category?: string; senderId?: string }) {
+  if (!notice.linkUrl) return true;
+  const path = notice.linkUrl.split(/[?#]/, 1)[0];
+  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return false;
+  if (/^\/(tasks|messages)(?:\/|$)/.test(path)) return protectedPushAllowed(db, user, notice);
+  if (/^\/[a-z-]+$/.test(path)) return true; // Top-level inbox notifications contain no record reference.
+  const match = /^\/([a-z-]+)\/([^/]+)$/.exec(path);
+  const handover = /^\/roster\/handover\/([^/]+)$/.exec(path);
+  const rawId = match?.[2] || handover?.[1];
+  if (!rawId) return false;
+  let id: string;
+  try { id = decodeURIComponent(rawId); } catch { return false; }
+  if (id === '.' || id === '..' || !ENTITY_ID_PATTERN.test(id)) return false;
+  const lookup = (collection: CollectionName, key: string) => db.getRow(collection, key)?.d;
+  const auth = buildAuthContext(db, user, 'push-digest');
+  if (handover) {
+    const row = lookup('shiftHandovers', id);
+    return !!row && !row.deletedAt && row.state === 'PUBLISHED' &&
+      handoverVisible(db, auth, row) && handoverRosterMembers(db, row).includes(user.id);
+  }
+  const collection = digestRecordPaths.get(match![1]);
+  const row = collection && lookup(collection, id);
+  return !!collection && !!row && !row.deletedAt && canRead(auth, collection, row, lookup);
+}
+
+/** Recheck original recipient, unread state, permissions and current preferences at release time. */
+async function deliverQuietPushDigests(db: NewsroomDatabase, config: AppConfig, now: number): Promise<number> {
+  const timestamp = new Date(now).toISOString();
+  const minutes = stationMinutes(db, now);
+  let sent = 0;
+  db.cleanupQuietPush(timestamp);
+  for (const userId of db.pendingQuietPushUsers(timestamp)) {
+    const user = db.getRow('users', userId)?.d;
+    const prefs = prefsOf(db, userId);
+    const allowed = user && user.isActive !== false && !user.deletedAt && prefs?.quietPushMode === 'digest';
+    if (allowed && inQuietHours(prefs, minutes)) continue;
+    const noticeIds = db.claimQuietPush(userId, timestamp);
+    if (!allowed || !noticeIds.length || !db.listPushSubscriptions(userId).length) continue;
+    const eligible = noticeIds.filter(id => {
+      const n = db.getRow('notifications', id)?.d;
+      if (!n || n.userId !== userId || n.isRead || n.urgent || !wantsDelivery(prefs, n.category, 'push')) return false;
+      const module = moduleForLink(n.linkUrl);
+      return (!module || moduleAllowedForUser(db, module, userId)) && quietDigestTargetAllowed(db, user, n);
+    });
+    if (!eligible.length) continue;
+    const eventId = 'madar-digest-' + createHash('sha256').update(JSON.stringify([userId, eligible.sort()])).digest('hex');
+    sent += await sendPush(db, config, userId, {
+      title: 'تنبيهات مدار المؤجّلة',
+      body: 'عدد التنبيهات المؤجّلة: ' + new Intl.NumberFormat('ar').format(eligible.length) + '. افتح «تنبيهاتي» للتفاصيل.',
+      url: openUrl(config, '/alerts').replace(/^https?:\/\/[^/]+/, ''),
+      tag: eventId,
+      eventId,
+    }, { expiresAt: Date.now() + DIGEST_DELIVERY_MS }).catch(() => 0);
+  }
+  return sent;
+}
+
 /** One delivery pass; concurrent calls share the run. */
 export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Date.now()): Promise<DeliveryStats> {
   if (running) return running;
@@ -215,20 +332,24 @@ export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Da
         cursor = rev;
         const n = row.d;
         // Only brand-new, unread notifications addressed to one person.
-        if (!n || row.v !== 1 || n.isRead || !n.userId || n.userId === 'all' || now - Date.parse(n.createdAt) > MAX_AGE_MS) {
+        const created = n ? Date.parse(n.createdAt) : NaN;
+        if (!n || row.v !== 1 || n.isRead || !n.userId || n.userId === 'all' || !Number.isFinite(created) || now - created >= MAX_AGE_MS) {
           stats.skipped++;
           continue;
         }
         const user = db.getRow('users', n.userId)?.d;
-        if (!user || user.isActive === false) continue;
+        if (!user || user.isActive === false || user.deletedAt) continue;
         const module = moduleForLink(n.linkUrl);
-        if (module && !moduleAllowedForUser(db, module, n.userId)) {
+        if ((module && !moduleAllowedForUser(db, module, n.userId)) || !protectedPushAllowed(db, user, n)) {
           stats.skipped++;
           continue;
         }
         const prefs = prefsOf(db, n.userId);
         if (!n.urgent && inQuietHours(prefs, stationMinutes(db, now))) {
-          stats.skipped++;
+          if (prefs?.quietPushMode === 'digest' && wantsDelivery(prefs, n.category, 'push') && db.listPushSubscriptions(n.userId).length) {
+            // Insert before checkpointing the scan. Uniqueness makes an interrupted scan replay harmless.
+            db.deferQuietPush(n.userId, row.id, new Date(Math.min(created, now) + DIGEST_RETENTION_MS).toISOString());
+          } else stats.skipped++;
           continue;
         }
         const failed: string[] = [];
@@ -242,7 +363,8 @@ export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Da
             tag: group ? 'madar-group-' + createHash('sha256').update(JSON.stringify([n.userId, n.linkUrl])).digest('hex') : n.id,
             ...(group ? { grouped: true } : {}),
             urgent: !!n.urgent,
-          }).catch(() => 0);
+            eventId: n.id,
+          }, { expiresAt: Math.min(created, now) + MAX_AGE_MS }).catch(() => 0);
           stats.push += sent;
           if (!sent) failed.push('إشعار الجهاز');
         }
@@ -270,6 +392,7 @@ export function deliverPending(db: NewsroomDatabase, config: AppConfig, now = Da
       db.setMeta(CURSOR_KEY, String(cursor));
       if (batch.length < BATCH) break;
     }
+    stats.push += await deliverQuietPushDigests(db, config, now);
     return stats;
   })().finally(() => {
     running = null;

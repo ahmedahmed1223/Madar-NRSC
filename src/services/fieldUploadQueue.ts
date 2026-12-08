@@ -195,15 +195,14 @@ export function startFieldUploads(userId: string) {
   let timer: number | undefined;
   let delay = 5_000;
   let nextAllowed = 0;
-  let scope = lastFieldScope(userId);
   let requested = false;
   const schedule = (ms: number) => {
     if (controller.signal.aborted) return;
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void run(), ms);
   };
-  async function drain(underWebLock: boolean) {
-    let candidates = (await listFieldUploads(scope!)).filter(row => row.state === 'waiting' || row.state === 'cancelled');
+  async function drain(scope: FieldScope, underWebLock: boolean) {
+    let candidates = (await listFieldUploads(scope)).filter(row => row.state === 'waiting' || row.state === 'cancelled');
     candidates = candidates.sort((a, b) => Number(b.state === 'cancelled') - Number(a.state === 'cancelled') || a.createdAt.localeCompare(b.createdAt));
     let blocked = false;
     for (const candidate of candidates) {
@@ -231,18 +230,19 @@ export function startFieldUploads(userId: string) {
     requested = false;
     let retryIn: number | undefined;
     try {
-      scope ??= await verifyFieldScope(userId, controller.signal);
+      // The same user may reconnect to a different database. An empty cached queue must
+      // not hide the active database's uploads; verify before every drain decision.
+      const scope = await verifyFieldScope(userId, controller.signal);
       const candidates = (await listFieldUploads(scope)).filter(row => row.state === 'waiting' || row.state === 'cancelled');
       if (!candidates.length) return;
-      scope = await verifyFieldScope(userId, controller.signal);
       if (navigator.locks) {
         await navigator.locks.request('madar-field-send-' + scopeName(scope),
           { ifAvailable: true }, async (lock) => {
             if (lock && !controller.signal.aborted) {
-              if (await drain(true)) retryIn = 5_000;
+              if (await drain(scope, true)) retryIn = 5_000;
             } else retryIn = 5_000;
           });
-      } else if (await drain(false)) retryIn = 5_000;
+      } else if (await drain(scope, false)) retryIn = 5_000;
       delay = 5_000;
     } catch {
       retryIn = delay;

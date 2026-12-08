@@ -102,10 +102,16 @@ describe.skipIf(!testUrl)('PostgreSQL wire integration', () => {
         'SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = $1 ORDER BY tablename', [schema],
       ).rows.map(row => row.tablename);
       expect([...tables].sort()).toEqual([
-        'entities', 'entity_history', 'meta', 'news_archive_index', 'push_subscriptions', 'schema_migrations',
-        'sessions', 'share_fetches', 'share_index', 'upload_copies', 'uploads', 'user_credentials', 'work_log_field_index',
-        'work_reminders', 'work_uploads',
+        'entities', 'entity_history', 'meta', 'news_archive_index', 'push_digest_queue', 'push_subscriptions', 'schema_migrations',
+        'sessions', 'share_fetches', 'share_index', 'task_blocked_ledger', 'upload_copies', 'uploads', 'user_credentials',
+        'work_log_field_index', 'work_reminders', 'work_uploads',
       ]);
+      const insertDigest = db.prepare('INSERT INTO push_digest_queue (user_id, notice_id, expires_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING');
+      insertDigest.run('a', 'one', '2026-12-09T00:00:00.000Z');
+      expect(insertDigest.run('a', 'one', '2026-12-09T00:00:00.000Z').changes).toBe(0);
+      const claimDigest = db.prepare('UPDATE push_digest_queue SET claimed_at = ? WHERE user_id = ? AND claimed_at IS NULL RETURNING notice_id');
+      expect(claimDigest.all('2026-12-08T00:00:00.000Z', 'a')).toEqual([{ notice_id: 'one' }]);
+      expect(claimDigest.all('2026-12-08T00:00:00.000Z', 'a')).toEqual([]);
       expect(db.query('SELECT department_id, template_id, field_id, entry_id FROM work_log_field_index').rows)
         .toEqual([{ department_id: 'editorial', template_id: 'legacy-form', field_id: 'note', entry_id: 'old-work' }]);
       db.exec("UPDATE entities SET deleted = 1 WHERE collection = 'workLogEntries' AND id = 'old-work'");

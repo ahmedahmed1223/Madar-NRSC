@@ -53,9 +53,13 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
     if (reconfirmOnReschedule && booking?.id && status === 'CONFIRMED') setStatus('TENTATIVE');
   };
 
+  // An unchanged local field may refer to either occurrence of a repeated DST hour.
+  // Keep the exact instant selected in the ruler or saved on an existing booking.
+  const toInstant = (value: string, original?: string) =>
+    original && value === toLocalInputValue(original) ? original : fromLocalInputValue(value);
   const draft = useMemo(
-    () => ({ id: bookingId, resourceId, start: fromLocalInputValue(start), end: fromLocalInputValue(end), status }),
-    [bookingId, resourceId, start, end, status]
+    () => ({ id: bookingId, resourceId, start: toInstant(start, booking?.start), end: toInstant(end, booking?.end), status }),
+    [bookingId, resourceId, start, end, status, booking?.start, booking?.end]
   );
   const validTimes = !!draft.start && !!draft.end && Date.parse(draft.end) > Date.parse(draft.start);
   const clashes = validTimes ? bookingConflicts(draft as Booking, apiService.getBookings()) : [];

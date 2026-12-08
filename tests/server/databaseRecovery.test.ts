@@ -48,9 +48,11 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
       DROP TRIGGER work_log_field_update;
       DROP TRIGGER work_log_field_delete;
       DROP TABLE work_log_field_index;
+      DROP TABLE task_blocked_ledger;
       DROP TRIGGER work_reminders_tombstone;
       DROP TRIGGER work_reminders_delete;
       DROP TABLE work_reminders;
+      DROP TABLE push_digest_queue;
       DROP INDEX idx_personal_tasks_owner;
       DROP INDEX idx_personal_tasks_reminder;
       DROP TRIGGER news_archive_entity_insert;
@@ -80,6 +82,10 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
     probe.close();
   }
   const original = fs.readFileSync(source);
+  const historical = new Database(source, { readonly: true, fileMustExist: true });
+  try {
+    expect(historical.prepare("SELECT 1 FROM sqlite_master WHERE name = 'task_blocked_ledger'").get()).toBeUndefined();
+  } finally { historical.close(); }
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
   const rehearsal = await admin.post('/api/v1/db/backups/rehearse').set('X-NRCS-Client', 'web').send({ fileName: snapshot.fileName });
   expect(rehearsal.status).toBe(200);
@@ -90,6 +96,7 @@ it('rehearses and restores schema 5 while classifying old uploads', async () => 
   expect(server.db.getUpload(id)?.remotePrimary).toBeUndefined();
   expect(searchArchive(server.db, '2099-01-01T00:00:00.000Z', 'التجريبي', 10, 0).items.map(row => row.id)).toContain('legacy-index');
   expect(server.db.dueWorkReminders('2099-01-01T00:00:00.000Z')).toEqual([]);
+  expect(server.db['db'].prepare('SELECT * FROM task_blocked_ledger').all()).toEqual([]);
   const indexed = server.db.listWorkLogEntriesWithField('editorial', 'legacy-form', 'note');
   expect(indexed.map(entry => [entry.id, entry.d.values.note, entry.v])).toEqual([['legacy-work', 'بيان محفوظ', 1]]);
   expect(server.db.isHealthy()).toBe(true);
@@ -179,4 +186,17 @@ it('cleans abandoned rehearsal directories but preserves unrelated data and reje
   fs.symlinkSync(root, linked, 'junction');
   await expect(cleanupRehearsals(linked)).rejects.toThrow();
   expect(fs.readdirSync(root)).toEqual(['keep-unrelated']);
+});
+
+
+it('restores bell records but does not replay an old outbound push digest journal', async () => {
+  const id = 'historical-push-digest';
+  server.db.writeRow('notifications', id, { id, userId: 'usr-1', isRead: false }, 0, null);
+  const now = new Date();
+  server.db.deferQuietPush('usr-1', id, new Date(now.valueOf() + 60_000).toISOString());
+  const snapshot = await server.db.createBackup();
+  await server.db.restoreBackup(snapshot.fileName);
+  expect(server.db.getRow('notifications', id)?.d).toMatchObject({ isRead: false });
+  expect(server.db.pendingQuietPushUsers(now.toISOString())).toEqual([]);
+  expect(Number(server.db.getMeta('notify_delivery_rev'))).toBe(server.db.currentRev());
 });
