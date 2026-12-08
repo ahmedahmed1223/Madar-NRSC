@@ -10,6 +10,7 @@ import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
 import { dataReadRouter } from './dataRead';
+import { assistantReadRouter } from './assistantReadRouter';
 import { APP_VERSION } from '../shared/releaseVersion';
 import { correctionTarget, NewsCorrectionError } from './newsCorrections';
 import { shiftHandoverRouter } from './shiftHandovers';
@@ -541,6 +542,7 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.json({ rows: db.listCollection('savedNewsFilters').filter(row => row.d?.ownerId === req.auth!.user.id) });
   });
   app.use('/api/v1/shift-handovers', shiftHandoverRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync));
 
   app.get('/api/v1/air-offline/packet/:showId', requireAuth, (req: ApiRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');

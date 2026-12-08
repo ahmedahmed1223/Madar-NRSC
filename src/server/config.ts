@@ -118,6 +118,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     AI_DEFAULT_PROVIDER: z.enum(AI_PROVIDERS).optional().or(z.literal('').transform(() => undefined)),
     AI_DAILY_REQUESTS: int(120),
     AI_DAILY_REQUESTS_BY_ROLE: z.string().optional(),
+    WORKSPACE_ASSISTANT_ENABLED: bool(false),
   });
 
   const parsed = schema.safeParse(env);
@@ -233,6 +234,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     ...providers,
     defaultAiProvider,
     aiUsage: { dailyRequests: c.AI_DAILY_REQUESTS, roleLimits: aiRoleLimits },
+    workspaceAssistantEnabled: c.WORKSPACE_ASSISTANT_ENABLED,
     mail: c.SMTP_HOST
       ? {
           host: c.SMTP_HOST,
