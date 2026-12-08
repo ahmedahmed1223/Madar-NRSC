@@ -6,7 +6,7 @@ import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { attachFocusToCreatedRecord, focusIdForCreation } from '../services/workFocus';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks } from 'lucide-react';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
@@ -56,6 +56,7 @@ import { BLOCKED_REASON_LIMIT, TaskCategoryBadge, TASK_SORT_OPTIONS, type TaskSo
 import { RelatedWorkChip } from '../components/tasks/RelatedWorkChip';
 import { Badge } from '../components/common/Badge';
 import { notify } from '../services/notify';
+import { canFocus } from '../shared/focus';
 
 const viewLabels = {
   UNIFIED: { label: 'الموحّد', accessible: 'عملي الموحّد', icon: Inbox },
@@ -64,6 +65,17 @@ const viewLabels = {
   TIMELINE: { label: 'الخط الزمني', accessible: 'الجدول الزمني', icon: CalendarClock },
 } satisfies Record<TaskView, { label: string; accessible: string; icon: typeof Inbox }>;
 const priorityOptions = [['URGENT', 'عاجل'], ['HIGH', 'عالية'], ['NORMAL', 'عادية'], ['LOW', 'منخفضة']] as const;
+
+// A two-column task layout needs enough room after the workspace rail. Narrower
+// windows still use the regular modal and its existing focus trap.
+const splitQuery = '(min-width: 1280px)';
+const desktopSplitAvailable = () => window.matchMedia(splitQuery).matches;
+const subscribeToSplitWidth = (update: () => void) => {
+  const query = window.matchMedia(splitQuery);
+  query.addEventListener('change', update);
+  return () => query.removeEventListener('change', update);
+};
+const noDesktopSplit = () => false;
 
 interface TasksViewProps {
   workQueue?: WorkQueue;
@@ -133,9 +145,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
     (!task.stationId || !currentUser.stationId || task.stationId === currentUser.stationId);
   const [savedTab, setActiveTabState] = useQueueFilter<TaskView>(currentUser.id, 'tasks', 'view', DEFAULT_TASK_VIEW, TASK_VIEWS);
   const activeTab = focusId || workQueue ? 'LIST' : savedTab;
+  const hasSplitWidth = useSyncExternalStore(subscribeToSplitWidth, desktopSplitAvailable, noDesktopSplit);
+  const [splitOwner, setSplitOwner] = useState<string | null>(null);
+  const canSplit = hasSplitWidth && activeTab === 'LIST';
+  const splitEnabled = canSplit && splitOwner === currentUser.id;
   const setActiveTab = (view: TaskView) => {
     if (focusId) onClearFocus?.();
     setActiveTabState(view);
+    if (view !== 'LIST' && splitEnabled) setSelection(null);
   };
   /** Status buttons and dragging only on tasks this colleague may move (the server refuses the rest). */
   const canEditExecution = (task: EditorialTask) => canChangeTaskStatus(task, currentUser.id, canManage(task));
@@ -165,16 +182,56 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [guidedAssignment, setGuidedAssignment] = useState(false);
   const [editingTask, setEditingTask] = useState<EditorialTask | null>(null);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ id: string; owner: string } | null>(null);
+  const detailsOpener = useRef<HTMLElement | null>(null);
+  const splitToggle = useRef<HTMLButtonElement>(null);
   const [messageOrigin, setMessageOrigin] = useState<MessageTaskOrigin | null>(null);
   const [assignmentOrigin, setAssignmentOrigin] = useState<AssignmentReference | null>(null);
   const [creationFocus, setCreationFocus] = useState<string | null>(null);
   const requestedFocus = focusIdForCreation(focusId);
   const contextualFocus = !!focusId?.startsWith('assign:');
-  const selectedTask = selectedTaskId
-    ? tasks.find((task) => task.id === selectedTaskId && !(task as EditorialTask & { deletedAt?: string }).deletedAt) ?? null
-    : null;
-  const focusedTask = focusId && ENTITY_ID_PATTERN.test(focusId) ? tasks.find(task => task.id === focusId && !(task as EditorialTask & { deletedAt?: string }).deletedAt && (!assignedOnly || isMyTask(task, currentUser.id))) : undefined;
+  const canReadVisibleTask = (task: EditorialTask) => {
+    if ((task as EditorialTask & { deletedAt?: string }).deletedAt ||
+        dataStore.moduleAvailability(currentUser.id, 'tasks') === false ||
+        !RbacService.canUseModule(currentUser, 'tasks')) return false;
+    if (assignedOnly) return isMyTask(task, currentUser.id);
+    if (!teamIds) return true;
+    const assignee = taskAssigneeId(task);
+    return assignee ? teamIds.has(assignee) || isMyTask(task, currentUser.id)
+      : !!task.departmentId && scope.led.some(department => department.id === task.departmentId);
+  };
+  // Keep references, not task snapshots: changing accounts, reassignment or a
+  // collection update removes the pane as soon as the current record is gone.
+  const selectedTask = selection?.owner === currentUser.id
+    ? tasks.find(task => task.id === selection.id && canReadVisibleTask(task)) ?? null : null;
+  const focusedTask = focusId && ENTITY_ID_PATTERN.test(focusId)
+    ? tasks.find(task => task.id === focusId && canReadVisibleTask(task)) : undefined;
+  useEffect(() => {
+    if (selection && !selectedTask) {
+      setSelection(null);
+      detailsOpener.current = null;
+    }
+  }, [selection, selectedTask]);
+  const setSelectedTaskId = (id: string | null) => {
+    if (id) {
+      detailsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setSelection({ id, owner: currentUser.id });
+    } else setSelection(null);
+  };
+  const closeTaskDetails = () => {
+    const opener = detailsOpener.current;
+    detailsOpener.current = null;
+    setSelection(null);
+    // The ordinary modal restores focus itself. When it became a modal after
+    // a resize its original opener can be inside the now-unmounted pane.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const fallback = splitToggle.current;
+      if (canFocus(opener)) opener.focus({ preventScroll: true });
+      else if (canFocus(fallback)) fallback.focus({ preventScroll: true });
+    });
+  };
+  const showTaskPane = splitEnabled && !!selectedTask;
   const moving = useRef(new Set<string>());
   const [movingTasks, setMovingTasks] = useState<ReadonlySet<string>>(new Set());
 
@@ -578,6 +635,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {canSplit && <button type="button" ref={splitToggle} aria-pressed={splitEnabled}
+            onClick={() => {
+              setSplitOwner(splitEnabled ? null : currentUser.id);
+              if (splitEnabled) setSelection(null);
+            }}
+            className={'inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-700 ' +
+              (splitEnabled ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}>
+            <PanelLeftOpen size={17} aria-hidden="true" />عرض التفاصيل بجانب القائمة
+          </button>}
 
           {canAssign && (
             <button type="button" onClick={() => handleOpenAdd(true)}
@@ -677,6 +743,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>)}
       </dl>}
 
+      <div className={showTaskPane ? 'grid min-w-0 items-start gap-4 grid-cols-[minmax(0,1fr)_minmax(20rem,0.7fr)]' : 'min-w-0'}>
+        <div className="min-w-0">
       {activeTab === 'KANBAN' ? (
         <TaskKanbanBoard
           tasks={tasks}
@@ -774,46 +842,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
           onRemoveBulkTask={id => onDeleteTask(id, true)}
         />
       )}
-
-      <TaskFormPage
-        isOpen={isModalOpen}
-        editingTask={editingTask}
-        messageOrigin={messageOrigin}
-        assignmentOrigin={assignmentOrigin}
-        guidedAssignment={guidedAssignment}
-        workFocusId={creationFocus}
-        onClose={() => { setIsModalOpen(false); setCreationFocus(null); }}
-        onDelegated={setSelectedTaskId}
-        currentUser={currentUser}
-        canAssign={canAssign}
-        canCreateOwn={canCreateOwn}
-        canCreateTask={canCreateTask}
-        canManage={canManage}
-        optionsFor={optionsFor}
-        allUsers={allUsers}
-        assignableUsers={assignableUsers}
-        assigneeLoadMap={assigneeLoadMap}
-        teamIds={teamIds}
-        actorDeptId={actorDeptId}
-        activeDepartments={teamIds ? activeDepartments.filter(department => scope.led.some(led => led.id === department.id)) : activeDepartments}
-        activeCategories={activeCategories}
-        templates={templates}
-        customFields={customFields}
-        workflow={workflow}
-        now={now}
-        onSaveTask={async draft => {
-          const saved = await onSaveTask(draft);
-          if (saved !== false && creationFocus && draft.id && !editingTask) {
-            await attachFocusToCreatedRecord(creationFocus, 'tasks', draft.id);
-          }
-          return saved;
-        }}
-      />
-
+        </div>
 
       <TaskDetailDrawer
+        key={selectedTask ? 'task-detail-' + selectedTask.id : 'no-task-detail'}
         task={selectedTask}
-        onClose={() => setSelectedTaskId(null)}
+        presentation={showTaskPane ? 'inline' : 'modal'}
+        onClose={closeTaskDetails}
         currentUser={currentUser}
         users={allUsers}
         categories={categories}
@@ -848,6 +883,42 @@ export const TasksView: React.FC<TasksViewProps> = ({
         }}
         onOpenLink={onOpenLink}
         relatedPath={selectedTask ? relatedTaskPath(selectedTask, bulletinOfStory) : null}
+      />
+      </div>
+
+      <TaskFormPage
+        isOpen={isModalOpen}
+        editingTask={editingTask}
+        messageOrigin={messageOrigin}
+        assignmentOrigin={assignmentOrigin}
+        guidedAssignment={guidedAssignment}
+        workFocusId={creationFocus}
+        onClose={() => { setIsModalOpen(false); setCreationFocus(null); }}
+        onDelegated={setSelectedTaskId}
+        currentUser={currentUser}
+        canAssign={canAssign}
+        canCreateOwn={canCreateOwn}
+        canCreateTask={canCreateTask}
+        canManage={canManage}
+        optionsFor={optionsFor}
+        allUsers={allUsers}
+        assignableUsers={assignableUsers}
+        assigneeLoadMap={assigneeLoadMap}
+        teamIds={teamIds}
+        actorDeptId={actorDeptId}
+        activeDepartments={teamIds ? activeDepartments.filter(department => scope.led.some(led => led.id === department.id)) : activeDepartments}
+        activeCategories={activeCategories}
+        templates={templates}
+        customFields={customFields}
+        workflow={workflow}
+        now={now}
+        onSaveTask={async draft => {
+          const saved = await onSaveTask(draft);
+          if (saved !== false && creationFocus && draft.id && !editingTask) {
+            await attachFocusToCreatedRecord(creationFocus, 'tasks', draft.id);
+          }
+          return saved;
+        }}
       />
     </div>
   );

@@ -68,6 +68,7 @@ import { CommentThread } from '../comments/CommentThread';
 export interface TaskDetailDrawerProps {
   task: EditorialTask | null;
   onClose: () => void;
+  presentation?: 'modal' | 'inline';
   currentUser: User;
   users: User[];
   categories: TaskCategoryDef[];
@@ -115,6 +116,7 @@ function formatDateTime(iso?: string): string {
 export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   task,
   onClose,
+  presentation = 'modal',
   currentUser,
   users,
   categories,
@@ -136,9 +138,14 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const drawerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const inline = presentation === 'inline';
   const isOpen = !!task;
 
-  useModalFocus(isOpen, drawerRef, { close: onClose });
+  useModalFocus(isOpen && !inline, drawerRef, { close: onClose });
+  useEffect(() => {
+    if (inline && isOpen) headingRef.current?.focus({ preventScroll: true });
+  }, [inline, isOpen, task?.id]);
 
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -436,19 +443,28 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-xs"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+      className={inline ? 'sticky top-3 min-w-0 self-start' : 'fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-xs'}
+      onMouseDown={inline ? undefined : (event) => {
+        if (event.target === event.currentTarget) onClose();
       }}
     >
       <div
         ref={drawerRef}
-        role="dialog"
-        aria-modal="true"
+        role={inline ? 'region' : 'dialog'}
+        aria-modal={inline ? undefined : true}
         aria-labelledby={titleId}
         tabIndex={-1}
         data-testid="task-detail-drawer"
-        className="relative flex flex-col w-full max-w-2xl h-full bg-white shadow-2xl border-r border-slate-200 outline-hidden"
+        onKeyDown={inline ? (event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
+              (event.target instanceof HTMLElement && event.target.closest('[role="dialog"], [role="alertdialog"]'))) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        } : undefined}
+        className={inline
+          ? 'relative flex max-h-[calc(100dvh-9rem)] min-h-52 w-full min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white'
+          : 'relative flex h-full w-full max-w-2xl flex-col border-r border-slate-200 bg-white shadow-2xl outline-hidden'}
       >
         {/* Header */}
         <header className="shrink-0 px-5 py-4 border-b border-slate-200 bg-slate-50/80 space-y-2.5">
@@ -477,7 +493,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   </span>
                 )}
               </div>
-              <h2 id={titleId} className="text-base sm:text-lg font-bold text-slate-900 leading-snug wrap-anywhere">
+              <h2 id={titleId} ref={headingRef} tabIndex={inline ? -1 : undefined} className="text-base sm:text-lg font-bold text-slate-900 leading-snug wrap-anywhere">
                 {task.title}
               </h2>
             </div>
@@ -554,7 +570,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
         </header>
 
         {/* Scrollable Workspace Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-5">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">
           {nextAction && <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
             <strong className="me-2">الإجراء التالي</strong>{nextAction}
           </p>}
