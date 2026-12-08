@@ -10,6 +10,8 @@ import { WorkflowFlowchart } from '../workflow/WorkflowFlowchart';
 import { TaskCustomizationPanel } from './TaskCustomizationPanel';
 import { SettingsDiscardButton } from './SettingsDiscardButton';
 import { useSettingsFormGuard } from '../../hooks/useSettingsFormGuard';
+import { RbacService } from "../../services/rbacService";
+import { TaskRuleDraftPreview } from "./TaskRuleDraftPreview";
 
 const RULES = [
   { key: 'requireReview', label: 'اشتراط المراجعة قبل إكمال المهمة', hint: 'تنتقل المهمة إلى المراجعة، ثم يقرّ مسؤولو المهام الإكمال بعد المراجعة.' },
@@ -28,7 +30,8 @@ interface Props {
 }
 
 export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props) {
-  useLiveData(['settings']);
+  useLiveData(['settings', 'users', 'roles']);
+  const actor = apiService.getCurrentUser();
   const [draft, setDraft] = useState<TaskWorkflowRules>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -119,6 +122,8 @@ export function TaskWorkflowSettings({ onOpenStepTypes, onOpenTemplates }: Props
       </form>}
       />
       <TaskCustomizationPanel />
+      {RbacService.hasPermission(actor, "tasks.create_assign") && RbacService.canUseModule(actor, "tasks") &&
+        <TaskRuleDraftPreview key={actor.id + ":" + (actor.stationId ?? "")} />}
       <div className="grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2">
         <div className="space-y-2">
           <h3 className="text-sm font-bold text-slate-900">أنواع خطوات التكليفات</h3>
