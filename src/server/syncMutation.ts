@@ -343,7 +343,8 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
               const isExplicitCopy = source && source.d.bulletinId !== after.bulletinId &&
                 source.d.newsId === after.newsId && !source.d.deletedAt && !source.d.killed &&
                 context.visible(auth, source) && !matching.some(row => row.d.sourceStoryId === source.id);
-              if (!isExplicitCopy) throw new SyncReject('CONFLICT', 'هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.');
+              if (!isExplicitCopy) return { ok: false, code: 'CONFLICT',
+                message: 'هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.' } as SyncOpResult;
             }
           }
           const bulletin = context.db.getRow('bulletins', String(after.bulletinId))?.d;
