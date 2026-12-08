@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { authenticateBatch, parseBatch, parseItem } from './aqTasksPhase1';
+import { authenticateBatch, parseBatch, parseItem, validateItem } from './aqTasksPhase1';
 
 type Achievement = NonNullable<ReturnType<typeof parseItem>>;
-type RejectReason = 'invalid_item' | 'unknown_employee' | 'item_conflict';
+type RejectReason = 'invalid_item' | 'invalid_metrics' | 'unknown_employee' | 'item_conflict';
 type Receipt = Readonly<{
   batchId: string;
   accepted: number;
@@ -57,7 +57,7 @@ export function receiveAqBatch(
 ): Receipt {
   const fingerprint = authenticateBatch(request, policy, now);
   const { batchId, items } = parseBatch(request.body);
-  const validated = items.map(item => parseItem(item, policy.origin));
+  const validated = items.map(item => validateItem(item, policy.origin));
   return store.transact(policy.connectionId, transaction => {
     const existing = transaction.getReceipt(batchId);
     if (existing) {
@@ -69,8 +69,8 @@ export function receiveAqBatch(
     let duplicate = 0;
     const rejected: Array<{ index: number; code: RejectReason }> = [];
     validated.forEach((item, index) => {
-      if (!item) {
-        rejected.push({ index, code: 'invalid_item' });
+      if (typeof item === 'string') {
+        rejected.push({ index, code: item });
         return;
       }
       const itemDigest = itemFingerprint(item);
