@@ -115,7 +115,7 @@ export function operationalTaskReport(
 				? ("system" as const)
 				: ("utc-fallback" as const),
 		},
-		// Live ages advance with the clock; keep them out of the C05 reviewed export snapshot.
+		// The report and its queue ages share one clock; exports require a matching snapshot.
 		queueAges: taskQueueAges(tasks, asOf),
 		report: summarizeOperationalTasks(tasks, {
 			asOf,

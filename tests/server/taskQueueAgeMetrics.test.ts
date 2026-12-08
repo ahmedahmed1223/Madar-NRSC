@@ -162,17 +162,24 @@ describe("grounded open task queue ages", () => {
 			known: 54,
 			unknown: 0,
 		});
+		expect(result.queueAges.asOf).toBe(result.report.asOf);
+		const laterAsOf = new Date(
+			Date.parse(result.report.asOf) + 5_000,
+		).toISOString();
+		const laterAges = taskQueueAges(rows.slice(0, 54), laterAsOf);
 		const later = {
 			...result,
-			queueAges: taskQueueAges(
-				rows.slice(0, 54),
-				new Date(Date.parse(result.report.asOf) + 5_000).toISOString(),
-			),
+			report: { ...result.report, asOf: laterAsOf },
+			queueAges: laterAges,
 		};
 		expect(later.queueAges.byStage.BLOCKED.p95Seconds).toBeGreaterThan(
 			result.queueAges.byStage.BLOCKED.p95Seconds!,
 		);
 		expect(sameTaskExportScope(result, later)).toBe(true);
+		// Updating just one timestamp does not represent a single reviewed snapshot.
+		expect(
+			sameTaskExportScope(result, { ...result, queueAges: laterAges }),
+		).toBe(false);
 		expect(JSON.stringify(result)).not.toMatch(
 			/hidden-same-station|other-station|deleted-task/,
 		);
