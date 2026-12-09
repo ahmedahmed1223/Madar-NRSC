@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { DEMO_PASSWORD, signIn } from './helpers';
 
 test('employee create/edit filters authorized native choices in compact RTL without submitting the form', async ({ browser }, testInfo) => {
-  const { page } = await signIn(browser, 'admin@akhbar.tv', {
+  const { page } = await signIn(browser, 'admin@madar.tv', {
     viewport: { width: 390, height: 844 }, serviceWorkers: 'block',
   });
   const name = 'موظف بحث الحقول التجريبي';
@@ -15,6 +15,7 @@ test('employee create/edit filters authorized native choices in compact RTL with
     await page.goto('/users');
     await page.getByRole('button', { name: 'إضافة مستخدم جديد', exact: true }).click();
     const create = page.getByRole('region', { name: 'إضافة مستخدم جديد' });
+    await expect(create.getByLabel('البريد الإلكتروني المهني')).toHaveAttribute('placeholder', 'user@madar.example');
     const roleSearch = create.getByRole('searchbox', { name: 'بحث: الدور والصلاحية' });
     const role = create.locator('#user-form-modal-field-7');
     const initialRole = await role.inputValue();
@@ -66,7 +67,7 @@ test('employee create/edit filters authorized native choices in compact RTL with
 });
 
 test('delegated profile editor still cannot search or change another employee’s membership', async ({ browser }) => {
-  const admin = await signIn(browser, 'admin@akhbar.tv');
+  const admin = await signIn(browser, 'admin@madar.tv');
   let delegated: Awaited<ReturnType<typeof signIn>> | undefined;
   try {
     const people = (await (await admin.page.request.get('/api/v1/data')).json()).collections.users;
