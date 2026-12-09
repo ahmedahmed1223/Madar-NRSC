@@ -88,6 +88,102 @@ it.skipIf(keys.every(key => process.env[key] === undefined))('serves only freshl
     await new Promise<void>(resolve => setImmediate(resolve));
     timedRead.mockRestore();
 
+    const changeDuringProof = (after: number, mutate: (count: number) => void) => {
+      const deadlines: number[] = [];
+      const spy = vi.spyOn(PostgresReadPool.prototype, 'readBefore').mockImplementation(
+        function (this: PostgresReadPool, operation, deadlineAt) {
+          deadlines.push(deadlineAt);
+          const count = deadlines.length;
+          const outcome = realRead.call(this, operation, deadlineAt);
+          return count === after || (after === -1 && (count === 2 || count === 5))
+            ? { ...outcome, drained: outcome.drained.then(() => { mutate(count); }) } : outcome;
+        } as typeof native);
+      return { spy, deadlines };
+    };
+    const independentWrite = (count: number) => {
+      const other = 'independent-proof-' + count;
+      db.writeRow('tasks', other, { id: other, stationId: 'beirut', assigneeId: 'different-fixture-owner',
+        title, status: 'TODO' }, 0, null);
+    };
+    const assertUnavailable = (response: Awaited<ReturnType<typeof search>>) => {
+      expect(response.status).toBe(503);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.body).toEqual({ success: false, code: 'TASK_LAUNCHER_SEARCH_UNAVAILABLE' });
+    };
+    const advanced = changeDuringProof(2, independentWrite);
+    const recovered = await search();
+    expect(recovered.status).toBe(200);
+    expect(recovered.body.hits).toEqual(allowed.body.hits);
+    expect(advanced.deadlines).toHaveLength(6);
+    expect(new Set(advanced.deadlines).size).toBe(1);
+    advanced.spy.mockRestore();
+
+    const churn = changeDuringProof(-1, independentWrite);
+    assertUnavailable(await search());
+    expect(churn.deadlines).toHaveLength(6);
+    expect(new Set(churn.deadlines).size).toBe(1);
+    churn.spy.mockRestore();
+
+    const originalTask = db.getRow('tasks', id)!;
+    const removeAssignment = () => db.writeRow('tasks', id, { ...originalTask.d, assigneeId: 'different-fixture-owner' }, originalTask.p, null);
+    const restoreAssignment = () => db.writeRow('tasks', id, originalTask.d, originalTask.p, null);
+    const changedBetweenScans = changeDuringProof(1, removeAssignment);
+    assertUnavailable(await search());
+    expect(changedBetweenScans.deadlines).toHaveLength(3);
+    changedBetweenScans.spy.mockRestore();
+    restoreAssignment();
+
+    const changedAfterScans = changeDuringProof(2, removeAssignment);
+    const nowExcluded = await search();
+    expect(nowExcluded.status).toBe(200);
+    expect(nowExcluded.body.hits).toEqual([]);
+    expect(changedAfterScans.deadlines).toHaveLength(6);
+    expect(new Set(changedAfterScans.deadlines).size).toBe(1);
+    changedAfterScans.spy.mockRestore();
+    restoreAssignment();
+
+    // A second session proves that only the actual retried session is revoked.
+    const sessions = () => writer.query<{ id: string }>('SELECT id FROM sessions WHERE user_id=$1', [user.id]);
+    const priorSessions = new Set((await sessions()).rows.map(row => row.id));
+    const retryAgent = await loginAgent(app, user.d.email);
+    const newSessions = (await sessions()).rows.filter(row => !priorSessions.has(row.id));
+    expect(newSessions).toHaveLength(1);
+    const retriedSessionId = newSessions[0].id;
+    const retrySearch = () => retryAgent.post('/api/v1/data/task-launcher-search')
+      .set('X-NRCS-Client', 'web').send({ scope, query });
+    expect((await retrySearch()).body.hits).toEqual(allowed.body.hits);
+
+    const retryDeadlines: number[] = [];
+    const snapshotRevisions: string[] = [];
+    const revokeDuringRetry = vi.spyOn(PostgresReadPool.prototype, 'readBefore').mockImplementation(
+      function (this: PostgresReadPool, operation, deadlineAt) {
+        retryDeadlines.push(deadlineAt);
+        const readNumber = retryDeadlines.length;
+        const outcome = realRead.call(this, operation, deadlineAt);
+        if (readNumber !== 2 && readNumber !== 5) return outcome;
+        return { ...outcome, drained: outcome.drained.then(async () => {
+          const snapshot = await outcome.result as { kind?: string; stamp?: { revision: string }; hits?: { id: string }[] };
+          // Witness the same matching task in both attempts before mutating the fixture.
+          expect(snapshot.kind).toBe('complete');
+          expect(snapshot.hits?.map(hit => hit.id)).toEqual([id]);
+          snapshotRevisions.push(snapshot.stamp!.revision);
+          if (readNumber === 2) independentWrite(7);
+          else {
+            // This SQL commit completes before the sixth (final fresh RR) read begins.
+            const removed = await writer.query('DELETE FROM sessions WHERE user_id=$1 AND id=$2', [user.id, retriedSessionId]);
+            expect(removed.rowCount).toBe(1);
+          }
+        }) };
+      } as typeof native);
+    assertUnavailable(await retrySearch());
+    expect(snapshotRevisions).toHaveLength(2);
+    expect(snapshotRevisions[1]).not.toBe(snapshotRevisions[0]);
+    expect(retryDeadlines).toHaveLength(6);
+    expect(new Set(retryDeadlines).size).toBe(1);
+    expect(legacy).not.toHaveBeenCalled();
+    revokeDuringRetry.mockRestore();
+    expect((await search()).body.hits).toEqual(allowed.body.hits);
+
     let attempts = 0;
     let revoked = false;
     vi.spyOn(PostgresReadPool.prototype, 'readBefore').mockImplementation(function (this: PostgresReadPool, operation, deadlineAt) {

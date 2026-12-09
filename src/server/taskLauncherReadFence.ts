@@ -37,20 +37,26 @@ function safeHit(hit: TaskLauncherHit | undefined): hit is TaskLauncherHit {
     typeof hit.assignee === 'string' && typeof hit.status === 'string';
 }
 
+function revisionFollows(before: string, after: string) {
+  return after.length > before.length || (after.length === before.length && after > before);
+}
+
 /** Pure release comparator, not a source of authority. The caller must prove stamp provenance
  * and maintain request, source generation and deadline liveness. */
-export function releaseTaskLauncherSearch(
+export function classifyTaskLauncherSearch(
   bound: LauncherBinding,
   first: LauncherSnapshot | undefined,
   second: LauncherSnapshot | undefined,
   final: LauncherStamp | undefined,
   nowMs: number,
   requestCurrent: boolean,
-): Release {
+  minimumRevision?: string,
+): Release | { kind: 'retry-revision'; revision: string } {
   if (requestCurrent !== true || !Number.isFinite(nowMs) || !validBinding(bound) ||
     first?.kind !== 'complete' || second?.kind !== 'complete' ||
     !isCurrent(first.stamp, bound, nowMs) || !isCurrent(second.stamp, bound, nowMs) || !isCurrent(final, bound, nowMs) ||
-    first.stamp.revision !== final.revision || second.stamp.revision !== final.revision ||
+    first.stamp.revision !== second.stamp.revision ||
+    (minimumRevision !== undefined && revisionFollows(first.stamp.revision, minimumRevision)) ||
     first.stamp.expiresAtMs !== final.expiresAtMs || second.stamp.expiresAtMs !== final.expiresAtMs ||
     !Array.isArray(first.hits) || !Array.isArray(second.hits) ||
     first.hits.length !== second.hits.length || second.hits.length > TASK_LAUNCHER_LIMIT) return unavailable;
@@ -62,5 +68,16 @@ export function releaseTaskLauncherSearch(
     const { id, title, status, assignee } = hit;
     hits.push({ id, title, status, assignee });
   }
-  return { kind: 'complete', hits };
+  if (final.revision === second.stamp.revision) return { kind: 'complete', hits };
+  // A global revision does not identify which row changed. Discard both old snapshots;
+  // only a new full authority proof may release results.
+  return revisionFollows(second.stamp.revision, final.revision) ?
+    { kind: 'retry-revision', revision: final.revision } : unavailable;
+}
+
+export function releaseTaskLauncherSearch(
+  ...args: Parameters<typeof classifyTaskLauncherSearch>
+): Release {
+  const result = classifyTaskLauncherSearch(...args);
+  return result.kind === 'retry-revision' ? unavailable : result;
 }
