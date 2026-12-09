@@ -63,6 +63,7 @@ interface TopbarProps {
   onOpenSearch?: () => void;
   onOpenCommandPalette?: () => void;
   onOpenShortcuts?: () => void;
+  keyboardHelpLabel?: string;
   onCreateNews?: () => void;
   onCreateProgram?: () => void;
   onCreateEpisode?: () => void;
@@ -85,6 +86,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   onOpenSearch,
   onOpenCommandPalette,
   onOpenShortcuts,
+  keyboardHelpLabel = '?',
   onCreateNews,
   onCreateProgram,
   onCreateEpisode,
@@ -434,7 +436,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             type="button"
             onClick={onOpenShortcuts}
             className="hidden 2xl:flex p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors border border-transparent hover:border-slate-200"
-            title="اختصارات لوحة المفاتيح (?)"
+            title={`اختصارات لوحة المفاتيح (${keyboardHelpLabel})`}
             aria-label="اختصارات لوحة المفاتيح"
           >
             <Keyboard className="w-5 h-5" />

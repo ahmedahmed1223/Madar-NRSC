@@ -24,6 +24,7 @@ import { assignedWorkOnly } from '../../shared/assignedWork';
 import { COLLECTIONS } from '../../shared/collections';
 import type { MediaFolder } from '../../shared/mediaFolders';
 import { countLabel } from '../../shared/arabicPlural';
+import { PersonalKeyboardSettings } from './PersonalKeyboardSettings';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -43,6 +44,7 @@ interface CommandPaletteProps {
   guests?: Guest[];
   currentUser?: User;
   recentDatabaseId?: string | null;
+  personalKeyboard?: React.ComponentProps<typeof PersonalKeyboardSettings>;
 }
 
 interface Result {
@@ -95,6 +97,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onQuickCreateNews,
   currentUser,
   recentDatabaseId = null,
+  personalKeyboard,
 }) => {
   const [query, setQuery] = useState('');
   // The box stays responsive while a large archive is searched: results follow the typing.
@@ -521,6 +524,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 className="ms-2 mt-1 min-h-11 rounded-md px-2 text-start text-sm font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:text-slate-500 disabled:hover:bg-transparent">
                 استعادة اختصاراتي الافتراضية
               </button>
+              {showShortcutManager && personalKeyboard && <PersonalKeyboardSettings key={shortcutKey} {...personalKeyboard} />}
             </div>
           </div>
         )}

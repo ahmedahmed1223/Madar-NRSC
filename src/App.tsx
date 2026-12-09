@@ -56,6 +56,8 @@ import { NewsroomIntercomDrawer } from './components/common/NewsroomIntercomDraw
 import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
 import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsModal';
 import { isEditingTarget, matchesShortcutKey } from './shared/keyboard';
+import { matchPersonalKeyboard, personalKeyboardLabel } from './shared/personalKeyboard';
+import { usePersonalKeyboard } from './hooks/usePersonalKeyboard';
 import { isKnownScreen, notificationAddress, parsePath, routeToPath, sameScreenAddress, screenTitle, type WorkQueue } from './services/router';
 import { MAX_NEWS_WORKSPACE_DRAFTS, readNewsWorkspace, writeNewsWorkspace, type NewsDraftRef } from './services/newsWorkspace';
 import { newId } from './shared/ids';
@@ -205,6 +207,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
   const [workspaceDraftId, setWorkspaceDraftId] = useState<string>();
   const [, refreshWorkspaceDrafts] = useState(0);
   const draftDatabase = dataStore.workspaceDatabase(currentUser.id);
+  const keyboard = usePersonalKeyboard(currentUser.id, draftDatabase);
   const canUseNewsWorkspace = RbacService.canOpenScreen(currentUser, 'news-editor') &&
     RbacService.hasPermission(currentUser, 'news.create');
   const getWorkspaceDrafts = () => {
@@ -580,10 +583,15 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
     openNewStory(breaking, draft.id);
   };
   const handleCreateNewNewsClick = () => createWorkspaceDraft(false);
-  const shortcuts = useRef({ toggleLiveLock: handleToggleLiveLock, createNews: handleCreateNewNewsClick });
-  shortcuts.current = { toggleLiveLock: handleToggleLiveLock, createNews: handleCreateNewNewsClick };
+  const shortcutState = {
+    toggleLiveLock: handleToggleLiveLock,
+    createNews: canUseNewsWorkspace ? handleCreateNewNewsClick : undefined,
+    bindings: keyboard.bindings,
+  };
+  const shortcuts = useRef(shortcutState);
+  shortcuts.current = shortcutState;
 
-  // Keyboard shortcuts (Ctrl+K, ?, Ctrl+Alt+L, Ctrl+Alt+N)
+  // Immutable global chords and the two allowlisted personal commands.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.isComposing || e.getModifierState('AltGraph') || document.querySelector('[role=dialog], [role=alertdialog]') || document.body.classList.contains('form-page-open') || isEditingTarget(e.target)) return;
@@ -594,13 +602,6 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         return;
       }
 
-      // Help / Keyboard shortcuts reference (?)
-      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        setIsKeyboardShortcutsOpen((prev) => !prev);
-        return;
-      }
-
       // Live Lock Toggle (Ctrl+Alt+L)
       if ((e.ctrlKey || e.metaKey) && e.altKey && matchesShortcutKey(e, 'l')) {
         e.preventDefault();
@@ -608,11 +609,14 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         return;
       }
 
-      // Quick New News (Ctrl+Alt+N)
-      if ((e.ctrlKey || e.metaKey) && e.altKey && matchesShortcutKey(e, 'n')) {
+      if (document.querySelector('dialog[open], [role=menu]:not([hidden])')) return;
+      const action = matchPersonalKeyboard(e, shortcuts.current.bindings);
+      if (action === 'help') {
+        e.preventDefault();
+        setIsKeyboardShortcutsOpen(true);
+      } else if (action === 'newDraft' && shortcuts.current.createNews) {
         e.preventDefault();
         shortcuts.current.createNews();
-        return;
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -1061,6 +1065,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
             onChangePassword={onChangePassword}
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
             onOpenShortcuts={() => setIsKeyboardShortcutsOpen(true)}
+            keyboardHelpLabel={personalKeyboardLabel('help', keyboard.bindings.help)}
             isLiveLockActive={isLiveLockActive}
             onToggleLiveLock={handleToggleLiveLock}
             onNavigate={openLink}
@@ -1625,6 +1630,7 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
         onSelectTask={(taskId) => openLink(`/tasks/${encodeURIComponent(taskId)}`)}
         currentUser={currentUser}
         recentDatabaseId={draftDatabase}
+        personalKeyboard={{ ...keyboard, canCreateNews: canUseNewsWorkspace }}
       />
 
       {/* Global Toast Notifications */}
@@ -1636,6 +1642,8 @@ export default function App({ onLogout, onChangePassword, onOpenOfflineWorkLog, 
       <KeyboardShortcutsModal
         isOpen={isKeyboardShortcutsOpen}
         onClose={() => setIsKeyboardShortcutsOpen(false)}
+        bindings={keyboard.bindings}
+        canCreateNews={canUseNewsWorkspace}
       />
 
       {/* Global Newsroom Intercom & Audio Production Drawer */}

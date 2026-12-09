@@ -90,3 +90,41 @@ test('W12 leaves plaintext input, IME and browser chords untouched on a tablet v
     await expect(launcher).toBeVisible();
   } finally { await page.context().close(); }
 });
+
+test('W12 keeps fixed global shortcuts out of the open personal pin manager', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { serviceWorkers: 'block' });
+  const launcher = page.getByRole('dialog', { name: 'البحث الموحد' });
+  const keyHelp = page.getByRole('dialog', { name: 'اختصارات لوحة المفاتيح والإنتاج السريع' });
+  const headline = page.locator('#news-headline-input');
+  try {
+    const original = page.url();
+    await page.getByRole('button', { name: quickSearch, exact: true }).click();
+    await launcher.getByRole('button', { name: maintenance, exact: true }).click();
+    await launcher.getByRole('combobox', { name: 'الشاشة', exact: true }).selectOption('my-roster');
+    await launcher.getByRole('button', { name: 'تثبيت «جدول دوامي»', exact: true }).click();
+    const pinned = launcher.getByRole('button', { name: 'إزالة تثبيت «جدول دوامي»', exact: true });
+    await expect(pinned).toBeVisible();
+
+    // Test the modal guard on a non-editable button, not just the input guard.
+    await pinned.focus();
+    await page.keyboard.press('Control+Alt+n');
+    await page.keyboard.press('Shift+Slash');
+    await expect(pinned).toBeFocused();
+    await expect(launcher).toBeVisible();
+    await expect(keyHelp).toHaveCount(0);
+    await expect(headline).toHaveCount(0);
+    await expect(page).toHaveURL(original);
+
+    await page.keyboard.press('Escape');
+    await expect(launcher).toHaveCount(0);
+    await page.keyboard.press('Shift+Slash');
+    await expect(keyHelp).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(keyHelp).toHaveCount(0);
+    await page.keyboard.press('Control+Alt+n');
+    await expect(headline).toBeVisible();
+    await expect(page).toHaveURL(/\/news\/new(?:\?|$)/);
+  } finally {
+    await close();
+  }
+});
