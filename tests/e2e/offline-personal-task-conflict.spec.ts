@@ -1,4 +1,4 @@
-import { chromium, expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
+import { chromium, expect, test, type APIRequestContext, type BrowserContext, type Page, type Request } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,7 +29,8 @@ async function personalTasks(api: APIRequestContext) {
   return (await response.json()).collections.personalTasks as { id: string; v: number; d: { title: string; notes: string } }[];
 }
 
-test('W04: retains a personal task conflict after a browser restart and does not expose it to another account', async ({ playwright, baseURL, launchOptions }) => {
+test('W04: a saved offline task stays private through an account switch and remains recoverable by its owner', async ({ playwright, baseURL, launchOptions }) => {
+  test.setTimeout(90_000);
   const profile = await mkdtemp(join(tmpdir(), 'madar-w04-profile-'));
   const independent = await playwright.request.newContext({ baseURL });
   const launch = () => chromium.launchPersistentContext(profile, {
@@ -102,13 +103,25 @@ test('W04: retains a personal task conflict after a browser restart and does not
     await expectConflict();
     expect((await personalTasks(independent)).find(row => row.id === id)).toMatchObject({ v: 2, d: { notes: remote } });
 
-    // A different authenticated identity uses the same Chromium on-disk profile.
+    // Replace only the session cookies; keep the tab, origin and encrypted workspace.
+    // Observe outgoing writes as well as responses: a refused foreign replay still fails the test.
+    const foreignAttempts: string[] = [];
+    const observeReplay = (request: Request) => {
+      if (new URL(request.url()).pathname === '/api/v1/data/sync' && request.method() === 'POST' &&
+          request.postDataJSON()?.ops?.some((op: { id: string }) => op.id === id)) {
+        foreignAttempts.push(request.method());
+      }
+    };
+    const origin = new URL(page.url()).origin;
     await device.clearCookies();
-    await device.close();
-    device = await launch();
-    page = device.pages()[0];
+    device.on('request', observeReplay);
     await page.goto('/');
     await loginPage(page, other);
+    expect(new URL(page.url()).origin).toBe(origin);
+    const foreignIdentity = await page.request.get('/api/v1/auth/me');
+    expect(foreignIdentity.ok()).toBe(true);
+    expect((await foreignIdentity.json()).user.email).toBe(other);
+    await page.goto('/personal-tasks');
     await page.getByRole('button', { name: 'مساحة العمل دون اتصال', exact: true }).click();
     await panel(page).getByRole('button', { name: 'فتح السجل', exact: true }).click();
     await expect(panel(page).getByRole('alert')).toContainText('النسخة على هذا الجهاز تخص حسابًا آخر.');
@@ -118,16 +131,25 @@ test('W04: retains a personal task conflict after a browser restart and does not
     }
     expect((await personalTasks(page.request)).some(row => row.id === id)).toBe(false);
     expect((await personalTasks(independent)).find(row => row.id === id)).toMatchObject({ v: 2, d: { notes: remote } });
+    expect(foreignAttempts).toEqual([]);
+    device.off('request', observeReplay);
 
-    // Denial did not delete the encrypted conflict; only its owner can reopen it.
+    // The denied account did not discard the conflict. The original owner can publish
+    // the exact saved offline text, advancing the canonical row exactly one version.
     await device.clearCookies();
-    await device.close();
-    device = await launch();
-    page = device.pages()[0];
     await page.goto('/');
     await loginPage(page, owner);
+    await page.goto('/personal-tasks');
     await openPanel(page, 'sync');
     await expectConflict();
+    await conflict().getByRole('button', { name: 'إرسال تغيير الجهاز', exact: true }).click();
+    const manual = panel(page).getByRole('button', { name: 'المزامنة الآن', exact: true });
+    await expect(manual).toBeEnabled();
+    await manual.click();
+    await expect(panel(page).getByText('لا توجد تغييرات شخصية تنتظر المزامنة.', { exact: true })).toBeVisible();
+    await expect(conflict()).toHaveCount(0);
+    const recovered = (await personalTasks(independent)).filter(row => row.id === id);
+    expect(recovered).toEqual([expect.objectContaining({ id, v: 3, d: expect.objectContaining({ title, notes: local }) })]);
   } finally {
     await device?.close().catch(() => {});
     await independent.dispose();

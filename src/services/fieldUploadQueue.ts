@@ -62,12 +62,22 @@ async function copyFile(entry: FieldUpload, file: File) {
   else await copy();
 }
 
+// Distinguish a file that was never queued from a failed copy with a recoverable queue entry.
+export class FieldUploadQueueQuotaError extends Error {}
+
 export async function queueFieldFile(scope: FieldScope, file: File, placement: Pick<FieldUpload, 'folderId' | 'context' | 'destination' | 'plannedStorage'>) {
   if (!globalThis.crypto?.subtle || typeof indexedDB === 'undefined') throw new Error('هذا المتصفح لا يتيح حفظ ملفات الرفع محليًا.');
   if (!file.size || !ACCEPTED_UPLOAD_TYPES.includes(file.type)) throw new Error('اختر ملفًا غير فارغ بنوع وسائط مدعوم.');
   const entry: FieldUpload = { ...scope, ...placement, queueId: crypto.randomUUID(), name: file.name,
     mimeType: file.type, size: file.size, createdAt: new Date().toISOString(), state: 'needs-file' };
-  await addFieldUpload(entry);
+  try {
+    await addFieldUpload(entry);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'QuotaExceededError') {
+      throw new FieldUploadQueueQuotaError('Insufficient local storage for the queue entry', { cause: error });
+    }
+    throw error;
+  }
   updateAll();
   void navigator.storage?.persist?.().catch(() => {});
   await copyFile(entry, file);

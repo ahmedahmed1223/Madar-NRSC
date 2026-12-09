@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { NewsroomDatabase } from '../../src/server/db';
+import * as notifications from '../../src/server/notifications';
+import { sendDueReceiptEscalations } from '../../src/server/receiptEscalation';
 import { executeScheduledWrites } from '../../src/server/scheduledBusinessWrites';
 import { createTestServer, loginAgent } from '../helpers';
 
@@ -86,6 +88,67 @@ it('escalates only opted-in unacknowledged urgent assignments once to the curren
       expect(saved).toHaveLength(1);
     } finally { reopened.close(); }
   } finally { vi.useRealTimers(); vi.unstubAllEnvs(); server.close(); }
+});
+
+it('consumes a closed assignment once without attempting an escalation, including after SQLite reopen', async () => {
+  const id = 'escalation-assignment-closed';
+  const stationId = 'gaza';
+  const departmentId = 'newsroom';
+  const queue = 'receipt-escalation-queue.v1';
+  vi.stubEnv('MADAR_RECEIPT_ESCALATION', JSON.stringify([{ kind: 'assignment', stationId, departmentId, graceMinutes: 5 }]));
+  const server = await createTestServer({ DATABASE_ENGINE: 'sqlite' });
+  const clock = Date.parse('2026-10-11T18:55:00.000Z');
+  const dueAt = clock + 5 * 60_000;
+  vi.useFakeTimers({ toFake: ['Date'], now: clock });
+  let notify: ReturnType<typeof vi.spyOn> | undefined;
+  try {
+    const admin = await loginAgent(server.app, 'admin@akhbar.tv');
+    const assignee = server.db.getRow('users', 'usr-3')!;
+    server.db.writeRow('users', assignee.id, { ...assignee.d, stationId, departmentId }, assignee.p, null);
+    const result = await admin.post('/api/v1/data/sync').set('X-NRCS-Client', 'web').send({ ops: [{
+      c: 'tasks', op: 'upsert', id, d: { id, title: id, status: 'TODO', assigneeId: assignee.id,
+        priority: 'CRITICAL', departmentId, stationId },
+    }] }).expect(200);
+    expect(result.body.results[0].ok, result.body.results[0].message).toBe(true);
+    const queued = JSON.parse(server.db.getMeta(queue) || '[]');
+    expect(queued).toMatchObject([{ kind: 'assignment', entityId: id, recipientId: assignee.id, dueAt }]);
+
+    const notices = (db: NewsroomDatabase) => db.listCollection('notifications').filter(row => row.d.linkUrl === `/tasks/${id}`);
+    const audits = (db: NewsroomDatabase) => db.listCollection('auditLogs').filter(row =>
+      row.d.targetId === id && row.d.actionType.startsWith('RECEIPT_ESCALATION_'));
+    const before = notices(server.db);
+    expect(before).toMatchObject([{ d: { userId: assignee.id } }]);
+    expect(audits(server.db)).toEqual([]);
+    const task = server.db.getRow('tasks', id)!;
+    server.db.writeRow('tasks', id, { ...task.d, status: 'COMPLETED' }, task.p, null);
+    notify = vi.spyOn(notifications, 'writeNotification').mockImplementation(() => {
+      throw new Error('closed-assignment rehearsal must never attempt notification delivery');
+    });
+    vi.setSystemTime(dueAt - 1);
+    expect(sendDueReceiptEscalations(server.db)).toBe(0);
+    expect(audits(server.db)).toEqual([]);
+    expect(JSON.parse(server.db.getMeta(queue) || '[]')).toEqual(queued);
+
+    vi.setSystemTime(dueAt);
+    expect(sendDueReceiptEscalations(server.db)).toBe(0);
+    expect(server.db.getMeta(queue)).toBe('[]');
+    const skipped = audits(server.db);
+    expect(skipped).toMatchObject([{ d: { actionType: 'RECEIPT_ESCALATION_SKIPPED', targetEntity: 'tasks',
+      details: 'تغيّر التكليف أو انتهى أو سُحبت صلاحية الاطلاع عليه.' } }]);
+    expect(notices(server.db)).toEqual(before);
+
+    expect(sendDueReceiptEscalations(server.db)).toBe(0);
+    expect(audits(server.db)).toEqual(skipped);
+    server.db.close();
+    const reopened = new NewsroomDatabase(server.dir, undefined, undefined, undefined, server.config.database.storedSecrets);
+    try {
+      expect(reopened.getMeta(queue)).toBe('[]');
+      expect(sendDueReceiptEscalations(reopened)).toBe(0);
+      expect(audits(reopened)).toEqual(skipped);
+      expect(notices(reopened)).toEqual(before);
+      expect(notify).not.toHaveBeenCalled();
+    } finally { reopened.close(); }
+  } finally { notify?.mockRestore(); vi.useRealTimers(); vi.unstubAllEnvs(); server.close(); }
 });
 
 it('uses a real handover receipt, stops on ambiguous supervisors, and waits for the receiving shift', async () => {

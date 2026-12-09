@@ -133,3 +133,76 @@ test('Offline Workspace refreshes a saved roster after reconnect without submitt
     await ctx.close().catch(() => {});
   }
 });
+
+test('field uploads explain local quota before queueing and retain another queued file', async ({ browser }) => {
+  const { page } = await signIn(browser, 'reporter@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const ctx = page.context();
+  const stamp = crypto.randomUUID();
+  const saved = 'queued-before-quota-' + stamp + '.mp3';
+  const refused = 'not-queued-at-quota-' + stamp + '.mp3';
+  const notice = 'لم تُضف بعض الملفات إلى قائمة الرفع بسبب عدم كفاية مساحة التخزين المحلية. احتفظ بالأصول، وحرّر مساحة ثم أعد اختيار الملفات التي لم تُضف.';
+  const snapshot = async () => {
+    const reply = await page.request.get('/api/v1/data');
+    expect(reply.ok()).toBe(true);
+    return (await reply.json()).collections.media as { id: string; v: number; d: { fileName: string; url: string } }[];
+  };
+  let starts = 0;
+  try {
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/media/resumable') starts++;
+    });
+    await page.goto('/personal-notes');
+    const panel = await openWorkspace(page, 'uploads');
+    const uploads = panel.getByRole('region', { name: 'الرفع الميداني', exact: true });
+    const fileInput = uploads.getByLabel('ملفات الرفع الميداني', { exact: true });
+    const row = (name: string) => uploads.locator('li').filter({ hasText: name });
+    await expect(fileInput).toBeEnabled();
+    await ctx.setOffline(true);
+    await fileInput.setInputFiles({ name: saved, mimeType: 'audio/mpeg', buffer: mp3Fixture });
+    await expect(row(saved).getByText('بانتظار الرفع من هذا الجهاز', { exact: false })).toBeVisible();
+
+    // Reject only the affected file's first local metadata write, not the browser's
+    // working storage or any earlier queued entry.
+    await page.evaluate(fileName => {
+      const nativeAdd = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function (value, key) {
+        if (this.transaction.db.name === 'madar-field-media-v1' && this.name === 'entries' && value?.name === fileName) {
+          throw new DOMException('Synthetic quota before the queue entry exists', 'QuotaExceededError');
+        }
+        return nativeAdd.call(this, value, key);
+      };
+    }, refused);
+    await fileInput.setInputFiles({ name: refused, mimeType: 'audio/mpeg', buffer: mp3Fixture });
+    await expect(uploads.getByRole('alert')).toHaveText(notice);
+    await expect(row(refused)).toHaveCount(0);
+    await expect(row(saved)).toHaveCount(1);
+    const queued = await page.evaluate(names => new Promise<string[]>((resolve, reject) => {
+      const open = indexedDB.open('madar-field-media-v1', 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const read = db.transaction('entries', 'readonly').objectStore('entries').getAll();
+        read.onerror = () => { db.close(); reject(read.error); };
+        read.onsuccess = () => {
+          db.close();
+          resolve(read.result.map((entry: { name: string }) => entry.name).filter(name => names.includes(name)));
+        };
+      };
+    }), [saved, refused]);
+    expect(queued).toEqual([saved]);
+    expect(starts).toBe(0);
+
+    await ctx.setOffline(false);
+    await expect(row(saved).getByText('تم الرفع', { exact: false })).toBeVisible({ timeout: 25_000 });
+    await expect(row(refused)).toHaveCount(0);
+    expect(starts).toBe(1);
+    const media = (await snapshot()).filter(asset => [saved, refused].includes(asset.d.fileName));
+    expect(media).toEqual([expect.objectContaining({ v: 1, d: expect.objectContaining({ fileName: saved }) })]);
+    const actual = await page.request.get(media[0].d.url);
+    expect(actual.ok()).toBe(true);
+    expect((await actual.body()).equals(mp3Fixture)).toBe(true);
+  } finally {
+    await ctx.setOffline(false).catch(() => {});
+    await ctx.close();
+  }
+});

@@ -159,3 +159,50 @@ it.skipIf(privateKeys.every(key=>process.env[key]===undefined))('native import/r
     expect(await searchAssignedTasksCandidate(pool,binding(),'متابعة الخبر')).toEqual({kind:'unsupported'});
   }finally{await pool.close();close();await pg.query('DROP SCHEMA '+ns+' CASCADE');await pg.end();vi.unstubAllEnvs();}
 });
+
+it.skipIf(privateKeys.every(key=>process.env[key]===undefined))('matches the canonical saved task label after the assigned user is renamed',async()=>{
+  const chosen=fixtureOptIn(process.env)!;
+  await assertOwnedCluster(chosen.url,chosen.nonce);
+  vi.stubEnv('POSTGRES_TEST_URL',chosen.url);
+  const {app,db,dir,close}=await createTestServer({DATABASE_ENGINE:'postgresql'});
+  const pool=new PostgresReadPool(chosen.url,db.postgresSchema!,1);
+  const pg=new Client({connectionString:chosen.url});
+  try {
+    await pg.connect();
+    await pg.query('SET search_path TO "'+db.postgresSchema+'"');
+    const who=db.listCollection('users').find(r=>r.d.email==='reporter@akhbar.tv')!;
+    const settings=db.getRow('settings','singleton')!;
+    db.writeRow('settings','singleton',{...settings.d,stations:[{id:'gaza',name:'غزة',linkedIds:[]}],moduleAccess:{}},settings.p,null);
+    const configured=db.writeRow('users',who.id,{...who.d,fullName:'اسم المرجع الأول',
+      customPermissions:['work.assigned_only','tasks.view','!tasks.create_assign','!cards.manage']},who.p,null);
+    await loginAgent(app,who.d.email);
+    const sid=(await pg.query('SELECT id FROM sessions WHERE user_id=$1',[who.id])).rows[0].id;
+    const generation=db.generation;
+    const binding={userId:who.id,sessionId:sid,databaseId:db.dbId,isCurrentGeneration:()=>db.generation===generation};
+    const id='g03-saved-assignee-label';
+    const saved='مَراسِلُ الأَرشيف';
+    const renamed='محرر الميدان';
+    const title='تنسيق المقابلة';
+    db.writeRow('tasks',id,{id,title,status:'TODO',assigneeId:who.id,assigneeName:saved},12,null);
+    await pg.query(assignedTaskSearchCandidateDDL(true));
+    const policy=new SyncService(db,dir);
+    const verify=async()=>{
+      const principal=currentBusinessActor(db,binding)!;
+      const hit={id,title,status:'TODO',assignee:saved};
+      expect(policy.searchTaskLauncher(principal,'مراسل الارشيف')).toEqual([hit]);
+      expect(await searchAssignedTasksCandidate(pool,binding,'مراسل الارشيف')).toEqual({kind:'complete',hits:[hit]});
+      expect(policy.searchTaskLauncher(principal,renamed)).toEqual([]);
+      expect(await searchAssignedTasksCandidate(pool,binding,renamed)).toEqual({kind:'complete',hits:[]});
+      expect(policy.collectionReferences(principal,'tasks',[id])?.map(row=>row.d.assigneeName)).toEqual([saved]);
+    };
+    await verify();
+    db.writeRow('users',who.id,{...configured.d,fullName:renamed},configured.p,null);
+    expect(currentBusinessActor(db,binding)?.user.fullName).toBe(renamed);
+    await verify();
+  } finally {
+    await pool.close();
+    await pg.end();
+    await close();
+    vi.unstubAllEnvs();
+  }
+});

@@ -131,6 +131,41 @@ test('two real station scopes: reviewed CSV and print agree and a revoked role c
 			await expect(page.getByRole('dialog', { name: 'معاينة الطباعة' })).toHaveCount(0);
 		}
 
+    await page.setViewportSize({ width: 390, height: 844 });
+    await panel.getByRole('button', { name: 'معاينة طباعة تقرير المهام' }).click();
+    const staleDialog = page.getByRole('dialog', { name: 'معاينة الطباعة' });
+    const staleAction = staleDialog.getByRole('button', { name: 'متابعة إلى حفظ PDF' });
+    await expect(staleAction).toBeEnabled();
+    await page.getByTitle(/^معاينة المستند — تقرير تشغيل المهام/).evaluate((element) => {
+      const target = (element as HTMLIFrameElement).contentWindow;
+      if (!target) throw new Error('Missing print document');
+      (window as TraceWindow).printAttempts = 0;
+      target.print = () => { (window as TraceWindow).printAttempts!++; };
+    });
+    const refreshedReason = 'سبب محدث في نتيجة التحقق ولم تتم مراجعته بعد';
+    await page.route('**/api/v1/data/operational-task-summary?*', async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      const json = await response.json();
+      expect(json.data.scope.stationId).toBe(stationB);
+      const row = json.data.report.exceptions.rows.find((item: { taskId: string }) => item.taskId === fixture[1].id);
+      expect(row?.blockedReason).toBe(reason);
+      row.blockedReason = refreshedReason;
+      await route.fulfill({ response, json });
+    }, { times: 1 });
+    await staleAction.click();
+    await expect(staleDialog).toHaveCount(0);
+    await expect(panel.getByRole('status').filter({ hasText: 'تغيّر التقرير أثناء التحقق' })).toBeVisible();
+    await expect(panel.getByText(refreshedReason, { exact: false })).toBeVisible();
+    await expect(panel.getByText(reason, { exact: false })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as TraceWindow).printAttempts)).toBe(0);
+    expect(await page.evaluate(() => (window as TraceWindow).csvBlobs?.length)).toBe(2);
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).direction === 'rtl')).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Restore the genuine report before the separate real revocation case.
+    await panel.getByRole('button', { name: 'عرض تقرير المهام' }).click();
+    await expect(panel.getByText(reason, { exact: false })).toBeVisible();
+
 		// The print button is a separate authorization boundary from opening the preview.
 		await panel.getByRole('button', { name: 'معاينة طباعة تقرير المهام' }).click();
 		const printAction = page.getByRole('button', { name: 'متابعة إلى حفظ PDF' });

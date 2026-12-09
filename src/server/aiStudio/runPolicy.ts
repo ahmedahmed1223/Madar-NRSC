@@ -166,6 +166,8 @@ export function advanceStudioRun(run: StudioRun, event: Event, ctx: StudioContex
     const index = run.index + 1;
     return next({ phase: index === run.roles.length ? 'done' : 'ready', index, stepAttempts: 0 });
   }
+  // An approval receipt does not preserve L3 authority after the human loses it.
+  if (run.mode === 'L3' && actor.canReview !== true) return refuse('unavailable');
   if (actor.source !== (run.mode === 'L2' ? 'scheduled' : 'human')) return refuse('not-allowed');
   if (event.kind === 'finish') {
     if (run.phase !== 'working' || typeof event.success !== 'boolean') return refuse('not-allowed');

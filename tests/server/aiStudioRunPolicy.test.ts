@@ -166,3 +166,25 @@ it('requires fresh explicit human L3 brief approval for exact policy and keeps a
   expect(begin(run, { ...ctx, l3Review: undefined }, 'Researcher')).toEqual({ kind: 'unavailable' });
   expect(advanceStudioRun(run, { kind: 'cancel', expectedRevision: run.revision }, { ...ctx, l3Review: undefined }).kind).toBe('state');
 });
+
+it.each(['news', 'programmes'] as const)('stops self-approved L3 %s steps when reviewer access is revoked', (domain) => {
+  const base = fixture();
+  const domainScope = { ...scope, domain };
+  const current: StudioContext = { ...base,
+    actor: { ...base.actor, scope: domainScope }, policy: { ...base.policy, scope: domainScope },
+    brief: { ...base.brief, scope: domainScope }, l3Review: { ...base.l3Review!, scope: domainScope } };
+  const otherScope = { ...domainScope, domain: domain === 'news' ? 'programmes' as const : 'news' as const };
+  expect(start({ ...current, brief: { ...current.brief, scope: otherScope } }, 'L3', 'explicit')).toEqual({ kind: 'unavailable' });
+  expect(start({ ...current, l3Review: { ...current.l3Review!, scope: otherScope } }, 'L3', 'explicit')).toEqual({ kind: 'unavailable' });
+  const ready = runOf(start(current, 'L3', 'explicit'));
+  const working = runOf(begin(ready, current, 'Researcher'));
+  const revoked = { ...current, actor: { ...current.actor, canReview: false } };
+  expect(begin(ready, revoked, 'Researcher')).toEqual({ kind: 'unavailable' });
+  expect(finish(working, revoked)).toEqual({ kind: 'unavailable' });
+  const pending = runOf(finish(working, current));
+  expect(review(pending, revoked)).toEqual({ kind: 'not-allowed' });
+  expect(runOf(review(pending, current)).phase).toBe('ready');
+  expect(runOf(advanceStudioRun(working, { kind: 'cancel', expectedRevision: working.revision }, revoked)).phase).toBe('cancelled');
+  const manual = runOf(start(revoked, 'L1', 'explicit'));
+  expect(begin(manual, revoked, 'Editor').kind).toBe('state');
+});
