@@ -144,3 +144,44 @@ test('requires distinct routed PG19 authorization, revocation, and mixed-load ev
     expect(run()).toMatchObject({code:0,out:expect.stringContaining(id + ': open; structured pass attested'),errors:''});
   },[gate]);
 });
+
+test('keeps Istanbul gates open when only local F06 simulations pass',()=>{
+  const path = new URL('../docs/releases/7.4.0-scope.json', import.meta.url);
+  const shippingScope = JSON.parse(readFileSync(path,'utf8')) as {requiredCaseGroups:CaseGroup[]};
+  const requirements = shippingScope.requiredCaseGroups.find(group=>group.id === 'F01-F06')?.cases?.find(row=>row.id === 'F06')?.requirements ?? [];
+  expect(requirements.map(row=>row.id)).toEqual([
+    'signed-versioned-api-webhook-dedup-forgery-and-approval',
+    'aq-istanbul-joint-phase-0-1-week-and-retry',
+    'aq-istanbul-authorized-management-total-and-xlsx-parity',
+    'aq-istanbul-phase-2-cursor-update-and-cancel-within-five-minutes',
+    'aq-istanbul-phase-3-status-gates-and-clear-refusal',
+  ]);
+  fixture(({run,git,scope,scopePath,evidence})=>{
+    const field = scope.requiredCaseGroups.find(group=>group.id === 'F01-F06')?.cases?.find(row=>row.id === 'F06');
+    if (!field) throw new Error('Missing F06 fixture');
+    field.requirements = requirements;
+    writeFileSync(scopePath,JSON.stringify(scope));
+    git('add','docs/releases/7.4.0-scope.json'); git('commit','-qm','Scope with Istanbul requirements');
+    const candidate = git('rev-parse','HEAD');
+    evidence.candidate = candidate;
+    for (const records of Object.values(evidence.items)) for (const row of records) row.candidate = candidate;
+    const record = (caseId:string):Observation => ({
+      candidate, caseId, status:'pass', results:{passed:1,failed:0,skipped:0},
+      partners:['aq-istanbul-training'],
+      runs:[{kind:'artifact',ref:'https://github.com/example/fixture/actions/runs/42/artifacts/9',sha256:'d'.repeat(64)}],
+    });
+    const generic = {...record(requirements[0].id),runs:[{kind:'local-log',ref:'generic-f06.log',sha256:'e'.repeat(64)}]};
+    const joint = requirements.slice(1).map(row=>record(row.id));
+    for (const incomplete of [
+      [generic],
+      [generic,...joint.slice(0,-1)],
+      [generic,...joint.map(row=>({...row,partners:['synthetic-peer']}))],
+      [generic,...joint.map(row=>({...row,runs:generic.runs}))],
+    ]) {
+      evidence.items.F06 = incomplete;
+      expect(run(evidence,true,candidate)).toMatchObject({code:1,errors:expect.stringContaining('F06:')});
+    }
+    evidence.items.F06 = [generic,...joint];
+    expect(run(evidence,true,candidate)).toMatchObject({code:0,out:expect.stringContaining('F06: structured pass attested'),errors:''});
+  });
+});

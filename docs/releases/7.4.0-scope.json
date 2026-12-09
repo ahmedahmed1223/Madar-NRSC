@@ -2572,6 +2572,42 @@
               "pointers": [
                 "local-log"
               ]
+            },
+            {
+              "id": "aq-istanbul-joint-phase-0-1-week-and-retry",
+              "pointers": [
+                "artifact"
+              ],
+              "partners": [
+                "aq-istanbul-training"
+              ]
+            },
+            {
+              "id": "aq-istanbul-authorized-management-total-and-xlsx-parity",
+              "pointers": [
+                "artifact"
+              ],
+              "partners": [
+                "aq-istanbul-training"
+              ]
+            },
+            {
+              "id": "aq-istanbul-phase-2-cursor-update-and-cancel-within-five-minutes",
+              "pointers": [
+                "artifact"
+              ],
+              "partners": [
+                "aq-istanbul-training"
+              ]
+            },
+            {
+              "id": "aq-istanbul-phase-3-status-gates-and-clear-refusal",
+              "pointers": [
+                "artifact"
+              ],
+              "partners": [
+                "aq-istanbul-training"
+              ]
             }
           ]
         }
