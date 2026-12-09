@@ -5,6 +5,8 @@ import type { TaskSort } from '../components/tasks/taskUiHelpers';
 
 export const TASK_OPTIONAL_LIST_COLUMNS = ['assignee', 'due'] as const;
 export type TaskOptionalListColumn = (typeof TASK_OPTIONAL_LIST_COLUMNS)[number];
+export const TASK_LIST_DENSITIES = ['standard', 'compact'] as const;
+export type TaskListDensity = (typeof TASK_LIST_DENSITIES)[number];
 
 function validTaskColumns(value: unknown): value is TaskOptionalListColumn[] {
   return Array.isArray(value) && value.length <= TASK_OPTIONAL_LIST_COLUMNS.length
@@ -28,6 +30,7 @@ export interface SavedTaskFilterDefinition {
   pageSize?: '25' | '50';
   /** Optional list columns; a legacy preset leaves the current layout as-is. */
   columns?: TaskOptionalListColumn[];
+  density?: TaskListDensity;
 }
 
 export interface SavedTaskFilterView {
@@ -62,7 +65,8 @@ function isValidDefinition(value: unknown): value is SavedTaskFilterDefinition {
     (d.assigneeFilter === undefined || typeof d.assigneeFilter === 'string') &&
     (d.taskView === undefined || (d.taskView !== 'UNIFIED' && TASK_VIEWS.includes(d.taskView as TaskView))) &&
     (d.pageSize === undefined || d.pageSize === '25' || d.pageSize === '50') &&
-    (d.columns === undefined || validTaskColumns(d.columns))
+    (d.columns === undefined || validTaskColumns(d.columns)) &&
+    (d.density === undefined || TASK_LIST_DENSITIES.some(density => density === d.density))
   );
 }
 
@@ -146,6 +150,7 @@ export function definitionsEqual(a: SavedTaskFilterDefinition, b: SavedTaskFilte
     (a.assigneeFilter ?? 'ALL') === (b.assigneeFilter ?? 'ALL') &&
     (a.taskView ?? 'LIST') === (b.taskView ?? 'LIST') &&
     (a.pageSize ?? '25') === (b.pageSize ?? '25') &&
+    (a.density ?? 'standard') === (b.density ?? 'standard') &&
     TASK_OPTIONAL_LIST_COLUMNS.every(column =>
       (a.columns?.includes(column) ?? true) === (b.columns?.includes(column) ?? true))
   );

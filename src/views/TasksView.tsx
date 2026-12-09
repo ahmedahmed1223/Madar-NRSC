@@ -11,7 +11,7 @@ import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks } from 'lucide-react';
 import { TaskWorkspaceTabs } from '../components/tasks/TaskWorkspaceTabs';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
-import { readDefaultSavedTaskFilter, TASK_OPTIONAL_LIST_COLUMNS } from '../services/savedTaskFilters';
+import { readDefaultSavedTaskFilter, TASK_LIST_DENSITIES, TASK_OPTIONAL_LIST_COLUMNS, type TaskListDensity } from '../services/savedTaskFilters';
 import { SavedTaskFilters } from '../components/tasks/SavedTaskFilters';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
@@ -188,6 +188,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [pageSize, setPageSize] = useQueueFilter<TaskPageSize>(currentUser.id, 'tasks', 'pageSize', startingView?.pageSize ?? '25', ['25', '50']);
   const [showAssigneeColumn, setShowAssigneeColumn] = useQueueFilter(currentUser.id, 'tasks', 'showAssigneeColumn', startingView?.columns?.includes('assignee') ?? true);
   const [showDueColumn, setShowDueColumn] = useQueueFilter(currentUser.id, 'tasks', 'showDueColumn', startingView?.columns?.includes('due') ?? true);
+  const [listDensity, setListDensity] = useQueueFilter<TaskListDensity>(currentUser.id, 'tasks', 'listDensity', startingView?.density ?? 'standard', TASK_LIST_DENSITIES);
   const listColumns = TASK_OPTIONAL_LIST_COLUMNS.filter(column => column === 'assignee' ? showAssigneeColumn : showDueColumn);
   const [unifiedSource, setUnifiedSource] = useQueueFilter<'ALL' | UnifiedWorkSource>(currentUser.id, 'tasks', 'unifiedSource', 'ALL',
     ['TASK', 'CARD_STEP', 'REQUEST', 'PERSONAL_TASK']);
@@ -862,13 +863,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
       <TaskFilterToolbar searchQuery={searchQuery} onSearch={setSearchQuery} unified={unified} sort={sort} onSort={setSort} chips={chips} onReset={clearFilters}
         savedViews={!focusId && !workQueue && <SavedTaskFilters key={currentUser.id} userId={currentUser.id} canSave={!unified}
           current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly,
-            mineOnly, searchQuery, sort, assigneeFilter, taskView: unified ? 'LIST' : activeTab, pageSize, columns: listColumns }}
+            mineOnly, searchQuery, sort, assigneeFilter, taskView: unified ? 'LIST' : activeTab, pageSize, columns: listColumns, density: activeTab === 'LIST' ? listDensity : undefined }}
           onApply={definition => {
             setActiveTab(definition.taskView ?? 'LIST');
             setSearchQuery(definition.searchQuery ?? ''); setSort(definition.sort ?? 'FOLLOW_UP'); setPageSize(definition.pageSize ?? '25');
             setSelectedStatus(definition.selectedStatus); setPriorityFilter(definition.priorityFilter); setCategoryFilter(definition.categoryFilter);
             setPeriod(definition.period); setPeriodFrom(definition.from ?? ''); setPeriodTo(definition.to ?? '');
             setOverdueOnly(definition.overdueOnly);
+            if (definition.density !== undefined) setListDensity(definition.density);
             if (definition.columns !== undefined) {
               setShowAssigneeColumn(definition.columns.includes('assignee'));
               setShowDueColumn(definition.columns.includes('due'));
@@ -927,6 +929,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </label>
           <button type="button" className={taskFilterButton} onClick={() => { setShowAssigneeColumn(true); setShowDueColumn(true); }}>استعادة الأعمدة الافتراضية</button>
         </fieldset>}
+        {!focusId && !workQueue && activeTab === 'LIST' && <label className="mt-2 flex flex-wrap items-center gap-2 text-sm font-semibold" htmlFor="tasks-list-density">
+          كثافة قائمة المهام
+          <select id="tasks-list-density" className={taskFilterInput + ' sm:w-auto'} value={listDensity}
+            onChange={event => setListDensity(event.target.value as TaskListDensity)}>
+            <option value="standard">عادية</option>
+            <option value="compact">مضغوطة</option>
+          </select>
+        </label>}
       </TaskFilterToolbar>}
       {!unified && <dl aria-label="مؤشرات المهام" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[
@@ -1006,6 +1016,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       ) : (
         <TaskListTable
           optionalColumns={focusId || workQueue ? TASK_OPTIONAL_LIST_COLUMNS : listColumns}
+          density={focusId || workQueue ? 'standard' : listDensity}
           tasks={tasks}
           filteredTasks={filteredTasks}
           focusId={focusId}

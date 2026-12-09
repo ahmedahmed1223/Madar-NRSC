@@ -56,3 +56,25 @@ it('round-trips two different named task column layouts and keeps legacy layouts
   expect(definitionsEqual(legacy, { ...legacy, columns: ['assignee', 'due'] })).toBe(true);
   expect(definitionsEqual(morning.definition, { ...morning.definition, columns: ['due'] })).toBe(false);
 });
+
+it('distinguishes named compact and standard task density while keeping old presets unchanged', () => {
+  const records = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => records.get(key) ?? null,
+    setItem: (key: string, value: string) => { records.set(key, value); },
+  };
+  const compactDefinition = { ...legacy, density: 'compact' as const };
+  const normalDefinition = { ...legacy, density: 'standard' as const };
+  const compact = createSavedTaskFilter('مضغوطة', compactDefinition);
+  const normal = createSavedTaskFilter('عادية', normalDefinition);
+  const old = createSavedTaskFilter('قديم', legacy);
+  const invalid = { ...old, id: 'invalid-density', definition: { ...legacy, density: 'unknown' } };
+  expect(definitionsEqual(compact.definition, normal.definition)).toBe(false);
+  expect(definitionsEqual(legacy, normal.definition)).toBe(true);
+  expect(persistSavedTaskFilters('u1', withDefaultSavedTaskFilter([compact, normal, old], compact.id), storage)).toBe(true);
+  expect(readDefaultSavedTaskFilter('u1', storage)?.definition).toMatchObject({ density: 'compact' });
+  expect(loadSavedTaskFilters('u1', storage)[2].definition).not.toHaveProperty('density');
+  expect(loadSavedTaskFilters('u2', storage)).toEqual([]);
+  storage.setItem('madar-saved-task-filters:u1', JSON.stringify([invalid, normal]));
+  expect(loadSavedTaskFilters('u1', storage)).toEqual([normal]);
+});

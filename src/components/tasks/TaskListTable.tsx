@@ -1,4 +1,4 @@
-import type { TaskOptionalListColumn } from '../../services/savedTaskFilters';
+import type { TaskListDensity, TaskOptionalListColumn } from '../../services/savedTaskFilters';
 import { BulkStatusPreview } from './BulkStatusPreview';
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { TableColumnFilter } from '../common/TableColumnFilter';
@@ -38,6 +38,7 @@ const outcomeLabels = {
 
 interface TaskListTableProps {
   optionalColumns: readonly TaskOptionalListColumn[];
+  density: TaskListDensity;
   tasks: EditorialTask[];
   filteredTasks: EditorialTask[];
   focusId?: string | null;
@@ -77,6 +78,7 @@ interface TaskListTableProps {
 
 export const TaskListTable: React.FC<TaskListTableProps> = ({
   optionalColumns,
+  density,
   tasks,
   filteredTasks,
   focusId,
@@ -113,6 +115,10 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   onDeleteTask,
   onRemoveBulkTask,
 }) => {
+  const mobileRowSpace = density === 'compact'
+    ? '@max-[54rem]/task-list:gap-y-1.5 @max-[54rem]/task-list:p-2'
+    : '@max-[54rem]/task-list:gap-y-2.5 @max-[54rem]/task-list:p-3';
+  const cellY = density === 'compact' ? '@min-[54rem]/task-list:py-1.5!' : '@min-[54rem]/task-list:py-3';
   const [selectedBulkIds, setSelectedBulkIds] = useState<Set<string>>(() => new Set());
   const [bulkStatus, setBulkStatus] = useState<TaskStatus>('IN_PROGRESS');
   const [bulkPriority, setBulkPriority] = useState<NewsPriority>('HIGH');
@@ -415,14 +421,14 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             </tr>
           )}
           {visibleListTasks.map((t) => (
-            <tr role="row" key={t.id} data-task-id={t.id} tabIndex={-1} className={`@max-[54rem]/task-list:grid @max-[54rem]/task-list:grid-cols-2 @max-[54rem]/task-list:gap-x-3 @max-[54rem]/task-list:gap-y-2.5 @max-[54rem]/task-list:p-3 hover:bg-slate-50/70 ${focusId === t.id || selectedBulkIds.has(t.id) ? 'bg-blue-50' : ''}`}>
+            <tr role="row" key={t.id} data-task-id={t.id} tabIndex={-1} className={`@max-[54rem]/task-list:grid @max-[54rem]/task-list:grid-cols-2 @max-[54rem]/task-list:gap-x-3 ${mobileRowSpace} hover:bg-slate-50/70 ${focusId === t.id || selectedBulkIds.has(t.id) ? 'bg-blue-50' : ''}`}>
               {canAssign && (
-                <td role="cell" className="@min-[54rem]/task-list:px-3 @min-[54rem]/task-list:py-3 text-center">
+                <td role="cell" className={`@min-[54rem]/task-list:px-3 ${cellY} text-center`}>
                   <SelectionCheckbox label={'تحديد المهمة: ' + t.title} checked={selectedBulkIds.has(t.id)}
                     disabled={!selectable(t) || bulkBusy} onChange={checked => updateSelection([t.id], checked)} />
                 </td>
               )}
-              <td role="cell" className="min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 @min-[54rem]/task-list:py-3 font-bold text-slate-800 wrap-anywhere">
+              <td role="cell" className={`min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 ${cellY} font-bold text-slate-800 wrap-anywhere`}>
                 <TableSizeGrip axis="row" id={t.id} label={t.title} className="lg:@min-[54rem]/task-list:flex" />
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -453,17 +459,17 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                   {relatedChip(t)}
                 </div>
               </td>
-              <td role="cell" className="@min-[54rem]/task-list:p-3">
+              <td role="cell" className={`@min-[54rem]/task-list:px-3 ${cellY}`}>
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">الأولوية</div>
                 <Badge variant={priorityVariant(t.priority)} size="sm">
                   {priorityLabel(t.priority)}
                 </Badge>
               </td>
-              {optionalColumns.includes('assignee') && <td role="cell" data-task-column="assignee" className="min-w-0 @min-[54rem]/task-list:p-3 text-slate-700 wrap-anywhere">
+              {optionalColumns.includes('assignee') && <td role="cell" data-task-column="assignee" className={`min-w-0 @min-[54rem]/task-list:px-3 ${cellY} text-slate-700 wrap-anywhere`}>
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">المسؤول المكلف</div>
                 <span className="font-semibold">{assigneeOf(t)}</span>
               </td>}
-              {optionalColumns.includes('due') && <td role="cell" data-task-column="due" className="@max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:p-3 tabular-nums text-slate-600">
+              {optionalColumns.includes('due') && <td role="cell" data-task-column="due" className={`@max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-3 ${cellY} tabular-nums text-slate-600`}>
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">تاريخ الاستحقاق</div>
                 <div className="flex flex-wrap items-center gap-1">
                   <span className={taskOverdueMs(t, now) ? 'text-amber-800 font-semibold' : ''}>{t.dueDate ? new Date(t.dueDate).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' }) : '—'}</span>
@@ -471,11 +477,11 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                 </div>
                 <TaskExecution task={t} now={now} />
               </td>}
-              <td role="cell" className="min-w-0 @min-[54rem]/task-list:p-3">
+              <td role="cell" className={`min-w-0 @min-[54rem]/task-list:px-3 ${cellY}`}>
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">الحالة</div>
                 {movementControl(t)}
               </td>
-              <td role="cell" className="@max-[54rem]/task-list:self-end @min-[54rem]/task-list:px-4 @min-[54rem]/task-list:py-3 text-center">
+              <td role="cell" className={`@max-[54rem]/task-list:self-end @min-[54rem]/task-list:px-4 ${cellY} text-center`}>
                 <div className="flex items-center justify-end @min-[54rem]/task-list:justify-center gap-1">
                   <button
                     type="button"
