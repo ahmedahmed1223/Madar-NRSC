@@ -46,6 +46,7 @@ test('an exact-station report distinguishes complete empty scope from insufficie
 
     // Keep the live scoped report; remove proof time only for this test row to
     // exercise delivery of a legacy record with no trustworthy transition time.
+    let partialCrossing = false;
     await page.route('**/api/v1/data/operational-task-summary?*', async route => {
       const reply = await route.fetch();
       expect(reply.status()).toBe(200);
@@ -54,7 +55,9 @@ test('an exact-station report distinguishes complete empty scope from insufficie
       const rows = payload.data.report.exceptions.rows;
       const selected = rows.find((row: { taskId: string }) => row.taskId === taskId);
       expect(selected?.stageEnteredAt).toEqual(expect.any(String));
-      selected.stageEnteredAt = null;
+      selected.stageEnteredAt = partialCrossing
+        ? new Date(Date.parse(payload.data.report.asOf) - 30 * 60_000).toISOString() : null;
+      if (partialCrossing) payload.data.report.sourceComplete = false;
       await route.fulfill({ response: reply, json: payload });
     });
     await show.click();
@@ -66,5 +69,17 @@ test('an exact-station report distinguishes complete empty scope from insufficie
     await expect(panel.getByRole('link', { name: outOfScope })).toHaveCount(0);
     expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth && getComputedStyle(node).direction === 'rtl')).toBe(true);
     await panel.screenshot({ path: info.outputPath('c06-insufficient-rtl-390.png') });
+
+    partialCrossing = true;
+    await show.click();
+    await expect(panel.getByRole('status').filter({ hasText: /بلغت الحدّ/ })).toContainText('القائمة محدودة أو جزئية');
+    await expect(panel.getByText('بلغ حدّ التعطّل', { exact: true })).toBeVisible();
+    await expect(panel.getByText(/ليس توقعًا/)).toBeVisible();
+    await expect(panel.getByRole('link', { name: outOfScope })).toHaveCount(0);
+    await threshold.selectOption('120');
+    await expect(panel.getByRole('status').filter({ hasText: 'بيانات غير كافية لتقييم حدّ التعطّل.' })).toBeVisible();
+    await expect(panel.getByText('بلغ حدّ التعطّل', { exact: true })).toHaveCount(0);
+    await threshold.selectOption('');
+    await expect(panel.getByText('بيانات غير كافية لتقييم حدّ التعطّل.')).toHaveCount(0);
   } finally { await close(); }
 });
