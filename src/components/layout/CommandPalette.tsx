@@ -380,6 +380,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   };
 
+  const recentGroupVisible = visibleResults.some(result => result.group === RECENT_GROUP);
   let lastGroup = '';
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-4 sm:pt-20 p-4 bg-slate-900/60 backdrop-blur-xs">
@@ -433,8 +434,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             />
           </div>
         )}
+        {recentGroupVisible && (
+          <div className="flex shrink-0 justify-end border-b border-slate-100 px-4">
+            <button type="button" onClick={() => {
+              clearRecent({ userId, databaseId: recentDatabaseId });
+              setRecent({ owner: recentKey, entries: [] });
+              setActive(0);
+              inputRef.current?.focus({ preventScroll: true });
+            }} className="min-h-11 min-w-11 rounded-md px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600">
+              مسح السجل
+            </button>
+          </div>
+        )}
         <div className="p-2 overflow-y-auto overscroll-contain min-h-0 flex-1">
-          {!query.trim() && userId && !visibleResults.some(result => result.group === RECENT_GROUP) && (
+          {!query.trim() && userId && !recentGroupVisible && (
             <p role="status" className="px-2 pb-2 text-2xs text-slate-600">
               {!recentKey || recent.owner !== recentKey || recentTasks.checking ? 'جارٍ التحقق من السجلات الأخيرة…' : 'لا توجد سجلات مفتوحة حديثًا في هذه المساحة.'}
             </p>
@@ -459,11 +472,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     {header && (
                       <li role="presentation" className="text-2xs font-bold text-slate-500 mt-2 mb-1 px-2 flex items-center justify-between gap-2">
                         <span>{header}</span>
-                        {header === RECENT_GROUP && (
-                          <button type="button" onClick={() => { clearRecent({ userId, databaseId: recentDatabaseId }); setRecent({ owner: recentKey, entries: [] }); inputRef.current?.focus(); }} className="min-h-8 px-2 rounded-md text-2xs font-semibold text-blue-700 hover:bg-blue-50">
-                            مسح السجل
-                          </button>
-                        )}
                       </li>
                     )}
                     <li

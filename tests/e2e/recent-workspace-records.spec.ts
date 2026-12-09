@@ -208,15 +208,48 @@ test('notification opening, not preview or server edits, writes recents; clear p
 
     const beforeClear = await reference(opened);
     expect(beforeClear.d.title).toBe(openedTitle);
-    const writes: string[] = [];
-    page.on('request', request => {
-      if (request.url().endsWith('/api/v1/data/sync')) writes.push(request.url());
-    });
-    await launcher.getByRole('button', { name: 'مسح السجل' }).click();
-    await expect(launcher.getByText('فتح مؤخراً', { exact: true })).toHaveCount(0);
-    await expect.poll(recents).toEqual([]);
-    expect(await reference(opened)).toEqual(beforeClear);
-    expect(writes).toEqual([]);
+    const search = launcher.getByRole('combobox', { name: /بحث في الأخبار والبرامج/ });
+    const listbox = launcher.getByRole('listbox', { name: 'نتائج البحث' });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      if (width === 390) {
+        await page.keyboard.press('Escape');
+        await page.goto('/tasks/' + opened);
+        await expect.poll(recents).toEqual([{ kind: 'task', id: opened }]);
+        await openNav(page, 'الرئيسية');
+        await page.keyboard.press('Control+k');
+        await expect(launcher.getByRole('option').filter({ hasText: openedTitle })).toBeVisible();
+      }
+      const clear = launcher.getByRole('button', { name: 'مسح السجل', exact: true });
+      await expect(clear).toBeVisible();
+      await expect(listbox.getByRole('button', { name: 'مسح السجل', exact: true })).toHaveCount(0);
+      const bounds = await clear.boundingBox();
+      expect(bounds?.height).toBeGreaterThanOrEqual(44);
+      expect(bounds?.width).toBeGreaterThanOrEqual(44);
+      await search.focus();
+      await search.press('ArrowDown');
+      await expect(listbox.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true');
+      const writes: string[] = [];
+      const watchWrite = (request: import('@playwright/test').Request) => {
+        if (request.url().endsWith('/api/v1/data/sync')) writes.push(request.url());
+      };
+      page.on('request', watchWrite);
+      try {
+        for (let i = 0; i < 12 && !await clear.evaluate(el => el === document.activeElement); i++) {
+          await page.keyboard.press('Tab');
+        }
+        await expect(clear).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(search).toBeFocused();
+        await expect(listbox.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+        await expect(launcher.getByText('فتح مؤخراً', { exact: true })).toHaveCount(0);
+        await expect.poll(recents).toEqual([]);
+        expect(await reference(opened)).toEqual(beforeClear);
+        expect(writes).toEqual([]);
+      } finally {
+        page.off('request', watchWrite);
+      }
+    }
   } finally {
     await member.close();
     await admin.close();
