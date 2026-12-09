@@ -27,6 +27,25 @@ const BTN = 'min-h-11 px-4 rounded-lg text-sm font-bold inline-flex items-center
 const PRIMARY = `${BTN} bg-blue-600 hover:bg-blue-700 text-white`;
 const SECONDARY = `${BTN} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 
+// Deliberately use examples, not the current token, origin or configured share path.
+const BRIDGE_WINDOWS_COMMAND = [
+  "node --version",
+  "$env:MADAR_URL = 'https://madar.example.com'",
+  "$env:SHARE_PATH = '\\\\fileserver\\news'",
+  "$env:MADAR_BRIDGE_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'Bridge token' -AsSecureString)).Password",
+  "try { node ./madar-bridge.mjs } finally { Remove-Item Env:MADAR_BRIDGE_TOKEN -ErrorAction SilentlyContinue }"
+].join('\n');
+const BRIDGE_BASH_COMMAND = [
+  "node --version",
+  "(",
+  "  export MADAR_URL='https://madar.example.com' SHARE_PATH='/mnt/news'",
+  "  read -rsp 'Bridge token: ' MADAR_BRIDGE_TOKEN || exit 1",
+  "  printf '\\n'",
+  "  export MADAR_BRIDGE_TOKEN",
+  "  node ./madar-bridge.mjs",
+  ")"
+].join('\n');
+
 const RETURN_MESSAGES: Record<string, { ok: boolean; text: string }> = {
   'gdrive-connected': { ok: true, text: 'رُبط Google Drive. فعّله واحفظ الإعدادات لتبدأ النسخ.' },
   'gdrive-denied': { ok: false, text: 'لم تُمنح الموافقة في Google. أعد المحاولة واقبل الأذونات المطلوبة.' },
@@ -232,7 +251,6 @@ export function StorageSettings() {
   const permissionCheck = dropboxChecks.permissions;
   const scopeMissing = permissionCheck?.read === 'missing_scope' || permissionCheck?.write === 'missing_scope';
   const sharedFolderDenied = permissionCheck?.folderWrite === 'folder_denied' || permissionCheck?.write === 'folder_denied';
-  const bridgeCommand = `MADAR_URL=${window.location.origin} MADAR_BRIDGE_TOKEN=${token || '<الرمز>'} SHARE_PATH=${settings.share.displayPath || '/mnt/news'} node madar-bridge.mjs`;
 
   return (
     <section className="min-w-0 space-y-4" aria-label="إعدادات التخزين">
@@ -512,6 +530,7 @@ export function StorageSettings() {
               <li className="space-y-2">
                 <span>على جهاز داخل الشبكة يرى المجلد المشترك ثبّت Node.js 20 أو أحدث، ثم نزّل برنامج الجسر إليه:</span>
                 <a href="/api/v1/storage/bridge/program" download className={`${SECONDARY} w-fit`}>تنزيل madar-bridge.mjs</a>
+                <p className="text-xs text-slate-600">نزّل الملف من هذه الصفحة بعد تسجيل الدخول كمسؤول. هذا ملف Node.js للتشغيل اليدوي، وليس مثبّتًا. لا تعرض هذه الصفحة بصمة تحقق للملف.</p>
               </li>
               <li className="space-y-2">
                 <span>أصدر رمزاً للجسر (يظهر مرة واحدة، وإصدار رمز جديد يوقف القديم):</span>
@@ -538,12 +557,19 @@ export function StorageSettings() {
                 )}
               </li>
               <li className="space-y-2">
-                <span>شغّله (على Windows يكفي مسار المجلد <span dir="ltr">\\fileserver\news</span>؛ على Linux ركّب المجلد أولاً):</span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <code dir="ltr" className="px-2 py-1.5 rounded bg-white border border-slate-200 text-xs break-all">{bridgeCommand}</code>
-                  <button type="button" className={SECONDARY} onClick={() => copy(bridgeCommand)}><Copy className="w-4 h-4" aria-hidden="true" /> نسخ الأمر</button>
-                </div>
-                <p className="text-xs text-slate-500">الجسر هو من يتصل بالخادم؛ لا يحتاج إلى فتح منافذ في الشبكة. التفاصيل في دليل التخزين ضمن وثائق «مدار».</p>
+                <span>افتح الطرفية في مجلد الملف الذي نزّلته. استبدل عنوان HTTPS ومسار المجلد في المثال، ثم أدخل الرمز عند ظهور الطلب. لا تضع الرمز داخل الأمر أو في سجل التشغيل.</span>
+                {[
+                  ['Windows PowerShell', 'نسخ أمر Windows', BRIDGE_WINDOWS_COMMAND],
+                  ['Bash (Linux / macOS)', 'نسخ أمر Bash', BRIDGE_BASH_COMMAND],
+                ].map(([shell, label, command]) => (
+                  <details key={shell} className="min-w-0 rounded-md border border-slate-200 bg-white p-2">
+                    <summary className="cursor-pointer py-2 font-semibold" dir="ltr">{shell}</summary>
+                    <pre dir="ltr" className="max-w-full overflow-x-auto rounded bg-slate-50 p-2 text-xs"><code>{command}</code></pre>
+                    <button type="button" className={SECONDARY} onClick={() => copy(command)}><Copy className="w-4 h-4" aria-hidden="true" /> {label}</button>
+                  </details>
+                ))}
+                <p className="text-xs text-slate-600">في Linux وmacOS، اربط المجلد المشترك أولًا. الجسر يتصل بالخادم عبر HTTPS ولا يحتاج إلى فتح منافذ واردة.</p>
+                <p className="text-xs text-slate-600">بعد التشغيل، أعد فحص الحالة أعلى هذه البطاقة. إصدار الجسر المتصل يأتي من آخر اتصال، ولا يثبت إصدار الملف الذي نزّلته.</p>
               </li>
             </ol>
           </details>
