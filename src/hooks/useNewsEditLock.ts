@@ -21,7 +21,7 @@ export function useNewsEditLock(newsId: string | undefined, canEdit = true) {
 }
 
 /** Generic edit lock for lockable collections (stories and programme episodes). */
-export function useEditLock(collection: EditLockTarget, entityId: string | undefined, enabled = true) {
+export function useEditLock(collection: EditLockTarget, entityId: string | undefined, enabled = true, scopeIsCurrent?: () => boolean) {
   const newsId = enabled ? entityId : undefined;
   const [status, setStatus] = useState<EditLockStatus>('none');
   const [holder, setHolder] = useState<EditLock | null>(null);
@@ -56,7 +56,7 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
     const lockId = newsId ? lockIdFor(collection, newsId) : '';
     const rememberLock = () => {
       mayHoldLock = true;
-      rememberHeldLock(lockId);
+      if (!scopeIsCurrent) rememberHeldLock(lockId);
     };
     let acquiring = false;
     let disposed = false;
@@ -72,17 +72,17 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
       const pending = (async () => {
         // Serialize lifecycles so a late release cannot clear the next editor's lease.
         await previous;
-        if (disposed) return;
+        if (disposed || (scopeIsCurrent && !scopeIsCurrent())) return;
         setStatus('acquiring');
         rememberLock(); // the server can grant it before the browser gets the reply
         try {
           const lock = await apiService.acquireEditLock(collection, newsId, explicit);
-          if (disposed) return;
+          if (disposed || (scopeIsCurrent && !scopeIsCurrent())) return;
           held = !!lock && lock.userId === me && isLockActive(lock);
           // Losing the response leaves the lease's server state unknown, so keep its recovery record.
           if (!held && lock !== undefined) {
             mayHoldLock = false;
-            forgetHeldLock(lockId);
+            if (!scopeIsCurrent) forgetHeldLock(lockId);
           }
           setHolder(held ? null : lock ?? null);
           setStatus(held ? 'held' : lock && (isLockActive(lock) || lock.revokedAt) ? 'locked' : 'none');
@@ -97,7 +97,7 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
     };
     acquireRef.current = acquire;
     const evaluate = () => {
-      if (disposed || acquiring) return;
+      if (disposed || acquiring || (scopeIsCurrent && !scopeIsCurrent())) return;
       const lock = apiService.getEditLocks().find(l => l.id === lockId);
       if (lock?.revokedAt && lock.userId === me) {
         held = false;
@@ -145,7 +145,9 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
       unsubscribe();
       // A request still in flight may be granted after the page is gone, so release then too;
       // this endpoint only removes a lock the server shows as ours.
-      if (!mayHoldLock) return;
+      // Scoped leases must never fall back to the unscoped unload/orphan path.
+      // If this editor's tab dies, its lease expires rather than deleting in another DB.
+      if (!mayHoldLock || scopeIsCurrent) return;
       void apiService.releaseEditLockOnServer(collection, newsId);
     };
     // pagehide runs only after navigation is accepted, unlike a cancellable beforeunload.
@@ -168,13 +170,14 @@ export function useEditLock(collection: EditLockTarget, entityId: string | undef
       if (!mayHoldLock) return;
       // Queue the release now, even if the acquire is still in flight. A reopened editor can
       // then queue its own acquisition, and an interrupted release still has a reload fallback.
-      void apiService.releaseEditLock(collection, newsId).then((released) => {
+      void apiService.releaseEditLock(collection, newsId, scopeIsCurrent).then((released) => {
+        if (scopeIsCurrent) return;
         if (!released || dataStore.hasPendingWrite('editLocks', lockId)) return;
         const current = apiService.getEditLocks().find(l => l.id === lockId);
         if (!isOwnLock(current, me)) forgetHeldLock(lockId);
       }).catch(() => undefined);
     };
-  }, [collection, newsId, me]);
+  }, [collection, newsId, me, scopeIsCurrent]);
 
   return {
     status,

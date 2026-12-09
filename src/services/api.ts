@@ -842,13 +842,14 @@ export class ApiService {
     }
   }
 
-  static async releaseEditLock(collection: EditLockTarget, entityId: string): Promise<boolean> {
+  static async releaseEditLock(collection: EditLockTarget, entityId: string, scopeIsCurrent?: () => boolean): Promise<boolean> {
+    if (scopeIsCurrent && !scopeIsCurrent()) return false;
     const id = lockIdFor(collection, entityId);
     const me = authClient.getSession()?.user.id;
     const locks = this.getEditLocks();
     const lock = locks.find((l) => l.id === id);
     // The store may not have received our lease yet. The direct endpoint checks the owner.
-    if (!lock) return this.releaseLockIdOnServer(id);
+    if (!lock) return scopeIsCurrent ? false : this.releaseLockIdOnServer(id);
     if (lock.revokedAt || !isOwnLock(lock, me)) return true;
     setStored(COLLECTIONS.editLocks.storageKey, locks.filter((l) => l.id !== id));
     void dataStore.flush();

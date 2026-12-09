@@ -52,7 +52,7 @@ interface EpisodesViewProps {
   programs: Program[];
   currentUser: User;
   onSelectEpisode: (episodeId: string) => void;
-  onSaveEpisode: (episode: Partial<Episode>) => boolean | Promise<boolean>;
+  onSaveEpisode: (episode: Partial<Episode>, scopeIsCurrent?: () => boolean) => boolean | Promise<boolean>;
   filterProgramId?: string | null;
   onFilterProgramChange: (id: string | null) => void;
   onDeleteEpisode?: (episodeId: string) => void;

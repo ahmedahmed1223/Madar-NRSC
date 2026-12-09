@@ -51,7 +51,7 @@ interface EpisodeWorkspaceViewProps {
   allNews: NewsItem[];
   currentUser: User;
   onUpdateRundown: (segments: RundownSegment[]) => void;
-  onSaveEpisode: (episodeData: Partial<Episode>) => boolean | Promise<boolean>;
+  onSaveEpisode: (episodeData: Partial<Episode>, scopeIsCurrent?: () => boolean) => boolean | Promise<boolean>;
   onBack: () => void;
   onOpenNews?: (id: string) => void;
   onOpenRequests?: (segmentId: string) => void;
