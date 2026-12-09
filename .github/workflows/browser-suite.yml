@@ -16,6 +16,11 @@ jobs:
   browser-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    container:
+      # Must match the Playwright version resolved by package-lock.json.
+      image: mcr.microsoft.com/playwright:v1.65.1-resolute@sha256:dcf385f7a31aa1cbb0a7a0c97a539142bf70480b661f89f26a774ec1fe2edd1d
+    env:
+      POSTGRES_URL: postgresql://madar_browser:madar_browser@postgres:5432/madar_browser
     strategy:
       fail-fast: false
       matrix:
@@ -27,8 +32,6 @@ jobs:
           POSTGRES_DB: madar_browser
           POSTGRES_USER: madar_browser
           POSTGRES_PASSWORD: madar_browser
-        ports:
-          - 5432/tcp
         options: >-
           --health-cmd "pg_isready -U madar_browser -d madar_browser"
           --health-interval 5s
@@ -42,12 +45,47 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx playwright install --with-deps chromium webkit
+      - name: Verify browser image and PostgreSQL service
+        timeout-minutes: 2
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { chromium, webkit } = require('@playwright/test');
+          const { Client } = require('pg');
+          async function check() {
+            assert.equal(require('@playwright/test/package.json').version, '1.65.1');
+            assert.equal(process.versions.node, '26.13.1');
+            for (const engine of [chromium, webkit]) {
+              const browser = await engine.launch({ timeout: 15000 });
+              try {
+                console.log(engine.name() + ' ' + browser.version());
+              } finally {
+                await browser.close();
+              }
+            }
+            const db = new Client({
+              connectionString: process.env.POSTGRES_URL,
+              connectionTimeoutMillis: 5000,
+              query_timeout: 5000,
+            });
+            await db.connect();
+            try {
+              const { rows: [row] } = await db.query('SELECT current_database() AS db');
+              assert.equal(row.db, 'madar_browser');
+              console.log('Disposable PostgreSQL fixture reachable');
+            } finally {
+              await db.end();
+            }
+          }
+          check().catch(error => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          NODE
       - name: Complete isolated browser file shard
         env:
           E2E_FILE_SHARD: ${{ matrix.shard }}/4
           E2E_FILE_WORKERS: '2'
-          POSTGRES_URL: postgresql://madar_browser:madar_browser@127.0.0.1:${{ job.services.postgres.ports[5432] }}/madar_browser
           DATABASE_ENGINE: sqlite
         run: node tests/e2e/run-isolated.mjs
       - uses: actions/upload-artifact@v7
