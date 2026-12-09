@@ -10,6 +10,7 @@ import { downloadCsv } from '../services/csvExport';
 import { previewWorkspacePage } from '../services/documents/printPreview';
 import { FilterTabs } from '../components/common/FilterTabs';
 import { navigateTo } from '../services/uiEvents';
+import { OpenEstimateCoverage } from '../components/workload/OpenEstimateCoverage';
 import { ApprovalsPanel } from '../components/workload/ApprovalsPanel';
 import { DepartmentWorkPanel } from '../components/workload/DepartmentWorkPanel';
 import { AiringOutcomes } from '../components/reports/AiringOutcomes';
@@ -40,6 +41,7 @@ import {
   loadByPerson,
   loadByStation,
   minutesLabel,
+  openEstimateCoverage,
   productionSummary,
   type LoadLevel,
   type LoadRow,
@@ -70,7 +72,7 @@ const STICKY = 'sticky start-0 z-[1] bg-white';
 const LEVEL: Record<LoadLevel, { name: string; style: string }> = {
   HIGH: { name: 'حمل مرتفع', style: 'bg-rose-50 text-rose-700 border-rose-200' },
   NORMAL: { name: 'متوازن', style: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  LOW: { name: 'طاقة متاحة', style: 'bg-sky-50 text-sky-800 border-sky-200' },
+  LOW: { name: 'حمل أقل نسبيًا', style: 'bg-sky-50 text-sky-800 border-sky-200' },
 };
 const RANGE_NAMES: Record<Range, string> = { today: 'اليوم', week: 'آخر 7 أيام', month: 'آخر 30 يوماً', custom: 'فترة محددة' };
 const GROUP_NAMES: Record<GroupBy, string> = { department: 'القسم', station: 'المحطة', role: 'الدور' };
@@ -124,7 +126,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const cardCompleteness = useCompleteCollections(["productionCards"]);
   const [version, setVersion] = useState(0);
   const [projectionAttempt, setProjectionAttempt] = useState(0);
-  const [projection, setProjection] = useState<{ status: "waiting" | "loading" | "ready" | "error"; items: WorkItem[]; error?: string }>({ status: "waiting", items: [] });
+  const [projection, setProjection] = useState<{ status: "waiting" | "loading" | "ready" | "error"; items: WorkItem[]; error?: string; receivedAt?: string; actorId?: string; sourceRevision?: number }>({ status: "waiting", items: [] });
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -133,7 +135,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
       void apiFetch<{ complete: boolean; items: WorkItem[] }>("/api/v1/data/workload-summary", { signal: controller.signal, cache: "no-store" })
         .then(result => {
           if (!result.complete) throw new Error("لم يكتمل إسقاط بيانات التقرير.");
-          if (active) setProjection({ status: "ready", items: result.items });
+          if (active) setProjection({ status: "ready", items: result.items, receivedAt: new Date().toISOString(), actorId: currentUser.id, sourceRevision: version });
         })
         .catch((error: unknown) => {
           if (active && !controller.signal.aborted) setProjection({ status: "error", items: [], error: error instanceof Error ? error.message : "تعذر تحميل تقرير الأعباء" });
@@ -179,7 +181,7 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   useEffect(
     () =>
       dataStore.subscribe((evt) => {
-        if (evt.type === 'data-changed' && evt.collections.some((c) => ['productionCards', 'tasks', 'requests', 'news', 'users', 'settings', 'roster', 'rosterPlans', 'conversations'].includes(c))) setVersion((v) => v + 1);
+        if (evt.type === 'data-changed' && evt.collections.some((c) => ['productionCards', 'tasks', 'requests', 'news', 'users', 'settings', 'roles', 'roster', 'rosterPlans', 'conversations'].includes(c))) setVersion((v) => v + 1);
       }),
     []
   );
@@ -288,6 +290,8 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
   const trend = dailyTrend(filteredItems, period, stationDay);
   const comparison = comparePeriods(filteredItems, period);
   const openNow = filteredItems.filter((i) => i.open);
+  const receivedAt = completeness.status === 'ready' && projection.actorId === currentUser.id && projection.sourceRevision === version
+    ? projection.receivedAt : undefined;
   const freeNow = peopleRows.filter((r) => r.open === 0);
   const output = useMemo(() => productionSummary(seesEverything ? cards : cards.filter((c) => c.steps.some((s) => s.stationId && scope.has(s.stationId))), stepTypes, period), [cards, stepTypes, period, scope, seesEverything]);
 
@@ -567,6 +571,11 @@ const WorkloadReport: React.FC<WorkloadViewProps> = ({ currentUser, users, onOpe
               </div>
             ))}
           </dl>
+
+          {receivedAt && (
+            <OpenEstimateCoverage totals={openEstimateCoverage(openNow)} receivedAt={receivedAt}
+              receivedAtLabel={when(receivedAt)} periodLabel={periodLabel} />
+          )}
 
           {drill && (
             <section id="workload-drill" aria-label={drill.title} className="bg-white border border-blue-200 rounded-xl p-4 space-y-2 scroll-mt-20">

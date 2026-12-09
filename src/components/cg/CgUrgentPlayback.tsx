@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { EyeOff, Pause, Pencil, Play, Radio, RefreshCw, SkipForward, Square } from 'lucide-react';
 import { apiFetch } from '../../services/http';
 import { confirmDialog } from '../../services/dialogs';
@@ -36,7 +37,12 @@ type Props = CgPanelProps & {
   linked: boolean;
   onAir: ReturnType<typeof useCgQuery<CgUrgentAir>>;
   refresh: () => Promise<unknown>;
+  refreshSelection: () => Promise<boolean[]>;
+  boardError?: string;
   selected: string[];
+  selectionActions: HTMLDivElement | null;
+  selectionError?: string;
+  selectionBusy: boolean;
   boardReady: boolean;
   onStarted: (ids: string[]) => void;
   manual: ReturnType<typeof useCgQuery<{ live?: CgUrgentLive }>>;
@@ -47,7 +53,7 @@ type Props = CgPanelProps & {
   onEditLive?: () => void;
 };
 
-export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canEdit, selected, boardReady, onStarted, manual, playback, liveTitle, confirmedTitle, onEditLive, hiding, onHideLive }: Props) {
+export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canEdit, selected, selectionActions, refreshSelection, boardError, selectionError, selectionBusy, boardReady, onStarted, manual, playback, liveTitle, confirmedTitle, onEditLive, hiding, onHideLive }: Props) {
   const command = useCgCommand();
   const [mode, setMode] = useState<Mode>('');
   const [review, setReview] = useState<Review | null>(null);
@@ -85,9 +91,22 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
   const statusKnown = runStateKnown && !manual.pending && !manual.error;
   const startStatusKnown = statusKnown && (!monitoring || airFresh);
   const phaseIdentity = JSON.stringify([liveIdentity(live), tracked ? trackedSceneKey(tracked) : '']);
-  const canPreview = canEdit && boardReady && startStatusKnown && !run && !command.busy && !hiding;
+  const canPreview = canEdit && boardReady && startStatusKnown && !run && !selectionBusy && !command.busy && !hiding;
+  const selectionLocked = selectionBusy || command.busy || hiding;
+  const canActOnSelection = canEdit && !!selected.length && !selectionError && !selectionLocked && !(statusKnown && run);
+  const selectionHelp = !canEdit ? 'تحتاج مراجعة التشغيل إلى صلاحية التحرير في هذه المحطة.'
+    : !selected.length ? 'اختر العواجل من عمود التحديد.'
+      : selectionError ? selectionError
+        : selectionLocked ? 'جارٍ تنفيذ الإجراء الحالي…'
+          : statusKnown && run ? 'يتاح تشغيل المحدد بعد انتهاء الدورة الحالية.'
+            : boardError ? 'تعذّر تحديث جدول العواجل. اضغط لإعادة المحاولة.'
+              : !boardReady ? 'الجدول غير جاهز للمراجعة. اضغط لتحديثه.'
+                : manual.error || playback.error || (monitoring && onAir.error) ? 'تعذّر التحقق من حالة الجسر. اضغط لإعادة المحاولة.'
+                  : !startStatusKnown ? 'اضغط لتحديث حالة العرض أولًا، ثم افتح المراجعة.'
+                    : 'راجع ترتيب العرض في المعاينة قبل تأكيد البث.';
   const validReview = review && !run && startStatusKnown && mode === review.mode && phaseIdentity === review.liveIdentity
-    && (!review.ids.length || JSON.stringify(selected) === JSON.stringify(review.ids));
+    && (!review.ids.length || (!selectionBusy && !selectionError && boardReady &&
+      JSON.stringify(selected) === JSON.stringify(review.ids)));
   useEffect(() => {
     if (review && !validReview) {
       setReview(null);
@@ -211,13 +230,21 @@ export function CgUrgentPlayback({ linked, onAir, refresh, station, canAir, canE
           disabled={!canPreview} onClick={() => void reviewRun([])}>
           <Play size={16} aria-hidden="true" />مراجعة تشغيل الكل
         </button>
-        <button type="button" className={selected.length ? cgPrimary : cgButton} disabled={!canPreview || !selected.length}
-          onClick={() => void reviewRun([...selected])}>
-          مراجعة تشغيل المحدد{selected.length ? ' (' + selected.length + ')' : ''}
-        </button>
       </div>
-      <p className="text-xs text-slate-600 lg:col-span-2">راجع ترتيب العرض في المعاينة قبل تأكيد البث.</p>
     </div>}
+    {selectionActions && createPortal(<div className="min-w-0">
+      <button type="button" className={selected.length ? cgPrimary : cgButton} aria-describedby="cg-urgent-selection-help"
+        disabled={!canActOnSelection} onClick={() => {
+          if (!canActOnSelection) return;
+          if (canPreview) void reviewRun([...selected]);
+          // Refresh is read-only. A second explicit click opens the review
+          // after the verified state is available; no command uses stale data.
+          else void command.run(async () => { await refreshSelection(); });
+        }}>
+        مراجعة تشغيل المحدد{selected.length ? ' (' + selected.length + ')' : ''}
+      </button>
+      <p id="cg-urgent-selection-help" aria-live="polite" className="mt-1 text-xs text-slate-600">{selectionHelp}</p>
+    </div>, selectionActions)}
     <CgReview title={review?.ids.length ? 'مراجعة تشغيل المحدد' : 'مراجعة تشغيل الكل'} open={Boolean(validReview)}
       onClose={() => setReview(null)} busy={command.busy} disabled={!canAir || !startStatusKnown || Boolean(run)}
       confirm="تشغيل على الهواء" error={command.error} onConfirm={() => {

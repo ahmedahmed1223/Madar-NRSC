@@ -3,5 +3,6 @@ export function matchesShortcutKey(event: Pick<KeyboardEvent, 'key' | 'code'>, k
 }
 
 export function isEditingTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && !!target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"]');
+  return target instanceof HTMLElement && (target.isContentEditable ||
+    !!target.closest('input, textarea, select, [role="textbox"], [role="combobox"]'));
 }

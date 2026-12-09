@@ -1,0 +1,58 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { startFieldUploads, verifyFieldScope } from '../../src/services/fieldUploadQueue';
+
+const state = vi.hoisted(() => ({
+  database: 'previous-db',
+  list: vi.fn(),
+  claim: vi.fn(),
+  discard: vi.fn(async () => {}),
+  finish: vi.fn(),
+  user: 'reporter',
+}));
+vi.mock('../../src/services/http', () => ({
+  ApiError: Error,
+  apiFetch: vi.fn(async (url: string) => url.endsWith('/health')
+    ? { dbId: state.database } : { user: { id: state.user } }),
+}));
+vi.mock('../../src/services/authClient', () => ({
+  authClient: { getSession: () => ({ user: { id: state.user } }) },
+}));
+vi.mock('../../src/services/dataStore', () => ({ dataStore: {} }));
+vi.mock('../../src/services/fieldUploadStore', () => ({
+  listFieldUploads: state.list,
+  claimFieldUpload: state.claim,
+  changeClaimedFieldUpload: state.finish,
+  releaseFieldUploadClaim: vi.fn(),
+}));
+vi.mock('../../src/services/mediaUpload', () => ({ discardQueuedMedia: state.discard }));
+vi.mock('../../src/services/storageClient', () => ({ storageClient: {} }));
+
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it('verifies the reopened session before reading its queue when the database changed under the same account', async () => {
+  vi.useFakeTimers();
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  vi.stubGlobal('document', doc);
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }));
+  vi.stubGlobal('navigator', { onLine: true });
+  vi.stubGlobal('BroadcastChannel', undefined);
+
+  const cancelled = { userId: 'reporter', dbId: 'current-db', queueId: 'same-id', state: 'cancelled' };
+  await verifyFieldScope('reporter');
+  state.database = cancelled.dbId;
+  let pending = true;
+  state.finish.mockImplementation(async () => { pending = false; return null; });
+  state.list.mockImplementation(async (scope: typeof cancelled) =>
+    pending && scope.dbId === cancelled.dbId && scope.userId === cancelled.userId ? [cancelled] : []);
+  state.claim.mockImplementation(async (entry: typeof cancelled) => ({ entry, token: 'scope-test' }));
+
+  const stop = startFieldUploads('reporter');
+  try {
+    await vi.runAllTimersAsync();
+    expect(state.list).not.toHaveBeenCalledWith({ userId: 'reporter', dbId: 'previous-db' });
+    expect(state.claim).toHaveBeenCalledExactlyOnceWith(cancelled, false);
+    expect(state.discard).toHaveBeenCalledExactlyOnceWith(cancelled, expect.any(AbortSignal));
+  } finally {
+    stop();
+  }
+});

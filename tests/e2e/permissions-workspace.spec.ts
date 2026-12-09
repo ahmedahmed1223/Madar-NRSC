@@ -253,3 +253,46 @@ test('custom role creation, permission editing, metadata updates and deletion re
     expect(session.errors).toEqual([]);
   } finally { await page.context().close(); }
 });
+
+test('protected role shows automatic grants even with an outdated stored permission list', async ({ browser }) => {
+  const { page, close } = await signIn(browser, 'admin@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const endpoint = '/api/v1/admin/permissions';
+  const examples = ['cg.view', 'cg.edit', 'cg.capture', 'cg.air', 'announcements.publish', 'news.monitor_manage'];
+  const legacyGrants = ['workload.view', '!cg.view'];
+  let writes = 0;
+  try {
+    await page.route('**' + endpoint, async route => {
+      if (route.request().method() !== 'GET') { writes++; return route.abort(); }
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const payload = await response.json();
+      for (const role of payload.data.roles) {
+        if (role.roleCode === 'SUPER_ADMIN') role.permissions = legacyGrants;
+      }
+      return route.fulfill({ response, json: payload });
+    });
+    await openNav(page, 'المستخدمون والصلاحيات');
+    await page.getByRole('tab', { name: 'مساحة الصلاحيات', exact: true }).click();
+    const search = page.getByRole('searchbox', { name: 'بحث في الصلاحيات' });
+    await page.locator('#permission-target').selectOption('role-super-admin');
+    for (const code of [...examples, 'workload.view']) {
+      await search.fill(code);
+      const row = page.getByRole('button').filter({ has: page.getByText(code, { exact: true }) });
+      await expect(row).toContainText('ممنوحة تلقائيًا · دور محمي');
+      await row.click();
+      await expect(page.getByText('هذه الصلاحية ممنوحة تلقائيًا لهذا الدور ولا يمكن إلغاؤها هنا.')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'لا، لا يمنح', exact: true })).toHaveCount(0);
+    }
+    await expect(page.getByRole('button', { name: 'استعادة صلاحيات الدور الافتراضية' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'مراجعة ثم حفظ' })).toBeDisabled();
+
+    const snapshot = (await (await page.request.get(endpoint)).json()).data;
+    const regularRole = snapshot.roles.find((role: { roleCode: string; permissions: string[] }) =>
+      role.roleCode !== 'SUPER_ADMIN' && !role.permissions.includes('cg.air'));
+    expect(regularRole).toBeTruthy();
+    await page.locator('#permission-target').selectOption(regularRole.id);
+    await search.fill('cg.air');
+    await expect(page.getByRole('button').filter({ has: page.getByText('cg.air', { exact: true }) })).toContainText('لا يمنحها هذا الدور');
+    expect(writes).toBe(0);
+  } finally { await close(); }
+});

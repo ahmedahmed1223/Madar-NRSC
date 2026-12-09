@@ -15,6 +15,7 @@ export interface CgStation {
   modules: CgModule[];
   identityMode?: 'service' | 'linked';
   captureEnabled?: boolean;
+  canReadHistory?: boolean;
 }
 export interface CgIndex {
   stations: CgStation[];

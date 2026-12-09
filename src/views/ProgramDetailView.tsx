@@ -1,3 +1,4 @@
+import { programAssignmentLabel } from '../shared/programAssignments';
 import { PROGRAM_CADENCES } from '../shared/programClassification';
 import { minutesLabel, segmentClock } from '../shared/durations';
 import { countLabel } from '../shared/arabicPlural';
@@ -202,7 +203,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
               </div>
               <div className="flex items-center gap-1.5">
                 <Building className="w-4 h-4 text-slate-400" aria-hidden />
-                <span>{program.studioName}</span>
+                <span>{programAssignmentLabel(program.studioName, program.studioAssignment, 'بلا استديو')}</span>
               </div>
             </div>
           </div>
@@ -294,7 +295,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl">
                   <span className="text-slate-500">الاستوديو وموقع التسجيل:</span>
-                  <strong className="text-slate-800">{program.studioName}</strong>
+                  <strong className="text-slate-800">{programAssignmentLabel(program.studioName, program.studioAssignment, 'بلا استديو')}</strong>
                 </div>
 
                 <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl">
@@ -331,7 +332,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
                   </div>
                   <div>
                     <span className="block text-2xs text-slate-500 font-medium">مقدم البرنامج الرئيسي</span>
-                    <strong className="text-xs text-slate-900">{program.presenterName}</strong>
+                    <strong className="text-xs text-slate-900">{programAssignmentLabel(program.presenterName, program.presenterAssignment, 'بلا مذيع')}</strong>
                   </div>
                 </div>
 
@@ -341,7 +342,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
                   </div>
                   <div>
                     <span className="block text-2xs text-slate-500 font-medium">المنتج المنفذ</span>
-                    <strong className="text-xs text-slate-900">{program.producerName}</strong>
+                    <strong className="text-xs text-slate-900">{programAssignmentLabel(program.producerName, program.producerAssignment, 'بلا منتج')}</strong>
                   </div>
                 </div>
               </div>

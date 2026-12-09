@@ -50,6 +50,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   OFFLINE_AIR_IMPORT: 'استيراد سجل بث دون اتصال',
   TASK_UPDATE: 'تعديل بيانات مهمة',
   WORK_LOG_CREATE: 'توثيق إنجاز',
+  WORK_LOG_SUMMARY_ACCEPTED: 'استخدام ملخص الإنجاز', WORK_LOG_SUMMARY_EDITED: 'استخدام ملخص الإنجاز بعد تعديله',
+  WORK_LOG_SUMMARY_REJECTED: 'رفض ملخص الإنجاز',
   WORK_LOG_REVIEW: 'مراجعة إنجاز',
   CG_WORK_APPROVED: 'اعتماد إنجاز الجرافيك', CG_WORK_REOPENED: 'إعادة إنجاز الجرافيك للمراجعة',
   WORK_LOG_CORRECTED: 'تصحيح إنجاز',

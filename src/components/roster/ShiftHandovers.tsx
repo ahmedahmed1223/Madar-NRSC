@@ -1,4 +1,6 @@
+import { HandoverTaskTransfers } from './HandoverTaskTransfers';
 import { HandoverReferenceStatus } from './HandoverReferenceStatus';
+import { WorkspaceAssistant } from '../workspace/WorkspaceAssistant';
 import { FormSaveBar } from '../common/FormSaveBar';
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -279,6 +281,8 @@ function ShiftHandoversContent({ currentUser, onNavigate, focusId }: ShiftHandov
           else onNavigate(`/${ref.collection === 'productionCards' ? 'cards' : ref.collection}/${encodeURIComponent(ref.id)}`);
         }}><ExternalLink size={16} />{ref.title}</button><p className="whitespace-pre-wrap">{ref.note}</p>
           {ref.work && <HandoverReferenceStatus work={ref.work} />}</> : <span className="text-slate-500">مرجع غير متاح</span>}</li>)}</ul>
+          {selected.d.state === 'PUBLISHED' && <HandoverTaskTransfers publicationId={selected.id} userId={currentUser.id} isOnline={isOnline} />}
+          {selected.d.state === 'PUBLISHED' && <WorkspaceAssistant key={selected.id} handoverId={selected.id} onNavigate={onNavigate} />}
           {selected.d.state === 'PUBLISHED' && <><h3 className="text-sm font-bold">الاستلام ({selected.receipts.length})</h3>{selected.recipients.map(r => <p key={r.userId} className="text-sm text-slate-600">{r.userName} · {r.received ? 'أكد الاستلام' : 'لم يؤكد الاستلام'}</p>)}{selected.receipts.map(r => <p key={r.id} className="text-sm text-slate-600 break-words">{r.userName} · {new Date(r.createdAt).toLocaleString('ar')} {r.note}</p>)}{receiptState === 'confirmed' && <p className="text-sm font-semibold text-emerald-700">تم تأكيد استلامك.</p>}{receiptState === 'pending' && <p className="text-xs text-slate-600">يُسجَّل تأكيدك في التسليم. تبقى حالة المهام والإنجازات كما هي.</p>}{receiptState === 'pending' && <label className="block text-sm font-semibold">ملاحظة الاستلام<textarea className={control} maxLength={500} value={receiptNote} disabled={pending || !isOnline} onChange={e => setReceiptNote(e.target.value)} /></label>}</>}
         </div>}
         <FormSaveBar draft={draft ? session : undefined} saving={pending} status={selected?.d.state === 'DRAFT' ? 'مسودة محفوظة على الخادم' : undefined}>

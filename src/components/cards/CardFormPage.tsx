@@ -58,6 +58,8 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
   const labelDepartment = useMemo(createDepartmentLabeler, [isOpen, users]);
   const stepTypes = stepTypesOf(settings);
   const [title, setTitle] = useState('');
+  const [titleInvalid, setTitleInvalid] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
   const [kind, setKind] = useState<CardKind>('NEWS');
   const [brief, setBrief] = useState('');
   const [urgent, setUrgent] = useState(false);
@@ -92,6 +94,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
     const nextSteps = card?.steps || CARD_STEP_PRESETS[1].types.filter((t) => stepTypes.some((x) => x.id === t)).map(newStep);
     const nextLinks = card?.links || draft?.links || [];
     setTitle(nextTitle);
+    setTitleInvalid(false);
     setKind(nextKind);
     setTarget(nextTarget);
     setBrief(nextBrief);
@@ -195,9 +198,19 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
     });
   };
 
+  const showMissingTitle = () => {
+    setTitleInvalid(true);
+    titleRef.current?.focus();
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (guided && wizard.step !== 2) return;
+    if (!title.trim()) {
+      if (guided) wizard.go(0);
+      showMissingTitle();
+      return;
+    }
     if (card) {
       const changes = [];
       if (title.trim() !== card.title.trim()) changes.push(`تغيير العنوان إلى «${title.trim()}».`);
@@ -243,7 +256,19 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
         <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
           <div className="sm:col-span-2">
             <label htmlFor="card-title" className={LABEL}>عنوان المادة *</label>
-            <input id="card-title" data-autofocus required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: شهادة مصوّرة من مخيم جباليا" className={INPUT} />
+            <input
+              id="card-title" ref={titleRef} data-autofocus required maxLength={200} value={title}
+              aria-invalid={titleInvalid || undefined}
+              aria-describedby={titleInvalid ? 'card-title-error' : undefined}
+              onInvalid={(event) => { event.preventDefault(); showMissingTitle(); }}
+              onChange={(event) => {
+                setTitle(event.target.value);
+                if (event.target.value.trim()) setTitleInvalid(false);
+              }}
+              placeholder="مثال: شهادة مصوّرة من مخيم جباليا"
+              className={`${INPUT} aria-invalid:border-rose-600`}
+            />
+            {titleInvalid && <p id="card-title-error" role="alert" className="mt-1 text-xs font-semibold text-rose-700">أدخل عنوان التكليف.</p>}
           </div>
           <div>
             <label htmlFor="card-kind" className={LABEL}>نوع المادة</label>
@@ -457,7 +482,7 @@ export const CardFormPage: React.FC<CardFormPageProps> = ({ isOpen, guided = fal
         </section>}
         {(!guided || wizard.step === 2) && steps.some(step => !step.assigneeId && !step.departmentId && !step.stationId) &&
           <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">يمكن الحفظ الآن. تبقى المهام بلا إسناد في الانتظار إلى أن تحدد موظفًا أو قسمًا أو محطة.</p>}
-        <FormSaveBar saving={saving} error={error || undefined} status={status || (!title.trim() ? 'أدخل عنوان التكليف للمتابعة.' : undefined)}>
+        <FormSaveBar saving={saving} error={error || undefined} status={status || (!title.trim() && !titleInvalid ? 'أدخل عنوان التكليف للمتابعة.' : undefined)}>
           {card && <button type="button" disabled={saving} onClick={() => void requestClose()}
             className="min-h-11 px-3 py-2 text-slate-600 hover:bg-slate-100 rounded-lg">إلغاء</button>}
           {guided && <CardAssignmentNavigation step={wizard.step} go={wizard.go} canContinue={!!title.trim()} />}

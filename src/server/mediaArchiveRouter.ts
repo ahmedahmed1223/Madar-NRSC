@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, createPublicKey, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
@@ -7,11 +7,12 @@ import { requireAuth, requirePermission } from './auth';
 import { moduleAllowed, moduleAllowsRecord, requireModule } from './moduleAccess';
 import { canRead, POLICIES, stationBindingVisible } from './policy';
 import { archiveProjectBinding, archiveRequest, initializeLegacyArchiveOrigin, legacyArchiveOrigin, publicArchiveSettings, readArchiveConnection, saveArchiveSettings } from './mediaArchiveConnection';
+import { archiveAchievementPage, archiveAchievementQuery } from '../shared/archiveAchievements';
 import { ENTITY_ID_PATTERN, type CollectionName } from '../shared/collections';
 import { sharedMediaProjectSchema, sharedMediaTimeline, sharedMediaTimelineInput } from '../shared/mediaProjects';
 import { readWorkFocusCatalog } from './workLogFocus';
 import { focusScope } from './workFocusScope';
-import { archiveMediaFacets, archiveMediaMetadata, archiveMediaPage, archiveMediaType } from './mediaArchiveMedia';
+import { archiveMediaFacets, archiveMediaMetadata, archiveMediaPage, archiveMediaType, archiveTranscriptPage } from './mediaArchiveMedia';
 
 type Target = 'news' | 'tasks' | 'episodes';
 interface Attachment { id: string; materialId: string; startMs: number | null; endMs: number | null; addedBy?: string; origin?: string }
@@ -29,7 +30,7 @@ type Audit = (actor: NonNullable<Request['auth']>['user'], action: string, type:
 
 type Connection = ReturnType<typeof readArchiveConnection>;
 type MediaAction = 'stream' | 'thumbnail';
-type ProxyOptions = { media?: MediaAction; missingStatus?: number; adapt?: (body: unknown) => unknown };
+type ProxyOptions = { media?: MediaAction; missingStatus?: number; adapt?: (body: unknown) => unknown; redactUpstreamErrors?: boolean };
 
 function copyHeaders(result: globalThis.Response, res: Response, names: string[]) {
   for (const name of names) {
@@ -50,12 +51,17 @@ async function readCapabilities(response: globalThis.Response) {
   return { storage: data.storage, transcript: data.transcript, play: data.play,
     ...(typeof data.projects === 'boolean' && { projects: data.projects }),
     ...(typeof data.projectCreate === 'boolean' && { projectCreate: data.projectCreate }),
-    ...(typeof data.projectTimeline === 'boolean' && { projectTimeline: data.projectTimeline }) };
+    ...(typeof data.projectTimeline === 'boolean' && { projectTimeline: data.projectTimeline }),
+    ...(typeof data.archiveAchievements === 'boolean' && { archiveAchievements: data.archiveAchievements }) };
 }
 
 export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   const router = Router();
   initializeLegacyArchiveOrigin(db);
+  // An observation, not persisted connection health. Bound it by account, station and
+  // configured binding so neither another operator nor a changed key borrows a success.
+  const successChecks = new Map<string, string>();
+  let connectionGeneration = 0;
   router.use(requireAuth, (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   const settings = Router();
   settings.use(requirePermission('system.settings'), requirePermission('system.archive_manage'));
@@ -68,24 +74,45 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
     }
     const issue = saveArchiveSettings(db, { origin, privateKey });
     if (issue) return error(res, issue === 'ARCHIVE_ENCRYPTION_REQUIRED' ? 409 : 400, issue);
+    connectionGeneration++;
+    successChecks.clear();
     audit(req.auth!.user, 'ARCHIVE_CONNECTION_UPDATED', 'mediaArchive', 'connection', 'SECURITY', 'تحديث إعداد ربط الأرشيف', req.ip);
     return res.json(publicArchiveSettings(db));
   });
   router.use('/settings', settings);
   router.get('/status', requirePermission('system.settings'), requirePermission('system.archive_manage'), async (req, res) => {
     const connection = readArchiveConnection(db);
-    if (connection.state !== 'configured') return res.json({ state: connection.state });
+    const detailed = req.query.details === '1';
+    const { id, stationId } = req.auth!.user;
+    const generation = connectionGeneration;
+    const scope = detailed && connection.state === 'configured' ? createHash('sha256')
+      .update(JSON.stringify([id, stationId ?? null, connection.base.origin]))
+      .update(createPublicKey(connection.key).export({ type: 'spki', format: 'der' })).digest('hex') : null;
+    const report = (state: 'ready' | 'missing' | 'invalid' | 'denied' | 'unavailable') => {
+      if (!detailed) return res.json({ state });
+      const checkedAt = new Date().toISOString();
+      // Discard an in-flight observation made against a superseded connection.
+      if (generation !== connectionGeneration) return res.json({ state: 'unavailable', checkedAt, lastSuccessAt: null });
+      if (state === 'ready' && scope) {
+        successChecks.delete(scope);
+        successChecks.set(scope, checkedAt);
+        if (successChecks.size > 128) successChecks.delete(successChecks.keys().next().value!);
+      }
+      const success = scope ? successChecks.get(scope) : undefined;
+      const lastSuccessAt = success && Date.parse(checkedAt) - Date.parse(success) < 24 * 3600_000 ? success : null;
+      return res.json({ state, checkedAt, lastSuccessAt });
+    };
+    if (connection.state !== 'configured') return report(connection.state);
     try {
       const response = await call(req, '/capabilities', connection);
       if (response.ok) {
         await readCapabilities(response);
-        return res.json({ state: 'ready' });
+        return report('ready');
       }
       await response.body?.cancel();
-      const state = response.status === 403 ? 'denied' : response.status === 401 ? 'invalid' : 'unavailable';
-      return res.json({ state });
+      return report(response.status === 403 ? 'denied' : response.status === 401 ? 'invalid' : 'unavailable');
     } catch {
-      return res.json({ state: 'unavailable' });
+      return report('unavailable');
     }
   });
   router.use(requirePermission('media.view'), requireModule('media'), (req, res, next) => {
@@ -103,7 +130,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   }
 
   function proxy(pathFor: (req: Request, connection: Connection) => string | null,
-    { media, missingStatus = 400, adapt }: ProxyOptions = {}) {
+    { media, missingStatus = 400, adapt, redactUpstreamErrors = false }: ProxyOptions = {}) {
     return async (req: Request, res: Response) => {
       const connection = readArchiveConnection(db);
       const path = pathFor(req, connection);
@@ -114,6 +141,12 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
       res.once('close', () => abort.abort());
       try {
         const result = await call(req, path, connection, abort.signal, undefined, media);
+        if (!result.ok && redactUpstreamErrors) {
+          // Search errors must never carry restricted hits or provider diagnostics.
+          await result.body?.cancel();
+          if (result.status === 401 || result.status === 403) return error(res, 403, 'ARCHIVE_FORBIDDEN');
+          return error(res, 503, 'ARCHIVE_UNAVAILABLE');
+        }
         copyHeaders(result, res, ['X-Request-Id']);
         if (!media) {
           const body: unknown = await result.json();
@@ -168,6 +201,37 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
         binding: connection.state === 'configured' ? archiveProjectBinding(connection.base) : undefined });
       await result.body?.cancel();
       return result.status < 500 ? res.json({ enabled: false }) : error(res, 503, 'ARCHIVE_UNAVAILABLE');
+    } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
+  });
+  router.get('/achievements', async (req, res) => {
+    const window = archiveAchievementQuery(req.query);
+    if (!window) return error(res, 400, 'INVALID_ARCHIVE_REQUEST');
+    const connection = readArchiveConnection(db);
+    if (connection.state === 'missing') return error(res, 404, 'ARCHIVE_ACHIEVEMENTS_UNSUPPORTED');
+    const abort = new AbortController();
+    res.once('close', () => abort.abort());
+    try {
+      // The signed subject is always the current authenticated Madar ID; no identity is accepted in the query.
+      const result = await call(req, '/achievements?' + window.params, connection,
+        AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]));
+      if (!result.ok) {
+        await result.body?.cancel();
+        if (result.status === 404 || result.status === 501) return error(res, 404, 'ARCHIVE_ACHIEVEMENTS_UNSUPPORTED');
+        if (result.status === 401 || result.status === 403) return error(res, 403, 'ARCHIVE_FORBIDDEN');
+        return error(res, 503, 'ARCHIVE_UNAVAILABLE');
+      }
+      if (!result.headers.get('Content-Type')?.includes('application/json')) {
+        await result.body?.cancel();
+        return error(res, 502, 'ARCHIVE_ACHIEVEMENTS_INVALID');
+      }
+      const parsed = archiveAchievementPage.safeParse(await result.json().catch(() => null));
+      const lower = Date.parse(window.from), upper = Date.parse(window.to);
+      if (!parsed.success || parsed.data.items.length > window.limit ||
+          (parsed.data.items.length && window.offset + parsed.data.items.length > parsed.data.total) ||
+          parsed.data.items.some(row => Date.parse(row.performedAt) < lower || Date.parse(row.performedAt) >= upper)) {
+        return error(res, 502, 'ARCHIVE_ACHIEVEMENTS_INVALID');
+      }
+      return res.json(parsed.data);
     } catch { return error(res, 503, 'ARCHIVE_UNAVAILABLE'); }
   });
   router.get('/materials', proxy(req => '/materials' + query(req, filters, true), { adapt: archiveMediaPage }));
@@ -229,7 +293,7 @@ export function mediaArchiveRouter(db: NewsroomDatabase, audit: Audit) {
   router.get('/projects/:id', projectTimeline);
   router.put('/projects/:id', projectTimeline);
   router.get('/facets', proxy(req => '/facets' + query(req, filters, true), { adapt: archiveMediaFacets }));
-  router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'], true), { adapt: archiveMediaPage }));
+  router.get('/transcripts', proxy(req => '/transcripts' + query(req, ['q', 'state'], true), { adapt: archiveTranscriptPage, redactUpstreamErrors: true }));
   router.get('/storage/sources', proxy(() => '/storage/sources'));
   router.get('/storage/:source/entries', proxy(req => idLike(req.params.source)
     ? '/storage/' + encodeURIComponent(req.params.source) + '/entries' + query(req, ['q', 'folder', 'cursor', 'deep'], req.query.deep !== '1')

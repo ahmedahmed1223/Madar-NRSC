@@ -31,7 +31,7 @@ import { initializePostgresSchema } from './postgres/schema';
 import { applySqliteMigrations, openSqliteDatabase } from './sqliteDatabase';
 import { rankPostgresArchive, rankPostgresArchiveAsync, rebuildPostgresArchive, updatePostgresArchiveEntry } from './postgresArchive';
 import { postgresStorageStats } from './postgresStats';
-import { StoredSecrets, type StoredSecretsOptions } from './storedSecrets';
+import { AI_VAULT_CREDENTIALS, mutateAiVaultEnvelope, StoredSecrets, type StoredSecretsOptions } from './storedSecrets';
 import { withPrimaryBackupStaging } from './primaryBackupStorage';
 import { readConsoleQuery } from './sqlConsole';
 
@@ -482,16 +482,22 @@ export class NewsroomDatabase {
     const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
     const rows = this.db.prepare('SELECT key, value FROM meta WHERE key >= ? AND key < ?')
       .all(prefix, end) as { key: string; value: string }[];
-    return rows.map(row => ({ key: row.key, value: this.storedSecrets.decodeMeta(row.key, row.value) }));
+    return rows.filter(row => row.key !== AI_VAULT_CREDENTIALS)
+      .map(row => ({ key: row.key, value: this.storedSecrets.decodeMeta(row.key, row.value) }));
   }
 
   getMeta(key: string): string | null {
+    if (key === AI_VAULT_CREDENTIALS) return null;
     const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
     return row ? this.storedSecrets.decodeMeta(key, row.value) : null;
   }
 
   /** Read metadata while holding its write lock until the surrounding transaction ends. */
   lockMeta(key: string, initialValue?: string): string | null {
+    if (key === AI_VAULT_CREDENTIALS) {
+      if (initialValue !== undefined) throw new Error('Reserved metadata key');
+      return null;
+    }
     const row = (initialValue === undefined
       ? this.db.prepare('UPDATE meta SET value = value WHERE key = ? RETURNING value').get(key)
       : this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = meta.value RETURNING value')
@@ -504,7 +510,17 @@ export class NewsroomDatabase {
       .run(key, this.storedSecrets.encodeMeta(key, value));
   }
 
+  /** Vault-only capability. The caller must already hold the paired registry lock in its transaction. */
+  [mutateAiVaultEnvelope](replace: (plain: string | null) => string): void {
+    if (!this.transactionDepth) throw new Error('AI vault writes require a transaction');
+    const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(AI_VAULT_CREDENTIALS) as { value: string } | undefined;
+    const next = replace(row ? this.storedSecrets.openAiVault(row.value).value : null);
+    this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(AI_VAULT_CREDENTIALS, this.storedSecrets.sealAiVault(next));
+  }
+
   pruneExpiringMetadata(prefix: string, now: string) {
+    if (AI_VAULT_CREDENTIALS.startsWith(prefix)) throw new Error('Reserved metadata prefix');
     if (this.db instanceof PostgresDatabase) {
       this.db.query(`DELETE FROM meta WHERE left(key, length($1)) = $1 AND
         CASE WHEN left(key, length($1)) = $1 THEN value::jsonb ->> 'expiresAt' END <= $2`, [prefix, now]);
@@ -563,6 +579,21 @@ export class NewsroomDatabase {
       WHERE collection = 'auditLogs' AND deleted = 0
         AND json_extract(data, '$.targetEntity') = ? AND json_extract(data, '$.targetId') = ?
       ORDER BY position, id LIMIT ?`).all(entity, id, limit) as RawEntityRow[];
+    return rows.map(this.decodeEntityRow);
+  }
+
+  listCgHistory(filter: { stationId: string; actor: string | null; stationActivity: number;
+    category: string | null; from: string | null; to: string | null; limit: number; offset: number }) {
+    const category = this.engine === 'postgresql' ? "(data::json -> 'cgHistory' ->> 'category')" : "json_extract(data, '$.cgHistory.category')";
+    const rows = this.db.prepare(`SELECT * FROM entities
+      WHERE collection = 'auditLogs' AND deleted = 0 AND json_extract(data, '$.actionType') = 'CG_COMMAND'
+      AND json_extract(data, '$.stationId') = @stationId AND ${category} IS NOT NULL
+      AND (CAST(@actor AS TEXT) IS NULL OR json_extract(data, '$.userId') = @actor
+        OR (@stationActivity = 1 AND json_extract(data, '$.severity') <> 'SECURITY'))
+      AND (CAST(@category AS TEXT) IS NULL OR ${category} = @category)
+      AND (CAST(@from AS TEXT) IS NULL OR json_extract(data, '$.timestamp') >= @from)
+      AND (CAST(@to AS TEXT) IS NULL OR json_extract(data, '$.timestamp') <= @to)
+      ORDER BY json_extract(data, '$.timestamp') DESC, id DESC LIMIT @limit OFFSET @offset`).all(filter) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
   }
 
@@ -635,10 +666,10 @@ export class NewsroomDatabase {
   };
 
   /** Fetches live bookings for a single resource via idx_bookings_resource_window. */
-  listBookingsForResource(resourceId: string): EntityRow[] {
+  listBookingsForResource(resourceId: string, limit = -1): EntityRow[] {
     const rows = this.db.prepare(`SELECT * FROM entities INDEXED BY idx_bookings_resource_window
       WHERE collection = 'bookings' AND deleted = 0 AND json_extract(data, '$.resourceId') = ?
-      ORDER BY position ASC, id ASC`).all(resourceId) as RawEntityRow[];
+      ORDER BY position ASC, id ASC${limit < 0 ? '' : ' LIMIT ?'}`).all(...(limit < 0 ? [resourceId] : [resourceId, limit])) as RawEntityRow[];
     return rows.map(this.decodeEntityRow);
   }
 
@@ -1018,6 +1049,30 @@ export class NewsroomDatabase {
       data: JSON.stringify(mutation.data), deleted: mutation.deleted ? 1 : 0 });
     if (!row) return null;
     return toEntityRow({ ...row, version: Number(row.version) });
+  }
+
+  /** Experimental receipt, immediately after the canonical task write in its transaction. */
+  recordTaskBlockedTransition(row: EntityRow, stationId: string, actorId: string, occurredAt: string) {
+    if (!this.transactionDepth || row.c !== 'tasks') throw new Error('Task blocked ledger requires a task write transaction');
+    // The stored task revision, not the database's moving head, is the receipt identity.
+    this.db.prepare(`
+      INSERT INTO task_blocked_ledger(version, task_id, task_version, station_id, actor_id, occurred_at)
+      SELECT rev, id, version, ?, ?, ? FROM entities
+      WHERE collection = 'tasks' AND id = ? AND version = ? AND deleted = 0
+      ON CONFLICT(version) DO NOTHING
+    `).run(stationId, actorId, occurredAt, row.id, row.v);
+    // This bounded ring has no consumer or dispatch. Oldest entries are expendable.
+    this.db.prepare(`DELETE FROM task_blocked_ledger WHERE version <
+      (SELECT version FROM task_blocked_ledger ORDER BY version DESC LIMIT 1 OFFSET 1023)`).run();
+  }
+
+  /** Exact internal transition read; the transaction caller owns authorization. */
+  getTaskBlockedTransition(eventId: number) {
+    const row = this.db.prepare(
+      'SELECT version, task_id, task_version, station_id, actor_id, occurred_at FROM task_blocked_ledger WHERE version = ?',
+    ).get(eventId) as { version: number; task_id: string; task_version: number; station_id: string; actor_id: string; occurred_at: string } | undefined;
+    return row ? { eventId: Number(row.version), taskId: row.task_id, taskVersion: Number(row.task_version),
+      stationId: row.station_id, actorId: row.actor_id, occurredAt: row.occurred_at } : null;
   }
 
   /** Insert or replace a row, bumping its version. Caller handles concurrency checks. */
@@ -1938,6 +1993,27 @@ export class NewsroomDatabase {
 
   // --- Web Push subscriptions ------------------------------------------------
 
+  deferQuietPush(userId: string, noticeId: string, expiresAt: string) {
+    this.db.prepare(`INSERT INTO push_digest_queue (user_id, notice_id, expires_at) VALUES (?, ?, ?)
+      ON CONFLICT (user_id, notice_id) DO NOTHING`).run(userId, noticeId, expiresAt);
+  }
+
+  cleanupQuietPush(now: string) {
+    this.db.prepare('DELETE FROM push_digest_queue WHERE expires_at <= ?').run(now);
+  }
+
+  pendingQuietPushUsers(now: string): string[] {
+    return (this.db.prepare(`SELECT DISTINCT user_id FROM push_digest_queue
+      WHERE claimed_at IS NULL AND expires_at > ? ORDER BY user_id`).all(now) as { user_id: string }[]).map(row => row.user_id);
+  }
+
+  /** Commit a claim before the external request. A crash or unknown provider response must not replay it. */
+  claimQuietPush(userId: string, now: string): string[] {
+    return (this.db.prepare(`UPDATE push_digest_queue SET claimed_at = ?
+      WHERE user_id = ? AND claimed_at IS NULL AND expires_at > ? RETURNING notice_id`).all(now, userId, now) as { notice_id: string }[])
+      .map(row => row.notice_id);
+  }
+
   savePushSubscription(userId: string, sub: { endpoint: string; p256dh: string; auth: string }, userAgent: string | undefined) {
     this.db
       .prepare(
@@ -1958,13 +2034,16 @@ export class NewsroomDatabase {
     }));
   }
 
-  deletePushSubscription(endpoint: string, userId?: string) {
+  deletePushSubscription(endpoint: string, userId?: string, keys?: { p256dh: string; auth: string }) {
+    if (userId && keys) return this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ? AND p256dh = ? AND auth = ?')
+      .run(endpoint, userId, keys.p256dh, keys.auth).changes;
     if (userId) return this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?').run(endpoint, userId).changes;
     return this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint).changes;
   }
 
   deleteUserPushSubscriptions(userId: string) {
     this.db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').run(userId);
+    this.db.prepare('DELETE FROM push_digest_queue WHERE user_id = ?').run(userId);
   }
 
   purgeExpiredSessions() {
@@ -2164,6 +2243,9 @@ export class NewsroomDatabase {
       try {
         if (probe.pragma('integrity_check', { simple: true }) !== 'ok') throw new Error('Invalid snapshot');
         this.checkBackupSchema(probe);
+        // Job history in a backup can predate a delivery that already reached the provider.
+        // Restore the inbox, not the journal of outbound attempts.
+        probe.prepare('DELETE FROM push_digest_queue').run();
         // Protect legacy snapshots and check existing ciphertext before replacing the active database.
         probe.pragma('journal_mode = DELETE');
         probe.pragma('secure_delete = ON');
@@ -2178,6 +2260,7 @@ export class NewsroomDatabase {
         this.setMeta('db_id', identity);
         this.setMeta('rev', String(nextRevision));
         this.setMeta('tombstone_floor', String(nextRevision));
+        this.setMeta('notify_delivery_rev', String(nextRevision));
       };
       const target = this.db;
       if (target instanceof PostgresDatabase) {
@@ -2207,6 +2290,7 @@ export class NewsroomDatabase {
           put.run('db_id', identity);
           put.run('rev', nextRevision);
           put.run('tombstone_floor', nextRevision);
+          put.run('notify_delivery_rev', nextRevision);
         })();
       } finally { finalized.close(); }
       target.close();

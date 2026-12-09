@@ -1,7 +1,7 @@
 import { CloudUpload, FolderOpen, Pause, Play, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { confirmDialog } from '../../services/dialogs';
-import { controlFieldUpload, fieldUploadProgress, lastFieldScope, observeFieldUploads, queueFieldFile, reselectFieldFile, verifyFieldScope } from '../../services/fieldUploadQueue';
+import { controlFieldUpload, FieldUploadQueueQuotaError, fieldUploadProgress, lastFieldScope, observeFieldUploads, queueFieldFile, reselectFieldFile, verifyFieldScope } from '../../services/fieldUploadQueue';
 import { listFieldUploads, type FieldScope, type FieldUpload, type FieldUploadContext } from '../../services/fieldUploadStore';
 import { ACCEPTED_UPLOAD_TYPES } from '../../services/mediaUpload';
 import { navigateTo } from '../../services/uiEvents';
@@ -94,16 +94,23 @@ export function OfflineMediaQueuePanel({ userId, dbId, offline = false, folderId
     if (!files.length || !scoped || !maySelectFiles) return;
     setSaving(true);
     setError('');
-    let refused = 0;
+    let refused = false;
+    let unqueuedForQuota = false;
     for (const file of files) {
       try {
         await queueFieldFile(scoped, file, { folderId, context: chosen,
           destination: chosenDestination ? { id: chosenDestination.id, binding: chosenDestination.binding, folder: storageChoice.folder.trim() } : undefined,
           plannedStorage: chosenDestination ? plannedDestinationPlace(chosenDestination, storageChoice.folder) : destinations?.primary });
       }
-      catch { refused++; }
+      catch (issue) {
+        if (issue instanceof FieldUploadQueueQuotaError) unqueuedForQuota = true;
+        else refused = true;
+      }
     }
-    if (refused) setError('تعذّر حفظ بعض الملفات على هذا الجهاز. احتفظ بالأصول وراجع حالة كل ملف.');
+    setError([
+      unqueuedForQuota && 'لم تُضف بعض الملفات إلى قائمة الرفع بسبب عدم كفاية مساحة التخزين المحلية. احتفظ بالأصول، وحرّر مساحة ثم أعد اختيار الملفات التي لم تُضف.',
+      refused && 'تعذّر حفظ بعض الملفات على هذا الجهاز. احتفظ بالأصول وراجع حالة كل ملف.',
+    ].filter(Boolean).join(' '));
     setSaving(false);
   };
   const act = async (entry: FieldUpload, action: Parameters<typeof controlFieldUpload>[1]) => {

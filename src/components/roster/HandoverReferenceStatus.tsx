@@ -1,5 +1,5 @@
 import { Paperclip } from 'lucide-react';
-import type { HandoverWorkSummary } from '../../shared/shiftHandovers';
+import { handoverOpenStatusLabel, type HandoverWorkSummary } from '../../shared/shiftHandovers';
 
 export function HandoverReferenceStatus({ work }: { work: HandoverWorkSummary }) {
   return <dl className="mt-2 grid gap-2 rounded-lg bg-slate-50 p-3 text-sm sm:grid-cols-2">
@@ -11,9 +11,18 @@ export function HandoverReferenceStatus({ work }: { work: HandoverWorkSummary })
     </div>
     <div>
       <dt className="font-bold">ما تبقّى</dt>
-      <dd>{work.openWork.length
-        ? <ul className="list-disc ps-5">{work.openWork.map((title, i) => <li key={i}>{title}</li>)}</ul>
-        : 'لا خطوات مفتوحة'}</dd>
+      <dd>{work.openWorkDetails?.length
+        ? <ul className="space-y-1.5">{work.openWorkDetails.map(({ title, status }, i) =>
+          <li key={i} className="flex flex-wrap items-baseline gap-x-2 break-words">
+            <span className="min-w-0">{title}</span>
+            <span className={status === 'BLOCKED' ? 'text-xs font-bold text-rose-800'
+              : status === 'IN_REVIEW' ? 'text-xs font-bold text-amber-800' : 'text-xs text-slate-600'}>
+              {handoverOpenStatusLabel[status]}
+            </span>
+          </li>)}</ul>
+        : work.openWork.length
+          ? <ul className="list-disc ps-5">{work.openWork.map((title, i) => <li key={i}>{title}</li>)}</ul>
+          : 'لا خطوات مفتوحة'}</dd>
     </div>
     <div className="sm:col-span-2">
       <dt className="font-bold">مرفقات التسليم</dt>

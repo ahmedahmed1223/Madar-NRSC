@@ -1,0 +1,2649 @@
+{
+  "version": "7.4.0",
+  "baselineTag": "v7.3.0",
+  "baselineCommit": "997bdcc930a4543972e09207d36807e9970c7a0a",
+  "postBaselineMain": "c262af83ca69a30a6b5a2562ee8b124de0e003a0",
+  "shipped": [
+    {
+      "pr": 86,
+      "merge": "c262af83ca69a30a6b5a2562ee8b124de0e003a0"
+    }
+  ],
+  "designOnly": [
+    87
+  ],
+  "historicalReferences": [
+    79,
+    80,
+    81,
+    82,
+    83,
+    84,
+    85
+  ],
+  "implementations": [
+    {
+      "pr": 88,
+      "head": "4723df18c93f2036b9428dfc7c2f302ddbc039e3",
+      "workingStatus": "staging",
+      "files": [
+        "src/server/app.ts",
+        "src/server/taskAutomationPreview.ts",
+        "src/shared/automationSimulation.ts",
+        "tests/server/taskAutomationPreview.test.ts",
+        "tests/shared/automationSimulation.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "6ce6d408cdf11b4ce176dba3a61428e30ccfe51d"
+    },
+    {
+      "pr": 89,
+      "head": "e57136e0f3f4111b7709dd0c5806bef7e5657ade",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/archive/MediaArchive.tsx",
+        "tests/e2e/archive-transcript-passages.spec.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "4bc4fa3279c29651cdbb4b36d096eb0a99416ae3"
+    },
+    {
+      "pr": 90,
+      "head": "ddde1e6e02ef50abd301b0ac1787f8f4c8ec387e",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/WorkLogEntriesTable.tsx",
+        "tests/e2e/work-log-provenance.spec.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "e8b44aa3788102255eff37945831b9793a6c8c6a"
+    },
+    {
+      "pr": 91,
+      "head": "71358794fdf22c0492cf846dc274131a23df18dc",
+      "workingStatus": "staging",
+      "files": [
+        "docs/MADAR_WORKSPACE_EXECUTION_MATRIX.md",
+        "src/components/layout/CommandPalette.tsx",
+        "src/components/tasks/SavedTaskFilters.tsx",
+        "src/components/tasks/TaskFilterToolbar.tsx",
+        "src/services/commandShortcuts.ts",
+        "src/services/savedTaskFilters.ts",
+        "src/shared/commandPalette.ts",
+        "src/views/NewsEditorView.tsx",
+        "src/views/TasksView.tsx",
+        "tests/client/savedTaskViews.test.ts",
+        "tests/e2e/command-launcher.spec.ts",
+        "tests/e2e/news-ux.spec.ts",
+        "tests/e2e/saved-task-views.spec.ts",
+        "tests/shared/commandPalette.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 92,
+      "head": "0aea61ea9798c1c3204cebeb6817d0f38b602ec2",
+      "workingStatus": "staging",
+      "files": [
+        ".env.example",
+        "src/App.tsx",
+        "src/components/roster/ShiftHandovers.tsx",
+        "src/components/workspace/WorkspaceAssistant.tsx",
+        "src/server/app.ts",
+        "src/server/assistantRead.ts",
+        "src/server/assistantReadRouter.ts",
+        "src/server/config.ts",
+        "src/services/workspaceAssistant.ts",
+        "tests/e2e/workspace-assistant.spec.ts",
+        "tests/server/assistantRead.test.ts",
+        "tests/server/assistantReadRouter.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "2c31d5bc00a4bd71a84d993086bf43d2e047a510"
+    },
+    {
+      "pr": 93,
+      "head": "9077de24ea6f7583feed9f5aa76b96d520a6e212",
+      "workingStatus": "staging",
+      "files": [
+        "src/App.tsx",
+        "src/hooks/useNewsDraftPersistence.ts",
+        "src/services/dataStore.ts",
+        "src/services/newsWorkspace.ts",
+        "src/services/router.ts",
+        "src/shared/newsDraftKey.ts",
+        "src/views/NewsEditorView.tsx",
+        "tests/client/workspaceNewsDrafts.test.ts",
+        "tests/e2e/draft.spec.ts",
+        "tests/e2e/news-workspace-tabs.spec.ts",
+        "tests/shared/newsDraftKey.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 94,
+      "head": "c07e3e2e842a9122fa3d46c2801738ff9f9ff3d4",
+      "workingStatus": "staging",
+      "files": [
+        "src/server/shiftHandovers.ts",
+        "tests/server/handoverRosterReplacement.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "caba03ca21a42baedecb7abf3ed804457f482393"
+    },
+    {
+      "pr": 95,
+      "head": "e54f6359e8b8317455d16e8b1df1f337b6063309",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/TaskActivityTimeline.tsx",
+        "src/components/tasks/TaskDetailDrawer.tsx",
+        "src/components/tasks/TaskFormPage.tsx",
+        "src/server/syncMutation.ts",
+        "src/shared/taskEdits.ts",
+        "src/shared/taskTimeline.ts",
+        "src/shared/taskWorkflow.ts",
+        "src/types/index.ts",
+        "tests/e2e/task-workflow-settings.spec.ts",
+        "tests/server/taskWorkflowAccess.test.ts",
+        "tests/shared/taskTimeline.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 96,
+      "head": "78a26b0fa506e4b54c9b8b4a5c94d7d7080cde83",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/reports/OperationalReports.tsx",
+        "src/components/reports/OperationalTaskReport.tsx",
+        "src/server/dataRead.ts",
+        "src/server/operationalReports.ts",
+        "src/server/sync.ts",
+        "src/services/operationalTaskReport.ts",
+        "src/shared/operationalTaskMetrics.ts",
+        "tests/client/operationalTaskReport.test.ts",
+        "tests/e2e/operational-task-report.spec.ts",
+        "tests/server/operationalTaskReports.test.ts",
+        "tests/shared/operationalTaskMetrics.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "d788f7a501720466fef349b4fdc1448da6af90bb"
+    },
+    {
+      "pr": 97,
+      "head": "feb5b165d1ff25dba9f120133849a9875a9e6345",
+      "workingStatus": "staging",
+      "files": [
+        "src/services/fieldUploadQueue.ts",
+        "tests/client/fieldUploadInterrupted.test.ts",
+        "tests/client/fieldUploadQueueScope.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "792e6b3e31c96c4a1d3eee5e37238da6b94f10c6"
+    },
+    {
+      "pr": 98,
+      "head": "d5d0b3d69a3f944fffe3332de9b1680a8472b425",
+      "workingStatus": "staging",
+      "files": [
+        "docs/MADAR_ACADEMY_TWO_SITE_REHEARSAL.md",
+        "tests/e2e/academy-rehearsal.mjs"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "5d9d43cc15331d8ebabdc5f9b2eb584eb23efa64"
+    },
+    {
+      "pr": 99,
+      "head": "7db3b2efc8e9653851ebc58721a7417c0f9a3eaf",
+      "workingStatus": "staging",
+      "files": [
+        "src/server/app.ts",
+        "src/server/taskAutomationDrafts.ts",
+        "src/server/taskAutomationDraftsRouter.ts",
+        "tests/server/taskAutomationDrafts.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "979383be6dc02006dd41451fb8c4baf5ee146d28"
+    },
+    {
+      "pr": 100,
+      "head": "b3f3de7c0c7cec42945e8cc839a54e54bb71c914",
+      "workingStatus": "staging",
+      "files": [
+        "src/App.tsx",
+        "src/components/layout/CommandPalette.tsx",
+        "src/services/recentItems.ts",
+        "src/services/recentRecordAccess.ts",
+        "src/shared/commandPalette.ts",
+        "tests/client/recentRecordAccess.test.ts",
+        "tests/e2e/recent-workspace-records.spec.ts",
+        "tests/shared/commandPalette.test.ts",
+        "tests/shared/recentItems.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 101,
+      "head": "323795d9a9010a572c37bd3e2de7d7b35681caf0",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/TaskDetailDrawer.tsx",
+        "src/views/TasksView.tsx",
+        "tests/e2e/task-split-pane.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 102,
+      "head": "72b9cb7b46ac4d4806af7ec7d59c2e0678ee828a",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/planning/BookingForm.tsx",
+        "src/shared/bookingDay.ts",
+        "src/shared/planning.ts",
+        "src/views/BookingsView.tsx",
+        "tests/e2e/booking-station-time.spec.ts",
+        "tests/server/bookingWindowAcceptance.test.ts",
+        "tests/shared/bookingStationDay.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "ce2c7bc3be85caff8ce056b0f7018dfc44a836b5"
+    },
+    {
+      "pr": 103,
+      "head": "0057eab45cad88170ffec1c94ffb8f3d8eca0b97",
+      "workingStatus": "staging",
+      "files": [
+        "src/server/workReminders.ts",
+        "tests/server/workReminders.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "8aa21110a68ad57192b841feeeef8f1735e4a490"
+    },
+    {
+      "pr": 104,
+      "head": "e43ed799b6b7a4c879a1f09282ca9bde0ebdf271",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/TaskDetailDrawer.tsx",
+        "src/components/workspace/WorkspaceAssistant.tsx",
+        "src/server/assistantAchievementPreview.ts",
+        "src/server/assistantRead.ts",
+        "src/server/assistantReadRouter.ts",
+        "src/server/workLog.ts",
+        "src/services/workspaceAssistant.ts",
+        "tests/e2e/workspace-assistant-achievement.spec.ts",
+        "tests/server/assistantAchievementPreview.test.ts",
+        "tests/server/assistantRead.test.ts",
+        "tests/server/assistantReadRouter.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "c66e30c878e9a7b5e9a338f4293b33eaf316f8cc"
+    },
+    {
+      "pr": 105,
+      "head": "072c22302f0deead0f7fb62c2608040399c0e5ba",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/archive/MediaArchive.tsx",
+        "src/components/archive/archiveAttachmentPeek.ts",
+        "tests/client/archiveAttachmentPeek.test.ts",
+        "tests/e2e/archive-attachment-peek.spec.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "341664f8f9cff6a2566422a655baac67e0707ffd"
+    },
+    {
+      "pr": 106,
+      "head": "671ba43ecb284257e11cb7ed44c3bc6f9db83a93",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/reports/OperationalTaskReport.tsx",
+        "src/services/operationalTaskExport.ts",
+        "tests/client/operationalTaskExport.test.ts",
+        "tests/e2e/operational-task-report.spec.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "06028250d48ddfaf7d6a250aceafa229de89e626"
+    },
+    {
+      "pr": 107,
+      "head": "524f304753cc6e08a9ea350ce45c16521aa64954",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/news/SavedNewsFilters.tsx",
+        "src/shared/savedNewsFilters.ts",
+        "src/views/NewsListView.tsx",
+        "tests/e2e/saved-news-order.spec.ts",
+        "tests/savedNewsFilters.test.ts",
+        "tests/server/savedNewsFilters.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 108,
+      "head": "6e18ef459a836205534d4d93bb160ba3525dccf2",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/reports/OperationalTaskReport.tsx",
+        "src/services/taskReportWarning.ts",
+        "tests/client/taskReportWarning.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "50e80d7ebe0867c5166e667a76d3a0a1dd0321a7"
+    },
+    {
+      "pr": 109,
+      "head": "a82840a4f69ba5dc01f42eea81fc278c5914563d",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/settings/MediaArchiveStatus.tsx",
+        "src/server/mediaArchiveRouter.ts",
+        "tests/e2e/media-destinations.spec.ts",
+        "tests/server/archiveConnectorDiagnostics.test.ts",
+        "tests/server/externalIntake.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "9359158968adb1adca04b529523799f9acc8d9f8"
+    },
+    {
+      "pr": 110,
+      "head": "2c42f524d43948af13945912e0e87dfb6fb8875d",
+      "workingStatus": "staging",
+      "files": [
+        "src/App.tsx",
+        "src/components/workspace/WorkspaceAssistant.tsx",
+        "src/server/assistantGuide.ts",
+        "src/server/assistantRead.ts",
+        "tests/e2e/workspace-assistant-guide.spec.ts",
+        "tests/server/assistantGuide.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "8b7cefc838b96a74d57433b577be6b122ff259e3"
+    },
+    {
+      "pr": 111,
+      "head": "8c1019d1789049582b31d1e4f39d3dd1fad71fee",
+      "workingStatus": "staging",
+      "files": [
+        "src/server/syncMutation.ts",
+        "src/views/BulletinRundownView.tsx",
+        "tests/e2e/bulletin-news-dedup.spec.ts",
+        "tests/e2e/bulletin-save-confirmation.spec.ts",
+        "tests/server/bulletinNewsDedup.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "8daa3698a227a369945676fc9e402143f7b44291"
+    },
+    {
+      "pr": 112,
+      "head": "a2edc9831f47fbc063243a6b5b83e74bdc2c1e6d",
+      "workingStatus": "staging",
+      "files": [
+        "docs/TASK_BLOCKED_LEDGER_REHEARSAL.md",
+        "src/server/app.ts",
+        "src/server/config.ts",
+        "src/server/databaseTransfer.ts",
+        "src/server/db.ts",
+        "src/server/dbMigrations.ts",
+        "src/server/postgres/businessCommands.ts",
+        "src/server/postgres/businessWorker.ts",
+        "src/server/postgres/schema.ts",
+        "src/server/sync.ts",
+        "src/server/syncMutation.ts",
+        "tests/server/databasePerformanceMigration.test.ts",
+        "tests/server/databaseRecovery.test.ts",
+        "tests/server/postgresDriver.test.ts",
+        "tests/server/taskBlockedLedger.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "e202d75b51988eecada30bb17b0cf63489a5740c"
+    },
+    {
+      "pr": 113,
+      "head": "4d042de2a53a9e57a24128eac3f9f9487094c322",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/workspace/WorkspaceAssistant.tsx",
+        "src/server/assistantBulletinReadiness.ts",
+        "src/server/assistantRead.ts",
+        "src/server/assistantReadRouter.ts",
+        "src/services/workspaceAssistant.ts",
+        "src/views/BulletinRundownView.tsx",
+        "tests/e2e/workspace-assistant.spec.ts",
+        "tests/server/assistantBulletinReadiness.test.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "7b1e13edb1a03dd467dae8315c6f674f44be1d8c"
+    },
+    {
+      "pr": 114,
+      "head": "a0f32438a8a1790d5c26b0174f894c0b4485100c",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/settings/StationManagers.tsx",
+        "src/components/settings/StationsSettings.tsx",
+        "tests/e2e/station-managers.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 115,
+      "head": "5917927465533ae455228abe9c167c2ff7adb6cd",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/users/UserFormModal.tsx",
+        "tests/e2e/account-permission-exceptions.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 116,
+      "head": "9a6c6ae7f7dc951e72e63b84952a545d96122614",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/TaskListTable.tsx",
+        "tests/e2e/task-bulk-outcomes.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 117,
+      "head": "7ac1da86192dcf267f6b28347c2f6c7804c54bdc",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/ChildAchievementsPanel.tsx",
+        "src/components/tasks/WorkLogPanel.tsx",
+        "src/content/whatsNew.ts",
+        "src/server/workLog.ts",
+        "src/shared/rbac.ts",
+        "src/shared/workLogScope.ts",
+        "tests/e2e/child-achievements-approval.spec.ts",
+        "tests/e2e/child-achievements-ui.spec.ts",
+        "tests/server/childWorkLog.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 118,
+      "head": "fa9b3ac17510d1f6fe3fe98c7842b12d63832261",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/tasks/ChildAchievementEditDialog.tsx",
+        "src/components/tasks/ChildAchievementsPanel.tsx",
+        "src/components/tasks/WorkLogPanel.tsx",
+        "src/content/whatsNew.ts",
+        "src/server/workLog.ts",
+        "src/shared/rbac.ts",
+        "src/shared/workLogScope.ts",
+        "tests/e2e/child-achievement-controls-ui.spec.ts",
+        "tests/e2e/child-achievements-approval.spec.ts",
+        "tests/server/childWorkLog.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 119,
+      "head": "269a073554d6a189d8c5006b22c05db72b57ca41",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/settings/StorageDestinationSettings.tsx",
+        "src/content/whatsNew.ts",
+        "src/server/mediaDestinationRoutes.ts",
+        "src/server/mediaDestinations.ts",
+        "tests/e2e/storage-destination-edit.spec.ts",
+        "tests/server/mediaDestinations.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 120,
+      "head": "250441a7e65bb1db959a6e48fe9631086f07d9fe",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/settings/TaskRuleDraftCreate.tsx",
+        "src/components/settings/TaskRuleDraftPreview.tsx",
+        "src/components/settings/TaskWorkflowSettings.tsx",
+        "src/content/whatsNew.ts",
+        "tests/e2e/task-rule-draft-create.spec.ts",
+        "tests/e2e/task-rule-draft-preview.spec.ts"
+      ],
+      "acceptanceEvidence": null,
+      "localIntegrationCommit": "551f98e5da5f7097e3a066a85fd1179ae215cb6d"
+    },
+    {
+      "pr": 121,
+      "head": "78b34221c03649dd2fbc2f89c4559106d349eb83",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/settings/StorageDestinationSettings.tsx",
+        "src/content/whatsNew.ts",
+        "src/server/dropbox.ts",
+        "src/server/mediaDestinationRoutes.ts",
+        "src/server/mediaStorageAccounts.ts",
+        "src/server/nativeMediaDestination.ts",
+        "tests/e2e/dropbox-team.spec.ts",
+        "tests/e2e/storage-dropbox-destination-root.spec.ts",
+        "tests/server/nativeDropboxAccounts.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 122,
+      "head": "9596a6ffee95513152052de037b0abed3ea2b737",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/cg/CgUrgentPlayback.tsx",
+        "src/components/cg/CgUrgents.tsx",
+        "tests/e2e/cg-bulk-deletion.spec.ts",
+        "tests/e2e/cg-newsroom.spec.ts",
+        "tests/e2e/cg-urgent-controls.spec.ts",
+        "tests/e2e/cg-urgent-selection-status.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 123,
+      "head": "dc07439bf1a177390ceb853ebe8ec6351323b103",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/archive/ArchiveAchievements.tsx",
+        "src/components/archive/MediaArchive.tsx",
+        "src/content/whatsNew.ts",
+        "src/server/mediaArchiveRouter.ts",
+        "src/shared/archiveAchievements.ts",
+        "tests/e2e/archive-achievements.spec.ts",
+        "tests/server/archiveAchievements.test.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 124,
+      "head": "925eb19657149afde7cb8f9d051a8f64f5f0b724",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/users/PermissionsWorkspace.tsx",
+        "tests/e2e/permissions-workspace.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    },
+    {
+      "pr": 125,
+      "head": "28a0e1c7a4c1f12f9705aabb2eb251b27ac92b17",
+      "workingStatus": "staging",
+      "files": [
+        "src/components/layout/Sidebar.tsx",
+        "src/components/layout/SimpleMenuEditor.tsx",
+        "tests/e2e/simple-menu-customization.spec.ts"
+      ],
+      "acceptanceEvidence": null
+    }
+  ],
+  "additional": [
+    {
+      "id": "graphics-operations-history",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "archive-mashhad-paired-product",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "web-push-grouping-target-diagnostics",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "web-push-quiet-digest",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "web-push-safe-badge-and-navigation",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "urgent-assignment-explicit-receipt",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "notification-escalation",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "bridge-user-authorization-rehearsal",
+      "workingStatus": "open",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T02-private-daily-summary-audit",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "W06-editor-field-form-safety",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "W14-G08-representative-sweep",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T01-count-provenance-prefilter",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T07-legacy-publication-and-cycle-validation",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "C05-role-scoped-task-export-parity",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "W03-notification-peek-snapshot-and-identity",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "C04-authorized-task-queue-age-statistics",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T05-template-picker-only-scope",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "W04-task-scope-and-private-audio-recovery",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T06-immutable-partial-output-only",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T08-opt-in-transfer-server-only",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T08-scoped-discovery-explicit-consent-ui",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T06-partial-review-return-immutable-revision",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "T09-request-episode-binding-offline-eviction",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "A05-draft-restoration-physical-workspace-binding",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "A03-A06-inert-shadow-receipt-proof",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "worklog-status-charts",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "offline-personal-note-runtime-reconcile",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "offline-tasks-achievements-reconnect",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "offline-field-roster-existing-capabilities",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "offline-all-actions-capability-inventory",
+      "workingStatus": "open",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "table-column-resize-mouse-touch",
+      "workingStatus": "open",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "F04-F06-current-revalidation",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "I-assistant-read-source-workspace",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "W13-optional-draft-title-compensation",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "G03-recent-task-read-and-open-authorization",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "table-column-resize-news-and-worklog-slice",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "offline-existing-task-edit-exact-replay",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "G03-typed-task-search-authorization",
+      "workingStatus": "staging",
+      "acceptanceEvidence": null
+    },
+    {
+      "id": "G03-typed-task-search-P0-load",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "routed-pg19-task-launcher-authoritative-parity",
+          "roles": ["assigned-worker", "department-supervisor"],
+          "engines": ["postgresql-19"],
+          "pointers": ["local-log"]
+        },
+        {
+          "id": "routed-pg19-task-launcher-midflight-revoke-and-reopen",
+          "roles": ["assigned-worker", "department-supervisor"],
+          "engines": ["postgresql-19"],
+          "devices": ["browser-simulated"],
+          "pointers": ["local-log"]
+        },
+        {
+          "id": "routed-pg19-task-launcher-scaled-no-hit-and-writer-budget",
+          "roles": ["assigned-worker", "department-supervisor"],
+          "engines": ["postgresql-19"],
+          "pointers": ["local-log"]
+        }
+      ]
+    },
+    {
+      "id": "AIG01",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG01-settings-acl-revision",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "delegated-admin",
+            "ordinary-user"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG02",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG02-provider-contracts",
+          "pointers": [
+            "workflow"
+          ],
+          "partners": [
+            "openai-fixture",
+            "gemini-fixture",
+            "openrouter-fixture",
+            "claude-fixture",
+            "deepseek-fixture",
+            "ollama-fixture",
+            "custom-fixture"
+          ]
+        },
+        {
+          "id": "AIG02-multiple-connection-capabilities",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG03",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG03-encrypted-secret-rotation-no-leak",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        },
+        {
+          "id": "AIG03-endpoint-ssrf-redirect-auth",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG04",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG04-model-list-test-failure",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG05",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG05-feature-routing-capability-local-policy",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG06",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG06-usage-cost-unknown-scope",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "delegated-admin",
+            "ordinary-user"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG07",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG07-atomic-daily-monthly-reservation",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        },
+        {
+          "id": "AIG07-retries-unknown-cost-limit",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG08",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG08-fallback-failure-privacy-budget",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG09",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG09-cross-station-revocation-injection",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "authorized-user",
+            "out-of-scope-user"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG10",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG10-copilot-readonly-typed-command",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG11",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG11-upgrade-env-restore-rotation",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG12",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG12-exact-head-ci-browser",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG13",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG13-dashboard-metrics-filters-scope-responsive",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "delegated-admin",
+            "ordinary-user"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG14",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG14-cost-ledger-pricing-currencies-reconciliation",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG15",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG15-budget-concurrency-alerts-forecast-unknown",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG16",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG16-health-latency-error-fallback-private-telemetry",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG17",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG17-rag-embedding-local-mashhad-isolation",
+          "pointers": [
+            "workflow"
+          ],
+          "partners": [
+            "mashhad-fixture",
+            "ollama-fixture"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIG18",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIG18-report-export-parity-revocation-scheduled",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "delegated-admin",
+            "ordinary-user"
+          ]
+        },
+        {
+          "id": "AIG18-retention-db-load-no-write-regression",
+          "pointers": [
+            "workflow",
+            "local-log"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS01",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS01-studio-entry-domain-acl-layout-resume",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "news-editor",
+            "program-producer",
+            "dual-role",
+            "out-of-scope-user"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS02",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS02-arabic-retrieval-source-provenance-authorization",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "authorized-user",
+            "out-of-scope-user"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ],
+          "partners": [
+            "mashhad-fixture",
+            "news-source-fixture"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS03",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS03-idea-review-create-draft-idempotency",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS04",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS04-angle-and-research-evidence-gaps",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS05",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS05-story-link-clustering-rejection-no-merge",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "news-editor",
+            "out-of-scope-user"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS06",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS06-timeline-event-publication-source-dates",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS07",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS07-follow-up-coverage-gap-subscription-dedup",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS08",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS08-claim-source-comparison-contradiction-abstention",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS09",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS09-paragraph-diff-partial-apply-stale-offline",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "news-editor"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS10",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS10-broadcast-format-template-no-invented-quotes",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS11",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS11-coverage-plan-authorized-task-draft-preview",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS12",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS12-scoped-shift-digest-deterministic-fallback",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "news-editor",
+            "out-of-scope-user"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS13",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS13-episode-ideas-prior-episode-duplication-acl",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "program-producer",
+            "out-of-scope-user"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS14",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS14-episode-research-citations-rights-revocation",
+          "pointers": [
+            "workflow"
+          ],
+          "partners": [
+            "mashhad-fixture"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS15",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS15-guest-directory-conflict-and-consent",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "program-producer",
+            "out-of-scope-user"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS16",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS16-interview-questions-selective-insert",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS17",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS17-script-diff-resume-stale-episode",
+          "pointers": [
+            "workflow"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS18",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS18-rundown-duration-preview-protect-live",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS19",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS19-readiness-explanation-no-state-mutation",
+          "pointers": [
+            "workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS20",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS20-production-and-digital-drafts-rights-idempotency",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS21",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS21-three-mode-opt-in-scope-budget-disable",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "news-editor",
+            "program-producer"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS22",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS22-bounded-agent-run-retry-cancel-revocation-no-effects",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS23",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS23-versioned-editorial-profiles-approved-memory",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "system-admin",
+            "news-editor",
+            "program-producer"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS24",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS24-collaboration-review-digest-scope-dedup",
+          "pointers": [
+            "workflow"
+          ],
+          "roles": [
+            "authorized-user",
+            "out-of-scope-user"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS25",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS25-arabic-quality-evidence-abstention-no-sensitive-log",
+          "pointers": [
+            "workflow",
+            "local-log"
+          ],
+          "partners": [
+            "news-source-fixture",
+            "mashhad-fixture"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AIS26",
+      "workingStatus": "open",
+      "acceptanceEvidence": null,
+      "requirements": [
+        {
+          "id": "AIS26-studio-exact-head-ci-db-browser-usage-gates",
+          "pointers": [
+            "workflow"
+          ],
+          "engines": [
+            "postgresql",
+            "sqlite"
+          ],
+          "devices": [
+            "desktop",
+            "mobile"
+          ],
+          "partners": [
+            "mashhad-fixture",
+            "news-source-fixture"
+          ]
+        }
+      ]
+    }
+  ],
+  "requiredCaseGroups": [
+    {
+      "id": "G01-G08",
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "G01",
+          "requirements": [
+            {
+              "id": "page-save-lost-reply-one-durable-effect",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "engines": [
+                "sqlite",
+                "postgresql"
+              ]
+            },
+            {
+              "id": "session-expiry-local-draft-recovery",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G02",
+          "requirements": [
+            {
+              "id": "two-editors-stale-task-news-and-bulletin",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G03",
+          "requirements": [
+            {
+              "id": "scope-revoke-open-read-write-export-sse",
+              "pointers": [
+                "local-log"
+              ]
+            },
+            {
+              "id": "scope-and-account-switch-purges-visible-drafts-previews",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G04",
+          "requirements": [
+            {
+              "id": "sensitive-target-effect-permission-reason-no-replay",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G05",
+          "requirements": [
+            {
+              "id": "postgres-worker-queue-outage-one-durable-effect",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ]
+            },
+            {
+              "id": "synthetic-backup-migration-and-rollback",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "sqlite",
+                "postgresql"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G06",
+          "requirements": [
+            {
+              "id": "paired-training-two-accounts-no-title-text-segment-or-count-leak",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "mashhad-training"
+              ]
+            },
+            {
+              "id": "paired-training-revocation-between-preview-and-save-no-air",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "mashhad-training"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G07",
+          "requirements": [
+            {
+              "id": "paired-training-legacy-trim-prevent-unsavable-shared-split",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "mashhad-training"
+              ]
+            },
+            {
+              "id": "paired-training-private-split-and-capability-report",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "mashhad-training"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "G08",
+          "requirements": [
+            {
+              "id": "news-only-programmes-only-both-and-disabled-direct-routes",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "W01-W14",
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "W01",
+          "requirements": [
+            {
+              "id": "two-stories-task-search-tab-reuse-and-unsaved-close",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W02",
+          "requirements": [
+            {
+              "id": "archive-side-panel-keyboard-and-collapsed-draft-filter",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "devices": [
+                "browser-1366x768",
+                "browser-390x844"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W03",
+          "requirements": [
+            {
+              "id": "notification-stays-in-list-and-revoked-preview-hides-name",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W04",
+          "requirements": [
+            {
+              "id": "reopen-authorized-tabs-conflicting-drafts-and-no-old-air-command",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W05",
+          "requirements": [
+            {
+              "id": "two-saved-views-per-news-and-task-columns-density-filters",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            },
+            {
+              "id": "shared-saved-view-does-not-extend-acl",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W06",
+          "requirements": [
+            {
+              "id": "type-change-common-fields-and-inline-validation",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            },
+            {
+              "id": "ctrl-s-saves-stays-and-respects-context-permissions",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "devices": [
+                "browser-keyboard"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W07",
+          "requirements": [
+            {
+              "id": "ten-mixed-items-preview-before-and-per-item-outcomes",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            },
+            {
+              "id": "bulk-lost-ack-replay-no-duplicate",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W08",
+          "requirements": [
+            {
+              "id": "editor-preparer-focus-resume-help-and-critical-alert",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR",
+                "PREPARER"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W09",
+          "requirements": [
+            {
+              "id": "context-drawer-reference-output-attachment-separate-access",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            },
+            {
+              "id": "context-navigation-returns-to-filter-and-scroll",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W10",
+          "requirements": [
+            {
+              "id": "recents-list-search-notification-not-last-edit",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W11",
+          "requirements": [
+            {
+              "id": "arabic-search-through-later-pages-no-unauthorized-command",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W12",
+          "requirements": [
+            {
+              "id": "personal-pin-shortcut-conflict-default-and-browser-writing",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-keyboard"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W13",
+          "criteriaStatus": "unresolved",
+          "draftRequirements": [
+            {
+              "id": "reversible-draft-title-compensation-permission-and-revision",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ],
+              "engines": [
+                "postgresql"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            },
+            {
+              "id": "explicitly-approved-reversible-action-catalog",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "W14",
+          "requirements": [
+            {
+              "id": "all-layouts-rtl-theme-grid-on-priority-screens",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-1280x720",
+                "browser-1366x768",
+                "browser-1440x900",
+                "browser-1920x1080",
+                "browser-768x1024",
+                "browser-390x844",
+                "browser-360x800"
+              ]
+            },
+            {
+              "id": "zoom-keyboard-touch-reduced-motion-critical-controls",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-keyboard",
+                "browser-touch-emulated"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "T01-T09",
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "T01",
+          "requirements": [
+            {
+              "id": "task-step-and-synthetic-cg-reconcile-single-worklog-count",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ]
+            },
+            {
+              "id": "return-and-correction-current-state-with-history",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T02",
+          "requirements": [
+            {
+              "id": "daily-summary-authorized-edit-reject-no-implicit-approval",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T03",
+          "requirements": [
+            {
+              "id": "server-timeline-receipt-block-output-return-approval",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T04",
+          "requirements": [
+            {
+              "id": "separate-work-wait-block-deadline-known-event-sample",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T05",
+          "requirements": [
+            {
+              "id": "staff-candidate-scope-skill-shift-and-save-time-recheck",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T06",
+          "requirements": [
+            {
+              "id": "partial-delivery-review-return-immutable-revision-and-final",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-390x844"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T07",
+          "requirements": [
+            {
+              "id": "template-sequential-parallel-cycle-and-immutable-open-work",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T08",
+          "requirements": [
+            {
+              "id": "transfer-explicit-consent-shift-change-and-unaccepted-owner",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "T09",
+          "requirements": [
+            {
+              "id": "stable-task-news-episode-archive-graphics-references",
+              "pointers": [
+                "local-log"
+              ]
+            },
+            {
+              "id": "linked-asset-deletion-or-revocation-hides-source-identity",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A01-A06",
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "A01",
+          "requirements": [
+            {
+              "id": "typed-rules-unknown-actions-invalid-conditions-and-chain-bound",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "A02",
+          "requirements": [
+            {
+              "id": "authorized-dry-run-match-expected-effect-and-no-write",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "A03",
+          "requirements": [
+            {
+              "id": "production-shaped-event-rule-action-trace-and-sanitized-error",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "A04",
+          "requirements": [
+            {
+              "id": "scoped-deadline-escalation-close-and-timezone-retry",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "A05",
+          "requirements": [
+            {
+              "id": "pinned-rule-version-disable-pending-and-expired-no-effect",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "A06",
+          "requirements": [
+            {
+              "id": "source-commit-event-publication-break-and-atomic-retry",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ]
+            },
+            {
+              "id": "effect-before-job-ack-worker-restart-and-revoked-retry",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "postgresql"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C01-C06",
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "C01",
+          "requirements": [
+            {
+              "id": "department-exceptions-drilldown-and-revoked-scope",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "C02",
+          "requirements": [
+            {
+              "id": "output-stage-count-once-and-separate-work-kinds",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "C03",
+          "requirements": [
+            {
+              "id": "synthetic-equal-and-skewed-workload-station-period-filter",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "C04",
+          "requirements": [
+            {
+              "id": "p50-p95-wait-busy-and-missing-sample-reconciliation",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "C05",
+          "requirements": [
+            {
+              "id": "pdf-and-csv-match-scoped-filtered-values",
+              "pointers": [
+                "artifact"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "C06",
+          "criteriaStatus": "unresolved",
+          "draftRequirements": [
+            {
+              "id": "warning-sample-sufficiency-and-forecast-label",
+              "pointers": [
+                "local-log"
+              ]
+            },
+            {
+              "id": "approved-warning-threshold-and-data-contract",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "I01-I09",
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "I01",
+          "requirements": [
+            {
+              "id": "today-tasks-review-needed-source-link-time-and-scope",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I02",
+          "requirements": [
+            {
+              "id": "task-overdue-block-explanation-and-assignment-proposal",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I03",
+          "requirements": [
+            {
+              "id": "editorial-revision-compare-style-headline-template-and-source",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "EDITOR"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I04",
+          "requirements": [
+            {
+              "id": "programme-plan-questions-permitted-guest-knowledge",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "PRODUCER"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I05",
+          "requirements": [
+            {
+              "id": "bulletin-missing-readiness-duration-and-no-rundown-write",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I06",
+          "requirements": [
+            {
+              "id": "worklog-source-anchored-draft-review-deny-other-employee",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I07",
+          "requirements": [
+            {
+              "id": "mashhad-text-semantic-time-preview-reference-and-revocation",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "mashhad-training"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I08",
+          "requirements": [
+            {
+              "id": "management-metric-period-source-and-cross-department-refusal",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "I09",
+          "requirements": [
+            {
+              "id": "settings-guide-answer-and-secret-role-refusal",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F01-F06",
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "F01",
+          "requirements": [
+            {
+              "id": "reporter-mobile-task-output-and-note-simulation",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "REPORTER"
+              ],
+              "devices": [
+                "browser-360x800"
+              ]
+            },
+            {
+              "id": "reporter-small-phone-task-output-and-note",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "REPORTER"
+              ],
+              "devices": [
+                "physical-small-phone"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "F02",
+          "requirements": [
+            {
+              "id": "software-network-and-ack-cut-resume-confirmed-chunk-isolation",
+              "pointers": [
+                "local-log"
+              ],
+              "engines": [
+                "sqlite",
+                "postgresql"
+              ]
+            },
+            {
+              "id": "physical-phone-large-file-offline-form-and-low-storage",
+              "pointers": [
+                "local-log"
+              ],
+              "roles": [
+                "REPORTER"
+              ],
+              "devices": [
+                "physical-small-phone"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "F03",
+          "requirements": [
+            {
+              "id": "booking-roster-conflict-legal-alternative-and-two-client-race",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "F04",
+          "requirements": [
+            {
+              "id": "scoped-intake-ticket-expired-reused-and-forbidden-file",
+              "pointers": [
+                "local-log"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "F05",
+          "requirements": [
+            {
+              "id": "authorized-connector-diagnostics-history-and-safe-recovery",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "F06",
+          "requirements": [
+            {
+              "id": "signed-versioned-api-webhook-dedup-forgery-and-approval",
+              "pointers": [
+                "local-log"
+              ]
+            },
+            {
+              "id": "aq-istanbul-joint-phase-0-1-week-and-retry",
+              "pointers": [
+                "artifact"
+              ],
+              "partners": [
+                "aq-istanbul-training"
+              ]
+            },
+            {
+              "id": "aq-istanbul-authorized-management-total-and-xlsx-parity",
+              "pointers": [
+                "artifact"
+              ],
+              "partners": [
+                "aq-istanbul-training"
+              ]
+            },
+            {
+              "id": "aq-istanbul-phase-2-cursor-update-and-cancel-within-five-minutes",
+              "pointers": [
+                "artifact"
+              ],
+              "partners": [
+                "aq-istanbul-training"
+              ]
+            },
+            {
+              "id": "aq-istanbul-phase-3-status-gates-and-clear-refusal",
+              "pointers": [
+                "artifact"
+              ],
+              "partners": [
+                "aq-istanbul-training"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Academy",
+      "acceptanceEvidence": null,
+      "cases": [
+        {
+          "id": "Academy",
+          "requirements": [
+            {
+              "id": "training-roles-real-candidate-journey-no-live-connections",
+              "pointers": [
+                "local-log"
+              ],
+              "devices": [
+                "browser-simulated"
+              ],
+              "partners": [
+                "academy-training"
+              ]
+            },
+            {
+              "id": "training-backup-upgrade-rollback-and-operator-review",
+              "pointers": [
+                "local-log"
+              ],
+              "partners": [
+                "academy-training"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

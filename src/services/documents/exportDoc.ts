@@ -1,6 +1,6 @@
 import type { DocSpec } from './model';
 import { renderHtml } from './renderHtml';
-import { showPrintPreview } from './printPreview';
+import { showPrintPreview, type PrintablePreview } from './printPreview';
 
 export type ExportFormat = 'print' | 'pdf' | 'word';
 
@@ -18,7 +18,7 @@ async function downloadWord(doc: DocSpec) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export async function exportDocument(doc: DocSpec, format: ExportFormat): Promise<void> {
+export async function exportDocument(doc: DocSpec, format: ExportFormat, authorizePrint?: PrintablePreview['authorizePrint']): Promise<void> {
   if (format === 'word') return downloadWord(doc);
-  showPrintPreview({ title: doc.title, html: renderHtml(doc), landscape: doc.orientation === 'landscape', pdf: format === 'pdf' });
+  showPrintPreview({ title: doc.title, html: renderHtml(doc), landscape: doc.orientation === 'landscape', pdf: format === 'pdf', authorizePrint });
 }

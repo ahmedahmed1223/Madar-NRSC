@@ -10,6 +10,7 @@ import { AR, countLabel } from '../shared/arabicPlural';
 import { stationTimeZone } from '../shared/dates';
 import { stationsOf } from '../shared/stations';
 import { ReadinessPanel } from '../components/bulletins/ReadinessPanel';
+import { WorkspaceAssistant } from '../components/workspace/WorkspaceAssistant';
 import { ProductionFollowUp } from '../components/common/ProductionFollowUp';
 import { AssignmentForm } from '../components/bulletins/AssignmentForm';
 import { WorkFocusRecordLinks } from '../components/workFocus/WorkFocusRecordLinks';
@@ -50,6 +51,7 @@ import {
 } from 'lucide-react';
 import type { NewsItem, RundownSegment, User } from '../types';
 import { apiService } from '../services/api';
+import { navigateTo } from '../services/uiEvents';
 import { ProductionNameField } from '../components/common/ProductionNameField';
 import { RbacService } from '../services/rbacService';
 import { useLiveData } from '../hooks/useLiveData';
@@ -250,6 +252,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
     onEditOpened?.();
   }, [bulletin, canManage, editOnOpen, onEditOpened]);
 
+  const hasBulletin = Boolean(bulletin);
+  useEffect(() => {
+    if (hasBulletin && window.location.hash === '#bulletin-readiness') openReadiness();
+  }, [hasBulletin, bulletinId]);
+
   if (!bulletin || !timing) {
     return (
       <div className="bg-white p-10 rounded-2xl border border-slate-200 text-center text-sm text-slate-500">
@@ -390,7 +397,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
     const key = materialSource(story);
     selectedSourceCounts.set(key, (selectedSourceCounts.get(key) || 0) + 1);
   }
-  const inBulletin = new Set(all.map((s) => s.newsId).filter(Boolean));
+  const inBulletin = new Set(all.filter(s => !s.killed).map(s => s.newsId).filter(Boolean));
 
   const pullNews = (n: NewsItem) => {
     const media = apiService.getMedia();
@@ -432,7 +439,15 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
         const key = `${source}:${id}`;
         let storyId = sourceWrites.current.get(key);
         if (!storyId || !apiService.getBulletinStories(bulletin.id).some(s => s.id === storyId)) {
-          if (source === 'NEWS') storyId = pullNews(apiService.getNews().find(n => n.id === id)!).id;
+          if (source === 'NEWS') {
+            if (apiService.getBulletinStories(bulletin.id).some(story => !story.killed && story.newsId === id)) {
+              setPicked(current => current.filter(item => item !== id));
+              throw new Error('هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.');
+            }
+            const newsItem = apiService.getNews().find(item => item.id === id);
+            if (!newsItem) throw new Error('الخبر المصدر لم يعد متاحًا.');
+            storyId = pullNews(newsItem).id;
+          }
           else if (source === 'WIRES') {
             const w = apiService.getWires().find(x => x.id === id)!;
             storyId = apiService.saveBulletinStory({ bulletinId: bulletin.id, slug: w.title, type: 'READER', script: w.summary || '', wireId: w.id, status: 'DRAFT' }).id;
@@ -544,6 +559,11 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
           <ListChecks className="size-4" aria-hidden /> جاهزية النشرة
           <span className="text-xs font-medium text-slate-700">{!air.length ? 'بانتظار القصص' : canExportAir ? 'لا موانع مسجلة' : 'تحتاج متابعة'}</span>
         </button>
+        <WorkspaceAssistant key={currentUser.id + ':' + bulletin.id} bulletinId={bulletin.id}
+          showTaskSuggestion={false} onNavigate={(path) => {
+            if (path === `/bulletins/${encodeURIComponent(bulletin.id)}#bulletin-readiness`) openReadiness();
+            else navigateTo.emit(path);
+          }} />
         <button type="button" aria-expanded={toolsOpen} aria-controls="rundown-tools"
           onClick={() => setToolsOpen(!toolsOpen)}
           className="flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 lg:hidden">
@@ -1112,7 +1132,7 @@ export const BulletinRundownView: React.FC<Props> = ({ bulletinId, focusStoryId,
               return (
                 <li key={item.id}>
                   <label className={`flex items-start gap-2 p-2.5 text-xs cursor-pointer ${on ? 'bg-blue-50' : 'hover:bg-slate-50'}`}>
-                    <input type="checkbox" checked={on} disabled={source === 'COPY' && already && !on} onChange={() => setPicked(on ? picked.filter((x) => x !== item.id) : [...picked, item.id])} className="mt-0.5" />
+                    <input type="checkbox" checked={on} disabled={already && !on} onChange={() => setPicked(on ? picked.filter((x) => x !== item.id) : [...picked, item.id])} className="mt-0.5" />
                     <span className="flex-1 min-w-0">
                       <span className="font-bold text-slate-800 block">{source === 'COPY' ? item.slug : item.title}</span>
                       <span className="text-2xs text-slate-500">

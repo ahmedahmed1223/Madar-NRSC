@@ -2,14 +2,18 @@ import React, { useRef, useState } from 'react';
 import { matchesQuery } from '../../shared/search';
 import { Keyboard, Search, HelpCircle, X } from 'lucide-react';
 import { Modal } from './Modal';
+import { personalKeyboardLabel, type PersonalKeyboard, type PersonalKeyboardAction } from '../../shared/personalKeyboard';
 
 interface KeyboardShortcutsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  bindings?: PersonalKeyboard;
+  canCreateNews?: boolean;
 }
 
 interface ShortcutItem {
   keys: string[];
+  action?: PersonalKeyboardAction;
   /** The keys are alternatives (any one of them), not a combination pressed together. */
   either?: boolean;
   description: string;
@@ -19,13 +23,13 @@ interface ShortcutItem {
 const SHORTCUTS: ShortcutItem[] = [
   // General & Navigation
   { keys: ['Ctrl', 'K'], description: 'فتح لوحة الأوامر والبحث الذكي الفوري', category: 'NAVIGATION' },
-  { keys: ['?'], description: 'عرض قائمة اختصارات لوحة المفاتيح', category: 'GENERAL' },
+  { keys: ['?'], action: 'help', description: 'عرض قائمة اختصارات لوحة المفاتيح', category: 'GENERAL' },
   { keys: ['Esc'], description: 'إغلاق أي نافذة منبثقة أو محادثة فرعية مفتوحة', category: 'GENERAL' },
   { keys: ['Tab', 'Shift+Tab'], either: true, description: 'التنقل بين الحقول والإجراءات للأمام والخلف', category: 'GENERAL' },
   { keys: ['←', '→', 'Home', 'End'], either: true, description: 'التنقل بين علامات التبويب حين تكون مركزة', category: 'NAVIGATION' },
 
   // Editorial & News
-  { keys: ['Ctrl', 'Alt', 'N'], description: 'إنشاء خبر أو تقرير صحفي جديد فوراً', category: 'EDITORIAL' },
+  { keys: ['Ctrl', 'Alt', 'N'], action: 'newDraft', description: 'إنشاء خبر أو تقرير صحفي جديد فوراً', category: 'EDITORIAL' },
   { keys: ['Ctrl/Cmd', 'S'], description: 'حفظ الخبر أو قصة النشرة أو تكليف النشرة المفتوح', category: 'EDITORIAL' },
   { keys: ['Ctrl/Cmd', 'Enter'], description: 'إرسال مسودة الخبر للمراجعة، أو اعتماد الخبر قيد المراجعة (بعد التأكيد)، أو قصة النشرة للاعتماد؛ إرسال الرد عند تركيز حقله', category: 'EDITORIAL' },
   { keys: ['Ctrl/Cmd', 'Shift', 'Enter'], description: 'إعادة الخبر قيد المراجعة للكاتب مع سبب', category: 'EDITORIAL' },
@@ -42,14 +46,16 @@ const CATEGORY_MAP = {
   GENERAL: { label: 'عام والنظام', color: 'text-slate-600 bg-slate-50 border-slate-200' },
 };
 
-export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ isOpen, onClose }) => {
+export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ isOpen, onClose, bindings = {}, canCreateNews = true }) => {
   const searchInput = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
 
   if (!isOpen) return null;
 
-  const filtered = SHORTCUTS.filter((sc) => {
+  const filtered = SHORTCUTS.filter(sc => sc.action !== 'newDraft' || canCreateNews)
+    .map(sc => sc.action && bindings[sc.action] ? { ...sc, keys: personalKeyboardLabel(sc.action, bindings[sc.action]).split('+') } : sc)
+    .filter((sc) => {
     const matchesSearch = matchesQuery(searchQuery, sc.description, sc.keys, sc.keys.join('+'));
     const matchesCategory = selectedCategory === 'ALL' || sc.category === selectedCategory;
     return matchesSearch && matchesCategory;

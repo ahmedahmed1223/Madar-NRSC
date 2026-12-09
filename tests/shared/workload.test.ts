@@ -1,3 +1,4 @@
+import { openEstimateCoverage } from "../../src/shared/workload";
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STEP_TYPES, type CardStep, type ProductionCard } from '../../src/shared/productionCards';
 import { collectWork, comparePeriods, dailyTrend, employeeFile, groupLoad, heavyThreshold, HIGH_LOAD_FACTOR, LOAD_LEVEL_RULE, loadByPerson, loadByStation, minutesLabel, previousPeriod, producedAt, productionSummary, type Period } from '../../src/shared/workload';
@@ -340,3 +341,16 @@ describe('task category weights and shift handover task surfacing', () => {
   });
 });
 
+
+it("counts current open estimate coverage without turning unknown into explicit zero or a capacity ratio", () => {
+  const zero = { open: true, estimateMinutes: 0 };
+  const missing = { open: true };
+  expect(openEstimateCoverage([zero, missing, { open: true, estimateMinutes: 15 }, { open: false, estimateMinutes: 80 }])).toEqual({
+    total: 3, estimated: 2, unestimated: 1, minutes: 15,
+  });
+  expect(openEstimateCoverage([zero])).toEqual({ total: 1, estimated: 1, unestimated: 0, minutes: 0 });
+  expect(openEstimateCoverage([missing, { open: true, estimateMinutes: NaN }, { open: true, estimateMinutes: -2 }])).toEqual({
+    total: 3, estimated: 0, unestimated: 3, minutes: null,
+  });
+  expect(openEstimateCoverage([{ open: false }])).toEqual({ total: 0, estimated: 0, unestimated: 0, minutes: null });
+});

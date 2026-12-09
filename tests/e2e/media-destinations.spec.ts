@@ -162,6 +162,9 @@ test('a mobile admin renames a storage account and configures the archive withou
   const { page } = session;
   let name = 'حساب التحرير';
   let archiveSaved = false;
+  let archiveUnavailable = false;
+  const firstCheck = '2029-03-01T12:00:00.000Z';
+  const failedCheck = '2029-03-01T12:01:00.000Z';
   const origin = 'http://mediadb-internal:3000';
   try {
     await page.route('**/api/v1/storage/destinations/configuration**', async route => {
@@ -183,7 +186,11 @@ test('a mobile admin renames a storage account and configures the archive withou
       await route.fulfill({ json: { origin: archiveSaved ? origin : '', hasKey: archiveSaved,
         publicKey: archiveSaved ? 'fixture-public-key' : undefined, canSave: true, allowedOrigins: [origin] } });
     });
-    await page.route('**/api/v1/media-archive/status', route => route.fulfill({ json: { state: archiveSaved ? 'ready' : 'missing' } }));
+    await page.route('**/api/v1/media-archive/status?details=1', route => route.fulfill({ json: {
+      state: archiveUnavailable ? 'unavailable' : archiveSaved ? 'ready' : 'missing',
+      checkedAt: archiveUnavailable ? failedCheck : firstCheck,
+      lastSuccessAt: archiveSaved ? firstCheck : null,
+    } }));
     await page.goto('/settings');
     await page.getByRole('combobox', { name: 'قسم الإعدادات' }).selectOption({ label: 'التخزين' });
     await page.getByText('حسابات التخزين والوجهات المتصلة', { exact: true }).click();
@@ -200,6 +207,13 @@ test('a mobile admin renames a storage account and configures the archive withou
     await expect(key).toHaveValue('');
     await page.getByRole('button', { name: 'فحص ربط الأرشيف' }).click();
     await expect(page.getByText('نجح الاتصال. MediaDB يمنح حسابك الوصول إلى الأرشيف.')).toBeVisible();
+    await expect(page.locator(`time[datetime="${firstCheck}"]`)).toBeVisible();
+    archiveUnavailable = true;
+    await page.getByRole('button', { name: 'فحص ربط الأرشيف' }).click();
+    await expect(page.getByText('تعذّر الوصول إلى MediaDB.', { exact: false })).toBeVisible();
+    await expect(page.locator(`time[datetime="${failedCheck}"]`)).toBeVisible();
+    await expect(page.getByText('آخر فحص ناجح لهذا الحساب والربط خلال 24 ساعة:', { exact: false })).toBeVisible();
+    await expect(page.locator(`time[datetime="${firstCheck}"]`)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   } finally {
     await session.close();

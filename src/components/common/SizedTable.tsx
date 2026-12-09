@@ -119,8 +119,8 @@ export function SizedTable({ preference, children, ...props }: ComponentProps<'t
   </SizingContext.Provider>;
 }
 
-export function TableSizeGrip({ axis, id, label, className = 'lg:flex', min }: {
-  axis: Axis; id: string; label: string; className?: string; min?: number;
+export function TableSizeGrip({ axis, id, label, className = 'lg:flex', min, compactTouch = false }: {
+  axis: Axis; id: string; label: string; className?: string; min?: number; compactTouch?: boolean | 'start';
 }) {
   const sizing = useContext(SizingContext);
   const gripRef = useRef<HTMLSpanElement>(null);
@@ -147,12 +147,18 @@ export function TableSizeGrip({ axis, id, label, className = 'lg:flex', min }: {
   const labelText = (isColumn ? 'عرض عمود ' : 'ارتفاع صف ') + label;
   const coordinate = (event: PointerEvent) => isColumn ? event.clientX : event.clientY;
   const restore = () => sizing.change(axis, id);
+  const cancelDrag = () => {
+    const active = drag.current;
+    drag.current = null;
+    if (active?.final !== undefined) sizing.preview(axis, id, active.target, saved);
+  };
   return <span
     ref={gripRef} role="separator" tabIndex={0} aria-label={labelText} aria-orientation={isColumn ? 'vertical' : 'horizontal'}
     aria-valuemin={minimum} aria-valuemax={bounds[axis][1]} aria-valuenow={limit(axis, saved ?? measured ?? minimum, minimum)}
     aria-valuetext={saved === undefined ? 'المقاس الافتراضي' : saved + ' بكسل'}
     aria-keyshortcuts={isColumn ? 'ArrowLeft ArrowRight Home' : 'ArrowUp ArrowDown Home'}
     title={labelText + ' · اسحب للتغيير · نقرتان أو Home للاستعادة'}
+    data-size-touch={isColumn && compactTouch ? (compactTouch === 'start' ? 'start' : 'true') : undefined}
     data-size-column={isColumn ? id : undefined} data-size-row={!isColumn ? id : undefined}
     className={'table-size-grip hidden ' + className}
     onFocus={event => {
@@ -164,7 +170,9 @@ export function TableSizeGrip({ axis, id, label, className = 'lg:flex', min }: {
       const target = targetFor(event.currentTarget);
       if (!target) return;
       event.stopPropagation();
-      event.preventDefault();
+      // The isolated grip's touch-action prevents scrolling; keep native touch activation
+      // intact for the next gesture (for example, tapping the neighboring sort button).
+      if (!(isColumn && compactTouch && event.pointerType === 'touch')) event.preventDefault();
       drag.current = {
         pointerId: event.pointerId, coordinate: coordinate(event), initial: length(target), target,
         direction: isColumn && getComputedStyle(target).direction === 'rtl' ? -1 : 1,
@@ -185,13 +193,12 @@ export function TableSizeGrip({ axis, id, label, className = 'lg:flex', min }: {
       if (event.pointerId !== drag.current?.pointerId) return;
       const final = drag.current?.final;
       drag.current = null;
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
       if (final !== undefined) sizing.change(axis, id, final);
     }}
-    onLostPointerCapture={() => {
-      const active = drag.current;
-      drag.current = null;
-      if (active?.final !== undefined) sizing.preview(axis, id, active.target, saved);
-    }}
+    onPointerCancel={event => { if (event.pointerId === drag.current?.pointerId) cancelDrag(); }}
+    onLostPointerCapture={event => { if (event.pointerId === drag.current?.pointerId) cancelDrag(); }}
+    onClick={event => { event.stopPropagation(); }}
     onDoubleClick={event => { event.stopPropagation(); restore(); }}
     onKeyDown={event => {
       if (event.key === 'Home' || event.key === 'Enter') {

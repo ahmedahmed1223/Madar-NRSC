@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { it } from 'vitest';
+import { releaseTaskLauncherSearch, type LauncherSnapshot, type LauncherStamp } from '../../src/server/taskLauncherReadFence';
+
+const binding = { schema: 'synthetic', databaseId: 'db1', generation: 4, userId: 'user1', sessionId: 'session1' };
+const stamp: LauncherStamp = { ...binding, revision: '9007199254740993', expiresAtMs: 2000,
+  active: true, credentialPresent: true, mustChangePassword: false };
+const empty: LauncherSnapshot = { kind: 'complete', stamp, hits: [] };
+const unavailable = { kind: 'unavailable' };
+
+it('releases a genuinely complete authorized empty search', () => {
+  assert.deepEqual(releaseTaskLauncherSearch(binding, empty, empty, stamp, 1000, true), { kind: 'complete', hits: [] });
+});
+
+it('withholds stale identities, changed exact revisions and invalid current credentials', () => {
+  const changes: Array<Partial<LauncherStamp>> = [
+    { schema: 'other' }, { databaseId: 'db2' }, { generation: 5 }, { userId: 'user2' }, { sessionId: 'session2' },
+    { revision: '9007199254740992' }, { revision: '09007199254740993' }, { revision: '9007199254740993\n' },
+    { expiresAtMs: Number.NaN }, { expiresAtMs: 1000 }, { expiresAtMs: 2001 },
+    { active: false }, { credentialPresent: false }, { mustChangePassword: true },
+  ];
+  for (const change of changes) {
+    assert.deepEqual(releaseTaskLauncherSearch(binding, empty, empty, { ...stamp, ...change }, 1000, true), unavailable);
+  }
+  assert.deepEqual(releaseTaskLauncherSearch(binding, empty, empty, stamp, Number.NaN, true), unavailable);
+});
+
+it('withholds missing, incomplete or disconnected evidence even if other snapshots are empty', () => {
+  assert.deepEqual(releaseTaskLauncherSearch(binding, undefined, empty, stamp, 1000, true), unavailable);
+  assert.deepEqual(releaseTaskLauncherSearch(binding, empty, empty, undefined, 1000, true), unavailable);
+  assert.deepEqual(releaseTaskLauncherSearch(binding, empty, { kind: 'unsupported' }, stamp, 1000, true), unavailable);
+  assert.deepEqual(releaseTaskLauncherSearch(binding, { kind: 'unavailable' }, empty, stamp, 1000, true), unavailable);
+  assert.deepEqual(releaseTaskLauncherSearch(binding, empty, empty, stamp, 1000, false), unavailable);
+  const previous = { ...empty, stamp: { ...stamp, revision: '9007199254740992' } };
+  assert.deepEqual(releaseTaskLauncherSearch(binding, previous, empty, stamp, 1000, true), unavailable);
+});
+
+it('rejects invalid identity bindings even when every source agrees', () => {
+  for (const broken of [{ generation: -1 }, { generation: Infinity }, { generation: 4.25 }, { databaseId: '' }, { sessionId: ' ' }]) {
+    const invalidBinding = { ...binding, ...broken };
+    const invalidStamp = { ...stamp, ...broken };
+    const snapshot = { ...empty, stamp: invalidStamp };
+    assert.deepEqual(releaseTaskLauncherSearch(invalidBinding, snapshot, snapshot, invalidStamp, 1000, true), unavailable);
+  }
+});
+
+it('releases only safe projection when both complete snapshots agree on every visible field', () => {
+  const visible = { id: 'task', title: 'تحرير الخبر', assignee: 'محرر', status: 'TODO' } as const;
+  const hit = { ...visible, rawPayload: 'private' };
+  const first = { ...empty, hits: [hit] };
+  const second = { ...empty, hits: [{ ...hit, rawPayload: 'other private value' }] };
+  assert.deepEqual(releaseTaskLauncherSearch(binding, first, second, stamp, 1000, true), { kind: 'complete', hits: [visible] });
+  for (const changed of [{ id: 'other' }, { title: 'عنوان آخر' }, { assignee: 'غيره' }, { status: 'COMPLETED' as const }]) {
+    assert.deepEqual(releaseTaskLauncherSearch(binding, first, { ...empty, hits: [{ ...hit, ...changed }] }, stamp, 1000, true), unavailable);
+  }
+  for (const wrong of [Object.create(visible), { ...hit, id: '' }, { ...hit, title: ' ' }]) {
+    const invalid = { ...empty, hits: [wrong] };
+    assert.deepEqual(releaseTaskLauncherSearch(binding, invalid, invalid, stamp, 1000, true), unavailable);
+  }
+});

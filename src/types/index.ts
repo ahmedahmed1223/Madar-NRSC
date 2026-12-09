@@ -309,6 +309,9 @@ export interface Program {
   /** Editorial classification. Actual transmission dates use episodes and the broadcast schedule. */
   broadcastCadence?: import('../shared/programClassification').ProgramCadence;
   isExclusive?: boolean;
+  presenterAssignment?: import('../shared/programAssignments').ProgramAssignment;
+  producerAssignment?: import('../shared/programAssignments').ProgramAssignment;
+  studioAssignment?: import('../shared/programAssignments').ProgramAssignment;
   presenterId: string;
   presenterName?: string;
   producerId: string;
@@ -550,6 +553,8 @@ export interface EditorialTask {
   execution?: import('../shared/taskWorkflow').TaskExecution;
   statusHistory?: import('../shared/taskWorkflow').TaskStatusRecord[];
   editHistory?: import('../shared/taskEdits').TaskEditRecord[];
+  /** Optional write-only reason for the current audited change; never retained on the task. */
+  historyReason?: string;
 }
 
 export type MediaType = 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT' | 'PDF';
@@ -643,6 +648,7 @@ export interface AuditLog {
   details: string;
   ipAddress?: string;
   stationId?: string;
+  cgHistory?: import('../shared/cgHistory').CgHistoryStamp;
   timestamp?: string;
   createdAt?: string;
 }

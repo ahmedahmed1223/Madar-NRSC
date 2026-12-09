@@ -10,12 +10,12 @@ import { readWorkLogWork } from './departmentWork';
 import { DEFAULT_DEPARTMENTS, departmentMemberStation, type Department } from '../shared/departments';
 import { normalizeWorkLogTags, WORK_LOG_LONG_TEXT_MAX, WORK_LOG_MAX_FIELDS, workLogDateError, workLogDurationValue, workLogEntriesError, workLogFieldVisible, workLogReferenceDepartment, type WorkLogFieldValue } from '../shared/workLogBatch';
 import { workLogEntryTitle } from '../shared/workLogEntryTitle';
-import { filterWorkLogReportEntries, workLogReport, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
+import { confirmedDeliveryKeys, filterWorkLogReportEntries, workLogReport, type WorkLogReportEntry, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
 import { WORK_LOG_EXCEL_DEFAULT_COLUMNS } from '../shared/workLogExcel';
 import { makeWorkLogExport } from './workLogExport';
 import type { CollectionName } from '../shared/collections';
 import { completedTaskWorkLog, completedCardStepWorkLog, pendingCgWorkLog, reviewedStepDelivery, type CompletedWorkLogItem } from '../shared/workLogCompletedWork';
-import { buildAuthContext, type AuthContext } from './auth';
+import { buildAuthContext, currentBusinessActor, type AuthContext } from './auth';
 import type { SystemSettings, User } from '../types';
 import { stationGroupsOf, stationPlacementLabel, stationScope, stationsOf } from '../shared/stations';
 import { matchesQuery } from '../shared/search';
@@ -26,7 +26,8 @@ import type { NewsroomDatabase } from './db';
 import { assignedWorkOnly } from '../shared/assignedWork';
 import { canRead } from './policy';
 import { moduleAllowed, moduleAllowedForUser } from './moduleAccess';
-import { canManageWorkLogScope, managesWorkLogFamilies, workLogDepartments } from '../shared/workLogScope';
+import { canManageWorkLogScope, CHILD_WORK_LOG_APPROVE, CHILD_WORK_LOG_EDIT, CHILD_WORK_LOG_RETURN, CHILD_WORK_LOG_VIEW, directChildWorkLogDepartment,
+  managesWorkLogFamilies, workLogDepartments } from '../shared/workLogScope';
 import { readFocusCategories } from './workFocusCategories';
 import { focusScope } from './workFocusScope';
 import { makeWorkFocusLookup, readWorkFocusCatalog, workLogFocusIds } from './workLogFocus';
@@ -34,6 +35,8 @@ import { WORK_LOG_FOCUS_PERIODS, workLogCreationMatches, workLogFocusDates, work
 import type { WorkFocus } from '../shared/workFocus';
 import { workLogCompletionKey } from './workLogCompletions';
 import { notifyWorkLogDecision, notifyWorkLogPending, notifyWorkLogReviewers } from './workLogNotices';
+import { dailyAchievementFacts, type DailyAchievementRow } from '../shared/dailyAchievementSummary';
+import { registerDailyAchievementAudit } from './dailyAchievementAudit';
 import { writeNotification } from './notifications';
 
 const sourceCollections = {
@@ -191,18 +194,27 @@ function photographyPrefill(record: { priority?: string; description?: string; b
     requester: typeof requester === 'string' ? requester.slice(0, 120) : undefined };
 }
 
+const familyPrefix = '@family:';
+const familyOf = (department: Department) => department.workLogType ??
+  (department.id !== 'photography' && isWorkLogStarterFamily(department.id) ? department.id : 'general');
+const readWorkLogConfig = (db: NewsroomDatabase, departmentId: string) =>
+  configuration.safeParse(db.getRow('workLogConfigs', departmentId)?.d).data;
+export function workLogDepartmentConfig(db: NewsroomDatabase, department: Department): z.infer<typeof configuration> {
+  return {
+    ...(readWorkLogConfig(db, department.id) ?? readWorkLogConfig(db, familyPrefix + familyOf(department)) ??
+      { graceDays: 2, templates: [departmentWorkLogStarter({ ...department, workLogType: familyOf(department) })] }),
+    departmentId: department.id,
+  };
+}
+export const activeWorkLogDepartment = (employee: User, list: readonly Department[]) =>
+  list.find(department => !department.archived && department.id === findDepartmentId(employee, list));
+
 export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => {}): Router {
   const router = Router();
   const lookup = (collection: CollectionName, recordId: string) => db.getRow(collection, recordId)?.d;
-  const config = (departmentId: string) => configuration.safeParse(lookup('workLogConfigs', departmentId)).data;
-  const familyPrefix = '@family:';
-  const familyOf = (department: Department) => department.workLogType ??
-    (department.id !== 'photography' && isWorkLogStarterFamily(department.id) ? department.id : 'general');
-  const configFor = (department: Department): z.infer<typeof configuration> => ({
-    ...(config(department.id) ?? config(familyPrefix + familyOf(department)) ??
-      { graceDays: 2, templates: [departmentWorkLogStarter({ ...department, workLogType: familyOf(department) })] }),
-    departmentId: department.id,
-  });
+  const config = (departmentId: string) => readWorkLogConfig(db, departmentId);
+  const configFor = (department: Department) => workLogDepartmentConfig(db, department);
+  const activeDepartment = activeWorkLogDepartment;
   const formConfig = (department: Department) => {
     const config = configFor(department);
     return { ...config, templates: config.templates.map(workLogFormTemplate),
@@ -213,8 +225,6 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   const canManage = (auth: Parameters<typeof canManageWorkLogScope>[0],
     scope: Parameters<typeof canManageWorkLogScope>[1], list: readonly Department[]) =>
     canManageWorkLogScope(auth, scope, list, settingsForWork());
-  const activeDepartment = (employee: User, list: readonly Department[]) =>
-    list.find(department => !department.archived && department.id === findDepartmentId(employee, list));
   function entryStation(entry: { departmentId?: string; stationId?: string }, list: readonly Department[]) {
     const department = list.find(item => item.id === entry.departmentId);
     return department ? departmentMemberStation(entry.stationId, department, list) : entry.stationId;
@@ -545,7 +555,8 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   const zone = () => stationTimeZone(settingsForWork()?.defaultTimezone) || 'UTC';
   const completionDate = (entry: CompletedWorkLogItem & { workDate?: string }, timeZone: string) =>
     entry.workDate || stationWall(Date.parse(entry.completedAt), timeZone).date;
-  const completions = (auth: AuthContext, allows: (item: CompletedWorkLogItem) => boolean) => {
+  const completions = (auth: AuthContext, allows: (item: Pick<CompletedWorkLogItem, 'employeeId' | 'departmentId' | 'stationId'>) => boolean,
+    showsPhoto: (id: string) => boolean = () => true) => {
     const cards = db.listCollection('productionCards');
     const cardsById = new Map(cards.map(row => [row.id, row.d]));
     const list = departmentsOf(settingsForWork());
@@ -566,24 +577,42 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     });
     const archived = new Set(durable.map(item => item.id));
     const timeZone = zone();
-    const profiledTasks = new Set(db.listCollection('workLogEntries').flatMap(({ d }) =>
-      d.templateSnapshot?.profile === 'photography' && d.source?.kind === 'task' &&
-      (d.status === 'approved' || d.status === 'recorded') &&
-      ['مكتمل', 'مكتمل جزئيًا'].includes(d.values?.shootingStatus)
-        ? [JSON.stringify([d.employeeId, d.source.id, d.workDate])] : []));
     const current = [
       ...db.listCollection('tasks').flatMap(row => completedTaskWorkLog(row.d) ?? []),
       ...cards.flatMap(row =>
         (row.d.steps ?? []).flatMap((step: Parameters<typeof completedCardStepWorkLog>[1]) => completedCardStepWorkLog(row.d, step) ?? [])),
     ].filter(entry => !archived.has(workLogCompletionKey(entry)));
-    return [...durable, ...current].filter(allows).filter(entry => {
-      if (entry.source.kind === 'task' && profiledTasks.has(JSON.stringify([entry.employeeId, entry.source.id, completionDate(entry, timeZone)]))) return false;
+    const authorized = [...durable, ...current].filter(allows).filter(entry => {
       const kind = sourceKind.safeParse(entry.source.kind);
       // Bridge completions have no corresponding local entity. Only durable, server-written rows qualify.
       if (!kind.success) return archived.has(entry.id) && ['cgBulletin', 'cgDaily'].includes(entry.source.kind);
       const collection = sourceCollections[kind.data];
       const record = lookup(collection, entry.source.id);
       return record ? canRead(auth, collection, record, lookup) : archived.has(entry.id);
+    });
+    const taskIds = new Set(authorized.flatMap(item => item.source.kind === 'task' ? [item.source.id] : []));
+    if (!taskIds.size) return authorized;
+    const linked = db.listCollection('workLogEntries').map(({ d }) => d).filter(entry =>
+      entry.source?.kind === 'task' && taskIds.has(entry.source.id) &&
+      (entry.status === 'approved' || entry.status === 'recorded') && allows(entry));
+    const isPhoto = (entry: typeof linked[number]) => entry.templateSnapshot?.profile === 'photography' &&
+      ['مكتمل', 'مكتمل جزئيًا'].includes(entry.values?.shootingStatus);
+    if (!linked.some(isPhoto)) return authorized;
+    const manual = linked.map(entry => ({ ...entry, countStationId: entryStation(entry, list) }));
+    const candidateEntries = new Map(authorized.filter(item => item.source.kind === 'task').map(item => [item, {
+      ...item, departmentId: item.departmentId ?? '', workDate: completionDate(item, timeZone), templateId: 'task',
+      countStationId: entryStation(item, list), status: item.reviewStatus ?? 'recorded' as const,
+      delivery: { completedAt: item.completedAt, stepId: item.stepId },
+    }] as const));
+    const keys = confirmedDeliveryKeys([...manual, ...candidateEntries.values()]);
+    const represented = new Set(manual.flatMap(entry => {
+      const key = isPhoto(entry) && showsPhoto(entry.id) ? keys.get(entry) : undefined;
+      return key ? [key] : [];
+    }));
+    return authorized.filter(item => {
+      const candidate = candidateEntries.get(item);
+      const key = candidate && keys.get(candidate);
+      return !key || !represented.has(key);
     });
   };
   router.use((req, res, next) => {
@@ -599,6 +628,131 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     }
     next();
   });
+  registerDailyAchievementAudit(router, db, (auth, now) => {
+    const list = departments();
+    const timeZone = zone();
+    const day = stationWall(now, timeZone).date;
+    const own = (item: { employeeId: string; departmentId?: string; stationId?: string }) =>
+      item.employeeId === auth.user.id && moduleAllowed(auth, 'tasks', entryStation(item, list));
+    const findFocus = makeWorkFocusLookup(db);
+    type Candidate = DailyAchievementRow & { activityAt?: string; sourceVersion: number };
+    const rows: Candidate[] = [
+      ...db.listCollection('workLogEntries').flatMap(({ d, v }) => {
+        if (!own(d) || d.workDate !== day || !['approved', 'recorded'].includes(d.status)) return [];
+        const entry = redactReferenceFields(auth, d, list, findFocus);
+        return [{ key: 'entry:' + entry.id, title: workLogEntryTitle(entry), employeeId: entry.employeeId,
+          workDate: day, kind: 'manual' as const, status: entry.status, entry, activityAt: entry.createdAt, sourceVersion: v }];
+      }),
+      ...completions(auth, own).flatMap(completion => {
+        if (completionDate(completion, timeZone) !== day) return [];
+        const { kind, id } = completion.source;
+        const sourceVersion = kind === 'productionCard' ? db.getRow('productionCards', id)?.v : db.getRow('tasks', id)?.v;
+        return [{ key: completion.id, title: completion.title, employeeId: completion.employeeId, workDate: day,
+          kind: kind === 'cgDaily' || kind === 'cgBulletin' || kind === 'task' ? kind : 'productionCard' as const,
+          status: completion.reviewStatus ?? 'completed', completion, activityAt: completion.completedAt, sourceVersion: sourceVersion ?? 0 }];
+      }),
+    ].sort((a, b) => compareWorkLogRows('recent', a, b) || a.key.localeCompare(b.key));
+    const max = 200;
+    const limited = rows.slice(0, max);
+    return {
+      day, facts: dailyAchievementFacts(limited, auth.user.id, day), partial: rows.length > max,
+      provenance: limited.map(({ key, sourceVersion }) => [key, sourceVersion]),
+    };
+  }, changed);
+  type ChildEntryScope = Pick<Parameters<typeof directChildWorkLogDepartment>[1], 'departmentId' | 'stationId' | 'employeeId'> & { deletedAt?: string };
+  function sharedChildDepartment(auth: AuthContext, entry: ChildEntryScope, list: Department[], settings: SystemSettings) {
+    if (entry.deletedAt || !moduleAllowed(auth, 'tasks', entry.stationId)) return;
+    const child = directChildWorkLogDepartment(auth, entry, list, settings);
+    if (!child) return;
+    const employee = lookup('users', entry.employeeId) as User | undefined;
+    return employee?.isActive && !employee.deletedAt ? child : undefined;
+  }
+
+  /** Do not use the normal title resolver: it can resolve a source reference or older undeclared field. */
+  function sharedChildTitle(entry: { templateSnapshot?: WorkLogTemplate; values?: Record<string, WorkLogFieldValue> }) {
+    const snapshot = entry.templateSnapshot;
+    const field = snapshot?.fields?.find(item => item.id === snapshot.titleFieldId &&
+      (item.kind === 'text' || item.kind === 'choice') && sharedChildFieldVisible(item, snapshot.fields, entry.values ?? {}));
+    const value = field && entry.values?.[field.id];
+    const text = typeof value === 'string' && value.trim() ? value : snapshot?.title;
+    return typeof text === 'string' && text.trim() ? text.trim().replace(/\s+/g, ' ').slice(0, 160) : 'إنجاز';
+  }
+
+  function childWorkActions(auth: AuthContext) {
+    return {
+      approve: auth.can(CHILD_WORK_LOG_APPROVE),
+      edit: auth.can(CHILD_WORK_LOG_EDIT),
+      return: auth.can(CHILD_WORK_LOG_RETURN),
+    };
+  }
+
+  function childWorkStatusVisible(status: unknown, actions: ReturnType<typeof childWorkActions>) {
+    return status === 'approved' || status === 'pending' && (actions.approve || actions.edit || actions.return);
+  }
+
+  function sharedChildRecord(auth: AuthContext, row: { id: string; d?: ChildEntryScope & { id: string; workDate: string; status: WorkLogReviewStatus } },
+    list: Department[], settings: SystemSettings) {
+    if (!row.d || row.id !== row.d.id || !z.iso.date().safeParse(row.d.workDate).success ||
+        !childWorkStatusVisible(row.d.status, childWorkActions(auth))) return;
+    return sharedChildDepartment(auth, row.d, list, settings);
+  }
+
+  function sharedChildFieldVisible(field: WorkLogField, fields: WorkLogField[], values: Record<string, WorkLogFieldValue>) {
+    if (field.managerOnly) return false;
+    if (!field.visibleWhen) return true;
+    const controller = fields.find(item => item.id === field.visibleWhen?.fieldId);
+    return !!controller && !controller.managerOnly && !controller.visibleWhen &&
+      ['choice', 'multiChoice', 'checkbox'].includes(controller.kind) && workLogFieldVisible(field, values);
+  }
+
+  function childEditFields(entry: { templateSnapshot?: WorkLogTemplate; values?: Record<string, WorkLogFieldValue> }) {
+    const fields = entry.templateSnapshot?.fields ?? [];
+    const values = entry.values ?? {};
+    return fields.flatMap(field => {
+      if ((field.kind !== 'text' && field.kind !== 'longText') || !sharedChildFieldVisible(field, fields, values) ||
+          fields.some(item => item.visibleWhen?.fieldId === field.id || item.referenceDepartmentField === field.id)) return [];
+      const value = values[field.id];
+      return [{ id: field.id, label: field.label, kind: field.kind, required: !!field.required,
+        value: typeof value === 'string' ? value : '' }];
+    });
+  }
+
+  router.get('/child-achievements', (req, res) => {
+    const auth = req.auth!;
+    if (!auth.can(CHILD_WORK_LOG_VIEW) || assignedWorkOnly(auth.can)) {
+      res.status(403).json({ error: 'إنجازات الأقسام الفرعية غير متاحة لهذا الحساب.' }); return;
+    }
+    const parsed = z.strictObject({ page: paging.page }).safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'رقم الصفحة غير صالح.' }); return;
+    }
+    const settings = settingsForWork();
+    const list = departmentsOf(settings);
+    const actions = childWorkActions(auth);
+    const items = db.listCollection('workLogEntries').flatMap(row => {
+      const entry = row.d;
+      const child = sharedChildRecord(auth, row, list, settings);
+      if (!child) return [];
+      const employee = lookup('users', entry.employeeId) as User;
+      return [{ id: row.id, version: row.v, employeeName: employee.fullName, departmentName: child.name, workDate: entry.workDate as string,
+        title: sharedChildTitle(entry), status: entry.status as 'approved' | 'pending',
+        canApprove: actions.approve && entry.status === 'pending',
+        canEdit: actions.edit && childEditFields(entry).length > 0,
+        canReturn: actions.return && entry.status === 'pending' }];
+    }).sort((a, b) => b.workDate.localeCompare(a.workDate) || a.id.localeCompare(b.id));
+    res.json(workLogPage(items, parsed.data.page ?? 1, 25));
+  });
+
+  router.get('/child-achievements/:id/edit', (req, res) => {
+    const auth = req.auth!;
+    const settings = settingsForWork();
+    const row = db.getRow('workLogEntries', String(req.params.id));
+    if (!row || !auth.can(CHILD_WORK_LOG_EDIT) || !sharedChildRecord(auth, row, departmentsOf(settings), settings)) {
+      res.status(404).json({ error: 'الإنجاز غير متاح للتعديل.' }); return;
+    }
+    res.json({ version: row.v, fields: childEditFields(row.d) });
+  });
+
   router.get('/recipients', (req, res) => {
     const auth = req.auth!;
     const settings = settingsForWork();
@@ -736,7 +890,9 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     }
     const { source, status, sort = 'recent', page, pageSize } = filters.data;
     const timeZone = zone();
+    const allItems: PersonalWorkLogItem[] = [];
     const items: PersonalWorkLogItem[] = [];
+    const provenance = new WeakMap<PersonalWorkLogItem, Pick<WorkLogReportEntry, 'source' | 'delivery' | 'stationId' | 'departmentId'>>();
     const list = departments();
     const findFocus = makeWorkFocusLookup(db);
     if (!source || source === 'manual') {
@@ -748,12 +904,15 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           workDate: entry.workDate, activityAt: entry.createdAt, status: entry.status, kind: 'manual',
           profile: entry.templateSnapshot?.profile, minutes: typeof entry.values?.duration === 'number' ? entry.values.duration : undefined,
         };
+        provenance.set(item, { source: entry.source, stationId: entryStation(entry, list), departmentId: entry.departmentId });
+        allItems.push(item);
         if (workLogListMatches(item, filters.data, timeZone, item.title, entry.templateSnapshot?.title,
           Object.values(entry.values || {}), Object.values(entry.referenceLabels || {}), workLogListReferenceLabels(entry))) items.push(item);
       }
     }
     if (source !== 'manual') {
-      const mine = completions(auth, entry => entry.employeeId === auth.user.id);
+      const photoIds = new Set(items.filter(item => !status || status === item.status).map(item => item.id));
+      const mine = completions(auth, entry => entry.employeeId === auth.user.id, id => photoIds.has(id));
       for (const entry of mine) {
         const kind: string = entry.source.kind;
         const isCg = kind === 'cgBulletin' || kind === 'cgDaily';
@@ -762,20 +921,27 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
           id: entry.id, title: entry.title, workDate: completionDate(entry, timeZone), activityAt: entry.completedAt,
           status: entry.reviewStatus ?? 'recorded', kind: isCg ? kind : kind === 'task' ? 'task' : 'productionCard',
         };
+        provenance.set(item, { source: entry.source, stationId: entryStation(entry, list), departmentId: entry.departmentId ?? '',
+          delivery: { completedAt: entry.completedAt, stepId: entry.stepId } });
+        allItems.push(item);
         if (workLogListMatches(item, filters.data, timeZone, item.title)) items.push(item);
       }
     }
     if (!source || source === 'cg') {
       for (const { d: task } of db.listCollection('tasks')) {
         const item = pendingCgWorkLog(task);
-        if (item?.employeeId === auth.user.id && workLogListMatches(item, filters.data, timeZone, item.title)) items.push({ ...item, status: 'pending' });
+        if (item?.employeeId !== auth.user.id) continue;
+      const pending = { ...item, status: 'pending' as const };
+      allItems.push(pending);
+      if (workLogListMatches(item, filters.data, timeZone, item.title)) items.push(pending);
       }
     }
     const sorted = items.filter(item => !status || item.status === status)
       .sort((a, b) => compareWorkLogRows(sort, a, b) || a.id.localeCompare(b.id));
-    const { totals, days } = workLogReport(sorted.map(item => ({
-      ...item, employeeId: auth.user.id, departmentId: '', templateId: item.kind,
-    })), {});
+    const summaries = new Map(allItems.map(item => [item, {
+      ...item, employeeId: auth.user.id, departmentId: '', templateId: item.kind, ...provenance.get(item),
+    }] as const));
+    const { totals, days } = workLogReport(sorted.map(item => summaries.get(item)!), {}, [...summaries.values()]);
     const result = page || pageSize ? workLogPage(sorted, page ?? 1, pageSize ?? 25) : { items: sorted };
     res.json({ ...result, totals, days: days.map(({ id, counted }) => ({ id, counted })), cgCount: sorted.filter(item => item.status !== 'pending' && (item.kind === 'cgBulletin' || item.kind === 'cgDaily')).length });
   });
@@ -949,16 +1115,25 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     const entries = candidates.map(row => row.d).filter(allowed)
       .map(entry => redactReferenceFields(auth, entry, list, findFocus));
     const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(auth.user.role);
+    const timeZone = zone();
+    const manualReportRows = entries.filter(entry => moduleAllowed(auth, 'tasks', entryStation(entry, list)) && canManage(auth, entry, list))
+      .map(entry => ({ ...entry, countStationId: entryStation(entry, list) }));
+    const photoIds = new Set(filterWorkLogReportEntries(manualReportRows, filters.data).filter(entry =>
+      entry.templateSnapshot?.profile === 'photography' && workLogListMatches({ workDate: entry.workDate, activityAt: entry.createdAt },
+        filters.data, timeZone, entry.title, entry.employeeName || lookup('users', entry.employeeId)?.fullName, entry.templateSnapshot?.title,
+        Object.values(entry.values || {}), Object.values(entry.referenceLabels || {}), workLogListReferenceLabels(entry)))
+      .map(entry => entry.id));
     const completed = indexed && includeRows === '0' ? [] : completions(auth, entry =>
       moduleAllowed(auth, 'tasks', entryStation(entry, list)) &&
       (entry.employeeId === auth.user.id || (
         entry.departmentId ? canManage(auth, { departmentId: entry.departmentId, stationId: entry.stationId }, list) : isAdmin
-      )));
-    const timeZone = zone();
+      )), id => photoIds.has(id));
     const automaticReportRows = completed.filter(entry => entry.departmentId &&
       moduleAllowed(auth, 'tasks', entryStation(entry, list)) &&
       canManage(auth, { departmentId: entry.departmentId, stationId: entry.stationId }, list)).map(entry => ({
       ...entry, departmentId: entry.departmentId!, status: entry.reviewStatus ?? 'recorded' as const,
+      countStationId: entryStation(entry, list),
+      delivery: { completedAt: entry.completedAt, stepId: entry.stepId },
       templateId: entry.source.kind, workDate: completionDate(entry, timeZone), activityAt: entry.completedAt,
     }));
     const families = managesWorkLogFamilies(auth.user) ? [...DEFAULT_DEPARTMENTS, { id: 'photography', name: 'التصوير' }, { id: 'general', name: 'عام' }].map(department => {
@@ -977,7 +1152,6 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       ...item, departmentId: item.departmentId, status: 'pending' as const, templateId: item.kind,
       source: { kind: item.kind, id: item.id },
     }] : []);
-    const manualReportRows = entries.filter(entry => moduleAllowed(auth, 'tasks', entryStation(entry, list)) && canManage(auth, entry, list));
     const reportRows = indexed ? manualReportRows : [...manualReportRows, ...automaticReportRows, ...pendingReportRows];
     const reportEmployeeIds = new Set<string>(reportRows.map(entry => entry.employeeId));
     const scopedDepartments = new Set(reportDepartments.map(department => department.id));
@@ -1045,7 +1219,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
         templateName: templateId ? selected?.title ?? 'النموذج المحدد' : undefined,
         stationName: filters.data.stationId ? stationNames.get(filters.data.stationId) ?? 'المحطة المحددة' : undefined,
         employeeName: filters.data.employeeId ? employeeNameById.get(filters.data.employeeId) ?? 'الموظف المحدد' : undefined,
-      }, { stations: stationNames, departments: departmentNames, employees: employeeNameById });
+      }, { stations: stationNames, departments: departmentNames, employees: employeeNameById }, reportRows);
       if (!sheet) { res.status(422).json({ error: 'محتوى التقرير كبير. قلّل الفترة أو عدد الأعمدة النصية ثم أعد التصدير.' }); return; }
       res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').attachment('madar-work-log.xlsx').send(sheet);
       return;
@@ -1059,7 +1233,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       reportEmployees, reportTemplates: [...reportTemplates.values()],
       reportStations: stationsOf(settings).filter(station => reportDepartments.some(department =>
         moduleAllowed(auth, 'tasks', station.id) && canManage(auth, { departmentId: department.id, stationId: station.id }, list))),
-      report: workLogReport(matchedRows, filters.data),
+      report: workLogReport(matchedRows, filters.data, reportRows),
     });
   };
   router.get('/', reportRequest);
@@ -1243,6 +1417,65 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
     res.status(201).json({ batchId, pendingCount: result.receipt.pendingCount, entryIds: result.receipt.entryIds });
   });
   const entryVersion = z.number().int().positive();
+  const childEditPayload = z.strictObject({
+    version: entryVersion,
+    reason: z.string().trim().min(1).max(500),
+    values: z.record(id, z.string().max(WORK_LOG_LONG_TEXT_MAX))
+      .refine(values => Object.keys(values).length > 0 && Object.keys(values).length <= WORK_LOG_MAX_FIELDS),
+  });
+
+  router.patch('/child-achievements/:id/edit', (req, res) => {
+    const { user, sessionId } = req.auth!;
+    const parsed = childEditPayload.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'اكتب سبب التعديل وحدّد نسخة الإنجاز والحقول المعدّلة.' }); return; }
+    const { version, reason, values } = parsed.data;
+    const result = db.transaction(() => {
+      const auth = currentBusinessActor(db, { userId: user.id, sessionId }, true);
+      if (!auth || !moduleAllowed(auth, 'tasks') || !auth.can('tasks.view') || !auth.can(CHILD_WORK_LOG_EDIT)) return { code: 404 };
+      const settings = settingsForWork();
+      const row = db.getRow('workLogEntries', String(req.params.id));
+      if (!row || !sharedChildRecord(auth, row, departmentsOf(settings), settings)) return { code: 404 };
+      if (row.v !== version) return { code: 409 };
+      const stored = row.d;
+      const snapshot = stored.templateSnapshot as WorkLogTemplate | undefined;
+      if (!snapshot?.id || !Array.isArray(snapshot.fields)) return { code: 409 };
+      const fields = childEditFields(stored);
+      const allowed = new Map(fields.map(field => [field.id, field]));
+      const pairs = Object.entries(values).map(([key, value]) => [key, value.trim()] as const);
+      if (pairs.some(([key, value]) => {
+        const field = allowed.get(key);
+        return !field || (field.required && !value) || (field.kind === 'text' && value.length > 4_000);
+      })) return { code: 400, error: 'عدّل حقول النص الظاهرة فقط، وأكمل الحقول المطلوبة.' };
+      const changes = pairs.filter(([key, value]) => allowed.get(key)!.value !== value);
+      if (!changes.length) return { code: 400, error: 'لم يتغير أي حقل.' };
+      const nextValues = { ...stored.values, ...Object.fromEntries(changes) };
+      if (workLogEntriesError([{ templateId: snapshot.id, values: nextValues }], [snapshot])) {
+        return { code: 400, error: 'تعذّر التحقق من حقول الإنجاز. راجع القسم المختص.' };
+      }
+      const now = new Date().toISOString();
+      const next = { ...stored, values: nextValues, updatedAt: now, status: 'pending',
+        note: undefined, reviewedBy: undefined, reviewedByName: undefined, reviewedAt: undefined };
+      db.recordHistory('workLogEntries', row.id, row.v, stored, auth.user.id, auth.user.fullName);
+      db.writeRow('workLogEntries', row.id, next, row.p, auth.user.id);
+      const summary = [snapshot.title, stored.workDate].filter(Boolean).join(' · ');
+      if (stored.status === 'approved') notifyWorkLogReviewers(db, next, 'إنجاز مصحّح بانتظار الاعتماد', summary);
+      writeNotification(db, { userId: stored.employeeId, senderId: auth.user.id, title: 'تم تصحيح إنجازك',
+        message: summary, category: 'assignment', linkUrl: '/work-log' });
+      const auditId = newId('aud');
+      db.writeRow('auditLogs', auditId, {
+        id: auditId, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role,
+        actionType: 'WORK_LOG_CORRECTED', targetEntity: 'WORK_LOG', targetId: row.id, severity: 'INFO',
+        details: `تعديل إنجاز من رئيس القسم الرئيسي بالنيابة · ${changes.map(([key]) => allowed.get(key)!.label).join('، ')} · ${reason}`,
+        ipAddress: req.ip || 'unknown', timestamp: now,
+      }, db.positionBounds('auditLogs').min - 1, auth.user.id);
+      return { code: 200 };
+    });
+    if (result.code === 200) changed();
+    res.status(result.code).json(result.code === 200 ? { success: true, pending: true } : {
+      error: result.error ?? (result.code === 409 ? 'تغيّر الإنجاز. حدّث السجل وأعد المحاولة.' : 'الإنجاز غير متاح للتعديل.'),
+    });
+  });
+
   const saveEntry = z.object({ version: entryVersion, values: fieldValues });
   const deleteEntry = z.object({ version: entryVersion });
   function prepareEntryChanges(auth: AuthContext, stored: StoredReferenceFields & { workDate: string },
@@ -1400,22 +1633,34 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
   });
 
   router.post('/entries/:id/review', (req, res) => {
-    const auth = req.auth!;
+    const { user, sessionId } = req.auth!;
     const parsed = z.object({ status: z.enum(['approved', 'returned']), note: z.string().trim().max(2000).optional(),
       values: fieldValues.optional(), version: entryVersion.optional() }).safeParse(req.body);
     if (!parsed.success || (parsed.data.status === 'returned' && !parsed.data.note)) {
       res.status(400).json({ error: 'حدد القرار واكتب سبب الإرجاع.' }); return;
     }
     const { status, note, values = {} } = parsed.data;
-    const list = departments();
     const result = db.transaction(() => {
+      const auth = currentBusinessActor(db, { userId: user.id, sessionId }, true);
+      if (!auth || !moduleAllowed(auth, 'tasks') || !auth.can('tasks.view')) return { code: 404 };
+      const settings = settingsForWork();
+      const list = departmentsOf(settings);
       const row = db.getRow('workLogEntries', String(req.params.id));
-      if (!row || !reviewable(auth, row.d, list)) return { code: 404 };
+      if (!row) return { code: 404 };
+      const delegated = !reviewable(auth, row.d, list);
+      if (delegated) {
+        if (!sharedChildRecord(auth, row, list, settings) || ![CHILD_WORK_LOG_APPROVE, CHILD_WORK_LOG_RETURN].some(permission => auth.can(permission))) return { code: 404 };
+        if (!auth.can(status === 'approved' ? CHILD_WORK_LOG_APPROVE : CHILD_WORK_LOG_RETURN) || Object.keys(values).length) {
+          return { code: 403, error: 'لا تملك صلاحية هذا القرار أو تعديل حقول الإنجاز خلال المراجعة.' };
+        }
+        if (!note || parsed.data.version === undefined) return { code: 400, error: 'اكتب سبب القرار وحدّث نسخة الإنجاز قبل إرساله.' };
+      }
       if (row.d.status !== 'pending' || (parsed.data.version !== undefined && parsed.data.version !== row.v)) {
         return { code: 409, error: 'تغيّر الإنجاز أو سبق اتخاذ قرار بشأنه. حدّث قائمة المراجعة.' };
       }
       const snapshot = row.d.templateSnapshot as WorkLogTemplate;
-      const reviewFields = (snapshot?.fields ?? []).filter(field => field.managerOnly);
+      if (delegated && !snapshot?.id) return { code: 409, error: 'تعذّر التحقق من نموذج الإنجاز.' };
+      const reviewFields = delegated && status === 'returned' ? [] : (snapshot?.fields ?? []).filter(field => field.managerOnly);
       if (Object.keys(values).some(key => !reviewFields.some(field => field.id === key))) {
         return { code: 403, error: 'يمكن تعديل حقول المراجعة فقط.' };
       }
@@ -1425,19 +1670,22 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       };
       if (reviewFields.length) {
         const error = workLogEntriesError([{ templateId: snapshot.id, values: merged }], [validationTemplate], 'review');
-        if (error) return { code: 400, error };
+        if (error) return { code: 400, error: delegated ? 'يجب إكمال حقول المراجعة المطلوبة لدى القسم قبل الاعتماد.' : error };
       }
       let prepared;
       if (reviewFields.length) {
         const employee = lookup('users', row.d.employeeId);
         if (!employee || employee.deletedAt) return { code: 409, error: 'تعذّر التحقق من حساب الموظف.' };
         prepared = prepareFields(auth, buildAuthContext(db, employee, auth.sessionId), snapshot, merged, list, 'review', row.d.workDate);
-        if ('error' in prepared) return { code: 403, error: prepared.error };
+        if ('error' in prepared) return { code: 403, error: delegated ? 'تعذّر التحقق من حقول مراجعة القسم.' : prepared.error };
       }
+      if (delegated && status === 'returned') db.recordHistory('workLogEntries', row.id, row.v, row.d, auth.user.id, auth.user.fullName);
       db.writeRow('workLogEntries', row.id, { ...row.d, status, note, reviewedBy: auth.user.id,
-        reviewedByName: auth.user.fullName, values: { ...row.d.values, ...prepared?.values },
-        referenceLabels: { ...row.d.referenceLabels, ...prepared?.referenceLabels },
-        referenceListLabels: { ...row.d.referenceListLabels, ...prepared?.referenceListLabels },
+        reviewedByName: auth.user.fullName, ...(!delegated && {
+          values: { ...row.d.values, ...prepared?.values },
+          referenceLabels: { ...row.d.referenceLabels, ...prepared?.referenceLabels },
+          referenceListLabels: { ...row.d.referenceListLabels, ...prepared?.referenceListLabels },
+        }),
         reviewedAt: new Date().toISOString() }, 0, auth.user.id);
       notifyWorkLogDecision(db, row.d.employeeId, auth.user.id, status,
         [snapshot.title, row.d.workDate, note].filter(Boolean).join(' · '));
@@ -1445,7 +1693,7 @@ export function workLogRouter(db: NewsroomDatabase, changed: () => void = () => 
       db.writeRow('auditLogs', reviewAuditId, {
         id: reviewAuditId, userId: auth.user.id, userName: auth.user.fullName, userRole: auth.user.role,
         actionType: 'WORK_LOG_REVIEW', targetEntity: 'WORK_LOG', targetId: row.id, severity: 'INFO',
-        details: `${status === 'approved' ? 'اعتماد' : 'إعادة للتعديل'} إنجاز ${row.d.employeeName || ''} (${row.d.workDate})${note ? ` — ${note}` : ''}`,
+        details: `${delegated ? (status === 'approved' ? 'اعتماد من رئيس القسم الرئيسي بالنيابة' : 'إرجاع من رئيس القسم الرئيسي بالنيابة') : status === 'approved' ? 'اعتماد' : 'إعادة للتعديل'} إنجاز ${row.d.employeeName || ''} (${row.d.workDate})${note ? ` — ${note}` : ''}`,
         ipAddress: req.ip || 'unknown', timestamp: new Date().toISOString(),
       }, db.positionBounds('auditLogs').min - 1, auth.user.id);
       return { code: 200 };

@@ -12,12 +12,20 @@ import { useLiveData } from '../hooks/useLiveData';
 import { BookingForm } from '../components/planning/BookingForm';
 import { FormPage } from '../components/common/FormPage';
 import { Modal } from '../components/common/Modal';
-import { arabicDate, localDateString } from '../shared/dates';
+import { arabicDate, fromLocalInputValue, localDateString } from '../shared/dates';
+import { bookingDaySlots, bookingDayWindow, bookingOffset, compareBookingStarts } from '../shared/bookingDay';
 import { Booking, bookingsOnDay, bookingStatusOf, Resource, RESOURCE_KINDS, resourceKindName, shiftDay } from '../shared/planning';
 import { stationGroupsOf, stationName, stationsArchiveOf, stationsOf, stationScope } from '../shared/stations';
 
-const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' });
+const dayOf = (iso: string) => localDateString(new Date(iso));
+function timeRange(booking: Booking, zone?: string) {
+  const start = fmtTime(booking.start);
+  const end = fmtTime(booking.end);
+  const startOffset = bookingOffset(Date.parse(booking.start), zone);
+  const endOffset = bookingOffset(Date.parse(booking.end), zone);
+  return !startOffset || !endOffset || startOffset === endOffset ? [start, end] : [start + ' (' + startOffset + ')', end + ' (' + endOffset + ')'];
+}
 
 interface BookingsViewProps {
   currentUser: User;
@@ -63,20 +71,22 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
     return () => clearInterval(t);
   }, []);
 
-  const [y, m, d] = day.split('-').map(Number);
-  const dayStart = new Date(y, m - 1, d).getTime();
-  const dayEnd = new Date(y, m - 1, d + 1).getTime();
+  const window = useMemo(() => bookingDayWindow(day, timezone), [day, timezone]);
+  const { start: dayStart, end: dayEnd } = window;
+  const slots = useMemo(() => bookingDaySlots(window, timezone), [window, timezone]);
+  const columns = slots.map(slot => `minmax(0, ${slot.hours}fr)`).join(' ') || '1fr';
+  const repeated = new Set(slots.filter((slot, index) => slots.findIndex(other => other.clock === slot.clock) < index).map(slot => slot.clock));
   const pct = (ms: number) => ((Math.min(Math.max(ms, dayStart), dayEnd) - dayStart) / (dayEnd - dayStart)) * 100;
   const todays = useMemo(
-    () => bookingsOnDay(bookings, day).filter((booking) => booking.status !== 'CANCELLED').sort((a, b) => a.start.localeCompare(b.start)),
-    [bookings, day],
+    () => bookingsOnDay(bookings, day, timezone).filter((booking) => booking.status !== 'CANCELLED').sort(compareBookingStarts),
+    [bookings, day, timezone],
   );
   const visible = resources.filter((r) => r.isActive !== false && (kind === 'ALL' || r.kind === kind));
   const nowPct = now >= dayStart && now < dayEnd ? pct(now) : null;
 
   const mine = bookings
     .filter((b) => b.status !== 'CANCELLED' && Date.parse(b.end) > now && (b.assigneeId === currentUser.id || b.bookedById === currentUser.id))
-    .sort((a, b) => a.start.localeCompare(b.start))
+    .sort(compareBookingStarts)
     .slice(0, 8);
   const resName = (id: string) => {
     const resource = resources.find(item => item.id === id);
@@ -86,14 +96,13 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
   const userName = (id?: string) => users.find((u) => u.id === id)?.fullName || '';
   const canEdit = (b: Booking) => canManage || b.bookedById === currentUser.id;
 
-  const newAt = (resourceId: string | undefined, hour: number) => {
-    if (!canBook) return;
-    const start = new Date(y, m - 1, d, hour);
-    setEditing({ resourceId, start: start.toISOString(), end: new Date(start.getTime() + 2 * 3600_000).toISOString() });
+  const newAt = (resourceId: string | undefined, instant: number) => {
+    if (!canBook || !Number.isFinite(instant)) return;
+    setEditing({ resourceId, start: new Date(instant).toISOString(), end: new Date(instant + 2 * 3600_000).toISOString() });
   };
   const openNewBooking = (resourceId?: string) => {
     if (day === localDateString()) setEditing({ resourceId });
-    else newAt(resourceId, 9);
+    else newAt(resourceId, Date.parse(fromLocalInputValue(day + 'T09:00', timezone)));
   };
 
   return (
@@ -141,7 +150,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                 <button type="button" onClick={() => setViewing(b)} className="w-full text-right p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs">
                   <span className="font-bold text-slate-800">{resName(b.resourceId)}</span> — {b.title}
                   <span className="block text-2xs text-slate-500 mt-0.5">
-                    {arabicDate(localDateString(new Date(b.start)))} · من {fmtTime(b.start)} إلى {fmtTime(b.end)}
+                    {arabicDate(dayOf(b.start))} · من <bdi>{timeRange(b, timezone)[0]}</bdi> إلى {dayOf(b.end) !== dayOf(b.start) && arabicDate(dayOf(b.end))} <bdi>{timeRange(b, timezone)[1]}</bdi>
                   </span>
                 </button>
               </li>
@@ -173,10 +182,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
             <div className="lg:min-w-[900px]">
               <div className="hidden lg:flex border-b border-slate-200 text-2xs text-slate-600">
                 <div className="sticky start-0 z-30 w-44 xl:w-48 shrink-0 px-2 py-1 border-e border-slate-200 bg-slate-50 font-semibold">المورد</div>
-                <div className="flex-1 grid grid-cols-24" style={{ gridTemplateColumns: 'repeat(24, minmax(0, 1fr))' }}>
-                  {HOURS.map((h) => (
-                    <span key={h} className="py-1 text-center border-s border-slate-100 font-mono">
-                      {String(h).padStart(2, '0')}
+                <div className="flex-1 grid" style={{ gridTemplateColumns: columns }}>
+                  {slots.map(slot => (
+                    <span key={slot.start} title={slot.clock + ' ' + slot.offset} className="py-1 text-center border-s border-slate-100 font-mono">
+                      {slot.clock.endsWith(':00') ? slot.clock.slice(0, 2) : slot.clock}
+                      {repeated.has(slot.clock) && <small dir="ltr" className="block text-[9px]">{slot.offset.slice(3)}</small>}
                     </span>
                   ))}
                 </div>
@@ -207,7 +217,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                               <button type="button" onClick={() => setViewing(b)} className="w-full min-h-11 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-start hover:border-blue-400">
                                 <span className="block text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">{b.title}</span>
                                 <span className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600">
-                                  <span dir="ltr" className="tabular-nums">{fmtTime(b.start)} – {fmtTime(b.end)}</span>
+                                  <span dir="ltr" className="tabular-nums">{timeRange(b, timezone).join(' – ')}</span>
+                                  {dayOf(b.start) !== dayOf(b.end) && <span>ينتهي {arabicDate(dayOf(b.end))}</span>}
                                   <span>{bookingStatusOf(b.status).name}</span>
                                 </span>
                               </button>
@@ -217,15 +228,15 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                       )}
                     </div>
                     <div className="hidden lg:block flex-1 relative h-14">
-                      <div className="absolute inset-0 grid" style={{ gridTemplateColumns: 'repeat(24, minmax(0, 1fr))' }}>
-                        {HOURS.map((h) => (
+                      <div className="absolute inset-0 grid" style={{ gridTemplateColumns: columns }}>
+                        {slots.map(slot => (
                           <button
-                            key={h}
+                            key={slot.start}
                             type="button"
                             tabIndex={-1}
                             disabled={!canBook}
-                            onClick={() => newAt(r.id, h)}
-                            aria-label={`حجز ${r.name} الساعة ${h}`}
+                            onClick={() => newAt(r.id, slot.start)}
+                            aria-label={`حجز ${r.name} الساعة ${slot.clock} (${slot.offset})`}
                             className="border-s border-slate-100 hover:bg-blue-50/60 disabled:hover:bg-transparent"
                           />
                         ))}
@@ -243,12 +254,12 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
                             className={`absolute top-1.5 bottom-1.5 rounded-lg border px-1.5 text-2xs font-bold text-right overflow-hidden whitespace-nowrap z-20 ${bookingStatusOf(b.status).tone} ${
                               focusId === b.id ? 'ring-2 ring-blue-500' : ''
                             }`}
-                            style={{ insetInlineStart: `${s}%`, width: `${Math.max(e - s, 1.5)}%` }}
+                            style={{ insetInlineStart: `${s}%`, width: `${Math.min(100 - s, Math.max(e - s, 1.5))}%` }}
                           >
                             <span className="block truncate">{b.title}</span>
                             {/* Left-to-right so a narrow block keeps the start time and clips the end. */}
                             <span dir="ltr" className="block truncate font-normal tabular-nums text-right">
-                              {fmtTime(b.start)}–{fmtTime(b.end)}
+                              {timeRange(b, timezone).join('–')}
                             </span>
                           </button>
                         );
@@ -272,7 +283,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ currentUser, users, 
               <div>
                 <dt className="inline font-bold">الموعد: </dt>
                 <dd className="inline">
-                  {arabicDate(localDateString(new Date(viewing.start)))} من {fmtTime(viewing.start)} إلى {fmtTime(viewing.end)}
+                  {arabicDate(dayOf(viewing.start))} من <bdi>{timeRange(viewing, timezone)[0]}</bdi> إلى {dayOf(viewing.end) !== dayOf(viewing.start) && arabicDate(dayOf(viewing.end))} <bdi>{timeRange(viewing, timezone)[1]}</bdi>
                 </dd>
               </div>
               <div>

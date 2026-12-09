@@ -142,7 +142,10 @@ it('supports a named recipient without a roster and projects current card work o
   const cardId = 'handover-linked-card';
   server.db.writeRow('productionCards', cardId, {
     id: cardId, status: 'OPEN', title: 'لقاء ميداني', dueAt: '2035-12-12T16:00:00Z',
-    steps: [{ id: 'shot', type: 'edit', status: 'BLOCKED', dueAt: '2035-12-12T14:00:00Z', blockedReason: 'انتظار تصريح التصوير' }],
+    steps: [
+      { id: 'shot', title: 'تصريح التصوير', type: 'edit', status: 'BLOCKED', dueAt: '2035-12-12T14:00:00Z', blockedReason: 'انتظار تصريح التصوير' },
+      { id: 'review', title: 'مراجعة التغطية', type: 'edit', status: 'IN_REVIEW' },
+    ],
     log: [{ id: 'info', kind: 'NOTE', at: '2035-12-12T13:00:00Z', text: 'وصل المراسل إلى الموقع' }],
   }, 0, null);
   const id = 'named-handover';
@@ -157,7 +160,10 @@ it('supports a named recipient without a roster and projects current card work o
     const seen = await crew.get(`/api/v1/shift-handovers/${id}`);
     expect(seen.status).toBe(200);
     expect(seen.body.row.canAcknowledge).toBe(true);
-    expect(seen.body.row.d.references[0].work).toMatchObject({ openSteps: 1, nearestDueAt: '2035-12-12T14:00:00Z', latestUpdate: 'وصل المراسل إلى الموقع' });
+    expect(seen.body.row.d.references[0].work).toMatchObject({ openSteps: 2, nearestDueAt: '2035-12-12T14:00:00Z', latestUpdate: 'وصل المراسل إلى الموقع',
+      openWork: ['تصريح التصوير', 'مراجعة التغطية'],
+      openWorkDetails: [{ title: 'تصريح التصوير', status: 'BLOCKED' }, { title: 'مراجعة التغطية', status: 'IN_REVIEW' }],
+    });
     expect(seen.body.row.d.references[0].work.decision).toContain('انتظار تصريح التصوير');
     expect((await post(crew, `/${id}/acknowledge`, {})).status).toBe(200);
     server.db.writeRow('users', userId, { ...user.d, customPermissions: ['!cards.view'] }, user.p, null);

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BellRing, Mail, Moon, Newspaper, Plus, Radio, Save, Send, Smartphone, Trash2, X, Zap } from 'lucide-react';
 import type { User } from '../types';
 import { apiService } from '../services/api';
+import { ApiError } from '../services/http';
 import { notify } from '../services/notify';
 import { confirmSaved } from '../services/confirmSave';
 import { currentPushSubscription, disablePush, enablePush, pushSupport } from '../services/push';
@@ -18,9 +19,52 @@ type Delivery = Awaited<ReturnType<typeof apiService.getDeliveryStatus>>;
 const deviceName = (ua?: string) => {
   if (!ua) return 'جهاز';
   const os = /iPhone|iPad/.test(ua) ? 'آيفون/آيباد' : /Android/.test(ua) ? 'أندرويد' : /Mac OS/.test(ua) ? 'ماك' : /Windows/.test(ua) ? 'ويندوز' : /Linux/.test(ua) ? 'لينكس' : 'جهاز';
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
+  const browser = /Edg(?:A|iOS)?\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Vivaldi\//.test(ua) ? 'Vivaldi' : /SamsungBrowser\//.test(ua) ? 'Samsung Internet' : /Chrome\//.test(ua) ? 'Chromium' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
   return `${os}${browser ? ` — ${browser}` : ''}`;
 };
+
+const soundGuides = {
+  android: {
+    label: 'أندرويد عام / Google Pixel',
+    steps: 'من الإعدادات ← الإشعارات ← إشعارات التطبيقات، افتح مدار أو المتصفح الذي وصله الإشعار. اختر فئة التنبيه واضبطها على «تنبيه» بدل «صامت»، ثم اختر صوتًا.',
+  },
+  xiaomi: {
+    label: 'Xiaomi / Redmi / POCO (MIUI أو HyperOS)',
+    steps: 'من الإعدادات ← الإشعارات ومركز التحكم أو الإشعارات وشريط الحالة، افتح إشعارات التطبيقات ثم مدار أو المتصفح. افتح الفئة التي استقبلت الإشعار، مثل «عام» إن ظهرت، واختر نغمة بدل «بلا صوت».',
+  },
+  samsung: {
+    label: 'Samsung (One UI)',
+    steps: 'من الإعدادات ← الإشعارات ← إشعارات التطبيقات، اختر مدار أو المتصفح. إن لم تظهر الفئات، تحقق من خيار «إدارة فئات الإشعارات لكل تطبيق» في إعدادات الإشعارات المتقدمة إن كان متاحًا، ثم افتح الفئة واختر «تنبيه» وصوتًا.',
+  },
+  ios: {
+    label: 'آيفون / آيباد',
+    steps: 'أضف مدار إلى الشاشة الرئيسية وافتحه منها ثم فعّل التنبيهات فيه. تحقق من إعدادات النظام ← الإشعارات ← مدار، وفعّل السماح بالإشعارات والأصوات حيث تظهر. راجع وضع التركيز والمفتاح الصامت.',
+  },
+  desktop: {
+    label: 'ويندوز / ماك / سطح المكتب',
+    steps: 'اسمح بالإشعارات من إعدادات الموقع في المتصفح، ثم افتح إشعارات النظام وتحقق من أن المتصفح أو تطبيق مدار مسموح له بعرض التنبيهات وتشغيل الصوت. راجع وضع عدم الإزعاج.',
+  },
+} as const;
+
+function DeviceSoundHelp() {
+  const [device, setDevice] = useState<keyof typeof soundGuides>('android');
+  return (
+    <details className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs leading-relaxed text-slate-700">
+      <summary className="min-h-8 cursor-pointer font-bold">وصل التنبيه بلا صوت أو لم يظهر؟</summary>
+      <label className="mt-2 block font-bold">
+        نوع الجهاز
+        <select value={device} onChange={e => setDevice(e.target.value as keyof typeof soundGuides)}
+          className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 font-normal">
+          {Object.entries(soundGuides).map(([value, item]) => <option key={value} value={value}>{item.label}</option>)}
+        </select>
+      </label>
+      {device !== 'ios' && device !== 'desktop' && <p className="mt-2">اضغط مطولًا على إشعار مدار الظاهر على الهاتف وافتح إعداداته لتصل إلى التطبيق أو المتصفح والفئة التي أرسلته فعلًا. إذا لم يظهر إشعار، اتبع المسار التالي:</p>}
+      <p className="mt-2">{soundGuides[device].steps}</p>
+      {device === 'xiaomi' && <a href="https://www.mi.com/global/support/faq/details/KA-492686/" target="_blank" rel="noreferrer" className="mt-1 inline-block rounded text-blue-800 underline">دليل Xiaomi الرسمي</a>}
+      <p className="mt-2">قد تختلف أسماء القوائم حسب الجهاز والإصدار. الصوت يتحكم به الجهاز، وليس مدار.</p>
+    </details>
+  );
+}
 
 function WatchWordsEditor({ label, words, disabled, onChange }: {
   label: string;
@@ -87,7 +131,9 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
   const [saving, setSaving] = useState(false);
   const [delivery, setDelivery] = useState<Delivery | null>(null);
   const [deliveryError, setDeliveryError] = useState('');
-  const [thisDevice, setThisDevice] = useState<string | null>(null);
+  const [thisDevice, setThisDevice] = useState<string | null | undefined>();
+  const [deviceReadError, setDeviceReadError] = useState(false);
+  const [permission, setPermission] = useState<NotificationPermission | null>(() => pushSupport().ok ? Notification.permission : null);
   const [busy, setBusy] = useState('');
   const [testStatus, setTestStatus] = useState<{ key: string; ok: boolean; message: string } | null>(null);
   const support = pushSupport();
@@ -111,14 +157,22 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
   });
 
   const loadDelivery = async () => {
+    const localRead = currentPushSubscription().then(sub => {
+      setThisDevice(sub?.endpoint || null);
+      setDeviceReadError(false);
+    }, () => {
+      setThisDevice(null);
+      setDeviceReadError(true);
+    });
+    setPermission(pushSupport().ok ? Notification.permission : null);
     try {
       setDelivery(await apiService.getDeliveryStatus());
       setDeliveryError('');
     } catch (err: any) {
+      setDelivery(null);
       setDeliveryError(err?.message || 'تعذر قراءة حالة التنبيهات');
     }
-    const sub = await currentPushSubscription().catch(() => null);
-    setThisDevice(sub?.endpoint || null);
+    await localRead;
   };
   useEffect(() => {
     loadDelivery();
@@ -168,6 +222,24 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
   };
 
   const thisRegistered = !!thisDevice && !!delivery?.devices.some((d) => d.endpoint === thisDevice);
+  const canEnable = delivery && !!delivery.publicKey && !busy && permission !== 'denied';
+  const hasQuietHours = !!prefs.quietFrom && !!prefs.quietTo && prefs.quietFrom !== prefs.quietTo;
+  const testCurrentDevice = async () => {
+    const fresh = await currentPushSubscription();
+    if (Notification.permission !== 'granted' || !fresh?.endpoint || fresh.endpoint !== thisDevice) {
+      throw new Error('تغيّر إذن هذا الجهاز أو اشتراكه. حدّث الحالة ثم أعد المحاولة.');
+    }
+    try {
+      if (!await apiService.testPushDevice(fresh.endpoint)) {
+        throw new Error('لم تؤكد خدمة الدفع قبول التجربة لهذا الجهاز. حدّث الحالة وجدّد تسجيله عند الحاجة.');
+      }
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+        throw new Error('لم يتوفر اختبار هذا الجهاز. حدّث الحالة وتأكد من تسجيل الجهاز. إن استمرت المشكلة، تحقق مع المدير من إصدار الخادم.');
+      }
+      throw error;
+    }
+  };
 
   return (
     <div className="space-y-5 max-w-4xl">
@@ -218,19 +290,23 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
           <div className="p-3 rounded-xl border border-slate-200 space-y-2">
             <p className="text-xs font-bold text-slate-700">تنبيهات هذا الجهاز (هاتف / حاسوب)</p>
             {testStatus?.key === 'test-push' && <p role={testStatus.ok ? 'status' : 'alert'} className={`text-xs ${testStatus.ok ? 'text-emerald-800' : 'text-rose-800'}`}>{testStatus.message}</p>}
-            {support.ok && Notification.permission === 'denied' &&
-              <p role="alert" className="text-xs text-rose-700">المتصفح يحظر إشعارات مدار. اسمح بها في إعدادات الموقع، ثم جدّد تسجيل الجهاز.</p>}
+            {support.ok && <dl className="space-y-1 text-xs leading-relaxed text-slate-700" aria-label="تشخيص إشعارات الجهاز">
+              <div><dt className="inline font-bold">إذن المتصفح: </dt><dd className="inline">{permission === 'granted' ? 'مسموح' : permission === 'denied' ? 'محظور' : 'لم يُمنح بعد'}</dd></div>
+              <div><dt className="inline font-bold">اشتراك هذا الجهاز: </dt><dd className="inline">{deviceReadError ? 'تعذرت قراءته' : thisDevice === undefined ? 'جارٍ التحقق…' : !thisDevice ? 'غير موجود في هذا المتصفح' : !delivery ? 'تعذّر التأكد من تسجيله لدى مدار' : thisRegistered ? 'مسجّل لدى مدار' : 'موجود في المتصفح ولم يُسجّل لدى مدار'}</dd></div>
+            </dl>}
+            <p className="text-xs leading-relaxed text-slate-700"><strong>الإرسال التلقائي من الخادم: </strong>{delivery ? delivery.push ? 'مُفعّل' : 'متوقف' : deliveryError ? 'تعذّر التحقق' : 'جارٍ التحقق…'}</p>
+            {delivery && !delivery.push && <p className="text-xs text-amber-800">قد تنجح تجربة الجهاز رغم توقف إرسال التنبيهات التلقائية. راجع مدير النظام.</p>}
+            {permission === 'denied' && <p role="alert" className="text-xs text-rose-700">المتصفح يحظر إشعارات مدار. اسمح بها من إعدادات الموقع ثم حدّث الحالة.</p>}
             {!support.ok ? (
-              <p className="text-2xs text-amber-700 leading-relaxed">{support.reason}</p>
+              <p className="text-xs text-amber-800 leading-relaxed">{support.reason}</p>
             ) : thisRegistered ? (
               <div className="flex flex-wrap gap-2">
-                <span className="text-2xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1">مفعّلة على هذا الجهاز</span>
-                <button type="button" disabled={!!busy} onClick={() => run('test-push', () => apiService.sendTestNotification('push'), 'قبلت خدمة الدفع إرسال التجربة إلى جهاز مسجل واحد على الأقل.')} className="inline-flex min-h-11 items-center gap-1 text-xs font-bold px-2 rounded-lg border border-slate-200 hover:bg-slate-50">
-                  <Send className="w-3 h-3" aria-hidden="true" /> تجربة الدفع لأجهزتي
+                <button type="button" disabled={!!busy || permission !== 'granted'} onClick={() => run('test-push', testCurrentDevice, 'قبلت خدمة الدفع تجربة هذا الجهاز. هذا لا يؤكد وصوله أو صدور صوت؛ تحقق من إشعارات الجهاز.')} className="inline-flex min-h-11 items-center gap-1 text-xs font-bold px-2 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40">
+                  <Send className="w-3 h-3" aria-hidden="true" /> {busy === 'test-push' ? 'جارٍ إرسال التجربة…' : 'إرسال تجربة لهذا الجهاز'}
                 </button>
-                <button type="button" disabled={!delivery || !!busy}
+                <button type="button" disabled={!canEnable}
                   onClick={() => run('renew', () => enablePush(delivery!.publicKey, true), 'جُدّد تسجيل هذا الجهاز. جرّب إرسال إشعار للتأكد.')}
-                  className="min-h-11 rounded-lg border border-slate-200 px-2 text-xs font-bold">تجديد تسجيل الجهاز</button>
+                  className="min-h-11 rounded-lg border border-slate-200 px-2 text-xs font-bold disabled:opacity-40">تجديد تسجيل الجهاز</button>
                 <button type="button" disabled={!!busy} onClick={() => run('off', disablePush, 'أُوقفت التنبيهات على هذا الجهاز')} className="min-h-11 text-xs font-bold px-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-rose-600">
                   إيقاف
                 </button>
@@ -238,14 +314,18 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
             ) : (
               <button
                 type="button"
-                disabled={!delivery || !!busy}
-                onClick={() => run('on', () => enablePush(delivery!.publicKey), 'فُعّلت التنبيهات على هذا الجهاز')}
+                disabled={!canEnable || thisDevice === undefined}
+                onClick={() => run('on', () => enablePush(delivery!.publicKey), 'سُجّل هذا الجهاز لدى مدار. أرسل تجربة للتحقق من الوصول.')}
                 className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-bold"
               >
                 <BellRing className="w-3.5 h-3.5" />
                 {busy === 'on' ? 'جارٍ التفعيل...' : 'تفعيل التنبيهات على هذا الجهاز'}
               </button>
             )}
+            <button type="button" disabled={!!busy}
+              onClick={() => { setTestStatus(null); setBusy('refresh'); void loadDelivery().finally(() => setBusy('')); }}
+              className="min-h-11 rounded-lg border border-slate-200 px-2 text-xs font-bold disabled:opacity-40">تحديث الحالة</button>
+            <DeviceSoundHelp />
             {delivery && delivery.devices.length > 0 && (
               <ul className="space-y-1 pt-1">
                 {delivery.devices.map((d) => (
@@ -348,7 +428,7 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
           <Moon className="w-4 h-4 text-indigo-600" />
           ساعات الهدوء
         </h2>
-        <p className="text-2xs text-slate-500">لا يصلك بريد أو تنبيه جهاز في هذه الساعات (بتوقيت المحطة المضبوط في الإعدادات) إلا للعاجل؛ يبقى كل شيء في الجرس.</p>
+        <p className="text-xs text-slate-700">تُحسب الساعات بتوقيت المحطة. أثناء الهدوء يصلك العاجل فقط وفق إعداداتك، وتبقى التنبيهات في الجرس.</p>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span>من</span>
           <input type="time" disabled={saving} aria-label="بداية ساعات الهدوء" value={prefs.quietFrom || ''} onChange={(e) => update({ quietFrom: e.target.value })} className="min-h-11 px-2 py-1.5 rounded-lg border border-slate-200" />
@@ -360,6 +440,19 @@ function AccountNotificationSettings({ currentUser }: { currentUser: User }) {
             </button>
           )}
         </div>
+        <label className="block text-xs font-bold text-slate-700">
+          تنبيهات الجهاز خلال ساعات الهدوء
+          <select value={prefs.quietPushMode ?? 'skip'} disabled={saving || !hasQuietHours} aria-describedby="quiet-device-help"
+            onChange={e => update({ quietPushMode: e.target.value === 'digest' ? 'digest' : 'skip' })}
+            className="mt-1 block min-h-11 w-full max-w-sm rounded-lg border border-slate-300 bg-white px-2 font-normal disabled:opacity-60">
+            <option value="skip">لا ترسل تنبيهات عادية بعد الهدوء (افتراضي)</option>
+            <option value="digest">أرسل ملخصًا واحدًا بعد الهدوء</option>
+          </select>
+        </label>
+        <p id="quiet-device-help" className="text-xs leading-relaxed text-slate-700">
+          {!hasQuietHours && 'اضبط وقتَي بداية ونهاية مختلفَين لتفعيل الخيار. '}
+          الملخص يعرض عدد التنبيهات العادية المؤهلة التي لم تقرأها، دون عرض نصوصها. لا يؤثر الخيار على البريد أو سجل الجرس.
+        </p>
       </section>
 
       {dirty && (

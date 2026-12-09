@@ -1,17 +1,29 @@
+import { sameTaskLauncherHit, taskLauncherHit, TASK_LAUNCHER_LIMIT, TASK_LAUNCHER_QUERY_LENGTH, type TaskLauncherHit } from "../shared/taskLauncherSearch";
 import {
   APPEND_ONLY_COLLECTIONS,
   COLLECTIONS,
   COLLECTION_NAMES,
+  ENTITY_ID_PATTERN,
   CollectionName,
   EntityRow,
   SINGLETON_ID,
   SyncOp,
   SyncOpResult,
   collectionForStorageKey,
+  lockIdFor,
 } from '../shared/collections';
 import { ApiError, apiFetch } from './http';
+import type { EditorialTask, TaskStatus } from '../types';
 import { migrateLegacyOutbox, newOutboxToken, syncScopeKey, updateOutbox, withOutboxLock, type OutboxAcknowledgement, type OutboxEntry, type OutboxSnapshot, type SyncScope } from './dataSyncOutbox';
 import { moduleForCollection, moduleForRecord, MODULE_UNAVAILABLE, type ModuleAvailability } from '../shared/moduleAccess';
+
+export type ReviewedBulkTask = {
+  scope: string;
+  task: EditorialTask;
+  version: number;
+  position: number;
+  requestId: string;
+};
 
 interface RowMeta {
   /** Server version; 0 while a locally created row awaits its first acknowledgement. */
@@ -22,6 +34,8 @@ interface RowMeta {
 }
 
 export type DataStoreEvent =
+  /** The server advanced or replaced the access view, even if no visible row accompanied the change. */
+  | { type: 'server-revision' }
   | { type: 'data-changed'; collections: CollectionName[]; remote: boolean }
   | { type: 'write-confirmation'; collection: CollectionName; id: string; outcome: WriteOutcome }
   | { type: 'sync-error'; code: string; message: string; collection: CollectionName }
@@ -206,6 +220,8 @@ export class DataStore {
   private inFlight = new Map<string, PendingWrite>();
   private listeners = new Set<Listener>();
   private rev = 0;
+  private requestEpisodeRefEpoch = 0;
+  private requestEpisodePin: string | null = null;
   private accessRevision?: string;
   private modules?: ModuleAvailability;
   private userId: string | null = null;
@@ -304,6 +320,7 @@ export class DataStore {
     if (typeof dbId !== 'string' || !dbId) return;
     if (this.dbId && this.dbId !== dbId) {
       this.dbSwitched = true;
+      this.invalidateRequestEpisodeReference();
       void this.pull();
       this.emit({
         type: 'storage-warning',
@@ -344,6 +361,11 @@ export class DataStore {
   /** Snapshot for status chips: what waits, whether the server answers, and when the next retry is. */
   syncState() {
     return { pending: this.pendingCount(), online: this.online, browserOnline: this.connectivity.isOnline(), retryAt: this.retryAt };
+  }
+
+  /** Identifies the hydrated database for local workspace references; never guesses a database. */
+  workspaceDatabase(userId: string): string | null {
+    return this.ready && !this.dbSwitched && this.userId === userId ? this.dbId : null;
   }
 
   /** Versions may be compared with an offline packet only while all source records are synchronized. */
@@ -427,6 +449,147 @@ export class DataStore {
     }
     return rows;
   }
+  /** Typed launcher results are ephemeral, with no insertion into generic task caches. */
+  async searchTasksForLauncher(userId: string, query: string, signal: AbortSignal): Promise<TaskLauncherHit[]> {
+    const dbId = this.workspaceDatabase(userId);
+    if (!dbId || !this.connectivity.isOnline() || signal.aborted || query.length < 2 ||
+        query.length > TASK_LAUNCHER_QUERY_LENGTH || query !== query.trim()) return [];
+    const lifecycle = this.lifecycle;
+    const result = await this.request<{ success: boolean; scope?: SyncScope; query?: string; hits?: TaskLauncherHit[] }>(
+      '/api/v1/data/task-launcher-search', { method: 'POST', json: { scope: { userId, dbId }, query }, signal, cache: 'no-store' },
+    );
+    if (!result?.success || signal.aborted || !this.isCurrent(lifecycle, userId) || !this.connectivity.isOnline() ||
+        this.workspaceDatabase(userId) !== dbId || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
+        result.query !== query || !Array.isArray(result.hits) || result.hits.length > TASK_LAUNCHER_LIMIT) return [];
+    return result.hits.filter(hit => hit && typeof hit.id === 'string' && ENTITY_ID_PATTERN.test(hit.id) &&
+      typeof hit.title === 'string' && !!hit.title.trim() && typeof hit.status === 'string' && typeof hit.assignee === 'string')
+      .map(({ id, title, status, assignee }) => ({ id, title, status, assignee }));
+  }
+
+  /** Read the exact task under the current authorized session, without hydrating or retaining it in the list cache. */
+  async readTaskNotificationReference(userId: string, id: string, signal: AbortSignal): Promise<EditorialTask | null> {
+    return (await this.readScopedTaskReference(userId, id, signal))?.d ?? null;
+  }
+
+  private async readScopedTaskReference(userId: string, id: string, signal: AbortSignal): Promise<EntityRow | null> {
+    const dbId = this.workspaceDatabase(userId);
+    if (!dbId || signal.aborted || !ENTITY_ID_PATTERN.test(id)) return null;
+    const lifecycle = this.lifecycle;
+    const result = await this.request<{ success: boolean; rows: EntityRow[]; scope?: SyncScope }>('/api/v1/data/references', {
+      method: 'POST', json: { collection: 'tasks', ids: [id], scope: { userId, dbId } }, signal, cache: 'no-store',
+    });
+    if (signal.aborted || !this.isCurrent(lifecycle, userId) || this.workspaceDatabase(userId) !== dbId ||
+        result?.scope?.userId !== userId || result.scope.dbId !== dbId) return null;
+    const row = result.success && Array.isArray(result.rows) && result.rows.find(entry => entry.c === 'tasks' && entry.id === id && !entry.deleted);
+    return row && row.d?.id === id && !row.d.deletedAt ? row : null;
+  }
+
+  bulkTaskReviewScope(userId: string): string | null {
+    const dbId = this.workspaceDatabase(userId);
+    return dbId && this.connectivity.isOnline()
+      ? JSON.stringify([userId, dbId, this.lifecycle, this.accessRevision]) : null;
+  }
+
+  /** Read without merging so a preview never changes the visible list or accepts cached authority. */
+  async readBulkTaskReview(userId: string, id: string, signal: AbortSignal): Promise<ReviewedBulkTask | null> {
+    const scope = this.bulkTaskReviewScope(userId);
+    if (!scope || signal.aborted || this.hasPendingWrite('tasks', id)) return null;
+    const row = await this.readScopedTaskReference(userId, id, signal);
+    if (!row || !Number.isSafeInteger(row.v) || row.v < 1 ||
+        this.bulkTaskReviewScope(userId) !== scope || this.hasPendingWrite('tasks', id)) return null;
+    return { scope, task: row.d, version: row.v, position: row.p, requestId: newOutboxToken() };
+  }
+
+  /** Foreground command: exact reviewed version and token; never rebase through the generic outbox. */
+  async sendReviewedTaskStatus(
+    userId: string, reviewed: ReviewedBulkTask, status: TaskStatus, signal: AbortSignal, retry = false,
+  ): Promise<'saved' | 'blocked' | 'unconfirmed'> {
+    const id = reviewed.task.id;
+    const dbId = this.workspaceDatabase(userId);
+    const current = () => !signal.aborted && this.bulkTaskReviewScope(userId) === reviewed.scope;
+    if (!dbId || !current() || this.hasPendingWrite('tasks', id)) return 'blocked';
+    let sent = false;
+    try {
+      const fresh = await this.readScopedTaskReference(userId, id, AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
+      if (!fresh || !current() || this.hasPendingWrite('tasks', id) ||
+          (fresh.v !== reviewed.version && !(retry && fresh.v === reviewed.version + 1 && fresh.d.status === status)))
+        return 'blocked';
+      const op: SyncOp = {
+        c: 'tasks', op: 'upsert', id, baseV: reviewed.version, p: reviewed.position,
+        d: { ...reviewed.task, status }, requestId: reviewed.requestId,
+      };
+      sent = true;
+      const reply = await this.request<{ dbId?: string; results: SyncOpResult[] }>('/api/v1/data/sync', {
+        method: 'POST', json: { ops: [op], syncScope: { userId, dbId } },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store',
+      });
+      if (!current() || reply.dbId !== dbId || !Array.isArray(reply.results) || reply.results.length !== 1) return 'unconfirmed';
+      const [result] = reply.results;
+      if (!result.ok) return 'blocked';
+      const row = result.row;
+      if (row.c !== 'tasks' || row.id !== id || row.v !== reviewed.version + 1 || row.deleted ||
+          row.d?.id !== id || row.d.deletedAt || row.d.status !== status) return 'unconfirmed';
+      const touched = this.mergeCollectionRows([row]);
+      if (touched.length) this.emit({ type: 'data-changed', collections: touched, remote: true });
+      return 'saved';
+    } catch {
+      // If the wire failed after commit, only the canonical receipt replay can confirm.
+      return sent ? 'unconfirmed' : 'blocked';
+    }
+  }
+
+  /** Only the successfully selected, just reauthorized task may hydrate the details route. */
+  async openTypedLauncherTask(userId: string, hit: TaskLauncherHit, signal: AbortSignal, current: () => boolean, onOpen: () => void): Promise<boolean> {
+    const row = await this.readScopedTaskReference(userId, hit.id, signal);
+    const fresh = row && taskLauncherHit(row.d);
+    const prior = this.meta.get('tasks')?.get(hit.id);
+    if (!row || !fresh || signal.aborted || !current() || !sameTaskLauncherHit(fresh, hit) ||
+        !this.allowsLocalRecord('tasks', hit.id, row.d) || this.hasPendingWrite('tasks', hit.id) ||
+        prior && prior.v > row.v) return false;
+    const touched = this.mergeCollectionRows([row]);
+    if (!this.meta.get('tasks')?.has(hit.id)) return false;
+    onOpen();
+    if (touched.length) this.emit({ type: 'data-changed', collections: touched, remote: true });
+    return true;
+  }
+
+  /** Open an episode linked from a request without paging other episodes or persisting a snapshot. */
+  async loadScopedRequestEpisode(userId: string, id: string, signal: AbortSignal): Promise<boolean> {
+    const dbId = this.workspaceDatabase(userId);
+    if (!dbId || signal.aborted || !ENTITY_ID_PATTERN.test(id) || id === '.' || id === '..' || !this.connectivity.isOnline()) return false;
+    const lifecycle = this.lifecycle;
+    const revision = this.requestEpisodeRefEpoch;
+    const result = await this.request<{ success: boolean; rows: EntityRow[]; scope?: SyncScope }>('/api/v1/data/references', {
+      method: 'POST', json: { collection: 'episodes', ids: [id], scope: { userId, dbId } }, signal, cache: 'no-store',
+    });
+    if (signal.aborted || !this.isCurrent(lifecycle, userId) || this.workspaceDatabase(userId) !== dbId ||
+        revision !== this.requestEpisodeRefEpoch || !this.connectivity.isOnline() ||
+        !result?.success || result.scope?.userId !== userId || result.scope.dbId !== dbId ||
+        !Array.isArray(result.rows) || result.rows.length !== 1) return false;
+    const [row] = result.rows;
+    if (row.c !== 'episodes' || row.id !== id || row.deleted || row.d?.id !== id || row.d.deletedAt ||
+        !this.allowsLocalRecord('episodes', id, row.d) || this.hasPendingWrite('episodes', id)) return false;
+    const existing = this.meta.get('episodes')?.get(id);
+    if (existing && existing.v > row.v) return false;
+    if (this.requestEpisodePin && this.requestEpisodePin !== id) this.invalidateRequestEpisodeReference();
+    const touched = this.mergeCollectionRows([row]);
+    if (!existing) this.requestEpisodePin = id;
+    if (touched.length) this.emit({ type: 'data-changed', collections: touched, remote: true });
+    return this.meta.get('episodes')?.get(id)?.json === JSON.stringify(row.d);
+  }
+
+  private invalidateRequestEpisodeReference() {
+    this.requestEpisodeRefEpoch++;
+    const id = this.requestEpisodePin;
+    this.requestEpisodePin = null;
+    if (!id) return;
+    // Do not erase any explicitly queued user edit; remove its visible projection instead.
+    if (this.hasPendingWrite('episodes', id)) {
+      this.data.set('episodes', (this.data.get('episodes') || []).filter((item: { id: string }) => item.id !== id));
+    } else this.removeLocal('episodes', id);
+    this.emit({ type: 'data-changed', collections: ['episodes'], remote: true });
+  }
+
   /** Load the complete bounded child context for an opened rundown without paging other bulletins. */
   async loadCollectionContext(collection: 'episodes' | 'bulletins', id: string): Promise<EntityRow[]> {
     if (!id || !this.userId) return [];
@@ -577,6 +740,8 @@ export class DataStore {
     this.syncing = null;
     this.pulling = false;
     this.pullAgain = false;
+    this.requestEpisodePin = null;
+    this.requestEpisodeRefEpoch++;
     this.data.clear();
     this.meta.clear();
     this.collectionWindows.clear();
@@ -692,6 +857,9 @@ export class DataStore {
       // The stream would otherwise reconnect every few seconds into the void.
       this.eventSource?.close();
       this.eventSource = null;
+      // A fresh exact reference can succeed even while background sync is already
+      // marked unavailable. Never retain that one-off record across browser offline.
+      if (!this.online) this.invalidateRequestEpisodeReference();
       this.setOnline(false);
       void this.settleAllWaitersQueued();
       if (this.dirty.size > 0 || this.inFlight.size > 0) this.scheduleRetry();
@@ -748,6 +916,7 @@ export class DataStore {
   private setOnline(online: boolean) {
     if (this.online === online || (online && this.lastFailure === 'auth')) return;
     this.online = online;
+    if (!online) this.invalidateRequestEpisodeReference();
     this.emitStatus();
     if (!online || this.dirty.size === 0) return;
     if (this.retryTimer && this.lastFailure === 'network') {
@@ -1260,6 +1429,21 @@ export class DataStore {
       const res = await this.request<{ rev: number; dbId?: string; reset: boolean; changes?: EntityRow[] }>(`/api/v1/data/changes?since=${this.rev}${access}`, { signal });
       if (!this.isCurrent(lifecycle, userId)) return;
       this.checkDb(res.dbId);
+      if (res.reset || res.rev !== this.rev) {
+        const pin = this.requestEpisodePin;
+        const lock = res.changes?.[0];
+        // The workspace creates its own lease on open (and renews it). Keep the
+        // verified episode only for that one proven revision, not just because
+        // the visible rows happen to be locks: a filtered batch can hide an
+        // episode/scope change. A mismatched access token makes the server reset.
+        const ownLeaseOnly = !!(pin && access && res.dbId === this.dbId && !this.dbSwitched &&
+          !res.reset && res.rev === this.rev + 1 && res.changes?.length === 1 &&
+          lock?.c === 'editLocks' && lock.id === lockIdFor('episodes', pin) && !lock.deleted &&
+          lock.d?.collection === 'episodes' && lock.d?.entityId === pin && lock.d?.userId === userId &&
+          !lock.d?.revokedAt);
+        if (!ownLeaseOnly) this.invalidateRequestEpisodeReference();
+        this.emit({ type: 'server-revision' });
+      }
       this.setOnline(true);
       const rewound = res.dbId && res.dbId === this.journalDbId && res.rev < this.journalRev;
       if (res.reset || this.dbSwitched || rewound) {

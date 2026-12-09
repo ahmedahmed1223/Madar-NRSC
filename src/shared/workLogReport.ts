@@ -11,14 +11,19 @@ export type WorkLogReportTemplate = {
   fields: { id: string; label: string }[];
 };
 
+export type WorkLogReportDelivery = { completedAt: string; stepId?: string };
+
 export interface WorkLogReportEntry {
   employeeId: string;
   departmentId: string;
   stationId?: string;
+  /** Internal aggregation scope; preserve the original station in report details and filters. */
+  countStationId?: string;
   workDate: string;
   templateId: string;
   status: WorkLogReviewStatus;
   source?: WorkLogSource;
+  delivery?: WorkLogReportDelivery;
   templateSnapshot?: WorkLogTemplate;
   values?: Readonly<Record<string, WorkLogFieldValue>>;
   referenceLabels?: Readonly<Record<string, string>>;
@@ -35,14 +40,65 @@ export interface WorkLogReportFilter {
   sourceKind?: WorkLogSource['kind'];
 }
 
-function summarize(entries: readonly WorkLogReportEntry[]) {
+function confirmed(entry: WorkLogReportEntry) {
+  return entry.status === 'recorded' || entry.status === 'approved';
+}
+
+export function confirmedDeliveryKeys(rows: readonly WorkLogReportEntry[]) {
+  const events = new Map<WorkLogReportEntry, string>();
+  const byTask = new Map<string, Set<string>>();
+  const manualByTask = new Map<string, WorkLogReportEntry[]>();
+  const sourceKey = (entry: WorkLogReportEntry) => JSON.stringify([
+    entry.employeeId, entry.departmentId, entry.countStationId ?? entry.stationId ?? null, entry.workDate, entry.source?.kind, entry.source?.id,
+  ]);
+  for (const row of rows) {
+    if (!confirmed(row) || !row.source || !row.delivery?.completedAt) continue;
+    const parent = sourceKey(row);
+    const event = JSON.stringify([parent, row.delivery.stepId ?? null, row.delivery.completedAt]);
+    events.set(row, event);
+    if (row.source.kind === 'task') {
+      const matches = byTask.get(parent) ?? new Set<string>();
+      matches.add(event);
+      byTask.set(parent, matches);
+    }
+  }
+  for (const row of rows) {
+    if (!confirmed(row) || row.delivery || row.source?.kind !== 'task') continue;
+    if (!row.departmentId || !(row.countStationId ?? row.stationId)) continue;
+    const key = sourceKey(row);
+    const entries = manualByTask.get(key) ?? [];
+    entries.push(row);
+    manualByTask.set(key, entries);
+  }
+  // A shared task ID is enough only for an unambiguous 1:1 match in the same known scope.
+  // A manual link to a production-card parent has no step ID and could be separate work.
+  for (const [key, manual] of manualByTask) {
+    const matches = byTask.get(key);
+    if (manual.length === 1 && matches?.size === 1) events.set(manual[0], matches.values().next().value!);
+  }
+  return events;
+}
+
+function summarize(entries: readonly WorkLogReportEntry[], deliveryKeys: ReadonlyMap<WorkLogReportEntry, string>) {
   const counts = { recorded: 0, pending: 0, approved: 0, returned: 0 };
-  for (const entry of entries) counts[entry.status]++;
+  const confirmedEvents = new Set<string>();
+  let independent = 0;
+  for (const entry of entries) {
+    counts[entry.status]++;
+    if (!confirmed(entry)) continue;
+    const key = deliveryKeys.get(entry);
+    if (key) confirmedEvents.add(key);
+    else independent++;
+  }
   return {
     total: entries.length,
-    counted: counts.recorded + counts.approved,
+    counted: independent + confirmedEvents.size,
     ...counts,
   };
+}
+
+export function workLogReportTotals(entries: readonly WorkLogReportEntry[], authorizedContext = entries) {
+  return summarize(entries, confirmedDeliveryKeys(authorizedContext));
 }
 
 export function filterWorkLogReportEntries<T extends WorkLogReportEntry>(entries: readonly T[], filter: WorkLogReportFilter) {
@@ -58,8 +114,9 @@ export function filterWorkLogReportEntries<T extends WorkLogReportEntry>(entries
 }
 
 /** Pass only rows authorized for the requesting manager before grouping them. */
-export function workLogReport(entries: readonly WorkLogReportEntry[], filter: WorkLogReportFilter) {
+export function workLogReport(entries: readonly WorkLogReportEntry[], filter: WorkLogReportFilter, authorizedContext = entries) {
   const rows = filterWorkLogReportEntries(entries, filter);
+  const deliveryKeys = confirmedDeliveryKeys(authorizedContext);
   const group = (key: (row: WorkLogReportEntry) => string | undefined) => {
     const groups = new Map<string, WorkLogReportEntry[]>();
     for (const row of rows) {
@@ -68,10 +125,10 @@ export function workLogReport(entries: readonly WorkLogReportEntry[], filter: Wo
       if (existing) existing.push(row);
       else groups.set(id, [row]);
     }
-    return [...groups].map(([id, records]) => ({ id, ...summarize(records) }));
+    return [...groups].map(([id, records]) => ({ id, ...summarize(records, deliveryKeys) }));
   };
   return {
-    totals: summarize(rows),
+    totals: summarize(rows, deliveryKeys),
     employees: group(row => row.employeeId),
     departments: group(row => row.departmentId),
     stations: group(row => row.stationId),
@@ -82,13 +139,13 @@ export function workLogReport(entries: readonly WorkLogReportEntry[], filter: Wo
       return Number.isFinite(day) ? addDaysIso(row.workDate, -((day + 1) % 7)) : undefined;
     }),
     months: group(row => row.workDate.slice(0, 7)),
-    sources: summarizeSources(rows),
+    sources: summarizeSources(rows, deliveryKeys),
     customFields: summarizeCustomFields(rows),
   };
 }
 
 
-function summarizeSources(rows: readonly WorkLogReportEntry[]) {
+function summarizeSources(rows: readonly WorkLogReportEntry[], deliveryKeys: ReadonlyMap<WorkLogReportEntry, string>) {
   const groups = new Map<WorkLogSource['kind'] | 'manual', WorkLogReportEntry[]>();
   for (const row of rows) {
     const kind = row.source?.kind ?? 'manual';
@@ -96,7 +153,7 @@ function summarizeSources(rows: readonly WorkLogReportEntry[]) {
     if (group) group.push(row);
     else groups.set(kind, [row]);
   }
-  return [...groups].map(([kind, entries]) => ({ kind, ...summarize(entries) }));
+  return [...groups].map(([kind, entries]) => ({ kind, ...summarize(entries, deliveryKeys) }));
 }
 
 function summarizeCustomFields(rows: readonly WorkLogReportEntry[]) {

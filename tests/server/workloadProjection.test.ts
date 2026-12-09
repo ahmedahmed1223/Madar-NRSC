@@ -1,3 +1,4 @@
+import { openEstimateCoverage } from "../../src/shared/workload";
 import { expect, it } from 'vitest';
 import { createTestServer, loginAgent } from '../helpers';
 
@@ -35,8 +36,8 @@ it('keeps the workload projection within assigned-only visibility and rejects di
     server.db.writeRow('users', worker.id, { ...worker.d, role: 'SUPPORT_SERVICES', customRoleId: undefined, customPermissions: ['workload.view'] }, worker.p, null);
     server.db.writeRow('tasks', 'projection-task-own', { id: 'projection-task-own', title: 'مهمتي', status: 'TODO', assigneeId: worker.id }, -10, null);
     server.db.writeRow('tasks', 'projection-task-other', { id: 'projection-task-other', title: 'مهمة زميل', status: 'TODO', assigneeId: 'usr-2' }, -9, null);
-    server.db.writeRow('productionCards', 'projection-card-own', { id: 'projection-card-own', title: 'تكليفي', kind: 'REPORT', status: 'OPEN', ownerId: worker.id, steps: [{ id: 'my-step', type: 'field', title: 'تنفيذ', status: 'TODO', assigneeId: worker.id, complexity: 1 }] }, -10, null);
-    server.db.writeRow('productionCards', 'projection-card-other', { id: 'projection-card-other', title: 'تكليف زميل', kind: 'REPORT', status: 'OPEN', ownerId: 'usr-2', steps: [{ id: 'their-step', type: 'field', title: 'تنفيذ', status: 'TODO', assigneeId: 'usr-2', complexity: 1 }] }, -9, null);
+    server.db.writeRow('productionCards', 'projection-card-own', { id: 'projection-card-own', title: 'تكليفي', kind: 'REPORT', status: 'OPEN', ownerId: worker.id, steps: [{ id: 'my-step', type: 'field', title: 'تنفيذ', status: 'TODO', assigneeId: worker.id, complexity: 1, estimateMinutes: 0 }] }, -10, null);
+    server.db.writeRow('productionCards', 'projection-card-other', { id: 'projection-card-other', title: 'تكليف زميل', kind: 'REPORT', status: 'OPEN', ownerId: 'usr-2', steps: [{ id: 'their-step', type: 'field', title: 'تنفيذ', status: 'TODO', assigneeId: 'usr-2', complexity: 1, estimateMinutes: 100 }] }, -9, null);
     const workerAgent = await loginAgent(server.app, 'reporter@akhbar.tv');
     const projection = await workerAgent.get('/api/v1/data/workload-summary');
     expect(projection.status).toBe(200);
@@ -44,6 +45,8 @@ it('keeps the workload projection within assigned-only visibility and rejects di
     expect(projection.body.items.map((row: any) => row.key)).toContain('card:projection-card-own:my-step');
     expect(projection.body.items.map((row: any) => row.key)).not.toContain('task:projection-task-other');
     expect(projection.body.items.map((row: any) => row.key)).not.toContain('card:projection-card-other:their-step');
+    const ownTestRows = projection.body.items.filter((row: { key: string }) => row.key.includes(':projection-'));
+    expect(openEstimateCoverage(ownTestRows)).toEqual({ total: 2, estimated: 1, unestimated: 1, minutes: 0 });
 
     const settings = server.db.getRow('settings', 'singleton')!;
     server.db.writeRow('settings', 'singleton', { ...settings.d, moduleAccess: { ...(settings.d.moduleAccess || {}), reports: { mode: 'disabled' } } }, settings.p, null);

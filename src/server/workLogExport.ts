@@ -2,7 +2,7 @@ import { WORK_LOG_EXCEL_COLUMNS, type WorkLogExcelColumn } from '../shared/workL
 import { workLogEntryTitle } from '../shared/workLogEntryTitle';
 import { workLogFieldVisible } from '../shared/workLogBatch';
 import { WORK_LOG_NO_REFERENCE, WORK_LOG_NO_REFERENCE_LABEL } from '../shared/workLogTemplates';
-import type { WorkLogReportEntry, WorkLogReportTemplate, WorkLogReviewStatus } from '../shared/workLogReport';
+import { workLogReportTotals, type WorkLogReportEntry, type WorkLogReportTemplate, type WorkLogReviewStatus } from '../shared/workLogReport';
 import { workLogWorkbook } from './workLogWorkbook';
 
 type Entry = WorkLogReportEntry & { title?: string; employeeName?: string };
@@ -32,7 +32,7 @@ function fieldValue(entry: Entry, id: string) {
   return Array.isArray(value) ? value.join('، ') : value;
 }
 
-export async function makeWorkLogExport(entries: Entry[], columns: WorkLogExcelColumn[], fields: WorkLogReportTemplate['fields'], scope: Scope, names: Names) {
+export async function makeWorkLogExport(entries: Entry[], columns: WorkLogExcelColumn[], fields: WorkLogReportTemplate['fields'], scope: Scope, names: Names, authorizedContext: readonly WorkLogReportEntry[] = entries) {
   const summary: (string | number)[][] = [
     ['مدار | تقرير سجل العمل', 'الملخص'],
     ['الفترة من', scope.from ?? 'دون حد'], ['الفترة إلى', scope.to ?? 'دون حد'],
@@ -42,11 +42,10 @@ export async function makeWorkLogExport(entries: Entry[], columns: WorkLogExcelC
   if (scope.timeFrom || scope.timeTo) summary.push(['نطاق الوقت', [scope.timeFrom, scope.timeTo].filter(Boolean).join(' – ')]);
   if (scope.q) summary.push(['البحث', scope.q]);
   summary.push([], ['إجمالي السجلات المطابقة', entries.length]);
-  const counts: Record<WorkLogReviewStatus, number> = { recorded: 0, approved: 0, pending: 0, returned: 0 };
+  const totals = workLogReportTotals(entries, authorizedContext);
   const detail = [[...columns.map(column => WORK_LOG_EXCEL_COLUMNS[column]), ...fields.map(field => field.label)]] as (string | number | undefined)[][];
   let characters = 0;
   for (const entry of [...entries].sort((a, b) => b.workDate.localeCompare(a.workDate))) {
-    counts[entry.status]++;
     const source = entry.source && sourceNames[entry.source.kind];
     const base: Record<WorkLogExcelColumn, string | undefined> = {
       date: entry.workDate, employee: entry.employeeName || names.employees.get(entry.employeeId),
@@ -59,8 +58,8 @@ export async function makeWorkLogExport(entries: Entry[], columns: WorkLogExcelC
     if (characters > MAX_EXCEL_TEXT) return null;
     detail.push(row);
   }
-  summary.push(['الإنجازات المحتسبة', counts.recorded + counts.approved],
-    ['بانتظار الاعتماد', counts.pending], ['معادة للتعديل', counts.returned]);
+  summary.push(['الإنجازات المحتسبة', totals.counted],
+    ['بانتظار الاعتماد', totals.pending], ['معادة للتعديل', totals.returned]);
   return workLogWorkbook([
     { title: 'ملخص التقرير', rows: summary, widths: [33, 46] },
     { title: 'سجل الإنجازات', rows: detail, widths: [...columns.map(column => widths[column]), ...fields.map(() => 32)], filter: true },

@@ -1,12 +1,22 @@
+import { assignedWorkOnly, taskAssigneeId } from "../shared/assignedWork";
+import type { EntityRow } from "../shared/collections";
+import { stationTimeZone } from "../shared/dates";
+import { departmentsOf, findDepartmentId } from "../shared/departments";
+import {
+	type OperationalWorkRow,
+	summarizeOperationalWork,
+	summarizeProductionStages,
+} from "../shared/operationalReports";
+import { summarizeOperationalTasks } from "../shared/operationalTaskMetrics";
+import type { EditorialTask } from "../types";
 import type { AuthContext } from "./auth";
 import type { NewsroomDatabase } from "./db";
-import type { EntityRow } from "../shared/collections";
-import { departmentsOf, findDepartmentId } from "../shared/departments";
-import { taskAssigneeId } from "../shared/assignedWork";
-import {
-	summarizeOperationalWork,
-	type OperationalWorkRow,
-} from "../shared/operationalReports";
+import { stationsOf } from "../shared/stations";
+import { cardWorkflowTrack, workflowAccess } from "../shared/workflowAccess";
+import type { WorkflowTrack } from "../shared/workflowTracks";
+import { moduleAllowed } from "./moduleAccess";
+import { stationBindingVisible } from "./policy";
+import { taskQueueAges } from "./taskQueueAgeMetrics";
 
 export function operationalReport(
 	db: NewsroomDatabase,
@@ -25,7 +35,26 @@ export function operationalReport(
 			? findDepartmentId(user, departments) || user.departmentId || ""
 			: "";
 	};
-	const rows: OperationalWorkRow[] = [];
+	const rows: (OperationalWorkRow & {
+		productionStage?: { identity: string; track: WorkflowTrack };
+	})[] = [];
+	const stations = new Set(stationsOf(settings).map((station) => station.id));
+	const legacy = {
+		view: auth.can("cards.view"),
+		manage: auth.can("cards.manage"),
+		work: auth.can("cards.work"),
+	};
+	const assignedOnly = assignedWorkOnly(auth.can);
+	const canReadTrack = (track: WorkflowTrack) =>
+		workflowAccess(auth.user, track, legacy).view;
+	const allowedStageStation = new Set(
+		[...stations].filter(
+			(station) =>
+				stationBindingVisible(auth, station, settings) &&
+				moduleAllowed(auth, "assignments", station) &&
+				moduleAllowed(auth, "reports", station),
+		),
+	);
 	for (const row of db.listCollection("tasks")) {
 		if (!row.d || row.d.deletedAt || !visible(row)) continue;
 		const task = row.d;
@@ -43,9 +72,19 @@ export function operationalReport(
 	}
 	for (const row of db.listCollection("productionCards")) {
 		if (!row.d || row.d.deletedAt || !visible(row)) continue;
+		const track = cardWorkflowTrack(row.d);
 		for (const step of row.d.steps || [])
 			rows.push({
 				id: `step:${row.id}:${step.id}`,
+				productionStage:
+					typeof step.id === "string" &&
+					!!step.id &&
+					allowedStageStation.has(step.stationId) &&
+					canReadTrack(track) &&
+					(!step.executionTrack || canReadTrack(step.executionTrack)) &&
+					(!assignedOnly || step.assigneeId === auth.user.id)
+						? { identity: JSON.stringify([row.id, step.id]), track }
+						: undefined,
 				category: `step:${step.type}`,
 				departmentId: step.departmentId || departmentFor(step.assigneeId),
 				status: step.status,
@@ -72,10 +111,65 @@ export function operationalReport(
 	);
 	return {
 		summary: summarizeOperationalWork(filtered),
+		productionStages: summarizeProductionStages(
+			filtered.flatMap((row) =>
+				row.productionStage
+					? [{ ...row.productionStage, status: row.status }]
+					: [],
+			),
+		),
 		departmentIds: [
 			...new Set(rows.map((row) => row.departmentId).filter(Boolean)),
 		],
 		categoryIds: [...new Set(rows.map((row) => row.category))],
 		complete: true as const,
+	};
+}
+
+export interface TaskOperationalFilter {
+	station: string;
+	from: string;
+	to: string;
+}
+
+/** Task-only projection for a station already selected and authorized by SyncService. */
+export function operationalTaskReport(
+	db: NewsroomDatabase,
+	project: (row: EntityRow) => EditorialTask | null,
+	{ station, from, to }: TaskOperationalFilter,
+	aggregateAllowed = false,
+) {
+	const configuredZone = stationTimeZone(
+		db.getRow("settings", "singleton")?.d.defaultTimezone,
+	);
+	const tasks = db.listCollection("tasks").flatMap((row) => {
+		// No inferred station from current assignee: transfers must not reattribute older work.
+		if (row.deleted || row.d?.stationId !== station || row.d.deletedAt)
+			return [];
+		const task = project(row);
+		return task ? [{ ...task, id: row.id }] : [];
+	});
+	const asOf = new Date().toISOString();
+	return {
+		scope: {
+			stationId: station,
+			attribution: "explicit-task-station-only" as const,
+			timeZoneSource: configuredZone
+				? ("system" as const)
+				: ("utc-fallback" as const),
+		},
+		// The report and its queue ages share one clock; exports require a matching snapshot.
+		queueAges: taskQueueAges(tasks, asOf),
+		report: summarizeOperationalTasks(tasks, {
+			asOf,
+			timeZone: configuredZone || "UTC",
+			from,
+			to,
+			complete: true,
+			historicalScope: {
+				aggregateAllowed,
+				registeredTimeZone: !!configuredZone,
+			},
+		}),
 	};
 }

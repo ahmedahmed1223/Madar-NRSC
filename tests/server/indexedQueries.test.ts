@@ -35,7 +35,7 @@ function queryPlan(sql: string, ...params: unknown[]): string {
   return rows.map((row) => row.detail).join('\n');
 }
 
-describe('indexed SQL queries (v12)', () => {
+describe('indexed SQL queries for bookings and related records', () => {
   it('uses idx_bookings_resource_window for resource booking lookups', () => {
     const plan = queryPlan(
       `SELECT * FROM entities INDEXED BY idx_bookings_resource_window WHERE collection = 'bookings' AND deleted = 0 AND json_extract(data, '$.resourceId') = ?`,

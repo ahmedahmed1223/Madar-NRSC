@@ -17,6 +17,11 @@ export interface TaskEditRecord {
   byId: string;
   byName: string;
   fields: TaskEditField[];
+  event?: import('./taskTimeline').TaskTimelineEvent;
+  sequence?: number;
+  assignedToName?: string;
+  outputs?: import('./taskTimeline').TaskOutputRef[];
+  reason?: string;
 }
 
 export function taskEditFieldLabel(field: TaskEditField) {

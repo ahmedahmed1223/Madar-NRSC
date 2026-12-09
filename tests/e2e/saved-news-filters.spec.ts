@@ -115,3 +115,57 @@ test('a failed filter save keeps its draft and offline mutations are disabled', 
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await close();
 });
+
+test('a saved news filter restores its optional columns without resetting the page-size preference', async ({ browser }) => {
+  const { page, errors } = await signIn(browser, 'editor@akhbar.tv', {
+    viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
+  });
+  const search = page.getByRole('searchbox', { name: 'البحث في الأخبار', exact: true });
+  const choices = page.getByLabel('الفلاتر المحفوظة', { exact: true });
+  const columns = page.getByRole('group', { name: 'أعمدة الأخبار الاختيارية' });
+  const category = columns.getByRole('checkbox', { name: 'القسم', exact: true });
+  const priority = columns.getByRole('checkbox', { name: 'الأولوية', exact: true });
+  const categoryHeader = page.getByRole('columnheader', { name: 'القسم', exact: true });
+  const priorityHeader = page.getByRole('columnheader', { name: 'الأولوية', exact: true });
+  const details = page.getByText('عرض القائمة: عدد النتائج والأعمدة', { exact: true });
+  const dialog = page.getByRole('dialog');
+  const save = async (name: string) => {
+    await page.getByRole('button', { name: 'حفظ الفلتر الحالي', exact: true }).click();
+    await dialog.getByLabel('اسم الفلتر', { exact: true }).fill(name);
+    await dialog.getByRole('button', { name: 'حفظ', exact: true }).click();
+    await expect(dialog).toBeHidden();
+  };
+  await openNav(page, 'الأخبار');
+  const advanced = page.locator('button[aria-controls="news-advanced-filters"]');
+  if (await advanced.getAttribute('aria-expanded') === 'false') await advanced.click();
+  await details.click();
+  await priority.uncheck();
+  await search.fill('صباح');
+  await save('عرض أعمدة الصباح');
+  await priority.check();
+  await category.uncheck();
+  await search.fill('مساء');
+  await save('عرض أعمدة المساء');
+  await page.getByLabel('نتائج الصفحة', { exact: true }).selectOption('25');
+
+  await choices.selectOption({ label: 'عرض أعمدة الصباح' });
+  await expect(search).toHaveValue('صباح');
+  await expect(category).toBeChecked();
+  await expect(priority).not.toBeChecked();
+  await expect(categoryHeader).toBeVisible();
+  await expect(priorityHeader).toHaveCount(0);
+  await choices.selectOption({ label: 'عرض أعمدة المساء' });
+  await expect(search).toHaveValue('مساء');
+  await expect(category).not.toBeChecked();
+  await expect(priority).toBeChecked();
+  await expect(categoryHeader).toHaveCount(0);
+  await expect(priorityHeader).toBeVisible();
+  await expect(page.getByLabel('نتائج الصفحة', { exact: true })).toHaveValue('25');
+
+  await page.getByRole('button', { name: 'استعادة عرض القائمة الافتراضي', exact: true }).click();
+  await expect(category).toBeChecked();
+  await expect(priority).toBeChecked();
+  await expect(choices.locator('option').filter({ hasText: /^عرض أعمدة / })).toHaveCount(2);
+  await page.context().close();
+  expect(errors).toEqual([]);
+});

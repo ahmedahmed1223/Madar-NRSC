@@ -62,12 +62,22 @@ async function copyFile(entry: FieldUpload, file: File) {
   else await copy();
 }
 
+// Distinguish a file that was never queued from a failed copy with a recoverable queue entry.
+export class FieldUploadQueueQuotaError extends Error {}
+
 export async function queueFieldFile(scope: FieldScope, file: File, placement: Pick<FieldUpload, 'folderId' | 'context' | 'destination' | 'plannedStorage'>) {
   if (!globalThis.crypto?.subtle || typeof indexedDB === 'undefined') throw new Error('هذا المتصفح لا يتيح حفظ ملفات الرفع محليًا.');
   if (!file.size || !ACCEPTED_UPLOAD_TYPES.includes(file.type)) throw new Error('اختر ملفًا غير فارغ بنوع وسائط مدعوم.');
   const entry: FieldUpload = { ...scope, ...placement, queueId: crypto.randomUUID(), name: file.name,
     mimeType: file.type, size: file.size, createdAt: new Date().toISOString(), state: 'needs-file' };
-  await addFieldUpload(entry);
+  try {
+    await addFieldUpload(entry);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'QuotaExceededError') {
+      throw new FieldUploadQueueQuotaError('Insufficient local storage for the queue entry', { cause: error });
+    }
+    throw error;
+  }
   updateAll();
   void navigator.storage?.persist?.().catch(() => {});
   await copyFile(entry, file);
@@ -195,15 +205,14 @@ export function startFieldUploads(userId: string) {
   let timer: number | undefined;
   let delay = 5_000;
   let nextAllowed = 0;
-  let scope = lastFieldScope(userId);
   let requested = false;
   const schedule = (ms: number) => {
     if (controller.signal.aborted) return;
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void run(), ms);
   };
-  async function drain(underWebLock: boolean) {
-    let candidates = (await listFieldUploads(scope!)).filter(row => row.state === 'waiting' || row.state === 'cancelled');
+  async function drain(scope: FieldScope, underWebLock: boolean) {
+    let candidates = (await listFieldUploads(scope)).filter(row => row.state === 'waiting' || row.state === 'cancelled');
     candidates = candidates.sort((a, b) => Number(b.state === 'cancelled') - Number(a.state === 'cancelled') || a.createdAt.localeCompare(b.createdAt));
     let blocked = false;
     for (const candidate of candidates) {
@@ -231,18 +240,19 @@ export function startFieldUploads(userId: string) {
     requested = false;
     let retryIn: number | undefined;
     try {
-      scope ??= await verifyFieldScope(userId, controller.signal);
+      // The same user may reconnect to a different database. An empty cached queue must
+      // not hide the active database's uploads; verify before every drain decision.
+      const scope = await verifyFieldScope(userId, controller.signal);
       const candidates = (await listFieldUploads(scope)).filter(row => row.state === 'waiting' || row.state === 'cancelled');
       if (!candidates.length) return;
-      scope = await verifyFieldScope(userId, controller.signal);
       if (navigator.locks) {
         await navigator.locks.request('madar-field-send-' + scopeName(scope),
           { ifAvailable: true }, async (lock) => {
             if (lock && !controller.signal.aborted) {
-              if (await drain(true)) retryIn = 5_000;
+              if (await drain(scope, true)) retryIn = 5_000;
             } else retryIn = 5_000;
           });
-      } else if (await drain(false)) retryIn = 5_000;
+      } else if (await drain(scope, false)) retryIn = 5_000;
       delay = 5_000;
     } catch {
       retryIn = delay;

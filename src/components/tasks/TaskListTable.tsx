@@ -1,8 +1,10 @@
+import type { TaskListDensity, TaskOptionalListColumn } from '../../services/savedTaskFilters';
+import { BulkStatusPreview } from './BulkStatusPreview';
 import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { TableColumnFilter } from '../common/TableColumnFilter';
 import { SizedTable, TableSizeGrip } from '../common/SizedTable';
 import { taskAssigneeId } from '../../shared/assignedWork';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Edit2, PanelLeftOpen, Paperclip, Trash2 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { TaskResultsPager, useTaskResultsPage, type TaskPageSize } from './TaskResultsPager';
@@ -23,12 +25,27 @@ import { customFieldsValueError, type TaskCustomFieldDef } from '../../shared/ta
 import { isTaskClosed, normalizeTaskStatus, taskOverdueMs, type TaskWorkflowRules } from '../../shared/taskWorkflow';
 import type { EditorialTask, NewsPriority, TaskStatus, User } from '../../types';
 
+type BulkEdit =
+  | { kind: 'status'; value: TaskStatus }
+  | { kind: 'priority'; value: NewsPriority }
+  | { kind: 'assignee'; value: string };
+type BulkOutcome = { id: string; status: 'saved' | 'unchanged' | 'blocked' | 'unconfirmed'; reason?: string };
+
+const bulkLabels = { status: 'تحديث الحالة', priority: 'تحديث الأولوية', assignee: 'إعادة الإسناد' } as const;
+const outcomeLabels = {
+  saved: 'تم التحديث', unchanged: 'القيمة مطبقة أصلًا', blocked: 'لم ينفّذ', unconfirmed: 'لم يؤكد الخادم التحديث',
+} as const;
+
 interface TaskListTableProps {
+  optionalColumns: readonly TaskOptionalListColumn[];
+  density: TaskListDensity;
   tasks: EditorialTask[];
   filteredTasks: EditorialTask[];
   focusId?: string | null;
   now: number;
   resetKey: string;
+  reviewUserId: string;
+  reviewStationId?: string;
   pageSize: TaskPageSize;
   onPageSize: (value: TaskPageSize) => void;
   sort: TaskSort;
@@ -60,11 +77,15 @@ interface TaskListTableProps {
 }
 
 export const TaskListTable: React.FC<TaskListTableProps> = ({
+  optionalColumns,
+  density,
   tasks,
   filteredTasks,
   focusId,
   now,
   resetKey,
+  reviewUserId,
+  reviewStationId,
   pageSize,
   onPageSize,
   sort,
@@ -94,13 +115,22 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   onDeleteTask,
   onRemoveBulkTask,
 }) => {
+  const mobileRowSpace = density === 'compact'
+    ? '@max-[54rem]/task-list:gap-y-1.5 @max-[54rem]/task-list:p-2'
+    : '@max-[54rem]/task-list:gap-y-2.5 @max-[54rem]/task-list:p-3';
+  const cellY = density === 'compact' ? '@min-[54rem]/task-list:py-1.5!' : '@min-[54rem]/task-list:py-3';
   const [selectedBulkIds, setSelectedBulkIds] = useState<Set<string>>(() => new Set());
   const [bulkStatus, setBulkStatus] = useState<TaskStatus>('IN_PROGRESS');
   const [bulkPriority, setBulkPriority] = useState<NewsPriority>('HIGH');
   const [bulkAssigneeId, setBulkAssigneeId] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [review, setReview] = useState<{ key: string; ids: string[]; status: TaskStatus } | null>(null);
 
-  useEffect(() => { setSelectedBulkIds(new Set()); }, [resetKey]);
+  const [bulkResult, setBulkResult] = useState<{ scopeKey: string; edit: BulkEdit; rows: BulkOutcome[] } | null>(null);
+  const busyUpdate = useRef(false);
+  const viewRevision = useRef(0);
+  useLayoutEffect(() => { viewRevision.current++; return () => { viewRevision.current++; }; }, [resetKey]);
+  useEffect(() => { setSelectedBulkIds(new Set()); setBulkResult(null); }, [resetKey]);
 
   const followUpRank = (task: EditorialTask) => {
     if (isTaskClosed(task.status)) return 2;
@@ -126,6 +156,8 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   const selectableVisibleTasks = visibleListTasks.filter(selectable);
   const selectableLoadedTasks = filteredTasks.filter(selectable);
   const selectedTargets = selectableLoadedTasks.filter(task => selectedBulkIds.has(task.id));
+  const reviewKey = JSON.stringify([resetKey, reviewStationId, [...selectedBulkIds].sort()]);
+  useEffect(() => setReview(null), [reviewKey]);
   const selectedOnPage = selectableVisibleTasks.filter(task => selectedBulkIds.has(task.id)).length;
 
   const updateSelection = (ids: string[], checked: boolean) => {
@@ -156,67 +188,82 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
     } finally { setBulkBusy(false); }
   };
 
-  const runBulkUpdate = async (
-    label: string,
-    buildPatch: (task: EditorialTask) => Partial<EditorialTask> | null,
-  ) => {
-    if (bulkBusy) return;
-    const targets = selectedTargets;
-    if (targets.length === 0) return;
+  const buildBulkPatch = (edit: BulkEdit, task: EditorialTask): Partial<EditorialTask> | string | null => {
+    if (edit.kind === 'priority') return task.priority === edit.value ? null : { priority: edit.value };
+    if (edit.kind === 'assignee') {
+      if (taskAssigneeId(task) === edit.value) return null;
+      const assignee = assignableUsers.find(user => user.id === edit.value);
+      return assignee ? { assigneeId: assignee.id, assigneeName: assignee.fullName, assigneeAvatar: assignee.avatarUrl }
+        : 'المسؤول المختار لم يعد متاحًا للإسناد.';
+    }
+    if (normalizeTaskStatus(task.status) === edit.value) return null;
+    if (!optionsFor(task).some(option => option.value === edit.value)) return 'الانتقال إلى الحالة المطلوبة غير متاح لهذه المهمة.';
+    if (edit.value === 'BLOCKED' && workflow?.requireBlockedReason && !task.blockedReason?.trim()) return 'يلزم تحديد سبب التعطّل.';
+    if (edit.value === 'IN_REVIEW' || edit.value === 'COMPLETED') {
+      if (workflow?.requireChecklistComplete && task.checklist?.some(item => !item.done)) return 'يلزم إكمال قائمة التحقق.';
+      if (workflow?.requireDeliverableOrNote && !task.deliveryNote?.trim() && !task.deliverables?.length) return 'يلزم إرفاق مخرج أو إدخال ملاحظة التسليم.';
+      const fieldError = customFieldsValueError(customFields, task.customFieldValues, 'complete', task.categoryId);
+      if (fieldError) return fieldError;
+    }
+    return { status: edit.value };
+  };
+
+  // Read the current authorized/filter scope before each request and after the batch,
+  // not only the rows selected at the time the button was clicked.
+  const bulkScope = useRef({ selectableLoadedTasks, buildBulkPatch, selectedBulkIds });
+  useLayoutEffect(() => {
+    bulkScope.current = { selectableLoadedTasks, buildBulkPatch, selectedBulkIds };
+  });
+  const runBulkUpdate = async (edit: BulkEdit, ids = selectedTargets.map(task => task.id), previous: BulkOutcome[] = []) => {
+    if (bulkBusy || busyUpdate.current || !ids.length) return;
+    busyUpdate.current = true;
     setBulkBusy(true);
-    let updated = 0;
-    let skipped = 0;
-    let failed = 0;
+    const revision = viewRevision.current;
+    const outcomes = new Map(previous.map(row => [row.id, row]));
     try {
-      for (const task of targets) {
-        const patch = buildPatch(task);
-        if (!patch) {
-          skipped += 1;
+      for (const id of ids) {
+        if (viewRevision.current !== revision) return;
+        const scope = bulkScope.current;
+        const task = scope.selectableLoadedTasks.find(row => row.id === id);
+        if (!task || !scope.selectedBulkIds.has(id) || dataStore.hasPendingWrite('tasks', id)) {
+          outcomes.set(id, { id, status: 'blocked', reason: 'المهمة لم تعد متاحة لهذا التحديث.' });
           continue;
         }
-        const ok = await onSaveTask({ id: task.id, ...patch });
-        if (ok !== false) updated += 1;
-        else failed += 1;
+        const patch = scope.buildBulkPatch(edit, task);
+        if (typeof patch === 'string') {
+          outcomes.set(id, { id, status: 'blocked', reason: patch });
+        } else if (!patch) {
+          outcomes.set(id, { id, status: 'unchanged' });
+        } else {
+          let confirmed = false;
+          try { confirmed = await onSaveTask({ id, ...patch }) === true; } catch { /* No confirmed change for this row. */ }
+          outcomes.set(id, { id, status: confirmed ? 'saved' : 'unconfirmed' });
+        }
       }
-      setSelectedBulkIds(new Set());
-      const parts = [`${label}: تم تحديث ${updated} من ${targets.length}`];
-      if (skipped > 0) parts.push(`تخطّي ${skipped} بسبب قواعد المسار`);
-      if (failed > 0) parts.push(`تعذر ${failed}`);
-      notify({ type: failed > 0 ? 'warning' : 'success', message: parts.join(' · ') });
+      if (viewRevision.current !== revision) return;
+      const eligible = new Set(bulkScope.current.selectableLoadedTasks.map(task => task.id));
+      setSelectedBulkIds(current => new Set([...current].filter(id => eligible.has(id) &&
+        (!outcomes.has(id) || outcomes.get(id)?.status === 'unconfirmed'))));
+      setBulkResult({ scopeKey: resetKey, edit, rows: [...outcomes.values()] });
     } finally {
+      busyUpdate.current = false;
       setBulkBusy(false);
     }
   };
 
-  const handleBulkStatus = () =>
-    void runBulkUpdate('تحديث الحالة', (task) => {
-      if (normalizeTaskStatus(task.status) === bulkStatus) return null;
-      if (!optionsFor(task).some((o) => o.value === bulkStatus)) return null;
-      if (bulkStatus === 'BLOCKED' && workflow?.requireBlockedReason && !task.blockedReason?.trim()) return null;
-      if (bulkStatus === 'IN_REVIEW' || bulkStatus === 'COMPLETED') {
-        if (workflow?.requireChecklistComplete && task.checklist?.some((c) => !c.done)) return null;
-        if (workflow?.requireDeliverableOrNote && !task.deliveryNote?.trim() && !task.deliverables?.length) return null;
-        if (customFieldsValueError(customFields, task.customFieldValues, 'complete', task.categoryId)) return null;
-      }
-      return { status: bulkStatus };
-    });
-
-  const handleBulkPriority = () =>
-    void runBulkUpdate('تحديث الأولوية', (task) =>
-      task.priority === bulkPriority ? null : { priority: bulkPriority },
-    );
-
   const handleBulkReassign = async () => {
-    const assignee = assignableUsers.find((u) => u.id === bulkAssigneeId);
+    const assignee = assignableUsers.find(user => user.id === bulkAssigneeId);
     if (!assignee || !await confirmDialog({
       title: 'إعادة إسناد المهام', message: `إسناد المهام المحددة إلى «${assignee.fullName}»؟`, confirmLabel: 'إعادة الإسناد',
     })) return;
-    void runBulkUpdate('إعادة الإسناد', (task) =>
-      (taskAssigneeId(task)) === assignee.id
-        ? null
-        : { assigneeId: assignee.id, assigneeName: assignee.fullName, assigneeAvatar: assignee.avatarUrl },
-    );
+    void runBulkUpdate({ kind: 'assignee', value: assignee.id });
   };
+
+  const resultForView = bulkResult?.scopeKey === resetKey ? bulkResult : null;
+  const readableResults = new Map((resultForView && canAssign ? tasks.filter(canManage) : []).map(task => [task.id, task.title]));
+  const outcomeRows = resultForView?.rows.filter(row => readableResults.has(row.id)) ?? [];
+  const retryIds = selectedTargets.filter(task => !dataStore.hasPendingWrite('tasks', task.id) &&
+    outcomeRows.some(row => row.id === task.id && row.status === 'unconfirmed')).map(task => task.id);
 
   return (
     <div role="region" aria-label="قائمة المهام" className="@container/task-list bg-white border border-slate-200 rounded-lg shadow-2xs">
@@ -240,7 +287,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
               aria-label="حالة جماعية"
               value={bulkStatus}
               disabled={bulkBusy}
-              onChange={(e) => setBulkStatus(e.target.value as TaskStatus)}
+              onChange={(e) => { setReview(null); setBulkStatus(e.target.value as TaskStatus); }}
               className="min-h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs"
             >
               {TASK_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -248,7 +295,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             <button
               type="button"
               disabled={bulkBusy}
-              onClick={handleBulkStatus}
+              onClick={() => setReview({ key: reviewKey, ids: selectedTargets.map(task => task.id), status: bulkStatus })}
               className="min-h-9 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
             >
               تغيير الحالة
@@ -270,7 +317,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             <button
               type="button"
               disabled={bulkBusy}
-              onClick={handleBulkPriority}
+              onClick={() => void runBulkUpdate({ kind: 'priority', value: bulkPriority })}
               className="min-h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-bold disabled:opacity-50"
             >
               تغيير الأولوية
@@ -314,6 +361,33 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
           </button>
         </div>
       )}
+      {/* A status change can remove the task from the filter without removing access to its receipt. */}
+      {review?.key === reviewKey && canAssign && <BulkStatusPreview key={review.key + review.status}
+        userId={reviewUserId} ids={review.ids} status={review.status}
+        readable={new Map(tasks.filter(task => selectedBulkIds.has(task.id) && canManage(task) &&
+          !(task as EditorialTask & { deletedAt?: string | null }).deletedAt).map(task => [task.id, task.title]))}
+        check={task => canManage(task) ? buildBulkPatch({ kind: 'status', value: review.status }, task) : 'المهمة غير متاحة لك.'}
+        onBusyChange={setBulkBusy} onClose={() => setReview(null)} />}
+      {resultForView && outcomeRows.length > 0 && (
+        <section aria-label="نتائج التحديث الجماعي للمهام" className="space-y-2 border-b border-slate-200 bg-slate-50 p-3 text-sm">
+          <p role="status" className="font-semibold text-slate-900">
+            {bulkLabels[resultForView.edit.kind]}: {outcomeRows.filter(row => row.status === 'saved').length} من {outcomeRows.length} تم تحديثها
+          </p>
+          <ul className="max-h-60 divide-y divide-slate-200 overflow-y-auto">
+            {outcomeRows.map(row => <li key={row.id} className="flex flex-wrap items-baseline gap-x-2 py-2">
+              <span className="min-w-0 break-words font-semibold text-slate-900">{readableResults.get(row.id)}</span>
+              <span className={row.status === 'unconfirmed' ? 'text-amber-800' : 'text-slate-700'}>{outcomeLabels[row.status]}{row.reason ? ': ' + row.reason : ''}</span>
+            </li>)}
+          </ul>
+          <div className="flex flex-wrap gap-2">
+            {retryIds.length > 0 && <button type="button" disabled={bulkBusy}
+              className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 font-semibold text-blue-800 disabled:opacity-50"
+              onClick={() => void runBulkUpdate(resultForView.edit, retryIds, resultForView.rows)}>إعادة محاولة غير المؤكد فقط</button>}
+            <button type="button" disabled={bulkBusy} className="min-h-11 rounded-lg px-3 font-semibold text-slate-700 disabled:opacity-50"
+              onClick={() => setBulkResult(null)}>إغلاق النتائج</button>
+          </div>
+        </section>
+      )}
       <div className="max-w-full overflow-x-auto">
       <SizedTable preference="tasks" role="table" className="workspace-dense-table @max-[54rem]/task-list:block w-full text-start text-xs">
         <thead role="rowgroup" className="@max-[54rem]/task-list:sr-only">
@@ -325,8 +399,8 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             )}
             <th role="columnheader" scope="col" className="py-3 px-4" aria-label="عنوان المهمة">عنوان المهمة<TableSizeGrip axis="column" id="title" label="عنوان المهمة" className="lg:@min-[54rem]/task-list:flex" min={160} /></th>
             <th role="columnheader" scope="col" className="py-3 px-3" aria-label="الأولوية">الأولوية<TableSizeGrip axis="column" id="priority" label="الأولوية" className="lg:@min-[54rem]/task-list:flex" /></th>
-            <th role="columnheader" scope="col" className="py-3 px-3" aria-label="المسؤول المكلف">المسؤول المكلف<TableSizeGrip axis="column" id="assignee" label="المسؤول المكلف" className="lg:@min-[54rem]/task-list:flex" /></th>
-            <th role="columnheader" scope="col" className="py-3 px-3" aria-label="تاريخ الاستحقاق">تاريخ الاستحقاق<TableSizeGrip axis="column" id="due" label="تاريخ الاستحقاق" className="lg:@min-[54rem]/task-list:flex" min={112} /></th>
+            {optionalColumns.includes('assignee') && <th role="columnheader" scope="col" className="py-3 px-3" aria-label="المسؤول المكلف">المسؤول المكلف<TableSizeGrip axis="column" id="assignee" label="المسؤول المكلف" className="lg:@min-[54rem]/task-list:flex" /></th>}
+            {optionalColumns.includes('due') && <th role="columnheader" scope="col" className="py-3 px-3" aria-label="تاريخ الاستحقاق">تاريخ الاستحقاق<TableSizeGrip axis="column" id="due" label="تاريخ الاستحقاق" className="lg:@min-[54rem]/task-list:flex" min={112} /></th>}
             <th role="columnheader" scope="col" className="py-3 px-3" aria-label="الحالة">الحالة<TableColumnFilter label="حالة المهمة" value={selectedStatus} allLabel="كل الحالات"
               options={TASK_STATUS_OPTIONS} onChange={onStatusChange} className="lg:@min-[54rem]/task-list:inline-flex" />
               <TableSizeGrip axis="column" id="status" label="الحالة" className="lg:@min-[54rem]/task-list:flex" min={112} /></th>
@@ -336,7 +410,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
         <tbody role="rowgroup" className="@max-[54rem]/task-list:block divide-y divide-slate-200">
           {filteredTasks.length === 0 && (
             <tr role="row" className="@max-[54rem]/task-list:block">
-              <td role="cell" colSpan={canAssign ? 7 : 6} className="@max-[54rem]/task-list:block py-10 px-4 text-center text-slate-500">
+              <td role="cell" colSpan={(canAssign ? 5 : 4) + optionalColumns.length} className="@max-[54rem]/task-list:block py-10 px-4 text-center text-slate-500">
                 {period !== 'ALL' ? (
                   <>
                     <p>لا مهام تطابق الفترة والفلاتر الحالية.</p>
@@ -347,14 +421,14 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
             </tr>
           )}
           {visibleListTasks.map((t) => (
-            <tr role="row" key={t.id} data-task-id={t.id} tabIndex={-1} className={`@max-[54rem]/task-list:grid @max-[54rem]/task-list:grid-cols-2 @max-[54rem]/task-list:gap-x-3 @max-[54rem]/task-list:gap-y-2.5 @max-[54rem]/task-list:p-3 hover:bg-slate-50/70 ${focusId === t.id || selectedBulkIds.has(t.id) ? 'bg-blue-50' : ''}`}>
+            <tr role="row" key={t.id} data-task-id={t.id} tabIndex={-1} className={`@max-[54rem]/task-list:grid @max-[54rem]/task-list:grid-cols-2 @max-[54rem]/task-list:gap-x-3 ${mobileRowSpace} hover:bg-slate-50/70 ${focusId === t.id || selectedBulkIds.has(t.id) ? 'bg-blue-50' : ''}`}>
               {canAssign && (
-                <td role="cell" className="@min-[54rem]/task-list:px-3 @min-[54rem]/task-list:py-3 text-center">
+                <td role="cell" className={`@min-[54rem]/task-list:px-3 ${cellY} text-center`}>
                   <SelectionCheckbox label={'تحديد المهمة: ' + t.title} checked={selectedBulkIds.has(t.id)}
                     disabled={!selectable(t) || bulkBusy} onChange={checked => updateSelection([t.id], checked)} />
                 </td>
               )}
-              <td role="cell" className="min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 @min-[54rem]/task-list:py-3 font-bold text-slate-800 wrap-anywhere">
+              <td role="cell" className={`min-w-0 @max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-4 ${cellY} font-bold text-slate-800 wrap-anywhere`}>
                 <TableSizeGrip axis="row" id={t.id} label={t.title} className="lg:@min-[54rem]/task-list:flex" />
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -385,29 +459,29 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                   {relatedChip(t)}
                 </div>
               </td>
-              <td role="cell" className="@min-[54rem]/task-list:p-3">
+              <td role="cell" className={`@min-[54rem]/task-list:px-3 ${cellY}`}>
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">الأولوية</div>
                 <Badge variant={priorityVariant(t.priority)} size="sm">
                   {priorityLabel(t.priority)}
                 </Badge>
               </td>
-              <td role="cell" className="min-w-0 @min-[54rem]/task-list:p-3 text-slate-700 wrap-anywhere">
+              {optionalColumns.includes('assignee') && <td role="cell" data-task-column="assignee" className={`min-w-0 @min-[54rem]/task-list:px-3 ${cellY} text-slate-700 wrap-anywhere`}>
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">المسؤول المكلف</div>
                 <span className="font-semibold">{assigneeOf(t)}</span>
-              </td>
-              <td role="cell" className="@max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:p-3 tabular-nums text-slate-600">
+              </td>}
+              {optionalColumns.includes('due') && <td role="cell" data-task-column="due" className={`@max-[54rem]/task-list:col-span-2 @min-[54rem]/task-list:px-3 ${cellY} tabular-nums text-slate-600`}>
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">تاريخ الاستحقاق</div>
                 <div className="flex flex-wrap items-center gap-1">
                   <span className={taskOverdueMs(t, now) ? 'text-amber-800 font-semibold' : ''}>{t.dueDate ? new Date(t.dueDate).toLocaleString(appLocale(), { ...zoneOptions(), dateStyle: 'short', timeStyle: 'short' }) : '—'}</span>
                   <OverdueBadge task={t} now={now} />
                 </div>
                 <TaskExecution task={t} now={now} />
-              </td>
-              <td role="cell" className="min-w-0 @min-[54rem]/task-list:p-3">
+              </td>}
+              <td role="cell" className={`min-w-0 @min-[54rem]/task-list:px-3 ${cellY}`}>
                 <div aria-hidden="true" className="mb-1 text-slate-500 @min-[54rem]/task-list:hidden">الحالة</div>
                 {movementControl(t)}
               </td>
-              <td role="cell" className="@max-[54rem]/task-list:self-end @min-[54rem]/task-list:px-4 @min-[54rem]/task-list:py-3 text-center">
+              <td role="cell" className={`@max-[54rem]/task-list:self-end @min-[54rem]/task-list:px-4 ${cellY} text-center`}>
                 <div className="flex items-center justify-end @min-[54rem]/task-list:justify-center gap-1">
                   <button
                     type="button"

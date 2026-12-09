@@ -9,10 +9,11 @@ import { CgBulletins } from '../components/cg/CgBulletins';
 import { CgTicker } from '../components/cg/CgTicker';
 import { navigateTo } from '../services/uiEvents';
 import { CgBroadcastCapture } from '../components/cg/CgScreenCapture';
+import { CgOperationHistory } from '../components/cg/CgOperationHistory';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 
-type Tab = CgModule | 'local';
+type Tab = CgModule | 'local' | 'history';
 
 export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
   const index = useCgQuery<CgIndex>('/api/v1/cg');
@@ -43,11 +44,12 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
 
   const modules = cgModules.filter(item => station.modules.includes(item.id) &&
     (!linked || ['read', 'edit', 'air'].includes(remote?.permissions?.[item.id] ?? 'none')));
-  const tabs = [...modules, ...(legacy ? [{ id: 'local' as const, label: 'عاجل مدار' }] : [])];
+  const tabs = [...modules, ...(legacy ? [{ id: 'local' as const, label: 'عاجل مدار' }] : []),
+    ...(station.canReadHistory ? [{ id: 'history' as const, label: 'سجل الجرافيك' }] : [])];
   const active = tabs.some(item => item.id === section) ? section : tabs[0]?.id;
   const status = active && connection?.url.startsWith('/api/v1/cg/' + encodeURIComponent(station.id) + '/' + active)
     ? connection : undefined;
-  const scope = active && active !== 'local' ? remote?.permissions?.[active] : undefined;
+  const scope = active && active !== 'local' && active !== 'history' ? remote?.permissions?.[active] : undefined;
   const canEdit = !!index.data?.canEdit && (!linked || scope === 'edit' || scope === 'air');
   const canAir = !!index.data?.canAir && station.allowAir && (!linked || scope === 'air' && remote?.airEnabled === true);
   const canCapture = !!index.data?.canCapture && !!station.captureEnabled &&
@@ -68,7 +70,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700">
-          {active && active !== 'local' && <span role="status" className="inline-flex items-center gap-1.5 font-semibold">
+          {active && active !== 'local' && active !== 'history' && <span role="status" className="inline-flex items-center gap-1.5 font-semibold">
             <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' + (status?.error ? 'bg-amber-600' : status?.checkedAt ? 'bg-emerald-600' : 'bg-slate-400')} />
             {status?.error ? 'تعذّر تحديث الاتصال بالجسر' : status?.checkedAt ? 'الاتصال بالجسر متاح' : 'جارٍ التحقق من الاتصال بالجسر…'}
           </span>}
@@ -103,6 +105,7 @@ export function CgNewsroomView({ legacy }: { legacy?: ReactNode }) {
     {active === 'urgent' && <CgUrgents key={station.id} linked={linked} {...panel} />}
     {active === 'bulletins' && <CgBulletins key={station.id} {...panel} />}
     {active === 'ticker' && <CgTicker key={station.id} {...panel} />}
+    {active === 'history' && <CgOperationHistory key={station.id} stationId={station.id} stationName={station.name} />}
     {active === 'local' && legacy}
   </section>;
 }

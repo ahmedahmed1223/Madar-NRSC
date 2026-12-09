@@ -1,6 +1,6 @@
 import React from 'react';
 import { ProductionNameField } from '../common/ProductionNameField';
-import { EPISODE_DURATION_PRESETS, episodeEndTime, episodeEndsNextDay, type EpisodeDetailsValues } from './episodeDetails';
+import { EPISODE_DURATION_PRESETS, episodeEndTime, episodeEndsNextDay, type EpisodeDetailsIssue, type EpisodeDetailsValues } from './episodeDetails';
 
 interface EpisodeDetailsFieldsProps {
   values: EpisodeDetailsValues;
@@ -10,15 +10,23 @@ interface EpisodeDetailsFieldsProps {
   /** Shown beside the title (the program picker when creating). */
   programField?: React.ReactNode;
   disabled?: boolean;
+  issue?: EpisodeDetailsIssue | null;
 }
 
 const inputClass =
-  'w-full min-h-11 px-3 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-50 disabled:text-slate-500';
+  'w-full min-h-11 px-3 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-50 disabled:text-slate-500 aria-invalid:border-rose-600';
 const labelClass = 'block text-xs font-bold text-slate-700 mb-1';
 
 /** The episode's title, numbering, air slot and crew: one set of fields for creating and editing. */
-export const EpisodeDetailsFields: React.FC<EpisodeDetailsFieldsProps> = ({ values, onChange, idPrefix = 'episode', programField, disabled }) => {
+export const EpisodeDetailsFields: React.FC<EpisodeDetailsFieldsProps> = ({ values, onChange, idPrefix = 'episode', programField, disabled, issue }) => {
   const id = (name: string) => `${idPrefix}-${name}`;
+  const errorAttributes = (field: EpisodeDetailsIssue['field']) => ({
+    'aria-invalid': issue?.field === field ? true : undefined,
+    'aria-describedby': issue?.field === field ? id(`${field}-error`) : undefined,
+  });
+  const errorMessage = (field: EpisodeDetailsIssue['field']) => issue?.field === field
+    ? <p id={id(`${field}-error`)} role="alert" className="mt-1 text-xs font-semibold text-rose-700">{issue.message}</p>
+    : null;
   const endTime = episodeEndTime(values.startTime, values.durationMinutes);
   const nextDay = episodeEndsNextDay(values.startTime, values.durationMinutes);
   return (
@@ -36,6 +44,7 @@ export const EpisodeDetailsFields: React.FC<EpisodeDetailsFieldsProps> = ({ valu
           </div>
           <input
             id={id('title-input')}
+            {...errorAttributes('title-input')}
             type="text"
             required
             value={values.title}
@@ -43,29 +52,34 @@ export const EpisodeDetailsFields: React.FC<EpisodeDetailsFieldsProps> = ({ valu
             placeholder="مثال: مستقبل الطاقة المتجددة في الشرق الأوسط"
             className={`${inputClass} font-bold`}
           />
+          {errorMessage('title-input')}
         </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div>
           <label htmlFor={id('number-input')} className={labelClass}>رقم الحلقة</label>
-          <input id={id('number-input')} type="number" min="1" inputMode="numeric" value={values.episodeNumber}
+          <input id={id('number-input')} {...errorAttributes('number-input')} type="number" min="1" inputMode="numeric" value={values.episodeNumber}
             onChange={(e) => onChange({ episodeNumber: Number(e.target.value) })} className={`${inputClass} font-mono text-center`} />
+          {errorMessage('number-input')}
         </div>
         <div>
           <label htmlFor={id('season-input')} className={labelClass}>الموسم</label>
-          <input id={id('season-input')} type="number" min="1" inputMode="numeric" value={values.seasonNumber}
+          <input id={id('season-input')} {...errorAttributes('season-input')} type="number" min="1" inputMode="numeric" value={values.seasonNumber}
             onChange={(e) => onChange({ seasonNumber: Number(e.target.value) })} className={`${inputClass} font-mono text-center`} />
+          {errorMessage('season-input')}
         </div>
         <div>
           <label htmlFor={id('start-time-input')} className={labelClass}>وقت البدء</label>
-          <input id={id('start-time-input')} type="time" required value={values.startTime}
+          <input id={id('start-time-input')} {...errorAttributes('start-time-input')} type="time" required value={values.startTime}
             onChange={(e) => onChange({ startTime: e.target.value })} className={`${inputClass} font-mono text-center`} />
+          {errorMessage('start-time-input')}
         </div>
         <div>
           <label htmlFor={id('duration-input')} className={labelClass}>المدة (دقيقة)</label>
-          <input id={id('duration-input')} type="number" min="1" max="480" inputMode="numeric" value={values.durationMinutes}
+          <input id={id('duration-input')} {...errorAttributes('duration-input')} type="number" min="1" max="480" inputMode="numeric" value={values.durationMinutes}
             onChange={(e) => onChange({ durationMinutes: Number(e.target.value) })} className={`${inputClass} font-mono text-center`} />
+          {errorMessage('duration-input')}
         </div>
       </div>
 
@@ -96,8 +110,9 @@ export const EpisodeDetailsFields: React.FC<EpisodeDetailsFieldsProps> = ({ valu
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label htmlFor={id('broadcast-date-input')} className={labelClass}>تاريخ البث المقرر</label>
-          <input id={id('broadcast-date-input')} type="date" required value={values.broadcastDate}
+          <input id={id('broadcast-date-input')} {...errorAttributes('broadcast-date-input')} type="date" required value={values.broadcastDate}
             onChange={(e) => onChange({ broadcastDate: e.target.value })} className={`${inputClass} font-mono`} />
+          {errorMessage('broadcast-date-input')}
         </div>
         <div>
           <label htmlFor={id('studio-input')} className={labelClass}>الاستوديو المخصص</label>

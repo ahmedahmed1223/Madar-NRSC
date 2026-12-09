@@ -1,4 +1,7 @@
+import { TASK_LAUNCHER_LIMIT, taskLauncherHit, type TaskLauncherHit } from "../shared/taskLauncherSearch";
+import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { syncReceiptKey, syncReceiptDigest, syncReceiptExpiration, type SyncReceipt } from './syncReceipts';
+import { cardPartialAppend, cardPartialBase, verifyCardPartialReplay } from './cardPartialReplay';
 import { stationAuditProjection } from './stationAudit';
 import { applySyncMutation, MAX_ENTITY_BYTES } from './syncMutation';
 import { isPersonalSyncOp, preparePersonalMutation, type PersonalSyncOp } from './personalSyncMutation';
@@ -7,7 +10,7 @@ import { BusinessWriteError, sessionChanged, type AccountCredentials, type Busin
 import { executeBusiness, type Operations } from './postgres/businessOperations';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
 export { MAX_ENTITY_BYTES } from './syncMutation';
-import { operationalReport } from './operationalReports';
+import { operationalReport, operationalTaskReport, type TaskOperationalFilter } from './operationalReports';
 import { collectWork } from '../shared/workload';
 import { taskCategoriesOf } from '../shared/taskCustomization';
 
@@ -113,7 +116,7 @@ export function createRevCoalescer(flush: (rev: number, collections?: Collection
 // These rows all carry working content or parent-specific broadcast state.
 
 export class SyncService {
-  constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }) {}
+  constructor(private db: NewsroomDatabase, private dataDir: string, private newsActiveDays = 0, private autoMedia?: { video: boolean }, private taskBlockedLedger = false) {}
 
   personalWorkspace(auth: AuthContext) {
     const read = (collection: 'personalTasks' | 'personalNotes') => this.db.listPrivateRecords(collection, auth.user.id)
@@ -208,6 +211,11 @@ export class SyncService {
   }
 
   private readableRow(auth: AuthContext, row: EntityRow): EntityRow {
+    if (row.c === 'notifications' && row.d && !row.deleted) {
+      // The inbox may legitimately outlive a task assignment. Only the scoped task reference may expose its current name.
+      const generic = taskNoticeSnapshot(row.d);
+      if (generic) return { ...row, d: { ...row.d, ...generic } };
+    }
     if (row.c === 'auditLogs' && row.d && !auth.can('audit.view_all')) {
       if (row.d.userId !== auth.user.id) return { ...row, d: stationAuditProjection(row.d) };
       const { ipAddress: _address, ...d } = row.d;
@@ -262,7 +270,7 @@ export class SyncService {
     if (collection === 'tasks') return matchesQuery(query, data.title, data.description, data.assigneeName, data.assignedToName, data.relatedEntityTitle);
     if (collection === 'episodes') return matchesQuery(query, data.title, data.programName, data.presenterName, data.producerName, data.studioName, String(data.episodeNumber ?? ''));
     if (collection === 'productionCards') return matchesQuery(query, data.title, data.brief, data.ownerName, data.target?.title, data.templateName, ...(data.steps || []).map((step: any) => step.assigneeName));
-    if (collection === 'requests') return matchesQuery(query, data.title, data.details, data.requesterName, data.assigneeName, data.addressedToName, data.link?.title, ...(data.lines || []).map((line: any) => line.description));
+    if (collection === 'requests') return matchesQuery(query, data.title, data.details, data.requesterName, data.assigneeName, data.addressedToName, data.link?.kind === 'episode' ? undefined : data.link?.title, ...(data.lines || []).map((line: any) => line.description));
     if (collection === 'media') return matchesQuery(query, data.title, data.fileName, data.originalName, data.description, ...(data.tags || []));
     if (collection === 'bulletins') return matchesQuery(query, data.title, data.date, data.startTime, data.kind, data.studioName, data.editorName);
     if (collection === 'bulletinStories') return matchesQuery(query, data.title, data.summary, data.body, data.slug, data.reporterName, data.writerName);
@@ -531,8 +539,42 @@ export class SyncService {
     return this.readCollectionPage(auth, collection, cursor, limit, query);
   }
 
+  /** Only task metadata already authorized for this actor may match or be returned. */
+  searchTaskLauncher(auth: AuthContext, query: string): TaskLauncherHit[] | null {
+    if (!this.canPageCollection(auth, 'tasks')) return null;
+    const hits: TaskLauncherHit[] = [];
+    for (const row of this.db.listCollection('tasks')) {
+      if (!row.d || row.deleted || row.d.deletedAt || !this.visible(auth, row)) continue;
+      const hit = taskLauncherHit(this.readableRow(auth, row).d);
+      if (hit && matchesQuery(query, hit.title, hit.assignee)) hits.push(hit);
+      if (hits.length >= TASK_LAUNCHER_LIMIT) break;
+    }
+    return hits;
+  }
+
   operationalSummary(auth: AuthContext, filters: { days: string; category: string; department: string }) {
     return operationalReport(this.db, auth, row => this.visible(auth, row), filters);
+  }
+
+  operationalTaskSummary(auth: AuthContext, filters: TaskOperationalFilter) {
+    if (!this.canPageCollection(auth, 'tasks')) return { kind: 'denied' as const };
+    const settings = this.lookup('settings', SINGLETON_ID);
+    const station = filters.station;
+    if (!stationsOf(settings).some(item => item.id === station) ||
+      !stationBindingVisible(auth, station, settings) ||
+      !moduleAllowed(auth, 'reports', station) || !moduleAllowed(auth, 'tasks', station)) {
+      return { kind: 'unavailable' as const };
+    }
+    return {
+      kind: 'report' as const,
+      data: operationalTaskReport(
+        this.db,
+        row => this.visible(auth, row) ? this.readableRow(auth, row).d : null,
+        filters,
+        // Department workload visibility uses a narrower cohort than task read visibility.
+        !assignedWorkOnly(auth.can) && auth.can('workload.view_all'),
+      ),
+    };
   }
 
   /** Complete workload rows, including archived news, projected through the same read ACL as bootstrap and scoped to workload permissions. */
@@ -659,14 +701,31 @@ export class SyncService {
     };
   }
 
+  private hasLivePartialCardReceipt(key: string) {
+    const value = this.db.getMeta(key);
+    const receipt = value ? JSON.parse(value) as SyncReceipt : undefined;
+    return receipt?.partialCard === true && receipt.expiresAt > new Date().toISOString();
+  }
+
   /**
    * Apply a batch of writes. Each op is validated and authorized independently and
    * runs in its own transaction; one rejected op never blocks the others.
    */
-  apply(auth: AuthContext, ops: SyncOp[], ip?: string, publish = true): SyncOpResult[] {
+  apply(auth: AuthContext, ops: SyncOp[], ip?: string, publish = true, sqliteTaskReceipts = false): SyncOpResult[] {
     const beforeRevision = publish ? this.db.currentRev() : 0;
     const results = ops.map((op): SyncOpResult => {
-      const result = this.applyOne(auth, op, ip);
+      // A live partial token is bound before routing: changing the collection or
+      // verb cannot move it into a path that omits receipts. New generic SQLite
+      // writes retain their existing behavior.
+      const key = sqliteTaskReceipts && (op?.op === 'upsert' || op?.op === 'delete') ? syncReceiptKey(auth.user.id, op) : undefined;
+      const receiptPath = key && (this.hasLivePartialCardReceipt(key) ||
+        (op.op === 'upsert' && (op.c === 'tasks' || cardPartialAppend(cardPartialBase(this.db, op), op))));
+      const result = receiptPath
+        ? executeBusiness(this.db, this, {
+          actor: { userId: auth.user.id, sessionId: auth.sessionId, ip },
+          command: { kind: 'sync', input: { op } },
+        }).result
+        : this.applyOne(auth, op, ip);
       if (result.ok && ['settings', 'roles', 'users'].includes(op.c)) auth = buildAuthContext(this.db, this.db.getRow('users', auth.user.id)?.d || auth.user, auth.sessionId);
       if (result.ok === false && result.current && !this.visible(auth, result.current)) {
         return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
@@ -687,9 +746,20 @@ export class SyncService {
     const stored = this.db.getMeta(key);
     const receipt = stored ? JSON.parse(stored) as SyncReceipt : undefined;
     if (receipt && receipt.expiresAt > new Date().toISOString()) {
-      if (receipt.digest !== digest) return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى محاولة الحفظ. راجع السجل ثم احفظ التعديل.' };
       const { c, id, v, p, deleted } = receipt;
-      const current = this.db.getRow(c, id, true);
+      const partialCurrent = receipt.partialCard ? this.db.getRow(c, id, true) : undefined;
+      if (receipt.partialCard && (!partialCurrent || !this.visible(auth, partialCurrent, true))) {
+        return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
+      }
+      if (receipt.digest !== digest) return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى محاولة الحفظ. راجع السجل ثم احفظ التعديل.' };
+      const current = partialCurrent ?? this.db.getRow(c, id, true);
+      const base = c === 'productionCards' ? cardPartialBase(this.db, op, current) : undefined;
+      if (receipt.partialCard || cardPartialAppend(base, op)) {
+        if (!current || !this.visible(auth, current, true)) return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
+        const partial = base ? verifyCardPartialReplay({auth,current,base,op,list:this.listData,lookup:this.lookup,visible:true}) : 'conflict';
+        if (partial === 'forbidden') return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
+        if (partial !== 'match') return { ok: false, code: 'CONFLICT', message: 'تعذّر تأكيد التسليم السابق؛ راجع أحدث نسخة.' };
+      }
       if ((!current || current.v === v) && deleted) return { ok: true, row: { c, id, v, p, deleted: true } };
       if (!current) return { ok: false, code: 'NOT_FOUND', message: 'لم يعد السجل موجودًا' };
       if (!this.visible(auth, current, true)) return { ok: false, code: 'FORBIDDEN', message: 'لا يمكن الوصول إلى هذا السجل' };
@@ -699,25 +769,33 @@ export class SyncService {
       };
     }
 
+    const partialCard = !!cardPartialAppend(cardPartialBase(this.db, op), op);
     const result = this.apply(auth, [op], ip, false)[0];
     if (result.ok) {
       const { c, id, v, p, deleted } = result.row;
-      const ack: SyncReceipt = { c, id, v, p, deleted, digest, expiresAt: syncReceiptExpiration() };
+      const ack: SyncReceipt = { c, id, v, p, deleted, digest, expiresAt: syncReceiptExpiration(), ...(partialCard && {partialCard:true}) };
       this.db.setMeta(key, JSON.stringify(ack));
     }
     return result;
   }
 
   applyFromRequest(auth: AuthContext, ops: SyncOp[], ip?: string): SyncOpResult[] | Promise<SyncOpResult[]> {
-    if (this.db.engine !== 'postgresql') return this.apply(auth, ops, ip);
+    if (this.db.engine !== 'postgresql') return this.apply(auth, ops, ip, true, true);
     if (this.pendingPrivateWrites >= 96) throw new DatabaseMaintenanceBusy('Private workspace writer is busy');
     this.pendingPrivateWrites++;
     const result = this.db.maintenance.background(async () => {
       const run = this.privateWrites.then(async () => {
         const results: SyncOpResult[] = [];
         for (const op of ops) {
-          if (isPersonalSyncOp(op)) results.push(await this.applyPersonalOperation(auth, op));
-          else results.push(await this.runBusiness(auth, { kind: 'sync', input: { op } }, ip));
+          if (isPersonalSyncOp(op)) {
+            // The private fast path cannot redeem a token already bound to a card append.
+            const key = syncReceiptKey(auth.user.id, op);
+            if (!key || !this.hasLivePartialCardReceipt(key)) {
+              results.push(await this.applyPersonalOperation(auth, op));
+              continue;
+            }
+          }
+          results.push(await this.runBusiness(auth, { kind: 'sync', input: { op } }, ip));
         }
         return results;
       });
@@ -731,7 +809,7 @@ export class SyncService {
   }
 
   async runBusiness<K extends keyof Operations>(auth: AuthContext, command: BusinessCommand<K> & { kind: K }, ip?: string): Promise<BusinessResult<K>> {
-    const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia };
+    const request = { actor: { userId: auth.user.id, sessionId: auth.sessionId, ip }, command, flags: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger };
     const output = this.db.engine === 'postgresql' ? await this.db.dispatchBusiness(request)
       : executeBusiness(this.db, this, request);
     if (output.collections.length) changeBus.emit('rev', output.revision, output.collections);
@@ -817,16 +895,21 @@ export class SyncService {
     return this.applyOne(auth, { c: collection, id, op: 'upsert', baseV, d: {} }, ip, true);
   }
 
-  private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false): SyncOpResult {
+  /** Server-side handover consent is not an outbound reassignment notification. */
+  applyHandoverTaskTransfer(issuer: AuthContext, op: SyncOp, ip?: string): SyncOpResult {
+    return this.applyOne(issuer, op, ip, false, true);
+  }
+
+  private applyOne(auth: AuthContext, op: SyncOp, ip?: string, restore = false, suppressTaskNotices = false): SyncOpResult {
     return applySyncMutation({
-      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia,
+      db: this.db, dataDir: this.dataDir, autoMedia: this.autoMedia, taskBlockedLedger: this.taskBlockedLedger,
       lookup: this.lookup, listData: this.listData,
       visible: (actor, row, includeTrash) => this.visible(actor, row, includeTrash),
       readableRow: (actor, row) => this.readableRow(actor, row),
       validateUser: (id, user) => this.validateUser(id, user),
       auditLifecycle: (collection, before, after, actor, address) => this.auditLifecycle(collection, before, after, actor, address),
       auditAdministration: (collection, before, after, actor, address) => this.auditAdministration(collection, before, after, actor, address),
-    }, auth, op, ip, restore);
+    }, auth, op, ip, restore, suppressTaskNotices);
   }
 
   private validateUser(id: string, user: any): string | null {

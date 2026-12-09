@@ -25,6 +25,11 @@ export interface TaskStatusRecord {
   status: CanonicalTaskStatus;
   at: string;
   byId: string;
+  byName?: string;
+  event?: import('./taskTimeline').TaskTimelineEvent;
+  sequence?: number;
+  assignedToName?: string;
+  outputs?: import('./taskTimeline').TaskOutputRef[];
   reason?: string;
 }
 

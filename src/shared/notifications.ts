@@ -24,6 +24,7 @@ export const NOTIFICATION_CATEGORIES = [
 
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number]['id'];
 export const NEWS_KEYWORD_NOTICE_PREFIX = 'notif-news-keyword-';
+export const RECEIPT_ESCALATION_NOTICE_PREFIX = 'receipt-escalation-';
 export const NOTIFICATION_CATEGORY_IDS = NOTIFICATION_CATEGORIES.map((c) => c.id) as NotificationCategory[];
 export const isNotificationCategory = (v: unknown): v is NotificationCategory => NOTIFICATION_CATEGORY_IDS.includes(v as NotificationCategory);
 export const categoryName = (id: string | undefined) => NOTIFICATION_CATEGORIES.find((c) => c.id === id)?.name || 'تنبيه';
@@ -31,6 +32,11 @@ export const categoryName = (id: string | undefined) => NOTIFICATION_CATEGORIES.
 /** Urgent work notices stay unread until their recipient explicitly acknowledges them. */
 export function requiresNotificationAcknowledgment(notice: { urgent?: boolean; category?: string }): boolean {
   return !!notice.urgent && ['assignment', 'request', 'bulletin'].includes(notice.category || '');
+}
+
+/** Urgent assignment receipts are recorded by the server, not by marking a notice read. */
+export function requiresAssignmentReceipt(notice: { urgent?: boolean; category?: string }): boolean {
+  return notice.urgent === true && notice.category === 'assignment';
 }
 
 export function canDeleteNotification(
@@ -57,6 +63,8 @@ export interface NotificationPrefs {
   /** Quiet hours (local HH:MM) when e-mail/push wait; urgent items still go through. */
   quietFrom?: string;
   quietTo?: string;
+  /** Defaults to skipping device alerts during quiet hours. Digest is opt-in. */
+  quietPushMode?: 'skip' | 'digest';
   updatedAt?: string;
 }
 
@@ -119,6 +127,7 @@ export function prefsError(p: any, userId: string): string | null {
     if (p.newsWatchWords.some((w: unknown) => typeof w !== 'string' || w.length > 60 || !normalizeWatchPhrase(w))) return 'كل كلمة متابعة للأخبار نص قصير (حتى 60 حرفاً)';
   }
   if (typeof p.flashAlerts !== 'boolean') return 'خيار المواد العاجلة غير صالح';
+  if (p.quietPushMode !== undefined && p.quietPushMode !== 'skip' && p.quietPushMode !== 'digest') return 'خيار تنبيهات ساعات الهدوء غير صالح';
   for (const k of ['quietFrom', 'quietTo']) if (p[k] !== undefined && p[k] !== '' && !HHMM.test(p[k])) return 'ساعات الهدوء بصيغة HH:MM';
   return null;
 }

@@ -1,3 +1,4 @@
+import { isNewsDraftRefId } from './newsWorkspace';
 import { APP_NAME } from '../shared/brand';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { shiftHandoverPath } from '../shared/shiftHandovers';
@@ -20,6 +21,7 @@ export interface RouteState {
   nav: string;
   newsId?: string | null;
   newsBreaking?: boolean;
+  newsDraftId?: string;
   episodeId?: string | null;
   episodeSegmentId?: string;
   programId?: string | null;
@@ -68,9 +70,13 @@ export function routeToPath(s: RouteState): string {
       return '/';
     case 'users':
       return s.focusId === 'sessions' ? '/users/sessions' : '/users';
-    case 'news-editor':
+    case 'news-editor': {
       if (s.newsId) return `/news/${clean(s.newsId)}`;
-      return s.newsBreaking ? '/news/new?breaking=1' : '/news/new';
+      const query = new URLSearchParams();
+      if (s.newsBreaking) query.set('breaking', '1');
+      if (isNewsDraftRefId(s.newsDraftId)) query.set('draft', s.newsDraftId);
+      return query.size ? '/news/new?' + query : '/news/new';
+    }
     case 'episodes':
       return validId(s.episodeProgramId) ? `/episodes?program=${clean(s.episodeProgramId)}` : '/episodes';
     case 'requests': {
@@ -126,7 +132,7 @@ function decodePathPart(value: string): string {
 
 /** Splits an address into the screen and optional item id ("/news/abc" → news, abc). */
 export function parsePath(address: string): {
-  view: string; id: string | null; episodeSegmentId?: string; newsBreaking?: boolean;
+  view: string; id: string | null; episodeSegmentId?: string; newsBreaking?: boolean; newsDraftId?: string;
   episodeProgramId?: string; requestSegmentId?: string; bulletinStoryId?: string; workQueue?: WorkQueue;
 } {
   const withoutHash = address.split('#', 1)[0];
@@ -142,7 +148,10 @@ export function parsePath(address: string): {
   }
   if (view === 'cg-settings' && !id) return { view: 'settings', id: 'cg' };
   if (view === 'settings' && id === 'work-log' && !rawTarget) return { view: 'work-log-settings', id: null };
-  if (view === 'news' && id === 'new' && params.get('breaking') === '1') return { view, id, newsBreaking: true };
+  if (view === 'news' && id === 'new' && !rawTarget) {
+    const draft = params.get('draft');
+    return { view, id, ...(params.get('breaking') === '1' ? { newsBreaking: true } : {}), ...(isNewsDraftRefId(draft) ? { newsDraftId: draft } : {}) };
+  }
   const episodeProgramId = params.get('program');
   if (view === 'episodes' && !id && validId(episodeProgramId)) return { view, id: null, episodeProgramId };
   const bulletinStoryId = params.get('story');
@@ -238,7 +247,7 @@ export function sameScreenAddress(current: string, target: string): boolean {
   if (current.split(/[?#]/, 1)[0] !== target.split(/[?#]/, 1)[0]) return false;
   const left = parsePath(current);
   const right = parsePath(target);
-  return left.newsBreaking === right.newsBreaking &&
+  return left.newsBreaking === right.newsBreaking && left.newsDraftId === right.newsDraftId &&
     left.workQueue === right.workQueue && left.episodeProgramId === right.episodeProgramId &&
     left.requestSegmentId === right.requestSegmentId && left.bulletinStoryId === right.bulletinStoryId;
 }

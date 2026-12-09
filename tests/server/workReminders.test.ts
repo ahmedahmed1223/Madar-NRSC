@@ -93,3 +93,54 @@ it('uses the configured station scope even for colleagues of lower rank', async 
   expect((await upsert(editor, 'tasks', 'linked-station-task', task)).ok).toBe(true);
   expect((await upsert(editor, 'productionCards', 'linked-station-queue', stationTask)).ok).toBe(true);
 });
+
+it('rechecks record-station visibility before delivering an already scheduled reminder', async () => {
+  const { db } = fixture;
+  const settings = db.getRow('settings', 'singleton')!;
+  db.writeRow('settings', settings.id, { ...settings.d, stations: [
+    { id: 'gaza', name: 'غزة', linkedIds: ['beirut'] },
+    { id: 'beirut', name: 'بيروت', linkedIds: ['gaza'] },
+  ] }, settings.p, null);
+  const recipient = db.getRow('users', 'usr-6')!;
+  db.writeRow('users', recipient.id, { ...recipient.d, stationId: 'gaza' }, recipient.p, null);
+  const admin = await loginAgent(fixture.app, 'admin@akhbar.tv');
+  const reporter = await loginAgent(fixture.app, 'reporter@akhbar.tv');
+  const save = (id: string, stationId: string) => upsert(admin, 'tasks', id, {
+    ...task, stationId, reminderOptions: { leadMinutes: 0 },
+  });
+  expect((await save('a04-hidden', 'beirut')).ok).toBe(true);
+  expect((await save('a04-visible', 'gaza')).ok).toBe(true);
+  expect(db.getRow('tasks', 'a04-hidden')?.d.stationId).toBe('beirut');
+  const refs = () => reporter.post('/api/v1/data/references').set('X-NRCS-Client', 'web')
+    .send({ collection: 'tasks', ids: ['a04-hidden', 'a04-visible'] });
+  expect((await refs()).body.rows.map((row: { id: string }) => row.id)).toEqual(['a04-hidden', 'a04-visible']);
+  const current = db.getRow('settings', 'singleton')!;
+  db.writeRow('settings', current.id, { ...current.d, moduleAccess: {
+    tasks: { mode: 'everyone', scopes: [{ stationId: 'beirut', mode: 'disabled' }] },
+  } }, current.p, null);
+  expect((await refs()).body.rows.map((row: { id: string }) => row.id)).toEqual(['a04-visible']);
+
+  expect(sendDueWorkReminders(db, new Date(dueDate))).toBe(2); // includes the processed suppression
+  expect(sendDueWorkReminders(db, new Date(dueDate))).toBe(0);
+  const sent = db.listCollection('notifications').filter(row => row.d.category === 'assignment-reminder');
+  expect(sent.map(row => [row.d.linkUrl, row.d.userId])).toEqual([['/tasks/a04-visible', recipient.id]]);
+});
+
+it('does not deliver stale queued receipts after closure, reassignment, or a later due time', () => {
+  const { db } = fixture;
+  const items = [
+    { id: 'stale-closed', ...task, status: 'COMPLETED' },
+    { id: 'stale-reassigned', ...task, assigneeId: 'usr-3' },
+    { id: 'stale-delayed', ...task, dueDate: '2030-06-12T12:00:00.000Z' },
+  ];
+  for (const item of items) {
+    db.writeRow('tasks', item.id, { ...item, reminderOptions: { leadMinutes: 0 } }, 0, null);
+    // Simulates a stale retained receipt without changing the actual scheduling path.
+    db.replaceWorkReminders('tasks', item.id, [
+      { slot: 'task', kind: 'deadline', userId: 'usr-6', fireAt: dueDate, enabled: 1 },
+    ]);
+  }
+  expect(sendDueWorkReminders(db, new Date(dueDate))).toBe(3);
+  expect(sendDueWorkReminders(db, new Date(dueDate))).toBe(0);
+  expect(db.listCollection('notifications').filter(row => row.d.category === 'assignment-reminder')).toEqual([]);
+});

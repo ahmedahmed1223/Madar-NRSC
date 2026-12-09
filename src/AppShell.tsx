@@ -14,6 +14,7 @@ import { automaticOfflineWorkspaceEnabled, offlineTabForPath, offlineWorkspacePr
   type OfflineWorkspaceReadiness } from './services/offlineWorkspacePreference';
 import { canFocus } from './shared/focus';
 import { useFieldUploadSession } from './components/media/useFieldUploadSession';
+import { syncAppBadge } from './hooks/usePWAInstall';
 import type { OfflinePersonalTab } from './components/tasks/OfflinePersonalPanel';
 
 const OfflineWorkLog = lazy(() => import('./components/tasks/OfflineWorkLog').then(module => ({ default: module.OfflineWorkLog })));
@@ -114,6 +115,14 @@ export default function AppShell() {
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const logoutPending = useRef(false);
   const retryBoot = useRef<() => void>(() => undefined);
+
+  useEffect(() => {
+    if (phase !== 'login' && phase !== 'signing-out' && phase !== 'change-password') return;
+    const clearVisibleBadge = () => { if (!document.hidden) syncAppBadge(0); };
+    clearVisibleBadge();
+    document.addEventListener('visibilitychange', clearVisibleBadge);
+    return () => document.removeEventListener('visibilitychange', clearVisibleBadge);
+  }, [phase]);
 
   const enter = useCallback(async (session: SessionInfo) => {
     if (session.mustChangePassword) {

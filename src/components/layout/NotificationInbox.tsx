@@ -2,7 +2,7 @@ import { SelectionCheckbox } from '../common/SelectionCheckbox';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bell, Check, CheckCheck, ChevronLeft, Clock, ListChecks, Settings2, Trash2, X } from 'lucide-react';
 import { appLocale, zoneOptions } from '../../shared/dateFormat';
-import { canDeleteNotification, categoryName, requiresNotificationAcknowledgment } from '../../shared/notifications';
+import { canDeleteNotification, categoryName, requiresAssignmentReceipt, requiresNotificationAcknowledgment } from '../../shared/notifications';
 import { NotificationKind } from './NotificationKind';
 import { groupNoticeTargets, type groupNotifications } from '../../shared/notificationInbox';
 import type { AppNotification } from '../../types';
@@ -12,8 +12,8 @@ import { dataStore } from '../../services/dataStore';
 import { confirmDialog } from '../../services/dialogs';
 import { isRequestClosed } from '../../shared/production';
 import { isStepOpen } from '../../shared/productionCards';
-import { taskAssigneeId } from '../../shared/assignedWork';
-import { isTaskClosed } from '../../shared/taskWorkflow';
+import { TaskNotificationPeek } from '../tasks/TaskNotificationPeek';
+import { taskNoticeSnapshot, taskNoticeTarget } from '../../shared/taskNotificationTarget';
 
 interface NotificationInboxProps {
   inbox: ReturnType<typeof groupNotifications>;
@@ -37,12 +37,7 @@ function noticeAction(path: string | null, userId: string) {
   if (!path) return null;
   const { view, id } = parsePath(path);
   if (!id) return null;
-  if (view === 'tasks') {
-    const task = apiService.getTasks().find(item => item.id === id);
-    if (task && taskAssigneeId(task) === userId && !isTaskClosed(task.status)) {
-      return { owner: task.assigneeName || task.assignedToName, dueAt: task.dueDate };
-    }
-  } else if (view === 'requests') {
+  if (view === 'requests') {
     const request = apiService.getRequests().find(item => item.id === id);
     if (request && (request.assigneeId || request.addressedToId) === userId && !isRequestClosed(request.status)) {
       return { owner: request.assigneeName || request.addressedToName, dueAt: request.dueAt };
@@ -104,7 +99,7 @@ export function NotificationInbox({
       if (!await confirmDialog({
         title: 'حذف الإشعارات',
         message: notices.length === 1
-          ? `حذف «${notices[0].title}» من صندوق إشعاراتك؟`
+          ? `حذف «${taskNoticeSnapshot(notices[0])?.title ?? notices[0].title}» من صندوق إشعاراتك؟`
           : `حذف الإشعارات المحددة من صندوقك؟ العدد ${notices.length}.`,
         confirmLabel: 'حذف',
         danger: true,
@@ -167,11 +162,11 @@ export function NotificationInbox({
   };
 
   const selectionControl = (notice: AppNotification) => managing && canDelete(notice) && (
-    <SelectionCheckbox label={'تحديد الإشعار ' + notice.title} disabled={working}
+    <SelectionCheckbox label={'تحديد الإشعار ' + (taskNoticeSnapshot(notice)?.title ?? notice.title)} disabled={working}
       checked={selected.has(notice.id)} onChange={checked => changeSelection([notice.id], checked)} />
   );
   const deleteControl = (notice: AppNotification) => managing && canDelete(notice) && (
-    <button type="button" aria-label={`حذف الإشعار ${notice.title}`} title="حذف الإشعار"
+    <button type="button" aria-label={`حذف الإشعار ${taskNoticeSnapshot(notice)?.title ?? notice.title}`} title="حذف الإشعار"
       className="grid size-11 shrink-0 place-items-center rounded-md text-rose-700 hover:bg-rose-50 focus-visible:outline-2 disabled:opacity-50"
       disabled={working} onClick={() => void deleteNotices([notice])}>
       <Trash2 className="size-4" aria-hidden="true" />
@@ -185,6 +180,16 @@ export function NotificationInbox({
   const acknowledge = async (id: string) => {
     list.current?.focus({ preventScroll: true });
     setStatus(null);
+    if (visibleNotices.some(notice => notice.id === id && requiresAssignmentReceipt(notice))) {
+      setWorking(true);
+      try {
+        await apiService.acknowledgeMyAssignmentNotice(userId, id);
+        setStatus({ text: 'أكد الخادم إقرار القراءة.' });
+      } catch (error) {
+        setStatus({ text: error instanceof Error ? error.message : 'لم يؤكد الخادم إقرار القراءة. أعد المحاولة.', error: true });
+      } finally { setWorking(false); }
+      return;
+    }
     onMarkRead(id);
     const outcome = await dataStore.awaitWrite('notifications', id);
     setStatus(outcome.ok
@@ -283,19 +288,21 @@ export function NotificationInbox({
                   const markable = !notice.isRead && notice.userId === userId;
                   const needsAck = notice.userId === userId && requiresNotificationAcknowledgment(notice);
                   const noticeTitleId = `${sectionId}-title-${notice.id}`;
-                  const action = noticeAction(path, userId);
+                  const privateTask = taskNoticeSnapshot(notice);
+                  const taskId = privateTask && notice.userId === userId ? taskNoticeTarget(path) : null;
+                  const action = privateTask ? null : noticeAction(path, userId);
                   return (
                     <li key={notice.id} className={`px-3 py-2 ${notice.isRead ? '' : 'bg-blue-50/40'}`}>
                       {index === 0 && entries.length > 1 && <p className="pb-1 text-xs font-semibold text-slate-700">إشعارات عن المادة نفسها ({entries.length})</p>}
                       <div className="flex items-center gap-2">
                         {selectionControl(notice)}
-                        {path ? <button type="button" className="flex min-h-11 sm:min-h-9 min-w-0 items-center gap-1 rounded-md text-start text-xs font-bold text-blue-700 hover:underline focus-visible:outline-2" onClick={() => {
+                        {path && !privateTask ? <button type="button" className="flex min-h-11 sm:min-h-9 min-w-0 items-center gap-1 rounded-md text-start text-xs font-bold text-blue-700 hover:underline focus-visible:outline-2" onClick={() => {
                           if (markable && !needsAck) onMarkRead(notice.id);
                           onNavigate(path);
                         }}>
                           <span id={noticeTitleId} className="min-w-0 break-words">{notice.title}</span>
                           <ChevronLeft className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        </button> : <span id={noticeTitleId} className={`min-w-0 break-words text-xs font-bold ${notice.urgent ? 'text-rose-800' : 'text-slate-800'}`}>{notice.title}</span>}
+                        </button> : <span id={noticeTitleId} className={`min-w-0 break-words text-xs font-bold ${notice.urgent ? 'text-rose-800' : 'text-slate-800'}`}>{privateTask?.title ?? notice.title}</span>}
                         <div className="ms-auto flex shrink-0 items-center gap-2">
                           {!notice.isRead && <span className="size-2 rounded-full bg-blue-600"><span className="sr-only">غير مقروء</span></span>}
                           {deleteControl(notice)}
@@ -305,7 +312,8 @@ export function NotificationInbox({
                         <NotificationKind notice={notice} />
                         {needsAck && markable && <span className="text-xs font-semibold text-rose-800">يتطلب إقرار القراءة</span>}
                       </div>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">{notice.message}</p>
+                      <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">{privateTask?.message ?? notice.message}</p>
+                      {taskId && path && <TaskNotificationPeek key={taskId} taskId={taskId} userId={userId} onOpen={() => onNavigate(path)} />}
                       {action && <p className="mt-1 break-words text-xs font-semibold text-blue-700">
                         يتطلب إجراءً{action.owner ? ` · ${action.owner}` : ''}
                         {action.dueAt && Number.isFinite(Date.parse(action.dueAt)) && <> · قبل <time dateTime={action.dueAt}>{new Date(action.dueAt).toLocaleString(appLocale(), { ...zoneOptions(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time></>}
@@ -316,7 +324,7 @@ export function NotificationInbox({
                         </time>
                         <div className="flex flex-wrap items-center gap-1">
                           {needsAck && !markable && <span className="text-xs font-semibold text-slate-700">{dataStore.hasPendingWrite('notifications', notice.id) ? 'إقرار قيد المزامنة' : 'قُرئ التنبيه'}</span>}
-                          {markable && <button type="button" aria-describedby={noticeTitleId} className={actionClass} onClick={() => {
+                          {markable && <button type="button" aria-describedby={noticeTitleId} className={actionClass} disabled={working} onClick={() => {
                             if (needsAck) { void acknowledge(notice.id); return; }
                             list.current?.focus({ preventScroll: true });
                             onMarkRead(notice.id);
@@ -339,11 +347,11 @@ export function NotificationInbox({
                 <li key={notice.id} className="flex items-center justify-between gap-2 px-4 py-1 text-xs text-slate-700">
                   {selectionControl(notice)}
                   <span className="min-w-0 flex-1 break-words">
-                    <span className="mb-1 block font-semibold">{notice.title}</span>
+                    <span className="mb-1 block font-semibold">{taskNoticeSnapshot(notice)?.title ?? notice.title}</span>
                     <NotificationKind notice={notice} />
                   </span>
                   {deleteControl(notice)}
-                  <button type="button" aria-label={`إلغاء التأجيل: ${notice.title}`} className={`${actionClass} shrink-0`} onClick={() => snooze(notice.id, false)}>إلغاء التأجيل</button>
+                  <button type="button" aria-label={`إلغاء التأجيل: ${taskNoticeSnapshot(notice)?.title ?? notice.title}`} className={`${actionClass} shrink-0`} onClick={() => snooze(notice.id, false)}>إلغاء التأجيل</button>
                 </li>
               ))}
             </ul>

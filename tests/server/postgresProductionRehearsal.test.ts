@@ -24,11 +24,12 @@ const archivedPassword = 'Madar@Recovery2026';
 const newsCount = 5_000;
 const taskCount = 2_000;
 
-function legacyFixture(db: PostgresDatabase) {
+function legacyFixture(db: PostgresDatabase, legacyVersion: number) {
+  const payloadCast = legacyVersion === 7 ? "text" : "jsonb";
   db.transaction(() => {
     db.exec(`CREATE SCHEMA "${db.schema}"`);
     db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
-    for (const [index, migration] of POSTGRES_MIGRATIONS.slice(0, 7).entries()) {
+    for (const [index, migration] of POSTGRES_MIGRATIONS.slice(0, legacyVersion).entries()) {
       db.exec(migration);
       db.query('INSERT INTO schema_migrations VALUES ($1, $2)', [index + 1, historicalDate]);
     }
@@ -37,13 +38,17 @@ function legacyFixture(db: PostgresDatabase) {
         'id', 'legacy-news-' || n, 'status', 'ARCHIVED', 'stationId', 'station-' || (n % 4),
         'title', CASE WHEN n = 1 THEN 'بروفة الأرشيف الميداني' ELSE 'خبر ميداني ' || n END,
         'body', repeat(md5(n::text) || ' أخبار ميدانية ', 25)
-      )::text, n, $2, $2 FROM generate_series(1, $1::integer) n`, [newsCount, historicalDate]);
+      )::${payloadCast}, n, $2, $2 FROM generate_series(1, $1::integer) n`, [newsCount, historicalDate]);
     db.query(`INSERT INTO entities(collection, id, data, rev, created_at, updated_at)
       SELECT 'tasks', 'legacy-task-' || n, json_build_object(
         'id', 'legacy-task-' || n, 'title', 'متابعة المواد الصحفية', 'status', 'COMPLETED',
         'stationId', 'station-' || (n % 4), 'assigneeId', 'usr-3',
         'deletedAt', CASE WHEN n = 1 THEN $2::text END
-      )::text, $3::integer + n, $2, $2 FROM generate_series(1, $1::integer) n`, [taskCount, historicalDate, newsCount]);
+      )::${payloadCast}, $3::integer + n, $2, $2 FROM generate_series(1, $1::integer) n`, [taskCount, historicalDate, newsCount]);
+    if (legacyVersion === 12) {
+      db.exec(`INSERT INTO task_blocked_ledger(version,task_id,task_version,station_id,actor_id,occurred_at)
+        VALUES (5001,'legacy-task-1',1,'station-1','usr-3','2026-06-01T09:00:00.000Z')`);
+    }
     db.query("UPDATE meta SET value = $1 WHERE key = 'rev'", [String(newsCount + taskCount)]);
   })();
 }
@@ -59,7 +64,7 @@ function testConfig(dataDir: string, schema: string, postgresUrl: string, backup
   return { ...config, backupNasDirectory: backupDir };
 }
 
-it.skipIf(!enabled)('rehearses a PostgreSQL schema upgrade and disaster recovery with an external media bundle', async () => {
+it.skipIf(!enabled).each([7, 12])('rehearses PostgreSQL schema %i upgrade and disaster recovery with an external media bundle', async legacyVersion => {
   const postgresUrl = process.env.POSTGRES_TEST_URL;
   if (!postgresUrl) throw new Error('Use a disposable PostgreSQL database via POSTGRES_TEST_URL');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'madar-rehearsal-'));
@@ -75,8 +80,10 @@ it.skipIf(!enabled)('rehearses a PostgreSQL schema upgrade and disaster recovery
     expect(inspector.query("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') AS installed").rows[0],
       'Install pg_trgm in the disposable PostgreSQL instance before running the rehearsal').toEqual({ installed: true });
     const postgresVersion = inspector.query<{ server_version: string }>('SHOW server_version').rows[0].server_version;
-    legacyFixture(inspector);
-    expect(inspector.query("SELECT pg_typeof(data)::text AS type FROM entities LIMIT 1").rows[0]).toEqual({ type: 'text' });
+    legacyFixture(inspector, legacyVersion);
+    expect(inspector.query('SELECT max(version) AS version FROM schema_migrations').rows[0]).toEqual({ version: legacyVersion });
+    expect(inspector.query("SELECT to_regclass('push_digest_queue') IS NULL AS missing").rows[0]).toEqual({ missing: true });
+    expect(inspector.query("SELECT pg_typeof(data)::text AS type FROM entities LIMIT 1").rows[0]).toEqual({ type: legacyVersion === 7 ? 'text' : 'jsonb' });
     const preUpgradeBytes = entityBytes(inspector);
     const startMigration = performance.now();
     source = new NewsroomDatabase(sourceDir, { engine: 'postgresql', schema: sourceSchema }, postgresUrl);
@@ -106,6 +113,8 @@ it.skipIf(!enabled)('rehearses a PostgreSQL schema upgrade and disaster recovery
     const recoveryPoint = new Date().toISOString();
     source.writeRow('news', 'rehearsal-newest', { id: 'rehearsal-newest', title: 'علامة استعادة ميدانية', status: 'ARCHIVED',
       content: 'اختبار البحث بعد استرجاع النسخة الكاملة', createdAt: recoveryPoint, updatedAt: recoveryPoint }, 0, null);
+    source.deferQuietPush('usr-3', 'known-deferred-notice', '2099-06-01T09:00:00.000Z');
+    expect(source.pendingQuietPushUsers(recoveryPoint)).toEqual(['usr-3']);
     const startBackup = performance.now();
     const backup = await createFullBackup(source, sourceConfig);
     const backupMs = Math.round(performance.now() - startBackup);
@@ -136,6 +145,13 @@ it.skipIf(!enabled)('rehearses a PostgreSQL schema upgrade and disaster recovery
     await recoveringAdmin.post('/api/v1/db/backups/restore').set(clientHeaders)
       .send({ fileName: backup.file.fileName, localAirEnded: true, confirmationToken: consent.body.data.token }).expect(200);
     const restoredAdmin = await loginAgent(app, adminEmail, archivedPassword);
+    expect(target.pendingQuietPushUsers(recoveryPoint)).toEqual([]);
+    const recoveryInspector = new PostgresDatabase(postgresUrl, { schema: targetSchema, acquireAppLock: false });
+    try {
+      expect(recoveryInspector.query("SELECT max(version) AS version FROM schema_migrations").rows[0]).toEqual({ version: 13 });
+      expect(recoveryInspector.query('SELECT task_id FROM task_blocked_ledger').rows)
+        .toEqual(legacyVersion === 12 ? [{ task_id: 'legacy-task-1' }] : []);
+    } finally { recoveryInspector.close(); }
     expect(target.getRow('settings', 'singleton')?.d.organizationName).toBe('مؤسسة البروفة المعزولة');
     expect(target.getRow('news', 'rehearsal-newest')?.d.updatedAt).toBe(recoveryPoint);
     expect((await target.searchNewsArchiveAsync(new Date(Date.now() + 1_000).toISOString(), 'الأرشيف الميداني', 5, 0)).items)

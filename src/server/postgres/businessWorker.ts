@@ -17,7 +17,7 @@ port.on('message', (request: PostgresWork) => {
   let reply: BusinessResponse;
   try {
     const output = 'job' in request ? executeScheduledWrites(db, request)
-      : executeBusiness(db, new SyncService(db, options.dataDir, 0, request.flags), request);
+      : executeBusiness(db, new SyncService(db, options.dataDir, 0, request.flags, request.taskBlockedLedger), request);
     reply = { ok: true, output };
   } catch (error) {
     if (error instanceof BusinessWriteError) reply = { ok: false, status: error.status, message: error.message, code: error.code };

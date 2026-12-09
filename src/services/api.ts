@@ -744,6 +744,11 @@ export class ApiService {
     await apiFetch('/api/v1/notifications/test', { method: 'POST', json: { channel } });
   }
 
+  static async testPushDevice(endpoint: string): Promise<boolean> {
+    const result = await apiFetch<{ ok: true; accepted: boolean } | null>('/api/v1/notifications/test-device', { method: 'POST', json: { endpoint } });
+    return result?.ok === true && result.accepted === true;
+  }
+
   // --- DEMO DATA ---
   static async getDemoDataInfo(): Promise<{ counts: Record<string, number>; users: { id: string; fullName: string; email: string }[]; removed: boolean }> {
     const res = await apiFetch<{ data: any }>('/api/v1/admin/demo-data');
@@ -923,6 +928,12 @@ export class ApiService {
     setStored(STORAGE_KEYS.NOTIFICATIONS, all);
   }
 
+  static async acknowledgeMyAssignmentNotice(userId: string, id: string): Promise<void> {
+    if (this.getCurrentUser().id !== userId) throw new Error('تغيّر الحساب. افتح صندوق الإشعارات من جديد.');
+    await apiFetch('/api/v1/notifications/' + encodeURIComponent(id) + '/acknowledge', { method: 'POST', json: {} });
+    if (this.getCurrentUser().id === userId) void dataStore.pull();
+  }
+
   /** Marks my unread notifications that lead to one place as read (the place was just opened). */
   static markNotificationsReadFor(linkUrl: string): void {
     const all = this.getNotifications();
@@ -1006,7 +1017,7 @@ export class ApiService {
    * Unified search (Ctrl+K): every record type, Arabic-normalised and stem aware, best match first
    * (title matches above body matches, newest first on equal relevance).
    */
-  static globalSearch(query: string): GlobalSearchResult {
+  static globalSearch(query: string, options: { includeTasks?: boolean } = {}): GlobalSearchResult {
     if (!query.trim()) {
       return { news: [], programs: [], episodes: [], guests: [], tasks: [], bulletins: [], cards: [] };
     }
@@ -1020,7 +1031,7 @@ export class ApiService {
       programs: ranked(GLOBAL_INDEX.programs, this.getPrograms() as Array<Program & { createdAt?: string }>),
       episodes: ranked(GLOBAL_INDEX.episodes, this.getEpisodes() as Array<Episode & { createdAt?: string }>),
       guests: ranked(GLOBAL_INDEX.guests, this.getGuests() as Array<Guest & { createdAt?: string }>),
-      tasks: ranked(GLOBAL_INDEX.tasks, this.getTasks() as Array<EditorialTask & { createdAt?: string }>),
+      tasks: options.includeTasks === false ? [] : ranked(GLOBAL_INDEX.tasks, this.getTasks() as Array<EditorialTask & { createdAt?: string }>),
       bulletins: ranked(GLOBAL_INDEX.bulletins, this.getBulletins()),
       cards: ranked(GLOBAL_INDEX.cards, this.getCards()),
     };
@@ -1034,7 +1045,6 @@ export class ApiService {
     this.getPrograms().forEach((p) => push(p.name, p.presenterName, p.producerName));
     this.getEpisodes().forEach((e) => push(e.title, e.programName));
     this.getGuests().forEach((g) => push(g.fullName, g.organization, g.jobTitle, g.specialty));
-    this.getTasks().forEach((t) => push(t.title));
     this.getBulletins().forEach((b) => push(b.title));
     this.getCards().forEach((c) => push(c.title, c.ownerName));
     return out;

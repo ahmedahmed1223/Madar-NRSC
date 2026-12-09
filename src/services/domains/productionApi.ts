@@ -1,3 +1,4 @@
+import { programAssignmentFields } from '../../shared/programAssignments';
 import { assignmentScope } from '../../shared/assignmentScope';
 import { COLLECTIONS, type EntityRow } from '../../shared/collections';
 import { localDateString } from '../../shared/dates';
@@ -80,6 +81,8 @@ export function createProductionApi(deps: ApiDomainDeps) {
     const currentUser = user || deps.getCurrentUser();
     const now = new Date().toISOString();
 
+    program = { ...program, ...programAssignmentFields(program) };
+
     if (program.id) {
       const idx = all.findIndex((p) => p.id === program.id);
       if (idx !== -1) {
@@ -100,10 +103,13 @@ export function createProductionApi(deps: ApiDomainDeps) {
       isExclusive: program.isExclusive,
       typeId: program.typeId || 'pt-1',
       typeName: program.typeName || 'نشرة إخبارية',
-      presenterId: program.presenterId || currentUser.id,
-      presenterName: program.presenterName || currentUser.fullName,
-      producerId: program.producerId || currentUser.id,
-      producerName: program.producerName || currentUser.fullName,
+      presenterAssignment: program.presenterAssignment,
+      producerAssignment: program.producerAssignment,
+      studioAssignment: program.studioAssignment,
+      presenterId: program.presenterAssignment ? program.presenterId ?? '' : program.presenterId || currentUser.id,
+      presenterName: program.presenterAssignment ? program.presenterName ?? '' : program.presenterName || currentUser.fullName,
+      producerId: program.producerAssignment ? program.producerId ?? '' : program.producerId || currentUser.id,
+      producerName: program.producerAssignment ? program.producerName ?? '' : program.producerName || currentUser.fullName,
       teamMembers: program.teamMembers || [currentUser.fullName],
       broadcastDays: program.broadcastDays || ['الأحد'],
       broadcastTime: program.broadcastTime || '20:00',
@@ -163,6 +169,9 @@ export function createProductionApi(deps: ApiDomainDeps) {
       }
     }
 
+    const parent = episodeData.programId ? getProgramById(episodeData.programId) : undefined;
+    const suppliedPresenter = episodeData.presenterName ?? (parent?.presenterAssignment === 'ASSIGNED' ? parent.presenterName : '');
+    const suppliedProducer = episodeData.producerName ?? (parent?.producerAssignment === 'ASSIGNED' ? parent.producerName : '');
     const newEp: Episode = {
       ...(episodeData.topics ? { topics: episodeData.topics } : {}),
       id: episodeData.id || newId('ep'),
@@ -177,10 +186,14 @@ export function createProductionApi(deps: ApiDomainDeps) {
       startTime: episodeData.startTime || '21:00',
       endTime: episodeData.endTime || '21:50',
       durationMinutes: episodeData.durationMinutes || 50,
-      presenterId: episodeData.presenterId || currentUser.id,
-      presenterName: episodeData.presenterName || currentUser.fullName,
-      producerId: episodeData.producerId || currentUser.id,
-      producerName: episodeData.producerName || currentUser.fullName,
+      presenterId: parent?.presenterAssignment
+        ? suppliedPresenter ? episodeData.presenterId ?? (suppliedPresenter === parent.presenterName ? parent.presenterId : '') : ''
+        : episodeData.presenterId || currentUser.id,
+      presenterName: parent?.presenterAssignment ? suppliedPresenter : episodeData.presenterName || currentUser.fullName,
+      producerId: parent?.producerAssignment
+        ? suppliedProducer ? episodeData.producerId ?? (suppliedProducer === parent.producerName ? parent.producerId : '') : ''
+        : episodeData.producerId || currentUser.id,
+      producerName: parent?.producerAssignment ? suppliedProducer : episodeData.producerName || currentUser.fullName,
       directorName: episodeData.directorName || '',
       studioName: episodeData.studioName || '',
       introScript: episodeData.introScript || '',

@@ -1,3 +1,5 @@
+import { BOOKING_CONFLICT_MESSAGE } from '../shared/planning';
+import { taskNoticeSnapshot } from '../shared/taskNotificationTarget';
 import { sanitizeChatInbox } from '../shared/chatInbox';
 import { chatReadsError, discardUnchangedLegacyChatReads } from '../shared/chat';
 import { recordWorkLogCompletion } from './workLogCompletions';
@@ -9,12 +11,12 @@ import { APPEND_ONLY_COLLECTIONS, COLLECTIONS, CollectionName, HISTORY_COLLECTIO
 import { changeBus } from './changeBus';
 import { buildAuthContext, type AuthContext } from './auth';
 import type { NewsroomDatabase } from './db';
-import { canRead, POLICIES, WriteKind } from './policy';
+import { canRead, POLICIES, stationBindingVisible, WriteKind } from './policy';
 import { mediaUploadIsTrashed, removeUnreferencedMediaUpload, uploadIdFromMedia } from './uploads';
 import { preparePersonalTask } from '../shared/personalTasks';
 import { sanitizeWorkSections } from '../shared/workContext';
 import { isPersonalSyncOp, preparePersonalMutation } from './personalSyncMutation';
-import { taskEditedFields } from '../shared/taskEdits';
+import { stampTaskTimeline, TASK_HISTORY_REASON_LIMIT } from '../shared/taskTimeline';
 import { normalizeTaskStatus, stampTaskWorkflow } from '../shared/taskWorkflow';
 import { captureBroadcastPlan } from './broadcastArchive';
 import { stampBulletinMediaReview } from './bulletinMediaReview';
@@ -27,8 +29,9 @@ import { assignedWorkOnly, taskAssigneeId } from '../shared/assignedWork';
 import { departmentIdOf, departmentsOf } from '../shared/departments';
 import { supportTrack } from '../shared/trackSupport';
 import { findShow } from '../shared/bulletins';
-import { alertForNewsKeywords, localStamp } from './notifications';
+import { alertForNewsKeywords } from './notifications';
 import { mergeCardChanges, stepTypesOf } from '../shared/productionCards';
+import { cardPartialBase, verifyCardPartialReplay } from './cardPartialReplay';
 import { publishMessageWorkAttachments, readableActionMessage } from './messageActions';
 import { messageActionOrigin } from '../shared/messageActions';
 import { recordOneTimeMediaUse } from './mediaUsage';
@@ -44,6 +47,11 @@ import { moduleAllowed, moduleAllowsRecord } from './moduleAccess';
 import { isTaskTrashCollection, isTrashCollection } from '../shared/trash';
 import { canRestoreTrashRecord, trashScope } from './trash';
 import { SyncReject, isPlainObject, stampRequest, stampOnAir, stampBulletinStory, stampCue, stamp, stampMessage, stampTaskContextSnapshot, stampCardContextSnapshot } from './syncStampers';
+import { enrollReceiptEscalation } from './receiptEscalation';
+import { rehearseCanonicalTaskAuditReceipt } from './taskAutomationCanonicalReceipt';
+import { rehearseCanonicalTaskOutbox } from './taskAutomationCanonicalProducerRehearsal';
+import { checkNewsStationWrite, isNewsStationBindingRehearsal, persistNewsStationBinding, prepareNewsStationCreate } from './newsStationBindingRehearsal';
+import { checkProductionStationWrite, isProductionStationBindingRehearsal, persistProductionStationBinding, prepareProductionStationCreate } from './productionStationBindingRehearsal';
 import { notifyUser, cardPeopleContext, settleCardNotifications, notifyBulletinStory, notifyMessage, notifyComment, notifyRequest, notifyNewsWorkflow, notifyDiary, notifyBooking } from './syncNotifications';
 
 const PRODUCTION_READ_BOUND = new Set<CollectionName>(['programs', 'episodes', 'bulletins', 'bulletinStories', 'onAir', 'offlineAirSessions', 'rosterPlans']);
@@ -54,6 +62,7 @@ export interface SyncMutationContext {
   db: NewsroomDatabase;
   dataDir: string;
   autoMedia?: { video: boolean };
+  taskBlockedLedger?: boolean;
   lookup: (collection: CollectionName, id: string) => any;
   listData: (collection: CollectionName) => any[];
   visible: (auth: AuthContext, row: EntityRow, includeTaskTrash?: boolean) => boolean;
@@ -64,7 +73,7 @@ export interface SyncMutationContext {
 }
 
 /** One authorized write transaction. Reads, projections and SSE stay in SyncService. */
-export function applySyncMutation(context: SyncMutationContext, auth: AuthContext, op: SyncOp, ip?: string, restore = false): SyncOpResult {
+export function applySyncMutation(context: SyncMutationContext, auth: AuthContext, op: SyncOp, ip?: string, restore = false, suppressTaskNotices = false): SyncOpResult {
     if (!isPlainObject(op) || !isCollectionName(op.c) || !['upsert', 'delete'].includes(op.op)) {
       return { ok: false, code: 'INVALID', message: 'عملية مزامنة غير صالحة' };
     }
@@ -109,6 +118,10 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         }
         if (collection === 'shiftHandovers' || collection === 'handoverReceipts') return { ok: false, code: 'FORBIDDEN', message: 'استخدم مسار تسليم الوردية المخصص' } as SyncOpResult;
         const before = current?.d ?? null;
+        const rehearseNewsStation = collection === 'news' && isNewsStationBindingRehearsal(context.db);
+        if (rehearseNewsStation) checkNewsStationWrite(context.db, auth, id, before);
+        const rehearseProductionStation = isProductionStationBindingRehearsal(context.db, collection);
+        if (rehearseProductionStation) checkProductionStationWrite(context.db, auth, collection, id, before);
         if (collection === 'notifications' && !current && op.op === 'upsert' &&
             ((typeof op.baseV === 'number' && op.baseV > 0) || context.db.getRow(collection, id, true))) {
           return { ok: false, code: 'NOT_FOUND', message: 'لم يعد التنبيه متاحاً' } as SyncOpResult;
@@ -233,7 +246,14 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           incoming = { ...incoming, customFieldValues: before.customFieldValues };
         }
         if (current && op.baseV !== undefined && op.baseV !== current.v && MERGE_COLLECTIONS.has(collection)) {
-          const base = context.db.getHistoryVersion(collection, id, op.baseV);
+          const base = cardPartialBase(context.db, op, current);
+          if (base) {
+            const partial = verifyCardPartialReplay({auth, current, base, op, list: context.listData,
+              lookup: context.lookup, visible: context.visible(auth, current)});
+            if (partial === 'match') return { ok: true, row: context.readableRow(auth, current) };
+            if (partial === 'forbidden') return { ok: false, code: 'FORBIDDEN', message: 'التسليم غير متاح بصلاحياتك الحالية' };
+            if (partial === 'conflict') return { ok: false, code: 'CONFLICT', message: 'تغيّر محتوى التسليم أو سبق استخدام معرّفه' };
+          }
           incoming = base ? mergeCardChanges(base, op.d as any, current.d) : null;
         }
         if (collection === 'bulletinStories' && current && current.v !== op.baseV) incoming = bulletinEdit?.data;
@@ -252,6 +272,12 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
 
         let after: any = { ...incoming };
         if (COLLECTIONS[collection].kind === 'list') after.id = id;
+        const productionStation = rehearseProductionStation
+          ? prepareProductionStationCreate(context.db, auth, collection, id, before, after)
+          : undefined;
+        if (productionStation) after = productionStation.row;
+        const newsStation = rehearseNewsStation ? prepareNewsStationCreate(context.db, auth, id, before, after) : undefined;
+        if (newsStation) after = newsStation.row;
         after = stamp(collection, after, auth, ip);
         if (collection === 'media') after = canonicalMediaAsset(after);
         if (collection === 'news') after = canonicalNewsItem(after);
@@ -329,11 +355,41 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           after = { ...after, editorName: editor?.fullName, createdAt: before?.createdAt ?? after.createdAt ?? new Date().toISOString() };
         }
         if (collection === 'bulletinStories' && !after.deletedAt) {
+          const introducingNews = !before || before.bulletinId !== after.bulletinId ||
+            before.newsId !== after.newsId || before.deletedAt || before.killed;
+          if (introducingNews && !after.killed && typeof after.newsId === 'string' && after.newsId) {
+            // Check in the same canonical transaction as the upsert. PostgreSQL's outer transaction
+            // takes the shared writer lock before policy/entity reads; a stale tab cannot race this check.
+            const matching = context.db.listBulletinStories(String(after.bulletinId)).filter(row =>
+              row.id !== id && !row.d.deletedAt && !row.d.killed && row.d.newsId === after.newsId);
+            if (matching.length) {
+              // The dedicated «من نشرة أخرى» picker intentionally allows distinct, referenced
+              // occurrences. An invented, inaccessible or already-copied source is not an override.
+              const source = typeof after.sourceStoryId === 'string' ? context.db.getRow('bulletinStories', after.sourceStoryId) : null;
+              const isExplicitCopy = source && source.d.bulletinId !== after.bulletinId &&
+                source.d.newsId === after.newsId && !source.d.deletedAt && !source.d.killed &&
+                context.visible(auth, source) && !matching.some(row => row.d.sourceStoryId === source.id);
+              if (!isExplicitCopy) return { ok: false, code: 'CONFLICT',
+                message: 'هذا الخبر موجود في النشرة بالفعل؛ افتح القصة الموجودة بدل إضافة نسخة جديدة.' } as SyncOpResult;
+            }
+          }
           const bulletin = context.db.getRow('bulletins', String(after.bulletinId))?.d;
           after = stampBulletinMediaReview(context.db, before, stampBulletinStory(before, after, auth, bulletin));
         }
         if (collection === 'cues') after = stampCue(before, after, auth);
         if (collection === 'notifications') {
+          if (before?.userId === auth.user.id && typeof after.isRead === 'boolean' && after.isRead !== before.isRead) {
+            const generic = taskNoticeSnapshot(before);
+            if (generic) {
+              // A client echoing the projection may update read status, not the stored private snapshot.
+              if ((after.title !== generic.title && after.title !== before.title) ||
+                  (after.message !== generic.message && after.message !== before.message)) {
+                throw new SyncReject('FORBIDDEN', 'لا يمكن تعديل نص إشعار المهمة عند تغيير حالة القراءة');
+              }
+              after.title = before.title;
+              after.message = before.message;
+            }
+          }
           const createdAt = before?.createdAt ?? (typeof after.createdAt === 'string' && Number.isFinite(Date.parse(after.createdAt)) ? after.createdAt : new Date().toISOString());
           after = {
             ...after,
@@ -465,10 +521,20 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'tasks') {
           if (!after.deletedAt) after = stampTaskContextSnapshot(context.db, before, after, auth);
           after = stampWorkDeliverables(context.db, before, after, auth);
-          const fields = before && !after.deletedAt ? taskEditedFields(before, after) : [];
-          after = { ...after, editHistory: fields.length
-            ? [...(Array.isArray(before?.editHistory) ? before.editHistory.slice(-49) : []), { at: new Date().toISOString(), byId: auth.user.id, byName: auth.user.fullName, fields }]
-            : Array.isArray(before?.editHistory) ? before.editHistory : undefined };
+          if (!after.deletedAt && after.historyReason !== undefined && (typeof after.historyReason !== 'string' || after.historyReason.trim().length > TASK_HISTORY_REASON_LIMIT)) {
+            throw new SyncReject('INVALID', 'يجب ألا يزيد سبب التعديل على 500 حرف');
+          }
+          if (after.deletedAt) {
+            delete after.historyReason;
+            after.editHistory = before?.editHistory;
+          } else {
+            const memberId = taskAssigneeId(after);
+            const member = memberId ? context.db.getRow('users', memberId)?.d : undefined;
+            after = stampTaskTimeline(before, after, {
+              id: auth.user.id, name: auth.sessionId === 'scheduler' ? 'جدولة المهام' : auth.user.fullName,
+              assigneeName: member?.fullName, now: new Date().toISOString(),
+            });
+          }
         }
         if (collection === 'news' && (before?.digitalPackage !== undefined || after.digitalPackage !== undefined)) {
           const prepared = prepareDigitalPackage(before, after, { id: auth.user.id, canApprove: auth.can('news.approve'), now: new Date().toISOString() });
@@ -541,7 +607,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           if (resource.isActive === false && (!before || before.resourceId !== after.resourceId)) throw new SyncReject('INVALID', `${resource.name} خارج الخدمة حالياً`);
           const clash = context.db.listBookingConflicts(after)[0]?.d;
           if (clash) {
-            throw new SyncReject('INVALID', `${resource.name} محجوز في هذا الوقت: «${clash.title}» (${localStamp(clash.start)}–${localStamp(clash.end, false)}) باسم ${clash.bookedByName || 'زميل'}`);
+            throw new SyncReject('INVALID', BOOKING_CONFLICT_MESSAGE);
           }
         }
         if (collection === 'diary' && !after.deletedAt && (after.assigneeIds || []).length) {
@@ -591,6 +657,28 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         const row = context.db.writeRow(collection, id, after, position, auth.user.id);
+        if (newsStation?.binding) persistNewsStationBinding(context.db, id, newsStation.binding);
+        if (rehearseProductionStation && productionStation?.binding) {
+          persistProductionStationBinding(context.db, collection, id, productionStation.binding);
+        }
+        if (context.taskBlockedLedger && collection === 'tasks' && !restore && before && !before.deletedAt &&
+            !row.d.deletedAt && normalizeTaskStatus(before.status) !== 'BLOCKED' && row.d.status === 'BLOCKED') {
+          const stationId = row.d.stationId;
+          const settings = context.db.getRow('settings', SINGLETON_ID)?.d;
+          // Legacy unbound tasks and station rebinds have no unambiguous event scope.
+          if (typeof stationId === 'string' && stationId === before.stationId &&
+              stationsOf(settings).some(station => station.id === stationId) &&
+              stationBindingVisible(auth, stationId, settings) && moduleAllowed(auth, 'tasks', stationId)) {
+            const session = context.db.getSession(auth.sessionId, true);
+            const now = new Date().toISOString();
+            if (session?.userId === auth.user.id && session.expiresAt > now) {
+              context.db.recordTaskBlockedTransition(row, stationId, auth.user.id, now);
+              // A scoped A06 rehearsal uses explicit post-commit drain, never the alternate A03 inline effect.
+              if (!rehearseCanonicalTaskOutbox(context.db, auth, row, stationId))
+                rehearseCanonicalTaskAuditReceipt(context.db, auth, row, stationId);
+            }
+          }
+        }
         if (collection === 'media' && !before && id.startsWith('field-upl-')) notifyFieldMedia(context, auth, row.d);
         if (collection === 'tasks' || collection === 'productionCards') recordWorkLogCompletion(context.db, collection, row.d);
         // A rebind can remove a previously visible record (and a resource's bookings)
@@ -603,7 +691,9 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
         if (collection === 'news' || collection === 'requests' || collection === 'productionCards') {
           publishMessageWorkAttachments(context.db, collection, id, before, row.d, auth);
         }
-        if (collection === 'productionCards' || (collection === 'tasks' && (before?.reminderOptions || after.reminderOptions))) {
+        if (collection === 'tasks' && suppressTaskNotices) {
+          updateWorkReminders(context.db, collection, id, null);
+        } else if (collection === 'productionCards' || (collection === 'tasks' && (before?.reminderOptions || after.reminderOptions))) {
           updateWorkReminders(context.db, collection, id, after.deletedAt ? null : row.d);
         }
         if (collection === 'requests' && !after.deletedAt) notifyRequest(context.db, before, after, auth);
@@ -614,7 +704,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           }
         }
         if (collection === 'productionCards' && after.deletedAt && !before?.deletedAt) settleCardNotifications(context.db, id);
-        if (collection === 'tasks' && !after.deletedAt) {
+        if (collection === 'tasks' && !after.deletedAt && !suppressTaskNotices) {
           const assignee = taskAssigneeId(after);
           const assigned = assignee && assignee !== taskAssigneeId(before);
           const deadline = before && after.dueDate !== before.dueDate;
@@ -623,7 +713,15 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
           const recipients = new Set<string>();
           if ((assigned || deadline) && assignee) recipients.add(assignee);
           if (status && after.creatorId) recipients.add(after.creatorId);
-          for (const uid of recipients) if (uid !== auth.user.id) notifyUser(context.db, uid, assigned ? 'مهمة تحريرية جديدة مسندة إليك' : `تحديث التكليف: ${after.title}`, `${after.title} — ${after.status}`, `/tasks/${after.id}`, 'assignment', false, auth.user.id);
+          const urgent = ['URGENT', 'CRITICAL'].includes(after.priority);
+          const raisedUrgency = Boolean(before && urgent && !['URGENT', 'CRITICAL'].includes(before.priority));
+          if (raisedUrgency && assignee && !['DONE', 'COMPLETED', 'CANCELLED'].includes(nextStatus)) recipients.add(assignee);
+          for (const uid of recipients) {
+            if (uid === auth.user.id) continue;
+            const urgentAssignment = uid === assignee && urgent && Boolean(assigned || raisedUrgency);
+            const noticeId = notifyUser(context.db, uid, assigned ? 'مهمة تحريرية جديدة مسندة إليك' : `تحديث التكليف: ${after.title}`, `${after.title} — ${after.status}`, `/tasks/${after.id}`, 'assignment', urgentAssignment, auth.user.id);
+            if (urgentAssignment && noticeId) enrollReceiptEscalation(context.db, 'assignment', row, uid, noticeId);
+          }
         }
         if (collection === 'comments' && !before && !after.deletedAt) notifyComment(context.db, after, auth);
         if (collection === 'messages' && !before) notifyMessage(context.db, after);
@@ -673,7 +771,7 @@ export function applySyncMutation(context: SyncMutationContext, auth: AuthContex
             changeBus.emit('session-revoked', { userId: id });
           }
         }
-        return { ok: true, row } as SyncOpResult;
+        return { ok: true, row: collection === 'notifications' ? context.readableRow(auth, row) : row } as SyncOpResult;
       });
     } catch (err: any) {
       if (err instanceof SyncReject) return { ok: false, code: err.code, message: err.message, current: context.db.getRow(collection, id) };

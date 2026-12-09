@@ -17,10 +17,15 @@ export interface ShiftHandover extends HandoverDraftInput {
   authorId: string; authorName: string; createdAt: string; updatedAt: string;
   state: 'DRAFT' | 'PUBLISHED'; publishedAt?: string; lastRemindedAt?: string;
 }
+export type HandoverOpenStatus = 'TODO' | 'IN_PROGRESS' | 'BLOCKED' | 'IN_REVIEW';
+export const handoverOpenStatusLabel: Record<HandoverOpenStatus, string> = {
+  TODO: 'لم يبدأ', IN_PROGRESS: 'قيد التنفيذ', BLOCKED: 'متعطل', IN_REVIEW: 'بانتظار المراجعة',
+};
 export interface HandoverWorkSummary {
   open: boolean;
   openSteps: number;
   openWork: string[];
+  openWorkDetails?: { title: string; status: HandoverOpenStatus }[];
   completedWork?: string[];
   attachments?: { id: string; name: string; url: string }[];
   latestUpdate?: string;

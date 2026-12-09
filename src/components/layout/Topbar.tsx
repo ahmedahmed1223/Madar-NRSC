@@ -1,3 +1,4 @@
+import { taskNoticeSnapshot } from '../../shared/taskNotificationTarget';
 import { canRequestBreaking } from '../../shared/newsWorkflow';
 import { TopbarClock } from './TopbarClock';
 import { Avatar } from '../common/Avatar';
@@ -62,6 +63,7 @@ interface TopbarProps {
   onOpenSearch?: () => void;
   onOpenCommandPalette?: () => void;
   onOpenShortcuts?: () => void;
+  keyboardHelpLabel?: string;
   onCreateNews?: () => void;
   onCreateProgram?: () => void;
   onCreateEpisode?: () => void;
@@ -84,6 +86,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   onOpenSearch,
   onOpenCommandPalette,
   onOpenShortcuts,
+  keyboardHelpLabel = '?',
   onCreateNews,
   onCreateProgram,
   onCreateEpisode,
@@ -140,12 +143,18 @@ export const Topbar: React.FC<TopbarProps> = ({
       const ordinary = worth.filter((n) => !n.urgent);
       if (ordinary.length > 3) notify({ type: 'info', title: `${ordinary.length} إشعارات جديدة`, message: 'افتح الجرس لقراءتها.' });
       worth.filter((n) => n.urgent || ordinary.length <= 3).forEach((n) => {
+        const taskOnly = taskNoticeSnapshot(n);
         notify({
           type: n.urgent ? 'warning' : 'info',
-          title: n.title,
-          message: n.message,
+          title: taskOnly?.title ?? n.title,
+          message: taskOnly?.message ?? n.message,
           duration: n.urgent ? 12000 : 7000,
-          action: pathFor(n) ? {
+          action: taskOnly ? {
+            label: 'الإشعارات',
+            run: () => {
+              if (currentUserRef.current.id === userId && ApiService.getCurrentUser().id === userId) navigateRef.current?.('/alerts');
+            },
+          } : pathFor(n) ? {
             label: 'فتح',
             run: () => {
               const path = pathFor(n);
@@ -198,8 +207,11 @@ export const Topbar: React.FC<TopbarProps> = ({
 
   const { unreadCount, unreadUrgent } = inbox;
   useEffect(() => {
-    syncAppBadge(unreadCount);
-  }, [unreadCount]);
+    const syncVisibleBadge = () => { if (!document.hidden) syncAppBadge(unreadCount); };
+    syncVisibleBadge();
+    document.addEventListener('visibilitychange', syncVisibleBadge);
+    return () => document.removeEventListener('visibilitychange', syncVisibleBadge);
+  }, [userId, unreadCount]);
   const closeInbox = () => {
     setIsNotifOpen(false);
     bellButton.current?.focus();
@@ -424,7 +436,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             type="button"
             onClick={onOpenShortcuts}
             className="hidden 2xl:flex p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors border border-transparent hover:border-slate-200"
-            title="اختصارات لوحة المفاتيح (?)"
+            title={`اختصارات لوحة المفاتيح (${keyboardHelpLabel})`}
             aria-label="اختصارات لوحة المفاتيح"
           >
             <Keyboard className="w-5 h-5" />

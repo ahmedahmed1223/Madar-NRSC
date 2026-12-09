@@ -1,17 +1,16 @@
-import { appLocale, zoneOptions } from '../../shared/dateFormat';
+import { appLocale } from '../../shared/dateFormat';
 import React, { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CalendarPlus, CheckCircle2 } from 'lucide-react';
 import type { User } from '../../types';
+import { apiFetch } from '../../services/http';
 import { apiService } from '../../services/api';
 import { dataStore } from '../../services/dataStore';
 import { notify } from '../../services/notify';
 import { FormPage } from '../common/FormPage';
 import { fromLocalInputValue, toLocalInputValue } from '../../shared/dates';
 import { newId } from '../../shared/ids';
-import { Booking, BookingLink, bookingConflicts, BOOKING_STATUSES, RESOURCE_KINDS, resourceKindName, type ResourceKind } from '../../shared/planning';
+import { Booking, BookingLink, BOOKING_CONFLICT_MESSAGE, type BookingSuggestion, bookingConflicts, BOOKING_STATUSES, RESOURCE_KINDS, resourceKindName, type ResourceKind } from '../../shared/planning';
 import { stationName, stationsArchiveOf, stationsOf } from '../../shared/stations';
-
-const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString(appLocale(), { ...zoneOptions(), hour: '2-digit', minute: '2-digit' });
 
 interface BookingFormProps {
   isOpen: boolean;
@@ -46,16 +45,25 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
   const [bookingId] = useState(() => booking?.id || newId('bkg'));
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
+  const [chosen, setChosen] = useState<Extract<BookingSuggestion, { kind: 'suggested' }> | null>(null);
+  const [suggestion, setSuggestion] = useState<{ key: string; data?: BookingSuggestion; error?: boolean }>({ key: '' });
   const savingRef = useRef(false);
   const link: BookingLink | undefined = booking?.link;
   const changeSlot = (setValue: (value: string) => void, value: string) => {
     setValue(value);
+    if (setValue === setResourceId) setChosen(null);
+    setSuggestion({ key: '' });
+    setSaveMessage('');
     if (reconfirmOnReschedule && booking?.id && status === 'CONFIRMED') setStatus('TENTATIVE');
   };
 
+  // An unchanged local field may refer to either occurrence of a repeated DST hour.
+  // Keep the exact instant selected in the ruler or saved on an existing booking.
+  const toInstant = (value: string, original?: string) =>
+    original && value === toLocalInputValue(original) ? original : fromLocalInputValue(value);
   const draft = useMemo(
-    () => ({ id: bookingId, resourceId, start: fromLocalInputValue(start), end: fromLocalInputValue(end), status }),
-    [bookingId, resourceId, start, end, status]
+    () => ({ id: bookingId, resourceId, start: toInstant(start, chosen?.start ?? booking?.start), end: toInstant(end, chosen?.end ?? booking?.end), status }),
+    [bookingId, resourceId, start, end, status, chosen, booking?.start, booking?.end]
   );
   const validTimes = !!draft.start && !!draft.end && Date.parse(draft.end) > Date.parse(draft.start);
   const clashes = validTimes ? bookingConflicts(draft as Booking, apiService.getBookings()) : [];
@@ -64,6 +72,31 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
   const alternatives = clashes.length
     ? resources.filter((r) => r.id !== resourceId && r.kind === kind && !bookingConflicts({ ...draft, resourceId: r.id } as Booking, apiService.getBookings()).length)
     : [];
+
+  const suggestionKey = JSON.stringify([draft.resourceId, draft.start, draft.end, status]);
+  const showSuggestion = !booking?.id && !!resources.find(r => r.id === resourceId)?.stationId && validTimes &&
+    (clashes.length > 0 || saveMessage === BOOKING_CONFLICT_MESSAGE);
+  const currentSuggestion = suggestion.key === suggestionKey && showSuggestion ? suggestion : null;
+  const requestSuggestion = async () => {
+    setSuggestion({ key: suggestionKey });
+    try {
+      const query = new URLSearchParams({ resourceId, start: draft.start, end: draft.end });
+      const { data } = await apiFetch<{ data: BookingSuggestion }>(`/api/v1/planning/booking-suggestion?${query}`);
+      setSuggestion(current => current.key === suggestionKey ? { key: suggestionKey, data } : current);
+    } catch {
+      setSuggestion(current => current.key === suggestionKey ? { key: suggestionKey, error: true } : current);
+    }
+  };
+  const applySuggestion = (data: Extract<BookingSuggestion, { kind: 'suggested' }>) => {
+    setChosen(data);
+    setStart(toLocalInputValue(data.start));
+    setEnd(toLocalInputValue(data.end));
+    setSuggestion({ key: '' });
+    setSaveMessage('');
+  };
+  const displaySuggestedTime = (instant: string, timeZone: string) => new Date(instant).toLocaleString(appLocale(), {
+    timeZone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset',
+  });
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,11 +212,6 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
               <p className="font-bold flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4" /> تعارض: المورد محجوز في هذا الوقت
               </p>
-              {clashes.map((c) => (
-                <p key={c.id}>
-                  «{c.title}» {fmtTime(c.start)}–{fmtTime(c.end)} — {c.bookedByName}
-                </p>
-              ))}
               {alternatives.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   <span>متاح بدلاً منه:</span>
@@ -200,6 +228,33 @@ export const BookingForm: React.FC<BookingFormProps> = ({ isOpen, onClose, curre
               <CheckCircle2 className="w-4 h-4" /> {resourceKindName(kind)} متاح في هذا الوقت
             </p>
           )}
+
+          {showSuggestion && (
+            <div className="space-y-1.5 text-xs">
+              <button type="button" disabled={!!currentSuggestion && !currentSuggestion.data && !currentSuggestion.error} onClick={requestSuggestion} className="rounded-lg border px-3 py-1.5 font-bold">
+                اقترح موعدًا آخر للمورد نفسه
+              </button>
+              {currentSuggestion?.data?.kind === 'suggested' ? (
+                <div role="status">
+                  <p>وقت مقترح حسب توقيت النظام ({currentSuggestion.data.timeZone})، غير محجوز:</p>
+                  <p><bdi>{displaySuggestedTime(currentSuggestion.data.start, currentSuggestion.data.timeZone)}</bdi> إلى <bdi>{displaySuggestedTime(currentSuggestion.data.end, currentSuggestion.data.timeZone)}</bdi></p>
+                  <button type="button" onClick={() => {
+                    const data = currentSuggestion.data;
+                    if (data?.kind === 'suggested') applySuggestion(data);
+                  }} className="mt-1 rounded-lg border px-3 py-1.5 font-bold">استخدم الوقت في النموذج</button>
+                </div>
+              ) : currentSuggestion && (
+                <p role="status">{currentSuggestion.error || currentSuggestion.data?.kind === 'unknown'
+                  ? 'تعذّر التحقق من موعد بديل.'
+                  : currentSuggestion.data?.kind === 'noWindow'
+                    ? 'لا يوجد وقت بديل ضمن ٤٨ ساعة.'
+                    : currentSuggestion.data?.kind === 'noConflict'
+                      ? 'لم يعد هناك تعارض في الوقت المحدد.'
+                      : 'جارٍ التحقق من الوقت…'}</p>
+              )}
+            </div>
+          )}
+          {chosen && <p role="status" className="text-xs">تم ملء الوقت المقترح فقط. لن يُحجز إلا بالحفظ وموافقة الخادم.</p>}
 
           <div className="flex justify-end gap-2">
             <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">

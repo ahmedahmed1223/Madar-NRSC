@@ -25,6 +25,7 @@ import { stationsOf, stationName } from '../shared/stations';
 import { departmentIdOf, departmentName, departmentHead, departmentsOf } from '../shared/departments';
 import { DeptRequest, isRequestClosed, isVideoReady, requestStatusName, requestTypeOf } from '../shared/production';
 import { RequestFormPage } from '../components/requests/RequestFormPage';
+import { RequestEpisodeReference } from '../components/requests/RequestEpisodeReference';
 import { MediaPicker } from '../components/media/MediaPicker';
 import { MediaEditRanges } from '../components/media/MediaEditorialPanel';
 import { MessageOriginLabel } from '../components/messages/MessageOriginLabel';
@@ -75,6 +76,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
   const canSeeMedia = RbacService.hasPermission(currentUser, 'media.view') && RbacService.canOpenScreen(currentUser, 'media');
   const canSeeNews = RbacService.hasPermission(currentUser, 'news.view') && RbacService.canOpenScreen(currentUser, 'news');
   const canSeeEpisodes = RbacService.canOpenScreen(currentUser, 'episode-workspace') && (RbacService.hasPermission(currentUser, 'programs.view') || RbacService.hasPermission(currentUser, 'rundown.view'));
+  const canOpenExactEpisode = RbacService.canOpenScreen(currentUser, 'episode-workspace');
   const { isOnline } = useOnlineStatus();
   const settings = apiService.getSettings();
   const departments = departmentsOf(settings);
@@ -219,11 +221,11 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
     && inDayRange(r.createdAt, from, to)
     && (!urgentOnly || r.priority === 'URGENT')
     && (!overdueOnly || (!isRequestClosed(r.status) && !!r.dueAt && Date.parse(r.dueAt) < Date.now()))
-    && matchesQuery(query, r.title, r.details, r.requesterName, r.assigneeName, r.addressedToName, r.link?.title, r.lines || []);
+    && matchesQuery(query, r.title, r.details, r.requesterName, r.assigneeName, r.addressedToName, r.link?.kind === 'episode' ? undefined : r.link?.title, r.lines || []);
   const deliveryList = delivery.filter(matchesFilters);
   if (order !== 'recommended') deliveryList.sort((a, b) => requestOrder(order, a, b));
   const list = focusedRequest ? [focusedRequest] : listTab === 'DELIVERY' ? deliveryList : requests
-      .filter(r => !focusSegmentId || r.link?.segmentId === focusSegmentId)
+      .filter(r => !focusSegmentId || r.link?.kind === 'segment' && r.link.segmentId === focusSegmentId)
       .filter(r => listTab === 'ALL' || (listTab === 'INBOX' ? (supportTrack(r.type) ? handlesSupport(r, currentUser) : r.departmentId === (canBrowseTeams ? dept : myDept)) : r.requesterId === currentUser.id))
       .filter((r) => !!focusSegmentId || showClosed || pendingIds.has(r.id) || !isRequestClosed(r.status))
       .filter(r => !!focusSegmentId || matchesFilters(r))
@@ -242,7 +244,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
       {referenceError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><span>{referenceError}</span><button type="button" onClick={() => setReferenceAttempt(value => value + 1)} className="min-h-11 rounded-lg border border-amber-400 bg-white px-3 font-semibold">إعادة المحاولة</button></div>}
       {focusId && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700"><span>{focusedRequest ? 'الطلب المحدد' : 'العنصر المطلوب غير متاح؛ يمكنك متابعة العمل من القائمة.'}</span><button type="button" onClick={onClearFocus} className="min-h-11 px-3 inline-flex items-center gap-2 text-blue-700"><X className="w-4 h-4" />عرض جميع الطلبات</button></div>}
       {focusSegmentId && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-2 text-sm text-slate-700">
-        <span>طلبات الفقرة: {requests.find(r => r.link?.segmentId === focusSegmentId)?.link?.title || 'الفقرة المحددة'}</span>
+        <span>طلبات الفقرة: {requests.find(r => r.link?.kind === 'segment' && r.link.segmentId === focusSegmentId)?.link?.title || 'الفقرة المحددة'}</span>
         <button type="button" onClick={onClearFocus} className="min-h-11 px-3 flex items-center gap-2 text-blue-700"><X className="w-4 h-4" />عرض جميع الطلبات</button>
       </div>}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
@@ -367,7 +369,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
           const overdue = dueAt && !isRequestClosed(r.status) && Date.parse(dueAt) < Date.now();
           const link = r.link;
           const linkedNews = link?.kind === 'news' && link.newsId && ENTITY_ID_PATTERN.test(link.newsId) ? newsById.get(link.newsId) : undefined;
-          const linkedEpisode = link?.episodeId && ENTITY_ID_PATTERN.test(link.episodeId) ? episodesById.get(link.episodeId) : undefined;
+          const linkedEpisode = link?.kind === 'segment' && link.episodeId && ENTITY_ID_PATTERN.test(link.episodeId) ? episodesById.get(link.episodeId) : undefined;
           const canOpenEpisode = linkedEpisode && (link?.kind !== 'segment' || linkedEpisode.rundown?.some(segment => segment.id === link.segmentId));
           const resultMedia = !pendingWrite && r.resultMediaId ? mediaById.get(r.resultMediaId) : undefined;
           const nextAction = pendingWrite ? 'بانتظار استلام الخادم للتغيير' :
@@ -422,7 +424,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({ currentUser, onOpenN
                 {r.addressedToName && !r.assigneeName && <span className="font-bold text-violet-700">موجّه إلى: {r.addressedToName}</span>}
                 {r.assigneeName && !pendingWrite && <span>{r.status === 'OPEN' ? 'آخر مستلم' : 'تولّى الطلب'}: {r.assigneeName}</span>}
                 {dueAt ? <span>مطلوب قبل: <time dateTime={dueAt}>{when(dueAt)}</time></span> : !isRequestClosed(r.status) && <span>موعد التسليم غير محدد</span>}
-                {link && (linkedNews || canOpenEpisode ? (
+                {link?.kind === 'episode' ? <RequestEpisodeReference userId={currentUser.id}
+                  episodeId={link.episodeId} canOpen={canOpenExactEpisode} onOpen={onOpenEpisode} />
+                : link && (linkedNews || canOpenEpisode ? (
                   <button
                     type="button"
                     onClick={() => { if (linkedNews) onOpenNews(linkedNews.id); else if (linkedEpisode) onOpenEpisode(linkedEpisode.id, link.kind === 'segment' ? link.segmentId : undefined); }}

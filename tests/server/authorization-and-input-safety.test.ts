@@ -17,7 +17,7 @@ afterEach(() => {
   while (servers.length) servers.pop()!.close();
 });
 
-describe('v6.9.0 security, QA, and user journey remediation', () => {
+describe('Authorization, input safety, and workspace boundaries', () => {
   it('S-1: blocks low-privilege users from sending cross-user or broadcast alerts and stamps senderId', async () => {
     const server = await fixture();
     const viewer = await loginAgent(server.app, 'trainee@akhbar.tv');

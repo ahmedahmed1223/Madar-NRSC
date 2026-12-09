@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
+import { workLogEntryTitle } from '../../src/shared/workLogEntryTitle';
 import { DEMO_PASSWORD, enterWorkspace, signIn, stationDay } from './helpers';
 
 async function expectInViewport(button: Locator) {
@@ -23,12 +24,49 @@ test('mobile task stays actionable offline and the queued write reaches the serv
     await page.context().setOffline(true);
     await save.click();
     await expect(page.getByText('سيُرسل تلقائياً عند عودة الاتصال.', { exact: false }).first()).toBeVisible();
+    await page.evaluate(taskTitle => {
+      const original = window.fetch.bind(window);
+      const attempts: { body: { ops: { d?: { title?: string } }[] }; status: number }[] = [];
+      Object.defineProperty(window, 'offlineTaskAttempts', { value: attempts });
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+        if (url.pathname !== '/api/v1/data/sync' || init?.method !== 'POST' || typeof init.body !== 'string') return original(input, init);
+        const body = JSON.parse(init.body);
+        if (!body.ops?.some((op: { d?: { title?: string } }) => op.d?.title === taskTitle)) return original(input, init);
+        const response = await original(input, init);
+        attempts.push({ body, status: response.status });
+        if (attempts.length === 1 && response.ok) throw new TypeError('Synthetic loss after server has processed the task save');
+        return response;
+      };
+    }, title);
     await page.context().setOffline(false);
     await expect.poll(async () => {
       const data = await (await page.request.get('/api/v1/data')).json();
       return data.collections.tasks.filter((row: { d: { title: string } }) => row.d.title === title).length;
     }).toBe(1);
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'offlineTaskAttempts').length), { timeout: 25_000 }).toBe(2);
     await expect(page.locator('[data-form-save-bar]')).toContainText('حُفظت المهمة على الخادم');
+    const [first, replay] = await page.evaluate(() => Reflect.get(window, 'offlineTaskAttempts'));
+    expect(first.status).toBe(200);
+    expect(replay.status).toBe(200);
+    const opForTask = (attempt: typeof first) => attempt.body.ops.find((op: { d?: { title?: string } }) => op.d?.title === title);
+    const submitted = opForTask(first);
+    expect(submitted.requestId).toBeTruthy();
+    expect(opForTask(replay)).toEqual(submitted);
+    expect(replay.body.syncScope).toEqual(first.body.syncScope);
+    const snapshot = await (await page.request.get('/api/v1/data')).json();
+    const saved = snapshot.collections.tasks.filter((row: { d: { title: string } }) => row.d.title === title);
+    expect(saved.map((row: { id: string; v: number }) => [row.id, row.v])).toEqual([[submitted.id, 1]]);
+    const mismatch = (syncScope: object) => page.request.post('/api/v1/data/sync', {
+      headers: { 'X-NRCS-Client': 'web' }, data: { ...first.body, syncScope },
+    });
+    for (const wrong of [{ ...first.body.syncScope, dbId: 'old-db' }, { ...first.body.syncScope, userId: 'other-user' }]) {
+      const denied = await mismatch(wrong);
+      expect(denied.status()).toBe(409);
+      expect((await denied.json()).code).toBe('SYNC_SCOPE_MISMATCH');
+    }
+    await page.goto('/tasks');
+    await expect(page.locator('#app-main').getByText(title, { exact: true }).first()).toBeVisible();
   } finally {
     await page.context().setOffline(false);
     await close();
@@ -199,6 +237,12 @@ test('a remembered employee records an achievement after reopening offline and r
     expect(links.links.map((item: { recordId: string }) => item.recordId)).toEqual([saved[0].id]);
     await page.getByRole('button', { name: 'العودة إلى مدار' }).click();
     await expect(page.locator('#app-main')).toBeVisible();
+    await page.goto('/work-log');
+    await page.getByRole('tab', { name: 'الإنجازات السابقة', exact: true }).click();
+    const table = page.getByRole('table', { name: 'سجل الإنجازات والأعمال المنجزة' });
+    const record = table.getByRole('row').filter({ hasText: workLogEntryTitle(saved[0]) });
+    await expect(record).toHaveCount(1);
+    await expect(record).toBeVisible();
   } finally { await Promise.all([context.close(), manager.page.context().close()]); }
 });
 
@@ -330,4 +374,93 @@ test('prepares the workspace at sign-in and opens the matching section after an 
     await expect(page.getByRole('dialog', { name: 'مساحة العمل دون اتصال', exact: true })
       .getByRole('button', { name: 'مهمة شخصية جديدة', exact: true })).toBeVisible();
   } finally { await context.close(); }
+});
+
+test('work log retries a lost first receipt without blocking or merging a second offline achievement', async ({ browser }) => {
+  const { page } = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const context = page.context();
+  const api = '/api/v1/work-log';
+  const title = 'إنجاز ميداني مكرر عمدًا';
+  const body = 'محتوى متطابق لإثبات أن التكرار يعتمد على معرّف الحفظ ' + crypto.randomUUID();
+  const panel = page.getByRole('dialog', { name: 'مساحة العمل دون اتصال', exact: true });
+  const queue = panel.getByRole('region', { name: 'مزامنة الإنجازات' });
+  const attempts: { localId: string; status: number; batchId: string; entryIds: string[] }[] = [];
+  let releaseReplay: () => void = () => {};
+  const replayGate = new Promise<void>(resolve => { releaseReplay = resolve; });
+  const canonical = async () => {
+    const response = await page.request.get(api);
+    expect(response.ok()).toBe(true);
+    return ((await response.json()).entries as { id: string; batchId: string; values: Record<string, string> }[])
+      .filter(entry => Object.values(entry.values).includes(body));
+  };
+  try {
+    await page.route('**/api/v1/work-log/entries', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const submission = route.request().postDataJSON();
+      expect(submission.entries).toHaveLength(1);
+      expect(Object.values(submission.entries[0].values)).toContain(body);
+      const first = !attempts.length;
+      if (!first) await replayGate;
+      const actual = await route.fetch();
+      expect(actual.ok()).toBe(true);
+      const receipt = await actual.json();
+      expect(receipt.entryIds).toHaveLength(1);
+      attempts.push({ localId: submission.offline.id, status: actual.status(), batchId: receipt.batchId, entryIds: receipt.entryIds });
+      if (first) return route.abort('connectionreset');
+      return route.fulfill({ response: actual });
+    });
+    await page.goto('/work-log');
+    await page.getByRole('button', { name: 'سجل العمل دون اتصال', exact: true }).click();
+    const begin = panel.getByRole('button', { name: 'تسجيل إنجاز', exact: true });
+    const prepare = panel.getByRole('button', { name: 'تجهيز السجل', exact: true });
+    const open = panel.getByRole('button', { name: 'فتح السجل', exact: true });
+    await expect(begin.or(prepare).or(open)).toBeVisible();
+    if (await prepare.isVisible()) await prepare.click();
+    if (await open.isVisible()) await open.click();
+    await expect(begin).toBeVisible();
+    const tabs = panel.getByRole('combobox', { name: 'أقسام العمل دون اتصال' });
+    await tabs.selectOption('achievements');
+    await context.setOffline(true);
+    for (let i = 0; i < 2; i++) {
+      await panel.getByRole('button', { name: 'تسجيل إنجاز', exact: true }).click();
+      await panel.locator('form input[required]').first().fill(title);
+      await panel.getByLabel('ملخص الإنجاز *', { exact: true }).fill(body);
+      await panel.getByRole('button', { name: 'حفظ الإنجاز على الجهاز', exact: true }).click();
+      await expect(panel.getByText('بانتظار المزامنة', { exact: true })).toHaveCount(i + 1);
+    }
+    await tabs.selectOption('sync');
+    await expect(queue.getByText('بانتظار المزامنة', { exact: true })).toHaveCount(2);
+    expect(attempts).toEqual([]);
+    expect(await canonical()).toEqual([]);
+
+    await context.setOffline(false);
+    await expect.poll(() => attempts.length).toBe(1);
+    await expect(panel.getByRole('alert')).toContainText('تعذّر الوصول إلى الخادم');
+    await expect(queue.getByText('بانتظار المزامنة', { exact: true })).toHaveCount(2);
+    await expect(panel.getByText(/أكّد الخادم حفظ/)).toHaveCount(0);
+    const [first] = attempts;
+    expect(first).toMatchObject({ status: 201, localId: expect.any(String), batchId: expect.any(String) });
+    expect(await canonical()).toEqual([expect.objectContaining({ batchId: first.batchId, id: first.entryIds[0] })]);
+
+    releaseReplay();
+    const syncNow = queue.getByRole('button', { name: 'مزامنة الإنجازات الآن', exact: true });
+    await expect(syncNow).toBeEnabled();
+    await syncNow.click();
+    await expect(panel.getByRole('status').filter({ hasText: 'أكّد الخادم حفظ 2 من الإنجازات.' })).toBeVisible({ timeout: 25_000 });
+    await expect(queue.getByText('بانتظار المزامنة', { exact: true })).toHaveCount(0);
+    expect(attempts).toHaveLength(3);
+    expect(attempts[1]).toEqual({ ...first, status: 200 });
+    const second = attempts[2];
+    expect(second.status).toBe(201);
+    expect(second.localId).not.toBe(first.localId);
+    expect(second.batchId).not.toBe(first.batchId);
+    expect(second.entryIds[0]).not.toBe(first.entryIds[0]);
+    expect((await canonical()).map(entry => [entry.batchId, entry.id]).sort()).toEqual([
+      [first.batchId, first.entryIds[0]], [second.batchId, second.entryIds[0]],
+    ].sort());
+  } finally {
+    releaseReplay();
+    await context.setOffline(false).catch(() => {});
+    await context.close();
+  }
 });

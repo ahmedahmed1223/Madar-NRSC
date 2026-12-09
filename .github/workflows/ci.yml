@@ -124,10 +124,10 @@ jobs:
       - name: Desktop and mobile planning and production layouts
         run: node tests/e2e/run-isolated.mjs tests/e2e/catalog-responsive.spec.ts tests/e2e/planning-responsive.spec.ts tests/e2e/production-mobile.spec.ts tests/e2e/ux.spec.ts
       - name: Workspace navigation and responsive route coverage
-        run: node tests/e2e/run-isolated.mjs tests/e2e/workspace-shell.spec.ts tests/e2e/website-transformation.spec.ts tests/e2e/personal-workspace.spec.ts tests/e2e/shell-v4.spec.ts
-      - name: Newsroom 4.4 editing, intake and studio workflows
-        run: node tests/e2e/run-isolated.mjs tests/e2e/news-taxonomy.spec.ts tests/e2e/news-corrections.spec.ts tests/e2e/planning.spec.ts tests/e2e/presenter-instructions.spec.ts tests/e2e/v44-workspaces.spec.ts
-      - name: Madar 5.x work log, roster, CG bridge, announcements and standalone workflows
+        run: node tests/e2e/run-isolated.mjs tests/e2e/workspace-shell.spec.ts tests/e2e/website-transformation.spec.ts tests/e2e/personal-workspace.spec.ts tests/e2e/navigation-tour-and-setup.spec.ts
+      - name: Newsroom editing, intake and studio workflows
+        run: node tests/e2e/run-isolated.mjs tests/e2e/news-taxonomy.spec.ts tests/e2e/news-corrections.spec.ts tests/e2e/planning.spec.ts tests/e2e/presenter-instructions.spec.ts tests/e2e/walk-up-upload-and-wallboard.spec.ts
+      - name: Work log, roster, CG bridge, announcements and standalone workflows
         run: >-
           node tests/e2e/run-isolated.mjs tests/e2e/work-log.spec.ts tests/e2e/my-roster.spec.ts
           tests/e2e/recurring-roster.spec.ts tests/e2e/cg-newsroom.spec.ts tests/e2e/bulletin-import.spec.ts

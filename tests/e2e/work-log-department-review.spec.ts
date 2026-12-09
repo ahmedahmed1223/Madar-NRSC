@@ -8,7 +8,7 @@ import { signIn } from './helpers';
 const base = '/api/v1/work-log';
 const headers = { 'X-NRCS-Client': 'web' };
 
-test('department heads can return and approve achievements only in their own station scope', async ({ browser }) => {
+test('department heads can return and approve achievements only in their own station scope', async ({ browser }, testInfo) => {
   test.setTimeout(90_000);
   const admin = await signIn(browser, 'admin@akhbar.tv');
   const { collections } = await (await admin.page.request.get('/api/v1/data')).json();
@@ -123,7 +123,49 @@ test('department heads can return and approve achievements only in their own sta
     const filters = gazaHead.page.getByRole('form', { name: 'تصفية تحليل سجل العمل' });
     await filters.getByLabel('القسم', { exact: true }).selectOption(departments[0].id, { timeout: 8_000 });
     await filters.getByLabel('نموذج الإنجاز', { exact: true }).selectOption('station-review', { timeout: 8_000 });
+    const chartLink = gazaHead.page.getByRole('link', { name: 'الرسوم البيانية والتقرير' });
+    await expect(chartLink).toHaveAttribute('href', '#work-log-analysis');
+    await chartLink.click();
+    await expect(gazaHead.page.getByRole('region', { name: 'تقرير مخصص لسجل العمل' })).toBeVisible();
+    const chart = gazaHead.page.getByRole('figure', { name: /سجلات العمل حسب الحالة/ });
+    const reportSearch = filters.getByRole('searchbox', { name: 'بحث تحليل السجل' });
+    await reportSearch.fill(beirutTitle);
     await filters.getByRole('button', { name: 'عرض التقرير' }).click();
+    await expect(chart.getByText('لا توجد نتائج ضمن عوامل التصفية.')).toBeVisible();
+    await reportSearch.fill(gazaTitle);
+    await filters.getByRole('button', { name: 'عرض التقرير' }).click();
+    const pendingValue = chart.locator('dt').filter({ hasText: 'بانتظار الاعتماد' }).locator('..').locator('dd:not([aria-hidden])');
+    await expect(pendingValue).toHaveText(new Intl.NumberFormat('ar').format(1));
+    await expect(chart.getByText(beirutTitle, { exact: true })).toHaveCount(0);
+    expect(await chart.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      return getComputedStyle(element).direction === 'rtl' && box.x >= 0 && box.right <= window.innerWidth + 1;
+    })).toBe(true);
+    await chart.screenshot({ path: testInfo.outputPath('work-log-status-mobile-rtl.png') });
+    const pendingUrl = /\/api\/v1\/work-log\?includeRows=0&/;
+    await gazaHead.page.context().setOffline(true);
+    await expect(chart).toHaveCount(0);
+    let releaseReport!: () => void;
+    let requestSeen!: () => void;
+    const reportGate = new Promise<void>(resolve => { releaseReport = resolve; });
+    const reconnectRequest = new Promise<void>(resolve => { requestSeen = resolve; });
+    await gazaHead.page.route(pendingUrl, async route => {
+      requestSeen();
+      await reportGate;
+      await route.continue();
+    });
+    try {
+      await gazaHead.page.context().setOffline(false);
+      await reconnectRequest;
+      await expect(gazaHead.page.getByText('جارٍ تحديث التقرير…', { exact: true })).toBeVisible();
+      await expect(chart).toHaveCount(0);
+      await expect(gazaHead.page.getByRole('button', { name: 'تصدير Excel', exact: true })).toHaveCount(0);
+    } finally {
+      releaseReport();
+      await gazaHead.page.unrouteAll({ behavior: 'wait' });
+    }
+    await expect(pendingValue).toHaveText(new Intl.NumberFormat('ar').format(1));
+    await expect(reportSearch).toHaveValue(gazaTitle);
     await gazaHead.page.getByRole('button', { name: 'تخصيص ملف Excel' }).click();
     const exporter = gazaHead.page.getByRole('dialog', { name: 'تخصيص ملف Excel' });
     await exporter.getByLabel('المحطة', { exact: true }).uncheck();
@@ -139,6 +181,10 @@ test('department heads can return and approve achievements only in their own sta
     await gazaHead.page.getByLabel('سبب الإرجاع', { exact: true }).fill(note);
     await gazaHead.page.getByRole('button', { name: 'إرجاع', exact: true }).click();
     await expect(gazaHead.page.getByText('أعيد الإنجاز.', { exact: true })).toBeVisible();
+    const returnedValue = chart.locator('dt').filter({ hasText: 'معاد للتعديل' }).locator('..').locator('dd:not([aria-hidden])');
+    await expect(returnedValue).toHaveText(new Intl.NumberFormat('ar').format(1));
+    await expect(pendingValue).toHaveText(new Intl.NumberFormat('ar').format(0));
+
 
     await expect(gazaEntry.row.getByText('معاد للتعديل', { exact: true }).filter({ visible: true })).toBeVisible();
     await gazaEntry.row.getByRole('button', { name: 'تعديل الإنجاز' }).click();

@@ -1,7 +1,8 @@
-import type { EntityRow, SyncOp, SyncOpResult } from '../shared/collections';
+import { COLLECTIONS, type EntityRow, type SyncOp, type SyncOpResult } from '../shared/collections';
 import { preparePersonalTask, type PersonalTask, type PersonalTaskInput } from '../shared/personalTasks';
 import { preparePersonalNote, type PersonalNote, type PersonalNoteContent } from '../shared/personalWorkspace';
 import { apiFetch } from './http';
+import { dataStore } from './dataStore';
 import { changeOfflineWorkspaceData, loadOfflineWorkspaceData, type OfflineWorkLogVault } from './offlineWorkLog';
 
 type Collection = 'personalTasks' | 'personalNotes';
@@ -19,6 +20,7 @@ export type OfflinePersonalWorkspace = {
   snapshot?: Snapshot;
   updatedAt?: number;
   pending: Record<string, Pending>;
+  confirmedNoteDeletes?: [id: string, token: string][];
 };
 const stateKey = 'personal';
 const empty = (): OfflinePersonalWorkspace => ({ pending: {} });
@@ -81,7 +83,10 @@ function content(collection: Collection, value: RecordValue | undefined) {
     return { title, notes, dueAt, reminderAt, completed };
   }
   const { title, body, pinned, archived, labels, checklist } = value as PersonalNote;
-  return { title, body, pinned, archived: !!archived, labels: labels ?? [], checklist: checklist ?? [] };
+  return { title, body, pinned, archived: !!archived, labels: labels ?? [],
+    // PostgreSQL JSONB may reorder object keys; compare the note, not its encoding.
+    checklist: (checklist ?? []).map(({ id, text, checked }) => ({ id, text, checked })),
+  };
 }
 
 export function resolveOfflinePersonal(vault: OfflineWorkLogVault, key: string, token: string, choice: 'server' | 'local' | 'copy') {
@@ -111,7 +116,75 @@ function applyRemote(snapshot: Snapshot, collection: Collection, id: string, row
   return { ...snapshot, collections: { ...snapshot.collections, [collection]: rows } };
 }
 
-async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSignal) {
+function receiptMatchesNote(operation: Pending['operation'], row: EntityRow | undefined, userId: string) {
+  if (!row || row.c !== 'personalNotes' || row.id !== operation.id) return false;
+  if (operation.op === 'delete') return row.deleted === true;
+  return row.deleted !== true && !row.d?.deletedAt && row.d?.id === operation.id && row.d?.ownerId === userId &&
+    JSON.stringify(content('personalNotes', operation.d)) === JSON.stringify(content('personalNotes', row.d));
+}
+
+type SyncOutcome = OfflinePersonalWorkspace & { onlineNotesReady?: boolean };
+
+async function refreshOnlineNotes(
+  binding: Pick<Snapshot, 'userId' | 'dbId'>,
+  expected: ReadonlyMap<string, string | null>,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const sameWorkspace = () => !signal.aborted && dataStore.workspaceDatabase(binding.userId) === binding.dbId;
+  if (!sameWorkspace()) return false;
+  const wait = AbortSignal.any([signal, AbortSignal.timeout(4_500)]);
+  let expire: () => void = () => {};
+  try {
+    const timedOut = new Promise<boolean>(resolve => {
+      expire = () => resolve(false);
+      if (wait.aborted) expire();
+      else wait.addEventListener('abort', expire, { once: true });
+    });
+    const refreshed = await Promise.race([dataStore.pull().then(() => true), timedOut]);
+    if (!refreshed || !sameWorkspace() || !dataStore.syncState().online) return false;
+    const notes = dataStore.get<PersonalNote[]>(COLLECTIONS.personalNotes.storageKey, []);
+    const actual = new Map(notes.filter(note => note.ownerId === binding.userId).map(note => [note.id, note]));
+    // A pull can return before an already in-flight pull finishes. An existing
+    // ID alone cannot show that the online view has applied an offline edit.
+    return [...expected].every(([id, confirmed]) => {
+      const note = actual.get(id);
+      return confirmed === null ? !note : !!note && JSON.stringify(content('personalNotes', note)) === confirmed;
+    });
+  } catch {
+    // The vault already holds the receipt. A read failure must not requeue the upload.
+    return false;
+  } finally {
+    wait.removeEventListener('abort', expire);
+  }
+}
+
+async function refreshNoteProjection(
+  vault: OfflineWorkLogVault,
+  state: OfflinePersonalWorkspace,
+  binding: Pick<Snapshot, 'userId' | 'dbId'>,
+  expected: Map<string, string | null>,
+  signal: AbortSignal,
+): Promise<SyncOutcome> {
+  const deletes = new Map(state.confirmedNoteDeletes);
+  if (deletes.size) {
+    // A later authoritative snapshot can supersede a previously confirmed deletion.
+    const live = new Map(state.snapshot?.collections.personalNotes.map(row => [row.id, row.d]));
+    for (const id of deletes.keys()) {
+      const note = live.get(id);
+      expected.set(id, note ? JSON.stringify(content('personalNotes', note)) : null);
+    }
+  }
+  const ready = await refreshOnlineNotes(binding, expected, signal);
+  if (!ready || !deletes.size) return { ...state, onlineNotesReady: ready };
+  const latest = await changeState(vault, current => {
+    // Do not clear an expectation from another receipt that landed while pulling.
+    const remaining = current.confirmedNoteDeletes?.filter(([id, token]) => deletes.get(id) !== token);
+    return { ...current, confirmedNoteDeletes: remaining?.length ? remaining : undefined };
+  });
+  return { ...latest, onlineNotesReady: !latest.confirmedNoteDeletes?.length };
+}
+
+async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSignal, retryNoteRefresh: boolean): Promise<SyncOutcome> {
   const binding = { userId: vault.profile.userId, dbId: vault.profile.dbId };
   const remote = await apiFetch<Snapshot>('/api/v1/data/personal-workspace', { cache: 'no-store', signal });
   if (remote.userId !== binding.userId || remote.dbId !== binding.dbId) {
@@ -122,26 +195,45 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
   const state = await changeState(vault, current => current.snapshot && current.snapshot.rev > remote.rev
     ? current : { ...current, snapshot: remote, updatedAt: Date.now() });
   const waiting = Object.entries(state.pending).filter(([, entry]) => !entry.refusal).slice(0, 50);
-  if (!waiting.length) return state;
+  if (!waiting.length) {
+    if (!retryNoteRefresh && !state.confirmedNoteDeletes?.length) return state;
+    const expected = new Map(retryNoteRefresh ? (state.snapshot?.collections.personalNotes ?? [])
+      .map(row => [row.id, JSON.stringify(content('personalNotes', row.d))] as const) : []);
+    return refreshNoteProjection(vault, state, binding, expected, signal);
+  }
   const response = await apiFetch<{ results: SyncOpResult[]; dbId: string; rev: number }>('/api/v1/data/sync', {
     method: 'POST', signal, json: { offlineWorkspace: binding, ops: waiting.map(([, entry]) => entry.operation) },
   });
-  if (response.dbId !== binding.dbId || response.results.length !== waiting.length) {
+  if (response.dbId !== binding.dbId || !Array.isArray(response.results) || response.results.length !== waiting.length ||
+      waiting.some(([, { operation }], index) => {
+        const result = response.results[index];
+        return !result || (result.ok !== true && result.ok !== false) ||
+          (operation.c === 'personalNotes' && result.ok && !receiptMatchesNote(operation, result.row, binding.userId));
+      })) {
     throw new Error('لم يصل تأكيد صالح من الخادم. تبقى التغييرات في قائمة المزامنة.');
   }
-  return changeState(vault, current => {
+  const confirmedNotes = new Map<string, string | null>();
+  const next = await changeState(vault, current => {
     if (!current.snapshot) return current;
     const pending = { ...current.pending };
     let snapshot = current.snapshot;
+    const deletes = new Map(current.confirmedNoteDeletes);
     for (const [index, [key, entry]] of waiting.entries()) {
       const latest = pending[key];
       if (!latest) continue;
       const { operation } = entry;
       const result = response.results[index];
-      const server = result.ok === false ? scoped(result.current ?? undefined, binding.userId) : scoped(result.row, binding.userId);
-      const confirmed = result.ok === true || (result.code === 'CONFLICT' && operation.op === 'upsert' && server &&
-        JSON.stringify(content(operation.c, operation.d)) === JSON.stringify(content(operation.c, server.d)));
+      const candidate = result.ok === false ? result.current ?? undefined : result.row;
+      const server = candidate?.id === operation.id && candidate.c === operation.c ? scoped(candidate, binding.userId) : undefined;
+      const equivalent = operation.c === 'personalNotes'
+        ? receiptMatchesNote(operation, server, binding.userId)
+        : server && JSON.stringify(content(operation.c, operation.d)) === JSON.stringify(content(operation.c, server.d));
+      const confirmed = result.ok === true || (result.code === 'CONFLICT' && operation.op === 'upsert' && equivalent);
       if (confirmed) {
+        if (operation.c === 'personalNotes') {
+          if (operation.op === 'delete') deletes.set(operation.id, entry.token);
+          else confirmedNotes.set(operation.id, JSON.stringify(content('personalNotes', server?.d)));
+        }
         if (latest.token === entry.token) delete pending[key];
         else if (operation.op === 'upsert' && !latest.refusal && server && latest.operation.baseV === operation.baseV) {
           // A newer change made on this device can build on the exact version just acknowledged.
@@ -152,13 +244,18 @@ async function runSynchronization(vault: OfflineWorkLogVault, signal: AbortSigna
         pending[key] = { ...entry, refusal: { code: result.code, message: result.message, current: server } };
       }
     }
-    return { ...current, snapshot: { ...snapshot, rev: Math.max(snapshot.rev, response.rev) }, pending };
+    return { ...current, snapshot: { ...snapshot, rev: Math.max(snapshot.rev, response.rev) }, pending,
+      confirmedNoteDeletes: deletes.size ? [...deletes] : undefined };
   });
+  // The encrypted workspace and online Notes are separate projections. Ask the
+  // current authenticated store to read canonical changes even if SSE is delayed.
+  return confirmedNotes.size || next.confirmedNoteDeletes?.length
+    ? refreshNoteProjection(vault, next, binding, confirmedNotes, signal) : next;
 }
 
 /** One synchronizer per browser profile when the browser supports cross-tab locks. */
-export async function syncOfflinePersonalWorkspace(vault: OfflineWorkLogVault, signal: AbortSignal) {
-  const run = () => runSynchronization(vault, signal);
+export async function syncOfflinePersonalWorkspace(vault: OfflineWorkLogVault, signal: AbortSignal, retryNoteRefresh = false) {
+  const run = () => runSynchronization(vault, signal, retryNoteRefresh);
   return navigator.locks
     ? navigator.locks.request('madar-personal-workspace', { signal }, run)
     : run();

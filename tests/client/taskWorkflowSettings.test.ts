@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskWorkflowSettings } from '../../src/components/settings/TaskWorkflowSettings';
 
 const { getSettings } = vi.hoisted(() => ({ getSettings: vi.fn() }));
-vi.mock('../../src/services/api', () => ({ apiService: { getSettings, getUsers: () => [] } }));
+vi.mock('../../src/services/api', () => ({ apiService: { getSettings, getCurrentUser: () => null, getUsers: () => [] } }));
 vi.mock('../../src/services/confirmSave', () => ({ confirmSaved: vi.fn() }));
 vi.mock('../../src/hooks/useLiveData', () => ({ useLiveData: vi.fn() }));
 
@@ -17,6 +17,7 @@ describe('task workflow settings', () => {
     expect(html).not.toContain('checked=""');
     expect(html).toContain('تخصيص المهام والتصنيفات والقوالب');
     expect(html).toContain('تتطلب إدارة القوالب صلاحية إدارة التكليفات.');
+    expect(html).not.toContain('معاينة مسودات قواعد المهام');
   });
 
   it('loads the saved rules and shows existing configuration destinations', () => {

@@ -39,18 +39,35 @@ function detectIOS(): boolean {
   return /iphone|ipad|ipod/.test(ua) || isIPadOS;
 }
 
-/** Sync unread count to the OS app icon badge when running as an installed PWA. */
+let desiredBadge: number | undefined;
+let badgeWritePending = false;
+
+/** The browser owns support; the signed-in workspace owns the exact unread count. */
 export function syncAppBadge(count: number): void {
   if (typeof navigator === 'undefined') return;
   const nav = navigator as Navigator & {
     setAppBadge?: (contents?: number) => Promise<void>;
     clearAppBadge?: () => Promise<void>;
   };
-  if (count > 0 && typeof nav.setAppBadge === 'function') {
-    void nav.setAppBadge(count).catch(() => undefined);
-  } else if (typeof nav.clearAppBadge === 'function') {
-    void nav.clearAppBadge().catch(() => undefined);
-  }
+  if (typeof nav.setAppBadge !== 'function' && typeof nav.clearAppBadge !== 'function') return;
+  desiredBadge = Math.max(0, Math.floor(count));
+  if (badgeWritePending) return;
+  badgeWritePending = true;
+  // A previous account's asynchronous set() must settle before the logout clear.
+  void (async () => {
+    try {
+      while (desiredBadge !== undefined) {
+        const value = desiredBadge;
+        desiredBadge = undefined;
+        try {
+          if (value === 0 && typeof nav.clearAppBadge === 'function') await nav.clearAppBadge();
+          else if (typeof nav.setAppBadge === 'function') await nav.setAppBadge(value);
+        } catch { /* Unsupported environments and denied OS permission don't affect the inbox. */ }
+      }
+    } finally {
+      badgeWritePending = false;
+    }
+  })();
 }
 
 export function usePWAInstall() {

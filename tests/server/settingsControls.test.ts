@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import request from 'supertest';
 import { createTestServer, loginAgent } from '../helpers';
 import { publishDueScheduledNews } from '../../src/server/scheduler';
+import { DEFAULT_ROLE_DEFINITIONS } from '../../src/shared/rbac';
 let server: Awaited<ReturnType<typeof createTestServer>>;
 beforeEach(async () => { server = await createTestServer(); });
 afterEach(() => server.close());
@@ -21,8 +22,23 @@ it('runtime information requires permission and contains no secrets', async () =
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');
   const response = await admin.get('/api/v1/admin/runtime');
   expect(response.status).toBe(200);
+  expect(response.headers['cache-control']).toBe('no-store');
   expect(response.body.data.sessionTtlHours).toBe(12);
-  expect(Object.keys(response.body.data).sort()).toEqual(['version', 'databaseHealthy', 'sessionTtlHours', 'rateLimitPerMinute', 'backupIntervalHours', 'backupRetention', 'externalBackup', 'cloudBackup', 'secureCookie'].sort());
+  const runtimeKeys = ['version', 'databaseHealthy', 'sessionTtlHours', 'rateLimitPerMinute', 'backupIntervalHours',
+    'backupRetention', 'externalBackup', 'cloudBackup', 'secureCookie'];
+  expect(Object.keys(response.body.data).sort()).toEqual([...runtimeKeys, 'openAiConnectionCheck'].sort());
+  expect(response.body.data.openAiConnectionCheck).toBe('disabled');
+
+  const roleId = 'test-runtime-delegate';
+  const delegateRow = server.db.listCollection('users').find(row => row.d.email === 'producer@akhbar.tv')!;
+  server.db.writeRow('roles', roleId, { ...DEFAULT_ROLE_DEFINITIONS[0], id: roleId, roleCode: 'TEST_RUNTIME_DELEGATE',
+    isSystemRole: false, permissions: ['system.settings'] }, 100, null);
+  server.db.writeRow('users', delegateRow.id, { ...delegateRow.d, customRoleId: roleId }, delegateRow.p, null);
+  const delegate = await loginAgent(server.app, delegateRow.d.email);
+  const delegatedRuntime = await delegate.get('/api/v1/admin/runtime');
+  expect(delegatedRuntime.status).toBe(200);
+  expect(Object.keys(delegatedRuntime.body.data).sort()).toEqual(runtimeKeys.sort());
+  expect((await delegate.post('/api/v1/admin/ai/providers/openai/check').set('X-NRCS-Client', 'web').send({})).status).toBe(403);
 });
 it('accepted settings changes have a server-owned before and after audit trail', async () => {
   const admin = await loginAgent(server.app, 'admin@akhbar.tv');

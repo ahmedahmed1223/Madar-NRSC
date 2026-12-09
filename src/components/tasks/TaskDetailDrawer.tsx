@@ -1,5 +1,6 @@
 import { ArchiveAttachments } from '../archive/MediaArchive';
 import { WorkFocusRecordLinks } from '../workFocus/WorkFocusRecordLinks';
+import { WorkspaceAssistant } from '../workspace/WorkspaceAssistant';
 import { TaskCustomFieldInput } from './TaskCustomFieldInput';
 import type { TaskCustomFieldValue } from '../../shared/taskCustomization';
 import { assignedWorkOnly, taskAssigneeId, taskAssigneeName } from '../../shared/assignedWork';
@@ -7,7 +8,9 @@ import { TASK_RECURRENCE_LABELS } from '../../shared/taskScheduling';
 import { apiService } from '../../services/api';
 import { RbacService } from '../../services/rbacService';
 import { CgWorkStatusControl } from './CgWorkStatusControl';
-import { mayEditOwnTaskDetails, taskEditFieldLabel } from '../../shared/taskEdits';
+import { mayEditOwnTaskDetails } from '../../shared/taskEdits';
+import { TASK_HISTORY_REASON_LIMIT } from '../../shared/taskTimeline';
+import { TaskActivityTimeline } from './TaskActivityTimeline';
 import { ExternalLinkPanel } from '../common/ExternalLinkPanel';
 import { VoiceNoteRecorder } from '../shared/VoiceNoteRecorder';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -15,17 +18,16 @@ import {
   AlertTriangle,
   CheckCircle2,
   CheckSquare,
-  ChevronDown,
   Clock,
   Edit2,
   ExternalLink,
   FileText,
-  History,
   Layers,
   Link2,
   Loader2,
   Lock,
   Paperclip,
+  Pin,
   Play,
   Plus,
   Send,
@@ -68,6 +70,9 @@ import { CommentThread } from '../comments/CommentThread';
 export interface TaskDetailDrawerProps {
   task: EditorialTask | null;
   onClose: () => void;
+  presentation?: 'modal' | 'inline';
+  accessPending?: boolean;
+  workspacePin?: { pinned: boolean; toggle: () => void };
   currentUser: User;
   users: User[];
   categories: TaskCategoryDef[];
@@ -115,6 +120,9 @@ function formatDateTime(iso?: string): string {
 export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   task,
   onClose,
+  presentation = 'modal',
+  accessPending = false,
+  workspacePin,
   currentUser,
   users,
   categories,
@@ -134,11 +142,17 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   relatedPath,
 }) => {
   const drawerRef = useRef<HTMLDivElement>(null);
+  const [voiceHost, setVoiceHost] = useState<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
-  const isOpen = !!task;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const inline = presentation === 'inline';
+  const isOpen = !!task && !accessPending;
 
-  useModalFocus(isOpen, drawerRef, { close: onClose });
+  useModalFocus(isOpen && !inline, drawerRef, { close: onClose });
+  useEffect(() => {
+    if (inline && isOpen) headingRef.current?.focus({ preventScroll: true });
+  }, [inline, isOpen, task?.id]);
 
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -157,7 +171,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const [linkName, setLinkName] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [detailsDraft, setDetailsDraft] = useState<{ id: string; title: string; description: string; originalTitle: string; originalDescription: string }>();
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyReason, setHistoryReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -172,7 +186,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     setActionError('');
   }, [task?.id, task?.deliveryNote, task?.blockedReason, JSON.stringify(task?.customFieldValues || {})]);
 
-  useEffect(() => { setDetailsDraft(undefined); }, [task?.id]);
+  useEffect(() => { setDetailsDraft(undefined); setHistoryReason(''); }, [task?.id]);
   useEffect(() => { setDeliveryNote(task?.deliveryNote || ''); }, [task?.id, task?.deliveryNote]);
   useEffect(() => { setCfValues(task?.customFieldValues || {}); }, [task?.id, JSON.stringify(task?.customFieldValues || {})]);
 
@@ -185,6 +199,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   if (!task) return null;
 
   const currentStatus = normalizeTaskStatus(task.status);
+  const canExplainTransition = currentStatus === 'IN_REVIEW' || isTaskClosed(currentStatus);
   const allowedNext = canEditExecution && !task.cgOrigin ? taskWorkflowOptions(task.status, workflow, canManage) : [];
   const category = taskCategoryById(categories, task.categoryId);
   const fields = applicableCustomFields(customFields, task.categoryId);
@@ -257,10 +272,11 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       setActionError(completionBlockers[0]);
       return;
     }
-    const patch: Partial<EditorialTask> = { status: next as TaskStatus };
+    const patch: Partial<EditorialTask> = { status: next as TaskStatus,
+      ...(canExplainTransition && historyReason.trim() ? { historyReason: historyReason.trim() } : {}) };
     if (noteDirty) patch.deliveryNote = deliveryNote.trim() || undefined;
     if (cfDirty) patch.customFieldValues = cfValues;
-    await runSave(patch, `تم تحديث الحالة إلى «${statusLabel(next, 'task')}»`);
+    if (await runSave(patch, `تم تحديث الحالة إلى «${statusLabel(next, 'task')}»`)) setHistoryReason('');
   };
 
   const handleConfirmBlock = async (e: React.FormEvent) => {
@@ -375,7 +391,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     switch (next) {
       case 'IN_PROGRESS':
         return {
-          label: currentStatus === 'TODO' ? 'بدء التنفيذ الآن' : 'استئناف التنفيذ',
+          label: currentStatus === 'TODO' ? 'بدء التنفيذ الآن' : currentStatus === 'IN_REVIEW' ? 'إرجاع للتعديل' : isTaskClosed(currentStatus) ? 'إعادة الفتح للعمل' : 'استئناف التنفيذ',
           className: 'bg-blue-600 hover:bg-blue-700 text-white',
           icon: <Play className="w-3.5 h-3.5" aria-hidden="true" />,
         };
@@ -399,7 +415,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
         };
       case 'TODO':
         return {
-          label: 'إعادة للانتظار',
+          label: isTaskClosed(currentStatus) ? 'إعادة فتح المهمة' : 'إعادة للانتظار',
           className: 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50',
         };
       case 'CANCELLED':
@@ -433,20 +449,34 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
 
   return (
+    <>
+    {canEditExecution && <VoiceNoteRecorder key={task.id}
+      disabled={disabled || uploading || deliverables.length >= 20 || accessPending}
+      onRecorded={uploadDeliverable} portalHost={accessPending ? null : voiceHost} suspendCapture={accessPending} />}
+    {accessPending ? <p role="status" className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-700">جارٍ التحقق من صلاحية عرض المهمة…</p> : (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-xs"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+      className={inline ? 'sticky top-3 min-w-0 self-start' : 'fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-xs'}
+      onMouseDown={inline ? undefined : (event) => {
+        if (event.target === event.currentTarget) onClose();
       }}
     >
       <div
         ref={drawerRef}
-        role="dialog"
-        aria-modal="true"
+        role={inline ? 'region' : 'dialog'}
+        aria-modal={inline ? undefined : true}
         aria-labelledby={titleId}
         tabIndex={-1}
         data-testid="task-detail-drawer"
-        className="relative flex flex-col w-full max-w-2xl h-full bg-white shadow-2xl border-r border-slate-200 outline-hidden"
+        onKeyDown={inline ? (event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
+              (event.target instanceof HTMLElement && event.target.closest('[role="dialog"], [role="alertdialog"]'))) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        } : undefined}
+        className={inline
+          ? 'relative flex max-h-[calc(100dvh-9rem)] min-h-52 w-full min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white'
+          : 'relative flex h-full w-full max-w-2xl flex-col border-r border-slate-200 bg-white shadow-2xl outline-hidden'}
       >
         {/* Header */}
         <header className="shrink-0 px-5 py-4 border-b border-slate-200 bg-slate-50/80 space-y-2.5">
@@ -475,7 +505,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   </span>
                 )}
               </div>
-              <h2 id={titleId} className="text-base sm:text-lg font-bold text-slate-900 leading-snug wrap-anywhere">
+              <h2 id={titleId} ref={headingRef} tabIndex={inline ? -1 : undefined} className="text-base sm:text-lg font-bold text-slate-900 leading-snug wrap-anywhere">
                 {task.title}
               </h2>
             </div>
@@ -521,6 +551,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             </div>
           </div>
 
+          {workspacePin && <button type="button" aria-pressed={workspacePin.pinned}
+            onClick={workspacePin.toggle}
+            className="inline-flex min-h-11 items-center gap-2 self-start rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-white focus-visible:outline-2 focus-visible:outline-blue-700">
+            <Pin size={15} aria-hidden="true" />
+            {workspacePin.pinned ? 'إلغاء تثبيت تبويب المهمة' : 'تثبيت المهمة في تبويبات العمل'}
+          </button>}
           {/* Meta strip */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
             <span className="inline-flex items-center gap-1">
@@ -552,7 +588,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
         </header>
 
         {/* Scrollable Workspace Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-5">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">
           {nextAction && <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
             <strong className="me-2">الإجراء التالي</strong>{nextAction}
           </p>}
@@ -561,6 +597,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             <CgWorkStatusControl key={task.id} task={task} user={currentUser} disabled={disabled} />
           </section>}
           <WorkFocusRecordLinks kind="tasks" recordId={task.id} />
+          {currentStatus === 'COMPLETED' && task.completedAt && !task.cgOrigin && taskAssigneeId(task) === currentUser.id &&
+            onOpenLink && RbacService.canOpenScreen(currentUser, 'work-log') && (
+              <WorkspaceAssistant key={currentUser.id + ':' + task.id} taskId={task.id} onNavigate={onOpenLink} />
+            )}
           {/* Blocked reason callout */}
           {currentStatus === 'BLOCKED' && task.blockedReason && (
             <div role="status" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 flex items-start gap-2">
@@ -579,9 +619,17 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             </p>
           )}
 
+          <TaskActivityTimeline key={'task-timeline-' + task.id} task={task} userNames={userNameById} pending={pending} />
+
           {/* One-Click Status Action Bar & Promote to Assignment */}
           {(canClaim || allowedNext.length > 0 || (canPromoteToCard && !!onPromoteToCard && !isTaskClosed(currentStatus) && task.relatedEntityType !== 'CARD')) && (
             <section aria-label="إجراءات حالة المهمة" className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+              {canExplainTransition && allowedNext.length > 0 && <label className="block text-xs font-semibold text-slate-700">
+                سبب التغيير (اختياري)
+                <input type="text" value={historyReason} maxLength={TASK_HISTORY_REASON_LIMIT} disabled={disabled}
+                  onChange={(event) => setHistoryReason(event.target.value)}
+                  className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm focus-visible:outline-2 focus-visible:outline-blue-600" />
+              </label>}
               <div className="flex flex-wrap items-center gap-2">
                 {canClaim && onClaim && (
                   <button
@@ -857,7 +905,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
             {canEditExecution && <ExternalLinkPanel key={`drop:${task.id}`} kind="work" targetCollection="tasks" targetId={task.id} />}
 
-            {canEditExecution && <VoiceNoteRecorder key={task.id} disabled={disabled || uploading || deliverables.length >= 20} onRecorded={uploadDeliverable} />}
+            {canEditExecution && <div ref={setVoiceHost} />}
 
             {linkFormOpen && canEditExecution && (
               <form onSubmit={handleAddLink} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
@@ -994,51 +1042,6 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             </div>
           </section>
 
-          {!!task.editHistory?.length && <details className="rounded-xl border border-slate-200">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 text-sm font-semibold">
-              <History className="h-4 w-4 text-slate-600" aria-hidden="true" /> سجل التعديلات
-              <ChevronDown className="ms-auto h-4 w-4" aria-hidden="true" />
-            </summary>
-            <ol className="divide-y divide-slate-200 border-t border-slate-200 px-4">
-              {[...task.editHistory].reverse().map((entry, index) => <li key={entry.at + '-' + index} className="grid gap-1 py-3 text-sm">
-                <p className="break-words font-semibold">{entry.fields.map(taskEditFieldLabel).join('، ')}</p>
-                <p className="break-words text-xs text-slate-600">{entry.byName || userNameById.get(entry.byId)} · <bdi>{formatDateTime(entry.at)}</bdi></p>
-              </li>)}
-            </ol>
-          </details>}
-
-          {/* Collapsible Status History */}
-          {task.statusHistory && task.statusHistory.length > 0 && (
-            <section className="rounded-2xl border border-slate-200 overflow-hidden">
-              <button
-                type="button"
-                aria-expanded={historyOpen}
-                onClick={() => setHistoryOpen((v) => !v)}
-                className="w-full min-h-11 px-4 flex items-center justify-between text-xs font-bold text-slate-700 bg-slate-50/70 hover:bg-slate-100"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <History className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                  سجل الحالات ({task.statusHistory.length})
-                </span>
-                <ChevronDown className={`w-4 h-4 transition-transform ${historyOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
-              </button>
-              {historyOpen && (
-                <ol className="divide-y divide-slate-100 px-4 py-2 text-xs">
-                  {[...task.statusHistory].reverse().map((rec, idx) => (
-                    <li key={`${rec.at}-${idx}`} className="py-2 flex items-start justify-between gap-2">
-                      <div>
-                        <span className="font-bold text-slate-800">{statusLabel(rec.status, 'task')}</span>
-                        <span className="text-slate-500"> — {userNameById.get(rec.byId) || rec.byId}</span>
-                        {rec.reason && <p className="text-2xs text-rose-700 mt-0.5">السبب: {rec.reason}</p>}
-                      </div>
-                      <span className="text-2xs text-slate-600 tabular-nums shrink-0">{formatDateTime(rec.at)}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </section>
-          )}
-
           {/* Team Comments & @mentions */}
           <div className="rounded-2xl border border-slate-200 p-4">
             <CommentThread
@@ -1051,5 +1054,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
         </div>
       </div>
     </div>
+    )}
+    </>
   );
 };

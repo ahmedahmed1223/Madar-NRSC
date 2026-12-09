@@ -3,6 +3,7 @@ export interface PrintablePreview {
   title: string;
   landscape?: boolean;
   pdf?: boolean;
+  authorizePrint?: (signal: AbortSignal) => Promise<boolean>;
 }
 
 const previewEvents = new EventTarget();

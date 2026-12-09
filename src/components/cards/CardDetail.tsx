@@ -12,6 +12,8 @@ import { canOpenWorkTarget, cardTargetPath } from '../../services/workTargetAcce
 import { createDepartmentLabeler } from '../../services/departmentLabels';
 import { CardBriefReview } from './CardBriefReview';
 import { CardConsolidationControl } from './CardConsolidationControl';
+import { PartialOutputDialog } from './PartialOutputDialog';
+import { PartialReviewActions } from './PartialReviewActions';
 import { CardTimingValues } from './CardTimingValues';
 import { MessageOriginLabel } from '../messages/MessageOriginLabel';
 import { CommentThread } from '../comments/CommentThread';
@@ -31,6 +33,9 @@ import {
   canClaimStep,
   canGovernCard,
   canReviewCardStep,
+  canReviewPartial,
+  canRevisePartial,
+  partialReviewFor,
   canSendBack,
   cardContributions,
   cardCloseError,
@@ -49,6 +54,7 @@ import {
   stepStatusName,
   stepTypeName,
   stepTypesOf,
+  type CardLogEntry,
   type CardStep,
   type ProductionCard,
 } from '../../shared/productionCards';
@@ -100,6 +106,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
   const [actionPending, setActionPending] = useState(false);
   const messageRef = useRef<HTMLDivElement>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const [partialTarget, setPartialTarget] = useState<{ stepId: string; reviseOutputId?: string } | null>(null);
   const [doneNote, setDoneNote] = useState('');
   const [doneMinutes, setDoneMinutes] = useState('');
   const [reason, setReason] = useState('');
@@ -120,6 +127,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
 
   useEffect(() => {
     setPanel(null);
+    setPartialTarget(null);
     setMessage(null);
     setNote('');
     setDecision(false);
@@ -296,12 +304,17 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
     return 'سُجّل الإنجاز؛ المهمة التالية لم تُسند بعد';
   };
 
-  const deliverPartial = async (step: CardStep) => {
-    const text = await promptDialog({ title: 'تسليم إفادة أولية', label: 'الإفادة والمخرجات المتاحة', multiline: true, required: true, confirmLabel: 'تسجيل التسليم الجزئي' });
-    if (!text?.trim()) return;
-    act(() => apiService.updateCard(card.id, current => ({ ...current, log: [...(current.log || []), {
-      id: newId('log'), kind: 'NOTE', stepId: step.id, text: text.trim(), delivery: 'PARTIAL', mediaIds: current.mediaIds,
-    }] })), 'سُجّل التسليم الجزئي في سجل التكليف', step.id);
+  const storePartialEvent = (entry: CardLogEntry, success: string) => act(() => apiService.updateCard(card.id, current => ({
+    ...current,
+    log: (current.log || []).some(existing => existing.id === entry.id) ? current.log : [...(current.log || []), entry],
+  })), success, entry.partialReview ? undefined : entry.stepId);
+
+  const deliverPartial = async (entry: CardLogEntry) => {
+    const saved = await storePartialEvent(entry, entry.partial?.reviseOutputId
+      ? 'سُجّل الإصدار الجديد مع الاحتفاظ بالتسليم السابق'
+      : 'سُجّل التسليم الجزئي في سجل التكليف');
+    if (saved) setPartialTarget(null);
+    return saved;
   };
 
   const finish = async (step: CardStep) => {
@@ -625,7 +638,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                       {stepReceiptPending(step) ? (
                         <button type="button" className={`${BTN} bg-blue-700 text-white`} disabled={actionPending} onClick={() => setStep(step, { receiptConfirmedAt: new Date().toISOString() }, 'تأكد استلام المهمة')}>تأكيد الاستلام</button>
                       ) : !workBlocker && (
-                        <button type="button" className={`${BTN} border border-blue-200 text-blue-800`} onClick={() => void deliverPartial(step)}>تسليم إفادة أولية</button>
+                        <button type="button" className={`${BTN} border border-blue-200 text-blue-800`} disabled={actionPending} onClick={() => setPartialTarget({ stepId: step.id })}>تسليم إفادة أولية</button>
                       )}
                     </div>
                   )}
@@ -1027,13 +1040,24 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
           )}
           {(card.log || []).length === 0 && <p className="text-slate-500">لا شيء موثّق بعد.</p>}
           <ol className="space-y-1.5">
-            {[...(card.log || [])].reverse().map((entry) => (
-              <li key={entry.id} className={`p-2 rounded-lg border ${entry.decision ? 'bg-blue-50 border-blue-200' : entry.kind === 'NOTE' ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100'}`}>
+            {[...(card.log || [])].reverse().map((entry) => {
+              const review = entry.delivery === 'PARTIAL' ? partialReviewFor(card, entry.id) : undefined;
+              const reviewSource = entry.partialReview && card.log?.find(item => item.id === entry.partialReview?.outputId);
+              return <li key={entry.id} id={`card-output-${entry.id}`} className={`p-2 rounded-lg border ${entry.decision ? 'bg-blue-50 border-blue-200' : entry.kind === 'NOTE' ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100'}`}>
                 <p className="text-slate-800 whitespace-pre-line">
                   {entry.decision && <span className="px-1.5 py-0.5 ml-1 rounded-md bg-blue-600 text-white font-bold text-2xs">قرار</span>}
-                  {entry.delivery && <span className="me-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-2xs font-bold text-violet-800">{entry.delivery === 'FINAL' ? 'تسليم نهائي' : 'تسليم جزئي'}</span>}
+                  {entry.delivery && <span className="me-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-2xs font-bold text-violet-800">{entry.delivery === 'FINAL' ? 'تسليم نهائي' : entry.partial?.reviseOutputId && !entry.partial.revision ? 'إصدار جزئي بانتظار تأكيد الحفظ' : `تسليم جزئي · إصدار ${entry.partial?.revision ?? 1}`}</span>}
+                  {entry.partialReview?.outcome === 'RETURNED' && <strong>سبب إرجاع التسليم: </strong>}
                   <span>{entry.text}</span>
                 </p>
+                {reviewSource && <a href={`#card-output-${reviewSource.id}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-blue-800 underline">عرض الإصدار الذي رُوجع</a>}
+                {entry.partial?.reviseOutputId && <a href={`#card-output-${entry.partial.reviseOutputId}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-blue-800 underline">عرض الإصدار السابق</a>}
+                {review && <p className="mt-1 text-sm font-semibold text-slate-800">{!review.byId || !review.at ? 'بانتظار تأكيد المراجعة' : review.partialReview?.outcome === 'RETURNED' ? 'أُعيد هذا الإصدار' : 'تمت مراجعة هذا الإصدار'}</p>}
+                {entry.partial?.remaining && <p className="mt-1 break-words whitespace-pre-line text-sm text-slate-700">المتبقي: {entry.partial.remaining}</p>}
+                {entry.partial?.range && <p className="mt-1 break-words text-sm text-slate-700">
+                  النطاق المسجّل: <bdi>{entry.partial.range.startSeconds}–{entry.partial.range.endSeconds}</bdi> ثانية
+                  {' · '}{library.find(item => item.id === entry.partial?.range?.mediaId)?.title || 'مادة من المكتبة'}
+                </p>}
                 {entry.deliveryLinks?.length ? (
                   <ul className="mt-1 flex flex-wrap gap-2">
                     {entry.deliveryLinks.map((link, index) => (
@@ -1048,10 +1072,22 @@ export const CardDetail: React.FC<CardDetailProps> = ({ card, onClose, onEdit, o
                   {entry.byName}
                   {entry.stationId ? ` — ${stationName(stations, entry.stationId)}` : ''} • {when(entry.at)}
                 </p>
-              </li>
-            ))}
+                {entry.delivery === 'PARTIAL' && <PartialReviewActions output={entry} review={review}
+                  eligible={canReviewPartial(card, entry, actor, stations)} busy={actionPending} onSave={storePartialEvent} />}
+                {entry.stepId && canRevisePartial(card, entry, actor) && <button type="button"
+                  disabled={actionPending} className={`${BTN} mt-2 bg-blue-700 text-white`}
+                  onClick={() => setPartialTarget({ stepId: entry.stepId!, reviseOutputId: entry.id })}>إرسال إصدار جديد</button>}
+              </li>;
+            })}
           </ol>
         </section>
+
+        {partialTarget && <PartialOutputDialog key={card.id + ':' + (partialTarget.reviseOutputId ?? partialTarget.stepId)}
+          stepId={partialTarget.stepId} reviseOutputId={partialTarget.reviseOutputId} materials={attached.flatMap(({ id, item }) => item && !item.privateMessageMedia ? [{
+            id, title: item.title || item.originalName || item.fileName || 'مادة من المكتبة',
+            mediaType: item.mediaType, durationSeconds: item.durationSeconds,
+          }] : [])} links={[...new Map((card.links || []).map(link => [JSON.stringify([link.url, link.label]), link])).values()]} busy={actionPending}
+          onClose={() => setPartialTarget(null)} onSave={deliverPartial} />}
 
         <div className="pt-3 border-t border-slate-100">
           <CommentThread

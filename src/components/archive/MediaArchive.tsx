@@ -5,9 +5,11 @@ import { AddMediaToProject } from '../media/AddMediaToProject';
 import { confirmDialog } from '../../services/dialogs';
 import { navigateTo } from '../../services/uiEvents';
 import { archiveMediaKind, ArchiveImagePreview, ArchiveThumbnail, type ArchiveMedia } from './ArchiveMediaPreview';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArchiveFocusLink } from './ArchiveFocusLink';
+import { ArchiveAchievements } from './ArchiveAchievements';
 import { ArchiveSearch } from './ArchiveSearch';
+import { createArchiveAttachmentRequests } from './archiveAttachmentPeek';
 import { archiveSearchRequest, archiveSearchSample, mergeArchiveSearchSample, type ArchiveSearchMode } from './archiveSearchSupport';
 
 const base = '/api/v1/media-archive';
@@ -32,10 +34,19 @@ interface Material extends ArchiveMedia {
 interface Entry extends ArchiveMedia { id: string; kind: string; name: string; relativePath: string; material: Material | null; canPlay?: boolean }
 interface Chosen extends ArchiveMedia { durationMs?: number; id: string; title: string; storage?: boolean; canPlay: boolean; startMs: number | null; endMs: number | null; streamPath?: string }
 interface Attachment { id: string; startMs: number | null; endMs: number | null; removable?: boolean }
-interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean; binding?: string }
+interface Capability { enabled: boolean; storage?: boolean; transcript?: boolean; play?: boolean; binding?: string; archiveAchievements?: boolean }
 interface Page { items: (Material | Entry)[]; nextCursor: string | null; total?: number; coverage?: string; checkedAt?: string }
 interface Source { id: string; label: string }
 interface Facets { categories: { id: string; label: string }[]; types: string[]; tags: string[] }
+
+function transcriptTimecode(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const milliseconds = ms % 1000;
+  const pair = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(minutes / 60);
+  return `${hours ? pair(hours) + ':' : ''}${pair(minutes % 60)}:${pair(seconds % 60)}${milliseconds ? '.' + String(milliseconds).padStart(3, '0') : ''}`;
+}
 
 function isPlayableArchiveStream(item: ArchiveMedia, title: string): boolean {
   const kind = archiveMediaKind(item, title);
@@ -116,7 +127,11 @@ function ClipPlayer({ item, onDuration }: { item: Chosen; onDuration?: (seconds:
   </div>;
 }
 
-function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) => Promise<void> }) {
+type EditorialPreview = { expanded: boolean; generation: number };
+
+function Browser({ caps, attach, overview, editorial }: {
+  caps: Capability; attach?: (item: Chosen) => Promise<void>; overview?: ReactNode; editorial?: EditorialPreview;
+}) {
   const [mode, setMode] = useState<ArchiveSearchMode>('materials');
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
@@ -146,6 +161,8 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   const [detailNotice, setDetailNotice] = useState('');
   const [chosen, setChosen] = useState<Chosen | null>(null);
   const [duration, setDuration] = useState<number>();
+  const [previewRequest, setPreviewRequest] = useState(0);
+  const [explicitPlayback, setExplicitPlayback] = useState('');
   const [previewRange, setPreviewRange] = useState<Pick<Chosen, 'startMs' | 'endMs'> | null>(null);
   const [detail, setDetail] = useState<Material | null>(null);
   const [start, setStart] = useState('');
@@ -155,10 +172,14 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   const previewId = previewTitle + '-panel';
   const previewOpener = useRef<HTMLButtonElement>(null);
   const heading = useId();
-  const Title = attach ? 'h2' : 'h1';
+  const Title = attach || editorial ? 'h2' : 'h1';
   const canOpenProjects = RbacService.canOpenScreen(apiService.getCurrentUser(), 'media-projects');
   const chosenKind = chosen ? archiveMediaKind(detail ?? chosen, chosen.title) : undefined;
-  const chosenCanPlay = detail?.canPlay ?? chosen?.canPlay;
+  const chosenCanPlay = editorial
+    ? caps.play === true && (chosen?.storage ? !!chosen.canPlay : detail?.canPlay === true)
+    : detail?.canPlay ?? chosen?.canPlay;
+  const playbackKey = editorial ? editorial.generation + ':' + previewRequest : '';
+  const editorialPlaying = !!editorial?.expanded && explicitPlayback === playbackKey;
   const sourceLabel = mode === 'storage' ? sources.find(item => item.id === source)?.label || 'مصدر التخزين' : 'فهرس الأرشيف';
 
   const dateInvalid = mode === 'materials' && !!from && !!to && from > to;
@@ -233,7 +254,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
   function open(item: Chosen, opener: HTMLButtonElement) {
     previewOpener.current = opener;
     setDetail(null);
-    setChosen(item); setDuration(undefined); setPreviewRange(null); setStart(item.startMs == null ? '' : String(item.startMs / 1000)); setEnd('');
+    setChosen(item); setPreviewRequest(previous => previous + 1); setDuration(undefined); setPreviewRange(null); setStart(item.startMs == null ? '' : String(item.startMs / 1000)); setEnd('');
     requestAnimationFrame(() => preview.current?.focus());
   }
   function openMaterial(item: Material, opener: HTMLButtonElement, startMs: number | null = null) {
@@ -275,6 +296,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
         <p className="mt-1 text-sm text-slate-700">ابحث في مواد MediaDB أو تصفّح مصادر التخزين المتاحة لحسابك.</p>
       </div>
     </header>
+    {overview}
     <div className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
       <div role="group" className="flex flex-wrap gap-2" aria-label="نطاق البحث">
         {([['materials', 'مواد الأرشيف'], ...(caps.storage ? [['storage', 'ملفات التخزين']] : []), ...(caps.transcript ? [['transcripts', 'داخل التفريغ']] : [])] as [ArchiveSearchMode, string][]).map(([id, label]) =>
@@ -412,13 +434,22 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
           <button type="button" className={button + ' justify-self-end'} aria-expanded={chosen?.id === item.materialId}
             aria-controls={chosen?.id === item.materialId ? previewId : undefined} onClick={event => openMaterial(item, event.currentTarget)}>التفاصيل والمعاينة</button>
         </div>
-        {item.matches?.map((match, i) => <div key={i} className="space-y-1 rounded bg-slate-50 p-2">
-          <p className="text-sm">{match.text}</p>
-          {match.startMs == null ? <span className="text-sm">التوقيت غير متاح</span> :
-            <button type="button" className={button} onClick={event => openMaterial(item, event.currentTarget, match.startMs)}>
-              {item.canPlay ? 'تشغيل من ' + match.startMs / 1000 + ' ث' : 'عرض نتيجة التفريغ'}
-            </button>}
-        </div>)}
+        {item.matches?.map((match, i) => {
+          const start = match.startMs != null && Number.isSafeInteger(match.startMs) && match.startMs >= 0 ? match.startMs : null;
+          const time = start === null ? null : <bdi className="font-mono tabular-nums">{transcriptTimecode(start)}</bdi>;
+          const active = chosen?.id === item.materialId && chosen.startMs === start;
+          return <div key={i} className="space-y-1 rounded bg-slate-50 p-2">
+            <p className="wrap-anywhere text-sm" dir="auto">{match.text}</p>
+            {start === null ? <span className="text-sm text-slate-700">التوقيت غير متاح</span>
+              : item.canPlay && caps.play !== false ? <button type="button" className={button}
+                aria-expanded={active} aria-controls={active ? previewId : undefined}
+                onClick={event => openMaterial(item, event.currentTarget, start)}>معاينة من {time}</button>
+              : <div className="flex flex-wrap items-center gap-x-2 text-sm text-slate-700">
+                <span>موضع النص: {time}</span>
+                <span>التشغيل غير متاح لهذه المادة</span>
+              </div>}
+          </div>;
+        })}
       </li>)}
     </ul>}
     {(history.length > 0 || page?.nextCursor) && <nav className="flex flex-wrap items-center gap-2" aria-label="صفحات نتائج الأرشيف">
@@ -446,8 +477,14 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
           ? <p className="text-sm text-slate-700">لا تتوفر معاينة لهذه الصورة من مصدر التخزين.</p>
           : <ArchiveImagePreview key={chosen.id} title={chosen.title} src={base + pathFor(chosen) + '/thumbnail'} />
         : chosenCanPlay
-          ? <ClipPlayer key={chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
-            item={{ ...chosen, mediaKind: detail?.mediaKind ?? chosen.mediaKind, ...previewRange }} onDuration={setDuration} />
+          ? <>
+            {editorial && <button type="button" className={button} aria-pressed={editorialPlaying}
+              onClick={() => setExplicitPlayback(editorialPlaying ? '' : playbackKey)}>
+              <Play size={15} aria-hidden="true" />{editorialPlaying ? 'إيقاف المعاينة' : chosenKind === 'audio' ? 'تحميل معاينة الصوت' : 'تحميل معاينة الفيديو'}
+            </button>}
+            {(!editorial || editorialPlaying) && <ClipPlayer key={previewRequest + ':' + chosen.id + ':' + (previewRange?.startMs ?? '') + ':' + (previewRange?.endMs ?? '')}
+              item={{ ...chosen, mediaKind: detail?.mediaKind ?? chosen.mediaKind, ...previewRange }} onDuration={setDuration} />}
+          </>
           : <div role="status" className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-800">
             {caps.play === false && <LockKeyhole size={16} className="mt-0.5 shrink-0" aria-hidden="true" />}
             <p>{chosenKind === 'other'
@@ -456,7 +493,7 @@ function Browser({ caps, attach }: { caps: Capability; attach?: (item: Chosen) =
                 ? 'حسابك يستطيع تصفّح الأرشيف. تشغيل الفيديو والصوت يتطلب صلاحية من مدير الأرشيف.'
                 : 'مصدر التخزين لا يتيح تشغيل هذا الملف. قد تختلف الصلاحية أو الصيغة من ملف إلى آخر.'}</p>
           </div>}
-      {!attach && !chosen.storage && detail && (chosen.canPlay || chosenCanPlay && canOpenProjects && caps.binding) && (
+      {!editorial && !attach && !chosen.storage && detail && (chosen.canPlay || chosenCanPlay && canOpenProjects && caps.binding) && (
         <div role="group" aria-label="إجراءات مادة الأرشيف" className="flex min-w-0 flex-wrap items-start gap-2 border-t border-slate-200 pt-2 [&>div:has(form)]:basis-full">
           {canOpenProjects && chosenCanPlay && caps.binding && <>
             {chosenKind !== 'image' && <AddMediaToProject key={'private-project:' + chosen.id}
@@ -506,9 +543,46 @@ function useArchive() {
   return { caps, notice, retry: () => { setNotice(''); setRetry(value => value + 1); } };
 }
 
+function AchievementPreview({ id, binding, onClose }: { id: string; binding: string; onClose: () => void }) {
+  const [material, setMaterial] = useState<Material | null>(null);
+  const [notice, setNotice] = useState('');
+  const basePath = '/materials/' + encoded(id);
+  const bound = '?' + new URLSearchParams({ binding });
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Material>(basePath + bound, { signal: controller.signal }).then(value => {
+      if (controller.signal.aborted) return;
+      if (!value || value.materialId !== id) throw new Error('تعذّر التحقق من بيانات المادة.');
+      setMaterial(value);
+    }).catch(error => { if (!controller.signal.aborted) setNotice(message(error)); });
+    return () => controller.abort();
+  }, [basePath, bound, id]);
+  return <section aria-label="معاينة مادة من سجل الإنجاز" className="space-y-2 rounded border border-slate-200 p-2">
+    <button type="button" className={button} onClick={onClose}>إغلاق معاينة الإنجاز</button>
+    {notice ? <p role="alert">{notice}</p> : !material ? <p role="status">جارٍ تجهيز المعاينة…</p>
+      : material.canPlay && isPlayableArchiveStream(material, material.title) ? <ClipPlayer
+        item={{ ...material, id, startMs: null, endMs: null, streamPath: basePath + '/stream' + bound }} />
+      : <p>لا يتوفر تشغيل لهذه المادة.</p>}
+  </section>;
+}
+
+export function ArchiveEditorialBrowser(editorial: EditorialPreview) {
+  const { caps, notice, retry } = useArchive();
+  if (caps?.enabled) return <Browser caps={caps} editorial={editorial} />;
+  if (notice) return <div role="alert" className="space-y-2">
+    <p>{notice}</p>
+    <button type="button" className={button} onClick={retry}>إعادة الاتصال</button>
+  </div>;
+  return caps ? <p>الأرشيف غير متاح لهذا الحساب.</p> : <p role="status">جارٍ الاتصال بالأرشيف…</p>;
+}
+
 export function ArchivePage() {
   const { caps, notice, retry } = useArchive();
-  if (caps?.enabled) return <Browser caps={caps} />;
+  if (caps?.enabled) return <Browser caps={caps} overview={
+    <ArchiveAchievements key={apiService.getCurrentUser().id + ':' + caps.binding} supported={caps.archiveAchievements === true}
+      renderPreview={caps.play && caps.binding ? (row, onClose) => <AchievementPreview key={row.materialId}
+        id={row.materialId} binding={caps.binding!} onClose={onClose} /> : undefined} />
+  } />;
   return <div className="space-y-3">
     <h1 className="text-xl font-bold text-slate-900">أرشيف الوسائط</h1>
     {notice ? <section role="alert" className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
@@ -544,21 +618,39 @@ export function ArchiveProjectMediaPicker({ onSelect, onClose }: {
   </dialog>;
 }
 
+type AttachmentPeek =
+  | { item: Attachment; state: 'loading' }
+  | { item: Attachment; state: 'ready'; file: Material }
+  | { item: Attachment; state: 'failed'; message: string };
+
 export function ArchiveAttachments({ type, recordId }: { type: Target; recordId: string }) {
+  const userId = apiService.getCurrentUser()?.id || '';
+  return <AttachmentSection key={JSON.stringify([userId, type, recordId])} type={type} recordId={recordId} />;
+}
+
+function AttachmentSection({ type, recordId }: { type: Target; recordId: string }) {
   const { caps } = useArchive();
   const [items, setItems] = useState<Attachment[]>([]);
   const [editable, setEditable] = useState(false);
   const [notice, setNotice] = useState('');
-  const [openItem, setOpenItem] = useState<Chosen | null>(null);
+  const [peek, setPeek] = useState<AttachmentPeek | null>(null);
+  const [requests] = useState(createArchiveAttachmentRequests);
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const preview = useRef<HTMLElement>(null);
+  const previewOpener = useRef<{ id: string; element: HTMLButtonElement }>(null);
+  const previewId = useId();
   const [open, setOpen] = useState(false);
   const path = '/attachments/' + type + '/' + encoded(recordId);
+  const previewedId = peek?.item.id;
+  useEffect(() => () => requests.cancel(), [requests]);
+  useEffect(() => { if (previewedId) preview.current?.focus(); }, [previewedId]);
   useEffect(() => {
     if (!caps?.enabled) return;
     const controller = new AbortController();
     api<{ items: Attachment[]; editable: boolean }>(path, { signal: controller.signal }).then(data => {
+      if (controller.signal.aborted) return;
       setItems(data.items); setEditable(data.editable);
     }).catch(error => { if (!controller.signal.aborted) setNotice(message(error)); });
     return () => controller.abort();
@@ -568,15 +660,29 @@ export function ArchiveAttachments({ type, recordId }: { type: Target; recordId:
     else if (dialog.current?.open) dialog.current.close();
   }, [open]);
   if (!caps?.enabled) return null;
-  async function play(item: Attachment) {
+
+  const closePeek = () => {
+    requests.cancel();
+    setPeek(null);
+    if (previewOpener.current?.element.isConnected) previewOpener.current.element.focus();
+    previewOpener.current = null;
+  };
+  async function openPeek(item: Attachment, opener: HTMLButtonElement) {
+    if (item.id === previewedId) { closePeek(); return; }
+    const request = requests.begin();
+    previewOpener.current = { id: item.id, element: opener };
+    setPeek({ item, state: 'loading' });
     try {
-      const file = await api<Material>(path + '/' + encoded(item.id));
-      if (!file.canPlay) { setNotice('التشغيل غير متاح لهذه المادة.'); return; }
-      setOpenItem({ ...file, id: file.materialId, canPlay: true, startMs: item.startMs, endMs: item.endMs,
-        streamPath: path + '/' + encoded(item.id) + '/stream' });
-      setNotice('');
-    } catch (error) { setOpenItem(null); setNotice(message(error)); }
+      const file = await api<Material>(path + '/' + encoded(item.id), { cache: 'no-store', signal: request.signal });
+      if (!requests.isCurrent(request)) return;
+      if (!file || typeof file.materialId !== 'string' || typeof file.title !== 'string') throw new Error('تعذّر قراءة تفاصيل المرفق.');
+      setPeek({ item, state: 'ready', file });
+    } catch (error) {
+      if (requests.isCurrent(request)) setPeek({ item, state: 'failed', message: message(error) });
+    }
   }
+  const streamPath = peek && path + '/' + encoded(peek.item.id) + '/stream';
+  const playable = peek?.state === 'ready' && peek.file.canPlay === true && caps.play !== false;
   return <section className="my-3 space-y-2 rounded-xl border border-slate-200 p-3" aria-label="مرفقات الأرشيف">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-bold">مرفقات الأرشيف</h3>
@@ -585,18 +691,42 @@ export function ArchiveAttachments({ type, recordId }: { type: Target; recordId:
     {notice && <p role="status">{notice}</p>}
     {!items.length && <p className="text-sm">لا توجد مرفقات.</p>}
     <ul>{items.map((item, i) => <li key={item.id} className="flex flex-wrap items-center gap-2 py-1">
-      <button type="button" className={button} onClick={() => void play(item)}>فتح المرفق {i + 1}</button>
+      <button type="button" className={button} aria-expanded={item.id === previewedId}
+        aria-controls={item.id === previewedId ? previewId : undefined} onClick={event => void openPeek(item, event.currentTarget)}>فتح المرفق {i + 1}</button>
       {item.startMs !== null && <span className="text-sm">من {item.startMs / 1000} ث</span>}
       {item.endMs !== null && <span className="text-sm">إلى {item.endMs / 1000} ث</span>}
       {item.removable && <button type="button" className={button} disabled={busy} onClick={async () => {
         if (!await confirmDialog({ title: 'إزالة مرفق الأرشيف', message: 'تُزال الإشارة من السجل وتبقى المادة في أرشيف MediaDB.', confirmLabel: 'إزالة المرفق', danger: true })) return;
         setBusy(true);
         void api(path + '/' + encoded(item.id), { method: 'DELETE' }).then(() => {
-          setItems(current => current.filter(value => value.id !== item.id)); setOpenItem(null); setNotice('أُزيل المرفق.');
+          setItems(current => current.filter(value => value.id !== item.id));
+          if (previewOpener.current?.id === item.id) closePeek();
+          setNotice('أُزيل المرفق.');
         }).catch(error => setNotice(message(error))).finally(() => setBusy(false));
       }}>إزالة المرفق {i + 1}</button>}
     </li>)}</ul>
-    {openItem && <ClipPlayer key={openItem.id + ':' + openItem.startMs + ':' + openItem.endMs} item={openItem} />}
+    {peek && <section id={previewId} ref={preview} tabIndex={-1} aria-label="معاينة مرفق الأرشيف"
+      className="space-y-3 rounded-lg border border-slate-200 p-3 focus-visible:outline-2 focus-visible:outline-blue-600"
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        event.preventDefault(); event.stopPropagation(); closePeek();
+      }}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="min-w-0 break-words font-semibold text-slate-900">
+          {peek.state === 'ready' ? peek.file.title : 'معاينة المرفق'}
+        </h4>
+        <button type="button" className={button} onClick={closePeek}><X size={16} aria-hidden="true" />إغلاق معاينة المرفق</button>
+      </div>
+      {peek.state === 'loading' && <p role="status" className="text-sm text-slate-600">جارٍ تحميل تفاصيل المرفق…</p>}
+      {peek.state === 'failed' && <p role="status" className="text-sm text-slate-700">{peek.message}</p>}
+      {peek.state === 'ready' && (playable && streamPath
+        ? <>
+          <ClipPlayer key={streamPath} item={{ ...peek.file, id: peek.file.materialId, streamPath,
+            startMs: peek.item.startMs, endMs: peek.item.endMs }} />
+          <a className={button} href={base + streamPath} target="_blank" rel="noreferrer">فتح ملف المصدر في تبويب جديد</a>
+        </>
+        : <p className="text-sm text-slate-700">تفاصيل فقط. تشغيل ملف المصدر غير متاح لهذا المرفق.</p>)}
+    </section>}
     <dialog ref={dialog} aria-label="إرفاق من أرشيف MediaDB" dir="rtl" className="m-auto max-h-[90dvh] w-[min(95vw,60rem)] overflow-auto rounded-xl bg-white p-4 text-slate-900 backdrop:bg-slate-950/60"
       onClose={() => { setOpen(false); trigger.current?.focus(); }}>
       {open && <>

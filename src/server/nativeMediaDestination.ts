@@ -103,6 +103,32 @@ export async function repairNativeDriveRoot(db: NewsroomDatabase, d: MediaDestin
   finally { if (pending.get(d.remote) === repair) pending.delete(d.remote); }
 }
 
+export function createMissingNativeDropboxRoot(db: NewsroomDatabase, d: MediaDestination) {
+  return withStorageProvider(async () => {
+    const connection = nativeStorageClient(db, d.remote);
+    if (connection.provider !== 'dropbox') throw new UploadError(400, 'اختر حساب Dropbox لإعداد هذا المجلد.');
+    const { client } = connection;
+    const signal = AbortSignal.timeout(30_000);
+    let path = '';
+    for (const part of d.root.split('/').filter(Boolean)) {
+      path += '/' + part;
+      const exists = await client.metadata(path, signal).catch(error => {
+        if (error instanceof DropboxError && error.status === 404 && /^path\/not_found(\/|$)/.test(error.summary || '')) return undefined;
+        throw error;
+      });
+      if (exists) {
+        if (!exists.isFolder) throw new UploadError(409, 'يوجد ملف باسم المجلد المطلوب.');
+        continue;
+      }
+      try { await client.createFolder(path, signal); }
+      catch (error) {
+        if (!(error instanceof DropboxError && /^path\/conflict\/folder(\/|$)/.test(error.summary || ''))) throw error;
+        if (!(await client.metadata(path, signal)).isFolder) throw error;
+      }
+    }
+  });
+}
+
 async function copyDriveFolder(client: DriveClient, from: string, parent: string, name: string) {
   // Read the tree first to enforce the copy limit without leaving partial destinations.
   const files: { id: string; parent: string; name: string; folder: boolean }[] = [];

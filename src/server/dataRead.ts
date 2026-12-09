@@ -1,4 +1,6 @@
+import { TASK_LAUNCHER_QUERY_LENGTH } from "../shared/taskLauncherSearch";
 import { Router, type RequestHandler } from "express";
+import { isOperationalTaskDateRange } from "../shared/operationalTaskMetrics";
 import { requireAuth } from "./auth";
 import { requireModule } from "./moduleAccess";
 import { isValidCollectionPageCursor, type SyncService } from "./sync";
@@ -10,7 +12,7 @@ import {
 /** Read-only bootstrap/page routes share the canonical sync visibility and field redaction. */
 export function dataReadRouter(
 	databaseId: string | (() => string),
-	sync: Pick<SyncService, "bootstrap" | "prepareBootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "workloadSummary" | "personalWorkspace">,
+	sync: Pick<SyncService, "bootstrap" | "prepareBootstrap" | "episodeSummaries" | "collectionPage" | "collectionReferences" | "collectionContext" | "operationalSummary" | "operationalTaskSummary" | "workloadSummary" | "personalWorkspace" | "searchTaskLauncher">,
 	error: (status: number, message: string) => Error,
 	refreshAuthentication?: RequestHandler,
 	checkPasswordChange?: RequestHandler,
@@ -49,6 +51,18 @@ export function dataReadRouter(
     res.setHeader('Cache-Control', 'no-store');
     res.json({ success: true, data: sync.operationalSummary(req.auth!, { days, category, department }) });
   });
+	router.get("/operational-task-summary", requireAuth, requireModule("reports"), (req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		const { station, from, to, ...other } = req.query;
+		if (Object.keys(other).length || typeof station !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(station) ||
+			typeof from !== "string" || typeof to !== "string" || !isOperationalTaskDateRange(from, to)) {
+			throw error(400, "حدد محطة وفترة صالحة لتقرير المهام");
+		}
+		const result = sync.operationalTaskSummary(req.auth!, { station, from, to });
+		if (result.kind === "denied") throw error(403, "لا تملك صلاحية قراءة المهام");
+		if (result.kind === "unavailable") throw error(404, "التقرير غير متاح لهذه المحطة");
+		res.json({ success: true, data: result.data });
+	});
 	router.get("/workload-summary", requireAuth, requireModule("reports"), (req, res) => {
 		const auth = req.auth!;
 		if (!auth.can("workload.view") && !auth.can("workload.view_department") && !auth.can("workload.view_all"))
@@ -60,15 +74,39 @@ export function dataReadRouter(
 		res.setHeader("Cache-Control", "no-store");
 		res.json({ success: true, data: sync.episodeSummaries(req.auth!) });
 	});
-		router.post("/references", requireAuth, (req, res) => {
+	router.post("/task-launcher-search", requireAuth, (req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		const scope = { userId: req.auth!.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
+		if (req.body?.scope?.userId !== scope.userId || req.body?.scope?.dbId !== scope.dbId)
+			throw error(409, "سياق البحث غير متاح");
+		const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+		if (query.length < 2 || query.length > TASK_LAUNCHER_QUERY_LENGTH)
+			throw error(400, "عبارة البحث غير صالحة");
+		const hits = sync.searchTaskLauncher(req.auth!, query);
+		if (!hits) throw error(403, "سياق البحث غير متاح");
+		res.json({ success: true, scope, query, hits });
+	});
+	router.post("/references", requireAuth, (req, res) => {
 		const collection = req.body?.collection;
 		const ids = req.body?.ids;
 		if (!isCollectionName(collection) || !PAGED_BOOTSTRAP_COLLECTIONS.has(collection)) throw error(400, "المجموعة غير متاحة");
 		if (!Array.isArray(ids) || ids.length > 200 || ids.some(id => typeof id !== "string" || id.length > 160)) throw error(400, "قائمة المراجع غير صالحة");
-		const rows = sync.collectionReferences(req.auth!, collection, ids);
-		if (!rows) throw error(403, "لا تملك صلاحية قراءة هذه المجموعة");
 		res.setHeader("Cache-Control", "no-store");
-		res.json({ success: true, rows });
+		const auth = req.auth!;
+		let scope: { userId: string; dbId: string } | undefined;
+		if (req.body.scope !== undefined) {
+			const expected = req.body.scope;
+			scope = { userId: auth.user.id, dbId: typeof databaseId === "function" ? databaseId() : databaseId };
+			if ((collection !== "tasks" && collection !== "episodes") || ids.length !== 1 ||
+				(collection === "episodes" && (ids[0] === "." || ids[0] === "..")) ||
+				expected?.userId !== scope.userId || expected?.dbId !== scope.dbId) {
+				// Identically reject stale actors/databases before performing the record lookup.
+				throw error(409, "سياق المعاينة غير متاح");
+			}
+		}
+		const rows = sync.collectionReferences(auth, collection, ids);
+		if (!rows) throw error(403, "لا تملك صلاحية قراءة هذه المجموعة");
+		res.json({ success: true, rows, ...(scope ? { scope } : {}) });
 	});
 		router.post("/context", requireAuth, (req, res) => {
 		const collection = req.body?.collection;

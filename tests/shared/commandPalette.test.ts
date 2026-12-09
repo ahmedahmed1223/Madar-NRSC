@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { matchScreens, pushRecent, sanitizeRecent, screenPermission, type RecentEntry } from '../../src/shared/commandPalette';
+import { matchScreens, pushRecent, QUICK_SCREENS, sanitizeRecent, sanitizeScreenShortcuts, screenPermission, SHORTCUT_LIMIT, type RecentEntry } from '../../src/shared/commandPalette';
 
-const entry = (id: string, kind: RecentEntry['kind'] = 'news'): RecentEntry => ({ kind, id, title: `عنوان ${id}`, openedAt: '2026-10-27T10:00:00.000Z' });
+const entry = (id: string, kind: RecentEntry['kind'] = 'news'): RecentEntry => ({ kind, id });
 
 describe('recently opened records', () => {
   it('moves a reopened record to the front without duplicating it and caps the list', () => {
@@ -34,5 +34,14 @@ describe('quick screens', () => {
     expect(screenPermission('settings')).toBe('system.settings');
     expect(screenPermission('audit')).toBe('audit.view');
     expect(screenPermission('news')).toBe('news.view');
+  });
+});
+
+describe('launcher screen shortcuts', () => {
+  it('keeps only valid unique screen IDs, in pin order and bounded', () => {
+    expect(sanitizeScreenShortcuts(null)).toEqual([]);
+    expect(sanitizeScreenShortcuts(['settings', '/tasks/new', 'tasks', 'settings', null, { nav: 'help' }, 'help']))
+      .toEqual(['settings', 'tasks', 'help']);
+    expect(sanitizeScreenShortcuts(QUICK_SCREENS.map(s => s.nav))).toEqual(QUICK_SCREENS.slice(0, SHORTCUT_LIMIT).map(s => s.nav));
   });
 });

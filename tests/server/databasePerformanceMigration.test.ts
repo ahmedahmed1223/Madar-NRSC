@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { createTestServer } from '../helpers';
 import { PostgresDatabase } from '../../src/server/postgres/driver';
-import { initializePostgresSchema, POSTGRES_MIGRATIONS, POSTGRES_SCHEMA_VERSION } from '../../src/server/postgres/schema';
+import { initializePostgresSchema, POSTGRES_MIGRATIONS } from '../../src/server/postgres/schema';
 
 it('derives one deletion marker for trash, restores and tombstones without losing payloads', async () => {
   const server = await createTestServer();
@@ -58,7 +58,9 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('adds rundown and activity indexes to 
   try {
     db.exec('CREATE SCHEMA "' + schema + '"');
     db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
-    for (let index = 0; index < POSTGRES_SCHEMA_VERSION - 1; index++) {
+    const indexMigration = POSTGRES_MIGRATIONS.findIndex(sql => sql.includes('CREATE INDEX idx_bulletin_story_context'));
+    expect(indexMigration).toBeGreaterThan(0);
+    for (let index = 0; index < indexMigration; index++) {
       db.exec(POSTGRES_MIGRATIONS[index]);
       db.query('INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)', [index + 1, '2026-12-01']);
     }
@@ -67,6 +69,7 @@ it.skipIf(!process.env.POSTGRES_TEST_URL)('adds rundown and activity indexes to 
     const readExisting = () => db.query("SELECT data, rev, position, updated_at FROM entities WHERE id = 'existing'").rows[0];
     const before = readExisting();
     expect(before).toBeDefined();
+    expect(db.query("SELECT to_regclass('idx_bulletin_story_context') AS existing").rows[0]).toEqual({ existing: null });
     initializePostgresSchema(db);
     expect(readExisting()).toEqual(before);
     expect(db.query<{ indexname: string }>("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN ('idx_bulletin_story_context', 'idx_audit_target_activity') ORDER BY indexname", [schema]).rows)

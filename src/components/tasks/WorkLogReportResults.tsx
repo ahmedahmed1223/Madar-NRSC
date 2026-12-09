@@ -4,6 +4,7 @@ import { downloadCsv } from '../../services/csvExport';
 import { previewWorkspacePage } from '../../services/documents/printPreview';
 import { ReportBarChart, type ReportChartRow } from '../reports/ReportBarChart';
 import type { WorkLogReportTemplate, workLogReport } from '../../shared/workLogReport';
+import { workLogStatusChartRows } from '../../shared/workLogStatusChart';
 import { WorkLogExcelExport } from './WorkLogExcelExport';
 
 type Report = ReturnType<typeof workLogReport>;
@@ -125,7 +126,16 @@ export function WorkLogReportResults({ report, departments, templates, employees
 
       {field && <p className="text-xs text-slate-700">الإجابات المسجّلة {count.format(field.filled)}
         {numeric && ' · المجموع ' + count.format(numeric.sum) + ' · المتوسط ' + count.format(numeric.average)}</p>}
-      <ReportBarChart title={chartLabel} rows={rows} />
+      <div className="grid min-w-0 items-start gap-3 lg:grid-cols-2">
+        <div className="min-w-0 space-y-2">
+          <ReportBarChart title="سجلات العمل حسب الحالة" unit="عدد السجلات" rows={workLogStatusChartRows(report.totals)} />
+          {report.totals.total > 0 && <p className="px-1 text-xs leading-6 text-slate-700">
+            السجلات المطابقة: <strong className="tabular-nums">{count.format(report.totals.total)}</strong>.
+            {' '}قد يتكرر التسليم في أكثر من سجل. إذا ثبت أنها للتسليم نفسه، يظهر مرة واحدة في «الإنجازات المحتسبة».
+          </p>}
+        </div>
+        <ReportBarChart title={chartLabel} rows={rows} />
+      </div>
     </section>
   </div>;
 }

@@ -48,6 +48,30 @@
   }
 }
 
+/* Only real compact headers explicitly opted into touch sizing. Keep pointer scroll
+   available everywhere else and leave room for the adjacent sort button. */
+@media (any-pointer: coarse) and (width < 64rem) {
+  [data-sized-table] th:has(> .table-size-grip[data-size-touch]) {
+    height: 2.75rem;
+    padding-inline-end: 3rem;
+  }
+
+  [data-sized-table] .table-size-grip[data-size-touch] {
+    display: flex;
+    width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  /* Keep compact news sizing away from the pinned inline-end Actions column. */
+  [data-sized-table] th:has(> .table-size-grip[data-size-touch="start"]) {
+    padding-inline: 3rem 0.5rem;
+  }
+
+  [data-sized-table] .table-size-grip[data-size-touch="start"] {
+    inset-inline: 0 auto;
+  }
+}
+
 [data-sized-table][data-custom-widths] {
   width: var(--sized-table-width);
   min-width: 0;

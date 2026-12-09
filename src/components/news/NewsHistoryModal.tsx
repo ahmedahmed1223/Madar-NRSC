@@ -16,6 +16,7 @@ interface NewsHistoryModalProps {
   /** Loads the chosen version into the editor; it is only saved when the user saves. */
   onRestore: (data: NewsItem) => void;
   canRestore: boolean;
+  hasUnsavedChanges: boolean;
   /** The text as it is now (in the editor), listed first and used for the comparison. */
   current?: Pick<NewsItem, 'title' | 'summary' | 'content' | 'status' | 'updatedAt'> & { updatedByName?: string };
 }
@@ -76,24 +77,25 @@ const DiffText: React.FC<{ runs: DiffRun[] }> = ({ runs }) => (
 );
 
 /** Server-kept previous versions of a story, newest first, with a comparison to the current text. */
-export const NewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onClose, newsId, onRestore, canRestore, current }) => {
+export const NewsHistoryModal: React.FC<NewsHistoryModalProps> = (props) =>
+  props.isOpen ? <OpenNewsHistoryModal key={props.newsId} {...props} /> : null;
+
+const OpenNewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onClose, newsId, onRestore, canRestore, hasUnsavedChanges, current }) => {
   const [revisions, setRevisions] = useState<NewsRevision[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [compare, setCompare] = useState(true);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
-    setLoading(true);
-    setError(null);
-    setSelectedKey(null);
+    let active = true;
     apiService
       .getNewsHistory(newsId)
-      .then((list) => setRevisions(Array.isArray(list) ? list : []))
-      .catch((err) => setError(err?.message || 'تعذر تحميل سجل النسخ من الخادم'))
-      .finally(() => setLoading(false));
-  }, [isOpen, newsId]);
+      .then((list) => { if (active) setRevisions(Array.isArray(list) ? list : []); })
+      .catch((err) => { if (active) setError(err?.message || 'تعذر تحميل سجل النسخ من الخادم'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [newsId]);
 
   const entries = useMemo(() => historyEntries(revisions, current), [revisions, current]);
   // Open on the latest earlier version whose text differs, so the comparison shows something.
@@ -125,7 +127,7 @@ export const NewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onCl
             {error}
           </div>
         )}
-        {!loading && entries.length > 0 && (
+        {!loading && !error && entries.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 min-h-[400px]">
             <div className="md:col-span-1 space-y-2">
               {!error && earlier === 0 && (
@@ -215,17 +217,27 @@ export const NewsHistoryModal: React.FC<NewsHistoryModalProps> = ({ isOpen, onCl
                   </>
                 )}
                 {canRestore && !isCurrent && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onRestore(selected.data as NewsItem);
-                      onClose();
-                    }}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    تحميل هذه النسخة في المحرر (لا تُحفظ حتى تضغط حفظ)
-                  </button>
+                  <div className="space-y-2 border-t border-slate-200 pt-3">
+                    <p className="text-xs text-slate-700">التحميل لا يغيّر النسخة المحفوظة ولا ينشر الخبر.</p>
+                    {hasUnsavedChanges && (
+                      <p role="status" className="text-xs font-semibold text-amber-800">
+                        احفظ تعديلاتك الحالية أو ألغها قبل تحميل نسخة أقدم.
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={hasUnsavedChanges}
+                      onClick={() => {
+                        if (hasUnsavedChanges) return;
+                        onRestore(selected.data as NewsItem);
+                        onClose();
+                      }}
+                      className="flex min-h-11 items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-start text-xs font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-700"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      تحميل هذه النسخة في المحرر (لا تُحفظ حتى تضغط حفظ)
+                    </button>
+                  </div>
                 )}
               </div>
             )}

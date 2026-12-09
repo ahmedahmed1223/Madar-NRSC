@@ -85,6 +85,7 @@ export function createResumableUploadRouter(
   persistence?: () => StagedUploadPersistence | undefined,
   remote?: {
     choose: (req: Request) => ResumableDestination | undefined;
+    authorize: (destination: ResumableDestination, req: Request) => void;
     complete: (destination: ResumableDestination, req: Request, record: UploadRecord, localFile: string, registerInLibrary: boolean) =>
       Promise<{ url: string; name: string; location: MediaStoragePlace; stationId?: string }>;
   },
@@ -124,16 +125,25 @@ export function createResumableUploadRouter(
 
   const routeId = (req: Request) => typeof req.params.id === 'string' ? req.params.id : '';
   const requestOwner = (req: Request) => req.auth!.user.id;
-  function ownedStage(req: Request) {
+  function authorizeDestination(req: Request, choice?: ResumableDestination) {
+    if (!choice) return;
+    if (!remote) throw new UploadError(409, 'لم تعد وجهة الرفع متاحة');
+    remote.authorize(choice, req);
+  }
+
+  function ownedStage(req: Request, verifyDestination = true) {
     const stage = loadStage(routeId(req));
     if (!stage || stage.owner !== requestOwner(req)) throw new UploadError(404, 'جلسة الرفع غير متاحة');
+    if (verifyDestination) authorizeDestination(req, stage.destination);
     return stage;
   }
 
   function ownedCompletedUpload(req: Request): UploadRecord | undefined {
     const id = routeId(req);
     const current = SESSION_ID.test(id) ? db.getUpload(id) : undefined;
-    return current?.scope === 'media' && current.uploadedBy === requestOwner(req) ? current : undefined;
+    if (current?.scope !== 'media' || current.uploadedBy !== requestOwner(req)) return undefined;
+    authorizeDestination(req, managedMediaReference(db, current));
+    return current;
   }
 
   function fieldStageId(req: Request, key: unknown) {
@@ -331,7 +341,8 @@ export function createResumableUploadRouter(
   });
 
   router.delete('/:id', (req, res) => {
-    const stage = ownedStage(req);
+    // Cleanup never touches the remote destination; an owner can discard local bytes.
+    const stage = ownedStage(req, false);
     if (inFlight.has(stage.id)) throw new UploadError(409, 'جزء قيد الرفع');
     removeStage(stage.id);
     res.sendStatus(204);

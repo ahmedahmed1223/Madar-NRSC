@@ -1,0 +1,464 @@
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import { expect, test } from "@playwright/test";
+import { signIn } from "./helpers";
+
+const assistant = "**/api/v1/workspace-assistant";
+const name = "مساعد مساحة العمل";
+const axe = fs.readFileSync(
+	createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
+	"utf8",
+);
+
+for (const width of [390, 1440])
+	test(`dashboard assistant uses checks and linked facts at ${width}px`, async ({
+		browser,
+	}) => {
+		const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+			serviceWorkers: "block",
+			bypassCSP: true,
+		});
+		try {
+			await page.setViewportSize({ width, height: 844 });
+			await page.evaluate(
+				(theme) => localStorage.setItem("nrcs-theme", theme),
+				width === 390 ? "dark" : "light",
+			);
+			await page.route(assistant, async (route) => {
+				if (route.request().method() === "GET")
+					return route.fulfill({ json: { success: true, available: true } });
+				const input = route.request().postDataJSON();
+				expect(input).toEqual({ question: "مهامي اليوم" });
+				return route.fulfill({
+					json: {
+						success: true,
+						scope: {
+							userId: route.request().headers()["x-nrcs-assistant-actor"],
+							dbId: route.request().headers()["x-nrcs-assistant-database"],
+						},
+						data: {
+							kind: "my-tasks-today",
+							day: "2026-12-08",
+							timeZone: "Asia/Gaza",
+							complete: true,
+							tasks: [
+								{
+									id: "qa-task",
+									title: "متابعة التقرير",
+									path: "/tasks/qa-task",
+									status: "TODO",
+									dueDate: "2026-12-08",
+									when: "today",
+								},
+							],
+						},
+					},
+				});
+			});
+			await page.goto("/");
+			const toggle = page.getByRole("button", { name, exact: true });
+			await expect(toggle).toBeVisible({ timeout: 3500 });
+			await toggle.focus();
+			await page.keyboard.press("Enter");
+			await expect(toggle).toHaveAttribute("aria-expanded", "true");
+			const box = page.getByRole("region", { name });
+			await expect(box.getByLabel("سؤالك")).toBeFocused();
+			await expect(
+				box.getByRole("button", { name: "لخّص تسليم الوردية" }),
+			).toHaveCount(0);
+			await box.getByRole("button", { name: "مهامي اليوم" }).click();
+			await expect(
+				box.getByRole("link", { name: "متابعة التقرير" }),
+			).toHaveAttribute("href", "/tasks/qa-task");
+			await expect(box.getByText("Asia/Gaza")).toBeVisible();
+			await page.addScriptTag({ content: axe });
+			expect(
+				await box.evaluate(async (element) =>
+					(
+						await (window as any).axe.run(element, {
+							runOnly: ["wcag2a", "wcag2aa"],
+						})
+					).violations.map((violation: { id: string }) => violation.id),
+				),
+			).toEqual([]);
+			const capture = process.env.WORKSPACE_ASSISTANT_CAPTURE_DIR;
+			if (capture)
+				await box.screenshot({ path: `${capture}/assistant-${width}.png` });
+			expect(await box.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+				true,
+			);
+			await box.getByLabel("سؤالك").press("Escape");
+			await expect(toggle).toBeFocused();
+			await expect(toggle).toHaveAttribute("aria-expanded", "false");
+		} finally {
+			await close();
+		}
+	});
+
+test("feature stays hidden if the server has not enabled it", async ({
+	browser,
+}) => {
+	const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+		serviceWorkers: "block",
+		bypassCSP: true,
+	});
+	try {
+		await page.route(assistant, (route) =>
+			route.fulfill({ status: 404, json: { code: "NOT_FOUND" } }),
+		);
+		const checked = page.waitForResponse((response) =>
+			response.url().endsWith("/workspace-assistant"),
+		);
+		await page.goto("/");
+		await checked;
+		await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+			0,
+		);
+	} finally {
+		await close();
+	}
+});
+
+test("reports unavailable source, empty results, lost connection and late disabled state separately", async ({
+	browser,
+}) => {
+	const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+		serviceWorkers: "block",
+		bypassCSP: true,
+	});
+	try {
+		let outcome = "empty";
+		await page.route(assistant, async (route) => {
+			if (route.request().method() === "GET")
+				return route.fulfill({ json: { success: true, available: true } });
+			if (outcome === "denied")
+				return route.fulfill({
+					status: 403,
+					json: { code: "ASSISTANT_SOURCE_UNAVAILABLE" },
+				});
+			if (outcome === "offline") return route.abort("failed");
+			if (outcome === "disabled")
+				return route.fulfill({ status: 404, json: { code: "NOT_FOUND" } });
+			return route.fulfill({
+				json: {
+					success: true,
+					scope: {
+						userId: route.request().headers()["x-nrcs-assistant-actor"],
+						dbId: route.request().headers()["x-nrcs-assistant-database"],
+					},
+					data: {
+						kind: "my-tasks-today",
+						day: "2026-12-08",
+						timeZone: "UTC",
+						complete: true,
+						tasks: [],
+					},
+				},
+			});
+		});
+		await page.goto("/");
+		await page.getByRole("button", { name, exact: true }).click();
+		const box = page.getByRole("region", { name });
+		const ask = box.getByRole("button", { name: "مهامي اليوم" });
+		await ask.click();
+		await expect(
+			box.getByText("لا توجد مهام مسندة إليك مستحقة اليوم أو متأخرة."),
+		).toBeVisible();
+		outcome = "denied";
+		await ask.click();
+		await expect(box.getByText("المصدر غير متاح لحسابك.")).toBeVisible();
+		outcome = "offline";
+		await ask.click();
+		await expect(
+			box.getByText("تعذّر الاتصال بالخادم. جرّب مرة أخرى."),
+		).toBeVisible();
+		outcome = "disabled";
+		await ask.click();
+		await expect(
+			box.getByText("لم يعد المساعد مفعّلًا على هذا الخادم."),
+		).toBeVisible();
+		await expect(ask).toHaveCount(0);
+		await page.getByRole("button", { name, exact: true }).click();
+		await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+			0,
+		);
+	} finally {
+		await close();
+	}
+});
+
+test("only a loaded published handover supplies the contextual question", async ({
+	browser,
+}) => {
+	const { page, close } = await signIn(browser, "journalist@akhbar.tv", {
+		serviceWorkers: "block",
+	});
+	const id = "assistant-browser-handover";
+	const headers = { "X-NRCS-Client": "web" };
+	try {
+		const created = await page.request.post("/api/v1/shift-handovers", {
+			headers,
+			data: {
+				id,
+				schemaVersion: 1,
+				departmentId: "newsroom",
+				sourceDate: "2026-12-07",
+				recipientDate: "2026-12-08",
+				sourceShift: "EVENING",
+				recipientShift: "MORNING",
+				title: "تسليم اختبار المساعد",
+				note: "راجِع حالة التقرير",
+				references: [],
+			},
+		});
+		expect(created.ok()).toBe(true);
+		const row = (await created.json()).row;
+		await page.route(assistant, async (route) => {
+			if (route.request().method() === "GET")
+				return route.fulfill({ json: { success: true, available: true } });
+			expect(route.request().postDataJSON()).toEqual({
+				question: "لخّص تسليم الوردية",
+				handoverId: id,
+			});
+			return route.fulfill({
+				json: {
+					success: true,
+					scope: {
+						userId: route.request().headers()["x-nrcs-assistant-actor"],
+						dbId: route.request().headers()["x-nrcs-assistant-database"],
+					},
+					data: {
+						kind: "handover-summary",
+						source: {
+							id,
+							path: `/roster/handover/${id}`,
+							title: "تسليم اختبار المساعد",
+							note: "راجِع حالة التقرير",
+							recipientDate: "2026-12-08",
+							recipientShift: "MORNING",
+							references: [],
+						},
+					},
+				},
+			});
+		});
+		await page.goto(`/roster/handover/${id}`);
+		await expect(
+			page.getByRole("button", { name: "نشر التسليم", exact: true }),
+		).toBeVisible();
+		await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+			0,
+		);
+		expect(
+			(
+				await page.request.post(`/api/v1/shift-handovers/${id}/publish`, {
+					headers,
+					data: { baseV: row.v },
+				})
+			).ok(),
+		).toBe(true);
+		await page.reload();
+		await page.getByRole("button", { name, exact: true }).click();
+		const box = page.getByRole("region", { name });
+		await box.getByRole("button", { name: "لخّص تسليم الوردية" }).click();
+		await expect(
+			box.getByRole("link", { name: "تسليم اختبار المساعد" }),
+		).toHaveAttribute("href", `/roster/handover/${id}`);
+		await expect(box.getByText("راجِع حالة التقرير")).toBeVisible();
+		const saved = await (
+			await page.request.get(`/api/v1/shift-handovers/${id}`)
+		).json();
+		expect(saved.row.receipts).toEqual([]);
+	} finally {
+		await close();
+	}
+});
+
+for (const width of [390, 1440])
+	test(`rundown assistant opens the scoped readiness source at ${width}px`, async ({
+		browser,
+	}) => {
+		const { page, close } = await signIn(browser, "editor@akhbar.tv", {
+			serviceWorkers: "block",
+			bypassCSP: true,
+		});
+		const path = "/bulletins/bul-demo-main";
+		const question = "ما الذي ينقص هذه النشرة؟";
+		try {
+			await page.setViewportSize({ width, height: 844 });
+			await page.evaluate(
+				(theme) => localStorage.setItem("nrcs-theme", theme),
+				width === 390 ? "dark" : "light",
+			);
+			if (process.env.WORKSPACE_ASSISTANT_ENABLED !== "true") {
+				await page.route(assistant, (route) => {
+					if (route.request().method() === "GET")
+						return route.fulfill({ json: { success: true, available: true } });
+					return route.fulfill({
+						json: {
+							success: true,
+							scope: {
+								userId: route.request().headers()["x-nrcs-assistant-actor"],
+								dbId: route.request().headers()["x-nrcs-assistant-database"],
+							},
+							data: {
+								kind: "bulletin-readiness",
+								source: {
+									path: path + "#bulletin-readiness",
+									title: "نشرة الاختبار",
+								},
+								timing: { estimatedSeconds: 300, plannedSeconds: 360 },
+								visibleStoryCount: 4,
+								issues: [
+									{
+										code: "APPROVAL",
+										severity: "blocker",
+										message: "لم يكتمل اعتماد القصة",
+										count: 1,
+									},
+								],
+							},
+						},
+					});
+				});
+			}
+			await page.goto(path);
+			const toggle = page.getByRole("button", { name, exact: true });
+			await toggle.click({ timeout: 5000 });
+			const box = page.getByRole("region", { name });
+			await expect(box.getByLabel("سؤالك")).toBeFocused();
+			const response = page.waitForResponse(
+				(resp) =>
+					resp.url().endsWith("/workspace-assistant") &&
+					resp.request().method() === "POST",
+			);
+			await box.getByRole("button", { name: question, exact: true }).click();
+			const answered = await response;
+			expect(answered.ok()).toBe(true);
+			expect(answered.request().postDataJSON()).toEqual({
+				question,
+				bulletinId: "bul-demo-main",
+			});
+			await expect(
+				box.getByRole("heading", { name: "جاهزية النشرة" }),
+			).toBeVisible();
+			await expect(
+				box.getByText("التقدير الأساسي للفقرات المتاحة"),
+			).toBeVisible();
+			await expect(
+				box.getByText("للمراجعة فقط، ولا يُعدّ اعتمادًا للبث."),
+			).toBeVisible();
+			await expect(
+				box.getByText(/مانع|تنبيه|لم تظهر نواقص|لا توجد فقرات/).first(),
+			).toBeVisible();
+			await page.addScriptTag({ content: axe });
+			expect(
+				await box.evaluate(async (element) =>
+					(
+						await (window as any).axe.run(element, {
+							runOnly: ["wcag2a", "wcag2aa"],
+						})
+					).violations.map((violation: { id: string }) => violation.id),
+				),
+			).toEqual([]);
+			expect(
+				await box.evaluate(
+					(element) => element.scrollWidth <= element.clientWidth,
+				),
+			).toBe(true);
+			const source = box.getByRole("link", { name: /فتح لوحة الجاهزية/ });
+			await expect(source).toHaveAttribute(
+				"href",
+				path + "#bulletin-readiness",
+			);
+			await source.focus();
+			await page.keyboard.press("Enter");
+			await expect(
+				page.getByRole("region", { name: "جاهزية النشرة" }),
+			).toBeFocused();
+		} finally {
+			await close();
+		}
+	});
+
+test("clears rendered assistant evidence on a real authorization revision", async ({
+	browser,
+}) => {
+	test.skip(
+		process.env.WORKSPACE_ASSISTANT_ENABLED !== "true",
+		"Requires the isolated enabled assistant fixture.",
+	);
+	const session = await signIn(browser, "admin@akhbar.tv", {
+		serviceWorkers: "block",
+	});
+	const { page } = session;
+	const headers = { "X-NRCS-Client": "web" };
+	const taskId = "assistant-current-scope-fixture-task";
+	const title = "عنوان المهمة قبل سحب الإسناد";
+	const read = async () =>
+		(await (await page.request.get("/api/v1/data")).json()).collections;
+	const save = async (ops: object[]) => {
+		const response = await page.request.post("/api/v1/data/sync", {
+			headers,
+			data: { ops },
+		});
+		const result = (await response.json()).results[0];
+		expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+	};
+	try {
+		const actor = (await (await page.request.get("/api/v1/auth/me")).json())
+			.user;
+		await save([
+			{
+				c: "tasks",
+				id: taskId,
+				op: "upsert",
+				d: {
+					id: taskId,
+					title,
+					assigneeId: actor.id,
+					status: "TODO",
+					priority: "NORMAL",
+					dueDate: "2000-01-01",
+				},
+			},
+		]);
+		await page.reload();
+		await page.getByRole("button", { name, exact: true }).click();
+		const panel = page.getByRole("region", { name });
+		const ask = panel.getByRole("button", { name: "مهامي اليوم", exact: true });
+		await ask.click();
+		await expect(
+			panel.getByRole("link", { name: title, exact: true }),
+		).toHaveAttribute("href", "/tasks/" + taskId);
+		await expect(panel.locator("time").first()).toHaveAttribute(
+			"datetime",
+			/Z$/,
+		);
+		const record = (await read()).tasks.find(
+			(row: { id: string }) => row.id === taskId,
+		);
+		await save([
+			{
+				c: "tasks",
+				id: taskId,
+				op: "upsert",
+				baseV: record.v,
+				d: { ...record.d, assigneeId: "usr-3" },
+			},
+		]);
+		await expect(
+			panel.getByRole("link", { name: title, exact: true }),
+		).toHaveCount(0);
+		await expect(panel.getByRole("alert")).toContainText("اطلب الإجابة مجددًا");
+		await ask.click();
+		await expect(panel.getByRole("status")).toContainText(
+			"أصبحت النتيجة متاحة",
+		);
+		await expect(
+			panel.getByRole("link", { name: title, exact: true }),
+		).toHaveCount(0);
+	} finally {
+		await session.close();
+	}
+});

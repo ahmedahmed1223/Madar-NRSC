@@ -1,4 +1,7 @@
+import express from 'express';
 import { expect, it } from 'vitest';
+import { createApp } from '../../src/server/app';
+import { NewsroomDatabase } from '../../src/server/db';
 import { createTestServer, loginAgent } from '../helpers';
 import { stationWall } from '../../src/shared/stationTime';
 import { departmentsOf } from '../../src/shared/departments';
@@ -629,8 +632,9 @@ it('limits a dependent employee field to its selected department and allowed sta
   }
 });
 
-it('deduplicates an offline achievement and scopes its receipt and approval notification to its owner', async () => {
-  const server = await createTestServer();
+it('replays a lost offline achievement receipt after the database worker reopens without another approval or audit', async () => {
+  const server = await createTestServer({ WIRE_POLL_MINUTES: '0', NOTIFY_DELIVERY_SECONDS: '0', STORAGE_SYNC_SECONDS: '0' });
+  let reopened: NewsroomDatabase | undefined;
   try {
     const employee = server.db.getRow('users', 'usr-3')!;
     server.db.writeRow('users', employee.id, { ...employee.d, departmentId: 'montage' }, employee.p, null);
@@ -648,14 +652,59 @@ it('deduplicates an offline achievement and scopes its receipt and approval noti
     await manager.post(api + '/entries').set(headers).send(body).expect(403);
     await staff.post(api + '/entries').set(headers).send({ ...body, offline: { ...body.offline, departmentId: 'newsroom' } }).expect(409);
     await staff.post(api + '/entries').set(headers).send({ ...body, offline: { ...body.offline, dbId: 'old-db' } }).expect(409);
-    const saved = await staff.post(api + '/entries').set(headers).send(body).expect(201);
-    const retry = await staff.post(api + '/entries').set(headers).send(body).expect(200);
-    expect(retry.body).toEqual(saved.body);
-    await staff.post(api + '/entries').set(headers).send({ ...body, entries: [{ templateId: 'offline', values: { minutes: 40 } }] }).expect(409);
-    expect(server.db.listCollection('workLogEntries')).toHaveLength(1);
-    expect(server.db.listCollection('notifications').filter(row => row.d.userId === admin.id &&
-      row.d.title === 'إنجازات بانتظار اعتماد القسم')).toHaveLength(1);
-  } finally { server.close(); }
+    const transport = express();
+    type Receipt = { batchId: string; pendingCount: number; entryIds: string[] };
+    let dropped: Receipt | undefined;
+    transport.use((req, res, next) => {
+      if (req.method !== 'POST' || req.path !== api + '/entries') { next(); return; }
+      const sendJson = res.json.bind(res);
+      res.json = response => {
+        if (res.statusCode !== 201) return sendJson(response);
+        // This handler can send 201 only after the canonical transaction commits.
+        dropped = response;
+        res.destroy();
+        return res;
+      };
+      next();
+    });
+    transport.use(server.app);
+    const offlineSender = await loginAgent(transport, employee.d.email);
+    await expect(offlineSender.post(api + '/entries').set(headers).send(body))
+      .rejects.toMatchObject({ code: 'ECONNRESET' });
+    expect(dropped).toEqual({ batchId: expect.any(String), pendingCount: 1, entryIds: [expect.any(String)] });
+
+    const engine = server.db.engine;
+    const schema = server.db.postgresSchema;
+    server.db.close();
+    // Build a new app and (on PostgreSQL) a newly started DB driver worker/session.
+    reopened = new NewsroomDatabase(server.dir, engine === 'postgresql' ? { engine, schema } : undefined,
+      server.config.database.postgresUrl, undefined, server.config.database.storedSecrets);
+    expect(reopened.engine).toBe(engine);
+    expect(reopened.postgresSchema).toBe(schema);
+    expect(reopened.dbId).toBe(body.offline.dbId);
+    const durable = () => ({
+      entries: reopened!.listCollection('workLogEntries').filter(row => row.d.batchId === dropped!.batchId),
+      audit: reopened!.listCollection('auditLogs').filter(row => row.d.actionType === 'WORK_LOG_CREATE' && row.d.targetId === dropped!.batchId),
+      approval: reopened!.listCollection('notifications').filter(row => row.d.userId === admin.id &&
+        row.d.title === 'إنجازات بانتظار اعتماد القسم'),
+    });
+    const before = durable();
+    expect(before.entries).toEqual([expect.objectContaining({ id: dropped!.entryIds[0], v: 1,
+      d: expect.objectContaining({ employeeId: employee.id, values: { minutes: 12 } }) })]);
+    expect(before.audit).toHaveLength(1);
+    expect(before.approval).toHaveLength(1);
+    const { app } = createApp(reopened, server.config);
+    const ownerAfterRestart = await loginAgent(app, employee.d.email);
+    const managerAfterRestart = await loginAgent(app, admin.d.email);
+    await managerAfterRestart.post(api + '/entries').set(headers).send(body).expect(403);
+    const retries = await Promise.all([1, 2].map(() =>
+      ownerAfterRestart.post(api + '/entries').set(headers).send(body).expect(200)));
+    expect(retries.map(retry => retry.body)).toEqual([dropped, dropped]);
+    await ownerAfterRestart.post(api + '/entries').set(headers)
+      .send({ ...body, entries: [{ templateId: 'offline', values: { minutes: 40 } }] }).expect(409);
+    expect(reopened.listCollection('workLogEntries')).toHaveLength(1);
+    expect(durable()).toEqual(before);
+  } finally { reopened?.close(); server.close(); }
 });
 
 it('searches scoped template topics by creation date and keeps one linked achievement on replay', async () => {

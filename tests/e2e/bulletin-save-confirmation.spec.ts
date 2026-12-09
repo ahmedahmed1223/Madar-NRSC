@@ -60,8 +60,27 @@ test('rejected bulletin metadata keeps fields open and retry saves on the server
 for (const collection of ['bulletinFormats', 'bulletinStories']) {
   test(`rejected ${collection} write does not announce success`, async ({ browser }) => {
     const { page, close } = await signIn(browser, 'producer@akhbar.tv');
-    const data = await (await page.request.get('/api/v1/data')).json();
-    const row = data.collections.bulletins[0];
+    let data = await (await page.request.get('/api/v1/data')).json();
+    const news = data.collections.news.find((item: { id: string }) => item.id === 'nws-1')?.d;
+    let row = data.collections.bulletins[0];
+    if (collection === 'bulletinStories') {
+      expect(news?.status).toMatch(/^(APPROVED|PUBLISHED)$/);
+      // The demo bulletin already contains the existing approved newsroom stories.
+      // Use a separate empty bulletin so this known source remains eligible.
+      const id = 'bul-save-confirmation-' + Date.now();
+      const now = new Date().toISOString();
+      const created = await page.request.post('/api/v1/data/sync', {
+        headers: { 'X-NRCS-Client': 'web' },
+        data: { ops: [{ c: 'bulletins', op: 'upsert', id, d: {
+          id, title: 'نشرة بروفة تأكيد إضافة الخبر', kind: 'MAIN', date: row.d.date, startTime: '10:00',
+          plannedSeconds: 1200, anchors: [], status: 'PLANNING', editorId: 'usr-2', createdAt: now, updatedAt: now,
+        } }] },
+      });
+      expect((await created.json()).results[0]).toMatchObject({ ok: true });
+      data = await (await page.request.get('/api/v1/data')).json();
+      row = data.collections.bulletins.find((item: { id: string }) => item.id === id);
+      expect(row).toBeTruthy();
+    }
     await openNav(page, 'النشرات');
     await page.getByLabel('التاريخ', { exact: true }).fill(row.d.date);
     await page.locator(`button[aria-label="فتح ${row.d.title}"]`).click();
@@ -79,16 +98,25 @@ for (const collection of ['bulletinFormats', 'bulletinStories']) {
     } else {
       await page.getByRole('button', { name: 'من غرفة الأخبار', exact: true }).click();
       const form = page.locator('#form-page-root');
-      await form.getByRole('checkbox').first().check();
-      await form.getByRole('button', { name: /إضافة.*للنشرة/ }).click();
+      const newsRow = form.getByRole('listitem').filter({ has: page.getByText(news.title, { exact: true }) });
+      const checkbox = newsRow.getByRole('checkbox');
+      const add = form.getByRole('button', { name: /إضافة.*للنشرة/ });
+      const matches = async () => {
+        const current = await (await page.request.get('/api/v1/data')).json();
+        return current.collections.bulletinStories.filter((item: { d: { bulletinId: string; newsId: string } }) =>
+          item.d.bulletinId === row.id && item.d.newsId === news.id);
+      };
+      await expect(checkbox).toBeEnabled();
+      await checkbox.check();
+      await add.click();
       await expect(form.getByRole('alert')).toContainText('رفض الحفظ للاختبار');
-      await expect(form.getByRole('checkbox').first()).toBeChecked();
-      await expect(page.getByText(/أُضيفت .* قصة كمسودات/)).not.toBeVisible();
+      await expect(checkbox).toBeChecked();
+      await expect(page.getByText(/أُضيفت (?:قصة واحدة كمسودة|.* قصة كمسودات)/)).not.toBeVisible();
+      expect(await matches()).toEqual([]);
       await page.unroute('**/api/v1/data/sync');
-      await form.getByRole('button', { name: /إضافة.*للنشرة/ }).click();
+      await add.click();
       await expect(page.getByText('أُضيفت قصة واحدة كمسودة في آخر النشرة', { exact: true })).toBeVisible();
-      const after = await (await page.request.get('/api/v1/data')).json();
-      expect(after.collections.bulletinStories.length).toBe(data.collections.bulletinStories.length + 1);
+      expect(await matches()).toEqual([expect.objectContaining({ d: expect.objectContaining({ status: 'DRAFT' }) })]);
     }
     await page.unroute('**/api/v1/data/sync');
     await close();

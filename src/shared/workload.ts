@@ -216,6 +216,21 @@ export const inPeriod = (iso: string | undefined, period: Period) => {
   return Number.isFinite(t) && t >= period.from && t < period.to;
 };
 
+/** Counts only the already-filtered open records. An estimate of zero is explicit data, not a missing estimate. */
+export function openEstimateCoverage(items: readonly Pick<WorkItem, 'open' | 'estimateMinutes'>[]) {
+  let total = 0, estimated = 0, minutes = 0;
+  for (const item of items) {
+    if (!item.open) continue;
+    total++;
+    const estimate = item.estimateMinutes;
+    // Same safe accepted range as a production step's stored estimate.
+    if (typeof estimate !== 'number' || !Number.isInteger(estimate) || estimate < 0 || estimate > 100_000) continue;
+    estimated++;
+    minutes += estimate;
+  }
+  return { total, estimated, unestimated: total - estimated, minutes: estimated ? minutes : null };
+}
+
 export interface LoadRow {
   id: string;
   name: string;
@@ -265,10 +280,10 @@ export type LoadLevel = 'HIGH' | 'NORMAL' | 'LOW';
 
 /** A station's open load per person above this many times the average is «حمل مرتفع». */
 export const HIGH_LOAD_FACTOR = 1.5;
-/** Below this fraction of the average is «طاقة متاحة». */
+/** Below this fraction of the average is «حمل أقل نسبيًا». */
 export const LOW_LOAD_FACTOR = 0.5;
 /** The rule in words, shown beside the rating. */
-export const LOAD_LEVEL_RULE = 'التقييم يقارن «الحمل للفرد» بمتوسط المحطات: «حمل مرتفع» إذا زاد على 1.5 ضعف المتوسط، و«طاقة متاحة» إذا قلّ عن نصفه، و«متوازن» بينهما.';
+export const LOAD_LEVEL_RULE = 'التقييم يقارن «الحمل للفرد» بمتوسط المحطات: «حمل مرتفع» إذا زاد على 1.5 ضعف المتوسط، و«حمل أقل نسبيًا» إذا قلّ عن نصفه، و«متوازن» بينهما.';
 
 export interface StationLoad extends LoadRow {
   /** Open weighted work per person. */

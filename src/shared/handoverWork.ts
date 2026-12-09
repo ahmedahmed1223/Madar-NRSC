@@ -1,7 +1,11 @@
 import { cardHoldReason, isStepOpen, stepTypeName, type ProductionCard, type StepType } from './productionCards';
 import { isTaskClosed, normalizeTaskStatus } from './taskWorkflow';
 import type { EditorialTask } from '../types';
-import type { HandoverWorkSummary } from './shiftHandovers';
+import type { HandoverOpenStatus, HandoverWorkSummary } from './shiftHandovers';
+
+function openStatus(status: string): HandoverOpenStatus {
+  return status === 'IN_PROGRESS' || status === 'BLOCKED' || status === 'IN_REVIEW' ? status : 'TODO';
+}
 
 /** Project current work only after validating the viewer's access to the linked card. */
 export function handoverWork(card: ProductionCard, types: StepType[]): HandoverWorkSummary {
@@ -15,7 +19,11 @@ export function handoverWork(card: ProductionCard, types: StepType[]): HandoverW
     ...(card.log || []).filter(entry => entry.kind === 'NOTE').map(entry => ({ at: entry.at, text: entry.text })),
     ...allSteps.filter(step => step.note).map(step => ({ at: step.doneAt, text: step.note })),
   ].sort((a, b) => (Date.parse(b.at || '') || 0) - (Date.parse(a.at || '') || 0));
-  return { open, openSteps: steps.length, openWork: steps.map(step => [step.title || stepTypeName(types, step.type), step.assigneeName].filter(Boolean).join(' — ')),
+  const openWorkDetails = steps.map(step => ({
+    title: [step.title || stepTypeName(types, step.type), step.assigneeName].filter(Boolean).join(' — '),
+    status: openStatus(step.status),
+  }));
+  return { open, openSteps: steps.length, openWork: openWorkDetails.map(step => step.title), openWorkDetails,
     completedWork: allSteps.filter(step => step.status === 'DONE').map(step => step.title || stepTypeName(types, step.type)),
     attachments: card.deliverables?.map(({ id, name, url }) => ({ id, name, url })),
     nearestDueAt: deadlines[0], latestUpdate: notes[0]?.text,
@@ -27,6 +35,7 @@ export function handoverTaskWork(task: EditorialTask): HandoverWorkSummary {
   const open = !isTaskClosed(status);
   return {
     open, openSteps: open ? 1 : 0, openWork: open ? [task.title] : [],
+    openWorkDetails: open ? [{ title: task.title, status: openStatus(status) }] : [],
     completedWork: status === 'COMPLETED' ? [task.title] : [],
     attachments: task.deliverables?.map(({ id, name, url }) => ({ id, name, url })),
     latestUpdate: task.deliveryNote,

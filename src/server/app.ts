@@ -1,3 +1,4 @@
+import { bookingSuggestion } from './bookingSuggestion';
 import { PostgresCommandTimeout } from './postgres/deadline';
 import { BusinessWriteError } from './postgres/businessCommands';
 import { DatabaseMaintenanceBusy } from './databaseMaintenance';
@@ -10,9 +11,15 @@ import { authenticationRouter } from './authenticationRouter';
 import { newsArchiveRouter } from './newsArchiveRouter';
 import { announcementsRouter } from './announcements';
 import { dataReadRouter } from './dataRead';
+import { assistantReadRouter } from './assistantReadRouter';
+import { taskAutomationPreviewRouter } from './taskAutomationPreview';
+import { taskAutomationDraftsRouter } from './taskAutomationDraftsRouter';
 import { APP_VERSION } from '../shared/releaseVersion';
 import { correctionTarget, NewsCorrectionError } from './newsCorrections';
 import { shiftHandoverRouter } from './shiftHandovers';
+import { shiftHandoverTransferRouter } from './shiftHandoverTransfer';
+import { newsDraftUndoRouter } from './newsDraftUndo';
+import { acknowledgeAssignmentNotice } from './notificationAcknowledgment';
 import express, { NextFunction, Request, Response } from 'express';
 import compression from 'compression';
 import crypto from 'crypto';
@@ -34,6 +41,7 @@ import type { Bulletin, BulletinStory } from '../shared/bulletins';
 import { reportPrompterCorrection } from './prompterCorrections';
 import { bulletinStoryVersionAccess } from './bulletinStoryVersions';
 import { COPILOT_MODES, type CopilotMode, canUseCopilot, getAiStatus, runCopilot } from './ai';
+import { checkOpenAiConnection } from './aiProviderConnectionCheck';
 import { moduleAllowed, requireModule } from './moduleAccess';
 import { downloadableMediaUpload } from './linkedMedia';
 import { MODULE_UNAVAILABLE } from '../shared/moduleAccess';
@@ -77,7 +85,7 @@ import { mailEnabled, notificationEmail, sendEmail, sendPush, vapidKeys } from '
 import { allowedPushEndpoint } from './networkDestinations';
 import { recordAuditEntry } from './businessAudit';
 import { editLockTarget } from './editLockAdministration';
-import { HISTORY_COLLECTIONS, SINGLETON_ID } from '../shared/collections';
+import { ENTITY_ID_PATTERN, HISTORY_COLLECTIONS, SINGLETON_ID } from '../shared/collections';
 import { adminOverview } from './adminOverview';
 import { adminSessions, parseSessionFilters } from './adminSessions';
 import { lastVerifiedExternalBackup } from './backupDelivery';
@@ -150,7 +158,8 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
   const app = express();
   initializeTrashRetention(db);
   const sync = new SyncService(db, config.dataDir, config.newsActiveDays,
-    config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined);
+    config.mediaTranscriptionAuto ? { video: !!config.mediaTranscription?.ffmpeg } : undefined,
+    config.experimentalTaskBlockedLedger);
   const updates = createAppUpdates(config.updates, db);
   const broadcastActive = () => db.listCollection('onAir').some(row => ['LIVE', 'RUNNING', 'PAUSED'].includes(String(row.d?.status)));
   let draining = false;
@@ -256,10 +265,11 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     targetId: string,
     severity: string,
     details: string,
-    ip?: string
+    ip?: string,
+    cgHistory?: import('../shared/cgHistory').CgHistoryStamp
   ) => {
     const detail = actionType.startsWith('DB_') && currentCorrelationId() ? `${details} · رقم التتبع: ${currentCorrelationId()}` : details;
-    recordAuditEntry(db, actor, actionType, targetEntity, targetId, severity, detail, ip);
+    recordAuditEntry(db, actor, actionType, targetEntity, targetId, severity, detail, ip, cgHistory);
     db.afterCommit(() => changeBus.emit('rev', db.currentRev()));
   };
 
@@ -325,12 +335,17 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.status(202).json({ success: true, data: { version: latest.version } });
   }));
 
-  app.get('/api/v1/admin/runtime', requirePermission('system.settings'), (_req, res) => {
+  app.get('/api/v1/admin/runtime', requirePermission('system.settings'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const { user } = req.auth!;
+    const openAiCheckVisible = user.isActive !== false && !user.deletedAt && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN');
     res.json({ data: { version: APP_VERSION, databaseHealthy: db.isHealthy(),
       sessionTtlHours: config.sessionTtlMs / 3600000, rateLimitPerMinute: config.rateLimitPerMinute,
       backupIntervalHours: config.backupIntervalHours, backupRetention: config.backupRetention,
-      externalBackup: !!config.backupDirectory, cloudBackup: !!config.backupRemote, secureCookie: config.cookieSecure } });
+      externalBackup: !!config.backupDirectory, cloudBackup: !!config.backupRemote, secureCookie: config.cookieSecure,
+      ...(openAiCheckVisible ? { openAiConnectionCheck: !config.openAiConnectionCheckEnabled ? 'disabled' :
+        config.openai.apiKey ? 'available' : 'not-configured' } : {}),
+    } });
   });
 
 
@@ -443,8 +458,22 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
 
   // --- Isolated task/assignment deliverable uploads -------------------------
   app.use('/api/v1/work', requireAuth, workDeliverablesRouter(db, config, HttpError));
+  app.use('/api/v1/task-rules', taskAutomationPreviewRouter(sync));
+  app.use('/api/v1/task-rule-drafts', taskAutomationDraftsRouter(db, sync));
   app.use('/api/v1/monitor-player', monitorPlayerRouter(config.isProduction));
   app.use('/api/v1/monitor-room', requireAuth, monitorRoomRouter(db, audit));
+  app.get('/api/v1/planning/booking-suggestion', requireAuth, (req: ApiRequest, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const { resourceId, start, end } = req.query;
+    if (typeof resourceId !== 'string' || !ENTITY_ID_PATTERN.test(resourceId) ||
+        typeof start !== 'string' || start.length > 40 || typeof end !== 'string' || end.length > 40) {
+      throw new HttpError(400, 'فترة الحجز غير صالحة');
+    }
+    const result = bookingSuggestion(db, req.auth!, resourceId, start, end);
+    if (result.kind === 'notFound') throw new HttpError(404, 'المورد غير متاح');
+    if (result.kind === 'invalid') throw new HttpError(400, 'يلزم تحديد فرق التوقيت ومدة لا تتجاوز ٢٤ ساعة');
+    res.json({ data: result });
+  });
   app.use('/api/v1/my-roster', requireAuth, myRosterRouter(db));
   app.use('/api/v1/work-focus', requireAuth, workFocusRouter(db, (status, message) => new HttpError(status, message)));
   app.use('/api/v1/work-log', requireAuth, workLogRouter(db, () => changeBus.emit('rev', db.currentRev())));
@@ -540,7 +569,15 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ rows: db.listCollection('savedNewsFilters').filter(row => row.d?.ownerId === req.auth!.user.id) });
   });
+  app.use('/api/v1/shift-handovers', shiftHandoverTransferRouter(sync));
+  app.use('/api/v1/news', newsDraftUndoRouter(sync));
   app.use('/api/v1/shift-handovers', shiftHandoverRouter(db, () => changeBus.emit('rev', db.currentRev())));
+  // Capability discovery is inert even when answers are disabled.
+  app.get('/api/v1/workspace-assistant', requireAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, available: config.workspaceAssistantEnabled });
+  });
+  if (config.workspaceAssistantEnabled) app.use('/api/v1/workspace-assistant', assistantReadRouter(db, sync));
 
   app.get('/api/v1/air-offline/packet/:showId', requireAuth, (req: ApiRequest, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -957,6 +994,17 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     });
   });
 
+  app.post('/api/v1/notifications/:id/acknowledge', requireAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.body != null && (typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length)) {
+      throw new HttpError(400, 'طلب إقرار غير صالح');
+    }
+    const result = typeof req.params.id === 'string' ? acknowledgeAssignmentNotice(db, req.auth!, req.params.id) : null;
+    if (!result) throw new HttpError(404, 'إشعار التكليف غير متاح');
+    if (result.changed) changeBus.emit('rev', db.currentRev());
+    res.json({ success: true, data: result.receipt });
+  });
+
   app.post('/api/v1/notifications/push/subscribe', requireAuth, (req, res) => {
     const sub = req.body?.subscription;
     const endpoint = typeof sub?.endpoint === 'string' ? sub.endpoint : '';
@@ -975,6 +1023,25 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
     db.deletePushSubscription(endpoint, req.auth!.user.id);
     res.json({ success: true });
   });
+
+  app.post(
+    '/api/v1/notifications/test-device',
+    requireAuth,
+    notifyTestLimiter,
+    wrap(async (req, res) => {
+      const endpoint = req.body?.endpoint;
+      if (typeof endpoint !== 'string' || !allowedPushEndpoint(endpoint)) throw new HttpError(400, 'اشتراك التنبيهات غير صالح');
+      const userId = req.auth!.user.id;
+      const result = await sendPush(db, config, userId, {
+        title: 'تنبيه تجريبي من مدار',
+        body: 'وصل التنبيه التجريبي إلى هذا الجهاز.',
+        url: '/',
+        tag: 'madar-device-test',
+      }, { endpoint, expiresAt: Date.now() + 60_000 });
+      if (result === null) throw new HttpError(404, 'هذا الجهاز غير مسجّل لحسابك', 'PUSH_DEVICE_NOT_FOUND');
+      res.json({ ok: true, accepted: result > 0 });
+    }),
+  );
 
   app.post(
     '/api/v1/notifications/test',
@@ -998,6 +1065,29 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
       res.json({ success: true, data: { sent: 1 } });
     })
   );
+
+  // Administrative, explicitly enabled connection probe, separate from editorial generation.
+  const aiConnectionCheckLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 8,
+    key: () => 'openai-connection-check',
+    message: 'تم تجاوز حدّ فحص اتصال المزوّد، حاول بعد دقيقة',
+  });
+  app.post('/api/v1/admin/ai/providers/openai/check', requirePermission('system.settings'), (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { user } = req.auth!;
+    if (user.isActive === false || user.deletedAt || (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN'))
+      return next(new HttpError(403, 'لا تملك صلاحية فحص اتصال المزوّد', 'FORBIDDEN'));
+    const body: unknown = req.body;
+    const hasBody = req.get('transfer-encoding') !== undefined || Number(req.get('content-length') || 0) > 0;
+    const unparsedBody = hasBody && !req.is('application/json');
+    if (unparsedBody || (body !== undefined && (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length > 0)) ||
+        Object.keys(req.query).length > 0)
+      return next(new HttpError(400, 'فحص الاتصال لا يقبل بيانات مرسلة', 'AI_PROVIDER_CHECK_INVALID'));
+    next();
+  }, aiConnectionCheckLimiter, wrap(async (_req, res) => {
+    res.json({ success: true, check: await checkOpenAiConnection(config) });
+  }));
 
   // --- AI co-pilot ----------------------------------------------------------
 
@@ -1039,6 +1129,9 @@ export function createApp(db: NewsroomDatabase, config: AppConfig) {
         const auth = req.auth!;
         const { allowed, budget } = aiBudget.take(auth.user.id, aiRole(auth));
         if (!allowed) {
+          if (budget.blocked === 'unverified-ledger') {
+            throw new HttpError(503, 'تعذّر التحقق من رصيد المساعد. راجع مسؤول النظام.', 'AI_BUDGET_UNVERIFIED');
+          }
           res.setHeader('Retry-After', String(Math.max(1, Math.ceil((Date.parse(budget.resetsAt) - Date.now()) / 1000))));
           throw new HttpError(429, 'بلغت الحد اليومي لطلبات المساعد. حاول بعد موعد تجديد الرصيد.', 'AI_DAILY_BUDGET');
         }

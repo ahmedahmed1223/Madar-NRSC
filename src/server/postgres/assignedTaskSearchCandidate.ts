@@ -1,0 +1,148 @@
+import { createHash } from 'node:crypto';
+import { buildAuthContext, type AuthContext } from '../auth';
+import { canRead } from '../policy';
+import { assignedWorkOnly } from '../../shared/assignedWork';
+import { matchesQuery } from '../../shared/search';
+import { MAX_STATIONS, stationScope, type Station } from '../../shared/stations';
+import type { SystemSettings, User } from '../../types';
+import { TASK_LAUNCHER_LIMIT,TASK_LAUNCHER_QUERY_LENGTH, taskLauncherHit,type TaskLauncherHit } from '../../shared/taskLauncherSearch';
+import type { AsyncReadSession,PostgresReadPool } from './readPool';
+import { PostgresCommandTimeout } from './deadline';
+
+// PostgreSQL numeric is exact, while JS JSON.parse rounds to binary64.
+// 2^-1075 is the round-to-even boundary at which a number still becomes ±0.
+const halfSubnormal=(5n**1075n).toString().padStart(1075,'0');
+const falsy=(field:'assigneeId'|'deletedAt')=>`(CASE jsonb_typeof(data::jsonb->'${field}')
+ WHEN 'number' THEN abs((data::jsonb->>'${field}')::numeric)<=0.${halfSubnormal}
+ WHEN 'string' THEN data::jsonb->>'${field}'=''
+ WHEN 'boolean' THEN data::jsonb->>'${field}'='false'
+ WHEN 'null' THEN TRUE ELSE data::jsonb->'${field}' IS NULL END)`;
+const owner=`(CASE WHEN ${falsy('assigneeId')} THEN
+ CASE WHEN jsonb_typeof(data::jsonb->'assignedToId')='string' THEN data::jsonb->>'assignedToId' END
+ WHEN jsonb_typeof(data::jsonb->'assigneeId')='string' THEN data::jsonb->>'assigneeId' END) COLLATE "C"`;
+const live=`collection='tasks' AND deleted=0 AND ${falsy('deletedAt')}`;
+export const assignedTaskSearchIndexName='idx_g03_assigned_task_seek';
+// Reviewed PostgreSQL 19 deparse. An unfamiliar definition is not an indexed
+// answer: fail closed rather than falling back to a broad scan under this name.
+const postgres19IndexDefinitionSha256='6575d7110d5ae906f150bf02adafa59f7696733ff60de24961089a18d5bbe6d0';
+export function assignedTaskSearchIndexFingerprint(definition:string, qualifiedRelation:string):string {
+  const prefix=`CREATE INDEX ${assignedTaskSearchIndexName} ON ${qualifiedRelation} USING `;
+  // pg_get_indexdef may qualify the owning relation depending on search_path.
+  // Strip only that one exact qualification, never expression/predicate text.
+  const normalized=definition.startsWith(prefix)
+    ? `CREATE INDEX ${assignedTaskSearchIndexName} ON entities USING `+definition.slice(prefix.length)
+    : definition;
+  return createHash('sha256').update(normalized).digest('hex');
+}
+const indexDDL=`CREATE INDEX ${assignedTaskSearchIndexName} ON entities ((${owner}),position,id) WHERE ${live}`;
+/** The caller must own an isolated schema/search_path. Never called at startup.
+ * CONCURRENTLY belongs outside a transaction; expose separate inspect/drop instructions, not IF NOT EXISTS.
+ */
+export const assignedTaskSearchCandidateDDL=(concurrently:boolean)=>concurrently?indexDDL.replace('CREATE INDEX ','CREATE INDEX CONCURRENTLY '):indexDDL;
+export const assignedTaskSearchPageSQL=(seek:boolean)=>`SELECT id,position,
+ jsonb_build_object('id',data::jsonb->'id','title',data::jsonb->'title','status',data::jsonb->'status',
+  'assigneeId',data::jsonb->'assigneeId','assignedToId',data::jsonb->'assignedToId',
+  'assigneeName',data::jsonb->'assigneeName','assignedToName',data::jsonb->'assignedToName',
+  'stationId',data::jsonb->'stationId','ownerStationId',data::jsonb->'ownerStationId',
+  'deletedAt',data::jsonb->'deletedAt')::text AS task
+ FROM entities WHERE ${live} AND ${owner}=? ${seek?'AND (position,id)>(?,?)':''}
+ ORDER BY position,id LIMIT ?`;
+
+type Row={id:string;position:number;task:string};
+type Result={kind:'complete';hits:TaskLauncherHit[]}|{kind:'unsupported'|'unavailable'};
+type Binding={userId:string;sessionId:string;databaseId:string;isCurrentGeneration:()=>boolean};
+const ROW_BUDGET=256, PAGE=32, TIME_BUDGET_MS=1200;
+const unavailable={kind:'unavailable'} as const;
+const unsupported={kind:'unsupported'} as const;
+function topologySupportsAssignedSearch(settings:SystemSettings|null,user:User):boolean {
+  const stations=settings?.stations;
+  if (!Array.isArray(stations)||stations.length===0||stations.length>MAX_STATIONS) return false;
+  if (stations.length===1) {
+    const [sole]=stations;
+    return !!sole&&typeof sole.id==='string'&&!!sole.id&&!sole.parentStationId&&
+      (sole.linkedIds==null||Array.isArray(sole.linkedIds)&&sole.linkedIds.length===0);
+  }
+  // Multiple sites are supported only if they are explicitly independent
+  // roots. Omitted links imply legacy cooperation; no hierarchy, main site,
+  // assigned groups or managed stations are inferred by this proof slice.
+  const empty=(items:unknown)=>items===undefined||Array.isArray(items)&&items.length===0;
+  if (!empty(settings?.stationGroups)||!empty(user.managedStationIds)||!empty(user.managedGroupIds)||
+      !user.stationId||stations.some((site:Station)=>!site||typeof site.id!=='string'||!(/^[a-zA-Z0-9_-]{1,40}$/).test(site.id)||
+        site.parentStationId!=null||site.kind!=null||(site.isMain!==undefined&&site.isMain!==false)||
+        !Array.isArray(site.linkedIds)||site.linkedIds.length!==0)||
+      new Set(stations.map(site=>site.id)).size!==stations.length) return false;
+  const scope=stationScope(stations,user,[]);
+  return scope.size===1&&scope.has(user.stationId);
+}
+
+async function principal(s:AsyncReadSession,b:Binding):Promise<AuthContext|null> {
+  const [row]=await s.all<{data:string}>(`SELECT e.data::text FROM sessions ses JOIN entities e
+    ON e.collection='users' AND e.id=ses.user_id AND e.deleted=0 JOIN user_credentials c ON c.user_id=ses.user_id
+    JOIN meta m ON m.key='db_id' AND m.value=? WHERE ses.id=? AND ses.user_id=?
+    AND c.must_change_password=0 AND ses.expires_at>?`,b.databaseId,b.sessionId,b.userId,new Date().toISOString());
+  if(!row)return null;
+  const user=JSON.parse(row.data);
+  if(!user||user.id!==b.userId||user.isActive===false||user.deletedAt)return null;
+  const [config]=await s.all<{data:string}>("SELECT data::text FROM entities WHERE collection='settings' AND id='singleton' AND deleted=0");
+  const settings=config?JSON.parse(config.data):null;
+  if(!topologySupportsAssignedSearch(settings,user)) return null;
+  const roles=(await s.all<{data:string}>("SELECT data::text FROM entities WHERE collection='roles' AND deleted=0 ORDER BY position,id LIMIT 129")).map(r=>({d:JSON.parse(r.data)}));
+  if(roles.length>128)return null;
+  const auth=buildAuthContext({getRow:()=>({d:settings}),listCollection:()=>roles} as never,user,b.sessionId);
+  // With no per-station module conditions, canonical assigned-only task reads
+  // are determined by ownership, not site assignment. The owner expression
+  // must not omit an authorized assigned task merely because its site differs.
+  return assignedWorkOnly(auth.can)&&auth.can('tasks.view')&&auth.moduleAllowed?.('tasks')===true&&auth.moduleHasStationLimits?.('tasks')===false?auth:null;
+}
+async function readOnce(s:AsyncReadSession,b:Binding,query:string):Promise<Result> {
+  const auth=await principal(s,b);
+  if(!auth)return unsupported;
+  const [index]=await s.all<{definition:string; qualified_relation:string}>(`SELECT pg_get_indexdef(i.indexrelid) AS definition,
+    format('%I.%I', ns.nspname, t.relname) AS qualified_relation
+    FROM pg_index i JOIN pg_class n ON n.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid
+    JOIN pg_namespace ns ON ns.oid=t.relnamespace
+    WHERE i.indrelid='entities'::regclass AND n.relname=? AND i.indisready AND i.indisvalid AND i.indislive
+      AND current_setting('server_version_num')::integer / 10000 = 19`,assignedTaskSearchIndexName);
+  if(!index||assignedTaskSearchIndexFingerprint(index.definition,index.qualified_relation)!==postgres19IndexDefinitionSha256)return unavailable;
+  let seek:Row|undefined;
+  const hits:TaskLauncherHit[]=[];
+  for(let n=0;n<=ROW_BUDGET;){
+    s.checkpoint?.();
+    // The extra row distinguishes a full last page from unexamined valid candidates.
+    const limit=Math.min(PAGE,ROW_BUDGET+1-n);
+    const page:Row[]=await s.all<Row>(assignedTaskSearchPageSQL(!!seek),...seek?[b.userId,seek.position,seek.id,limit]:[b.userId,limit]);
+    for(const r of page){
+      if(++n>ROW_BUDGET||!Number.isFinite(r.position))return unavailable;
+      const data=JSON.parse(r.task);
+      if(data.id!==r.id||data.deletedAt||!canRead(auth,'tasks',data))return unavailable;
+      const h=taskLauncherHit(data);
+      if(h&&matchesQuery(query,h.title,h.assignee))hits.push(h);
+      if(hits.length>=TASK_LAUNCHER_LIMIT)return {kind:'complete',hits};
+    }
+    if(page.length<limit)return {kind:'complete',hits};
+    seek=page.at(-1);
+  }
+  return unavailable;
+}
+
+/** Unmounted candidate. Never sends a partial result or uses an uncertain indexed answer.
+ * A second RR read detects known observable changes between snapshots. A future consumer
+ * must still reauthorize on open, fence late responses and apply current app ACL/DB identity.
+ */
+export async function searchAssignedTasksCandidate(pool:Pick<PostgresReadPool,'read'>,binding:Binding,query:string):Promise<Result> {
+  if(!binding.isCurrentGeneration()||!binding.userId||!binding.sessionId||!binding.databaseId||
+     typeof query!=='string'||!query.trim()||query.length>TASK_LAUNCHER_QUERY_LENGTH)return unsupported;
+  const until=performance.now()+TIME_BUDGET_MS;
+  try{
+    const scan=()=>pool.read(s=>readOnce(s,binding,query),Math.max(1,until-performance.now()));
+    const first=await scan();
+    if(first.kind!=='complete'||!binding.isCurrentGeneration())return first.kind==='complete'?unavailable:first;
+    if(performance.now()>=until)return unavailable;
+    const current=await scan();
+    if(performance.now()>=until||!binding.isCurrentGeneration()||current.kind!=='complete'||JSON.stringify(current.hits)!==JSON.stringify(first.hits))return unavailable;
+    return current;
+  }catch(err){
+    if(err instanceof PostgresCommandTimeout)return unavailable;
+    throw err;
+  }
+}

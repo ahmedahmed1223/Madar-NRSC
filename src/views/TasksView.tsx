@@ -6,10 +6,12 @@ import { matchesQuery } from '../shared/search';
 import { apiService } from '../services/api';
 import { RbacService } from '../services/rbacService';
 import { attachFocusToCreatedRecord, focusIdForCreation } from '../services/workFocus';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ENTITY_ID_PATTERN } from '../shared/collections';
 import { Plus, CheckSquare, X, PanelLeftOpen, CalendarClock, Inbox, LayoutGrid, List, ListChecks } from 'lucide-react';
+import { TaskWorkspaceTabs } from '../components/tasks/TaskWorkspaceTabs';
 import { TaskDetailDrawer } from '../components/tasks/TaskDetailDrawer';
+import { readDefaultSavedTaskFilter, TASK_LIST_DENSITIES, TASK_OPTIONAL_LIST_COLUMNS, type TaskListDensity } from '../services/savedTaskFilters';
 import { SavedTaskFilters } from '../components/tasks/SavedTaskFilters';
 import { confirmDialog, promptDialog } from '../services/dialogs';
 import { takeMessageTask, type MessageTaskOrigin } from '../services/messageWorkspace';
@@ -41,6 +43,8 @@ import {
   taskTemplatesOf,
 } from '../shared/taskCustomization';
 import { dataStore } from '../services/dataStore';
+import { ApiError } from '../services/http';
+import { pinnedTaskContextKey, readPinnedTaskContexts, readTaskContext, sameTaskSnapshot, setPinnedTaskContext, storeTaskContext, taskContextKey, type TaskContextReference } from '../services/taskContextResume';
 import { useLiveData } from '../hooks/useLiveData';
 import { useQueueFilter } from '../hooks/useQueueFilter';
 import { QueueDateRange } from '../components/common/QueueDateRange';
@@ -49,13 +53,14 @@ import { TaskListTable } from '../components/tasks/TaskListTable';
 import { TaskTimelineView } from '../components/tasks/TaskTimelineView';
 import { UnifiedWorkInboxView } from '../components/tasks/UnifiedWorkInboxView';
 import { TaskFormPage } from '../components/tasks/TaskFormPage';
-import { TaskFilterToolbar, taskFilterInput, type TaskFilterChip } from '../components/tasks/TaskFilterToolbar';
+import { TaskFilterToolbar, taskFilterButton, taskFilterInput, type TaskFilterChip } from '../components/tasks/TaskFilterToolbar';
 import type { TaskPageSize } from '../components/tasks/TaskResultsPager';
 import type { UnifiedWorkItem, UnifiedWorkSource } from '../services/unifiedWorkInbox';
 import { BLOCKED_REASON_LIMIT, TaskCategoryBadge, TASK_SORT_OPTIONS, type TaskSort } from '../components/tasks/taskUiHelpers';
 import { RelatedWorkChip } from '../components/tasks/RelatedWorkChip';
 import { Badge } from '../components/common/Badge';
 import { notify } from '../services/notify';
+import { canFocus } from '../shared/focus';
 
 const viewLabels = {
   UNIFIED: { label: 'الموحّد', accessible: 'عملي الموحّد', icon: Inbox },
@@ -64,6 +69,17 @@ const viewLabels = {
   TIMELINE: { label: 'الخط الزمني', accessible: 'الجدول الزمني', icon: CalendarClock },
 } satisfies Record<TaskView, { label: string; accessible: string; icon: typeof Inbox }>;
 const priorityOptions = [['URGENT', 'عاجل'], ['HIGH', 'عالية'], ['NORMAL', 'عادية'], ['LOW', 'منخفضة']] as const;
+
+// A two-column task layout needs enough room after the workspace rail. Narrower
+// windows still use the regular modal and its existing focus trap.
+const splitQuery = '(min-width: 1280px)';
+const desktopSplitAvailable = () => window.matchMedia(splitQuery).matches;
+const subscribeToSplitWidth = (update: () => void) => {
+  const query = window.matchMedia(splitQuery);
+  query.addEventListener('change', update);
+  return () => query.removeEventListener('change', update);
+};
+const noDesktopSplit = () => false;
 
 interface TasksViewProps {
   workQueue?: WorkQueue;
@@ -131,50 +147,262 @@ export const TasksView: React.FC<TasksViewProps> = ({
     !(taskAssigneeId(task)) &&
     (!task.departmentId || task.departmentId === actorDeptId) &&
     (!task.stationId || !currentUser.stationId || task.stationId === currentUser.stationId);
-  const [savedTab, setActiveTabState] = useQueueFilter<TaskView>(currentUser.id, 'tasks', 'view', DEFAULT_TASK_VIEW, TASK_VIEWS);
+  // The named default only fills fields without a one-tab preference, including after reload.
+  const startingView = useMemo(() => readDefaultSavedTaskFilter(currentUser.id)?.definition, [currentUser.id]);
+  const [savedTab, setActiveTabState] = useQueueFilter<TaskView>(currentUser.id, 'tasks', 'view', startingView ? startingView.taskView ?? 'LIST' : DEFAULT_TASK_VIEW, TASK_VIEWS);
   const activeTab = focusId || workQueue ? 'LIST' : savedTab;
+  const hasSplitWidth = useSyncExternalStore(subscribeToSplitWidth, desktopSplitAvailable, noDesktopSplit);
+  const [splitOwner, setSplitOwner] = useState<string | null>(null);
+  const canSplit = hasSplitWidth && activeTab === 'LIST';
+  const splitEnabled = canSplit && splitOwner === currentUser.id;
   const setActiveTab = (view: TaskView) => {
+    cancelResume();
     if (focusId) onClearFocus?.();
     setActiveTabState(view);
+    if (view !== 'LIST' && splitEnabled) setSelection(null);
   };
   /** Status buttons and dragging only on tasks this colleague may move (the server refuses the rest). */
   const canEditExecution = (task: EditorialTask) => canChangeTaskStatus(task, currentUser.id, canManage(task));
   const canMove = (task: EditorialTask) => !task.cgOrigin && canEditExecution(task);
   const optionsFor = (t: EditorialTask, includeCurrent = false) =>
     taskStatusChoices(t.status, workflow, canManage(t), includeCurrent);
-  const [searchQuery, setSearchQuery] = useQueueFilter(currentUser.id, 'tasks', 'query', '');
-  const [selectedStatus, setSelectedStatus] = useQueueFilter(currentUser.id, 'tasks', 'status', 'ALL', TASK_STATUS_OPTIONS.map(option => option.value));
-  const [priorityFilter, setPriorityFilter] = useQueueFilter<'ALL' | NewsPriority>(currentUser.id, 'tasks', 'priority', 'ALL', ['URGENT', 'HIGH', 'NORMAL', 'LOW']);
-  const [categoryFilter, setCategoryFilter] = useQueueFilter(currentUser.id, 'tasks', 'category', 'ALL', categories.map((c) => c.id));
-  const [assigneeFilter, setAssigneeFilter] = useQueueFilter(currentUser.id, 'tasks', 'assignee', 'ALL', [...new Set(tasks.map(task => taskAssigneeId(task)).filter((id): id is string => !!id))]);
-  const [overdueOnly, setOverdueOnly] = useQueueFilter(currentUser.id, 'tasks', 'overdueOnly', false);
+  const [searchQuery, setSearchQuery] = useQueueFilter(currentUser.id, 'tasks', 'query', startingView?.searchQuery ?? '');
+  const [selectedStatus, setSelectedStatus] = useQueueFilter(currentUser.id, 'tasks', 'status', startingView?.selectedStatus ?? 'ALL', TASK_STATUS_OPTIONS.map(option => option.value));
+  const [priorityFilter, setPriorityFilter] = useQueueFilter<'ALL' | NewsPriority>(currentUser.id, 'tasks', 'priority', startingView?.priorityFilter ?? 'ALL', ['URGENT', 'HIGH', 'NORMAL', 'LOW']);
+  const [categoryFilter, setCategoryFilter] = useQueueFilter(currentUser.id, 'tasks', 'category', categories.some(category => category.id === startingView?.categoryFilter) ? startingView?.categoryFilter ?? 'ALL' : 'ALL', categories.map((c) => c.id));
+  const assigneeIds = [...new Set(tasks.map(task => taskAssigneeId(task)).filter((id): id is string => !!id))];
+  const defaultAssignee = !assignedOnly && startingView?.assigneeFilter && assigneeIds.includes(startingView.assigneeFilter)
+    ? startingView.assigneeFilter : 'ALL';
+  const [assigneeFilter, setAssigneeFilter] = useQueueFilter(currentUser.id, 'tasks', 'assignee', defaultAssignee, assigneeIds);
+  const [overdueOnly, setOverdueOnly] = useQueueFilter(currentUser.id, 'tasks', 'overdueOnly', startingView?.overdueOnly ?? false);
   const [period, setPeriod] = useQueueFilter<TaskPeriod>(currentUser.id, 'tasks', 'period', () => {
+    if (startingView?.period) return startingView.period;
     if (!assignedOnly) return 'ALL';
     const dueToday = taskPeriodMatcher('TODAY', now, settings.defaultTimezone);
     return tasks.some(task => isMyTask(task, currentUser.id) && dueToday(task)) ? 'TODAY' : 'ALL';
   }, TASK_PERIOD_OPTIONS.map(option => option.value));
   // Colleagues who only carry out tasks start on their own; task managers see the whole team.
-  const [periodFrom, setPeriodFrom] = useQueueFilter(currentUser.id, 'tasks', 'periodFrom', '');
-  const [periodTo, setPeriodTo] = useQueueFilter(currentUser.id, 'tasks', 'periodTo', '');
-  const [sort, setSort] = useQueueFilter<TaskSort>(currentUser.id, 'tasks', 'sort', 'FOLLOW_UP', TASK_SORT_OPTIONS.map(option => option.value));
-  const [pageSize, setPageSize] = useQueueFilter<TaskPageSize>(currentUser.id, 'tasks', 'pageSize', '25', ['25', '50']);
+  const [periodFrom, setPeriodFrom] = useQueueFilter(currentUser.id, 'tasks', 'periodFrom', startingView?.from ?? '');
+  const [periodTo, setPeriodTo] = useQueueFilter(currentUser.id, 'tasks', 'periodTo', startingView?.to ?? '');
+  const [sort, setSort] = useQueueFilter<TaskSort>(currentUser.id, 'tasks', 'sort', startingView?.sort ?? 'FOLLOW_UP', TASK_SORT_OPTIONS.map(option => option.value));
+  const [pageSize, setPageSize] = useQueueFilter<TaskPageSize>(currentUser.id, 'tasks', 'pageSize', startingView?.pageSize ?? '25', ['25', '50']);
+  const [showAssigneeColumn, setShowAssigneeColumn] = useQueueFilter(currentUser.id, 'tasks', 'showAssigneeColumn', startingView?.columns?.includes('assignee') ?? true);
+  const [showDueColumn, setShowDueColumn] = useQueueFilter(currentUser.id, 'tasks', 'showDueColumn', startingView?.columns?.includes('due') ?? true);
+  const [listDensity, setListDensity] = useQueueFilter<TaskListDensity>(currentUser.id, 'tasks', 'listDensity', startingView?.density ?? 'standard', TASK_LIST_DENSITIES);
+  const listColumns = TASK_OPTIONAL_LIST_COLUMNS.filter(column => column === 'assignee' ? showAssigneeColumn : showDueColumn);
   const [unifiedSource, setUnifiedSource] = useQueueFilter<'ALL' | UnifiedWorkSource>(currentUser.id, 'tasks', 'unifiedSource', 'ALL',
     ['TASK', 'CARD_STEP', 'REQUEST', 'PERSONAL_TASK']);
-  const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', !canAssign);
+  const [mineOnly, setMineOnly] = useQueueFilter(currentUser.id, 'tasks', 'mineOnly', startingView?.mineOnly ?? !canAssign);
   const [showCancelled, setShowCancelled] = useQueueFilter(currentUser.id, 'tasks', 'showCancelled', false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [guidedAssignment, setGuidedAssignment] = useState(false);
   const [editingTask, setEditingTask] = useState<EditorialTask | null>(null);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ id: string; owner: string; context?: string } | null>(null);
+  const [recheckingSelection, setRecheckingSelection] = useState<typeof selection>(null);
+  const [resumeAttempt, setResumeAttempt] = useState<{ key: string; checking: boolean; message?: string } | null>(null);
+  const resumeRequest = useRef<AbortController | null>(null);
+  const subscribeResumeScope = useMemo(() => (notify: () => void) => dataStore.subscribe(event => {
+    if (event.type === 'sync-status' || event.type === 'storage-warning' || event.type === 'server-revision') notify();
+  }), []);
+  const resumeScope = () => taskContextKey(currentUser.id, dataStore.workspaceDatabase(currentUser.id), currentUser.stationId);
+  const contextKey = useSyncExternalStore(subscribeResumeScope, resumeScope, () => null);
+  const currentContextKey = useRef(contextKey);
+  currentContextKey.current = contextKey;
+  const [, refreshPinned] = useState(0);
+  const sortOptions = TASK_SORT_OPTIONS.map(option => option.value);
+  const pinsEnabled = !!contextKey && !focusId && !workQueue && !isModalOpen;
+  const pinned = pinsEnabled ? readPinnedTaskContexts(contextKey, sortOptions) : [];
+  const updatePin = (key: string | null, action: TaskContextReference | string) => {
+    const updated = setPinnedTaskContext(key, sortOptions, action);
+    if (updated) refreshPinned(revision => revision + 1);
+    return updated;
+  };
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (contextKey && (event.key === null || event.key === pinnedTaskContextKey(contextKey))) refreshPinned(revision => revision + 1);
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, [contextKey]);
+  const forgetUnavailable = (key: string, id: string) => {
+    if (readTaskContext(key, sortOptions)?.id === id) storeTaskContext(key, null);
+    updatePin(key, id);
+  };
+  const resumeRef = !focusId && !workQueue && !selection && !isModalOpen
+    ? readTaskContext(contextKey, TASK_SORT_OPTIONS.map(option => option.value)) : null;
+  useEffect(() => {
+    setResumeAttempt(null);
+    return () => {
+      resumeRequest.current?.abort();
+      resumeRequest.current = null;
+    };
+  }, [contextKey, focusId, workQueue, isModalOpen]);
+  // The initial lookup does not confer permanent access: a station rebind can
+  // advance the server revision without transmitting the task in the change feed.
+  useEffect(() => {
+    if (!selection?.context || selection.context !== contextKey) return;
+    const { id, owner, context } = selection;
+    let check: AbortController | null = null;
+    const stop = () => {
+      forgetUnavailable(context, id);
+      setSelection(current => current === selection ? null : current);
+    };
+    const recheck = async (mask: boolean) => {
+      check?.abort();
+      if (mask) setRecheckingSelection(selection);
+      const active = check = new AbortController();
+      try {
+        const verified = await dataStore.readTaskNotificationReference(owner, id, active.signal);
+        if (active.signal.aborted) return;
+        if (!verified) { stop(); return; }
+        const local = apiService.getTasks().find(task => task.id === id);
+        if (!local || !sameTaskSnapshot(local, verified)) {
+          setSelection(current => current === selection ? null : current);
+          return;
+        }
+        setRecheckingSelection(current => current === selection ? null : current);
+      } catch (error) {
+        if (!active.signal.aborted) {
+          if (error instanceof ApiError && [403, 404].includes(error.status)) stop();
+          // A connection failure closes the drawer but leaves the plain reference for retry.
+          else setSelection(current => current === selection ? null : current);
+        }
+      }
+    };
+    const unsubscribe = dataStore.subscribe(event => {
+      if (event.type === 'server-revision') void recheck(true);
+      if (event.type === 'storage-warning' || event.type === 'sync-status' && event.browserOnline === false) {
+        check?.abort();
+        setSelection(current => current === selection ? null : current);
+      }
+    });
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void recheck(false);
+    }, 10_000);
+    return () => { check?.abort(); unsubscribe(); window.clearInterval(timer); };
+  }, [selection, contextKey]);
+  const cancelResume = () => {
+    resumeRequest.current?.abort();
+    resumeRequest.current = null;
+    setResumeAttempt(null);
+  };
+  const detailsOpener = useRef<HTMLElement | null>(null);
+  const splitToggle = useRef<HTMLButtonElement>(null);
   const [messageOrigin, setMessageOrigin] = useState<MessageTaskOrigin | null>(null);
   const [assignmentOrigin, setAssignmentOrigin] = useState<AssignmentReference | null>(null);
   const [creationFocus, setCreationFocus] = useState<string | null>(null);
   const requestedFocus = focusIdForCreation(focusId);
   const contextualFocus = !!focusId?.startsWith('assign:');
-  const selectedTask = selectedTaskId
-    ? tasks.find((task) => task.id === selectedTaskId && !(task as EditorialTask & { deletedAt?: string }).deletedAt) ?? null
-    : null;
-  const focusedTask = focusId && ENTITY_ID_PATTERN.test(focusId) ? tasks.find(task => task.id === focusId && !(task as EditorialTask & { deletedAt?: string }).deletedAt && (!assignedOnly || isMyTask(task, currentUser.id))) : undefined;
+  const canReadVisibleTask = (task: EditorialTask) => {
+    if ((task as EditorialTask & { deletedAt?: string }).deletedAt ||
+        dataStore.moduleAvailability(currentUser.id, 'tasks') === false ||
+        !RbacService.canUseModule(currentUser, 'tasks')) return false;
+    if (assignedOnly) return isMyTask(task, currentUser.id);
+    if (!teamIds) return true;
+    const assignee = taskAssigneeId(task);
+    return assignee ? teamIds.has(assignee) || isMyTask(task, currentUser.id)
+      : !!task.departmentId && scope.led.some(department => department.id === task.departmentId);
+  };
+  // Keep references, not task snapshots: changing accounts, reassignment or a
+  // collection update removes the pane as soon as the current record is gone.
+  const selectedTask = selection?.owner === currentUser.id && (!selection.context || selection.context === contextKey)
+    ? tasks.find(task => task.id === selection.id && canReadVisibleTask(task)) ?? null : null;
+  const focusedTask = focusId && ENTITY_ID_PATTERN.test(focusId)
+    ? tasks.find(task => task.id === focusId && canReadVisibleTask(task)) : undefined;
+  useEffect(() => {
+    if (selection && !selectedTask) {
+      setSelection(null);
+      detailsOpener.current = null;
+    }
+  }, [selection, selectedTask]);
+  const restoreTaskContext = async (item: TaskContextReference, pinnedOpen = false) => {
+    if (!contextKey || resumeRequest.current) return;
+    if (!dataStore.syncState().browserOnline) {
+      setResumeAttempt({ key: contextKey, checking: false, message: 'اتصل بالإنترنت للتحقق من إمكانية فتح المهمة.' });
+      return;
+    }
+    const request = new AbortController();
+    resumeRequest.current = request;
+    setResumeAttempt({ key: contextKey, checking: true });
+    const stillCurrent = () => !request.signal.aborted && resumeRequest.current === request &&
+      currentContextKey.current === contextKey && resumeScope() === contextKey;
+    const unsubscribePending = pinnedOpen ? dataStore.subscribe(event => {
+      if (event.type !== 'server-revision' && event.type !== 'storage-warning' &&
+          !(event.type === 'sync-status' && event.browserOnline === false)) return;
+      if (resumeRequest.current !== request) return;
+      request.abort();
+      resumeRequest.current = null;
+      setResumeAttempt({ key: contextKey, checking: false, message: 'تغيّر سياق المهمة أثناء التحقق. حاول فتح التبويب مجددًا.' });
+    }) : undefined;
+    try {
+      // This call uses the existing exact reference route bound to the authenticated DB/account.
+      const verified = await dataStore.readTaskNotificationReference(currentUser.id, item.id, request.signal);
+      if (!stillCurrent()) return;
+      if (pinnedOpen && !readPinnedTaskContexts(contextKey, sortOptions).some(tab => tab.id === item.id)) {
+        setResumeAttempt(null);
+        return;
+      }
+      if (!dataStore.syncState().browserOnline) {
+        setResumeAttempt({ key: contextKey, checking: false, message: 'اتصل بالإنترنت للتحقق من إمكانية فتح المهمة.' });
+        return;
+      }
+      const local = tasks.find(task => task.id === item.id);
+      if (!verified || !canReadVisibleTask(verified)) {
+        forgetUnavailable(contextKey, item.id);
+        setResumeAttempt({ key: contextKey, checking: false, message: 'المهمة السابقة لم تعد متاحة.' });
+        return;
+      }
+      if (!local || !canReadVisibleTask(local) || !sameTaskSnapshot(local, verified)) {
+        setResumeAttempt({ key: contextKey, checking: false, message: 'لم تكتمل مزامنة المهمة بعد. حاول مجددًا.' });
+        return;
+      }
+      detailsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setActiveTabState(item.view);
+      setSort(item.sort);
+      setSplitOwner(item.split && item.view === 'LIST' ? currentUser.id : null);
+      storeTaskContext(contextKey, item);
+      setSelection({ id: item.id, owner: currentUser.id, context: contextKey });
+      setResumeAttempt(null);
+    } catch (error) {
+      if (stillCurrent()) {
+        if (error instanceof ApiError && [403, 404, 409].includes(error.status)) {
+          forgetUnavailable(contextKey, item.id);
+          setResumeAttempt({ key: contextKey, checking: false, message: 'المهمة السابقة لم تعد متاحة.' });
+        } else setResumeAttempt({ key: contextKey, checking: false, message: 'تعذّر التحقق من المهمة الآن. حاول مجددًا.' });
+      }
+    } finally {
+      unsubscribePending?.();
+      if (resumeRequest.current === request) resumeRequest.current = null;
+    }
+  };
+  const setSelectedTaskId = (id: string | null) => {
+    cancelResume();
+    if (id) {
+      detailsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setSelection({ id, owner: currentUser.id });
+      const task = tasks.find(entry => entry.id === id);
+      if (!focusId && !workQueue && task && canReadVisibleTask(task)) {
+        storeTaskContext(contextKey, { id, view: activeTab, sort, split: splitEnabled });
+      }
+    } else {
+      if (selection && readTaskContext(contextKey, TASK_SORT_OPTIONS.map(option => option.value))?.id === selection.id) storeTaskContext(contextKey, null);
+      setSelection(null);
+    }
+  };
+  const closeTaskDetails = () => {
+    const opener = detailsOpener.current;
+    detailsOpener.current = null;
+    setSelectedTaskId(null);
+    // The ordinary modal restores focus itself. When it became a modal after
+    // a resize its original opener can be inside the now-unmounted pane.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const fallback = splitToggle.current;
+      if (canFocus(opener)) opener.focus({ preventScroll: true });
+      else if (canFocus(fallback)) fallback.focus({ preventScroll: true });
+    });
+  };
+  const showTaskPane = splitEnabled && !!selectedTask;
   const moving = useRef(new Set<string>());
   const [movingTasks, setMovingTasks] = useState<ReadonlySet<string>>(new Set());
 
@@ -384,7 +612,6 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const userNames = new Map(allUsers.map(user => [user.id, user.fullName]));
   const assigneeOf = (t: EditorialTask) => taskAssigneeName(t) || userNames.get(taskAssigneeId(t) || '') || 'غير مسندة';
   const dueInPeriod = taskPeriodMatcher(period, now, settings.defaultTimezone, { from: periodFrom, to: periodTo });
-  const assigneeIds = [...new Set((tasks || []).map(task => taskAssigneeId(task)).filter((id): id is string => !!id))];
   const assigneeOptions = assigneeIds.map(id => ({
     id,
     name: allUsers.find(user => user.id === id)?.fullName
@@ -578,6 +805,22 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {resumeRef && <button type="button"
+            aria-busy={resumeAttempt?.key === contextKey && resumeAttempt.checking}
+            onClick={() => void restoreTaskContext(resumeRef)}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-700">
+            <CalendarClock size={17} aria-hidden="true" />متابعة المهمة السابقة
+          </button>}
+          {resumeAttempt?.key === contextKey && resumeAttempt.message && <p role="status" className="basis-full text-xs text-slate-700">{resumeAttempt.message}</p>}
+          {canSplit && <button type="button" ref={splitToggle} aria-pressed={splitEnabled}
+            onClick={() => {
+              setSplitOwner(splitEnabled ? null : currentUser.id);
+              if (splitEnabled) setSelection(null);
+            }}
+            className={'inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-blue-700 ' +
+              (splitEnabled ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50')}>
+            <PanelLeftOpen size={17} aria-hidden="true" />عرض التفاصيل بجانب القائمة
+          </button>}
 
           {canAssign && (
             <button type="button" onClick={() => handleOpenAdd(true)}
@@ -598,6 +841,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       </div>
 
+      {pinned.length > 0 && !selectedTask && <TaskWorkspaceTabs items={pinned}
+        checking={resumeAttempt?.key === contextKey && resumeAttempt.checking}
+        onOpen={item => void restoreTaskContext(item, true)}
+        onClose={id => { cancelResume(); updatePin(contextKey, id); }}
+      />}
       <div role="group" aria-label="طريقة العرض" className="grid min-w-0 grid-cols-4 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 sm:inline-grid">
         {TASK_VIEWS.map(view => {
           const { label, accessible, icon: Icon } = viewLabels[view];
@@ -612,7 +860,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <strong>{WORK_QUEUE_LABELS[workQueue]}</strong><span className="text-xs text-slate-600">{filteredTasks.length} مهمة</span>
         <button type="button" className="min-h-11 px-2 font-semibold text-blue-800" onClick={onClearQueue}>العودة إلى عرضي المحفوظ</button>
       </div> :
-      <TaskFilterToolbar searchQuery={searchQuery} onSearch={setSearchQuery} unified={unified} sort={sort} onSort={setSort} chips={chips} onReset={clearFilters}>
+      <TaskFilterToolbar searchQuery={searchQuery} onSearch={setSearchQuery} unified={unified} sort={sort} onSort={setSort} chips={chips} onReset={clearFilters}
+        savedViews={!focusId && !workQueue && <SavedTaskFilters key={currentUser.id} userId={currentUser.id} canSave={!unified}
+          current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly,
+            mineOnly, searchQuery, sort, assigneeFilter, taskView: unified ? 'LIST' : activeTab, pageSize, columns: listColumns, density: activeTab === 'LIST' ? listDensity : undefined }}
+          onApply={definition => {
+            setActiveTab(definition.taskView ?? 'LIST');
+            setSearchQuery(definition.searchQuery ?? ''); setSort(definition.sort ?? 'FOLLOW_UP'); setPageSize(definition.pageSize ?? '25');
+            setSelectedStatus(definition.selectedStatus); setPriorityFilter(definition.priorityFilter); setCategoryFilter(definition.categoryFilter);
+            setPeriod(definition.period); setPeriodFrom(definition.from ?? ''); setPeriodTo(definition.to ?? '');
+            setOverdueOnly(definition.overdueOnly);
+            if (definition.density !== undefined) setListDensity(definition.density);
+            if (definition.columns !== undefined) {
+              setShowAssigneeColumn(definition.columns.includes('assignee'));
+              setShowDueColumn(definition.columns.includes('due'));
+            }
+            if (!assignedOnly) { setMineOnly(definition.mineOnly); setAssigneeFilter(definition.assigneeFilter ?? 'ALL'); }
+          }} />}>
         <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="grid min-w-0 gap-1 text-xs font-semibold" htmlFor="tasks-status-filter">الحالة
             <select id="tasks-status-filter" className={taskFilterInput} value={activeStatus} onChange={event => setSelectedStatus(event.target.value)}>
@@ -655,14 +919,24 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <input type="checkbox" checked={mineOnly} onChange={event => setMineOnly(event.target.checked)} className="size-4 accent-blue-700" />مهامي فقط
           </label>}
         </div>
-        {!unified && <SavedTaskFilters userId={currentUser.id}
-          current={{ selectedStatus, priorityFilter, categoryFilter, period, from: periodFrom, to: periodTo, overdueOnly, mineOnly }}
-          onApply={definition => {
-            setSelectedStatus(definition.selectedStatus); setPriorityFilter(definition.priorityFilter); setCategoryFilter(definition.categoryFilter);
-            setPeriod(definition.period); setPeriodFrom(definition.from ?? ''); setPeriodTo(definition.to ?? '');
-            setOverdueOnly(definition.overdueOnly);
-            if (!assignedOnly) setMineOnly(definition.mineOnly);
-          }} />}
+        {!focusId && activeTab === 'LIST' && <fieldset className="mt-3 flex flex-wrap items-center gap-x-4 border-t border-slate-200 pt-2">
+          <legend className="text-xs font-semibold">أعمدة المهام الاختيارية</legend>
+          <label className="inline-flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={showAssigneeColumn} onChange={event => setShowAssigneeColumn(event.target.checked)} className="size-4 accent-blue-700" />المسؤول المكلف
+          </label>
+          <label className="inline-flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={showDueColumn} onChange={event => setShowDueColumn(event.target.checked)} className="size-4 accent-blue-700" />تاريخ الاستحقاق
+          </label>
+          <button type="button" className={taskFilterButton} onClick={() => { setShowAssigneeColumn(true); setShowDueColumn(true); }}>استعادة الأعمدة الافتراضية</button>
+        </fieldset>}
+        {!focusId && !workQueue && activeTab === 'LIST' && <label className="mt-2 flex flex-wrap items-center gap-2 text-sm font-semibold" htmlFor="tasks-list-density">
+          كثافة قائمة المهام
+          <select id="tasks-list-density" className={taskFilterInput + ' sm:w-auto'} value={listDensity}
+            onChange={event => setListDensity(event.target.value as TaskListDensity)}>
+            <option value="standard">عادية</option>
+            <option value="compact">مضغوطة</option>
+          </select>
+        </label>}
       </TaskFilterToolbar>}
       {!unified && <dl aria-label="مؤشرات المهام" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[
@@ -677,6 +951,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>)}
       </dl>}
 
+      <div className={showTaskPane ? 'grid min-w-0 items-start gap-4 grid-cols-[minmax(0,1fr)_minmax(20rem,0.7fr)]' : 'min-w-0'}>
+        <div className="min-w-0">
       {activeTab === 'KANBAN' ? (
         <TaskKanbanBoard
           tasks={tasks}
@@ -739,12 +1015,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
         />
       ) : (
         <TaskListTable
+          optionalColumns={focusId || workQueue ? TASK_OPTIONAL_LIST_COLUMNS : listColumns}
+          density={focusId || workQueue ? 'standard' : listDensity}
           tasks={tasks}
           filteredTasks={filteredTasks}
           focusId={focusId}
           now={now}
           sort={sort}
           resetKey={resetKey}
+          reviewUserId={currentUser.id}
+          reviewStationId={currentUser.stationId}
           pageSize={pageSize}
           onPageSize={setPageSize}
           searchQuery={workQueue ? '' : searchQuery}
@@ -774,46 +1054,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
           onRemoveBulkTask={id => onDeleteTask(id, true)}
         />
       )}
-
-      <TaskFormPage
-        isOpen={isModalOpen}
-        editingTask={editingTask}
-        messageOrigin={messageOrigin}
-        assignmentOrigin={assignmentOrigin}
-        guidedAssignment={guidedAssignment}
-        workFocusId={creationFocus}
-        onClose={() => { setIsModalOpen(false); setCreationFocus(null); }}
-        onDelegated={setSelectedTaskId}
-        currentUser={currentUser}
-        canAssign={canAssign}
-        canCreateOwn={canCreateOwn}
-        canCreateTask={canCreateTask}
-        canManage={canManage}
-        optionsFor={optionsFor}
-        allUsers={allUsers}
-        assignableUsers={assignableUsers}
-        assigneeLoadMap={assigneeLoadMap}
-        teamIds={teamIds}
-        actorDeptId={actorDeptId}
-        activeDepartments={teamIds ? activeDepartments.filter(department => scope.led.some(led => led.id === department.id)) : activeDepartments}
-        activeCategories={activeCategories}
-        templates={templates}
-        customFields={customFields}
-        workflow={workflow}
-        now={now}
-        onSaveTask={async draft => {
-          const saved = await onSaveTask(draft);
-          if (saved !== false && creationFocus && draft.id && !editingTask) {
-            await attachFocusToCreatedRecord(creationFocus, 'tasks', draft.id);
-          }
-          return saved;
-        }}
-      />
-
+        </div>
 
       <TaskDetailDrawer
+        key={selectedTask ? 'task-detail-' + selectedTask.id : 'no-task-detail'}
         task={selectedTask}
-        onClose={() => setSelectedTaskId(null)}
+        accessPending={!!selection && recheckingSelection === selection}
+        workspacePin={pinsEnabled && selectedTask ? {
+          pinned: pinned.some(item => item.id === selectedTask.id),
+          toggle: () => {
+            if (resumeScope() !== contextKey) return;
+            const action = pinned.some(item => item.id === selectedTask.id) ? selectedTask.id :
+              { id: selectedTask.id, view: activeTab, sort, split: splitEnabled };
+            if (!updatePin(contextKey, action)) notify({ type: 'warning', message: 'تعذّر حفظ التبويب. أغلق تبويبًا آخر أو تحقق من تخزين المتصفح.' });
+          },
+        } : undefined}
+        presentation={showTaskPane ? 'inline' : 'modal'}
+        onClose={closeTaskDetails}
         currentUser={currentUser}
         users={allUsers}
         categories={categories}
@@ -848,6 +1105,42 @@ export const TasksView: React.FC<TasksViewProps> = ({
         }}
         onOpenLink={onOpenLink}
         relatedPath={selectedTask ? relatedTaskPath(selectedTask, bulletinOfStory) : null}
+      />
+      </div>
+
+      <TaskFormPage
+        isOpen={isModalOpen}
+        editingTask={editingTask}
+        messageOrigin={messageOrigin}
+        assignmentOrigin={assignmentOrigin}
+        guidedAssignment={guidedAssignment}
+        workFocusId={creationFocus}
+        onClose={() => { setIsModalOpen(false); setCreationFocus(null); }}
+        onDelegated={setSelectedTaskId}
+        currentUser={currentUser}
+        canAssign={canAssign}
+        canCreateOwn={canCreateOwn}
+        canCreateTask={canCreateTask}
+        canManage={canManage}
+        optionsFor={optionsFor}
+        allUsers={allUsers}
+        assignableUsers={assignableUsers}
+        assigneeLoadMap={assigneeLoadMap}
+        teamIds={teamIds}
+        actorDeptId={actorDeptId}
+        activeDepartments={teamIds ? activeDepartments.filter(department => scope.led.some(led => led.id === department.id)) : activeDepartments}
+        activeCategories={activeCategories}
+        templates={templates}
+        customFields={customFields}
+        workflow={workflow}
+        now={now}
+        onSaveTask={async draft => {
+          const saved = await onSaveTask(draft);
+          if (saved !== false && creationFocus && draft.id && !editingTask) {
+            await attachFocusToCreatedRecord(creationFocus, 'tasks', draft.id);
+          }
+          return saved;
+        }}
       />
     </div>
   );
