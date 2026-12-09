@@ -63,6 +63,6 @@ npm run build
 
 قدّم التغيير في [طلب دمج](https://github.com/ahmedahmed1223/Madar-NRSC/pulls) محدد النطاق مع خطوات التحقق وبيانات اختبار مصطنعة. للمشكلات العامة افتح [بلاغًا](https://github.com/ahmedahmed1223/Madar-NRSC/issues) واذكر الإصدار والمتصفح وطريقة إعادة المشكلة بعد إزالة بيانات الأشخاص والمحطات. أبلغ مسؤول المستودع عن الثغرات عبر قناة خاصة، ولا ترفق كلمات مرورًا أو رموز جلسات أو مفاتيح أو نسخًا احتياطية.
 
-[ملاحظات 7.4.0 في المستودع](docs/releases/7.4.0.md) · [خطة 7.5](docs/releases/7.5.0-backlog.md) · [بوابات الإصدار](docs/PRODUCTION_OPERATIONS.md#release-gate)
+[ملاحظات الإصدار 7.4.0](docs/releases/7.4.0.md) · [خطة 7.5](docs/releases/7.5.0-backlog.md) · [بوابات الإصدار](docs/PRODUCTION_OPERATIONS.md#release-gate)
 
 </div>
