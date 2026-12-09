@@ -286,3 +286,37 @@ it('lets an independently scoped reviewer return only pending work with a versio
       .toEqual([expect.objectContaining({ id: approved.id, status: 'approved', canReturn: false })]);
   } finally { f.close(); }
 });
+
+it('rechecks a parent manager’s station after preview and leaves a denied decision side-effect free', async () => {
+  const f = await fixture([viewFlag, approveFlag]);
+  try {
+    const original = f.entry('station-gaza-preview');
+    const destination = f.entry('station-beirut-preview', 'pending', { stationId: 'beirut' });
+    const list = () => f.manager.get(api + '/child-achievements').expect(200);
+    const approve = (row: typeof original) =>
+      f.manager.post(api + '/entries/' + row.id + '/review').set(headers)
+        .send({ status: 'approved', note: 'تم التحقق من الإنجاز', version: row.v });
+
+    expect((await list()).body.items).toEqual([expect.objectContaining({ id: original.id, canApprove: true })]);
+    const actor = f.db.getRow('users', f.parent.id)!;
+    f.db.writeRow('users', actor.id, { ...actor.d, stationId: 'beirut' }, actor.p, null);
+
+    // Keep the same authenticated session and request version after reassignment.
+    const unchanged = () => ({
+      row: f.db.getRow('workLogEntries', original.id),
+      history: f.db.listHistory('workLogEntries', original.id),
+      audit: f.db.listCollection('auditLogs').filter(({ d }) => d.targetId === original.id),
+      notifications: f.db.listCollection('notifications'),
+      revision: f.db.currentRev(),
+    });
+    expect((await list()).body.items).toEqual([expect.objectContaining({ id: destination.id, canApprove: true })]);
+    const before = unchanged();
+    await approve(original).expect(404);
+    expect(unchanged()).toEqual(before);
+
+    await approve(destination).expect(200);
+    expect(f.db.getRow('workLogEntries', destination.id)?.d)
+      .toMatchObject({ reviewedBy: f.parent.id, status: 'approved', stationId: 'beirut' });
+    expect(f.db.getRow('workLogEntries', original.id)).toEqual(before.row);
+  } finally { f.close(); }
+});

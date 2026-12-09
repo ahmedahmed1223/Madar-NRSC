@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "syntheticOnly": true,
+  "sourceStation": "محطة التدريب أ",
+  "receivingStation": "محطة التدريب ب",
+  "originalOwnerAlias": "مكلّف التدريب",
+  "namedRecipientAlias": "مناوب التدريب المحدد",
+  "unofferedObserverAlias": "شاهد التدريب",
+  "cards": [
+    {
+      "id": "ACA-T08-A",
+      "handoverTitle": "بروفة أ: زيارة المكتبة",
+      "offerTitle": "مراجعة مسودة تقرير المكتبة",
+      "controlTitle": "مطابقة قائمة كتب التدريب",
+      "offerDueOffsetMinutes": 60,
+      "controlDueOffsetMinutes": 90
+    },
+    {
+      "id": "ACA-T08-B",
+      "handoverTitle": "بروفة ب: معرض الصور",
+      "offerTitle": "مراجعة مسودة تقرير المعرض",
+      "controlTitle": "مطابقة قائمة لوحات التدريب",
+      "offerDueOffsetMinutes": 60,
+      "controlDueOffsetMinutes": 90
+    },
+    {
+      "id": "ACA-T08-C",
+      "handoverTitle": "بروفة ج: الحديقة العامة",
+      "offerTitle": "مراجعة مسودة تقرير الحديقة",
+      "controlTitle": "مطابقة قائمة نباتات التدريب",
+      "offerDueOffsetMinutes": 60,
+      "controlDueOffsetMinutes": 90
+    }
+  ]
+}

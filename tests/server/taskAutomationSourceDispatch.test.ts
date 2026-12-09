@@ -180,12 +180,21 @@ for (const engine of ["sqlite", "postgresql"] as const) {
 				expect(worker.dispatch(actor, command)).toEqual({
 					code: "UNAVAILABLE",
 				});
-				active = {
-					...approval,
-					expiresAt: new Date(Date.now() - 100).toISOString(),
-				};
-				expect(worker.dispatch(actor, command)).toEqual({ code: "DISABLED" });
 				active = approval;
+				const pendingBeforeExpiry = journal(db);
+				const effectsBeforeExpiry = probe(db);
+				const receiptsBeforeExpiry = db.listMetadataWithPrefix("task_rule_pilot_receipt:");
+				const noticesBeforeExpiry = db.listCollection("notifications");
+				const expiryClock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(approval.expiresAt));
+				try {
+					expect(worker.dispatch(actor, command)).toEqual({ code: "DISABLED" });
+				} finally {
+					expiryClock.mockRestore();
+				}
+				expect(journal(db)).toEqual(pendingBeforeExpiry);
+				expect(probe(db)).toEqual(effectsBeforeExpiry);
+				expect(db.listMetadataWithPrefix("task_rule_pilot_receipt:")).toEqual(receiptsBeforeExpiry);
+				expect(db.listCollection("notifications")).toEqual(noticesBeforeExpiry);
 
 				const store = db.setMeta.bind(db);
 				const failure = vi

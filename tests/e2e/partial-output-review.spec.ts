@@ -2,16 +2,17 @@ import { expect, test, type Page } from '@playwright/test';
 import { productionSummary } from '../../src/shared/workload';
 import { signIn } from './helpers';
 
-test('mobile partial return retains the reason after rejection and replays one receipt before revision', async ({ browser }, testInfo) => {
+test('mobile partial return retries safely and preserves both versions through final approval', async ({ browser }, testInfo) => {
   test.setTimeout(100_000);
   const id = 'browser-partial-output-review';
   const url = `/cards/${id}`;
   const title = 'تقرير قيد المراجعة الجزئية';
   const firstText = 'الإفادة الأولى غير مكتملة';
   const secondText = 'الإفادة الثانية وفيها مقابلة الضيف';
+  const finalText = 'التقرير النهائي بالصوت والصورة';
   const returnText = 'أعد تسجيل مقابلة الضيف';
   const as = async (email: string, width: number, body: (page: Page) => Promise<void>) => {
-    const { page, errors } = await signIn(browser, email, { viewport: { width, height: width < 400 ? 800 : 900 }, serviceWorkers: 'block' });
+    const { page, errors } = await signIn(browser, email, { viewport: { width, height: width === 390 ? 844 : width === 360 ? 800 : 900 }, serviceWorkers: 'block' });
     try {
       await body(page);
       expect(errors).toEqual([]);
@@ -27,7 +28,7 @@ test('mobile partial return retains the reason after rejection and replays one r
     const card = {
       id, title, kind: 'PROGRAM', priority: 'URGENT', status: 'OPEN', ownerId: 'usr-2',
       dueAt: new Date(Date.now() + 3_600_000).toISOString(),
-      steps: [{ id: 'coverage', title: 'إفادة المراسل', type: 'edit', status: 'IN_PROGRESS', complexity: 1, assigneeId: 'usr-3' }],
+      steps: [{ id: 'coverage', title: 'إفادة المراسل', type: 'edit', status: 'IN_PROGRESS', complexity: 1, assigneeId: 'usr-3', reviewerId: 'usr-2' }],
     };
     const stored = await page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' }, data: {
       ops: [{ c: 'productionCards', id, op: 'upsert', d: card }],
@@ -188,5 +189,57 @@ test('mobile partial return retains the reason after rejection and replays one r
     expect(productionSummary([saved], [], { from: 0, to: Date.now() + 1000 })).toMatchObject({
       total: 0, byStation: [],
     });
+  });
+  const readCard = async (page: Page) => {
+    const response = await page.request.get('/api/v1/data');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).collections.productionCards.find((record: { id: string }) => record.id === id).d;
+  };
+  const personalAchievements = async (page: Page) => {
+    const response = await page.request.get('/api/v1/work-log/mine');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).items.filter((item: { title: string }) => item.title === 'إفادة المراسل');
+  };
+  let partialHistory: unknown[];
+  const partialEntries = (card: Awaited<ReturnType<typeof readCard>>) =>
+    card.log.filter((entry: { delivery?: string; partialReview?: unknown }) => entry.delivery === 'PARTIAL' || entry.partialReview);
+  await as(worker, 390, async page => {
+    await page.goto(url);
+    const step = page.getByTestId('card-step-coverage');
+    await expect(page.getByText('تمت مراجعة هذا الإصدار', { exact: true })).toBeVisible();
+    expect(await personalAchievements(page)).toHaveLength(0);
+    partialHistory = partialEntries(await readCard(page));
+    expect(partialHistory).toHaveLength(4);
+    await step.getByRole('button', { name: 'إرسال للمراجعة', exact: true }).click();
+    await step.getByLabel('ملاحظة التسليم: ما اكتمل وما ينقص؟', { exact: true }).fill(finalText);
+    await step.getByRole('button', { name: 'إرسال المخرجات للمراجعة', exact: true }).click();
+    await expect(step.getByText('أُرسلت المخرجات للمراجعة', { exact: true })).toBeVisible();
+    await expect(step.getByRole('button', { name: 'قبول المخرجات', exact: true })).toHaveCount(0);
+    const saved = await readCard(page);
+    expect(saved.steps[0].status).toBe('IN_REVIEW');
+    expect(partialEntries(saved)).toEqual(partialHistory);
+    expect(await personalAchievements(page)).toHaveLength(0);
+  });
+
+  await as(manager, 390, async page => {
+    await page.goto(url);
+    const step = page.getByTestId('card-step-coverage');
+    await expect(page.getByText('تسليم نهائي', { exact: true })).toBeVisible();
+    await step.getByRole('button', { name: 'قبول المخرجات', exact: true }).click();
+    await expect(step.getByText('قُبلت مخرجات الخطوة', { exact: true })).toBeVisible();
+    const saved = await readCard(page);
+    expect(saved.steps[0]).toMatchObject({ status: 'DONE', doneById: 'usr-2' });
+    expect(partialEntries(saved)).toEqual(partialHistory);
+    expect(await personalAchievements(page)).toHaveLength(0);
+  });
+
+  await as(worker, 390, async page => {
+    await page.goto(url);
+    await expect(page.getByText(firstText, { exact: true })).toBeVisible();
+    await expect(page.getByText(secondText, { exact: true })).toBeVisible();
+    await expect(page.getByText('تسليم نهائي', { exact: true })).toBeVisible();
+    expect(await personalAchievements(page)).toEqual([
+      expect.objectContaining({ kind: 'productionCard', status: 'approved' }),
+    ]);
   });
 });
