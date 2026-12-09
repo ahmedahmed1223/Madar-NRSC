@@ -102,3 +102,103 @@ test('a private note created after an offline PWA reopen appears exactly once in
     await context.close().catch(() => {});
   }
 });
+
+test('keeps both versions of a private offline note edit until its owner explicitly saves a copy', async ({ browser }) => {
+  const editor = await signIn(browser, 'journalist@akhbar.tv', { serviceWorkers: 'block' });
+  const author = await signIn(browser, 'journalist@akhbar.tv', { viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const { page } = author;
+  const context = page.context();
+  const id = crypto.randomUUID();
+  const title = 'ملاحظة خاصة بتغطية ' + id.slice(0, 8);
+  const original = 'نص الملاحظة قبل التحرير';
+  const local = 'تعديل الكاتب المحفوظ دون اتصال';
+  const remote = 'تعديل أحدث من الجلسة الأخرى';
+  const labels = ['الميدان'];
+  const checklist = [{ id: 'next-step', text: 'مراجعة المادة', checked: true }];
+  const submit = async (body: string, baseV?: number) => {
+    const response = await editor.page.request.post('/api/v1/data/sync', { headers: { 'X-NRCS-Client': 'web' },
+      data: { ops: [{ c: 'personalNotes', id, op: 'upsert', baseV, d: { title, body, pinned: false, labels, checklist } }] } });
+    expect(response.status()).toBe(200);
+    const [result] = (await response.json()).results;
+    expect(result).toMatchObject({ ok: true, row: { id, v: (baseV ?? 0) + 1, d: { body, labels, checklist } } });
+  };
+  const serverNotes = async () => ((await workspace(editor.page)).collections.personalNotes as NoteRow[])
+    .filter(row => row.d.title === title);
+  const wire: { id: string; baseV?: number; ok: boolean; code?: string }[] = [];
+  const panel = page.getByRole('dialog', { name: 'مساحة العمل دون اتصال', exact: true });
+  const tabs = panel.getByRole('combobox', { name: 'أقسام العمل دون اتصال', exact: true });
+  const sync = panel.getByRole('region', { name: 'مزامنة البيانات الشخصية' });
+  const conflict = sync.getByRole('article').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const openWorkspace = async (tab: string) => {
+    await expect(page.getByRole('status').filter({ hasText: 'بيانات العمل جاهزة على هذا الجهاز' })).toBeVisible();
+    await page.getByRole('button', { name: 'مساحة العمل دون اتصال', exact: true }).click();
+    await tabs.selectOption(tab);
+  };
+  const expectBothVersions = async () => {
+    await expect(conflict.getByRole('heading', { name: 'نسخة الجهاز', exact: true }).locator('..')).toContainText(local);
+    await expect(conflict.getByRole('heading', { name: 'نسخة الخادم', exact: true }).locator('..')).toContainText(remote);
+  };
+  try {
+    await submit(original);
+    await page.goto('/personal-notes');
+    const { userId, dbId } = await workspace(page);
+    expect((await workspace(editor.page)).userId).toBe(userId);
+    await page.route('**/api/v1/data/sync', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const data = route.request().postDataJSON();
+      const index = data?.ops?.findIndex((operation: { c: string; d?: { title: string } }) =>
+        operation.c === 'personalNotes' && operation.d?.title === title);
+      if (!(index >= 0)) return route.continue();
+      expect(data.offlineWorkspace).toEqual({ userId, dbId });
+      const operation = data.ops[index];
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      const result = (await response.json()).results[index];
+      wire.push({ id: operation.id, baseV: operation.baseV, ok: result.ok, code: result.code });
+      return route.fulfill({ response });
+    });
+    await openWorkspace('notes');
+    const edit = panel.getByRole('list', { name: 'قائمة الملاحظات' }).getByRole('button', { name: title, exact: true });
+    await expect(edit).toBeVisible();
+    await context.setOffline(true);
+    await edit.click();
+    await expect(page.getByRole('textbox', { name: 'نص الملاحظة', exact: true })).toHaveValue(original);
+    await page.getByRole('textbox', { name: 'نص الملاحظة', exact: true }).fill(local);
+    await page.getByRole('button', { name: 'حفظ الملاحظة', exact: true }).click();
+    await expect(panel.getByText('محفوظ على هذا الجهاز · بانتظار المزامنة', { exact: true })).toBeVisible();
+    await tabs.selectOption('sync');
+    await expect(conflict.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    expect(wire).toEqual([]);
+    await submit(remote, 1);
+
+    await context.setOffline(false);
+    await expectBothVersions();
+    expect(wire).toEqual([{ id, baseV: 1, ok: false, code: 'CONFLICT' }]);
+    expect(await serverNotes()).toEqual([expect.objectContaining({ id, v: 2, d: expect.objectContaining({ body: remote }) })]);
+    await page.reload();
+    await openWorkspace('sync');
+    await expectBothVersions();
+
+    await conflict.getByRole('button', { name: 'حفظ كنسخة جديدة', exact: true }).click();
+    const syncNow = sync.getByRole('button', { name: 'المزامنة الآن', exact: true });
+    await expect(syncNow).toBeEnabled();
+    await syncNow.click();
+    await expect(sync.getByText('لا توجد تغييرات شخصية تنتظر المزامنة.', { exact: true })).toBeVisible();
+    expect(wire).toHaveLength(2);
+    expect(wire[1]).toEqual({ id: expect.any(String), baseV: undefined, ok: true, code: undefined });
+    const copyId = wire[1].id;
+    expect(copyId).not.toBe(id);
+    expect(await serverNotes()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id, v: 2, d: expect.objectContaining({ ownerId: userId, body: remote, labels, checklist }) }),
+      expect.objectContaining({ id: copyId, v: 1, d: expect.objectContaining({ ownerId: userId, body: local, labels, checklist }) }),
+    ]));
+    expect(await serverNotes()).toHaveLength(2);
+    await panel.getByRole('button', { name: 'العودة إلى مدار', exact: true }).click();
+    const normalNotes = page.getByRole('list', { name: 'قائمة الملاحظات' });
+    await expect(normalNotes.getByText(remote, { exact: true })).toHaveCount(1);
+    await expect(normalNotes.getByText(local, { exact: true })).toHaveCount(1);
+  } finally {
+    await context.setOffline(false).catch(() => {});
+    await Promise.all([context.close(), editor.page.context().close()]);
+  }
+});

@@ -215,6 +215,51 @@ it("counts current production steps once per authorized card and track, never as
 		expect(JSON.stringify(broad)).not.toMatch(
 			/shared-id|hidden-station|program-step|المحطة|c02-|حقل داخلي/,
 		);
+		// A new stored card revision replaces the current stage; retained output
+		// lineage is neither another step nor its current stage.
+		const current = db.getRow("productionCards", "c02-news-b")!;
+		db.writeRow(
+			"productionCards",
+			current.id,
+			{
+				...current.d,
+				steps: [step("shared-id", "DONE", station)],
+				log: [
+					{ id: "private-c02-old-output", kind: "STEP", stepId: "shared-id",
+						fromStatus: "IN_PROGRESS", toStatus: "IN_REVIEW", delivery: "PARTIAL",
+						partial: { remaining: "نص داخلي لمخرج أقدم" }, at: now },
+					{ id: "private-c02-current-output", kind: "STEP", stepId: "shared-id",
+						fromStatus: "IN_REVIEW", toStatus: "DONE", delivery: "FINAL", at: now },
+				],
+			},
+			current.p + 1,
+			null,
+		);
+		const reportRevision = db.currentRev();
+		const refreshed = (await reporter.get(summary).expect(200)).body.data
+			.productionStages;
+		expect(refreshed).toEqual({
+			unit: "production-steps",
+			tracks: [{
+				track: "news",
+				total: 2,
+				stages: [{ stage: "BLOCKED", count: 1 }, { stage: "DONE", count: 1 }],
+			}],
+		});
+		const refreshedBroad = (await admin.get(summary).expect(200)).body.data
+			.productionStages;
+		expect(refreshedBroad.tracks).toEqual([
+			{ ...broad.tracks[0], stages: [
+				{ stage: "IN_PROGRESS", count: 1 },
+				{ stage: "BLOCKED", count: 1 },
+				{ stage: "DONE", count: 1 },
+			] },
+			broad.tracks[1],
+		]);
+		expect(JSON.stringify({ refreshed, refreshedBroad })).not.toMatch(
+			/private-c02-|نص داخلي لمخرج أقدم|shared-id|program-step/,
+		);
+		expect(db.currentRev()).toBe(reportRevision);
 		const allDays = (
 			await reporter.get(summary.replace("days=7", "days=")).expect(200)
 		).body.data.productionStages;
