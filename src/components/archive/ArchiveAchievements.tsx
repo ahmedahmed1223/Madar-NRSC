@@ -100,7 +100,7 @@ export function ArchiveAchievements({ supported, renderPreview }: {
                     <p dir="auto" className="wrap-anywhere font-semibold">{row.title}</p>
                     <p className="wrap-anywhere text-xs text-slate-700">{labels[row.action]} · {timestamp.format(new Date(row.performedAt))}
                       {row.folder && <> · <bdi>{row.folder}</bdi></>}
-                      {row.state === 'uploaded_only' && <> · رُفعت ولم تُفهرس</>}
+                      {row.state === 'uploaded_only' && <> · رُفعت؛ لم يُؤكَّد توثيق الأرشفة</>}
                     </p>
                   </div>
                   {row.state !== 'uploaded_only' && renderPreview && <button type="button" className={button}

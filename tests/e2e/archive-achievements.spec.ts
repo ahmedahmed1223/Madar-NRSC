@@ -48,7 +48,10 @@ test('views only own archive accomplishments, distinct counts, date filters, and
     await region.getByRole('button', { name: 'إعادة المحاولة' }).click();
     await expect(region.getByText('مواد فريدة')).toBeVisible();
     await expect(region.getByText('مواد فريدة').locator('..').getByRole('definition')).toHaveText('1');
-    await expect(region.getByText(/رُفعت ولم تُفهرس/)).toBeVisible();
+    const uploadedRow = region.getByRole('listitem').filter({ hasText: 'رُفعت؛ لم يُؤكَّد توثيق الأرشفة' });
+    await expect(uploadedRow).toBeVisible();
+    await expect(uploadedRow.getByRole('button', { name: 'معاينة المادة' })).toHaveCount(0);
+    await expect(region.getByText('رُفعت ولم تُفهرس')).toHaveCount(0);
     await expect(region.getByRole('button', { name: 'معاينة المادة' })).toHaveCount(1);
     await region.getByRole('button', { name: 'معاينة المادة' }).click();
     await expect(region.getByRole('region', { name: 'معاينة مادة من سجل الإنجاز' }).locator('video')).toBeVisible();
