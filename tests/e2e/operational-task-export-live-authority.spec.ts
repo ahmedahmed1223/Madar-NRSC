@@ -1,4 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
+import { stationWall } from '../../src/shared/stationTime';
 import { signIn } from './helpers';
 
 const stationA = 'c05-a';
@@ -48,6 +50,19 @@ test('two real station scopes: reviewed CSV and print agree and a revoked role c
 	await write(admin.page, [
 		put('tasks', tasks.find(task => task.id === fixture[1].id)!, { status: 'BLOCKED', blockedReason: reason }),
 	]);
+	const timingTask = 'task-c05-timed-' + suffix;
+	const privateDelivery = 'ملاحظة تسليم تجريبية لا تدخل ملف التقرير';
+	await write(admin.page, [{ c: 'tasks', op: 'upsert', id: timingTask, d: {
+		id: timingTask, stationId: stationB, title: 'اختبار اكتمال الفترة', assigneeId: 'usr-1',
+		status: 'IN_PROGRESS', priority: 'NORMAL',
+	} }]);
+	for (const status of ['IN_REVIEW', 'COMPLETED']) {
+		const row = ((await data(admin.page)).tasks as Row[]).find(item => item.id === timingTask)!;
+		await write(admin.page, [put('tasks', row, { status, deliveryNote: privateDelivery })]);
+	}
+	const completed = ((await data(admin.page)).tasks as Row[]).find(item => item.id === timingTask)!;
+	const endedAt = (completed.d.execution as { endedAt: string }).endedAt;
+	expect(Number.isFinite(Date.parse(endedAt))).toBe(true);
 	const reader = await signIn(browser, 'editor@akhbar.tv', { serviceWorkers: 'block' });
 	const page = reader.page;
 	try {
@@ -166,6 +181,47 @@ test('two real station scopes: reviewed CSV and print agree and a revoked role c
     await panel.getByRole('button', { name: 'عرض تقرير المهام' }).click();
     await expect(panel.getByText(reason, { exact: false })).toBeVisible();
 
+		const old = (await (await projected(page, stationB)).json()).data.report;
+		expect(old.completedTiming.sampleSize).toBe(0);
+		const selectedDay = stationWall(Date.parse(endedAt), old.timeZone).date;
+		const period = { from: selectedDay, to: selectedDay, station: stationB };
+		await page.setViewportSize({ width: 390, height: 844 });
+		await panel.getByLabel('إلى تاريخ', { exact: true }).fill(selectedDay);
+		await panel.getByLabel('من تاريخ', { exact: true }).fill(selectedDay);
+		await panel.getByRole('button', { name: 'عرض تقرير المهام' }).click();
+		const fresh = await page.request.get(api, { params: period });
+		expect(fresh.status()).toBe(200);
+		const timing = (await fresh.json()).data.report.completedTiming;
+		expect(timing).toMatchObject({ sampleSize: 1, coverage: { datedTotal: 1, missingTiming: 0 }, from: selectedDay, to: selectedDay });
+		const measured = panel.getByRole('region', { name: 'مدد المهام المكتملة' });
+		await expect(measured).toContainText(/[1١] من أصل [1١] مهمة لها تاريخ إكمال/);
+		await expect(measured.getByRole('table')).toBeVisible();
+		const [filteredFile] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'تصدير تقرير المهام CSV' }).click()]);
+		expect(filteredFile.suggestedFilename()).toContain(selectedDay + ' - ' + selectedDay);
+		const path = await filteredFile.path();
+		if (!path) throw new Error('Missing downloaded CSV');
+		const filteredCsv = await readFile(path, 'utf8');
+		expect(filteredCsv.charCodeAt(0)).toBe(0xfeff);
+		expect(filteredCsv).toContain('"من تاريخ","' + selectedDay + '"');
+		expect(filteredCsv).toContain('"إلى تاريخ","' + selectedDay + '"');
+		expect(filteredCsv).toContain('"عدد المهام ذات التوقيت الموثق","1"');
+		for (const [name, value] of [['من بدء العمل إلى الإكمال', timing.elapsedSeconds], ['وقت العمل الفعلي', timing.activeSeconds], ['وقت خارج التنفيذ', timing.waitingSeconds]] as const) {
+			expect(filteredCsv).toContain('"' + name + '","' + value.p50 + '","' + value.p95 + '"');
+		}
+		expect(filteredCsv).not.toContain(privateDelivery);
+		expect(filteredCsv).not.toContain(fixture[0].title);
+		await panel.getByRole('button', { name: 'معاينة طباعة تقرير المهام' }).click();
+		const filteredPrint = page.frameLocator('iframe[title^="معاينة المستند — تقرير تشغيل المهام"]');
+		await expect(filteredPrint.getByRole('row', { name: new RegExp('عدد المهام ذات التوقيت الموثق.*' + num(1)) })).toBeVisible();
+		for (const label of ['من تاريخ', 'إلى تاريخ']) {
+			await expect(filteredPrint.getByRole('row', { name: new RegExp(label + '.*' + selectedDay) })).toBeVisible();
+		}
+		await expect(filteredPrint.getByText(privateDelivery)).toHaveCount(0);
+		await expect(filteredPrint.getByText(fixture[0].title, { exact: true })).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('dialog', { name: 'معاينة الطباعة' })).toHaveCount(0);
+		await page.setViewportSize({ width: 1440, height: 900 });
+
 		// The print button is a separate authorization boundary from opening the preview.
 		await panel.getByRole('button', { name: 'معاينة طباعة تقرير المهام' }).click();
 		const printAction = page.getByRole('button', { name: 'متابعة إلى حفظ PDF' });
@@ -182,7 +238,7 @@ test('two real station scopes: reviewed CSV and print agree and a revoked role c
 		const current = (await data(admin.page)).settings[0] as Row;
 		await write(admin.page, [put('settings', current, { stations: stations.map(row => ({ ...row, linkedIds: [] })) })]);
 		await printAction.click();
-		const denied = await projected(page, stationB);
+		const denied = await page.request.get(api, { params: period });
 		expect(denied.status()).toBe(404);
 		expect(JSON.stringify(await denied.json())).not.toContain(fixture[1].title);
 		expect((await projected(page, stationA)).status()).toBe(200);
@@ -191,7 +247,7 @@ test('two real station scopes: reviewed CSV and print agree and a revoked role c
 		await expect(panel.getByRole('group', { name: 'تصدير تقرير المهام الحالي' })).toHaveCount(0);
 		await expect(page.getByRole('dialog', { name: 'معاينة الطباعة' })).toHaveCount(0);
 		expect(downloads).toEqual([]);
-		expect(await page.evaluate(() => (window as TraceWindow).csvBlobs?.length)).toBe(2);
+		expect(await page.evaluate(() => (window as TraceWindow).csvBlobs?.length)).toBe(3);
 	} finally {
 		await reader.close();
 		await admin.close();
